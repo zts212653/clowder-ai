@@ -6,14 +6,14 @@ import type {
   MemoryCueOutcomeSettlementResolution,
 } from '../domains/memory/cue/MemoryCueOutcomeSettlement.js';
 
-export function memoryCueOutcomeReadyOrReply(
+export async function memoryCueOutcomeReadyOrReply(
   resolution: MemoryCueOutcomeSettlementResolution,
   reply: FastifyReply,
-  invalidate: (coordinate: MemoryCueDrillCoordinate, reason: MemoryCueInvalidationReason) => void,
-): MemoryCueOutcomeSettlementReady | null {
+  invalidate: (coordinate: MemoryCueDrillCoordinate, reason: MemoryCueInvalidationReason) => Promise<void>,
+): Promise<MemoryCueOutcomeSettlementReady | null> {
   if (resolution.status === 'ready') return resolution;
   if (resolution.status === 'expired') {
-    invalidate(resolution.coordinate, 'expired');
+    await invalidate(resolution.coordinate, 'expired');
     reply.status(410).send({ error: 'expired' });
     return null;
   }
@@ -26,7 +26,7 @@ export function memoryCueOutcomeReadyOrReply(
     return null;
   }
   if (resolution.coordinate && resolution.invalidationReason) {
-    invalidate(resolution.coordinate, resolution.invalidationReason);
+    await invalidate(resolution.coordinate, resolution.invalidationReason);
   }
   reply.status(404).send({ error: 'not_available' });
   return null;

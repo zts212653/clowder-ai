@@ -67,7 +67,13 @@ class MemoryProcess {
     this.pending++;
     const execution = job.kind === 'message-search' ? new MemoryReadExecution(job.kind) : undefined;
     const ownsNativeWrite =
-      job.kind === 'checkpoint' || job.kind === 'vector-repack' || job.kind === 'vector-generation-reconcile';
+      job.kind === 'checkpoint' ||
+      job.kind === 'vector-repack' ||
+      job.kind === 'vector-generation-reconcile' ||
+      job.kind === 'publish-entity-approval' ||
+      job.kind === 'record-profile-read' ||
+      job.kind === 'record-memory-cue' ||
+      job.kind === 'persist-embedded-recall';
     return new Promise<T>((resolve, reject) => {
       const controller = new AbortController();
       let settled = false;
@@ -285,6 +291,26 @@ export function runMemoryRead<T>(
 export function runMemoryProjection<T>(job: Extract<MemoryProcessJob, { kind: 'project-mentions' }>): Promise<T> {
   return projections.run<T>(job);
 }
+export function runMemoryEntityApproval(
+  job: Extract<MemoryProcessJob, { kind: 'publish-entity-approval' }>,
+): Promise<void> {
+  return projections.run<void>(job);
+}
+export function runMemoryRecallRecording(
+  job: Extract<MemoryProcessJob, { kind: 'persist-embedded-recall' }>,
+): Promise<void> {
+  return projections.run(job, { deadlineAt: Date.now() + 15_000 });
+}
+
+export function runMemoryCueRecording<T>(job: Extract<MemoryProcessJob, { kind: 'record-memory-cue' }>): Promise<T> {
+  return projections.run<T>(job, { deadlineAt: Date.now() + 15_000 });
+}
+
+export function runMemoryProfileReadRecording(
+  job: Extract<MemoryProcessJob, { kind: 'record-profile-read' }>,
+): Promise<'recorded' | 'conflict'> {
+  return projections.run(job, { deadlineAt: Date.now() + 15_000 });
+}
 export function runMemoryCheckpoint(
   dbPath: string,
   options: { signal?: AbortSignal; deadlineAt?: number } = {},
@@ -307,8 +333,8 @@ export function runMemoryVectorRepack(
     { ...options, deadlineAt: options.deadlineAt ?? Date.now() + 120_000 },
   );
 }
-export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>): Promise<T> {
-  return scans.run<T>(job);
+export function runMemoryScan<T>(job: Extract<MemoryProcessJob, { kind: 'scan' }>, signal?: AbortSignal): Promise<T> {
+  return scans.run<T>(job, { signal });
 }
 
 /** Observatory scans share the existing scan child, without occupying foreground readers or the vector writer. */

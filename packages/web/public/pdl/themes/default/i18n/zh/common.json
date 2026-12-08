@@ -1,4 +1,5 @@
 {
+  "retainedRelease": {"action": "退回到 {0}", "title": "退回已保留的版本", "versions": "{0}：从 {1} 退回到 {2}。", "retention": "保留当前安装、配置和数据。", "confirm": "确认回退"},
  "common": {
   "threads": "对话",
   "undo": "撤销",

@@ -1,4 +1,11 @@
 {
+  "retainedRelease": {
+    "action": "Restore {0}",
+    "title": "Restore a retained version",
+    "versions": "Restore {0} from {1} to {2}.",
+    "retention": "Your installation, settings and data are kept.",
+    "confirm": "Restore version"
+  },
   "common": {
     "threads": "Chat",
     "undo": "Undo",

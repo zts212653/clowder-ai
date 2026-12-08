@@ -27,6 +27,7 @@ export interface MatterRow {
   title: string;
   description: string;
   description_author_json: string | null;
+  description_author_role?: string | null;
   description_entry_id: string | null;
   access_guards_json: string | null;
   revision: number;
@@ -62,6 +63,7 @@ export function fromRow(row: MatterRow): StoredMatter {
     ...(row.description_author_json
       ? { descriptionAuthor: JSON.parse(row.description_author_json) as MessageFrom }
       : {}),
+    ...(row.description_author_role === 'watcher' ? { descriptionAuthorRole: 'watcher' } : {}),
     revision: row.revision,
     status: row.status,
     createdAt: row.created_at,

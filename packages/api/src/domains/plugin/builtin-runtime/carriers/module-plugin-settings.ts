@@ -74,7 +74,7 @@ export async function invokeModuleSettings(
   input: PluginSettingsInvocationInput,
   options: (
     | {
-        executionWorker: ModuleExecutionWorker;
+        selectExecutionWorker(): Promise<ModuleExecutionWorker>;
         located: VerifiedPluginPackage;
         definition?: never;
         execution?: never;
@@ -82,7 +82,7 @@ export async function invokeModuleSettings(
     | {
         definition: ModulePluginSettingsFactory;
         execution: ModuleExecutionLease;
-        executionWorker?: never;
+        selectExecutionWorker?: never;
         located?: never;
       }
   ) & {
@@ -113,7 +113,7 @@ export async function invokeModuleSettings(
       const { entrypoint } = await verifyPackageEntrypoint(record, options.located);
       await options.located.verifyIntegrity();
       const loaded = await loadExecutionDefinition<ModulePluginSettingsFactory>(
-        options.executionWorker,
+        await options.selectExecutionWorker(),
         input.pluginInstanceId,
         entrypoint,
         record.manifest,

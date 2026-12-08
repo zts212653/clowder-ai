@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { writeSearchAnswer } from '@clowder-ai/plugin-memory-contract/search-answer';
 import Database from 'better-sqlite3';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { MessageSearchAnswerPublicationService } from '../../dist/domains/memory/MessageSearchAnswerPublicationService.js';
@@ -22,6 +23,13 @@ const fact = {
   documentRevision: 'a'.repeat(40),
   line: 1,
 };
+export function fixturePublicationStore(db) {
+  return new MessageSearchAnswerPublicationStore(db, {
+    available: () => true,
+    write: async (owner, input) => db.transaction(() => writeSearchAnswer(db, owner, input)).immediate(),
+  });
+}
+
 export function fixture(path = ':memory:') {
   const db = new Database(path);
   db.exec(MESSAGE_SEARCH_ANSWER_SCHEMA);
@@ -106,7 +114,7 @@ export function fixture(path = ':memory:') {
     },
   };
   const search = new MessageSearchService(deps),
-    store = new MessageSearchAnswerPublicationStore(db);
+    store = fixturePublicationStore(db);
   const service = new MessageSearchAnswerPublicationService(store, search, messages, deps.threadStore);
   const request = {
     operationId: 'one-purpose',
@@ -146,12 +154,7 @@ export function fixture(path = ':memory:') {
       ledgerActive = false;
     },
     recreate: () =>
-      new MessageSearchAnswerPublicationService(
-        new MessageSearchAnswerPublicationStore(db),
-        search,
-        messages,
-        deps.threadStore,
-      ),
+      new MessageSearchAnswerPublicationService(fixturePublicationStore(db), search, messages, deps.threadStore),
   };
 }
 

@@ -15,6 +15,15 @@ describe('runtime health routes', () => {
     assert.match(src, /app\.get\('\/api\/ready',\s*readyHandler\)/);
   });
 
+  it('reports the same memory readiness as project bootstrap through either owner', () => {
+    assert.match(src, /isMemoryReady = \(\) => memoryProvider\.canUseHostMemory\(\) \|\| memoryProvider\.isReady\(\)/);
+    assert.match(src, /memory: \{ status: isMemoryReady\(\) \? 'ready' : 'unavailable' \}/);
+    assert.match(
+      src,
+      /stateManager: indexStateManager,\s*bootstrapService: expeditionBootstrapService,\s*isMemoryReady,/,
+    );
+  });
+
   it('publishes the captured process revision while managed boots retain their ownership check', () => {
     assert.match(src, /let runtimeDeploymentRevision = resolveInitialBuildRevision\(/);
     assert.match(src, /const context = await beginOwnedRuntimeDeployment\(/);

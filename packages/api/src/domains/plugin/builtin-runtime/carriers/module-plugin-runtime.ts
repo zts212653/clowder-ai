@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   isPluginDeliveryInput,
   isPluginDeliveryReceipt,
@@ -101,6 +103,18 @@ export interface ModulePluginHostShape {
   readonly usage?: PluginNeutralHost['usage'];
   readonly collectiveArtifactOwner?: PluginNeutralHost['collectiveArtifactOwner'];
   readonly collectiveMaterialSource?: PluginNeutralHost['collectiveMaterialSource'];
+  readonly memoryDatabase?: { readonly canonicalPath: string; readonly storageFormat: 1 };
+  readonly memoryEmbedding?: ReturnType<
+    typeof import('../../host-surface/memory/memory-embedding-host.js').createMemoryEmbeddingHost
+  >;
+  readonly memoryData?: import('../../../../config/memory-data-locations.js').MemoryDataLocations;
+  readonly memoryThreadKv?: import('../../host-surface/memory/memory-thread-kv.js').MemoryThreadKvPort;
+  readonly memorySource?: ReturnType<
+    typeof import('../../host-surface/memory/memory-source-host.js').createMemorySourceHost
+  >;
+  readonly memoryIndexSources?: ReturnType<
+    typeof import('../../../cats/services/session/memory/memory-index-sources.js').createMemoryIndexSources
+  >;
   readonly threads: PluginThreadHost;
   readonly messaging: PluginMessagingHost;
   readonly streams: PluginStreams;
@@ -141,6 +155,16 @@ export interface ModulePluginRuntimeOptions {
   readonly materializer?: BuiltinPluginPackageMaterializer;
   readonly configuration: PluginRuntimeConfigurationPort;
   readonly storage?: PluginPrivateStoragePort;
+  readonly memoryHost?: (
+    packageRecord: ExecutablePluginPackageRecord,
+    pluginInstanceId: string,
+    assertActivation: () => void,
+  ) =>
+    | Pick<
+        ModulePluginHostShape,
+        'memoryDatabase' | 'memoryThreadKv' | 'memorySource' | 'memoryIndexSources' | 'memoryData' | 'memoryEmbedding'
+      >
+    | undefined;
   readonly taskStore?: ITaskStore;
   readonly taskOwnerUserId?: string;
   readonly taskThreadStore?: Pick<IThreadStore, 'get'> & Partial<Pick<IThreadStore, 'ensureOwnedThread'>>;
@@ -193,7 +217,16 @@ interface LoadedModule {
   readonly publicActions: Readonly<Record<string, unknown>>;
   readonly subscriptions: PluginMessagingSubscriptionSession;
   readonly execution: ModuleExecutionLease;
+  readonly executionWorker: ModuleExecutionWorker;
   readonly mcpScopes: Set<() => Promise<void>>;
+}
+
+async function packageHasNativeAddon(directory: string): Promise<boolean> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.node')) return true;
+    if (entry.isDirectory() && (await packageHasNativeAddon(join(directory, entry.name)))) return true;
+  }
+  return false;
 }
 
 /** Storage and child environments use strings; builtin config retains YAML field types. */
@@ -222,6 +255,7 @@ function moduleConfigValue(field: ResolvedConfigurationField): unknown {
  */
 export class ModulePluginRuntime implements BundledPluginRuntime {
   readonly #execution = new ModuleExecutionWorker();
+  readonly #processExecution = new ModuleExecutionWorker('process');
   readonly #loaded = new Map<string, LoadedModule>();
   readonly #neutralActivations = new Map<string, symbol>();
   readonly #operationActivations = new Map<string, AbortController>();
@@ -243,7 +277,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     if (this.#loaded.get(pluginInstanceId) !== loaded || !this.#neutralActivations.has(pluginInstanceId))
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'MCP factory activation changed');
     return executionMcpFactory({
-      worker: this.#execution,
+      worker: loaded.executionWorker,
       instanceId: pluginInstanceId,
       entrypoint,
       exportName: declaration.sharedFactory.export,
@@ -263,6 +297,10 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
   claims(packageRecord: Pick<ExecutablePluginPackageRecord, 'manifest'>): boolean {
     const { runtime } = packageRecord.manifest;
     return runtime?.transport === 'builtin' && typeof runtime.entrypoint === 'string';
+  }
+
+  async #executionFor(located: VerifiedPluginPackage): Promise<ModuleExecutionWorker> {
+    return (await packageHasNativeAddon(located.rootDir)) ? this.#processExecution : this.#execution;
   }
 
   async #resolvePackage(
@@ -323,8 +361,9 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       const rawAdapter = await readPackageAgentAdapterDeclaration(located.rootDir);
       const adapter = rawAdapter === undefined ? undefined : agentAdapterDeclaration.parse(rawAdapter);
       await located.verifyIntegrity();
+      const executionWorker = await this.#executionFor(located);
       const loadedExecution = await loadExecutionDefinition<PluginModuleDefinitionShape>(
-        this.#execution,
+        executionWorker,
         pluginInstanceId,
         entrypoint,
         packageRecord.manifest,
@@ -409,6 +448,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       assertActivation();
       const host: ModulePluginHostShape = {
         ...neutral,
+        ...this.options.memoryHost?.(packageRecord, pluginInstanceId, assertActivation),
         pluginInstanceId,
         config: settingsHost.config,
         secrets: settingsHost.secrets,
@@ -499,6 +539,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         hasSettings,
         subscriptions,
         execution,
+        executionWorker,
         mcpScopes,
         packageDigest: packageRecord.packageDigest,
         manifest: packageRecord.manifest,
@@ -668,7 +709,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       const { entrypoint } = await verifyPackageEntrypoint(packageRecord, located);
       await located.verifyIntegrity();
       const loaded = await loadExecutionDefinition<PluginModuleDefinitionShape>(
-        this.#execution,
+        await this.#executionFor(located),
         pluginInstanceId,
         entrypoint,
         packageRecord.manifest,
@@ -733,7 +774,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     }
     const located = await this.#resolvePackage(id, admitted.packageRecord);
     return invokeModuleSettings(admitted, {
-      executionWorker: this.#execution,
+      selectExecutionWorker: () => this.#executionFor(located),
       located,
       configuration: this.options.configuration,
       ...(this.options.dataDirectoryParent === undefined

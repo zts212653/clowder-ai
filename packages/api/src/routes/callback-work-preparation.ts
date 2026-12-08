@@ -17,8 +17,8 @@ export interface WorkPreparationCallback {
     coordinate: MemoryCueDrillCoordinate,
     reason: MemoryCueInvalidationReason,
     occurredAt: number,
-  ): void;
-  recordRead(coordinate: MemoryCueDrillCoordinate, requestId: string, occurredAt: number): void;
+  ): void | Promise<void>;
+  recordRead(coordinate: MemoryCueDrillCoordinate, requestId: string, occurredAt: number): void | Promise<void>;
   prepare(
     input: z.infer<typeof preparationBodySchema> & {
       auth: InvocationRecord;

@@ -9,6 +9,8 @@ import { loadCompiledGovernanceL0Sync } from '../../context/governance-l0.js';
 import { FileProfileRepository } from '../../profile/ProfileRepository.js';
 import { resolveL0CompilerScriptPath } from './l0-compiler.js';
 
+export type OpeningCapsuleReader = (userId: string) => Promise<string | null>;
+
 /** Called synchronously by the admission/control owner before any provider lease or send. */
 export function captureInvocationL0Input(
   input: {
@@ -23,6 +25,7 @@ export function captureInvocationL0Input(
         /** Existing compiler owner cwd, independent of the task working directory. */
         compilerCwd?: string;
         profileRepository?: Pick<FileProfileRepository, 'profileDir'>;
+        openingCapsule?: string | null;
         /** Diagnostic reads must not persist catalog migrations. */
         readOnlyCatalog?: boolean;
         projection?: 'owner';
@@ -62,6 +65,7 @@ export function captureInvocationL0Input(
     overlayRoot: resolveL0OverlayRoot(input.compilerCwd),
     projection: 'owner',
     profileDir: (input.profileRepository ?? new FileProfileRepository()).profileDir(input.userId),
+    openingCapsule: input.openingCapsule,
     governanceText: loadCompiledGovernanceL0Sync(installRoot).content,
   });
 }

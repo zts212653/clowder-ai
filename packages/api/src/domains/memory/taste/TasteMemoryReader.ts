@@ -124,10 +124,8 @@ export class TasteMemoryReader {
     try {
       if (visibility === 'public' && this.repository.publishedSnapshot) {
         const snapshot = await this.repository.publishedSnapshot();
-        if (snapshot) {
-          const content = await snapshot.read(request.sourcePath);
-          return content === null ? null : this.project(request, visibility, content);
-        }
+        const content = await snapshot?.read(request.sourcePath);
+        return content == null ? null : this.project(request, visibility, content);
       }
       const root = await realpath(await resolveCanonicalTasteRoot(this.repository));
       const candidate = resolve(root, request.sourcePath);

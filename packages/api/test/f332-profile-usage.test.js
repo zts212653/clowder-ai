@@ -17,6 +17,7 @@ import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackReadProfileRoutes } from '../dist/routes/callback-read-profile-routes.js';
 import { profileMemoryOwnerRoutes } from '../dist/routes/profile-memory-owner.js';
+import { profileOwnerFixture } from './helpers/profile-owner-fixture.js';
 
 let app;
 let db;
@@ -34,6 +35,7 @@ beforeEach(async () => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, 'Current approved portrait');
   revision = repository.readCapsule('alice').revision;
+  const lifecycle = new ProfileMemoryLifecycleStore({ db, repository });
   registry = new InvocationRegistry();
   app = Fastify();
   await app.register(cookie);
@@ -60,13 +62,16 @@ beforeEach(async () => {
             : { ok: false, reason: 'agent_key_unknown' },
       },
     });
-    const deps = { repository, evidenceDb: db };
+    const deps = {
+      repository,
+      evidenceDb: db,
+      profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
+    };
     registerCallbackReadProfileRoutes(scope, deps);
   });
   const options = {
     ownerUserId: 'alice',
-    evidenceDb: db,
-    store: new ProfileMemoryLifecycleStore({ db, repository }),
+    store: profileOwnerFixture(db, lifecycle),
     proposalStore: { listByTarget: async () => [] },
     sourceReaders: {
       threadStore: { get: async () => null, list: async () => [] },

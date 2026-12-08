@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { setImmediate as yieldToIo } from 'node:timers/promises';
 import { isDiscoverableSourcePath } from '@cat-cafe/shared/scanner-discovery-pure';
 import { publishedTasteSnapshot } from '../taste/services/PublishedTasteSnapshot.js';
@@ -14,6 +14,11 @@ export interface PublishedDocumentSnapshot {
   files: Map<string, string>;
   read(path: string): Promise<string | null>;
   scan(paths?: string[]): Promise<ScannedEvidence[]>;
+}
+
+/** Translate native scanner paths only when using them as Git tree keys. */
+export function toPublishedDocumentPath(path: string): string {
+  return sep === '\\' ? path.replaceAll(sep, '/') : path;
 }
 
 /** Publication is Git truth; the index owns only a recoverable checkpoint of it. */

@@ -5,6 +5,7 @@ import { basename, isAbsolute, relative, resolve } from 'node:path';
 import type { EntityConflictContext, EntityConflictResolutionRequest } from '@cat-cafe/shared';
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import type { VectorIndexWriter } from './commit-store-vectors.js';
 import { computeConsumptionPrior } from './consumption-prior.js';
 import { chineseDocumentWords, rankChineseDocumentBackfillRows } from './document-lexical-recall.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
@@ -32,8 +33,8 @@ import {
   rankLexicalBackfillRows,
   splitLexicalBackfillWords,
 } from './lexical-backfill.js';
-import { runMemoryRead, runMemoryVectorRepack } from './MemoryProcess.js';
-import type { EmbeddingSnapshot, MemoryProcessJob } from './memory-process-protocol.js';
+import { runMemoryEntityApproval, runMemoryRead, runMemoryVectorRepack } from './MemoryProcess.js';
+import type { EmbeddingSnapshot, EntityApprovalPublication, MemoryProcessJob } from './memory-process-protocol.js';
 import { searchMessagePassages } from './message-passage-search.js';
 import type { MessagePassageSearchExecution, MessagePassageSearchOptions } from './message-passage-search-types.js';
 import { readMessagePassageState } from './message-passage-state.js';
@@ -46,7 +47,7 @@ import { publishEntityMentions, recoverEntityMentionProjections } from './publis
 import { applyPullOnlyDownrank } from './pull-only-ranking.js';
 import { computeRecencyDecay } from './recency-decay.js';
 import { repackPassageVectors, type VectorRepackResult } from './repack-passage-vectors.js';
-import { applyMigrations } from './schema.js';
+import { applyMigrations, CURRENT_SCHEMA_VERSION } from './schema.js';
 import { createSearchEmbeddingCapability, type SearchEmbeddingCapability } from './search-embedding-capability.js';
 import type { VectorStore } from './VectorStore.js';
 import { vectorIdentityMatches } from './vector-generation-identity.js';
@@ -206,6 +207,7 @@ export interface EmbedDeps {
 }
 
 export interface SqliteEvidenceStoreOptions {
+  vectorWriter?: VectorIndexWriter;
   sourceRoot?: string;
   sourceRef?: string;
   /** @internal A child opens an existing schema without migrating or recursively dispatching. */
@@ -243,6 +245,7 @@ function deletePassageVectors(db: Database.Database, rows: PassageVectorDeleteRo
 export class SqliteEvidenceStore implements IEvidenceStore {
   private db: Database.Database | null = null;
   private readonly dbPath: string;
+  readonly vectorWriter?: VectorIndexWriter;
   private embedDeps?: EmbedDeps;
   // Standalone stores may own an already prepared corpus. IndexBuilder claims
   // responsibility by invalidating this process-local capability before use.
@@ -252,6 +255,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   private readonly onVectorSearchDegrade: (record: VectorSearchDegradeRecord) => void;
   private readonly onMessageVectorStart?: SqliteEvidenceStoreOptions['onMessageVectorStart'];
   private detachReadDiagnostics?: () => void;
+  initialDocumentIndexPending = false;
   private initialization?: Promise<void>;
   private sourceRoot?: string;
   private sourceRef?: string;
@@ -261,6 +265,7 @@ export class SqliteEvidenceStore implements IEvidenceStore {
 
   constructor(dbPath: string, embedDeps?: EmbedDeps, options?: SqliteEvidenceStoreOptions) {
     this.dbPath = dbPath === ':memory:' ? dbPath : resolve(dbPath);
+    this.vectorWriter = options?.vectorWriter;
     this.workerMode = options?.workerMode;
     this.readDiagnostics = options?.readDiagnostics;
     this.onVectorSearchDegrade = options?.onVectorSearchDegrade ?? publishVectorSearchDegrade;
@@ -384,7 +389,9 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     if (!this.workerMode) {
       // Existing source triggers can run during schema repair itself.
       prepareGenerationInvalidationConnection(this.db);
-      applyMigrations(this.db);
+      const schema = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'schema_version'").get();
+      const version = schema ? Number(this.db.prepare('SELECT MAX(version) FROM schema_version').pluck().get()) : 0;
+      if (version <= CURRENT_SCHEMA_VERSION) applyMigrations(this.db);
       prepareGenerationInvalidationConnection(this.db);
       try {
         this.detachReadDiagnostics = this.readDiagnostics?.(this.db);
@@ -424,6 +431,17 @@ export class SqliteEvidenceStore implements IEvidenceStore {
   ): Promise<string | null> {
     this.ensureOpen();
     return this.entityRegistry?.proposalEffectProof(entityId, proposalId, ownerUserId) ?? null;
+  }
+
+  async publishEntityApproval(input: EntityApprovalPublication): Promise<void> {
+    if (this.usesIsolatedProcesses()) {
+      return this.writeQueue.enqueue(() =>
+        runMemoryEntityApproval({ kind: 'publish-entity-approval', dbPath: this.dbPath, ...input }),
+      );
+    }
+    return input.operation === 'entities'
+      ? this.upsertEntities(input.entities, input.context)
+      : this.resolveEntityConflict(input.incoming, input.resolution, input.context);
   }
 
   async getEntity(entityId: string): Promise<EntityRecord | null> {
@@ -836,6 +854,17 @@ export class SqliteEvidenceStore implements IEvidenceStore {
 
   async searchWithMeta(query: string, options?: SearchOptions): Promise<EvidenceSearchExecution> {
     this.ensureOpen();
+    if (
+      this.initialDocumentIndexPending &&
+      options?.scope !== 'threads' &&
+      options?.scope !== 'sessions' &&
+      options?.kind !== 'thread' &&
+      options?.kind !== 'session' &&
+      !options?.threadId
+    ) {
+      throwIfSearchCancelled(options);
+      return { items: [], meta: { degraded: true, degradeReason: 'document_index_initializing' } };
+    }
     if (this.usesIsolatedProcesses()) {
       throwIfSearchCancelled(options);
       const { signal, ...serialized } = options ?? {};

@@ -84,6 +84,24 @@ export class FileProfileRepository {
     return resolve(this.profileDir(userId), LEGACY_PROFILE_CAPSULE_RELATIVE_PATH);
   }
 
+  capsuleWritePath(userId: string): string {
+    const canonical = this.capsulePath(userId);
+    const legacy = this.legacyCapsulePath(userId);
+    return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
+  }
+
+  ownerActionLockKey(userId: string, memoryId: string): string | null {
+    // The lock keeps one identity even when the existing Capsule uses the legacy filename.
+    if (memoryId === 'capsule') return this.capsulePath(userId);
+    if (memoryId === 'corpus') return this.corpusPath(userId);
+    if (!memoryId.startsWith('primer:')) return null;
+    try {
+      return this.primerPathForRelationship(userId, memoryId.slice('primer:'.length));
+    } catch {
+      return null;
+    }
+  }
+
   resolveCapsuleTarget(userId: string, targetPath: string): string {
     if (targetPath !== PROFILE_CAPSULE_RELATIVE_PATH) throw new Error('Invalid capsule target');
     return this.capsulePath(userId);

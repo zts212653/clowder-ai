@@ -3,7 +3,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function initializeGitFixture(directory) {
@@ -238,9 +238,7 @@ describe('MaterializationService', () => {
     });
     await queue.transition(marker.id, 'approved');
     const result = await service.materialize(marker.id);
-    // Must be docs/research/ not docs/researchs/
-    assert.ok(result.outputPath.includes('/research/'), `Expected /research/ in ${result.outputPath}`);
-    assert.ok(!result.outputPath.includes('/researchs/'), `Must not contain /researchs/ in ${result.outputPath}`);
+    assert.equal(basename(dirname(result.outputPath)), 'research');
   });
 
   it('never materializes private product diaries into Git-backed docs', async () => {
@@ -470,8 +468,9 @@ describe('MaterializationService', () => {
     assert.equal(result.reindexed, true);
 
     // Collection store has the evidence row
-    const collAnchor = `domain:finance:doc/lessons/lesson-${marker.id}`;
+    const collAnchor = `domain:finance:doc/${join('lessons', `lesson-${marker.id}`)}`;
     const collItem = await collStore.getByAnchor(collAnchor);
+    await collStore.close();
     assert.ok(collItem, 'evidence row should be in collection store');
 
     // Project builder was NOT called

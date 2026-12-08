@@ -20,11 +20,13 @@ export interface CurationProvider {
   accountIdentity?: string;
   service: Pick<AgentService, 'invoke'>;
   options?: AgentServiceOptions;
+  readOpeningCapsule?: import('../cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader;
 }
 interface LunaClientDeps {
   resolveService: () => CurationProvider;
   workingDirectory: string;
   db?: Database.Database;
+  takeSession?: import('./summary-compaction-effects.js').SummaryWriter['takeSession'];
   ownerUserId?: string;
   isSourceReadable?: (threadId: string, messageId: string) => Promise<boolean>;
   logger: { info: (text: string) => void; error: (text: string) => void };
@@ -77,7 +79,11 @@ export function createLunaCurationClient(deps: LunaClientDeps) {
         ).every(Boolean)
       )
         return null;
-      const prior = deps.db ? takeCurationSession(deps.db, owner, input.threadId) : undefined;
+      const prior = deps.takeSession
+        ? await deps.takeSession(input.threadId, signal)
+        : deps.db
+          ? takeCurationSession(deps.db, owner, input.threadId)
+          : undefined;
       const oldIds =
         deps.db && isCanonicalThreadOverview(deps.db, owner, input.threadId, input.previousSummary)
           ? overviewSourceIds(input.previousSummary, input.threadId)

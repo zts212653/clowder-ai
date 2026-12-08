@@ -81,7 +81,7 @@ function sameScope(left: RecallScopeV1, right: RecallScopeV1): boolean {
 export class MemoryCuePlaneService {
   constructor(
     private readonly registry: MemoryCueResolverRegistry,
-    private readonly episodeStore?: { append(event: MemoryCueEventInput): unknown },
+    private readonly episodeStore?: { appendIsolated(event: MemoryCueEventInput): Promise<unknown> },
   ) {}
 
   async resolve(input: ResolveMemoryCueInput): Promise<MemoryCueResolution> {
@@ -199,13 +199,11 @@ export class MemoryCuePlaneService {
         )
         .digest('hex')
         .slice(0, 40);
-      await Promise.resolve(
-        this.episodeStore.append({
-          ...receipt.event,
-          eventId: `memory-cue-presented-${digest}`,
-          idempotencyKey: `memory-cue-presented-${digest}`,
-        }),
-      );
+      await this.episodeStore.appendIsolated({
+        ...receipt.event,
+        eventId: `memory-cue-presented-${digest}`,
+        idempotencyKey: `memory-cue-presented-${digest}`,
+      });
     }
   }
 

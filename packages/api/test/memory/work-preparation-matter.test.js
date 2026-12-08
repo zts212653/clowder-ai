@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createMemoryCueRuntime } from '../../dist/domains/memory/cue/createMemoryCueRuntime.js';
 import { matterPreparationFixture } from '../helpers/work-preparation-matter-fixture.js';
 
 test('preparation keeps a thread-only summary and records its interpretation without claiming an original read', async (t) => {
@@ -61,4 +62,89 @@ test('a prepared Matter returns every supporting condition beyond twelve and rec
     ['presented', 'drilled'],
   );
   for (const receipt of receipts) assert.deepEqual(receipt.readDetails.entries, actual);
+});
+
+test('prepared and historical drills use the bound consumer and stop when the memory plugin is unavailable', async (t) => {
+  const f = await matterPreparationFixture(t);
+  const prepared = await f.prepare();
+  const [pointer] = prepared.json().pointers;
+  const firstRead = await f.app.inject({
+    method: 'POST',
+    url: '/api/callbacks/memory-cues/drill',
+    payload: { handle: pointer.readRef.handle, requestId: 'first-presented-drill' },
+  });
+  assert.equal(firstRead.statusCode, 200, firstRead.body);
+  f.pluginCalls.length = 0;
+  const [receipt] = f.episodes.listByCue(f.actor.userId, pointer.cueId);
+  const request = {
+    scope: f.scope,
+    consumerCatId: f.auth.catId,
+    family: 'matter',
+    anchor: receipt.sourceAnchor,
+    expectedRevision: receipt.sourceRevision,
+  };
+  const runtime = createMemoryCueRuntime({
+    ownerUserId: f.actor.userId,
+    episodeStore: f.episodes,
+    readMatterDrill: f.readMatterDrill,
+    messageStore: {},
+    profileRepository: {},
+    evidenceStore: {},
+    eventStore: {},
+    entityRegistry: {},
+    tasteRepository: {},
+    handles: {},
+    autoDreamStore: {},
+    projectDocsRoot: process.cwd(),
+  });
+  const historical = () => runtime.sourceReader.read(request);
+  const fromPreparation = () => f.service.read({ ...request, opportunityId: receipt.opportunityId });
+  for (const read of [historical, fromPreparation]) {
+    const result = await read();
+    assert.equal(result.status, 'ok');
+    assert.equal(result.payload.entries.length, 13);
+  }
+  assert.deepEqual(
+    f.pluginCalls.map(({ operation, caller }) => [
+      operation,
+      caller.userId,
+      caller.catId,
+      caller.threadId,
+      caller.invocationId,
+      caller.memoryPublicReply,
+    ]),
+    Array(2).fill(['matter.read_receipt', f.auth.userId, f.auth.catId, f.auth.threadId, f.auth.invocationId, true]),
+  );
+
+  assert.equal(
+    (await runtime.sourceReader.read({ ...request, consumerCatId: 'unbound-fixture-cat' })).status,
+    'not_available',
+  );
+  assert.equal(
+    (await f.service.read({ ...request, consumerCatId: 'unbound-fixture-cat', opportunityId: receipt.opportunityId }))
+      .status,
+    'not_available',
+  );
+  assert.equal(f.pluginCalls.length, 2);
+
+  const unavailable = { status: 'not_available', invalidationReason: 'scope_revoked' };
+  f.state.pluginDisabled = true;
+  for (const read of [historical, fromPreparation]) await assert.rejects(read);
+  const retry = () =>
+    f.app.inject({
+      method: 'POST',
+      url: '/api/callbacks/memory-cues/drill',
+      payload: { handle: pointer.readRef.handle, requestId: 'retry-after-enable' },
+    });
+  const unavailableRead = await retry();
+  assert.equal(unavailableRead.statusCode, 503, unavailableRead.body);
+  assert.deepEqual(unavailableRead.json(), { error: 'source_read_failed', retryable: true });
+  assert.equal(
+    f.episodes.listByCue(f.actor.userId, pointer.cueId).some((row) => row.invalidationReason),
+    false,
+  );
+  f.state.pluginDisabled = false;
+  assert.equal((await retry()).statusCode, 200);
+  f.history.createdBy = 'revoked-fixture-owner';
+  for (const read of [historical, fromPreparation]) assert.deepEqual(await read(), unavailable);
 });

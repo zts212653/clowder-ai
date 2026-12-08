@@ -53,5 +53,7 @@ export interface InventorySnapshotSelection {
   readonly pluginId?: string;
   readonly pluginInstanceId?: string;
   readonly currentOnly?: boolean;
+  /** Include installed packages for the selected plugin, including releases no longer current. */
+  readonly includeRetainedPackages?: boolean;
   readonly packageDigests?: readonly string[];
 }
