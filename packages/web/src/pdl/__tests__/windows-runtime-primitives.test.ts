@@ -59,6 +59,31 @@ function setup() {
 }
 
 describe('Windows PDL primitives', () => {
+  it('marks only the current menu item with a decorative check', () => {
+    const context = createContext({
+      PDL_COMPONENTS: {},
+      ENGINE_PARTS: {},
+      h: String,
+      actAttrs: () => '',
+      scrollRows: () => '',
+      toastHtml() {},
+      undoBar() {},
+      copyFlash() {},
+      engineBack() {},
+      mdLite() {},
+    });
+    for (const file of ['icons.js', 'overlays.js']) runInContext(library(file), context, { filename: file });
+    const host = document.createElement('div');
+    host.innerHTML = runInContext(
+      "menuHtml({ items: [{ label: 'Current project', sub: '/project', cur: true }, { label: 'Other folder' }] })",
+      context,
+    );
+    const [current, other] = [...host.querySelectorAll('[role="menuitem"]')];
+    expect(current.getAttribute('aria-current')).toBe('true');
+    expect(current.querySelector('.menu-current[data-i="check"][aria-hidden="true"]')).not.toBeNull();
+    expect(other.querySelector('.menu-current')).toBeNull();
+  });
+
   it('keeps the mention outside the time and row actions swap while retaining the second row', () => {
     const { host, draw } = setup();
     host.innerHTML = draw(
