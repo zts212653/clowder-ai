@@ -122,6 +122,10 @@ export function createAgentAdapterV2Access(
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
+  const activeWorkPorts = new WeakMap<
+    AbortSignal,
+    NonNullable<AgentAdapterNativeRuntime['prepareActiveWorkContinuation']>
+  >();
   const discoveryTransport = (ref: Ref, lifetime: AbortSignal) =>
     discoveryTransports.get(lifetime)?.get(sessionImplementationKey(ref));
 
@@ -208,6 +212,13 @@ export function createAgentAdapterV2Access(
     if (action === 'startTurn' && selection?.transport.startTurnDeadlineAtWorker)
       workerResponseDeadlines.set(signal, startDeadline);
     else startDeadline();
+    if (
+      action === 'startTurn' &&
+      selection &&
+      hostContext?.action === 'startTurn' &&
+      hostContext.prepareActiveWorkContinuation
+    )
+      activeWorkPorts.set(signal, hostContext.prepareActiveWorkContinuation);
     let subscription: ReturnType<typeof addAbortListener> | undefined;
     const aborted = new Promise<never>((_, reject) => {
       subscription = addAbortListener(signal, () => reject(signal.reason));
@@ -228,6 +239,7 @@ export function createAgentAdapterV2Access(
     ]).finally(() => {
       clearTimeout(timer);
       workerResponseDeadlines.delete(signal);
+      activeWorkPorts.delete(signal);
       subscription?.[Symbol.dispose]();
     });
     signal.throwIfAborted();
@@ -273,7 +285,13 @@ export function createAgentAdapterV2Access(
             signal.throwIfAborted();
             workerResponseDeadlines.get(signal)?.();
           }
-          const ports = projectAgentAdapterPorts(entry, action, signal, nativeRuntime);
+          const activeWork = action === 'startTurn' ? activeWorkPorts.get(signal) : undefined;
+          const ports = projectAgentAdapterPorts(
+            entry,
+            action,
+            signal,
+            activeWork ? { ...nativeRuntime, prepareActiveWorkContinuation: activeWork } : nativeRuntime,
+          );
           return runtime.invoke(instance.pluginInstanceId, agentAdapterActionName(declaration, entry, action), params, {
             signal,
             ...(ports ? { nativeRuntime: ports } : {}),

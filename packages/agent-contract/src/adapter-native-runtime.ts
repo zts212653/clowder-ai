@@ -167,6 +167,18 @@ export const agentAdapterContinuationRequestSchema = z.strictObject({
     .max(2_048)
     .refine((value) => value.trim().length > 0 && !value.includes('\0')),
 });
+export const agentAdapterActiveWorkContinuationSchema = z.strictObject({
+  runtimeSessionId: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((id) => id === id.trim() && !id.includes('\0')),
+  eventId: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((id) => id === id.trim() && !id.includes('\0')),
+});
 export const agentAdapterFileRequestSchema = z.strictObject({
   resourceId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
   path: z
@@ -234,6 +246,10 @@ export interface AgentAdapterNativeRuntime {
   ): Promise<{ ok: true }>;
   /** Persist the bounded follow-up before emitting it on the already admitted process. */
   recordContinuation?(input: z.infer<typeof agentAdapterContinuationRequestSchema>, signal: AbortSignal): Promise<void>;
+  prepareActiveWorkContinuation?(
+    input: z.infer<typeof agentAdapterActiveWorkContinuationSchema>,
+    signal: AbortSignal,
+  ): Promise<{ message: string; applicationContext: string } | undefined>;
   recordSessionFingerprint?(
     input: { hostSessionId: string; nativeSessionId: string; fingerprint: string },
     signal: AbortSignal,

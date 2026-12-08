@@ -1,10 +1,11 @@
 import {
-  agentAdapterContinuationRequestSchema,
-  agentAdapterFileRequestSchema,
-  agentAdapterProfileFileSchema,
   type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
+  agentAdapterActiveWorkContinuationSchema,
+  agentAdapterContinuationRequestSchema,
+  agentAdapterFileRequestSchema,
+  agentAdapterProfileFileSchema,
 } from '@clowder-ai/agent-contract';
 
 /** The resolver provides authorized ports; this projection narrows them to the current action. */
@@ -96,6 +97,10 @@ export function projectAgentAdapterPorts(
   }
   if (!legacy && action === 'startTurn') {
     ports.authorizeTurn = native.authorizeTurn?.bind(native);
+    const prepareActiveWork = native.prepareActiveWorkContinuation?.bind(native);
+    if (prepareActiveWork && capability?.nativeCompaction === true)
+      ports.prepareActiveWorkContinuation = (input, requested) =>
+        prepareActiveWork(agentAdapterActiveWorkContinuationSchema.parse(input), scopedSignal(requested));
     const record = native.recordContinuation?.bind(native);
     if (record)
       ports.recordContinuation = (input, requested) =>

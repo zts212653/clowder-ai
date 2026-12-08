@@ -6,6 +6,7 @@ import {
   resolveCliEffortOverride,
 } from '@cat-cafe/shared';
 import {
+  type AgentAdapterNativeRuntime,
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
   agentAdapterDescription,
@@ -28,6 +29,7 @@ import { HostProviderLaunchRejected } from '../../cats/services/agents/session-c
 import type { AgentMessage, LocalSessionReadInput } from '../../cats/services/types.js';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
 import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
@@ -136,6 +138,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         recordNativeServedModel?: (facts: NativeServedModel) => void;
         recordNativeGeneratedImage?: (block: RichMediaGalleryBlock) => void;
         generatedImageUploadDir?: string;
+        prepareActiveWorkContinuation?: AgentAdapterNativeRuntime['prepareActiveWorkContinuation'];
       }
     | {
         action: 'catalog';
@@ -632,9 +635,41 @@ export function createAgentAdapterSessionProvider(
       const prepare = hostOptions?.beforeProviderLaunch;
       const openedEffort = binding.scope.config?.effort;
       const portableRef = portable?.portableRef;
+      const anchor = hostOptions?.recoveryAnchor;
+      const audit = hostOptions?.auditContext;
+      const nativeSessionId = binding.nativeId;
+      const activeWork =
+        portable?.acceptsNativeCompaction &&
+        nativeSessionId &&
+        prepare &&
+        anchor?.invocationId === turn.invocationId &&
+        audit?.invocationId === turn.invocationId &&
+        audit.threadId === anchor.threadId &&
+        !hostOptions?.liveCompanion &&
+        !hostOptions?.boundedWatcher &&
+        !hostOptions?.panelWatcher &&
+        !hostOptions?.memoryCuration
+          ? createActiveWorkContinuationRecorder({
+              anchor,
+              nativeSessionId,
+              record: prepare,
+              async assertCurrent() {
+                signal?.throwIfAborted();
+                lifetime.throwIfAborted();
+                await hostOptions?.assertSessionBindingCurrent?.();
+                if (bindings.get(sessionId) !== binding || binding.nativeId !== nativeSessionId)
+                  throw new HostProviderLaunchRejected('Compaction continuation lost its admitted session');
+              },
+            })
+          : undefined;
       const nativeLaunch =
         portable &&
-        projectNativeLaunch(portable.catId, hostOptions, options.requiredToolsPreflight, portable.acceptsNativeImages);
+        projectNativeLaunch(
+          portable.catId,
+          activeWork ? { ...hostOptions, beforeProviderLaunch: activeWork.recordInitial } : hostOptions,
+          options.requiredToolsPreflight,
+          portable.acceptsNativeImages,
+        );
       const stream = await (portable
         ? portable.invoke(
             'startTurn',
@@ -650,6 +685,7 @@ export function createAgentAdapterSessionProvider(
               roleId: portable.catId,
               model: liveModel ? preferences?.model : binding.scope.model,
               nativeSessionId: binding.nativeId,
+              ...(activeWork ? { prepareActiveWorkContinuation: activeWork.prepare } : {}),
               ...(portable.declaresRemoteHttp
                 ? {
                     roleId: portable.catId,

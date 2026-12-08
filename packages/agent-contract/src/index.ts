@@ -53,11 +53,11 @@ export type {
   AgentAdapterProcess,
 } from './adapter-native-runtime.js';
 export {
+  agentAdapterActiveWorkContinuationSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
   agentAdapterProfileFileSchema,
 } from './adapter-native-runtime.js';
-export type { AgentAdapterFileResource } from './adapter-v2-declaration.js';
 export {
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
@@ -69,6 +69,7 @@ export {
   agentAdapterV2EventSchema,
 } from './adapter-session.js';
 export { type AgentAdapterExtendedEvent, agentAdapterCompactionSchema } from './adapter-session-events.js';
+export type { AgentAdapterFileResource } from './adapter-v2-declaration.js';
 export {
   AGENT_ADAPTER_FILE,
   type AgentAdapterDeclaration,
