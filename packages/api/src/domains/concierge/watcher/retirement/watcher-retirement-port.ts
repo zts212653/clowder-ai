@@ -1,5 +1,5 @@
-import type { BoundedWatcherRunPort } from '../bounded-watcher-port.js';
 import { asJsonRecord } from '../../../../utils/json-record.js';
+import type { BoundedWatcherRunPort } from '../agent/bounded-watcher-port.js';
 import { watcherProviderOverrides } from '../watcher-provider-config.js';
 import { createWatcherRequestBoundary } from '../watcher-request-boundary.js';
 

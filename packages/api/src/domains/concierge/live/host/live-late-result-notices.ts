@@ -1,8 +1,8 @@
 import { type CatId, createCatId } from '@cat-cafe/shared';
-import type { LiveNativeClient } from '../live-native-port.js';
 import { messageFrom } from '../../../cats/services/stores/message-from.js';
 import type { IMessageStore, StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
 import { canViewMessage } from '../../../cats/services/stores/visibility.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { liveMessageDigest } from '../live-transcript.js';
 
 interface Pending {

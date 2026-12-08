@@ -395,7 +395,7 @@ export interface AgentMessage {
   /** Native tool facts retained in transcript events; separate from the bounded display summary. */
   toolRawPayload?: { rawInput?: unknown; rawOutput?: unknown; content?: unknown };
   /** Native completed-file result captured at event birth; never inferred from a later session directory. */
-  fileResultEvidence?: import('./session/native-file-result-evidence.js').NativeFileResultEvidence;
+  fileResultEvidence?: import('./session/file-evidence/native-file-result-evidence.js').NativeFileResultEvidence;
   /** F153 Phase J AC-J1: native provider tool call id; used to pair tool_use ↔ tool_result for real-duration spans.
    *  Provider transformers MUST inject this from raw payload when available (Claude tool_use.id,
    *  CatAgent tool_use_id, Codex item.id, etc). Providers without native id may omit; ToolSpanTracker treats
@@ -1091,7 +1091,7 @@ export interface AgentServiceOptions {
   /** Host-only observer for recall arguments received before the tool result. */
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
-  boundedWatcher?: import('../../concierge/watcher/bounded-watcher-port.js').BoundedWatcherRunPort;
+  boundedWatcher?: import('../../concierge/watcher/agent/bounded-watcher-port.js').BoundedWatcherRunPort;
   /** Invocation-bound panel tools only. Transport credentials stay in the Host. */
   panelWatcher?: import('../../concierge/watcher/panel/watcher-panel-tools.js').PanelWatcherRunPort;
   /** Host-only purpose for the fixed Codex memory plugin. No callback tools are issued. */
@@ -1140,7 +1140,7 @@ export interface AgentServiceOptions {
     readonly assertCurrent: () => void | Promise<void>;
   };
   /** F317 Host-only continuous companion port; no model-supplied configuration. */
-  liveCompanion?: import('../../concierge/live/live-native-port.js').LiveRunPort;
+  liveCompanion?: import('../../concierge/live/companion/live-native-port.js').LiveRunPort;
   /** Route-owned intent. Providers may project only explicit behavior intent onto native modes. */
   routeIntent?: AgentRouteIntent;
   /** Session ID to resume (optional) */

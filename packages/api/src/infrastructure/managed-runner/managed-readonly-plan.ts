@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { admitCodexNativeCapability } from './codex-native-compat/admission.js';
+import { admitCodexNativeCapability } from '../codex-native-compat/admission.js';
 
 export const READONLY_MAX_TIMEOUT_MS = 60_000;
 export const READONLY_OUTPUT_BYTES = 64 * 1024;

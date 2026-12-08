@@ -7,7 +7,7 @@ import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent
 import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';
-import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
+import { loopbackProxyEnvironment } from '../dist/utils/native-cli/loopback-proxy-environment.js';
 import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import './helpers/setup-cat-registry.js';
 

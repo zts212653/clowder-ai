@@ -5,9 +5,9 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
-import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
 import { loadCodexLiveFixtureArgs } from './fixtures/codex-native-policy-probe.mjs';
+import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 
 test(
   'installed native accepts idle application context and rejects empty input on an active turn',

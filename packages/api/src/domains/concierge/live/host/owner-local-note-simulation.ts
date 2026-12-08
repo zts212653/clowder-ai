@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createCatId } from '@cat-cafe/shared';
-import type { LiveNativeClient } from '../live-native-port.js';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ConciergeThreadService } from '../../ConciergeThreadService.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import type { LiveCompanionCall } from '../LiveCompanionCall.js';
 import type { LiveCompanionSessions } from '../LiveCompanionSessions.js';
 import { assertOwnerLocalNoteLabIsolation, type OwnerLocalNoteLabOptions } from './owner-local-note-lab.js';

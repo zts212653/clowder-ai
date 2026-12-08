@@ -1,6 +1,6 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterControlConnection, AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
-import type { JsonRecord } from '../../../utils/json-record.js';
+import type { JsonRecord } from '../../../../utils/json-record.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
 export class LiveStartupCancelledError extends Error {

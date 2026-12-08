@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDirectJsonRpcSession } from '../../../../dist/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../../../../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
 import { runCodexAppServerInitializedRpc } from '../../../helpers/codex-control-rpc.js';
 import { loadCodexEffectGuard } from '../../../helpers/declared-codex-exec.js';
 

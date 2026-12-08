@@ -1,10 +1,10 @@
 import { realpath } from 'node:fs/promises';
-import type { CliExecutionOwnerRef } from '../../../utils/cli-process-ownership.js';
-import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
-import { memoryOperationsThreadId } from '../../memory/MemoryOperationsThread.js';
-import { agentProfileKey } from '../../plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
-import { matchesAgentCallbackOwner } from '../../plugin/declared/agent-adapter/launch/agent-opening-process.js';
-import type { AgentAdapterV2HostContext } from '../../plugin/declared/agent-adapter-session-provider.js';
+import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownership.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { memoryOperationsThreadId } from '../../../memory/MemoryOperationsThread.js';
+import { agentProfileKey } from '../../../plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { matchesAgentCallbackOwner } from '../../../plugin/declared/agent-adapter/launch/agent-opening-process.js';
+import type { AgentAdapterV2HostContext } from '../../../plugin/declared/agent-adapter-session-provider.js';
 
 type PreparedRequest = NonNullable<AgentAdapterV2HostContext['nativeLaunch']>['beforeProviderLaunch'];
 

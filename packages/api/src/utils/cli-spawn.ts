@@ -36,10 +36,10 @@ import {
   cliExecutionOwnerRefFromEnvironment,
 } from './cli-process-ownership.js';
 import { invalidateCliCommand } from './cli-resolve.js';
-import { startCliSessionSpan } from './cli-session-span.js';
 import { resolveWindowsSpawnPlan } from './cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from './cli-supervised-process.js';
 import { prepareGuardedZshDirectory } from './guarded-zsh-directory.js';
+import { startCliSessionSpan } from './native-cli/cli-session-span.js';
 import { registerProcessActivity } from './process-activity-registry.js';
 
 export { resolveCliSupervisorNodeArgs } from './cli-supervised-process.js';

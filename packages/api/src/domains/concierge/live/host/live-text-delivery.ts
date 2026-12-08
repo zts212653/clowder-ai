@@ -1,5 +1,5 @@
-import type { LiveNativeClient } from '../live-native-port.js';
 import { companionTextDigest } from '../../../cats/services/stores/companion-submission-state.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { bounded } from '../live-call-async.js';
 import type { LiveCompanionCallOptions } from '../live-call-options.js';
 import { liveMessageDigest, persistLiveUserText } from '../live-transcript.js';

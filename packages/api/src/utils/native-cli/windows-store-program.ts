@@ -4,8 +4,8 @@ import { createReadStream } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { windowsPowerShellEnv, windowsPowerShellPath } from '../config/win32-fs-security.js';
-import { pathsEqual } from './project-path.js';
+import { windowsPowerShellEnv, windowsPowerShellPath } from '../../config/win32-fs-security.js';
+import { pathsEqual } from '../project-path.js';
 
 type StoreProgram = {
   packageName: string;

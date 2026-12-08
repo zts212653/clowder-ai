@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { LiveNativeClient } from '../src/domains/concierge/live/live-native-port.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { ConciergeThreadService } from '../src/domains/concierge/ConciergeThreadService.js';
+import type { LiveNativeClient } from '../src/domains/concierge/live/companion/live-native-port.js';
 import { LiveBoundaryContexts } from '../src/domains/concierge/live/host/live-boundary-contexts.js';
 import { LiveContextGate } from '../src/domains/concierge/live/host/live-controlled-context.js';
 import { bindLiveRecoveryHost } from '../src/domains/concierge/live/host/live-recovery-binding.js';

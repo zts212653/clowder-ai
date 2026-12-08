@@ -476,7 +476,7 @@ test('a corrupted controller birth keeps the execution protected', { skip: !isWi
 });
 
 const { createDirectJsonRpcSession } = await import(
-  new URL('../dist/infrastructure/direct-json-rpc-session.js', import.meta.url)
+  new URL('../dist/infrastructure/managed-runner/direct-json-rpc-session.js', import.meta.url)
 );
 
 // Seam 2: a direct app_server session of the turn starts in a linked host, like spawnCli does; a

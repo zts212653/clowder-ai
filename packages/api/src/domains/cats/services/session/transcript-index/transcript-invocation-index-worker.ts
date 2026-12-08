@@ -2,9 +2,9 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InvocationTrajectorySummary } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import { materializeFilesTouched, type TranscriptFileTouch } from '../file-evidence/transcript-file-touches.js';
 import { normalizeTranscriptEvent } from '../TranscriptEventEnvelope.js';
 import type { TranscriptEvent } from '../TranscriptReader.js';
-import { materializeFilesTouched, type TranscriptFileTouch } from '../transcript-file-touches.js';
 import { projectRequestGenerationEvidence } from './request-generation-evidence.js';
 import { updateCanonicalInvocationIndex } from './transcript-invocation-canonical-index.js';
 import {

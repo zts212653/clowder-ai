@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createDirectJsonRpcSession } from '../src/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../src/infrastructure/managed-runner/direct-json-rpc-session.js';
 
 test('Windows direct carrier preserves the CMD fallback shell', { skip: process.platform !== 'win32' }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'codex-native-cmd-'));

@@ -15,7 +15,7 @@ import {
 } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
 import { requireLegacyNodeReplConsent } from '../../domains/runtime-interaction/codex-node-repl-migration-consent.js';
-import { loopbackProxyEnvironment } from '../../utils/loopback-proxy-environment.js';
+import { loopbackProxyEnvironment } from '../../utils/native-cli/loopback-proxy-environment.js';
 import { pathsEqual } from '../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../utils/windows-provider-host.js';
 import { prepareMemberSharedHttpMcp } from '../capabilities/agent-mcp/native-member-mcp-sources.js';

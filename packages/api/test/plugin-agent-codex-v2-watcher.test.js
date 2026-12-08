@@ -3,13 +3,13 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
   watcherPanelTurnPort,
   watcherTurnPort,
-} from '../dist/domains/concierge/watcher/watcher-adapter-ports.js';
-import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
+} from '../dist/domains/concierge/watcher/agent/watcher-adapter-ports.js';
 import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 

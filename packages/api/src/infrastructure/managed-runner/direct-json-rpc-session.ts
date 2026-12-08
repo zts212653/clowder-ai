@@ -1,16 +1,16 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
-import { observeCliExecutionProcess } from '../utils/CliExecutionObservation.js';
-import { CliExitOutputDrain } from '../utils/CliExitOutputDrain.js';
-import type { CliExecutionOwnerRef } from '../utils/cli-process-ownership.js';
-import { buildChildEnv } from '../utils/cli-spawn.js';
-import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
-import { buildUnixSupervisedSpawnPlan } from '../utils/cli-supervised-process.js';
-import { isParseError, parseNDJSON } from '../utils/ndjson-parser.js';
-import { excerptSanitizedStderr } from '../utils/sanitize-cli-stderr.js';
-import { createStderrTail, type StderrTail } from '../utils/stderr-tail.js';
-import { type WindowsProviderHost, windowsProviderHostScopeFor } from '../utils/windows-provider-host.js';
+import { observeCliExecutionProcess } from '../../utils/CliExecutionObservation.js';
+import { CliExitOutputDrain } from '../../utils/CliExitOutputDrain.js';
+import type { CliExecutionOwnerRef } from '../../utils/cli-process-ownership.js';
+import { buildChildEnv } from '../../utils/cli-spawn.js';
+import { resolveWindowsSpawnPlan } from '../../utils/cli-spawn-win.js';
+import { buildUnixSupervisedSpawnPlan } from '../../utils/cli-supervised-process.js';
+import { isParseError, parseNDJSON } from '../../utils/ndjson-parser.js';
+import { excerptSanitizedStderr } from '../../utils/sanitize-cli-stderr.js';
+import { createStderrTail, type StderrTail } from '../../utils/stderr-tail.js';
+import { type WindowsProviderHost, windowsProviderHostScopeFor } from '../../utils/windows-provider-host.js';
 
 /** Bounded stderr kept per session for exit diagnostics. */
 const DIRECT_STDERR_TAIL_CHARS = 8192;

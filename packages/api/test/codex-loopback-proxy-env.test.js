@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
+import { loopbackProxyEnvironment } from '../dist/utils/native-cli/loopback-proxy-environment.js';
 
 const loopback = ['localhost', '127.0.0.1', '::1'];
 

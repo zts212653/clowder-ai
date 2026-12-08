@@ -234,7 +234,9 @@ test('native explicit exit 124 is a command exit, not an owned timeout', live, a
 });
 
 test('native post-admission cleanup failure returns completion without a second admission', live, async (t) => {
-  const { runManagedReadonlyCommand } = await import('../dist/infrastructure/managed-readonly-command.js');
+  const { runManagedReadonlyCommand } = await import(
+    '../dist/infrastructure/managed-runner/managed-readonly-command.js'
+  );
   const originalRm = fsPromises.rm;
   let home;
   t.mock.method(fsPromises, 'rm', async (path, options) => {

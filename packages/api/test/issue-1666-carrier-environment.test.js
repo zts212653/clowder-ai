@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
 
 function ambient(t, key, value) {
   const previous = process.env[key];

@@ -8,8 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createExitedCliExecutionRecovery } from '../dist/domains/cats/services/agents/invocation/ExitedCliExecutionRecovery.js';
 import { InvocationOwnerReaper } from '../dist/domains/cats/services/agents/invocation/InvocationOwnerReaper.js';
 import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
 import { getCliExecutionExit } from '../dist/utils/CliExecutionObservation.js';
 
 test('real direct carrier produces exact exit evidence consumed by the existing owner reaper', async () => {

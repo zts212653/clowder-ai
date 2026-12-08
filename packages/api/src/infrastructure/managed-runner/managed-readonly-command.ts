@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import type { SpawnAdmission, WakeWhenResult } from '../managed-runner.js';
 import { createDirectJsonRpcSession } from './direct-json-rpc-session.js';
 import { readonlyCodexExecutable, readonlyCommandPlan, readonlyEnvironment } from './managed-readonly-plan.js';
-import type { SpawnAdmission, WakeWhenResult } from './managed-runner.js';
 
 type Envelope = Record<string, unknown>;
 function record(value: unknown): Envelope | undefined {

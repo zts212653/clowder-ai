@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
-import { verifyWindowsStoreProgram } from '../utils/windows-store-program.js';
+import { verifyWindowsStoreProgram } from '../utils/native-cli/windows-store-program.js';
 
 const desktopProgram = {
   packageName: 'OpenAI.Codex',

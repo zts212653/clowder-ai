@@ -1,4 +1,4 @@
-import type { LiveNativeClient } from '../live-native-port.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { liveInitialItems, liveRealtimePrompt } from '../live-conversation-context.js';
 
 export function startLiveRealtime(input: {

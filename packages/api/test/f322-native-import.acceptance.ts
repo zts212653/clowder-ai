@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
-import { createDirectJsonRpcSession } from '../src/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../src/infrastructure/managed-runner/direct-json-rpc-session.js';
 import type { LocalSessionMetadata } from '../src/domains/cats/services/types.js';
 import { setupCodexNativeControls } from './helpers/codex-native-control-fixture.js';
 

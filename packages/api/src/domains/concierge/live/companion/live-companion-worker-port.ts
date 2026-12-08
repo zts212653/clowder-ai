@@ -1,12 +1,12 @@
 import { isProviderSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
-import { type LiveRunPort, LiveStartupCancelledError } from '../live-native-port.js';
 import type {
   LiveProviderInputOutcome,
   PreparedProviderRequestV1,
   ProviderRequestGenerationCommitV1,
 } from '../../../cats/services/types.js';
 import { deferred } from '../live-call-async.js';
+import { type LiveRunPort, LiveStartupCancelledError } from './live-native-port.js';
 
 const LIVE_CONTEXT_TRIGGER =
   'The Host attached source-linked context at its original trust level. Continue this call; this is not a new user request.';

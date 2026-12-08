@@ -1,7 +1,7 @@
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { PanelWatcherRunPort } from '../panel/watcher-panel-tools.js';
 import type { BoundedWatcherNativeClient, BoundedWatcherRunPort } from './bounded-watcher-port.js';
-import type { PanelWatcherRunPort } from './panel/watcher-panel-tools.js';
 
 type Watcher = NonNullable<AgentAdapterNativeRuntime['watcher']>;
 type History = Parameters<NonNullable<Watcher['beforeTurn']>>[0]['history'];

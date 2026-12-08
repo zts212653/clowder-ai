@@ -289,7 +289,7 @@ import { TtsRegistry } from './domains/cats/services/tts/TtsRegistry.js';
 import { startTtsCacheCleaner } from './domains/cats/services/tts/tts-cache-cleaner.js';
 import { initVoiceBlockSynthesizer } from './domains/cats/services/tts/VoiceBlockSynthesizer.js';
 import type { AgentService, ClaudeCompactionHooksFactory } from './domains/cats/services/types.js';
-import { isNativeRealtimeCompanionDeployment } from './domains/concierge/live/live-realtime-feature.js';
+import { isNativeRealtimeCompanionDeployment } from './domains/concierge/live/companion/live-realtime-feature.js';
 import { EntrustedWorkHumanTerminalService } from './domains/growing/EntrustedWorkHumanTerminalService.js';
 import {
   type EntrustedWorkChangeReason,

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { JsonRecord } from '../../../../utils/json-record.js';
-import type { LiveNativeClient } from '../live-native-port.js';
 import type { LiveReturnProjection } from '../../../cats/services/stores/ports/MessageStore.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { record } from '../live-call-async.js';
 
 interface QualifiedInput {

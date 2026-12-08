@@ -1,6 +1,6 @@
 import type { WatcherSurfaceRetirement } from '@cat-cafe/shared';
-import type { BoundedWatcherNativeClient } from '../bounded-watcher-port.js';
 import { asJsonRecord } from '../../../../utils/json-record.js';
+import type { BoundedWatcherNativeClient } from '../agent/bounded-watcher-port.js';
 
 /** Full, positive history proof; missing target, malformed/unknown history and foreign tails are never empty. */
 export function watcherRetirementClient(

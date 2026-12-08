@@ -4,8 +4,8 @@
 // and the #4922 owner-local-note simulation, without editing either.
 import { resolve } from 'node:path';
 import { type CompanionIdentitySnapshotV1, createCatId, createCompanionIdentitySnapshot } from '@cat-cafe/shared';
-import type { LiveNativeClient } from '../../src/domains/concierge/live/live-native-port.js';
 import { MessageStore, type StoredMessage } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
+import type { LiveNativeClient } from '../../src/domains/concierge/live/companion/live-native-port.js';
 import { LiveCompanionCall } from '../../src/domains/concierge/live/LiveCompanionCall.js';
 
 export const OWNER = 'owner';

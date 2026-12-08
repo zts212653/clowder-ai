@@ -4,7 +4,7 @@ import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
-import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/desktop-native-history-root.js';
+import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/native-cli/desktop-native-history-root.js';
 import type {
   ContextSourceAdmission,
   ContextSourceDecision,

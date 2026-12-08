@@ -6,13 +6,13 @@ import type { AgentAdapterFileResource } from '@clowder-ai/agent-contract';
 import { appendCatCafeGithubWriteRouting } from '../../domains/cats/services/agents/invocation/native-session/github-write-routing.js';
 import type { PreparedProviderRequestV1 } from '../../domains/cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../domains/concierge/live/companion/live-companion-worker-port.js';
-import type { LiveRunPort } from '../../domains/concierge/live/live-native-port.js';
+import type { LiveRunPort } from '../../domains/concierge/live/companion/live-native-port.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
   watcherPanelTurnPort,
   watcherTurnPort,
-} from '../../domains/concierge/watcher/watcher-adapter-ports.js';
+} from '../../domains/concierge/watcher/agent/watcher-adapter-ports.js';
 import type { ResolveAgentAdapterV2Transport } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import type { createAgentGeneratedImagePort } from '../../domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentInteractionPort } from '../../domains/plugin/declared/agent-adapter/agent-interaction-port.js';

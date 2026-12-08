@@ -1,4 +1,4 @@
-import type { LiveNativeClient } from '../live-native-port.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { bounded } from '../live-call-async.js';
 
 /** End only the native work already bound to this call; never replace its session. */

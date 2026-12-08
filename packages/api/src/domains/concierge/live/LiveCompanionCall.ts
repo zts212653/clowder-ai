@@ -1,12 +1,12 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { JsonRecord } from '../../../utils/json-record.js';
-import type { LiveNativeClient, LiveRunPort } from './live-native-port.js';
-import { LiveStartupCancelledError } from './live-native-port.js';
 import type { FreshnessReadableMessage } from '../../cats/services/freshness/freshness-unseen-source.js';
 import type {
   HostTextSubmission,
   HostVoiceObservation,
 } from '../../plugin/desktop-window-runtime/companion-private-wire.js';
+import type { LiveNativeClient, LiveRunPort } from './companion/live-native-port.js';
+import { LiveStartupCancelledError } from './companion/live-native-port.js';
 import { LiveBoundaryContexts } from './host/live-boundary-contexts.js';
 import { recordCallTranscript } from './host/live-call-transcript.js';
 import { LiveContextGate, type LiveContextScope, type LiveControlledContext } from './host/live-controlled-context.js';

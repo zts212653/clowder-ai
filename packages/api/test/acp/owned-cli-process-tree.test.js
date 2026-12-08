@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
+import { createDirectJsonRpcSession } from '../../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
 import { isProcessAlive } from '../helpers/process-liveness.js';
 
 async function waitUntil(predicate, timeoutMs = 2_000) {

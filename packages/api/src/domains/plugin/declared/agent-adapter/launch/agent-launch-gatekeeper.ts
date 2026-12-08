@@ -10,7 +10,7 @@ import { resolveAccountStoreTopology } from '../../../../../config/account-store
 import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
-import { startCliSessionSpan } from '../../../../../utils/cli-session-span.js';
+import { startCliSessionSpan } from '../../../../../utils/native-cli/cli-session-span.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../../utils/cli-spawn-win.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';

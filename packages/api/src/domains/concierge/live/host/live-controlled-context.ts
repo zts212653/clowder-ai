@@ -1,5 +1,5 @@
 import type { CatId } from '@cat-cafe/shared';
-import type { LiveContextKind, LiveNativeClient } from '../live-native-port.js';
+import type { LiveContextKind, LiveNativeClient } from '../companion/live-native-port.js';
 import { LiveCarrierUnavailableError } from '../LiveCarrierOperationGate.js';
 
 export interface LiveContextScope {

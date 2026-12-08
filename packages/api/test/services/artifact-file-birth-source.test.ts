@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readNativeFileResultEvidence } from '../../src/domains/cats/services/session/native-file-result-evidence.js';
 import { extractRecentArtifacts } from '../../src/domains/cats/services/agents/routing/artifact-tracking.js';
 import { aggregateThreadArtifacts } from '../../src/domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
+import { readNativeFileResultEvidence } from '../../src/domains/cats/services/session/file-evidence/native-file-result-evidence.js';
 import { TranscriptWriter } from '../../src/domains/cats/services/session/TranscriptWriter.js';
 
 test('the transcript accepts a valid absolute result path as file evidence', () => {
