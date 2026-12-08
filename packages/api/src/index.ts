@@ -5118,7 +5118,9 @@ async function initializeApi(
     isolatedText: {
       listMemberIds: () => Object.keys(catRegistry.getAllConfigs()).filter((catId) => isCatAvailable(catId)),
       prepare: (catId) =>
-        isCatAvailable(catId) && agentRegistry.has(catId) ? agentRegistry.get(catId).prepareIsolatedText?.() : undefined,
+        isCatAvailable(catId) && agentRegistry.has(catId)
+          ? agentRegistry.get(catId).prepareIsolatedText?.()
+          : undefined,
     },
     threadDeepLinkUrl: createThreadDeepLinkUrl(frontendBaseUrl),
     worktreeRetention: createWorktreeRetentionFactory({
