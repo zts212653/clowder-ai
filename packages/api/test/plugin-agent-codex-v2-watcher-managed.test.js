@@ -72,7 +72,7 @@ async function withSyntheticProcess(run) {
         case 'agent-adapter-codex-v2-oauth.js':
           return portSource(
             remote +
-              'export const codexV2OAuthReceipt = async (key,id,write) => { if (write) globalThis[Symbol.for("clowder.test.watcher-managed-oauth")].push({key,id}); return true; };',
+              'export const codexV2OAuthBindings = { record: async (key,id,account) => { globalThis[Symbol.for("clowder.test.watcher-managed-oauth")].push({key,id,account}); return true; } };',
           );
         case 'agent-adapter-codex-v2-watcher-launch.js':
           return portSource(
@@ -173,7 +173,7 @@ test('managed first open accepts only the frozen account and workspace proof', w
       const result = (await iteration.next()).value;
       assert.equal(result.ok, expected, 'only a matching managed proof can prepare a first turn');
       assert.equal(preparations, expected ? 1 : 0);
-      assert.equal(receipts.length - before, expected ? 2 : 0);
+      assert.equal(receipts.length - before, expected ? 1 : 0);
       if (expected) assert.equal(result.binding.nativeSessionId, nativeId);
     }
   });

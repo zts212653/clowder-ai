@@ -251,7 +251,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
   const { canRecoverOrdinaryCodexHistory, readOrdinaryCodexScope } = await import(
     nativeDir + 'agent-adapter-codex-v2-ordinary.js'
   );
-  const { codexV2OAuthReceipt } = await import(nativeDir + 'agent-adapter-codex-v2-oauth.js');
+  const { codexV2OAuthBindings } = await import(nativeDir + 'agent-adapter-codex-v2-oauth.js');
   const officialPackage = officialAgentArchiveFixture(pluginId, 'codex-app-server');
   const transport = createCodexAppServerTransport()(officialPackage.admission, officialPackage.declaration, async () =>
     assert.fail('preview opened a Worker or exposed the historical UUID'),
@@ -299,7 +299,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
     },
     { execution: { userId: owner, threadId, catId, invocationId: 'fixture-turn' } },
   );
-  assert.ok(await codexV2OAuthReceipt(key, nativeId, true));
+  assert.ok(await codexV2OAuthBindings.record(key, nativeId));
   assert.equal(
     await canRecoverOrdinaryCodexHistory(record, binding),
     false,

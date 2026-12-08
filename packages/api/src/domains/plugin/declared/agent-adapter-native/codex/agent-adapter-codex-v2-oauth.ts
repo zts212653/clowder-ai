@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
@@ -11,23 +11,19 @@ import {
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
-import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
-import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
+import { createAgentSessionBindings } from '../../agent-adapter/agent-session-bindings.js';
 import {
   matchesRuntimeOfficialAgentProvider,
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import {
-  hardenPrivateDirectory,
-  isPrivateDirectorySecure,
-} from '../../agent-adapter/agent-adapter-platform-process.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
 export const codexV2OAuthNativeId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+export const codexV2OAuthBindings = createAgentSessionBindings('codex-v2-oauth-bindings', codexV2OAuthNativeId);
 
 export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
   const ref = resolveRuntimeMemberSessionRef(member);
@@ -180,40 +176,4 @@ export async function readCodexV2OAuthScope(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
   return { cwd, args, env: childEnv, key, allowServedModelTrace, beforeProviderLaunch: launch.beforeProviderLaunch };
-}
-
-/** Receipt contains only Host coordinates hashed together with the native ID observed on the verified connection. */
-export async function codexV2OAuthReceipt(scopeKey: string, nativeId: string, write: boolean): Promise<boolean> {
-  if (!codexV2OAuthNativeId.test(nativeId)) return false;
-  const root = join(await realpath(resolveCatCafeDataRoot()), 'codex-v2-oauth-bindings');
-  const key = createHash('sha256')
-    .update(JSON.stringify([scopeKey, nativeId]))
-    .digest('hex');
-  const file = join(root, key);
-  const ensureSafe = async (path: string, directory: boolean) => {
-    const stats = await lstat(path);
-    if (
-      !(directory ? stats.isDirectory() : stats.isFile() && stats.size === key.length) ||
-      !pathsEqual(await realpath(path), path)
-    )
-      rejected('managed OAuth receipt path is unsafe');
-  };
-  if (write) {
-    const created = await mkdir(root, { recursive: true, mode: 0o700 });
-    await ensureSafe(root, true);
-    if (created) hardenPrivateDirectory(root);
-    if (!isPrivateDirectorySecure([root])) rejected('managed OAuth receipt ACL is unsafe');
-    await writeFile(file, key, { flag: 'wx', mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-  }
-  try {
-    await ensureSafe(root, true);
-    if (!isPrivateDirectorySecure([root])) rejected('managed OAuth receipt ACL is unsafe');
-    await ensureSafe(file, false);
-    return (await readFile(file, 'utf8')) === key;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
 }

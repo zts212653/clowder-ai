@@ -27,8 +27,8 @@ import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import {
+  codexV2OAuthBindings,
   codexV2OAuthNativeId,
-  codexV2OAuthReceipt,
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
 } from './agent-adapter-codex-v2-oauth.js';
@@ -142,7 +142,7 @@ export async function canRecoverOrdinaryCodexHistory(record: SessionRecord, bind
   if (record.hostExecutionBoundary && !pathsEqual(record.hostExecutionBoundary.projectRoot, projectRoot)) return false;
   assertNoWindowsCodexManagedPolicies(profile.credentialHome);
   const key = ordinaryCodexScopeKey(record, record.id, projectRoot, cwd, profile.revision);
-  return !(await codexV2OAuthReceipt(key, record.cliSessionId, false));
+  return !(await codexV2OAuthBindings.inspect(key, record.cliSessionId));
 }
 
 export async function readOrdinaryCodexScope(

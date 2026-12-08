@@ -40,7 +40,7 @@ import { createCodexAppServerObservation } from './agent-adapter-codex-app-serve
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {
-  codexV2OAuthReceipt,
+  codexV2OAuthBindings,
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
   readCodexV2OAuthScope,
@@ -331,7 +331,8 @@ async function openOAuthSession(
   const liveScope = context.nativeLaunch?.live ? await readCodexV2LiveScope(context, job) : undefined;
   const nativeScope = ordinary && !background && !liveScope ? await readOrdinaryCodexScope(context, job) : undefined;
   const scope = watcherScope ?? liveScope ?? nativeScope ?? (await readCodexV2OAuthScope(context, params.model, job));
-  if (requested && !(await codexV2OAuthReceipt(scope.key, requested, false)))
+  const savedBinding = requested ? await codexV2OAuthBindings.inspect(scope.key, requested) : undefined;
+  if (requested && !savedBinding)
     return {
       ok: false,
       code: background ? 'resume_unavailable' : 'failed',
@@ -359,7 +360,6 @@ async function openOAuthSession(
     (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
       'off';
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
-  let processOpened = false;
   let accountScope: string | undefined;
   let accountAuthorized = false;
   const opening = createAgentOpeningProcess({
@@ -369,7 +369,6 @@ async function openOAuthSession(
         ? () => !accountScope && windowsProviderHostScopeFor(sessionId) === job && !admitted.has(sessionId)
         : undefined,
     async launch(lifetime) {
-      processOpened = false;
       const current = livePlan
         ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
         : watcherPlan
@@ -414,7 +413,6 @@ async function openOAuthSession(
           await context.nativeLaunch?.assertSessionBindingCurrent?.();
         },
       });
-      processOpened = true;
       return observation ? observation.wrap(process) : process;
     },
   });
@@ -463,7 +461,7 @@ async function openOAuthSession(
               async authorizeAccount(proof: string, requestedSignal: AbortSignal) {
                 const lifetime = AbortSignal.any([signal, requestedSignal]);
                 lifetime.throwIfAborted();
-                if (!processOpened || accountScope || typeof proof !== 'string' || !/^[a-f0-9]{64}$/u.test(proof))
+                if (!opening.opened() || accountScope || typeof proof !== 'string' || !/^[a-f0-9]{64}$/u.test(proof))
                   return false;
                 if (watcherScope?.account.mode === 'managed') {
                   const identity = context.nativeLaunch?.descriptor?.identity;
@@ -479,7 +477,7 @@ async function openOAuthSession(
                 accountScope = createHash('sha256')
                   .update(JSON.stringify([scope.key, proof]))
                   .digest('hex');
-                accountAuthorized = !requested || (await codexV2OAuthReceipt(accountScope, requested, false));
+                accountAuthorized = !savedBinding || (await savedBinding.matchesAccount(accountScope));
                 lifetime.throwIfAborted();
                 return accountAuthorized;
               },
@@ -494,14 +492,9 @@ async function openOAuthSession(
   const { nativeSessionId } = result.binding;
   if (requested && nativeSessionId !== requested) rejected('managed OAuth connection changed the saved native ID');
   signal.throwIfAborted();
-  if (
-    (ordinary || watcher) &&
-    (!accountAuthorized ||
-      !accountScope ||
-      (!requested && !(await codexV2OAuthReceipt(accountScope, nativeSessionId, true))))
-  )
+  if ((ordinary || watcher) && (!accountAuthorized || !accountScope))
     rejected('the native Codex account binding could not be recorded');
-  if (!requested && !(await codexV2OAuthReceipt(scope.key, nativeSessionId, true)))
+  if (!savedBinding && !(await codexV2OAuthBindings.record(scope.key, nativeSessionId, accountScope)))
     rejected('the managed OAuth native binding could not be recorded');
   admitted.set(sessionId, {
     instructions,

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
-  codexV2OAuthReceipt,
+  codexV2OAuthBindings,
   planCodexV2OAuthSettings,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
@@ -95,7 +95,7 @@ test('managed OAuth rejects MCP present in any configuration layer before App Se
   }
 });
 
-test('a Codex OAuth native ID needs a matching private Host receipt', async () => {
+test('a Codex OAuth native ID binds one private record and can read the previous two-marker format', async () => {
   if (process.platform !== 'win32') return;
   const root = makePrivateAgentTestDirectory('codex-v2-oauth-receipt-');
   const oldData = process.env.CAT_CAFE_DATA_DIR;
@@ -103,11 +103,21 @@ test('a Codex OAuth native ID needs a matching private Host receipt', async () =
     process.env.CAT_CAFE_DATA_DIR = root;
     const oldId = '019a643b-2c83-7d82-81fc-b1b6498e2f8a';
     const newId = '019a643b-2c83-7d82-81fc-b1b6498e2f8b';
-    assert.equal(await codexV2OAuthReceipt('old-thread-scope', oldId, false), false);
-    assert.equal(await codexV2OAuthReceipt('successor-thread-scope', newId, true), true);
-    assert.equal(await codexV2OAuthReceipt('successor-thread-scope', newId, false), true);
-    assert.equal(await codexV2OAuthReceipt('different-account-or-workspace', newId, false), false);
-    assert.equal(await codexV2OAuthReceipt('successor-thread-scope', oldId, false), false);
+    const oldAccount = 'a'.repeat(64);
+    const newAccount = 'b'.repeat(64);
+    assert.equal(await codexV2OAuthBindings.inspect('old-thread-scope', oldId), undefined);
+    assert.equal(await codexV2OAuthBindings.record('successor-thread-scope', newId, newAccount), true);
+    assert.equal((await readdir(join(root, 'codex-v2-oauth-bindings'))).length, 1);
+    const current = await codexV2OAuthBindings.inspect('successor-thread-scope', newId);
+    assert.equal(await current.matchesAccount(newAccount), true);
+    assert.equal(await current.matchesAccount(oldAccount), false);
+    assert.equal(await codexV2OAuthBindings.inspect('different-account-or-workspace', newId), undefined);
+    assert.equal(await codexV2OAuthBindings.inspect('successor-thread-scope', oldId), undefined);
+    assert.equal(await codexV2OAuthBindings.record('old-thread-scope', oldId), true);
+    assert.equal(await codexV2OAuthBindings.record(oldAccount, oldId), true);
+    const legacy = await codexV2OAuthBindings.inspect('old-thread-scope', oldId);
+    assert.equal(await legacy.matchesAccount(oldAccount), true);
+    assert.equal(await legacy.matchesAccount(newAccount), false);
   } finally {
     if (oldData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
     else process.env.CAT_CAFE_DATA_DIR = oldData;

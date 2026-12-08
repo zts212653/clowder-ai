@@ -17,13 +17,13 @@ import {
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-accounts/codex-ordinary-native-profile.js';
 import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
+import { createAgentInteractionPort } from '../../../src/domains/plugin/declared/agent-adapter/agent-interaction-port.js';
 import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
-  codexV2OAuthReceipt,
+  codexV2OAuthBindings,
   readCodexV2OAuthScope,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
-  ordinaryCodexQuestionPort,
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
@@ -58,24 +58,26 @@ test('ordinary question grant owns card provenance and rejects a foreign, repeat
   const invalidated = [];
   let current = true;
   const signal = new AbortController().signal;
-  const grant = ordinaryCodexQuestionPort(
-    {
-      audit: owner,
-      interactionPort: {
-        async request(question) {
-          requests.push(question);
-          return { kind: 'answers', answers: { choose: ['Yes'] } };
-        },
-        async invalidateInvocation(id) {
-          invalidated.push(id);
-        },
+  const grant = createAgentInteractionPort({
+    audit: owner,
+    interactionPort: {
+      async request(question) {
+        requests.push(question);
+        return { kind: 'answers', answers: { choose: ['Yes'] } };
+      },
+      async invalidateInvocation(id) {
+        invalidated.push(id);
       },
     },
-    owner,
-    'native-bound-id',
+    owner: { ...owner, executionId: owner.invocationId },
+    nativeId: 'native-bound-id',
+    providerId: 'openai',
+    questionMethod: 'item/tool/requestUserInput',
+    questionTitle: 'Codex 需要你的回答',
+    elicitationMethod: 'mcpServer/elicitation/request',
     signal,
-    () => current,
-  );
+    isCurrent: () => current,
+  });
   assert.ok(grant);
   const provider = {
     providerId: 'openai',
@@ -444,7 +446,7 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
   const { key } = await readCodexV2OAuthScope(oauth, undefined, oauthJob);
   assert.equal((await call(oauth, oauthJob)).value?.ok, false);
   assert.equal(sent.length, 0, 'unverified old managed ID is never sent to Worker');
-  assert.ok(await codexV2OAuthReceipt(key, NativeId, true));
+  assert.ok(await codexV2OAuthBindings.record(key, NativeId));
   assert.deepEqual((await call(oauth, oauthJob)).value, handled);
   const gateway = session('gateway');
   assert.deepEqual(
