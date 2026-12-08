@@ -38,7 +38,7 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import tsx --import ./test/helpers/setup-cat-registry.js
           --test --test-concurrency=1 --test-timeout=60000
-          test/agent-adapter-cross-platform.test.js
+          test/agent-session-contract/agent-adapter-cross-platform.test.js
           test/agent-adapter-unix-scope.test.ts
           test/memory/f321-registered-curation-provider.test.ts
           test/memory/f321-plugin-curation-execution.test.ts
@@ -50,9 +50,9 @@ jobs:
           test/acp/agy-acp-integration.test.js
           test/agent-adapter-agy-native-grant.test.ts
           test/opencode-default-workspace.test.js
-          test/agent-adapter-agy-saved-acp.test.ts
+          test/acp/agent-adapter-agy-saved-acp.test.ts
           test/agy-saved-role-instructions.test.js
           test/plugin-agent-dsh-cli-parity.test.ts
-          test/unified-session-grant.test.ts
+          test/agent-session-contract/unified-session-grant.test.ts
           test/plugin-member-root.test.ts
           test/acp/standard-agent-adapter-permission.test.js

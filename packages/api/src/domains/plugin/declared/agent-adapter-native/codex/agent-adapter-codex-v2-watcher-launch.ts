@@ -12,7 +12,7 @@ import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';

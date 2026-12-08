@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PreparedProviderRequestV1 } from '../src/domains/cats/services/types.js';
-import type { AgentAdapterV2HostContext } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { createClaudeSdkTransport } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
-import { bindWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import type { PreparedProviderRequestV1 } from '../../src/domains/cats/services/types.js';
+import { createClaudeSdkTransport } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import type { AgentAdapterV2HostContext } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
+import { bindWindowsProviderHostScope } from '../../src/utils/windows-provider-host.js';
+import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
 
 const { admission, declaration } = officialAgentArchiveFixture('official.agent-claude-code', 'claude-sdk');
 const cwd = process.cwd();

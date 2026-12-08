@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
-import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
+import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
 const hostSessionId = 'host-session';
@@ -14,20 +13,21 @@ const requiredOperations = ['describe', 'detect', 'openSession', 'startTurn', 'c
 
 test('a trusted native image is published once before its completed turn', async (t) => {
   const block = { kind: 'media_gallery', v: 1, id: 'image', items: [{ url: '/uploads/fixture.png' }] };
-  const provider = createAgentAdapterV2SessionProvider(
-    async (action, _params, _signal, host) => {
-      if (action === 'describe') return { title: 'Fixture' };
-      if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'native' } };
-      assert.equal(action, 'startTurn');
-      host.recordNativeGeneratedImage(block);
-      host.recordNativeGeneratedImage(block);
-      return (async function* () {
-        yield { type: 'done', outcome: 'completed' };
-      })();
+  const provider = createAgentAdapterSessionProvider(
+    {
+      invoke: async (action, _params, _signal, host) => {
+        if (action === 'describe') return { title: 'Fixture' };
+        if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'native' } };
+        assert.equal(action, 'startTurn');
+        host.recordNativeGeneratedImage(block);
+        host.recordNativeGeneratedImage(block);
+        return (async function* () {
+          yield { type: 'done', outcome: 'completed' };
+        })();
+      },
+      catId: 'cat-1',
     },
     t.signal,
-    false,
-    'cat-1',
   );
   const bridge = new AgentSessionBridgeService({
     catId: 'cat-1',

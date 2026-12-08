@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AcpProtocolError } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { describeDshResumeFailure } from '../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
-import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
-import { createAgentAdapterAcpRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { AcpProtocolError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { describeDshResumeFailure } from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 test('the ACP broker relays a negotiated session turn, input and completion evidence', async (t) => {
   const waitForInput = Promise.withResolvers();
@@ -153,7 +153,7 @@ test('an ACP adapter can report a resume failure that keeps the old binding inst
     signal,
     (error) => (error.code === -32603 ? describeDshResumeFailure(error.data) : undefined),
   );
-  const provider = createAgentAdapterV1SessionProvider(async (_, input) => {
+  const provider = createAgentAdapterSessionProvider(async (_, input) => {
     const result = await runtime.open(
       { hostSessionId: input.sessionId, resumeNativeSessionId: input.resume?.nativeSessionId },
       signal,
@@ -202,7 +202,7 @@ for (const onUnavailable of ['fail', 'start_new']) {
       }),
       signal,
     );
-    const provider = createAgentAdapterV1SessionProvider(async (_, input, signal, scope) => {
+    const provider = createAgentAdapterSessionProvider(async (_, input, signal, scope) => {
       const result = await runtime.open(
         {
           hostSessionId: input.sessionId,

@@ -117,7 +117,7 @@ jobs:
           test/scoped-member-invocation.test.ts
           test/native-member-frozen-l0.test.js
           test/claude-scoped-native.test.ts
-          test/claude-sdk-scoped-native.test.ts
+          test/agent-session-contract/claude-sdk-scoped-native.test.ts
           test/kimi-scoped-native.test.ts
           test/plugin-member-router.test.ts
           test/plugin-member-execution.test.ts

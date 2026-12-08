@@ -15,11 +15,11 @@ import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownersh
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import {
   matchesRuntimeOfficialAgentProvider,
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { hardenPrivateDirectory, isPrivateDirectorySecure } from '../agent-adapter-platform-process.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 

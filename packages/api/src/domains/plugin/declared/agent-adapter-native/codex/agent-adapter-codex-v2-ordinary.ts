@@ -24,8 +24,8 @@ import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
 import type { AgentService } from '../../../../cats/services/types.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import {
   codexV2OAuthNativeId,
   codexV2OAuthReceipt,

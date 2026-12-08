@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
-import { createAgentAdapterNativeProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async () => {
   const secretToken = 'sk-kimi-secret-1234567890abcdef1234567890';
@@ -27,7 +26,7 @@ test('surfaces sanitized native stderr detail when plugin fails without emitting
   assert.doesNotMatch(failureCaptured.message, /sk-kimi-secret/);
   assert.doesNotMatch(failureCaptured.message, /key=abc/);
 
-  const provider = createAgentAdapterV1SessionProvider(async (action, _params, _signal, scope) => {
+  const provider = createAgentAdapterSessionProvider(async (action, _params, _signal, scope) => {
     if (action === 'openSession') return { ok: true, binding: { state: 'pending_first_input' } };
     if (action === 'startTurn') {
       scope?.recordNativeExitDetail?.(failureCaptured);
@@ -59,7 +58,7 @@ test('surfaces sanitized native stderr detail when plugin fails without emitting
 });
 
 test('does not duplicate error event when plugin already emitted a specific error before done', async () => {
-  const provider = createAgentAdapterV1SessionProvider(async (action, _params, _signal, scope) => {
+  const provider = createAgentAdapterSessionProvider(async (action, _params, _signal, scope) => {
     if (action === 'openSession') return { ok: true, binding: { state: 'pending_first_input' } };
     if (action === 'startTurn') {
       scope?.recordNativeExitDetail?.({ code: 'cli_error', message: 'secondary stderr text' });
@@ -86,8 +85,18 @@ test('does not duplicate error event when plugin already emitted a specific erro
 });
 
 for (const [version, createProvider] of [
-  ['V1', (invoke, signal) => createAgentAdapterV1SessionProvider(invoke, signal)],
-  ['V2', (invoke, signal) => createAgentAdapterV2SessionProvider(invoke, signal, false, 'fixture')],
+  ['scoped', (invoke, signal) => createAgentAdapterSessionProvider(invoke, signal)],
+  [
+    'portable',
+    (invoke, signal) =>
+      createAgentAdapterSessionProvider(
+        {
+          invoke,
+          catId: 'fixture',
+        },
+        signal,
+      ),
+  ],
 ]) {
   test(`${version} preserves the native terminal diagnostic after an earlier transient event`, async () => {
     const { signal } = new AbortController();

@@ -20,9 +20,9 @@ import {
 } from '../../../cats/services/agents/verified-message-image-input.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
 import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';

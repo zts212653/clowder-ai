@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentAdapterDeclaration, agentAdapterEntries } from '@clowder-ai/agent-contract';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
-import { BUNDLED_AGENT_DEFINITIONS } from '../src/domains/plugin/bundled-plugin-definitions.js';
-import type { PluginRuntimeAdmission } from '../src/domains/plugin/carrier/runtime-carrier.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../src/domains/plugin/bundled-package-index.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../src/domains/plugin/bundled-plugin-definitions.js';
+import type { PluginRuntimeAdmission } from '../../src/domains/plugin/carrier/runtime-carrier.js';
 import {
   handlesVerifiedNativeControl,
   isVerifiedAgentArchive,
-} from '../src/domains/plugin/declared/agent-adapter/verified-agent-archive.js';
+} from '../../src/domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 
 test('native continuation accepts recorded official archives with the exact declared legacy contribution', () => {
   const fixtures = BUNDLED_AGENT_DEFINITIONS.flatMap(({ catalogId, manifest, producer }) =>

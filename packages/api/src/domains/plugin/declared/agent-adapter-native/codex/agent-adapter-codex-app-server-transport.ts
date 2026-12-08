@@ -31,9 +31,9 @@ import {
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../declared-catalog-reader.js';
 import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';

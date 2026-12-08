@@ -10,10 +10,10 @@ import {
   createUnixProviderHostScope,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
-import { claudeNativeWorkspaceSettings } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
-import { findDshAdapterDesktop } from '../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
-import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
+} from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { claudeNativeWorkspaceSettings } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
+import { findDshAdapterDesktop } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
 
 test('agentAdapterDetection schema accepts optional reason field', () => {
   const ready = agentAdapterDetection.parse({ status: 'ready', version: '2.4.4' });

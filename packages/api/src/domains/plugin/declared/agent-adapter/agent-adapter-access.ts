@@ -25,8 +25,8 @@ import type { createUnifiedSessionGrant } from '../agent-adapter-native/unified-
 import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterV2HostContext,
-  createAgentAdapterV2SessionProvider,
-} from './agent-adapter-session-provider.js';
+  createAgentAdapterSessionProvider,
+} from '../agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
 import { admitsAgentLaunchPlans, createAgentLaunchInspection } from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
@@ -389,31 +389,34 @@ export function createAgentAdapterV2Access(
                   }),
                 }),
             ) ?? {
-              ...createAgentAdapterV2SessionProvider(
-                (action, params, signal, hostContext) => {
-                  if (hostContext?.action === 'startTurn' && hostContext.prepareWorkerTurn)
-                    assertPortableMemberAccess(catId, ref, hostContext);
-                  return invoke(ref, action, params, {
-                    signal,
-                    lifetime,
-                    transportFor: () => sessionTransport,
-                    hostContext,
-                  });
-                },
-                lifetime,
-                entry.operations.includes('input'),
-                catId,
-                nativeTransport ? undefined : key,
+              ...createAgentAdapterSessionProvider(
                 {
+                  invoke: (action, params, signal, hostContext) => {
+                    if (hostContext?.action === 'startTurn' && hostContext.prepareWorkerTurn)
+                      assertPortableMemberAccess(catId, ref, hostContext);
+                    return invoke(ref, action, params, {
+                      signal,
+                      lifetime,
+                      transportFor: () => sessionTransport,
+                      hostContext,
+                    });
+                  },
+                  catId,
+                  portableRef: nativeTransport ? undefined : key,
+                  applies: 'applies' in entry ? entry.applies : undefined,
                   declaresRemoteHttp: capabilities?.remoteHttp === true,
-                  declaresInspectInput: entry.operations.includes('inspectInput'),
                   negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
-                  declaresProviderSummary: capabilities?.providerSummary === true,
-                  declaresContinuityPreflight: entry.operations.includes('inspectSessionContinuity'),
-                  declaresRequiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
                   acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
+                },
+                lifetime,
+                {
+                  declaresInput: entry.operations.includes('input'),
+                  declaresInspectInput: entry.operations.includes('inspectInput'),
+                  declaresProviderSummary: capabilities?.providerSummary === true,
+                  continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
+                  requiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
                 },
               ),
               get contextIdentity() {

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
-import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
-import { packageCapabilityRejection } from '../dist/domains/plugin/package-capability-admission.js';
+import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
+import { packageCapabilityRejection } from '../../dist/domains/plugin/package-capability-admission.js';
 
 const catId = 'claude-narration-fixture';
 const summary = '检查了路径。\n@codex 这行是客户端摘要。';
@@ -31,7 +30,14 @@ for (const [name, provider] of [
   [
     'V2',
     (invoke, lifetime, capabilities) =>
-      createAgentAdapterV2SessionProvider(invoke, lifetime, false, catId, undefined, capabilities),
+      createAgentAdapterSessionProvider(
+        {
+          invoke,
+          catId,
+        },
+        lifetime,
+        { ...capabilities },
+      ),
   ],
 ]) {
   for (const declared of [true, false]) {

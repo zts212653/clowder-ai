@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
-import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
-import type { AgentAdapterSessionScope } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
-import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
+import { HostProviderLaunchRejected } from '../../src/domains/cats/services/agents/session-contract/types.js';
+import type { AgentAdapterRuntimeGrant } from '../../src/domains/plugin/declared/agent-adapter-access.js';
 import {
   readSavedAgyRecovery,
   SavedAgyResumeUnavailable,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-recovery.js';
-import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+} from '../../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-recovery.js';
+import { grantAgentAdapterNativeRuntime as grant } from '../../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import type { AgentAdapterSessionScope } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
 
 const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
 const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);

@@ -7,31 +7,31 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { type CatConfig, catRegistry, createCatId } from '@cat-cafe/shared';
 import { freezeL0Input } from '@cat-cafe/shared/l0-input';
-import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
-import { buildClaudeCompactionLaunchPlan } from '../src/domains/cats/services/agents/providers/claude-compaction-launch-plan.js';
-import { captureMemberExecutionPreferences } from '../src/domains/cats/services/agents/providers/member-execution-preferences.js';
-import { claudeSessionTranscriptPath } from '../src/domains/cats/services/session/import/claude-transcript-path.js';
-import { createAgentAdapterV2SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { resolveClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
-import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
+import { hardenWin32PrivateDirectoryAcl } from '../../src/config/win32-fs-security.js';
+import { buildClaudeCompactionLaunchPlan } from '../../src/domains/cats/services/agents/providers/claude-compaction-launch-plan.js';
+import { captureMemberExecutionPreferences } from '../../src/domains/cats/services/agents/providers/member-execution-preferences.js';
+import { claudeSessionTranscriptPath } from '../../src/domains/cats/services/session/import/claude-transcript-path.js';
+import { resolveClaudeExecutable } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
+import { claudeNativeWorkspaceSettings } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
 import {
   type ClaudeNativeProfileRequest,
   claudeNativeLoginMethod,
   claudeNativeProfileArgs,
   prepareClaudeNativeProfileLease,
-} from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
-import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import { createClaudeSdkTransport } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+} from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
+import * as nativeProfileTransport from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
+import { createClaudeSdkTransport } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { createAgentAdapterSessionProvider } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
   type WindowsProviderHostScope,
   type WindowsProviderLaunch,
   windowsWorkingDirectory,
-} from '../src/utils/windows-provider-host.js';
+} from '../../src/utils/windows-provider-host.js';
 
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
-import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
+import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
+import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
 
 const nativeUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
 const foreignUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ef';
@@ -794,15 +794,17 @@ test(
       },
       { owner: execution.userId, mcpServerPath },
     );
-    const provider = createAgentAdapterV2SessionProvider(
-      async (action, params, signal, context) => {
-        if (action === 'describe') return installed.actions['claude-sdk.describe']();
-        if (action === 'openSession') return transport.open(params, signal!, context);
-        throw new Error('Unexpected action ' + action);
+    const provider = createAgentAdapterSessionProvider(
+      {
+        invoke: async (action, params, signal, context) => {
+          if (action === 'describe') return installed.actions['claude-sdk.describe']();
+          if (action === 'openSession') return transport.open(params, signal!, context);
+          throw new Error('Unexpected action ' + action);
+        },
+        catId,
       },
       signal,
-      true,
-      catId,
+      { declaresInput: true },
     );
     const hostOptions = {
       invocationId: execution.invocationId,

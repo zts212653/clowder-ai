@@ -1,4 +1,5 @@
-import type { NativeSessionBinding } from '@cat-cafe/shared';
+import { randomUUID } from 'node:crypto';
+import { type NativeSessionBinding, type RichMediaGalleryBlock, resolveCliEffortOverride } from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
@@ -15,10 +16,14 @@ import type {
   AgentSessionEvent,
   AgentSessionProvider,
   OpenSessionInput,
+  TurnInput,
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
+import type { LocalSessionReadInput } from '../../cats/services/types.js';
+import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction =
@@ -58,6 +63,66 @@ export type AgentAdapterSessionInvocation = (
   hostSession?: AgentAdapterSessionScope,
 ) => Promise<unknown>;
 
+type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
+/** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
+export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
+  nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  roleId?: string;
+} & (
+    | {
+        action: 'openSession';
+        cwd: OpenSessionInput['cwd'];
+        invocationId?: HostOptions['invocationId'];
+        requestedNativeSessionId?: string;
+      }
+    | {
+        action: 'startTurn';
+        cwd?: HostOptions['workingDirectory'];
+        invocationId: TurnInput['invocation']['invocationId'];
+        prepareWorkerTurn?: () => Promise<unknown>;
+        beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
+        onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
+        recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
+        recordNativeServedModel?: (facts: NativeServedModel) => void;
+        recordNativeGeneratedImage?: (block: RichMediaGalleryBlock) => void;
+        generatedImageUploadDir?: string;
+      }
+    | {
+        action: 'catalog';
+        cwd: string;
+        command: string;
+        invocationId?: never;
+        requestedNativeSessionId?: never;
+      }
+    | {
+        action: 'listLocalSessions' | 'inspectLocalSession';
+        cwd: string;
+        localSession: LocalSessionReadInput & ({ limit: number } | { sessionId: string });
+        invocationId?: never;
+        requestedNativeSessionId?: never;
+      }
+  );
+type AgentAdapterPortableInvocation = (
+  action: SessionAction,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+  hostContext?: AgentAdapterV2HostContext,
+) => Promise<unknown>;
+
+type Description = ReturnType<typeof agentAdapterDescription.parse>;
+
+interface PortableSessionTransport {
+  readonly invoke: AgentAdapterPortableInvocation;
+  readonly catId: string;
+  readonly portableRef?: string;
+  readonly applies?: Description['applies'];
+  readonly declaresRemoteHttp?: boolean;
+  readonly negotiatesInitialReadReceipt?: boolean;
+  readonly declaresResumeFallbackInstructions?: boolean;
+  readonly acceptsNativeFileEvidence?: boolean;
+  readonly acceptsNativeImages?: boolean;
+}
+
 function protocolError(): never {
   throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Invalid Agent adapter session data');
 }
@@ -67,7 +132,7 @@ function isEventStream(value: unknown): value is AsyncIterable<unknown> {
 }
 
 export function createAgentAdapterSessionProvider(
-  invoke: AgentAdapterSessionInvocation,
+  transport: AgentAdapterSessionInvocation | PortableSessionTransport,
   lifetime: AbortSignal,
   options: {
     readonly requireExactSavedResume?: 'registered-acp' | 'always';
@@ -82,6 +147,9 @@ export function createAgentAdapterSessionProvider(
     readonly requiredToolsPreflight?: boolean;
   } = {},
 ): AgentSessionProvider {
+  const portable = typeof transport === 'function' ? undefined : transport;
+  const invoke: AgentAdapterSessionInvocation =
+    typeof transport === 'function' ? transport : (action, params, signal) => transport.invoke(action, params, signal);
   const bindings = new Map<
     string,
     {
@@ -92,7 +160,8 @@ export function createAgentAdapterSessionProvider(
       hostBinding?: NativeSessionBinding;
     }
   >();
-  let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
+  let description: Description | undefined;
+  const applies = () => portable?.applies ?? description?.applies;
   const supportsInput = (sessionId: string) =>
     Boolean(options.declaresInput) && bindings.get(sessionId)?.inputAvailable !== false;
   async function* readEvents(
@@ -102,8 +171,12 @@ export function createAgentAdapterSessionProvider(
     readVerifiedBinding: () => NativeSessionBinding | undefined,
     readNativeExitDiagnostic: () => NativeExitDiagnostic | undefined,
     readNativeExitDetail: () => { code?: string; message: string } | undefined,
-    readNativeUsage?: () => NativeContextUsage | undefined,
-    readNativeServedModel?: () => NativeServedModel | undefined,
+    terminal: {
+      readNativeUsage?: () => NativeContextUsage | undefined;
+      readNativeServedModel?: () => NativeServedModel | undefined;
+      readNativeGeneratedImages?: () => Iterable<RichMediaGalleryBlock>;
+      initialReceipt?: { deliveryId: string; acknowledge: () => void };
+    },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
@@ -134,6 +207,13 @@ export function createAgentAdapterSessionProvider(
         protocolError();
       if (event.type === 'input_completion' && !(supportsInput(sessionId) && description?.input?.completionReceipt))
         protocolError();
+      const initialReceipt = terminal.initialReceipt;
+      if (event.type === 'input_read' && initialReceipt?.deliveryId === event.deliveryId) {
+        initialReceipt.acknowledge();
+        continue;
+      }
+      if (event.type === 'file_result_evidence' && portable && !portable.acceptsNativeFileEvidence) protocolError();
+
       const verified = readVerifiedBinding();
       const prior = bindings.get(sessionId);
       if (event.type === 'native_bound') {
@@ -205,37 +285,53 @@ export function createAgentAdapterSessionProvider(
         }
       }
       if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
-      if (event.type === 'done' && readNativeUsage) {
-        const { contextWindowSize: _window, contextUsedTokens: _used, ...usage } = event.messageUsage ?? {};
-        const verified = event.outcome === 'completed' ? readNativeUsage() : undefined;
-        const nativeServedModel = event.outcome === 'completed' ? readNativeServedModel?.() : undefined;
-        yield {
-          ...event,
-          ...(event.messageUsage || verified ? { messageUsage: { ...usage, ...verified } } : {}),
-          ...(nativeServedModel ? { nativeServedModel } : {}),
-          scope: 'turn',
-          sessionId,
-          turn,
-          seq: ++seq,
-        };
-        return;
+      const completed = event.type === 'done' && event.outcome === 'completed';
+      if (completed) {
+        for (const block of terminal.readNativeGeneratedImages?.() ?? [])
+          yield { type: 'native_generated_image', block, scope: 'turn', sessionId, turn, seq: ++seq };
       }
-      yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
+      if (event.type === 'done' && terminal.readNativeUsage) {
+        const { contextWindowSize: _window, contextUsedTokens: _used, ...usage } = event.messageUsage ?? {};
+        const authoritativeUsage = completed ? terminal.readNativeUsage() : undefined;
+        if (event.messageUsage || authoritativeUsage)
+          event = { ...event, messageUsage: { ...usage, ...authoritativeUsage } };
+      }
+      const nativeServedModel = completed ? terminal.readNativeServedModel?.() : undefined;
+      yield {
+        ...event,
+        ...(nativeServedModel ? { nativeServedModel } : {}),
+        scope: 'turn',
+        sessionId,
+        turn,
+        seq: ++seq,
+      };
       if (event.type === 'done') return;
     }
   }
-  const requiresExactSavedResume = options.requireExactSavedResume
-    ? (hostOptions: OpenSessionInput['hostOptions']) =>
-        options.requireExactSavedResume === 'always' || Boolean(hostOptions?.registeredAcpLaunch)
-    : undefined;
+  const requiresExactSavedResume =
+    portable || options.requireExactSavedResume
+      ? (hostOptions: HostOptions | undefined) =>
+          Boolean(portable) || options.requireExactSavedResume === 'always' || Boolean(hostOptions?.registeredAcpLaunch)
+      : undefined;
   return {
-    revalidateInstructions: true,
-    restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
-    requiresReopenForExecutionPreferences: options.requiresReopenForExecutionPreferences,
-    usesSessionInstructions: true,
+    ...(portable
+      ? {
+          usesExecutionPreferences: true,
+        }
+      : {
+          revalidateInstructions: true,
+          restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
+          usesSessionInstructions: true,
+        }),
+    requiresReopenForExecutionPreferences: portable
+      ? (previous, next) =>
+          (previous?.model !== next?.model && applies()?.model !== 'live') ||
+          (previous?.effort !== next?.effort && applies()?.options !== 'live')
+      : options.requiresReopenForExecutionPreferences,
     requiresExactSavedResume,
     async openSession(input, signal) {
-      if (options.declaresInput) description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
+      if (portable || options.declaresInput)
+        description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
       const {
         sessionId,
         instructions,
@@ -263,16 +359,46 @@ export function createAgentAdapterSessionProvider(
       const open = async (request: OpenSessionInput['resume'], fallbackInstructions?: string) => {
         hostBinding = undefined;
         const effectiveInstructions = fallbackInstructions ?? instructions;
-        const result = agentAdapterOpenResultSchema.safeParse(
-          await invoke(
-            'openSession',
-            {
-              ...publicInput,
-              instructions: effectiveInstructions,
-              ...(request === undefined ? {} : { resume: request }),
-            },
-            signal,
-            {
+        const params = {
+          ...publicInput,
+          instructions: effectiveInstructions,
+          ...(request === undefined ? {} : { resume: request }),
+        };
+        const nativeLaunch =
+          portable &&
+          projectNativeLaunch(
+            portable.catId,
+            hostOptions,
+            options.requiredToolsPreflight,
+            portable.acceptsNativeImages,
+          );
+        const reply = portable
+          ? await portable.invoke(
+              'openSession',
+              {
+                ...params,
+                cwd,
+                effort: config?.effort,
+                ...(request &&
+                portable.declaresResumeFallbackInstructions &&
+                hostOptions?.resumeFallbackSystemPrompt !== undefined
+                  ? { resumeFallbackSystemPrompt: hostOptions.resumeFallbackSystemPrompt }
+                  : {}),
+              },
+              signal,
+              {
+                action: 'openSession',
+                ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
+                cwd,
+                invocationId: hostOptions?.invocationId,
+                ...(request ? { requestedNativeSessionId: request.nativeSessionId } : {}),
+                executionAccount: executionAccount ?? hostOptions?.executionAccount,
+                accountEnv: hostOptions?.accountEnv,
+                toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
+                ...(nativeLaunch ? { nativeLaunch } : {}),
+              },
+            )
+          : await invoke('openSession', params, signal, {
               ...scope,
               instructions: effectiveInstructions,
               recordNativeBinding(binding) {
@@ -282,9 +408,8 @@ export function createAgentAdapterSessionProvider(
               ...(request === undefined
                 ? {}
                 : { resumeNativeSessionId: request.nativeSessionId, resumePolicy: request.onUnavailable }),
-            },
-          ),
-        );
+            });
+        const result = agentAdapterOpenResultSchema.safeParse(reply);
         if (!result.success) protocolError();
         return result.data;
       };
@@ -322,15 +447,16 @@ export function createAgentAdapterSessionProvider(
     async startTurn(sessionId, input, signal) {
       const binding = bindings.get(sessionId);
       if (!binding) return { ok: false, code: 'session_unavailable' };
-      if (input.hostOptions?.workingDirectory && input.hostOptions.workingDirectory !== binding.scope.cwd)
+      if (!portable && input.hostOptions?.workingDirectory && input.hostOptions.workingDirectory !== binding.scope.cwd)
         return { ok: false, code: 'session_unavailable', reason: 'Agent session working directory changed' };
       const previousAccount = binding.scope.executionAccount;
       const currentAccount = input.hostOptions?.executionAccount;
       if (
-        previousAccount?.accountRef !== currentAccount?.accountRef ||
-        previousAccount?.authType !== currentAccount?.authType ||
-        previousAccount?.accountRevision !== currentAccount?.accountRevision ||
-        previousAccount?.credentialVersion !== currentAccount?.credentialVersion
+        !portable &&
+        (previousAccount?.accountRef !== currentAccount?.accountRef ||
+          previousAccount?.authType !== currentAccount?.authType ||
+          previousAccount?.accountRevision !== currentAccount?.accountRevision ||
+          previousAccount?.credentialVersion !== currentAccount?.credentialVersion)
       )
         return { ok: false, code: 'session_unavailable', reason: 'Agent session execution account changed' };
       const turn = { invocationId: input.invocation.invocationId };
@@ -367,47 +493,130 @@ export function createAgentAdapterSessionProvider(
         options.nativeLivenessWarnings && input.hostOptions?.livenessProbe
           ? createNativeLivenessStream(signal)
           : undefined;
-      const stream = await invoke(
-        'startTurn',
-        {
-          sessionId,
-          invocationId: turn.invocationId,
-          prompt,
-          ...(options.requiredToolsPreflight && input.invocation.requiredTools
-            ? { requiredTools: input.invocation.requiredTools }
-            : {}),
-        },
-        liveness?.workerSignal ?? signal,
-        {
-          ...binding.scope,
-          recordNativeBinding(nativeBinding) {
-            if (verifiedBinding && verifiedBinding.cliSessionId !== nativeBinding.cliSessionId) protocolError();
-            verifiedBinding = nativeBinding;
-          },
-          recordNativeLaunchRejected(reason) {
-            launch.rejection = new HostProviderLaunchRejected(reason);
-          },
-          recordNativeExitDiagnostic(code) {
-            nativeExitDiagnostic = code;
-          },
-          recordNativeExitDetail(detail) {
-            nativeExitDetail = detail;
-          },
-          ...(options.nativeContextUsage
-            ? {
-                recordNativeServedModel(facts: NativeServedModel) {
-                  nativeServedModel = facts;
-                },
-                recordNativeUsage(usage: NativeContextUsage) {
-                  nativeUsage = usage;
-                },
-              }
-            : {}),
-          ...(liveness ? { recordNativeLivenessWarning: liveness.report } : {}),
-          ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
-          ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
-          prompt,
-        },
+      const params = {
+        sessionId,
+        invocationId: turn.invocationId,
+        prompt,
+        ...(options.requiredToolsPreflight && input.invocation.requiredTools
+          ? { requiredTools: input.invocation.requiredTools }
+          : {}),
+      };
+      const { hostOptions } = input;
+      const preferences = hostOptions?.executionPreferences;
+      const liveModel = portable && applies()?.model === 'live';
+      const liveEffort = portable && applies()?.options === 'live';
+      const effort =
+        liveEffort && preferences
+          ? resolveCliEffortOverride(
+              preferences.clientId,
+              preferences.model,
+              preferences.effort,
+              hostOptions?.reasoningEffortOverride,
+            ).effective
+          : undefined;
+      const initialDeliveryId =
+        portable?.negotiatesInitialReadReceipt &&
+        supportsInput(sessionId) &&
+        description?.input?.readReceipt &&
+        description.input.initialReadReceipt
+          ? randomUUID()
+          : undefined;
+      const initialInputRead = initialDeliveryId ? deferred<number>() : undefined;
+      const nativeGeneratedImages = new Map<string, RichMediaGalleryBlock>();
+      const prepare = hostOptions?.beforeProviderLaunch;
+      const openedEffort = binding.scope.config?.effort;
+      const portableRef = portable?.portableRef;
+      const nativeLaunch =
+        portable &&
+        projectNativeLaunch(portable.catId, hostOptions, options.requiredToolsPreflight, portable.acceptsNativeImages);
+      const stream = await (portable
+        ? portable.invoke(
+            'startTurn',
+            {
+              ...params,
+              ...(initialDeliveryId ? { initialDeliveryId } : {}),
+              ...(liveModel ? { model: preferences?.model } : {}),
+              ...(liveEffort ? { effort } : {}),
+            },
+            signal,
+            {
+              action: 'startTurn',
+              ...(portable.declaresRemoteHttp
+                ? {
+                    roleId: portable.catId,
+                    beforeRemoteLaunch: prepare,
+                    onRemoteExecutionDispatched: hostOptions?.onRemoteExecutionDispatched,
+                  }
+                : {}),
+              ...(portableRef && prepare
+                ? {
+                    prepareWorkerTurn: () =>
+                      prepare({
+                        v: 1,
+                        message: { body: prompt },
+                        nativeInstructions: binding.scope.instructions ? [{ body: binding.scope.instructions }] : [],
+                        runtime: {
+                          provider: portableRef,
+                          carrier: 'worker',
+                          protocol: 'agent-adapter-v2',
+                          model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
+                          reasoningEffort:
+                            (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) ||
+                            undefined,
+                        },
+                        tools: { finalSurface: 'unknown' },
+                        providerNativeVisibility: 'unsupported',
+                      }),
+                  }
+                : {}),
+              cwd: hostOptions?.workingDirectory,
+              invocationId: turn.invocationId,
+              executionAccount: hostOptions?.executionAccount,
+              accountEnv: hostOptions?.accountEnv,
+              toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+              recordNativeServedModel(facts) {
+                nativeServedModel = facts;
+              },
+              recordNativeGeneratedImage(block) {
+                nativeGeneratedImages.set(block.id, block);
+              },
+              generatedImageUploadDir: hostOptions?.uploadDir,
+              recordNativeExitDetail(detail) {
+                nativeExitDetail = detail;
+              },
+              ...(nativeLaunch ? { nativeLaunch } : {}),
+            },
+          )
+        : invoke('startTurn', params, liveness?.workerSignal ?? signal, {
+            ...binding.scope,
+            recordNativeBinding(nativeBinding) {
+              if (verifiedBinding && verifiedBinding.cliSessionId !== nativeBinding.cliSessionId) protocolError();
+              verifiedBinding = nativeBinding;
+            },
+            recordNativeLaunchRejected(reason) {
+              launch.rejection = new HostProviderLaunchRejected(reason);
+            },
+            recordNativeExitDiagnostic(code) {
+              nativeExitDiagnostic = code;
+            },
+            recordNativeExitDetail(detail) {
+              nativeExitDetail = detail;
+            },
+            ...(options.nativeContextUsage
+              ? {
+                  recordNativeServedModel(facts: NativeServedModel) {
+                    nativeServedModel = facts;
+                  },
+                  recordNativeUsage(usage: NativeContextUsage) {
+                    nativeUsage = usage;
+                  },
+                }
+              : {}),
+            ...(liveness ? { recordNativeLivenessWarning: liveness.report } : {}),
+            ...(hostOptions === undefined ? {} : { hostOptions }),
+            ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
+            prompt,
+          })
       ).catch((error: unknown) => {
         liveness?.dispose();
         throw launch.rejection ?? error;
@@ -424,12 +633,27 @@ export function createAgentAdapterSessionProvider(
         () => verifiedBinding,
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
         () => (signal?.aborted ? undefined : nativeExitDetail),
-        options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
-        options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeServedModel) : undefined,
+        {
+          readNativeUsage: options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
+          readNativeServedModel: () => (signal?.aborted ? undefined : nativeServedModel),
+          readNativeGeneratedImages: portable
+            ? () => (signal?.aborted ? [] : nativeGeneratedImages.values())
+            : undefined,
+          initialReceipt:
+            initialDeliveryId && initialInputRead
+              ? {
+                  deliveryId: initialDeliveryId,
+                  acknowledge() {
+                    if (!signal?.aborted) initialInputRead.resolve(Date.now());
+                  },
+                }
+              : undefined,
+        },
       );
       return {
         ok: true,
         turn,
+        ...(initialInputRead ? { initialInputRead: initialInputRead.promise } : {}),
         events: (async function* () {
           try {
             for await (const event of events) {
@@ -459,11 +683,12 @@ export function createAgentAdapterSessionProvider(
     },
     async release(sessionId, reason) {
       const binding = bindings.get(sessionId);
-      bindings.delete(sessionId);
+      if (!portable) bindings.delete(sessionId);
       const result = agentAdapterReleaseResultSchema.safeParse(
         await invoke('release', { sessionId, reason }, undefined, binding?.scope),
       );
       if (!result.success) protocolError();
+      if (portable && result.data.ok) bindings.delete(sessionId);
       return result.data;
     },
     async input(sessionId, expected, { deliveryId, text, images, messageIds, force }) {

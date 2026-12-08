@@ -9,8 +9,8 @@ import { ExecutionAdmissionConflict } from '../../../../cats/services/agents/reg
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';

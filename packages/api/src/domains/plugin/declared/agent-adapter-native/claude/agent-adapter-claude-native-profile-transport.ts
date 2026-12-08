@@ -20,7 +20,7 @@ import { ExecutionAdmissionConflict } from '../../../../cats/services/agents/reg
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentService, ProviderCompactionObservation } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
 import { hasClaudeSdkBinding, readClaudeSdkImageBlocks } from './agent-adapter-claude-v2-process.js';
 

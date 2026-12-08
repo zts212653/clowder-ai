@@ -7,7 +7,7 @@ import { buildCodexRealtimeFeatureArgs } from '../../../../cats/services/agents/
 import { inlineToml } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
 import { CODEX_LIVE_POLICY_ARGS } from '../../../../cats/services/agents/providers/codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 

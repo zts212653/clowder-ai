@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentAdapterSessionScope } from '../agent-adapter/agent-adapter-v1-session-provider.js';
+import type { AgentAdapterSessionScope } from '../agent-adapter-session-provider.js';
 
 const legacyNativeId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 

@@ -5,7 +5,7 @@ import { getRegisteredAcpConfig, isCatAvailable } from '../../../../config/cat-c
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import type { AgentAdapterV2HostContext } from './agent-adapter-session-provider.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 
 type Ref = { pluginId: string; contributionId: string };
 export type AccountSlot = { operator: string; ref: string; dataRoot: string };

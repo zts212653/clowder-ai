@@ -3,9 +3,9 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { readOpenCodeLocalSessionOperation } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionWorker.js';
-import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { readOpenCodeLocalSessionOperation } from '../../dist/domains/cats/services/session/import/OpenCodeLocalSessionWorker.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import {
   catId,
   fixture,
@@ -13,7 +13,7 @@ import {
   model,
   nativeId,
   signal,
-} from './helpers/open-code-run-json-transport-fixture.js';
+} from '../helpers/open-code-run-json-transport-fixture.js';
 
 test(
   'strict resume inspects the exact XDG database read-only before any Worker or Windows Job',
@@ -77,11 +77,13 @@ test(
       db.prepare('UPDATE session_v2 SET time_busy = ?').run(Date.now());
     });
     const before = await readFile(f.database);
-    const provider = createAgentAdapterV2SessionProvider(
-      async (action, ...args) => (action === 'describe' ? { title: 'Fixture OpenCode' } : f.transport(action, ...args)),
+    const provider = createAgentAdapterSessionProvider(
+      {
+        invoke: async (action, ...args) =>
+          action === 'describe' ? { title: 'Fixture OpenCode' } : f.transport(action, ...args),
+        catId,
+      },
       signal,
-      false,
-      catId,
     );
     const launch = f.openContext(nativeId).nativeLaunch;
     const bridge = new AgentSessionBridgeService({

@@ -7,7 +7,7 @@ if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { createAgentAdapterV2SessionProvider } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 // ── Codex behavioral: item.started + item.completed of mcp_tool_call ─
 
@@ -65,22 +65,23 @@ test('F153 Phase J AC-J2 Codex: item.completed mcp_tool_call unknown status → 
 
 test('declared Worker results carry the same native call ID and the explicit status', async () => {
   const activation = new AbortController();
-  const provider = createAgentAdapterV2SessionProvider(
-    async (action) => {
-      if (action === 'describe') return { title: 'Telemetry fixture' };
-      if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'fixture' } };
-      assert.equal(action, 'startTurn');
-      return (async function* () {
-        yield { type: 'tool_call', callId: 'native-ok', name: 'read' };
-        yield { type: 'tool_result', callId: 'native-ok', status: 'ok', output: 'Error: literal file content' };
-        yield { type: 'tool_call', callId: 'native-denied', name: 'read' };
-        yield { type: 'tool_result', callId: 'native-denied', status: 'error', output: 'fixture failure' };
-        yield { type: 'done', outcome: 'completed' };
-      })();
+  const provider = createAgentAdapterSessionProvider(
+    {
+      invoke: async (action) => {
+        if (action === 'describe') return { title: 'Telemetry fixture' };
+        if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'fixture' } };
+        assert.equal(action, 'startTurn');
+        return (async function* () {
+          yield { type: 'tool_call', callId: 'native-ok', name: 'read' };
+          yield { type: 'tool_result', callId: 'native-ok', status: 'ok', output: 'Error: literal file content' };
+          yield { type: 'tool_call', callId: 'native-denied', name: 'read' };
+          yield { type: 'tool_result', callId: 'native-denied', status: 'error', output: 'fixture failure' };
+          yield { type: 'done', outcome: 'completed' };
+        })();
+      },
+      catId: 'fixture',
     },
     activation.signal,
-    false,
-    'fixture',
   );
   const bridge = new AgentSessionBridgeService({
     catId: 'fixture',
