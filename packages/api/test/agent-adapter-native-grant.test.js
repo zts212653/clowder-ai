@@ -9,6 +9,7 @@ import { SessionImplementationRegistry } from '../dist/domains/cats/services/age
 import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
 import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { verifyOfficialNativeSession } from '../dist/domains/plugin/declared/agent-adapter-native/verified-native-session-behavior.js';
+import { queryKimiAccountQuota } from '../dist/routes/accounts-kimi-quota.js';
 import { declaration } from './helpers/agent-adapter-archive.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
@@ -77,7 +78,7 @@ test('quota authorization requires the selected account generation and fixed ter
   await mkdir(dirname(credential), { recursive: true });
   await writeFile(
     join(accountHome, 'config.toml'),
-    '[providers.fixture]\ntype = "kimi"\n[providers.fixture.oauth]\nstorage = "file"\nkey = "fixture"\n',
+    '[providers.fixture]\ntype = "kimi"\n[providers.fixture.oauth]\nstorage = "file"\nkey = "oauth/fixture"\n',
   );
   await writeFile(credential, '{"access_token":"fake-initial"}');
   writeCatalogAccount(projectRoot, 'fixture-kimi', {
@@ -97,20 +98,37 @@ test('quota authorization requires the selected account generation and fixed ter
     grantAgentAdapterNativeRuntime({ ...request, account, packageProvenance: { kind: 'local-archive' } }),
     undefined,
   );
-  const grant = grantAgentAdapterNativeRuntime({ ...request, account });
-  assert.deepEqual(Object.keys(grant ?? {}), ['terminal']);
+  const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
   await assert.rejects(
-    grant.terminal.capture({ submit: '/login' }, new AbortController().signal),
-    /Terminal input is not authorized/,
-  );
-  await assert.rejects(
-    grant.terminal.capture({ submit: '/usage' }, AbortSignal.abort(new Error('fixture cancellation'))),
-    /fixture cancellation/,
-  );
-  await writeFile(credential, '{"access_token":"fake-rotated"}');
-  await assert.rejects(
-    grant.terminal.capture({ submit: '/usage' }, new AbortController().signal),
-    /kimi_quota_credential_changed/,
+    queryKimiAccountQuota(
+      projectRoot,
+      account.accountRef,
+      async () => {
+        assert.fail('host fallback must not run during an approved adapter quota call');
+      },
+      {
+        ref,
+        async quota(_ref, { account: scoped }) {
+          const signal = new AbortController().signal;
+          assert.equal(scoped.credentialVersion, account.credentialVersion);
+          await assert.rejects(
+            scoped.quotaTerminal.capture({ submit: '/login' }, signal),
+            /Terminal input is not authorized/,
+          );
+          await assert.rejects(
+            scoped.quotaTerminal.capture({ submit: '/usage' }, AbortSignal.abort(new Error('fixture cancellation'))),
+            /fixture cancellation/,
+          );
+          await writeFile(credential, '{"access_token":"fake-rotated"}');
+          await assert.rejects(
+            scoped.quotaTerminal.capture({ submit: '/usage' }, signal),
+            /kimi_quota_credential_changed/,
+          );
+          throw new Error('fixture quota assertions completed');
+        },
+      },
+    ),
+    /fixture quota assertions completed/,
   );
 });
 

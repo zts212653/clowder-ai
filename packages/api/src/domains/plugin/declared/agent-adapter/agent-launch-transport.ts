@@ -1007,6 +1007,9 @@ export function createAgentLaunchTransport({
                 };
               }
               if (workspaceMcpFile && workspaceMcpStaged && context.action === 'startTurn') {
+                const protectedDirectory = context.nativeMcp?.protectedConfigDirectory ?? nativeConfigurationHome;
+                if (protectedDirectory && pathsEqual(dirname(join(workspace, workspaceMcpFile)), protectedDirectory))
+                  throw new HostProviderLaunchRejected('Agent workspace configuration cannot replace the native configuration');
                 const approved = Object.fromEntries(
                   Object.entries(servers ?? {}).map(([name, descriptor]) => {
                     const server = descriptor as { enabled?: boolean; deferred?: boolean };

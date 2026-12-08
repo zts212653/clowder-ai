@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readKimiConfiguredModel } from '../../../dist/domains/cats/services/agents/providers/kimi-config.js';
-import { grantKimiCatalog } from '../../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
+import { readKimiModelMetadata } from '../../../dist/utils/kimi-model-metadata.js';
+import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
@@ -57,8 +57,8 @@ test('the Kimi catalog uses the modern CLI home when both configuration director
   const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
   assert.deepEqual(found.models, []);
-  const catalog = await grantKimiCatalog(t.signal).readCatalog(t.signal);
-  assert.equal(catalog.defaultModel, 'modern-alias');
+  const catalog = await readKimiCatalogConfig(t.signal)(t.signal);
+  assert.equal(catalog.config.default_model, 'modern-alias');
 });
 
 test('modern CLI without a config never borrows stale legacy metadata', async (t) => {
@@ -66,7 +66,7 @@ test('modern CLI without a config never borrows stale legacy metadata', async (t
   const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
   assert.deepEqual(found.models, []);
-  assert.deepEqual(await grantKimiCatalog(t.signal).readCatalog(t.signal), { models: [] });
+  assert.deepEqual(await readKimiCatalogConfig(t.signal)(t.signal), { config: {}, rows: [] });
 });
 
 test('discovery and dispatch ignore an obsolete shim when Kimi Code is installed', (t) => {
@@ -101,5 +101,5 @@ test('account-specific OS home affects the native default without inventing an a
 test('native model observation stays on the modern HOME with an obsolete shim present', (t) => {
   const { root } = fixture(t, { legacy: true });
   const paths = resolveKimiRuntimePaths({ KIMI_SHARE_DIR: join(root, '.kimi') });
-  assert.equal(readKimiConfiguredModel(undefined, paths), 'modern-alias');
+  assert.equal(readKimiModelMetadata(paths.configPath)?.defaultModel, 'modern-alias');
 });

@@ -7,7 +7,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { createAgentAdapterV2Discovery } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-v2-discovery.js';
 import { createRuntimeModelCatalog } from '../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
-import * as kimiNative from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
+import { readKimiCatalogConfig } from '../helpers/kimi-catalog-config-fixture.js';
 import { discoverAdditionalRuntimes } from '../../dist/routes/native-additional-runtimes.js';
 import { registerRuntimeCatalogRoute } from '../../dist/routes/runtime-catalog-route.js';
 import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
@@ -33,18 +33,17 @@ test('Kimi native catalog reads bounded model and effort metadata without exposi
   ].join('\n');
   await writeFile(path, config);
   const activation = new AbortController();
-  const { readCatalog } = kimiNative.grantKimiCatalog(activation.signal);
+  const readCatalog = readKimiCatalogConfig(activation.signal);
   assert.deepEqual(await readCatalog(t.signal), {
-    defaultModel: 'my-model',
-    thinkingEnabled: true,
-    models: [{ alias: 'my-model', defaultEffort: 'high', efforts: ['low', 'high'] }],
+    config: { default_model: 'my-model', default_thinking: true },
+    rows: [{ key: 'my-model', fields: { default_effort: 'high', support_efforts: ['low', 'high'] } }],
   });
   await assert.rejects(readCatalog(t.signal), /catalog_request_not_approved/);
 
   await writeFile(path, config + '\n' + ' '.repeat(256 * 1024));
-  assert.deepEqual(await kimiNative.grantKimiCatalog(activation.signal).readCatalog(t.signal), { models: [] });
+  assert.deepEqual(await readKimiCatalogConfig(activation.signal)(t.signal), { config: {}, rows: [] });
   activation.abort(new Error('plugin disabled'));
-  await assert.rejects(kimiNative.grantKimiCatalog(activation.signal).readCatalog(t.signal), /plugin disabled/);
+  await assert.rejects(readKimiCatalogConfig(activation.signal)(t.signal), /plugin disabled/);
 });
 
 test('Kimi runtime-models uses the installed catalog declaration and discards a result changed mid-flight', async (t) => {

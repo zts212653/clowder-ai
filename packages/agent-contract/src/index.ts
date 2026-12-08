@@ -74,7 +74,7 @@ export {
   agentAdapterV2EventSchema,
 } from './adapter-session.js';
 export { type AgentAdapterExtendedEvent, agentAdapterCompactionSchema } from './adapter-session-events.js';
-export type { AgentAdapterFileResource } from './adapter-v2-declaration.js';
+export type { AgentAdapterFileResource, DeclaredCatalogConfigInput } from './adapter-v2-declaration.js';
 export {
   AGENT_ADAPTER_FILE,
   type AgentAdapterDeclaration,

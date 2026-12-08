@@ -176,6 +176,7 @@ export type AgentAdapterV2HostContext = Pick<
   > & {
     workspaceLayers?: readonly { path: string; cwd: string }[];
     workspaceEnabled?: boolean;
+    protectedConfigDirectory?: string;
   };
   nativePreferences?: Pick<
     HostOptions,
@@ -678,6 +679,7 @@ export function createAgentAdapterSessionProvider(
                   frozenNativeMcpConfig:
                     hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
                   workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
+                  protectedConfigDirectory: hostOptions?.frozenKimiMcpConfig?.nativeDirectory,
                   workspaceEnabled: hostOptions?.frozenKimiMcpConfig
                     ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
                     : undefined,
@@ -1003,6 +1005,7 @@ export function createAgentAdapterSessionProvider(
                 frozenNativeMcpConfig:
                   hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
                 workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
+                protectedConfigDirectory: hostOptions?.frozenKimiMcpConfig?.nativeDirectory,
                 workspaceEnabled: hostOptions?.frozenKimiMcpConfig
                   ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
                   : undefined,

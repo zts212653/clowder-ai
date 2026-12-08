@@ -2,14 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { resolveKimiQuotaExecutionOwner } from '../../../../config/kimi-quota-identity.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
 import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
-import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantKimiCatalog } from '../../../cats/services/agents/session-contract/kimi-member-preparation.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
@@ -34,49 +31,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
 
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
-  if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);
 
-  if (request.action === 'quota' && request.account && grant.terminalCommand) {
-    const { account } = request;
-    const terminalCommand = grant.terminalCommand;
-    const readOwner = () => {
-      const owner = resolveKimiQuotaExecutionOwner(account.projectRoot, account.accountRef);
-      if (
-        !owner ||
-        owner.snapshot.credentialVersion !== account.credentialVersion ||
-        owner.snapshot.accountRevision !== account.accountRevision
-      ) {
-        throw new Error('kimi_quota_credential_changed');
-      }
-      return owner;
-    };
-    return {
-      terminal: {
-        async capture({ submit }, signal) {
-          if (submit !== terminalCommand) throw new Error('Terminal input is not authorized');
-          signal.throwIfAborted();
-          const { launchEnv } = readOwner();
-          const command = resolveCliCommand(grant.command);
-          if (!command) throw new Error('Native terminal command is unavailable');
-          const result = await captureTerminalInteraction({
-            command,
-            args: [],
-            cwd: account.projectRoot,
-            env: {
-              ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-              ...launchEnv,
-            },
-            submit: terminalCommand,
-            startAfterMs: 4_500,
-            settleAfterMs: 2_500,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-          });
-          readOwner();
-          return result;
-        },
-      },
-    };
-  }
   if (request.action !== 'detect') return;
 
   return {

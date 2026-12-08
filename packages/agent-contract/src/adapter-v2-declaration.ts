@@ -97,10 +97,23 @@ const localNativeHome = z.strictObject({
     .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
     .optional(),
 });
+const catalogConfigInput = z.strictObject({
+  home: localNativeHome.optional(),
+  path: nativeRelativePath,
+  projection: z
+    .strictObject({
+      syntax: z.literal('toml'),
+      fields: z.array(nativeJsonField).max(16),
+      table: z.strictObject({ name: catalogField, fields: z.array(nativeJsonField).min(1).max(16) }),
+    })
+    .optional(),
+});
+export type DeclaredCatalogConfigInput = z.infer<typeof catalogConfigInput>;
 const catalogConfigInputs = z
-  .array(z.strictObject({ home: localNativeHome.optional(), path: nativeRelativePath }))
+  .array(catalogConfigInput)
   .min(1)
-  .max(8);
+  .max(8)
+  .refine((inputs) => inputs.filter(({ projection }) => projection).length <= 1);
 const localSessionHistory = z.strictObject({
   home: localNativeHome,
   index: z.strictObject({

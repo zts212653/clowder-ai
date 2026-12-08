@@ -7,7 +7,8 @@ import { isolateKimiTestEnvironment } from '../../helpers/kimi-test-environment.
 
 after(isolateKimiTestEnvironment());
 
-const { readKimiConfiguredModel } = await import('../../../dist/domains/cats/services/agents/providers/kimi-config.js');
+const { readKimiModelMetadata } = await import('../../../dist/utils/kimi-model-metadata.js');
+const { resolveKimiRuntimePaths } = await import('../../../dist/utils/kimi-cli-runtime.js');
 const { invalidateCliCommand } = await import('../../../dist/utils/cli-resolve.js');
 
 const ENV_KEYS = [
@@ -65,10 +66,10 @@ function nativeKimiFixture(t, { config } = {}) {
 
 test('native model identity comes from the selected Kimi configuration', (t) => {
   nativeKimiFixture(t, { config: NATIVE_MODEL_CONFIG });
-  assert.equal(readKimiConfiguredModel(), 'fixture-native');
+  assert.equal(readKimiModelMetadata(resolveKimiRuntimePaths({}).configPath)?.defaultModel, 'fixture-native');
 });
 
 test('native mode preserves unknown model identity when its configuration is absent', (t) => {
   nativeKimiFixture(t);
-  assert.equal(readKimiConfiguredModel(), undefined);
+  assert.equal(readKimiModelMetadata(resolveKimiRuntimePaths({}).configPath)?.defaultModel, undefined);
 });

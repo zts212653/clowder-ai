@@ -44,7 +44,7 @@ import {
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { projectOriginalPreferences } from './agent-original-preferences.js';
 import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { boundCatalogProbe, createDeclaredCatalogReader, createDeclaredConfigCatalogReader } from './declared-catalog-reader.js';
 import { declaredDiscoveryProcess } from './declared-discovery-process.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
@@ -389,19 +389,19 @@ export function createAgentAdapterV2Access(
         )
           return [];
         const catalogProbe = shipped ? boundCatalogProbe(instance.pluginId, entry) : undefined;
+        const catalogConfig = shipped && 'catalogConfigInputs' in entry
+          ? entry.catalogConfigInputs?.find(({ projection }) => projection)
+          : undefined;
         const fallbackTransport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal, context) => {
-            const catalog =
-              action === 'catalog' && context?.action === 'catalog' && catalogProbe
-                ? {
-                    readCatalog: createDeclaredCatalogReader(
-                      catalogProbe,
-                      { cwd: context.cwd, command: context.command },
-                      signal,
-                    ),
-                  }
+            const readCatalog =
+              action === 'catalog' && context?.action === 'catalog'
+                ? catalogConfig
+                  ? createDeclaredConfigCatalogReader(catalogConfig, context.cwd, signal)
+                  : catalogProbe && createDeclaredCatalogReader(catalogProbe, { cwd: context.cwd, command: context.command }, signal)
                 : undefined;
+            const catalog = readCatalog && { readCatalog };
             const history =
               context?.action === 'listLocalSessions' || context?.action === 'inspectLocalSession'
                 ? { catId: context.roleId, localSession: context.localSession }

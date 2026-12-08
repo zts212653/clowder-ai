@@ -61,29 +61,25 @@ export const officialNativeClients = [
     catalogId: 'official.agent-kimi',
     packageName: '@clowder-ai/agent-kimi',
     command: 'kimi',
-    terminalCommand: '/usage',
   },
   {
     ...codexAdapter,
     command: 'codex',
-    terminalCommand: undefined,
   },
   {
     ...claudeAdapter,
     catalogId: 'official.agent-claude-code',
     packageName: '@clowder-ai/agent-claude-code',
     command: 'claude',
-    terminalCommand: undefined,
   },
   {
     ...agyAdapter,
     catalogId: 'official.agent-agy',
     packageName: '@clowder-ai/agent-agy',
     command: 'agy',
-    terminalCommand: undefined,
   },
-  { ...openCodeAdapter, terminalCommand: undefined },
-  { ...officialDshClient, terminalCommand: undefined },
+  openCodeAdapter,
+  officialDshClient,
 ] as const;
 
 /** A rejected native archive must never receive a role prompt through the portable Worker path. */
