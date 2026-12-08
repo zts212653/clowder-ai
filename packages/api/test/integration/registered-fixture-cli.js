@@ -102,6 +102,7 @@ export async function prepareWiring(t, activeRoles) {
     registry,
     messageStore,
     broadcasts,
+    service: (catId) => agentRegistry.get(catId),
     async register(id, lines, overrides = {}) {
       const ref = { pluginId: roles[id].pluginId, contributionId: roles[id].contributionId };
       assert.ok(nativeRegistry.has(ref), id);
