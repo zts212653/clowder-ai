@@ -37,7 +37,11 @@ import type {
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
-import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
+import {
+  codexV2InspectedLegacyRollout,
+  type InspectHistorySnapshot,
+  prepareCodexV2CustomImport,
+} from './agent-adapter-codex-v2-import.js';
 
 export { grantCodexLocalSessions } from './agent-adapter-codex-v2-import.js';
 
@@ -118,6 +122,7 @@ export async function prepareCodexV2F322Import(
   binding: ImportedBinding,
   metadata: LocalSessionMetadata,
   readCurrentImplementation: () => ImportedBinding['implementation'],
+  inspect: InspectHistorySnapshot,
 ): Promise<ImportedSessionPreparation> {
   const { catConfig, implementation, hostExecutionBoundary: boundary, executionAccount } = binding;
   if (!isCodexAppServerHistoryImport(catConfig?.agentProvider, metadata) || !catConfig) return boundary;
@@ -159,6 +164,7 @@ export async function prepareCodexV2F322Import(
         source,
         ready,
         assertOwner: assertCurrent,
+        inspect,
         readGateway: () => resolveCodexV2F322Gateway(binding, record.id),
       });
     },

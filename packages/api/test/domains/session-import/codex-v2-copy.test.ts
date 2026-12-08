@@ -3,8 +3,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { type CatConfig, catRegistry, createCatId } from '@cat-cafe/shared';
+import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { resolveByAccountRef } from '../../../src/config/account-resolver.js';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../../src/config/codex-account-launch.js';
 import { codexExecutionAccountSnapshot } from '../../../src/config/codex-execution-account.js';
@@ -13,6 +14,7 @@ import {
   resolveCodexImportedHistory,
 } from '../../../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
 import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
+import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,
@@ -20,10 +22,13 @@ import {
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
 import {
   codexV2InspectedLegacyRollout,
+  type InspectHistorySnapshot,
   inspectCodexV2LegacyLocalSession,
   prepareCodexV2CustomImport,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
 import { createPrivateCodexV2Home } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
+import { bundledAgentRegistry } from '../../helpers/bundled-agent-registry.js';
+import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
 
 async function isolatedGateway() {
@@ -66,7 +71,28 @@ test(
   },
 );
 
-async function legacyFixture(provider = 'custom') {
+async function createHistoryInspector(t: TestContext): Promise<InspectHistorySnapshot> {
+  const { packageRoot, manifest } = await loadCodexFixturePackage(t);
+  const lease = await new ModuleExecutionWorker().lease('declared-codex-rollout-inspect');
+  t.after(() => lease.close());
+  const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const registry = bundledAgentRegistry({
+    ref,
+    pluginInstanceId: 'declared-codex-rollout-inspect',
+    packageRoot,
+    adapterDeclaration: manifest,
+    resolveTransport: createCodexAppServerTransport(),
+    shipped: true,
+    lifetime: t.signal,
+    invoke: (_instance, action, input, context) => worker.actions['codex-app-server.' + action](input, context),
+  });
+  const inspect = registry.resolve(ref, { catId: createCatId('codex-history-fixture') })?.inspectLocalSession;
+  assert.ok(inspect);
+  return (snapshot) => inspect({ ...snapshot, invocationId: 'rollout-inspect', timeoutMs: 8_000 });
+}
+
+async function legacyFixture(t: TestContext, provider = 'custom') {
   const { root, cwd, gateway } = await isolatedGateway();
   const legacyDescriptor = {
     accountRef: 'selected-test-api-account',
@@ -98,6 +124,7 @@ async function legacyFixture(provider = 'custom') {
       sessionId,
       source,
       ready: false,
+      inspect: await createHistoryInspector(t),
       readGateway: () => ({ ...gateway, legacyDescriptor, workingDirectory: cwd, beforeProviderLaunch: undefined }),
       assertOwner: async () => {},
     },
@@ -107,8 +134,8 @@ async function legacyFixture(provider = 'custom') {
 test(
   'Codex old rollout publishes once and a ready retry retains appended V2 bytes',
   { skip: process.platform !== 'win32' },
-  async () => {
-    const { input, original, filename } = await legacyFixture();
+  async (t) => {
+    const { input, original, filename } = await legacyFixture(t);
     const destination = await prepareCodexV2CustomImport(input);
     assert.notEqual(destination, input.source);
     assert.equal(await readFile(destination, 'utf8'), original);
@@ -134,8 +161,8 @@ test(
 test(
   'Codex import rejects a native thread lock even without a rollout write handle',
   { skip: process.platform !== 'win32', timeout: 30_000 },
-  async () => {
-    const { input, locks, original } = await legacyFixture();
+  async (t) => {
+    const { input, locks, original } = await legacyFixture(t);
     const lock = join(locks, `${input.sessionId}.lock`);
     await writeFile(lock, '', { flag: 'wx' });
     const child = spawn(
@@ -163,7 +190,7 @@ test(
         }),
       ]);
       assert.match(String(first[0]), /locked/);
-      await assert.rejects(inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId), {
+      await assert.rejects(inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId, input.inspect), {
         code: 'SESSION_ACTIVE_WRITER',
       });
       await assert.rejects(prepareCodexV2CustomImport(input), { code: 'SESSION_ACTIVE_WRITER' });
@@ -172,7 +199,7 @@ test(
       child.stdin.end();
       assert.deepEqual(await exit, [0, null]);
     }
-    const metadata = await inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId);
+    const metadata = await inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId, input.inspect);
     assert.equal(metadata.firstPrompt, 'Synthetic first prompt');
     assert.equal(metadata[codexV2InspectedLegacyRollout], input.source);
     assert.ok(!JSON.stringify(metadata).includes('rollout-'));
@@ -184,8 +211,8 @@ test(
 test(
   'Codex old rollout declines unknown roots, a live write handle and a different native provider',
   { skip: process.platform !== 'win32' },
-  async () => {
-    const { root, input, filename } = await legacyFixture();
+  async (t) => {
+    const { root, input, filename } = await legacyFixture(t);
     await assert.rejects(
       prepareCodexV2CustomImport({ ...input, source: join(root, filename) }),
       /outside the selected legacy/,
@@ -196,7 +223,7 @@ test(
     } finally {
       await writer.close();
     }
-    const wrongProvider = await legacyFixture('clowder_gateway');
+    const wrongProvider = await legacyFixture(t, 'clowder_gateway');
     await assert.rejects(prepareCodexV2CustomImport(wrongProvider.input), /different session, provider or workspace/);
   },
 );
@@ -265,22 +292,23 @@ for (const roleRef of [codexV2F322RoleRef, 'plugin:official.agent-codex/codex-ap
       const transcript = `${JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd, model_provider: 'custom' } })}\n`;
       await writeFile(source, transcript, { flag: 'wx' });
       const permitted = resolveCodexV2F322Gateway(binding, sessionId);
-      const metadata = await inspectCodexV2LegacyLocalSession(permitted, sessionId);
+      const inspect = await createHistoryInspector(t);
+      const metadata = await inspectCodexV2LegacyLocalSession(permitted, sessionId, inspect);
       const replacedBinding = {
         ...binding,
         catConfig: { ...catConfig, carrier: 'cli' as const, agentProvider: 'plugin:official.agent-codex/codex' },
         implementation: { ...implementation, key: 'plugin:official.agent-codex/codex' },
       };
       await assert.rejects(
-        prepareCodexV2F322Import(replacedBinding, metadata, () => replacedBinding.implementation),
+        prepareCodexV2F322Import(replacedBinding, metadata, () => replacedBinding.implementation, inspect),
         /import role changed/,
       );
       await assert.rejects(
-        prepareCodexV2F322Import(binding, JSON.parse(JSON.stringify(metadata)), () => implementation),
+        prepareCodexV2F322Import(binding, JSON.parse(JSON.stringify(metadata)), () => implementation, inspect),
         /no admitted execution scope/,
       );
       let current = { ...implementation, generation: 'replaced-fixture' };
-      const offer = await prepareCodexV2F322Import(binding, metadata, () => current);
+      const offer = await prepareCodexV2F322Import(binding, metadata, () => current, inspect);
       assert.ok('prepareNativeHistory' in offer);
       const record = new SessionChainStore().create({
         catId,

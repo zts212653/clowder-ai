@@ -1,8 +1,7 @@
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { catRegistry, humanSessionFirstLine, isLocalSessionId } from '@cat-cafe/shared';
+import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { z } from 'zod';
 import { resolveCodexApiExecutionHome } from '../../../../../config/codex-account-launch.js';
 import { withScopedCodexControlProcess } from '../../../../../routes/local-session-readers.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
@@ -16,23 +15,6 @@ import {
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
 
-const rolloutHeader = z.object({
-  type: z.literal('session_meta'),
-  payload: z.object({ id: z.string(), cwd: z.string().refine(isAbsolute), model_provider: z.literal('custom') }),
-});
-const userMessage = z.object({
-  type: z.literal('event_msg'),
-  payload: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('user_message'), message: z.string() }),
-    z.object({
-      type: z.literal('item_completed'),
-      item: z.object({
-        type: z.literal('UserMessage'),
-        content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
-      }),
-    }),
-  ]),
-});
 const rolloutId = (sessionId: string) =>
   new RegExp(`^rollout-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-${sessionId}\\.jsonl$`, 'i');
 
@@ -45,36 +27,30 @@ async function regularFile(path: string) {
   };
 }
 
-async function readRolloutHeader(path: string, sessionId: string, cwd: string) {
+export type InspectHistorySnapshot = (input: {
+  sessionId: string;
+  cwd: string;
+  historySnapshot: NonNullable<LocalSessionReadInput['historySnapshot']>;
+}) => Promise<LocalSessionMetadata>;
+
+async function inspectRollout(
+  path: string,
+  sessionId: string,
+  cwd: string,
+  lastActivityAt: number,
+  inspect: InspectHistorySnapshot,
+) {
+  const buffer = Buffer.alloc(262_144);
   const handle = await open(path, 'r');
-  try {
-    const buffer = Buffer.alloc(262_144);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const lineEnd = buffer.indexOf(10);
-    if (lineEnd < 0 || lineEnd >= bytesRead) throw new Error('Codex rollout metadata is incomplete');
-    const metadata = rolloutHeader.safeParse(JSON.parse(buffer.toString('utf8', 0, lineEnd)));
-    if (
-      !metadata.success ||
-      metadata.data.payload.id !== sessionId ||
-      !pathsEqual(await realpath(metadata.data.payload.cwd), cwd)
-    )
-      throw new Error('Codex rollout has a different session, provider or workspace');
-    const lastLine = buffer.subarray(0, bytesRead).lastIndexOf(10);
-    for (const line of buffer.toString('utf8', lineEnd + 1, lastLine).split('\n')) {
-      if (!line.includes('"user_message"') && !line.includes('"UserMessage"')) continue;
-      const message = userMessage.safeParse(JSON.parse(line));
-      if (!message.success) continue;
-      const payload = message.data.payload;
-      const text =
-        payload.type === 'user_message'
-          ? payload.message
-          : payload.item.content.find((item) => item.type === 'text')?.text;
-      if (text) return humanSessionFirstLine(text);
-    }
-    return '';
-  } finally {
-    await handle.close();
-  }
+  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close());
+  const metadata = await inspect({
+    sessionId,
+    cwd,
+    historySnapshot: { prefix: buffer.toString('utf8', 0, bytesRead), lastActivityAt },
+  });
+  if (!pathsEqual(await realpath(metadata.projectPath), cwd))
+    throw new Error('Codex rollout has a different session, provider or workspace');
+  return { ...metadata, projectPath: cwd };
 }
 
 type Gateway = ReturnType<typeof resolveCodexV2Gateway>;
@@ -131,22 +107,21 @@ async function locateUuidV7Rollout(legacyHome: string, sessionId: string) {
 export const codexV2InspectedLegacyRollout = Symbol('codexV2InspectedLegacyRollout');
 
 /** An exact-ID preview for UUIDv7 custom turns. The source locator is Host-only. */
-export async function inspectCodexV2LegacyLocalSession(gateway: LegacyGateway, sessionId: string) {
+export async function inspectCodexV2LegacyLocalSession(
+  gateway: LegacyGateway,
+  sessionId: string,
+  inspect: InspectHistorySnapshot,
+) {
   if (!isLocalSessionId('openai', sessionId) || sessionId[14] !== '7')
     throw new Error('Codex legacy UUIDv7 session cannot be inspected');
   const { cwd, legacyHome } = await legacyCodexScope(gateway);
   const source = await locateUuidV7Rollout(legacyHome, sessionId);
   const before = await regularFile(source);
   await readAgentHistorySnapshot(source, undefined, codexWriterLocks(legacyHome, sessionId));
-  const firstPrompt = await readRolloutHeader(source, sessionId, cwd);
+  const metadata = await inspectRollout(source, sessionId, cwd, before.lastActivityAt, inspect);
   if ((await regularFile(source)).identity !== before.identity) throw new Error('Original Codex rollout changed');
   return {
-    sessionId,
-    clientId: 'openai',
-    projectPath: cwd,
-    firstPrompt,
-    lastActivityAt: before.lastActivityAt,
-    turnCount: null,
+    ...metadata,
     [codexV2InspectedLegacyRollout]: source,
   } satisfies LocalSessionMetadata & { [codexV2InspectedLegacyRollout]: string };
 }
@@ -158,6 +133,7 @@ export async function prepareCodexV2CustomImport(input: {
   ready: boolean;
   readGateway: () => Gateway;
   assertOwner: () => Promise<void>;
+  inspect: InspectHistorySnapshot;
 }) {
   const { sessionId, source } = input;
   if (!isLocalSessionId('openai', sessionId) || !isAbsolute(source))
@@ -194,7 +170,7 @@ export async function prepareCodexV2CustomImport(input: {
   await publishAgentHistorySnapshot(source, destination, assertCurrent, input.ready ? 'appended' : 'exact', {
     locks: codexWriterLocks(legacyHome, sessionId),
     async validateSnapshot(staging) {
-      await readRolloutHeader(staging, sessionId, cwd);
+      await inspectRollout(staging, sessionId, cwd, original.lastActivityAt, input.inspect);
       if ((await regularFile(source)).identity !== original.identity) throw new Error('Original Codex rollout changed');
     },
   });

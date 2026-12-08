@@ -7,8 +7,8 @@ import {
   type AgentAdapterOperation,
   agentAdapterActionName,
   agentAdapterEntries,
-  agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionInspectionSchema,
+  agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
@@ -51,8 +51,8 @@ import {
   createDeclaredConfigCatalogReader,
 } from './declared-catalog-reader.js';
 import { declaredDiscoveryProcess } from './declared-discovery-process.js';
-import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
+import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
 import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
@@ -580,6 +580,11 @@ export function createAgentAdapterV2Access(
               scope: LocalSessionReadInput,
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
+              if (action === 'inspectLocalSession' && scope.historySnapshot) {
+                if (!shipped || !isVerifiedAgentArchive(admission, entry))
+                  throw new HostProviderLaunchRejected('Only a verified adapter can inspect a Host history snapshot');
+                return invoke(ref, action, { ...params, historySnapshot: scope.historySnapshot }, { lifetime });
+              }
               const historyScope = {
                 ...scope,
                 ...params,
@@ -743,7 +748,7 @@ export function createAgentAdapterV2Access(
                 },
               ),
               get contextIdentity() {
-                if (lifetime.aborted) return;
+                if (lifetime.aborted) return undefined;
                 if (shipped && role && 'contextCarrier' in entry && entry.contextCarrier)
                   return { provider: role.clientId, carrier: entry.contextCarrier };
                 return contextIdentity ?? legacyProvider?.contextIdentity;

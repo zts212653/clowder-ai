@@ -14,6 +14,8 @@ export function bundledAgentRegistry({
   packageRoot,
   localArchive,
   shipped,
+  adapterDeclaration,
+  resolveTransport,
 }) {
   const definition = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === ref.pluginId);
   assert.ok(definition, `Official fixture needs a real bundled declaration: ${ref.pluginId}`);
@@ -49,7 +51,7 @@ export function bundledAgentRegistry({
   const access = createAgentAdapterV2Access(
     { readCurrentAuthority: async () => admission },
     {
-      agentAdapterV2: () => producer.adapterDeclaration,
+      agentAdapterV2: () => adapterDeclaration ?? producer.adapterDeclaration,
       agentAdapterPackageRoot: () => packageRoot,
       operationActivationSignal: () => lifetime,
       invoke(instance, actionName, input, context) {
@@ -57,7 +59,7 @@ export function bundledAgentRegistry({
         return invoke(instance, actionName.slice(prefix.length), input, context);
       },
     },
-    undefined,
+    resolveTransport,
     (request) => createUnifiedSessionGrant({ ...request, grant }),
   );
   const registry = new SessionImplementationRegistry();

@@ -1106,6 +1106,8 @@ export interface LocalSessionReadInput {
   account?: RuntimeProviderProfile;
   cliConfigArgs?: readonly string[];
   forImport?: true;
+  /** Bounded prefix of an exact file already selected and read by the Host. */
+  historySnapshot?: { prefix: string; lastActivityAt: number };
 }
 
 export interface AgentServiceOptions {

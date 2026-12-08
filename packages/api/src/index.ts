@@ -1,4 +1,3 @@
-import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
@@ -27,11 +26,11 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
-import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import {
   codexV2F322RoleRef,
   isCodexAppServerHistoryImport,
 } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+import type { InspectHistorySnapshot } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
 import {
   agyAdapterRef,
   codexAdapter,
@@ -7837,6 +7836,17 @@ async function initializeApi(
       service: agentRegistry.get(input.catId),
     });
   };
+  const inspectHistorySnapshot =
+    (catId: string): InspectHistorySnapshot =>
+    async (snapshot) => {
+      const service = agentRegistry.get(catId);
+      if (!service.inspectLocalSession) throw new Error('Native history inspection is unavailable');
+      return service.inspectLocalSession({
+        ...snapshot,
+        invocationId: `local-session-snapshot:${randomUUID()}`,
+        timeoutMs: 8_000,
+      });
+    };
 
   const inspectLocalSession = async (
     catId: string,
@@ -7865,13 +7875,18 @@ async function initializeApi(
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
       ]);
+      const inspectSnapshot = inspectHistorySnapshot(catId);
       if (owner.threadId) {
         const binding = await captureLocalImportBinding({
           catId: catConfig.id,
           userId: owner.userId,
           threadId: owner.threadId,
         });
-        return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
+        return inspectCodexV2LegacyLocalSession(
+          resolveCodexV2F322Gateway(binding, sessionId),
+          sessionId,
+          inspectSnapshot,
+        );
       }
       const [{ resolveDefaultThreadWorkspace }, { freezeExecutionAccountBinding }] = await Promise.all([
         import('./domains/cats/services/agents/invocation/default-thread-workspace.js'),
@@ -7885,7 +7900,11 @@ async function initializeApi(
         workspace: { workingDirectory: workspace.path, usesDefaultWorkspace: true },
       });
       const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
-      return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
+      return inspectCodexV2LegacyLocalSession(
+        resolveCodexV2F322Gateway(binding, sessionId),
+        sessionId,
+        inspectSnapshot,
+      );
     }
     throw new Error('Session tool unavailable');
   };
@@ -7944,29 +7963,14 @@ async function initializeApi(
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
           (codexLegacyLocator && Object.hasOwn(metadata, codexLegacyLocator)))
       ) {
-        const ref = parsePluginAgentRef(binding.implementation?.key ?? '');
-        const authority = ref ? await pluginRuntime.inventoryStore.readCurrentAuthority(ref.pluginId) : undefined;
-        const { instance, packageRecord } = authority ?? {};
-        const declaration = instance
-          ? pluginRuntime.agentAdaptersV2.declaration(instance.pluginInstanceId, instance.packageDigest)
-          : undefined;
-        const contribution =
-          declaration && agentAdapterEntries(declaration).find((entry) => entry.id === ref?.contributionId);
-        if (
-          instance?.lifecycleState !== 'installed' ||
-          instance.activationState !== 'enabled' ||
-          instance.configReadiness !== 'ready' ||
-          instance.runtimeState !== 'healthy' ||
-          !packageRecord ||
-          !contribution ||
-          !isVerifiedAgentArchive({ instance, packageRecord }, contribution, codexV2F322RoleRef)
-        )
-          throw new Error('Update the Codex adapter before importing history');
         const { prepareCodexV2F322Import } = await import(
           './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
         );
-        return prepareCodexV2F322Import(binding, metadata, () =>
-          agentRegistry.get(input.catId).implementationSnapshot?.(),
+        return prepareCodexV2F322Import(
+          binding,
+          metadata,
+          () => agentRegistry.get(input.catId).implementationSnapshot?.(),
+          inspectHistorySnapshot(input.catId),
         );
       }
       const { prepareDeclaredHistoryImport } = await import(
