@@ -27,10 +27,7 @@ import { SubscriptionDrainScheduler } from './domains/messaging/subscription-dra
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import {
-  claudeV2CanaryRoleRef,
-  hasClaudeSdkBinding,
-} from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
+import { claudeV2CanaryRoleRef } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import {
   codexV2F322RoleRef,
   isCodexAppServerHistoryImport,
@@ -7863,13 +7860,12 @@ async function initializeApi(
     if (!inspect && !catConfig.cli) throw new Error('This member does not support local session inspection');
     const scope = inspect || catConfig.clientId === 'openai' ? resolveLocalSessionScope(catConfig) : undefined;
     const legacyGateway = catConfig.clientId === 'openai' && usesLegacyCodexGateway(catConfig, scope?.account);
-    // A Windows snapshot import needs a locator from the Host's original writer check.
-    const snapshotImport =
-      owner.threadId &&
-      (legacyGateway ||
-        (process.platform === 'win32' && catConfig.clientId === 'anthropic' && hasClaudeSdkBinding(catConfig)));
-    if (inspect && scope && !snapshotImport) {
-      const metadata = await inspect({ ...scope, sessionId });
+    if (inspect && scope && !(owner.threadId && legacyGateway)) {
+      const metadata = await inspect({
+        ...scope,
+        sessionId,
+        ...(process.platform === 'win32' && owner.threadId && { forImport: true as const }),
+      });
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
@@ -7878,14 +7874,6 @@ async function initializeApi(
         './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
       );
       const metadata = (await readOpenCodeImport({ sessionId })).sessions[0];
-      const { realpath } = await import('node:fs/promises');
-      return { ...metadata, projectPath: await realpath(metadata.projectPath) };
-    }
-    if (inspect && snapshotImport && catConfig.clientId === 'anthropic') {
-      const { inspectClaudeLocalSession } = await import(
-        './domains/cats/services/session/import/LocalSessionInspection.js'
-      );
-      const metadata = await inspectClaudeLocalSession(sessionId);
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
@@ -8004,11 +7992,10 @@ async function initializeApi(
           agentRegistry.get(input.catId).implementationSnapshot?.(),
         );
       }
-      if (process.platform !== 'win32' || metadata.clientId !== 'anthropic') return binding.hostExecutionBoundary;
-      const { prepareClaudeV2LocalImport } = await import(
-        './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-import.js'
+      const { prepareDeclaredHistoryImport } = await import(
+        './domains/plugin/declared/agent-adapter/declared-history-snapshot.js'
       );
-      return prepareClaudeV2LocalImport(binding, metadata, () =>
+      return prepareDeclaredHistoryImport(binding, metadata, () =>
         agentRegistry.get(input.catId).implementationSnapshot?.(),
       );
     },

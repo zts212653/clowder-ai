@@ -1106,6 +1106,7 @@ export interface LocalSessionReadInput {
   cwd: string;
   account?: RuntimeProviderProfile;
   cliConfigArgs?: readonly string[];
+  forImport?: true;
 }
 
 export interface AgentServiceOptions {

@@ -15,6 +15,20 @@ export const agentAdapterLocalSessionCandidateSchema = agentAdapterLocalSessionS
   lastActivityAt: agentAdapterLocalSessionSchema.shape.lastActivityAt.optional(),
 });
 
+export const agentAdapterLocalSessionInspectionSchema = z.union([
+  agentAdapterLocalSessionSchema.extend({
+    historyFile: z
+      .string()
+      .min(1)
+      .max(512)
+      .refine((path) =>
+        path.split('/').every((part) => /^[a-z0-9._-]{1,255}$/i.test(part) && part !== '.' && part !== '..'),
+      )
+      .optional(),
+  }),
+  z.strictObject({ blocked: z.literal('SESSION_ACTIVE_WRITER') }),
+]);
+
 export const agentAdapterLocalSessionListSchema = z.strictObject({
   sessions: z.array(agentAdapterLocalSessionCandidateSchema).max(LOCAL_SESSION_CANDIDATE_LIMIT),
   limited: z.boolean(),

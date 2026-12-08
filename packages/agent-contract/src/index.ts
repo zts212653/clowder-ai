@@ -37,6 +37,7 @@ export {
   type AgentAdapterLocalSession,
   type AgentAdapterLocalSessionList,
   agentAdapterLocalSessionCandidateSchema,
+  agentAdapterLocalSessionInspectionSchema,
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from './adapter-local-session.js';

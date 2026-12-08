@@ -1,7 +1,7 @@
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
-import { claudeV2CanaryRoleRef } from './agent-adapter-claude-v2-process.js';
+export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
 
 export const claudeV2CatalogRef = Object.freeze({
   pluginId: 'official.agent-claude-code',

@@ -1,8 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
 import type { CatConfig } from '@cat-cafe/shared';
-import { usesNativeToolConfiguration } from '../config/cat-account-binding.js';
 import { finalizeCodexAccountEnvironment } from '../config/codex-account-environment.js';
 import {
   CODEX_API_DEFAULT_BASE_URL,
@@ -18,22 +15,8 @@ import {
   createDirectAgentCarrierSession,
   type DirectAgentCarrierSessionDeps,
 } from '../domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
-import { claudeLocalConfigRoot } from '../domains/cats/services/session/import/claude-transcript-path.js';
 import type { LocalSessionReadInput } from '../domains/cats/services/types.js';
 import { resolveCodexExecutable } from '../domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
-
-export function resolveClaudeLocalHistoryRoot(
-  config: CatConfig,
-  account: LocalSessionReadInput['account'],
-): string | undefined {
-  if (config.carrier === 'sdk') return claudeLocalConfigRoot();
-  const env = captureExecutionEnvironment(config, account ?? null);
-  const native = account?.syntheticNative || usesNativeToolConfiguration(config);
-  const home = env[process.platform === 'win32' ? 'USERPROFILE' : 'HOME'] ?? homedir();
-  const root = env.CLAUDE_CONFIG_DIR ?? (native ? (process.env.CLAUDE_CONFIG_DIR ?? join(home, '.claude')) : undefined);
-  if (root !== undefined && !isAbsolute(root)) throw new Error('Claude Code config directory must be absolute');
-  return root;
-}
 
 /** Open the caller's already-admitted member account and working directory. */
 export async function openScopedCodexAppServerWire(

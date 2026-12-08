@@ -208,6 +208,13 @@ const adapterEntry = z
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
+    nativeHistorySnapshot: z
+      .strictObject({
+        home: localNativeHome,
+        accountType: z.enum(['api_key', 'oauth']),
+        requiresMcpDisabled: z.literal(true).optional(),
+      })
+      .optional(),
     profileScope: z.enum(['session', 'member']).optional(),
     sessionLifetime: z.literal('turn').optional(),
     nativeControls: z

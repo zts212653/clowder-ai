@@ -213,7 +213,8 @@ export function createAgentLaunchTransport({
         !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
         context.executionAccount?.authType !== 'api_key' ||
         context.nativePreferences?.requiredTools?.length ||
-        (context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId))
+        (context.action === 'openSession' && context.requestedNativeSessionId) ||
+        (context.action === 'startTurn' && context.nativeSessionId))
     )
       throw new HostProviderLaunchRejected('Agent scoped member launch is unavailable');
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
@@ -735,9 +736,13 @@ export function createAgentLaunchTransport({
                 : undefined;
             const localRead = 'localSession' in context ? context.localSession : undefined;
             const nativeHistory =
-              localRead && role ? localRead.account?.syntheticNative || usesNativeToolConfiguration(role) : undefined;
+              localRead && role
+                ? localRead.forImport || localRead.account?.syntheticNative || usesNativeToolConfiguration(role)
+                : undefined;
             const historyEnvironment =
-              localRead && role ? captureExecutionEnvironment(role, localRead.account ?? null) : undefined;
+              localRead && role && !localRead.forImport
+                ? captureExecutionEnvironment(role, localRead.account ?? null)
+                : undefined;
             const nativeEnvironment =
               nativePathEnvironment &&
               Object.fromEntries(

@@ -8,6 +8,7 @@ import {
   agentAdapterActionName,
   agentAdapterEntries,
   agentAdapterLocalSessionListSchema,
+  agentAdapterLocalSessionInspectionSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
@@ -46,6 +47,7 @@ import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import { declaredDiscoveryProcess } from './declared-discovery-process.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
+import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
 import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
@@ -554,7 +556,12 @@ export function createAgentAdapterV2Access(
               scope: LocalSessionReadInput,
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
-              const historyScope = { ...scope, ...params };
+              const historyScope = {
+                ...scope,
+                ...params,
+                forImport:
+                  'nativeHistorySnapshot' in entry && entry.nativeHistorySnapshot ? scope.forImport : undefined,
+              };
               let historyTransport =
                 plannedTransport && nativeTransport ? { transport: nativeTransport } : sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
@@ -846,14 +853,36 @@ export function createAgentAdapterV2Access(
                       sessionId,
                       ...scope
                     }: LocalSessionReadInput & { sessionId: string }) => {
-                      const result = agentAdapterLocalSessionSchema.parse(
+                      const inspected = agentAdapterLocalSessionInspectionSchema.parse(
                         await readLocalHistory('inspectLocalSession', { sessionId }, scope),
                       );
+                      if ('blocked' in inspected)
+                        throw Object.assign(new Error('The native session is still being written'), {
+                          code: inspected.blocked,
+                        });
+                      const { historyFile, ...result } = inspected;
                       if (result.sessionId !== sessionId)
                         throw new ExternalPluginRuntimeError(
                           'PROTOCOL_VIOLATION',
                           'Agent adapter inspected a different native session',
                         );
+                      if (
+                        scope.forImport &&
+                        shipped &&
+                        'nativeHistorySnapshot' in entry &&
+                        entry.nativeHistorySnapshot
+                      ) {
+                        if (!historyFile) throw new Error('Native history import source is unavailable');
+                        return captureDeclaredHistoryFile(result, historyFile, entry, key, catId, async () => {
+                          const current = await active(ref);
+                          if (
+                            current?.lifetime !== lifetime ||
+                            current.instance.packageDigest !== instance.packageDigest ||
+                            current.instance.lifecycleRevision !== instance.lifecycleRevision
+                          )
+                            throw new Error('Native history adapter changed');
+                        });
+                      }
                       return result;
                     },
                   }
