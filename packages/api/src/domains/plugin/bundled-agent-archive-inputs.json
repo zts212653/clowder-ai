@@ -1141,15 +1141,15 @@
     {
       "packageName": "@clowder-ai/agent-codex",
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.12",
-      "filename": "clowder-ai-agent-codex-0.2.0-alpha.12.tgz",
-      "sha256": "8345b6c0ffc51d1dc1d8657adc1599772aca25f5590e66545c703c8f1822e007",
-      "sri": "sha512-mMQyycnrj76rlJ7UwbqrbvBEDuQntxvW2x/7DhpDliv4SKMYIXeVUD2ET4XT3I1ITIyDn1cyoAwXXdTyAaQz7w==",
-      "contentSri": "sha512-hMPiN+8NlduiDKcZbYDEOQn8YHsTecy/W/4Wqq58bgOHUtafxMVSoMEaiaEgD5Phefdx8Fpq2w6R0P618Rd3Vg==",
-      "size": 124593,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.13.tgz",
+      "sha256": "f630b23044f1fd2b7a37ddcce21c308c4aab6c532b192a463511b8179ef145ad",
+      "sri": "sha512-5uHBmajczJ6GAQSDUQuqCZHZoRAeKh7V0G3uAB7CO5YHrqo81VohJuubKgaxWxKpmSNdkRXvpU2VGPyJqQLzcw==",
+      "contentSri": "sha512-JqsbaK9Cvdo6xHVKT3hmMD2sYOFKx73/hNziImullnittOGNdgBxMywXPql2MF9NmvPG1Vmb8godjGY6AWuktQ==",
+      "size": 124870,
       "manifest": {
         "pluginId": "official.agent-codex",
-        "version": "0.2.0-alpha.12",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Codex",
         "icon": {
@@ -2405,15 +2405,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.10",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.10.tgz",
-      "sha256": "dabab0d5d2eb1a1165779075e9c04abb84d85e04cc7ff055d45276d93766a48e",
-      "sri": "sha512-cG531ERcVWkDFGlPDvHWB/awDdwWCThww2wGKyvzAO3sXNHjQZNCz6G36fbk130gwmCcEVelvNhOm98xpVwXLg==",
-      "contentSri": "sha512-o6Y+lCDBwGeiWq6mLxi8l1LESIe0hnz9wDAlgbOQxJ7ORoxM9RGDTjCfX+A+Zcg73L6ixk15F32G2qg0FzgNGA==",
-      "size": 22555,
+      "version": "0.2.0-alpha.11",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.11.tgz",
+      "sha256": "4c55b46b6aeb87e6209baa66f9900bbae818c9ed3a76490f9d58ca0d0f7831e0",
+      "sri": "sha512-5c9NRqjAmakbaON9J6HLBCqaJedPPA+RFavSwoLMbyXMiNMJC1dwKrnHaNx1kFjChw5Ydmg2TbqHj3wgIIYaXQ==",
+      "contentSri": "sha512-bbJThMkGI0/yiXsc7rrACuVVrq1KtEPScivzHkkcLmdddIBD7gRPpIF/l8MK7somguXnvxLJQArwcrLAsrnMlg==",
+      "size": 21853,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.10",
+        "version": "0.2.0-alpha.11",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
@@ -2720,7 +2720,7 @@
                 "mode": "normal",
                 "executable": {
                   "source": "packageNode",
-                  "command": "src/run-json/native-turn.mjs",
+                  "command": "dist/run-json-helper.mjs",
                   "nativeInput": {
                     "command": "opencode",
                     "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
@@ -2737,7 +2737,7 @@
                 "mode": "read_only",
                 "executable": {
                   "source": "packageNode",
-                  "command": "src/run-json/native-turn.mjs",
+                  "command": "dist/run-json-helper.mjs",
                   "nativeInput": {
                     "command": "opencode",
                     "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
@@ -2754,7 +2754,7 @@
                 "mode": "normal",
                 "executable": {
                   "source": "packageNode",
-                  "command": "src/run-json/native-turn.mjs",
+                  "command": "dist/run-json-helper.mjs",
                   "nativeInput": {
                     "command": "opencode",
                     "recordPreparedInput": true,
@@ -2778,7 +2778,7 @@
                 "mode": "read_only",
                 "executable": {
                   "source": "packageNode",
-                  "command": "src/run-json/native-turn.mjs",
+                  "command": "dist/run-json-helper.mjs",
                   "nativeInput": {
                     "command": "opencode",
                     "recordPreparedInput": true,
