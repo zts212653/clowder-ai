@@ -236,7 +236,7 @@ test('disabling the official Claude worker drains the physical image reader befo
     true,
   );
   let scope;
-  let job;
+  const jobs = [];
   const state = join(projectRoot, 'job-proof');
   if (process.platform === 'win32') {
     assert.equal(service.windowsProviderHosts, true);
@@ -259,7 +259,7 @@ test('disabling the official Claude worker drains the physical image reader befo
       ...owned,
       async take() {
         const host = await owned.take();
-        job = host.job;
+        jobs.push(host.job);
         return host;
       },
     };
@@ -280,8 +280,11 @@ test('disabling the official Claude worker drains the physical image reader befo
   assert.ok(Number.isSafeInteger(launch.pid) && launch.pid > 1 && launch.pid !== process.pid);
   assert.equal(processExists(launch.pid), true);
   if (process.platform === 'win32') {
+    const job = jobs.at(-1);
     assert.ok(job, 'the declared launch must acquire the invocation-owned Windows host');
-    assert.deepEqual(await readWindowsJobNamesLinkedTo(options.invocationId, state), [job.jobName]);
+    const linkedJobs = await readWindowsJobNamesLinkedTo(options.invocationId, state);
+    assert.deepEqual(linkedJobs?.sort(), jobs.map(({ jobName }) => jobName).sort());
+    for (const probe of jobs.slice(0, -1)) assert.equal((await queryWindowsJobStopEvidence(probe)).verdict, 'absent');
     const evidence = await queryWindowsJobStopEvidence(job);
     assert.equal(evidence.verdict, 'present');
     assert.ok(evidence.activeProcesses >= 2);
@@ -310,7 +313,7 @@ test('disabling the official Claude worker drains the physical image reader befo
     await messages;
   }
   assert.equal(removedBeforeExit, false, 'the staged image was removed while its Node child was alive');
-  if (job) assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');
+  for (const job of jobs) assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');
   await assert.rejects(readdir(launch.addDir), { code: 'ENOENT' });
   imageDirectoryIsTurnOwned(launch, scratch);
 });
