@@ -83,13 +83,7 @@ test('AGY account terminal runs a fixed bounded query and keeps OAuth changes, f
   const result = await terminal.capture({ submit: '/usage' }, caller.signal);
   assert.equal(calls.length, 1);
   assert.equal(await realpath(calls[0].command), await realpath(cli));
-  assert.deepEqual(calls[0].args, [
-    '--app_data_dir=.gemini/antigravity-cli',
-    '--output-format',
-    'json',
-    '-p',
-    '/usage',
-  ]);
+  assert.deepEqual(calls[0].args, ['--app_data_dir=antigravity-cli', '--output-format', 'json', '-p', '/usage']);
   assert.equal(calls[0].options.cwd, join(layout.credentialHome, 'cwd'));
   assert.equal(calls[0].options.env.HOME, layout.credentialHome);
   assert.equal(calls[0].options.env.SSH_TTY, 'cat-cafe-file-auth');
