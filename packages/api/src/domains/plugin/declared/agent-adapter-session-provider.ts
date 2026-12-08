@@ -603,7 +603,9 @@ export function createAgentAdapterSessionProvider(
   const requiresExactSavedResume =
     portable || options.requireExactSavedResume
       ? (hostOptions: HostOptions | undefined) =>
-          Boolean(portable) || options.requireExactSavedResume === 'always' || Boolean(hostOptions?.registeredAcpLaunch)
+          (Boolean(portable) && !options.restoreHistoryOnIdentityChange) ||
+          options.requireExactSavedResume === 'always' ||
+          Boolean(hostOptions?.registeredAcpLaunch)
       : undefined;
   return {
     ...(portable
@@ -636,7 +638,7 @@ export function createAgentAdapterSessionProvider(
         hostOptions,
       } = input;
       const resume =
-        requestedResume && requiresExactSavedResume?.(hostOptions)
+        requestedResume && (portable || requiresExactSavedResume?.(hostOptions))
           ? { ...requestedResume, onUnavailable: 'fail' as const }
           : requestedResume;
       const scope: AgentAdapterSessionScope = {

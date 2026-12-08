@@ -36,6 +36,40 @@ test('a pinned V2 provider requires the Host to keep the saved native ID if the 
   assert.ok(messages.some((event) => event.type === 'error' && event.errorCode === 'resume_unavailable'));
 });
 
+test('a declared stale identity returns to Host history without letting the Worker replace the session', async () => {
+  const attempted = [];
+  const signal = new AbortController().signal;
+  const provider = createAgentAdapterSessionProvider(
+    {
+      catId: 'fixture',
+      async invoke(action, params) {
+        if (action === 'describe') return { title: 'V2 fixture' };
+        assert.equal(action, 'openSession');
+        attempted.push(params.resume.onUnavailable);
+        return { ok: false, code: 'resume_unavailable', reason: 'Saved identity changed', identityStatus: 'stale' };
+      },
+    },
+    signal,
+    { restoreHistoryOnIdentityChange: true },
+  );
+  assert.equal(provider.requiresExactSavedResume({}), false);
+  assert.equal(provider.requiresExactSavedResume({ registeredAcpLaunch: {} }), true);
+
+  const resume = (onUnavailable) =>
+    provider.openSession(
+      {
+        sessionId: 'saved-host',
+        cwd: process.cwd(),
+        instructions: 'Current role',
+        resume: { nativeSessionId: 'saved-native', onUnavailable },
+      },
+      signal,
+    );
+  assert.equal((await resume('start_new')).code, 'resume_requires_history');
+  assert.equal((await resume('fail')).code, 'resume_unavailable');
+  assert.deepEqual(attempted, ['fail', 'fail']);
+});
+
 test('live V2 options resolve the frozen thread override against each turn model and role default', async () => {
   const opened = [];
   const turns = [];
