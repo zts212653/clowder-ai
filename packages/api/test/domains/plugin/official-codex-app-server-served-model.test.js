@@ -44,6 +44,7 @@ const nativeId = '11111111-1111-4111-8111-111111111111';
 const foreignId = '22222222-2222-4222-8222-222222222222';
 const requestedModel = 'gpt-5.6-sol';
 const servedModel = 'gpt-5.3-codex';
+const upstreamRequestId = '7ab62694-a1b3-4ef6-977e-7edb76b44640';
 
 test(
   'registered Codex App Server reports only current accepted RPC turn observations through the Host',
@@ -164,6 +165,17 @@ test(
         "      send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id: turnId, status: 'failed', error, items: [] } } });",
         '      return;',
         '    }',
+        "    if (plan.mode.startsWith('diagnostics')) {",
+        "      const terminalMessage = 'stream disconnected before completion';",
+        "      const retry = (turn, details) => send({ method: 'error', params: { threadId: nativeId, turnId: turn, willRetry: true, error: { message: 'Reconnecting... 1/5', additionalDetails: details } } });",
+        "      retry(turnId, 'We are currently experiencing high demand.');",
+        "      send({ method: 'item/completed', params: { threadId: nativeId, turnId, item: { id: 'progress', type: 'agentMessage', text: 'Recovered between retries.' } } });",
+        `      retry(turnId, 'An error occurred while processing your request. Please include the request ID ${upstreamRequestId}. token=private-provider-fixture');`,
+        "      retry('foreign-turn', 'connect ETIMEDOUT token=wrong-turn-secret');",
+        "      if (plan.mode === 'diagnostics-eof') process.stdout.end();",
+        "      else send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id: turnId, status: 'failed', error: { message: terminalMessage }, items: [] } } });",
+        '      return;',
+        '    }',
         "    const complete = (id, status) => send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id, status } } });",
         "    if (plan.mode === 'wrong-then-current') complete('unrelated-turn', 'completed');",
         "    if (plan.mode !== 'prior' && process.env.RUST_LOG) {",
@@ -194,6 +206,8 @@ test(
       { mode: 'capacity', model: servedModel, expected: servedModel },
       { mode: 'capacity-no-anchor', model: servedModel },
       { mode: 'capacity-recorder-rejects', model: servedModel },
+      { mode: 'diagnostics', model: servedModel },
+      { mode: 'diagnostics-eof', model: servedModel },
       { mode: 'sse', model: servedModel, expected: servedModel },
       { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
       { mode: 'foreign', model: servedModel },
@@ -332,7 +346,13 @@ test(
         }
         const done = messages.find((msg) => msg.type === 'done');
         if (plan.mode !== 'abort') {
-          const failed = ['fail', 'capacity-no-anchor', 'capacity-recorder-rejects'].includes(plan.mode);
+          const failed = [
+            'fail',
+            'capacity-no-anchor',
+            'capacity-recorder-rejects',
+            'diagnostics',
+            'diagnostics-eof',
+          ].includes(plan.mode);
           assert.equal(done?.providerOutcome, failed ? 'failed' : 'completed', JSON.stringify(messages));
           assert.equal(done.metadata.sessionId, nativeId, plan.mode);
           assert.equal(done.metadata.servedModel, plan.expected, plan.mode);
@@ -348,6 +368,18 @@ test(
             assert.equal(done.metadata.upstreamSafetyBufferingFasterModel, 'gpt-5.6-luna');
             assert.equal(done.metadata.upstreamSafetyBuffering, false);
           }
+        }
+        if (plan.mode.startsWith('diagnostics')) {
+          const errors = messages.filter(({ type }) => type === 'error');
+          assert.equal(launches, 1);
+          assert.equal(errors.length, 1);
+          const diagnostics = errors[0].metadata.cliDiagnostics;
+          assert.equal(diagnostics?.reasonCode, 'upstream_service_error', JSON.stringify(messages));
+          assert.equal(diagnostics.debugRef.upstreamRequestId, upstreamRequestId);
+          assert.equal(diagnostics.debugRef.invocationId, invocationId);
+          assert.equal(errors[0].error, diagnostics.publicSummary);
+          assert.equal(done.metadata.cliDiagnostics, undefined);
+          assert.doesNotMatch(JSON.stringify(messages), /private-provider-fixture|wrong-turn-secret|high demand/);
         }
         assert.equal(Boolean(proof.trace?.includes('tungstenite::protocol=trace')), plan.mode !== 'off', plan.mode);
         assert.equal(Boolean(proof.trace?.includes('codex_api::sse::responses=trace')), plan.mode !== 'off', plan.mode);
