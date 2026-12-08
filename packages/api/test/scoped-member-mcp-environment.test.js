@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { prepareKimiMemberLaunch } from '../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
-import { materializeAgyLaunchMcp } from '../dist/domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-mcp.js';
 import { prepareKimiMemberProfile } from '../dist/domains/cats/services/agents/providers/kimi-scoped-native.js';
 
 // These tests exercise the Native config consumers. No CLI, account, provider,
@@ -48,11 +47,6 @@ const materializers = {
     });
     t.after(launch.dispose);
     return join(launch.cwd, '.kimi-code/mcp.json');
-  },
-  async AGY(_t, { root, member }, callbackEnv) {
-    await mkdir(join(root, '.gemini/config'), { recursive: true });
-    await materializeAgyLaunchMcp(root, { options: { pluginNativeLaunch: member } }, callbackEnv);
-    return join(root, '.gemini/config/mcp_config.json');
   },
   async 'Kimi CLI'(t, { root, member }, callbackEnv) {
     const profile = await prepareKimiMemberProfile({

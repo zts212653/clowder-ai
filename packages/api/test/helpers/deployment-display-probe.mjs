@@ -1,10 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { deploymentDefaults } from '@cat-cafe/shared';
 import { parse } from 'yaml';
 import { ENV_VARS } from '../../dist/config/env-registry.js';
-import { materializeAgyNativeAgentFile } from '../../dist/domains/cats/services/agents/providers/agy-native/agy-native-agent-file.js';
 import { CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS } from '../../dist/domains/cats/services/agents/providers/codex-app-approval-routing.js';
 import { buildKimiL0AgentFileContent } from '../../dist/domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { QUEST_TASKS } from '../../dist/domains/cats/services/first-run-quest/quest-blocks.js';
@@ -16,18 +12,6 @@ import { AntigravityMarketplaceAdapter } from '../../dist/marketplace/adapters/a
 import { withVerdictGhGuardEnv } from '../../dist/utils/cli-spawn.js';
 
 const published = [];
-const fixtureHome = mkdtempSync(join(tmpdir(), 'deployment-native-display-'));
-let agy;
-try {
-  const file = materializeAgyNativeAgentFile({
-    profileHome: fixtureHome,
-    catId: 'fixture',
-    systemPrompt: '# Identity\nFixture identity',
-  });
-  agy = readFileSync(file.filePath, 'utf8');
-} finally {
-  rmSync(fixtureHome, { recursive: true, force: true });
-}
 const kimi = buildKimiL0AgentFileContent({ catId: 'fixture', l0: 'Fixture identity' });
 delete process.env.CAT_CAFE_VERDICT_REPO_FULL_NAME;
 delete process.env.CAT_CAFE_REPO_FULL_NAME;
@@ -60,6 +44,6 @@ process.stdout.write(
     email: renderDailyDigestEmail({ date: '2026-10-21', articles: [] }),
     inApp: published[0].content,
     marketplace: (await marketplace.buildInstallPlan('fixture')).manualSteps,
-    nativeDescriptions: [kimi, agy].map((text) => parse(text.split('---')[1]).description),
+    nativeDescriptions: [parse(kimi.split('---')[1]).description],
   }),
 );

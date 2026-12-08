@@ -17,12 +17,6 @@ const { buildCliNotFoundDiagnostic } = await import('../dist/utils/cli-diagnosti
 const { shouldTrigger, TRIGGERING_REASON_CODES } = await import(
   '../dist/domains/cats/services/frustration/FrustrationDetector.js'
 );
-const { AgyNativeStartupError } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-errors.js'
-);
-const { missingAgyNativeCliError } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-launch.js'
-);
 const { grantAgentAdapterCodexExec } = await import(
   '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js'
 );
@@ -93,17 +87,6 @@ test('cli_not_found never auto-files an issue, while spawn_failed still does', (
   const spawned = { type: 'cli_error', diagnostics: { reasonCode: 'spawn_failed' } };
   assert.equal(shouldTrigger(missing), false);
   assert.equal(shouldTrigger(spawned), true);
-});
-
-test('AGY missing binary uses AgyNativeStartupError with the same diagnostic', () => {
-  assert.equal(typeof missingAgyNativeCliError, 'function', 'AGY missing-CLI factory is missing');
-  const error = missingAgyNativeCliError();
-
-  assert.ok(error instanceof AgyNativeStartupError);
-  assert.match(error.message, /agy CLI 未找到/);
-  assert.equal(error.cliDiagnostics?.reasonCode, 'cli_not_found');
-  assert.match(error.cliDiagnostics?.publicHint ?? '', /antigravity\.google\/cli\/install/);
-  assertNoProcessEvidence(error.cliDiagnostics);
 });
 
 test('the official Codex grant stops when the executable is missing', async (t) => {

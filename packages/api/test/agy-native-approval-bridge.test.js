@@ -8,18 +8,18 @@ import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-g
 import { buildAgyDataReceiverCommand } from '../../../scripts/lib/agy-data-input-contract.mjs';
 
 const bridgeUrl = new URL(
-  '../dist/domains/cats/services/agents/providers/agy-native/run/agy-native-approval-bridge.js',
+  '../dist/domains/plugin/declared/agent-adapter/agent-approval-bridge.js',
   import.meta.url,
 ).href;
 const probe = `
   import assert from 'node:assert/strict';
-  const { startAgyNativeApprovalBridge } = await import(process.argv[1]);
+  const { startAgentApprovalBridge } = await import(process.argv[1]);
   const { mode, ...options } = JSON.parse(process.argv[2]);
   options.runtimeInteractionPort = { request: async () => assert.fail('startup requested an approval') };
   if (mode === 'startup_failure') {
-    await assert.rejects(startAgyNativeApprovalBridge(options), { code: 'ENOENT' });
+    await assert.rejects(startAgentApprovalBridge(options), { code: 'ENOENT' });
   } else {
-    const bridge = await startAgyNativeApprovalBridge(options);
+    const bridge = await startAgentApprovalBridge(options);
     await bridge.dispose();
     await bridge.dispose();
   }
@@ -31,7 +31,10 @@ function runProbe(t, mode) {
   if (mode === 'dispose') mkdirSync(join(runHome, '.gemini/config'), { recursive: true });
   const input = {
     mode,
-    runHome,
+    bridgeFile: join(runHome, '.gemini/config/.cat-cafe-approval-bridge.json'),
+    providerId: 'agy-native',
+    method: 'PreToolUse',
+    titlePrefix: 'AGY 请求执行',
     auditContext: { userId: 'u1', threadId: 't1', catId: 'gemini38', invocationId: 'bridge-lifetime' },
   };
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', probe, bridgeUrl, JSON.stringify(input)], {
@@ -57,13 +60,16 @@ test(
     timeout: 5000,
   },
   async (t) => {
-    const { startAgyNativeApprovalBridge } = await import(bridgeUrl);
+    const { startAgentApprovalBridge } = await import(bridgeUrl);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-approval-visible-action-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, '.gemini/config'), { recursive: true });
     const requests = [];
-    const bridge = await startAgyNativeApprovalBridge({
-      runHome: root,
+    const bridge = await startAgentApprovalBridge({
+      bridgeFile: join(root, '.gemini/config/.cat-cafe-approval-bridge.json'),
+      providerId: 'agy-native',
+      method: 'PreToolUse',
+      titlePrefix: 'AGY 请求执行',
       auditContext: { userId: 'u1', threadId: 't1', catId: 'gemini38', invocationId: 'visible-action' },
       runtimeInteractionPort: {
         request: async (request) => {
@@ -150,13 +156,16 @@ test(
     timeout: 4000,
   },
   async (t) => {
-    const { startAgyNativeApprovalBridge } = await import(bridgeUrl);
+    const { startAgentApprovalBridge } = await import(bridgeUrl);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-approval-task-context-')));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, '.gemini/config'), { recursive: true });
     const requests = [];
-    const bridge = await startAgyNativeApprovalBridge({
-      runHome: root,
+    const bridge = await startAgentApprovalBridge({
+      bridgeFile: join(root, '.gemini/config/.cat-cafe-approval-bridge.json'),
+      providerId: 'agy-native',
+      method: 'PreToolUse',
+      titlePrefix: 'AGY 请求执行',
       auditContext: { userId: 'u1', threadId: 't1', catId: 'gemini38', invocationId: 'task-input-context' },
       runtimeInteractionPort: {
         request: async (request) => {
@@ -210,7 +219,7 @@ test(
 
 for (const ending of ['dispose', 'disconnect'])
   test(`pending human approval ends with its native request (${ending})`, { timeout: 4000 }, async (t) => {
-    const { startAgyNativeApprovalBridge } = await import(bridgeUrl);
+    const { startAgentApprovalBridge } = await import(bridgeUrl);
     const runHome = mkdtempSync(join(tmpdir(), 'f325-approval-cancel-'));
     t.after(() => rmSync(runHome, { recursive: true, force: true }));
     mkdirSync(join(runHome, '.gemini/config'), { recursive: true });
@@ -223,8 +232,11 @@ for (const ending of ['dispose', 'disconnect'])
     const retired = new Promise((resolve) => {
       retire = resolve;
     });
-    const bridge = await startAgyNativeApprovalBridge({
-      runHome,
+    const bridge = await startAgentApprovalBridge({
+      bridgeFile: join(runHome, '.gemini/config/.cat-cafe-approval-bridge.json'),
+      providerId: 'agy-native',
+      method: 'PreToolUse',
+      titlePrefix: 'AGY 请求执行',
       auditContext: { userId: 'u1', threadId: 't1', catId: 'gemini38', invocationId: 'bridge-cancel' },
       runtimeInteractionPort: {
         request: async (_request, control) => {

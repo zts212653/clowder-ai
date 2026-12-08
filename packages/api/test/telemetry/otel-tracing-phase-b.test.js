@@ -55,15 +55,6 @@ test('F153 Phase B: parentSpan threading through call chain', async (t) => {
     assert.ok(src.includes('parentSpan?: Span'), 'AgentServiceOptions should have parentSpan field');
   });
 
-  await t.test('AGY native launch forwards parentSpan', () => {
-    const launch = resolve(
-      __dirname,
-      '../../src/domains/cats/services/agents/providers/agy-native/agy-native-launch.ts',
-    );
-    const src = readFileSync(launch, 'utf8');
-    assert.ok(src.includes('parentSpan'));
-  });
-
   await t.test('invoke-single-cat passes invocationSpan as parentSpan', () => {
     const src = readFileSync(INVOKE_SRC, 'utf8');
     assert.ok(src.includes('parentSpan: invocationSpan'), 'Should pass invocationSpan as parentSpan in baseOptions');

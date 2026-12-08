@@ -20,7 +20,6 @@ import {
   type AgentAdapterSessionScope,
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
-import { supportsAgyCliToolPolicy } from './agent-adapter-agy-native-grant.js';
 import { usesKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
@@ -81,7 +80,7 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     requireExactSavedResume: 'always',
     sessionLifetime: 'turn',
     captureOptions: freezeAcpOptions,
-    supportsToolExecutionPolicy: (catId, policy) => supportsAgyCliToolPolicy(catRegistry.tryGet(catId)?.config, policy),
+    supportsToolExecutionPolicy: supportsReadOnlyCli,
   },
   claude: {
     restoreHistoryOnIdentityChange: true,

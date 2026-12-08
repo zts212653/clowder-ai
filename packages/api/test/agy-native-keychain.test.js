@@ -14,7 +14,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { prepareAgyNativeKeychain } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-keychain.js';
+import { prepareAgyNativeKeychain } from '../dist/config/native-accounts/agy-private-keychain.js';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-private-keychain-')));

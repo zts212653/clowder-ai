@@ -8,7 +8,7 @@ import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
 import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantAgentAdapterAgy } from './agent-adapter-agy-native-grant.js';
+import { grantSavedAgyAcp, grantSavedAgyStdio } from './agent-adapter-agy-acp-grant.js';
 import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { grantAgentAdapterKimiPrint, grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
@@ -47,8 +47,11 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   }
   if (grant.command === 'dsh') return grantAgentAdapterDshCli(request) ?? grantAgentAdapterDshDesktopStdio(request);
 
-  if (grant.command === 'agy' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
-    return grantAgentAdapterAgy(request);
+  if (grant.command === 'agy' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
+    if (action === 'openSession' && request.hostSession?.hostOptions?.frozenAcpMcpServers?.length)
+      return grantSavedAgyAcp(request);
+    return (action === 'openSession' ? undefined : grantSavedAgyAcp(request)) ?? grantSavedAgyStdio(request);
+  }
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'claude' && ['openSession', 'startTurn', 'release'].includes(request.action))
