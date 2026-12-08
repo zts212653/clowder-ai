@@ -23,6 +23,7 @@ const readQuery = catalogQuery.omit({ query: true }).extend({
     .optional()
     .transform((value) => value === 'true'),
 });
+const ownerCatalogQuery = catalogQuery.extend({ threadId: z.string().min(1).max(200).optional() });
 function failure(reply: FastifyReply, error: unknown) {
   if (error instanceof MemoryProviderCallError) {
     return reply.status(503).send({ error: 'matter_memory_unavailable', effect: error.effect });
@@ -171,7 +172,8 @@ export const memoryMatterRoutes: FastifyPluginAsync<{ provider?: MatterRouteProv
     const service = forOwner(owner, request.id, reply);
     if (!service) return reply.status(503).send({ error: 'matter_memory_unavailable' });
     try {
-      return await service.catalog(owner, { ...catalogQuery.parse(request.query), management: true });
+      const query = ownerCatalogQuery.parse(request.query);
+      return await service.catalog(owner, { ...query, management: !query.threadId });
     } catch (error) {
       return failure(reply, error);
     }

@@ -874,7 +874,10 @@
       "confirmTitle": "确认人物记忆操作",
       "withdrawConfirm": "停止整理并清空这条暂存线索。原始对话保留。",
       "forgetConfirm": "永久遗忘这条内容，不能撤销。原始对话保留。"
-    }
+    },
+    "personEmpty": "这里记住你生活中的第三方熟人。猫会从对话里提议人物线索，经你批准后收录。",
+    "eventEmpty": "这里保留纠偏发生时的现场。你发出纠偏词后，系统会自动提取记录。",
+    "noMatchingEntries": "没有找到匹配的记忆。"
   },
   "chatMessage": {
     "process": {

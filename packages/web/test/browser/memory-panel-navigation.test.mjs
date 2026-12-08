@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -29,7 +29,7 @@ test(
   'memory details stay beside the conversation and empty scan windows resolve without a phantom More',
   { timeout: 900_000 },
   async () => {
-    const { listPackages, readPackage, themeRoots } = await import(
+    const { installPackage, listPackages, readPackage, themeRoots } = await import(
       '../../../api/src/domains/console-themes/packages.ts'
     );
     const env = await createNextDevTestEnvironment('memory-panel-navigation');
@@ -53,6 +53,11 @@ test(
     let browser;
     try {
       const roots = themeRoots(env.distDirPath, path.join(web, 'public/pdl/themes'));
+      let candidate;
+      if (process.env.MEMORY_THEME_PACKAGE) {
+        const installed = await installPackage(roots, await readFile(process.env.MEMORY_THEME_PACKAGE));
+        candidate = await readPackage(roots, installed.id);
+      }
       const packages = await listPackages(roots);
       const theme = await readPackage(roots, 'default');
       // A real host-supported layout declaration, with the same memory landing as Yuki's Nest.
@@ -98,9 +103,11 @@ test(
               },
             });
           const json = (body, status = 200) => route.fulfill({ status, headers, json: body });
-          if (url.pathname === '/api/config/console-themes') return json({ themes: { active: 'sys:1', customs: [] } });
+          if (url.pathname === '/api/config/console-themes')
+            return json({ themes: { active: candidate ? `pkg:${candidate.id}` : 'sys:1', customs: [] } });
           if (url.pathname === '/api/console-themes/packages') return json({ packages });
           if (url.pathname === '/api/console-themes/packages/default') return json(theme);
+          if (candidate && url.pathname === `/api/console-themes/packages/${candidate.id}`) return json(candidate);
           if (url.pathname === '/api/memory/search') {
             searches.push(url.searchParams.get('q'));
             return json({
@@ -135,6 +142,31 @@ test(
               entries: [],
               nextCursor: null,
             });
+          if (url.pathname === '/api/memory/matters') {
+            const items = [
+              {
+                matterId: 'local',
+                title: '记忆面板重设计',
+                description: '保留六项分类，直接展示可读内容。',
+                hasThreadSource: true,
+                status: 'active',
+                entryCount: 3,
+                updatedAt: 100,
+                descriptionAuthor: { kind: 'agent', catId: 'codex' },
+              },
+              {
+                matterId: 'recent',
+                title: '主题使用约定',
+                description: '新版本保留旧包，按实际呈现验收。',
+                hasThreadSource: false,
+                status: 'active',
+                summaryStatus: 'sources_changed',
+                entryCount: 2,
+                updatedAt: 90,
+              },
+            ].filter((item) => !url.searchParams.get('query') || item.title.includes(url.searchParams.get('query')));
+            return json({ items, nextCursor: null });
+          }
           if (url.pathname === '/api/memory/profile/shared-profile/actions') {
             const body = request.postDataJSON();
             assert.equal(body.action, 'hard_forget');
@@ -144,7 +176,25 @@ test(
             return json({ action: body.action, outcome: 'applied' });
           }
           if (url.pathname === '/api/memory/profile')
-            return json({ readStatus: 'ready', entries: forgotten ? [] : [profile] });
+            return json({
+              readStatus: 'ready',
+              entries: forgotten
+                ? []
+                : [
+                    {
+                      ...profile,
+                      preview: {
+                        readCount: 7,
+                        sources: {
+                          status: 'ready',
+                          sources: [
+                            { label: '共同背景原话', canOpen: true, threadId: CURRENT_THREAD, messageId: 'source' },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+            });
           if (url.pathname === '/api/memory/profile/shared-profile') return json(profile);
           if (url.pathname === '/api/memory/profile/shared-profile/source')
             return json({ status: 'not_recorded', sources: [] });
@@ -194,10 +244,70 @@ test(
             await scanGate;
             return json({ entries: [], nextCursor: null });
           }
-          if (url.pathname === '/api/memory/taste') return json({ readStatus: 'ready', entries: [], coverage: null });
-          if (url.pathname === '/api/memory/entities') return json({ readStatus: 'ready', entries: [] });
+          if (url.pathname === '/api/memory/taste')
+            return json({
+              readStatus: 'ready',
+              entries: [
+                {
+                  id: 'paper',
+                  title: '纸面层次',
+                  dimension: 'visual-quality',
+                  takeaway: '卡片要有纸面层次',
+                  scene: '阅读记忆列表时',
+                  quotes: ['保留温暖的纸面'],
+                  recall: { namedDelivery: null, search: { hits: 4, opened: 0, unverified: 0 } },
+                  revision: profile.revision,
+                  status: 'active',
+                  visibility: 'private',
+                  when: '2026-12-08',
+                  tags: [],
+                  catId: null,
+                },
+              ],
+              coverage: null,
+            });
+          if (url.pathname === '/api/memory/entities')
+            return json({
+              readStatus: 'ready',
+              entries: [
+                {
+                  id: 'nest',
+                  type: 'entity',
+                  revision: profile.revision,
+                  canonicalName: "Yuki's Nest",
+                  entityType: 'concept',
+                  aliases: ['暖纸主题', '磨砂纸面'],
+                  stance: '文字从壁纸上清晰托起',
+                  status: 'active',
+                  visibilityScope: 'private',
+                  updatedAt: '2026-12-08T00:00:00Z',
+                  provenanceCount: 1,
+                },
+              ],
+            });
           if (url.pathname === '/api/memory/events')
-            return json({ events: [], meta: { count: 0, offset: 0, hasMore: false } });
+            return json({
+              events: [
+                {
+                  eventId: 'correction',
+                  ownerUserId: 'default-user',
+                  revision: profile.revision,
+                  type: '第一性原理',
+                  trigger: 'human_brake',
+                  cat: 'codex',
+                  summary: '回到目标与事实，直接呈现原话和记忆内容。',
+                  timestamp: 100,
+                  updatedAt: 100,
+                  status: 'active',
+                  threadId: CURRENT_THREAD,
+                  messageId: 'source',
+                  cognitiveTransition: 'user_brake',
+                  relatedHarness: null,
+                  confidence: 'high',
+                },
+              ],
+              meta: { count: 1, offset: 0, hasMore: false },
+            });
           const response = fixture.respond(request, url) ?? { status: 404, body: '{}' };
           return route.fulfill({ ...response, headers: { ...response.headers, ...headers } });
         });
@@ -207,39 +317,167 @@ test(
         await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
         await page.locator('#stream').waitFor({ timeout: 120_000 });
         await page.locator('button[data-entry="memory"]').filter({ visible: true }).first().click();
-        const panel = page.locator('[data-lc="panel/mem"] [data-view="cafe.memory"]');
+        const panel = page.locator('[data-lc="panel/mem"] [data-view="cafe.memory"]').first();
         await panel.waitFor();
-        await panel.locator('[data-path="cs.m.cat"][data-v="profile"]').click();
-        const row = panel.locator('[data-act="memOpen"][data-id="shared-profile"]');
+        const category = (family) =>
+          candidate
+            ? panel.locator(`[data-note="yn-memory-browse"] button[data-v="${family}|all"]`)
+            : panel.locator(`[data-path="cs.m.cat"][data-v="${family}"]`);
+        await category('profile').click();
+        const row = panel.locator('[data-note="memory-card-head"] [data-id="shared-profile"]');
         await row.waitFor().catch(async (error) => {
           await page.screenshot({ path: path.join(evidence, 'failure.png') });
           await writeFile(path.join(evidence, 'panel.html'), await panel.innerHTML());
           await writeFile(path.join(evidence, 'requests.json'), JSON.stringify(fixture.requests));
           throw error;
         });
+        await writeFile(
+          path.join(evidence, 'card-before-check.json'),
+          JSON.stringify(
+            await page.evaluate(() => ({
+              profile: projectData('memory').reads.profile,
+              items: projectMemory(undefined, true).cafeMemory.all?.items,
+              template: PDL_ROWS['memory.ownerItem'],
+            })),
+            null,
+            2,
+          ),
+        );
+        await writeFile(path.join(evidence, 'card-before-check.html'), await panel.innerHTML());
+        await page.screenshot({ path: path.join(evidence, 'card-before-check.png') });
+        await panel.getByText('已记录读取 7 次', { exact: false }).waitFor();
+        await panel.getByRole('button', { name: '共同背景原话', exact: true }).waitFor();
+        await panel.getByText('未设置', { exact: true }).first().waitFor();
+        await page.screenshot({ path: path.join(evidence, 'profile-readable-card.png') });
+        for (const [family, text] of [
+          ['taste', '保留温暖的纸面'],
+          ['entity', '暖纸主题'],
+          ['event', '回到目标与事实，直接呈现原话和记忆内容。'],
+        ]) {
+          await category(family).click();
+          await panel.getByText(text, { exact: true }).waitFor();
+          await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
+        }
+        if (candidate) {
+          const counts = await panel.locator('[data-note="yn-memory-browse"] .c.num').allTextContents();
+          assert.deepEqual(counts, ['2', '0', '1', '1', '1', '1']);
+          await panel.locator('[data-note="yn-memory-browse"] button[data-v="person|matters"]').click();
+          await panel.getByText('与当前对话相关', { exact: true }).waitFor();
+          await panel.getByText('其他对话近期更新', { exact: true }).waitFor();
+          await panel.getByText('来源有更新', { exact: true }).waitFor();
+          assert.equal(await panel.locator('input[data-input="cafeMemQ"], #matter-query').count(), 1);
+          await panel.locator('#mem-q').fill('主题');
+          await panel.getByText('记忆面板重设计', { exact: true }).waitFor({ state: 'hidden' });
+          await panel.getByText('主题使用约定', { exact: true }).waitFor();
+          await panel.locator('#mem-q').press('Enter');
+          assert.ok(!searches.includes('主题'), 'Directory search does not submit a second library search');
+          await panel.locator('#mem-q').fill('');
+          await page.screenshot({ path: path.join(evidence, 'matters-readable-groups.png') });
+          await category('profile').click();
+          const sizes = [];
+          for (const width of [320, 380, 460]) {
+            await panel.evaluate((el, width) => {
+              const aside = el.closest('aside');
+              aside.style.width = width + 'px';
+              aside.style.minWidth = width + 'px';
+              aside.style.maxWidth = width + 'px';
+            }, width);
+            await page.waitForTimeout(100);
+            sizes.push(
+              await panel.evaluate((el) => {
+                const root = el.getBoundingClientRect();
+                return {
+                  width: el.clientWidth,
+                  scrollWidth: el.scrollWidth,
+                  overflow: [...el.querySelectorAll('*')]
+                    .filter((n) => n.getBoundingClientRect().right > root.right + 1)
+                    .slice(0, 20)
+                    .map((n) => ({
+                      tag: n.tagName,
+                      cls: n.className,
+                      note: n.dataset.note,
+                      width: n.clientWidth,
+                      flex: getComputedStyle(n).flex,
+                      display: getComputedStyle(n).display,
+                    })),
+                };
+              }),
+            );
+            await page.screenshot({ path: path.join(evidence, `profile-width-${width}.png`) });
+          }
+          assert.ok(
+            sizes.every((s) => s.scrollWidth <= s.width + 1),
+            JSON.stringify(sizes),
+          );
+          await page.evaluate(() => {
+            S.tweaks.theme = 'dark';
+            applyThemeVals();
+            applyTheme();
+            render(true);
+          });
+          await page.waitForTimeout(250);
+          assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+          await page.screenshot({ path: path.join(evidence, 'profile-dark.png') });
+          await page.evaluate(() => {
+            S.tweaks.theme = 'light';
+            applyThemeVals();
+            applyTheme();
+            render(true);
+          });
+          await panel.evaluate((el) => {
+            const aside = el.closest('aside');
+            aside.style.removeProperty('width');
+            aside.style.removeProperty('min-width');
+            aside.style.removeProperty('max-width');
+          });
+          const expand = page.locator('[data-act="toggle"][data-path="s.panelWide"]').filter({ visible: true }).first();
+          await expand.click();
+          await row.waitFor();
+          await page.screenshot({ path: path.join(evidence, 'profile-expanded.png') });
+          await page.locator('[data-act="toggle"][data-path="s.panelWide"]').filter({ visible: true }).first().click();
+        }
         await page.locator('#stream').evaluate((stream) => {
           window.originalMemoryChat = stream;
         });
-        await row.click();
+        await category('profile').click();
+        await panel.getByRole('button', { name: '查看内容与出处', exact: true }).click();
         await panel.getByText(profile.content, { exact: true }).waitFor();
         assert.ok(await page.evaluate(() => window.originalMemoryChat === document.getElementById('stream')));
         assert.ok(await page.locator('#stream').isVisible());
         await page.screenshot({ path: path.join(evidence, 'profile-in-right-panel.png') });
         await panel.locator('#mem-q').fill('inside-profile');
-        await panel.locator('#mem-q').press('Enter');
+        await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              new URL(r.url()).pathname === '/api/memory/search' &&
+              new URL(r.url()).searchParams.get('q') === 'inside-profile',
+          ),
+          panel.locator('#mem-q').press('Enter'),
+        ]);
         await panel.getByText('Original search source', { exact: true }).waitFor();
         assert.ok(searches.includes('inside-profile'));
         assert.equal(await panel.getByText(profile.content, { exact: true }).count(), 0);
         await page.screenshot({ path: path.join(evidence, 'detail-search-results.png') });
         await panel.locator('#mem-q').fill('');
-        await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
+        if (candidate) {
+          await panel.locator('[data-note="yn-memory-primary"] button[data-v="matters"]').click();
+          await category('profile').click();
+        } else await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         await row.click();
         await page.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().click();
         await row.waitFor();
         await panel.locator('#mem-q').fill('source');
-        await panel.locator('#mem-q').press('Enter');
+        await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              new URL(r.url()).pathname === '/api/memory/search' && new URL(r.url()).searchParams.get('q') === 'source',
+          ),
+          panel.locator('#mem-q').press('Enter'),
+        ]);
         const source = panel
-          .locator('[data-act="memOpen"], [data-act="recallSource"]')
+          .locator(
+            '[data-act="memOpen"], [data-act="recallSource"], [data-act="ynMemOpen"], [data-act="ynRecallSource"]',
+          )
           .filter({ hasText: 'Original search source' })
           .first();
         await source.waitFor();
@@ -247,7 +485,14 @@ test(
         await panel.getByText('Source document body', { exact: true }).waitFor();
         await page.screenshot({ path: path.join(evidence, 'search-document-right.png') });
         await panel.locator('#mem-q').fill('inside-document');
-        await panel.locator('#mem-q').press('Enter');
+        await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              new URL(r.url()).pathname === '/api/memory/search' &&
+              new URL(r.url()).searchParams.get('q') === 'inside-document',
+          ),
+          panel.locator('#mem-q').press('Enter'),
+        ]);
         await source.waitFor();
         assert.ok(searches.includes('inside-document'));
         assert.equal(await panel.getByText('Source document body', { exact: true }).count(), 0);
@@ -263,7 +508,10 @@ test(
         assert.ok(await page.locator('#stream').isVisible());
         await page.screenshot({ path: path.join(evidence, 'detail-to-matter.png') });
         await panel.locator('#mem-q').fill('');
-        await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
+        if (candidate) {
+          await panel.locator('[data-note="yn-memory-primary"] button[data-v="matters"]').click();
+          await category('profile').click();
+        } else await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         await row.click();
         await panel.getByText(profile.content, { exact: true }).waitFor();
         await panel.getByRole('button', { name: '更多操作', exact: true }).click();
@@ -309,7 +557,12 @@ test(
           throw error;
         });
         await confirmForget.waitFor({ state: 'visible' });
-        assert.ok(await panel.getByText(profile.content, { exact: true }).isVisible());
+        await writeFile(path.join(evidence, 'forget-failed-panel.html'), await panel.innerHTML());
+        await page.screenshot({ path: path.join(evidence, 'forget-failed-panel.png') });
+        assert.equal(await row.filter({ visible: true }).count(), 0, 'A failed forget keeps the detail selected');
+        assert.ok(
+          await panel.getByText(profile.content, { exact: true }).filter({ visible: true }).first().isVisible(),
+        );
         assert.equal(forgetWrites.length, 1);
         // The native retry dialog asks for acknowledgment again; use its visible label.
         if (!(await page.locator('#dlg-ck').isChecked()))
@@ -355,14 +608,16 @@ test(
           const url = new URL(request.url());
           return url.pathname === '/api/memory/people/deferred' && url.searchParams.get('cursor') === 'last-window';
         });
-        await panel.locator('[data-path="cs.m.cat"][data-v="person"]').click();
+        await category('person').click();
         await continued;
         assert.equal(await panel.getByText('当前没有暂存的人物线索', { exact: true }).count(), 0);
         assert.equal(await panel.locator('[data-act="personDeferredMore"]').count(), 0);
         await page.screenshot({ path: path.join(evidence, 'deferred-loading.png') });
         scan = 'empty';
         releaseScan();
-        await panel.getByText('当前没有暂存的人物线索', { exact: true }).waitFor();
+        await page.waitForFunction(() => !projectMemory(undefined, true).cafeMemory.deferred);
+        assert.equal(await panel.getByText('暂存的人物线索', { exact: true }).count(), 0);
+        await panel.getByText(/第三方熟人/).waitFor();
         assert.equal(await panel.locator('[data-act="personDeferredMore"]').count(), 0);
         await page.screenshot({ path: path.join(evidence, 'deferred-empty.png') });
         scan = 'error';

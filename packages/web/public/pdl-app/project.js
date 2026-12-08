@@ -1490,6 +1490,7 @@ function bindProject() {
   FORMS.cafeMemQ = function (form) {
     const q = CS.m.q;
     if (!q.trim()) return;
+    if (CS.m.view === 'matters') return render(true);
     return memoryBrowseAt(memorySourceContainer(form), function () {
       return chatAction('memorySearch', { q: q });
     });

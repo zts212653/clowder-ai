@@ -35,13 +35,39 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
     return reply.send(error);
   });
 
-  app.get('/api/memory/profile', async (request, reply) => {
+  app.get<{ Querystring: { preview?: string } }>('/api/memory/profile', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
     const owner = authorizeRead(request, reply, opts.ownerUserId);
     if (!owner) return;
     const entries = await Promise.all(
-      (await opts.store.list(owner)).map(async (entry) =>
-        projectEntry(entry, await readProfileMemoryProposals(owner, proposalTarget(entry), opts.proposalStore)),
-      ),
+      (await opts.store.list(owner)).map(async (entry) => {
+        const projected = projectEntry(
+          entry,
+          await readProfileMemoryProposals(owner, proposalTarget(entry), opts.proposalStore),
+        );
+        if (request.query.preview !== 'true') return projected;
+        // A list preview uses the same version and source visibility gate as the detail reader.
+        // Missing observations remain unknown; opening a list must not create read events.
+        const [usage, source] = await Promise.allSettled([
+          opts.store.usage(owner, entry.id, entry.revision),
+          opts.store
+            .provenance(owner, entry.id, entry.revision)
+            .then(async (result) =>
+              result.outcome === 'found'
+                ? projectProfileMemorySource(result.coordinates, owner, opts.sourceReaders)
+                : null,
+            ),
+        ]);
+        return {
+          ...projected,
+          preview: {
+            ...(usage.status === 'fulfilled' && usage.value.outcome === 'found'
+              ? { readCount: usage.value.usage.allVersions.read }
+              : {}),
+            ...(source.status === 'fulfilled' && source.value ? { sources: source.value } : {}),
+          },
+        };
+      }),
     );
     const capsuleSetup = entries.some((entry) => entry.id === 'capsule')
       ? undefined

@@ -554,7 +554,10 @@
       "confirmTitle": "Confirm person memory action",
       "withdrawConfirm": "Stop processing and clear this deferred note. The original conversation is retained.",
       "forgetConfirm": "Permanently forget this content. This cannot be undone. The original conversation is retained."
-    }
+    },
+    "personEmpty": "People you know outside the cat family appear here. Cats propose clues from conversations; you approve what is kept.",
+    "eventEmpty": "Correction events keep the surrounding context. A correction keyword triggers automatic capture.",
+    "noMatchingEntries": "No memories match this search."
   },
   "chatMessage": {
     "process": {
