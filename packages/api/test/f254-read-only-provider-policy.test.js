@@ -1,8 +1,7 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,30 +12,10 @@ import { CLAUDE_TOKEN_AUTH_KEYS, claudeExecutionAccountSnapshot } from '../dist/
 import { claudeSettingSources } from '../dist/config/claude-token-settings.js';
 import { writeCredential } from '../dist/config/credentials.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { buildChildEnv } from '../dist/utils/cli-spawn.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-
-const spawnUrl = import.meta.resolve('../dist/utils/cli-spawn.js');
-const witness = Symbol.for('fixture.f254.cli-launch');
-const captureUrl =
-  'data:text/javascript,' +
-  encodeURIComponent(
-    'export * from ' +
-      JSON.stringify(spawnUrl) +
-      ';' +
-      'export function spawnCli(options) { return globalThis[Symbol.for("fixture.f254.cli-launch")](options); }',
-  );
-const capture = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
-    if (resolved.url === spawnUrl && context.parentURL?.endsWith('/agent-adapter-native-process.js'))
-      return { url: captureUrl, shortCircuit: true };
-    return resolved;
-  },
-});
-const { setupBundledOfficialAgentRuntime } = await import('./helpers/bundled-official-agent-runtime.js');
-capture.deregister();
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
 const policy = {
   mode: 'read_only',
@@ -59,15 +38,44 @@ function fixtureWorkspace(t, cli) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'f254-read-only-')));
   const windows = process.platform === 'win32';
   const command = join(root, windows ? cli + '.cmd' : cli);
-  writeFileSync(command, windows ? '@exit /b 1\r\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const fixture = join(root, windows ? 'fixture-provider.js' : cli);
+  if (windows) writeFileSync(command, '@node "%~dp0\\fixture-provider.js" %*\r\n');
+  writeFileSync(
+    fixture,
+    [
+      '#!/usr/bin/env node',
+      'const { appendFileSync, readFileSync } = await import("node:fs");',
+      'const args = process.argv.slice(2);',
+      'const settingIndex = args.indexOf("--settings");',
+      'const settings = settingIndex < 0 ? undefined : JSON.parse(readFileSync(args[settingIndex + 1], "utf8"));',
+      `appendFileSync(${JSON.stringify(join(root, 'launches.jsonl'))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env, settings }) + "\\n", { mode: 0o600 });`,
+      'const send = (frame) => console.log(JSON.stringify(frame));',
+      'process.stdin.resume();',
+      'await new Promise((resolve) => process.stdin.once("end", resolve));',
+      ...(cli === 'claude'
+        ? [
+            'send({ type: "system", subtype: "init", session_id: args[args.indexOf("--session-id") + 1] });',
+            'send({ type: "assistant", message: { id: "msg", content: [{ type: "text", text: "fixture reply" }] } });',
+            'send({ type: "result", subtype: "success", result: "fixture reply" });',
+          ]
+        : [
+            `send({ type: "thread.started", thread_id: ${JSON.stringify(resumeId)} });`,
+            'send({ type: "item.completed", item: { id: "msg", type: "agent_message", text: "fixture reply" } });',
+            'send({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } });',
+          ]),
+    ].join('\n'),
+    { mode: 0o700 },
+  );
   const saved = {
     PATH: process.env.PATH,
     CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
     CAT_CAFE_GLOBAL_CONFIG_ROOT: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+    CAT_CAFE_F254_AMBIENT_SECRET: process.env.CAT_CAFE_F254_AMBIENT_SECRET,
   };
   process.env.PATH = root + delimiter + (saved.PATH ?? '');
   process.env.CAT_CAFE_DATA_DIR = join(root, 'state');
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+  process.env.CAT_CAFE_F254_AMBIENT_SECRET = 'fixture-ambient-secret';
   invalidateCliCommand(cli);
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -86,7 +94,7 @@ function fixtureWorkspace(t, cli) {
 async function runCli(
   t,
   root,
-  { ref, clientId, model, cliConfigArgs, nativeSessionId, executionAccount, toolPolicy = policy },
+  { ref, clientId, model, cliConfigArgs, rejectConfig, nativeSessionId, executionAccount, toolPolicy = policy },
 ) {
   const { registry } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   assert.ok(registry.has(ref));
@@ -111,29 +119,7 @@ async function runCli(
     resolveInstructions: async () => 'fixture instructions',
   });
   t.after(() => service.releaseAll('fixture-close'));
-  const launches = [];
-  globalThis[witness] = async function* ({ args, cwd, env, inheritParentEnv }) {
-    const settingsIndex = args.indexOf('--settings');
-    const settings = settingsIndex < 0 ? undefined : JSON.parse(readFileSync(args[settingsIndex + 1], 'utf8'));
-    launches.push({
-      args,
-      cwd,
-      env: buildChildEnv(env, { workingDirectory: cwd, inheritParentEnv }),
-      inheritParentEnv,
-      settings,
-    });
-    if (ref === claude) {
-      const sessionId = args[args.indexOf('--session-id') + 1];
-      yield { type: 'system', subtype: 'init', session_id: sessionId };
-      yield { type: 'assistant', message: { id: 'msg', content: [{ type: 'text', text: 'fixture reply' }] } };
-      yield { type: 'result', subtype: 'success', result: 'fixture reply' };
-    } else {
-      yield { type: 'thread.started', thread_id: nativeSessionId ?? resumeId };
-      yield { type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'fixture reply' } };
-      yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } };
-    }
-  };
-  t.after(() => delete globalThis[witness]);
+  const account = executionAccount && resolveByAccountRef(root, executionAccount.accountRef);
   const options = {
     signal: t.signal,
     hostSessionId: 'f254-read-only',
@@ -142,19 +128,36 @@ async function runCli(
     workingDirectory: root,
     executionAccountProjectRoot: root,
     executionAccount,
+    nativeAccountHome: {
+      path: await createAgentLaunchHome(root),
+      ...(account && {
+        prepareEnvironment: () => ({ env: account.envVars ?? {} }),
+      }),
+    },
     executionPreferences: { clientId, carrier: 'cli', model, nativeAuthentication: !executionAccount },
+    async beforeProviderLaunch({ message }) {
+      assert.match(message.body, /supplement check/);
+    },
     cliConfigArgs,
     toolExecutionPolicy: toolPolicy ?? undefined,
     callbackEnv: toolPolicy ? { ...callbackEnv, CAT_CAFE_READONLY: 'true' } : undefined,
     accountEnv: {
+      ...account?.envVars,
       CAT_CAFE_READONLY: 'false',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
       ...(toolPolicy ? { cat_cafe_callback_token: 'fixture-account-callback' } : {}),
     },
   };
+  const launchPath = join(root, 'launches.jsonl');
+  if (rejectConfig) {
+    const rejected = await Array.fromAsync(service.invoke('supplement check', options));
+    assert.match(rejected.find(({ type }) => type === 'error')?.error ?? '', /未获准/);
+    assert.equal(existsSync(launchPath), false, 'member-supplied startup flags cannot reach the child');
+    options.cliConfigArgs = undefined;
+  }
   const messages = await Array.fromAsync(service.invoke('supplement check', options));
   assert.deepEqual(
-    messages.filter(({ type }) => type === 'error').map(({ errorCode, error }) => errorCode ?? error),
+    messages.filter(({ type }) => type === 'error').map(({ errorCode, error }) => ({ errorCode, error })),
     [],
   );
   assert.ok(messages.some(({ type, content }) => type === 'text' && content === 'fixture reply'));
@@ -164,10 +167,11 @@ async function runCli(
     service.supportsToolExecutionPolicy?.({ mode: 'callback_allowlist', allowedCallbackRoutes: [] }),
     true,
   );
+  const launches = readFileSync(launchPath, 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(launches.length, 1);
   const [launch] = launches;
   assert.equal(realpathSync(launch.cwd), root);
-  assert.equal(launch.inheritParentEnv, false);
+  assert.equal(launch.env.CAT_CAFE_F254_AMBIENT_SECRET, undefined);
   if (toolPolicy) {
     const callbackKeys = Object.keys(callbackEnv);
     assert.deepEqual(
@@ -185,6 +189,7 @@ test('Claude read-only disables tools and rejects member-provided permissions an
     ref: claude,
     clientId: 'anthropic',
     model,
+    rejectConfig: true,
     cliConfigArgs: [
       '--permission-mode',
       'bypassPermissions',
@@ -208,7 +213,7 @@ test('Claude read-only disables tools and rejects member-provided permissions an
   for (const denied of ['--chrome', 'bypassPermissions', 'default', '--mcp-config', 'unsafe.json'])
     assert.ok(!args.includes(denied), denied);
   assert.equal(env.CAT_CAFE_READONLY, 'true');
-  assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, model);
+  assert.equal(args[args.indexOf('--model') + 1], model);
 });
 
 test('Claude read-only managed OAuth ignores workspace settings and keeps the selected credentials', async (t) => {
@@ -251,7 +256,8 @@ test('Claude ordinary CLI keeps the account environment and normal permission mo
   const { args, env } = await runCli(t, root, { ref: claude, clientId: 'anthropic', model, toolPolicy: null });
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'bypassPermissions');
   assert.deepEqual(claudeSettingSources(args), ['project', 'local', 'user']);
-  assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, model);
+  assert.equal(args[args.indexOf('--model') + 1], model);
+  assert.equal(env.CAT_CAFE_READONLY, undefined);
 });
 
 for (const inGitRepository of [false, true]) {

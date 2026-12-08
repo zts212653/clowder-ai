@@ -66,6 +66,7 @@ import {
   readAgentAssetPaths,
   readAgentHostScript,
   releaseAgentLaunchHome,
+  requirePrivateLaunchDirectory,
 } from './agent-launch-gatekeeper.js';
 import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
 
@@ -275,14 +276,7 @@ export function createAgentLaunchTransport({
           throw new HostProviderLaunchRejected('The registered ACP CLI is not direct');
         const homeKey = registeredAcp.homeEnvironment;
         const home = homeKey && environment?.[homeKey];
-        if (
-          home &&
-          (!isAbsolute(home) ||
-            !pathsEqual(home, await realpath(home)) ||
-            !(await lstat(home)).isDirectory() ||
-            !isPrivateDirectorySecure([home]))
-        )
-          throw new HostProviderLaunchRejected('The registered ACP profile is unsafe');
+        if (home) await requirePrivateLaunchDirectory(home, 'The registered ACP profile is unsafe');
         const safeEnvironment = { ...launch.env, ...(home && homeKey ? { [homeKey]: home } : {}) };
         const startupEnv = {
           ...safeEnvironment,
@@ -437,9 +431,7 @@ export function createAgentLaunchTransport({
             if (process.platform === 'win32') createWin32PrivateDirectory(candidate);
             else await mkdir(candidate, { mode: 0o700 });
           }
-          if (!pathsEqual(candidate, await realpath(candidate)) || !isPrivateDirectorySecure([candidate]))
-            throw new HostProviderLaunchRejected('Configured agent profile is not private');
-          return candidate;
+          return requirePrivateLaunchDirectory(candidate, 'Configured agent profile is not private');
         })();
       } else if (accountLayout) {
         const identity = {
@@ -657,16 +649,11 @@ export function createAgentLaunchTransport({
               accountStorage && accountMode === 'oauth'
                 ? savedAccount?.envVars?.[accountStorage.homeEnvironment]
                 : undefined;
-            if (
-              accountStorage &&
-              accountMode === 'oauth' &&
-              (!accountHome ||
-                !isAbsolute(accountHome) ||
-                !pathsEqual(accountHome, await realpath(accountHome)) ||
-                !(await lstat(accountHome)).isDirectory() ||
-                !isPrivateDirectorySecure([accountHome]))
-            )
-              throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
+            if (accountStorage && accountMode === 'oauth') {
+              if (!accountHome)
+                throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
+              await requirePrivateLaunchDirectory(accountHome, 'Agent account storage is outside its admitted scope');
+            }
             if (historyAppend && capturesHistory) {
               readAppend = await captureAgentSessionFileAppend({
                 root: join(profileHome, historyAppend.directory),
@@ -675,13 +662,7 @@ export function createAgentLaunchTransport({
                 signal: AbortSignal.any([signal, activation]),
               });
             }
-            if (
-              directory &&
-              (!(await lstat(directory)).isDirectory() ||
-                !pathsEqual(directory, await realpath(directory)) ||
-                !isPrivateDirectorySecure([directory]))
-            )
-              throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
+            if (directory) await requirePrivateLaunchDirectory(directory, 'Agent file account directory is unsafe');
             const { callbackEnv } = context.nativeMcp ?? {};
             const recordCompactionCarrier =
               context.action === 'startTurn' && mode !== 'read_only' ? context.recordCompactionCarrier : undefined;
@@ -901,8 +882,7 @@ export function createAgentLaunchTransport({
               const ownership = join(stateRoot, existingProfile.stateDirectory);
               if (process.platform === 'win32') createWin32PrivateDirectory(ownership);
               else await mkdir(ownership, { recursive: true, mode: 0o700 });
-              if (!pathsEqual(ownership, await realpath(ownership)) || !isPrivateDirectorySecure([ownership]))
-                throw new HostProviderLaunchRejected('Agent existing profile ownership directory is unsafe');
+              await requirePrivateLaunchDirectory(ownership, 'Agent existing profile ownership directory is unsafe');
               const lockedWorkspace = policy === 'user_locked' ? windowsWorkingDirectory(workspace) : undefined;
               const lockedProject =
                 lockedWorkspace && !pathsEqual(project, workspace) ? windowsWorkingDirectory(project) : undefined;

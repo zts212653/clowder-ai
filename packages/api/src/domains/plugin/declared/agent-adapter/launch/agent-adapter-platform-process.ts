@@ -80,7 +80,6 @@ export function launchPlatformAgentAdapterProcess(
   plan: WindowsProviderLaunch,
   options: {
     onFailure?: (detail: { code?: string; message: string }) => void;
-    enforceJobAbsent?: boolean;
     observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
     redactStderr?: (line: string) => string;
     livenessProbe?: Partial<ProbeConfig> & { stallAutoKill?: boolean };
@@ -191,7 +190,7 @@ export function launchPlatformAgentAdapterProcess(
     async terminate() {
       const observation = await host.close();
       await closed;
-      if (options.enforceJobAbsent !== false && observation.verdict !== 'absent')
+      if (observation.verdict !== 'absent')
         throw new HostProviderLaunchRejected('Native provider Job exit is unconfirmed');
     },
   };

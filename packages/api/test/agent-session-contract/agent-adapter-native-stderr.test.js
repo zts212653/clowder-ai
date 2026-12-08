@@ -1,27 +1,44 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { createAgentAdapterNativeProcess } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-native-process.js';
+import { createAgentLaunchProcess } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
-test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async () => {
+test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async (t) => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'native-stderr-')));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
   const secretToken = 'sk-kimi-secret-1234567890abcdef1234567890';
   let failureCaptured;
-  const run = createAgentAdapterNativeProcess(() => ({
-    command: process.execPath,
-    args: [
-      '-e',
-      `process.stderr.write("Authentication failed with token ${secretToken} at https://api.kimi.com/v1?key=abc\\n"); process.exit(1);`,
+  const open = createAgentLaunchProcess({
+    plans: [
+      {
+        id: 'native-stderr',
+        action: 'openSession',
+        executable: { source: 'path', command: 'node' },
+        args: [
+          '-e',
+          `process.stderr.write("Authentication failed with token ${secretToken} at https://api.kimi.com/v1?key=abc\\n", () => process.exit(1));`,
+        ],
+        cwd: 'workspace',
+        transport: 'stdio',
+      },
     ],
-    cwd: process.cwd(),
+    action: 'openSession',
+    workspace,
+    sessionId: 's1',
+    activation: t.signal,
+    assertCurrent: async () => {},
     onFailure(detail) {
       failureCaptured = detail;
     },
-  }));
-  const stream = await run({ hostSessionId: 's1', args: [] }, new AbortController().signal);
-  const frames = [];
-  for await (const frame of stream) frames.push(frame);
-  assert.equal(frames.at(-1)?.kind, 'exit');
-  assert.equal(frames.at(-1)?.code, 1);
+  });
+  const child = await open({ hostSessionId: 's1', planId: 'native-stderr' }, t.signal);
+  t.after(() => child.terminate());
+  const [exits, stderr] = await Promise.all([Array.fromAsync(child.exit), Array.fromAsync(child.stderr)]);
+  assert.deepEqual(exits, [{ code: 1, signal: null }]);
+  assert.doesNotMatch(Buffer.concat(stderr).toString('utf8'), /sk-kimi-secret|key=abc/);
   assert.match(failureCaptured?.message ?? '', /authentication failed/i);
   assert.doesNotMatch(failureCaptured.message, /sk-kimi-secret/);
   assert.doesNotMatch(failureCaptured.message, /key=abc/);

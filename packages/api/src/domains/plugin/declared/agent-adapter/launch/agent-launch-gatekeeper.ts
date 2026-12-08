@@ -174,13 +174,18 @@ export function agentProfileKey(identity: readonly (string | undefined)[]) {
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
-async function requirePrivateLaunchDirectory(path: string, stat?: Awaited<ReturnType<typeof lstat>>) {
+export async function requirePrivateLaunchDirectory(
+  path: string,
+  reason = 'Agent launch private directory is unsafe',
+  stat?: Awaited<ReturnType<typeof lstat>>,
+) {
   if (
+    !isAbsolute(path) ||
     !(stat ?? (await lstat(path))).isDirectory() ||
     !pathsEqual(path, await realpath(path)) ||
     !isPrivateDirectorySecure([path])
   )
-    refuse('Agent launch private directory is unsafe');
+    refuse(reason);
   return path;
 }
 
@@ -226,7 +231,7 @@ export async function openAgentAccountProfile(profile: { path: string; create?: 
     if (process.platform === 'win32') createWin32PrivateDirectory(path);
     else await mkdir(path, { recursive: true, mode: 0o700 });
   }
-  return requirePrivateLaunchDirectory(path, existing);
+  return requirePrivateLaunchDirectory(path, undefined, existing);
 }
 
 export async function releaseAgentLaunchHome(home: string, base = tmpdir()): Promise<void> {

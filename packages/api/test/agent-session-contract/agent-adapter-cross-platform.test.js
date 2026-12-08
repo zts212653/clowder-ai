@@ -51,10 +51,7 @@ for (const code of [0, 2]) {
           cwd: dir,
           env: { ...process.env },
         },
-        {
-          enforceJobAbsent: false,
-          onFailure: (detail) => failures.push(detail),
-        },
+        { onFailure: (detail) => failures.push(detail) },
       );
 
       const stderrChunks = [];
