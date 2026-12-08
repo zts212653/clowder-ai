@@ -693,7 +693,7 @@ export function createAgentAdapterSessionProvider(
     },
     async input(sessionId, expected, { deliveryId, text, images, messageIds, force }) {
       const binding = bindings.get(sessionId);
-      if (!options.declaresInput) return { status: 'unsupported' };
+      if (!options.declaresInput || (portable && force && !description?.input?.steer)) return { status: 'unsupported' };
       if (!binding) return { status: 'turn_ended' };
       if (!supportsInput(sessionId) || (force && !description?.input?.steer)) return { status: 'unsupported' };
       return agentAdapterInputResultSchema.parse(

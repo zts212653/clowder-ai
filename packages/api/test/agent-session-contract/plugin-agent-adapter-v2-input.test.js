@@ -334,3 +334,22 @@ test('Stop fences new input and drains exact read evidence to the first callback
   assert.equal(await turn.close([{ type: 'input_read', deliveryId: delivery.deliveryId }]), 1);
   assert.deepEqual([firstReads, duplicateReads], [1, 0]);
 });
+
+test('a portable adapter checks forced-input support before returning a missing turn', async (t) => {
+  const provider = createAgentAdapterSessionProvider(
+    {
+      catId: 'fixture',
+      async invoke() {
+        assert.fail('Input for an unopened session must never invoke the Worker');
+      },
+    },
+    t.signal,
+    { declaresInput: true },
+  );
+  const delivery = { deliveryId: 'delivery', text: 'hello', messageIds: [] };
+  const turn = { invocationId: 'missing-turn' };
+  assert.deepEqual(await provider.input('missing-session', turn, { ...delivery, force: true }), {
+    status: 'unsupported',
+  });
+  assert.deepEqual(await provider.input('missing-session', turn, delivery), { status: 'turn_ended' });
+});
