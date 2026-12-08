@@ -70,7 +70,7 @@ function openFixtureAppServer(probe: string) {
     command: process.env.CODEX_BIN ?? 'codex',
     args: ['app-server', '--stdio', ...carrierConfigArgs],
     cwd: fixtureRoot,
-    env: { ...process.env, CODEX_HOME: codexHome },
+    env: { CODEX_HOME: codexHome },
     invocationId: `f306-${probe}-${Date.now()}`,
   });
 }

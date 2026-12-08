@@ -1,4 +1,4 @@
-import './helpers/setup-cat-registry.js';
+import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
-import { captureCodexOrdinaryNativeProfile } from '../dist/config/native-accounts/codex-ordinary-native-profile.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { captureCodexLaunchPolicy } from '../../../dist/config/codex-cli.js';
+import { captureCodexOrdinaryNativeProfile } from '../../../dist/config/native-accounts/codex-ordinary-native-profile.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../../../dist/utils/windows-provider-host.js';
+import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
 
 const transportUrl = new URL(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
+  '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
   import.meta.url,
 ).href;
 const processUrl = new URL('./agent-adapter-codex-v2-process.js', transportUrl).href;
@@ -34,7 +34,7 @@ const hook = registerHooks({
 });
 const { createCodexAppServerTransport } = await import(transportUrl);
 hook.deregister();
-const { setupBundledOfficialAgentRuntime } = await import('./helpers/bundled-official-agent-runtime.js');
+const { setupBundledOfficialAgentRuntime } = await import('../../helpers/bundled-official-agent-runtime.js');
 
 const nativeId = '11111111-1111-4111-8111-111111111111';
 const foreignId = '22222222-2222-4222-8222-222222222222';
@@ -180,6 +180,7 @@ test(
       { mode: 'off', model: servedModel },
       { mode: 'fail', model: servedModel },
       { mode: 'abort', model: servedModel },
+      { mode: 'recorder-rejects', model: servedModel },
     ];
     for (const [round, plan] of cases.entries()) {
       await writeFile(configPath, JSON.stringify({ ...plan, round }));
@@ -220,6 +221,15 @@ test(
               codexLaunchPolicy: captureCodexLaunchPolicy({
                 CAT_CAFE_CODEX_SERVED_MODEL_OBSERVATION: plan.mode === 'off' ? 'off' : 'on',
               }),
+              ...(plan.mode === 'recorder-rejects'
+                ? {
+                    async beforeProviderLaunch(request) {
+                      assert.equal(request.message.body, 'fixture');
+                      assert.equal(request.runtime.carrier, 'app_server');
+                      throw new Error('fixture durable recorder rejected');
+                    },
+                  }
+                : {}),
               signal,
             })
             [Symbol.asyncIterator](),
@@ -238,6 +248,11 @@ test(
           }
           controller.abort();
           await consume.catch((error) => assert.equal(error.name, 'AbortError'));
+        } else if (plan.mode === 'recorder-rejects') {
+          await assert.rejects(consume, /fixture durable recorder rejected/);
+          const lastProof = JSON.parse(await readFile(proofPath, 'utf8'));
+          assert.equal(lastProof.round, round - 1, 'a rejected recorder must prevent turn/start');
+          continue;
         } else await consume;
         const proof = JSON.parse(await readFile(proofPath, 'utf8'));
         assert.equal(proof.round, round, JSON.stringify(messages));
