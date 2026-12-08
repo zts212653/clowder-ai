@@ -12,7 +12,7 @@ export { WorkspaceSecurityError } from './workspace-security-error.js';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { resolveStartupProjectRoot } from '../../utils/startup-root.js';
-import { readGitWorktreeList } from './git-worktree-probe.js';
+import { invalidateGitWorktreeCache, readGitWorktreeList } from './git-worktree-probe.js';
 import { resolveCurrentWorkspaceContentRoot } from './roots/workspace-content-root-resolution.js';
 import { canonicalWorkspacePath } from './workspace-canonical-path.js';
 import { canonicalWorkspaceIdentityRoot, resolveVerifiedScopedWorkspaceAlias } from './workspace-worktree-identity.js';
@@ -25,10 +25,13 @@ const DENYLIST_DIRS = new Set(['.git', 'secrets']);
 const worktreeRegistry = new Map<string, string>();
 
 export function registerWorktrees(entries: WorktreeEntry[]): void {
+  let changed = false;
   for (const e of entries) {
-    if (e.head === 'linked') continue;
+    if (e.head === 'linked' || worktreeRegistry.get(e.id) === e.root) continue;
     worktreeRegistry.set(e.id, e.root);
+    changed = true;
   }
+  if (changed) invalidateGitWorktreeCache();
 }
 
 export function assertWorkspacePathAllowed(path: string): void {
@@ -109,8 +112,28 @@ function worktreeIdForRoot(root: string): string {
   return basename(root).replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-export async function listWorkspaceRootEntries(repoRoot?: string): Promise<WorktreeEntry[]> {
-  const [worktrees, linked] = await Promise.all([listWorktrees(repoRoot), getLinkedRootsAsync()]);
+export function createWorkspaceRootRead() {
+  const byScope = new Map<string, Promise<WorktreeEntry[]>>();
+  let linked: ReturnType<typeof getLinkedRootsAsync> | undefined;
+  return {
+    worktrees(repoRoot?: string) {
+      const key = repoRoot === undefined ? '' : resolve(repoRoot);
+      const existing = byScope.get(key);
+      if (existing) return existing;
+      const entries = listWorktrees(repoRoot);
+      byScope.set(key, entries);
+      return entries;
+    },
+    linked: () => (linked ??= getLinkedRootsAsync()),
+  };
+}
+export type WorkspaceRootRead = ReturnType<typeof createWorkspaceRootRead>;
+
+export async function listWorkspaceRootEntries(
+  repoRoot?: string,
+  inventory = createWorkspaceRootRead(),
+): Promise<WorktreeEntry[]> {
+  const [worktrees, linked] = await Promise.all([inventory.worktrees(repoRoot), inventory.linked()]);
   const entries = [...worktrees, ...linked];
   for (const [id, root] of worktreeRegistry.entries()) {
     entries.push({ id, root, branch: 'registered', head: 'registered' });
@@ -163,18 +186,22 @@ export async function listWorktrees(repoRoot?: string): Promise<WorktreeEntry[]>
   return entries;
 }
 
-export async function getWorktreeRoot(worktreeId: string, repoRoot?: string): Promise<string> {
+export async function getWorktreeRoot(
+  worktreeId: string,
+  repoRoot?: string,
+  inventory = createWorkspaceRootRead(),
+): Promise<string> {
   if (worktreeId.startsWith('f063_root_v1_')) {
-    const identity = await resolveCurrentWorkspaceContentRoot(worktreeId, listWorktrees, getLinkedRootsAsync);
+    const identity = await resolveCurrentWorkspaceContentRoot(worktreeId, inventory.worktrees, inventory.linked);
     if (identity) return identity.root;
     throw new WorkspaceSecurityError('Canonical workspace root is no longer registered', 'NOT_FOUND');
   }
-  const entries = await listWorktrees(repoRoot);
+  const entries = await inventory.worktrees(repoRoot);
   const entry = entries.find((e) => e.id === worktreeId);
   if (entry) return entry.root;
 
   // Check linked roots (async to include config file)
-  const linked = await getLinkedRootsAsync();
+  const linked = await inventory.linked();
   const linkedMatches = linked.filter((r) => r.id === worktreeId || r.legacyAliases?.includes(worktreeId));
   if (new Set(linkedMatches.map((r) => r.root)).size > 1)
     throw new WorkspaceSecurityError('Linked alias is ambiguous', 'DENIED');
@@ -194,7 +221,7 @@ export async function getWorktreeRoot(worktreeId: string, repoRoot?: string): Pr
     configuredRoot: process.env.CAT_CAFE_WORKSPACE_ROOT?.trim(),
     currentEntries: entries,
     linkedEntries: linked,
-    listWorktrees,
+    listWorktrees: inventory.worktrees,
   });
   if (recoveredRoot) return recoveredRoot;
 

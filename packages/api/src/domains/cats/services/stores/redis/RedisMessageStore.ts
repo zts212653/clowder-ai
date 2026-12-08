@@ -6,6 +6,7 @@ import {
   readCompanionDraftSubmissions,
   readStoredCompanionDelivery,
 } from '../companion-submission-state.js';
+import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import { type MessageEvidenceProjection, projectMessageEvidence } from '../message-evidence-projection.js';
 import type { UserMentionHandlingRef } from '../ports/MessageStore.js';
 import { messageIdempotencyScope } from '../ports/MessageStore.js';
@@ -2670,13 +2671,46 @@ export class RedisMessageStore {
   getRecentOwnerWorkCandidates(userId: string, onReady?: () => void) {
     const snapshot = this.recentWorkCandidates.read(userId, onReady);
     if (!snapshot || snapshot === 'pending') return snapshot;
-    const messages = snapshot.ids.length
-      ? this.hydrateMessages(snapshot.ids, { artifactOnly: 'with-content', strict: true })
-      : Promise.resolve([]);
-    return messages.then((ready) => ({
-      messages: ready.filter((message) => message.userId === userId && isTimelinePublished(message)),
+    return Promise.resolve({
+      messages: [],
+      batches: (exclude: ReadonlySet<string>) => this.hydrateRecentWorkHistory(userId, snapshot.ids, exclude),
       complete: snapshot.complete,
-    }));
+    });
+  }
+
+  private async *hydrateRecentWorkHistory(
+    userId: string,
+    candidates: readonly string[],
+    exclude: ReadonlySet<string>,
+  ): AsyncGenerator<RecentWorkHistoryBatch> {
+    const ids = candidates.filter((id) => !exclude.has(id));
+    if (ids.length === 0) return;
+    const key = MessageKeys.user(userId);
+    const scores = this.redis.pipeline();
+    ids.forEach((id) => scores.zscore(key, id));
+    const results = await scores.exec();
+    if (!results || results.length !== ids.length) throw new Error('Recent Work history scores unavailable');
+    const ordered = results
+      .flatMap(([error, value], index) => {
+        if (error || (value !== null && (typeof value !== 'string' || !Number.isFinite(Number(value)))))
+          throw new Error('Recent Work history score unavailable');
+        return value === null ? [] : [{ id: ids[index]!, time: Number(value) }];
+      })
+      .sort((a, b) => b.time - a.time || b.id.localeCompare(a.id));
+    const batchSize = 32;
+    for (let start = 0; start < ordered.length; start += batchSize) {
+      const batch = ordered.slice(start, start + batchSize);
+      const oldestTime = batch.at(-1)!.time;
+      const messages = await this.hydrateMessages(
+        batch.map(({ id }) => id),
+        { artifactOnly: 'with-content', strict: true },
+      );
+      yield {
+        messages: messages.filter((message) => message.userId === userId && isTimelinePublished(message)),
+        oldestTime,
+        endsTimelineGroup: oldestTime !== ordered[start + batchSize]?.time,
+      };
+    }
   }
 
   rememberRecentWorkCandidate(message: StoredMessage) {

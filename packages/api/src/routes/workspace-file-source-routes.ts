@@ -14,7 +14,9 @@ import {
   resolveWorkspaceAbsolutePath,
 } from '../domains/workspace/workspace-path-resolution.js';
 import {
+  createWorkspaceRootRead,
   getWorktreeRoot,
+  listWorkspaceRootEntries,
   resolveWorkspaceFilesystemPath,
   WorkspaceSecurityError,
 } from '../domains/workspace/workspace-security.js';
@@ -66,22 +68,25 @@ export function registerWorkspaceFileSourceRoutes(
     if (body.data.expectedUserId && body.data.expectedUserId !== ownerUserId)
       return reply.code(409).send({ error: { code: 'identity_changed' } });
     try {
+      const roots = createWorkspaceRootRead();
       if (body.data.selectedRoot)
         return await resolveSelectedWorkspaceFile(
           ownerUserId,
           body.data.selectedRoot,
           body.data.path,
           body.data.selectionEpoch,
+          undefined,
+          roots,
         );
       let absolutePath = body.data.path;
       if (!body.data.root && !body.data.worktreeId) {
         absolutePath = normalizeWindowsDriveLinkPath(absolutePath);
-        const prepared = await prepareAbsoluteFileDirectory(ownerUserId, absolutePath);
+        const prepared = await prepareAbsoluteFileDirectory(ownerUserId, absolutePath, roots);
         if (prepared) return prepared;
       }
       if (body.data.worktreeId)
         absolutePath = await resolveWorkspaceFilesystemPath(
-          (await resolveWorkspaceContentRoot(body.data.worktreeId)).root,
+          (await resolveWorkspaceContentRoot(body.data.worktreeId, roots)).root,
           body.data.path,
         );
       if (body.data.root) {
@@ -90,29 +95,33 @@ export function registerWorkspaceFileSourceRoutes(
             throw new WorkspaceSecurityError('Selected location is unavailable', 'NOT_FOUND');
           throw error;
         });
-        const selected = (await readWorkspaceFileLocations()).locations.find((entry) => entry.root === requestedRoot);
+        const selected = (await readWorkspaceFileLocations(roots)).locations.find(
+          (entry) => entry.root === requestedRoot,
+        );
         if (!selected) throw new WorkspaceSecurityError('Selected location is unavailable', 'NOT_FOUND');
         if (selected.status !== 'available')
           throw new WorkspaceSecurityError('Selected location cannot be verified', 'DENIED');
         absolutePath = await resolveWorkspaceFilesystemPath(selected.root, body.data.path);
       }
-      const target = await resolveWorkspaceAbsolutePath(absolutePath);
+      const entries = await listWorkspaceRootEntries(undefined, roots);
+      const target = await resolveWorkspaceAbsolutePath(absolutePath, undefined, entries);
       if (target.kind !== 'file') return reply.code(400).send({ error: { code: 'file_required' } });
       // A reused UI alias must not redirect the native file reader to another registered root.
-      const readerPath = join(await getWorktreeRoot(target.worktreeId), target.path);
-      if ((await realpath(readerPath)) !== (await realpath(absolutePath)))
+      const readerPath = join(await getWorktreeRoot(target.worktreeId, undefined, roots), target.path);
+      const physicalPath = await realpath(absolutePath);
+      if ((await realpath(readerPath)) !== physicalPath)
         throw new WorkspaceSecurityError('Workspace alias no longer identifies this file', 'DENIED');
-      const contentRoot = await resolveWorkspaceContentRoot(target.worktreeId);
+      const contentRoot = await resolveWorkspaceContentRoot(target.worktreeId, roots);
       if ((await realpath(join(contentRoot.root, target.path))) !== (await realpath(absolutePath)))
         throw new WorkspaceSecurityError('Content owner does not identify the selected file', 'DENIED');
-      const locator = await createWorkspaceContentSource(ownerUserId).resolveFileLocator({
+      const locator = await createWorkspaceContentSource(ownerUserId, roots).resolveFileLocator({
         principal: { userId: ownerUserId },
         locator: { worktreeId: contentRoot.canonicalWorktreeId, path: target.path },
       });
       return {
         ...locator,
         kind: 'file',
-        ...(body.data.root ? { absolutePath: await realpath(absolutePath) } : {}),
+        ...(body.data.root ? { absolutePath: physicalPath } : {}),
       };
     } catch (error) {
       if (error instanceof WorkspaceLocationInventoryUnavailable)

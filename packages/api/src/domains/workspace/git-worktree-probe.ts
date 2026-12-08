@@ -85,24 +85,6 @@ async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'disc
   return config.ok && config.stdout.trim() === 'true';
 }
 
-async function isInsideGitWorkTree(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-inside-work-tree']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !(await hasGitMarkerInParents(cwd))) return false;
-  throw result.err;
-}
-
-async function isBareGitRepository(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-bare-repository']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  const hasCheckoutMarker = await hasGitMarkerInParents(cwd);
-  const hasBareMarkers = await hasBareGitRepositoryMarkers(cwd);
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !hasCheckoutMarker && !hasBareMarkers) return false;
-  throw result.err;
-}
-
 export type GitRepositoryProbe = 'git' | 'not-git' | 'unavailable';
 
 function isConfirmedNonRepositoryError(err: unknown): boolean {
@@ -158,11 +140,63 @@ export async function isGitWorkTree(cwd: string): Promise<boolean> {
   return inside.stdout.trim() === 'true';
 }
 
-export async function readGitWorktreeList(cwd: string): Promise<string | null> {
-  if (!(await isInsideGitWorkTree(cwd)) && !(await isBareGitRepository(cwd))) return null;
+const WORKTREE_CACHE_TTL_MS = 4_000;
+const WORKTREE_CACHE_MAX_ROOTS = 128;
+type WorktreeListing = { kind: 'listed'; stdout: string } | { kind: 'not-git' | 'unavailable' };
+const worktreeLists = new Map<string, { expiresAt: number; value: Promise<WorktreeListing> }>();
+let worktreeProbeCount = 0;
 
-  const result = await execGit(cwd, ['worktree', 'list', '--porcelain']);
-  if (result.ok) return result.stdout;
-  if (isGitExecutableUnavailableError(result.err)) return null;
+export function invalidateGitWorktreeCache(cwd?: string) {
+  if (cwd === undefined) worktreeLists.clear();
+  else worktreeLists.delete(resolve(cwd));
+}
+
+/** Process count sampled by slow-route diagnostics. */
+export function gitWorktreeProbeCount() {
+  return worktreeProbeCount;
+}
+
+async function loadGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
+  worktreeProbeCount += 1;
+  const result = await execGit(cwd, ['worktree', 'list', '--porcelain'], { ...process.env, LC_ALL: 'C' });
+  if (result.ok) return { kind: 'listed', stdout: result.stdout };
+  if (isGitExecutableUnavailableError(result.err)) return { kind: 'unavailable' };
+  if (
+    isConfirmedNonRepositoryError(result.err) &&
+    !(await hasGitMarkerInParents(cwd, 'strict')) &&
+    !(await hasBareGitRepositoryMarkers(cwd, 'strict'))
+  )
+    return { kind: 'not-git' };
   throw result.err;
+}
+
+export async function readGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
+  const key = resolve(cwd);
+  const cached = worktreeLists.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  if (!cached && worktreeLists.size >= WORKTREE_CACHE_MAX_ROOTS) {
+    const oldest = worktreeLists.keys().next();
+    if (!oldest.done) worktreeLists.delete(oldest.value);
+  }
+  const newEntry = {
+    expiresAt: Infinity,
+    value: loadGitWorktreeListing(key).then(
+      (listing) => {
+        newEntry.expiresAt = Date.now() + WORKTREE_CACHE_TTL_MS;
+        return listing;
+      },
+      (error: unknown) => {
+        if (worktreeLists.get(key) === newEntry) worktreeLists.delete(key);
+        throw error;
+      },
+    ),
+  };
+  worktreeLists.set(key, newEntry);
+  return newEntry.value;
+}
+
+export async function readGitWorktreeList(cwd: string): Promise<string | null> {
+  const listing = await readGitWorktreeListing(cwd);
+  return listing.kind === 'listed' ? listing.stdout : null;
 }
