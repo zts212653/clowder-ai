@@ -6,7 +6,7 @@ import {
   watcherCheckpointSchema,
 } from '@cat-cafe/shared';
 import { estimateTokens } from '../../../utils/token-counter.js';
-import { asCodexAppServerRecord } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../utils/json-record.js';
 import type { CodexAppServerNativeRpcClient } from '../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import type { TranscriptWriter } from '../../cats/services/session/TranscriptWriter.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
@@ -133,19 +133,19 @@ export async function failWatcherAttempt(
 }
 
 export async function nativeWatcherTurn(client: CodexAppServerNativeRpcClient, nativeThreadId: string, turnId: string) {
-  const read = asCodexAppServerRecord(
+  const read = asJsonRecord(
     await client.request('thread/read', { threadId: nativeThreadId, includeTurns: true }),
   );
-  const thread = asCodexAppServerRecord(read?.thread);
+  const thread = asJsonRecord(read?.thread);
   if (thread?.id !== nativeThreadId || !Array.isArray(thread.turns))
     throw new Error('watcher_native_history_unavailable');
-  return thread.turns.map(asCodexAppServerRecord).find((turn) => turn?.id === turnId) ?? null;
+  return thread.turns.map(asJsonRecord).find((turn) => turn?.id === turnId) ?? null;
 }
 
 export function nativeWatcherCheckpoint(turn: Record<string, unknown>) {
   if (turn.status !== 'completed' || !Array.isArray(turn.items)) throw new Error('watcher_checkpoint_not_completed');
   const candidates = turn.items
-    .map(asCodexAppServerRecord)
+    .map(asJsonRecord)
     .filter((item) => item?.type === 'agentMessage' && typeof item.text === 'string');
   const final = candidates.filter((item) => item?.phase === 'final').at(-1) ?? candidates.at(-1);
   if (typeof final?.text !== 'string') throw new Error('watcher_checkpoint_missing');
@@ -254,14 +254,14 @@ export async function recoverWatcherAttempt(
   if (state.attempt.phase === 'prune_pending') return finishWatcherPrune(owners, session, state, client);
   let attempt = state.attempt;
   if (!attempt.nativeTurnId) {
-    const read = asCodexAppServerRecord(
+    const read = asJsonRecord(
       await client.request('thread/read', { threadId: session.cliSessionId, includeTurns: true }),
     );
-    const thread = asCodexAppServerRecord(read?.thread);
+    const thread = asJsonRecord(read?.thread);
     if (thread?.id !== session.cliSessionId || !Array.isArray(thread.turns))
       throw new Error('watcher_native_history_unavailable');
     const turns = thread.turns
-      .map(asCodexAppServerRecord)
+      .map(asJsonRecord)
       .filter((turn): turn is Record<string, unknown> => turn !== null);
     const matched = turns.filter((turn) =>
       JSON.stringify(turn.items).includes(`watcherAttemptId=${attempt.invocationId}`),

@@ -1,5 +1,5 @@
 import type { BoundedWatcherRunPort } from '../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { asCodexAppServerRecord } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../utils/json-record.js';
 import { watcherProviderOverrides } from '../watcher-provider-config.js';
 import { createWatcherRequestBoundary } from '../watcher-request-boundary.js';
 import { watcherToolSurface } from '../watcher-surface.js';
@@ -21,7 +21,7 @@ export function watcherRetirementPort(signal: AbortSignal, beforeTurn: BoundedWa
     beforeTurn,
     configureProvider: async ({ config, account, transportEnv }) => {
       const id = typeof config.model_provider === 'string' ? config.model_provider : 'openai';
-      const provider = asCodexAppServerRecord(asCodexAppServerRecord(config.model_providers)?.[id]);
+      const provider = asJsonRecord(asJsonRecord(config.model_providers)?.[id]);
       const ownedOpenai = id === 'openai' || id === 'openai_https';
       const upstream =
         typeof provider?.base_url === 'string'

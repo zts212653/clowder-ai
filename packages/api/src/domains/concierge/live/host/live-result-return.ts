@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CodexAppServerJsonObject } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../../utils/json-record.js';
 import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import type { LiveReturnProjection } from '../../../cats/services/stores/ports/MessageStore.js';
 import { record } from '../live-call-async.js';
@@ -24,7 +24,7 @@ export class LiveResultReturn {
   private readonly seenSamples = new Set<string>();
   private readonly seenInputs = new Set<string>();
   private readonly seenVoice = new Set<string>();
-  private pendingOpening?: CodexAppServerJsonObject;
+  private pendingOpening?: JsonRecord;
   constructor(
     private readonly deps: {
       client(): CodexLiveNativeClient | undefined;
@@ -98,7 +98,7 @@ export class LiveResultReturn {
     this.inputs.set(id, input);
   }
 
-  observe(message: CodexAppServerJsonObject, activeTurnId: string | undefined): void {
+  observe(message: JsonRecord, activeTurnId: string | undefined): void {
     if (this.closed) return;
     const params = record(message.params);
     const item = record(params.item);
@@ -143,7 +143,7 @@ export class LiveResultReturn {
   }
 
   private observeVoice(
-    message: CodexAppServerJsonObject,
+    message: JsonRecord,
     params: Record<string, unknown>,
     item: Record<string, unknown>,
   ): void {
@@ -180,13 +180,13 @@ export class LiveResultReturn {
     }
   }
 
-  takePendingOpening(): CodexAppServerJsonObject | undefined {
+  takePendingOpening(): JsonRecord | undefined {
     const opening = this.pendingOpening;
     this.pendingOpening = undefined;
     return !this.closed && this.epoch === 0 ? opening : undefined;
   }
 
-  async flushOpening(persist: (message: CodexAppServerJsonObject, turnId: string) => Promise<void>): Promise<void> {
+  async flushOpening(persist: (message: JsonRecord, turnId: string) => Promise<void>): Promise<void> {
     const opening = this.takePendingOpening();
     const turnId = record(opening?.params).turnId;
     if (!opening || typeof turnId !== 'string') return;
@@ -194,7 +194,7 @@ export class LiveResultReturn {
     await this.present(opening, turnId);
   }
 
-  async present(message: CodexAppServerJsonObject, activeTurnId: string | undefined): Promise<void> {
+  async present(message: JsonRecord, activeTurnId: string | undefined): Promise<void> {
     const params = record(message.params);
     const item = record(params.item);
     if (
@@ -234,7 +234,7 @@ export class LiveResultReturn {
     this.deps.handed(activeTurnId, item.id);
   }
 
-  projection(message: CodexAppServerJsonObject, activeTurnId: string | undefined): LiveReturnProjection | undefined {
+  projection(message: JsonRecord, activeTurnId: string | undefined): LiveReturnProjection | undefined {
     const params = record(message.params);
     const item = record(params.item);
     if (this.closed || params.turnId !== activeTurnId || typeof item.id !== 'string') return;

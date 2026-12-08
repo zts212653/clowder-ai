@@ -1,5 +1,5 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 import type { CodexLiveNativeClient, CodexLiveRunPort } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { CodexLiveStartupCancelledError } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
 import type { FreshnessReadableMessage } from '../../cats/services/freshness/freshness-unseen-source.js';
@@ -303,7 +303,7 @@ export class LiveCompanionCall implements CodexLiveRunPort {
       exposedMessages: this.exposedMessages,
     });
   }
-  async observe(message: CodexAppServerJsonObject): Promise<void> {
+  async observe(message: JsonRecord): Promise<void> {
     const params = record(message.params);
     const turn = record(params.turn);
     const native = typeof params.threadId === 'string' ? params.threadId : undefined;
@@ -385,7 +385,7 @@ export class LiveCompanionCall implements CodexLiveRunPort {
     this.responseTrace.textSubmission(receipt);
   }
   private recordTranscript(
-    message: CodexAppServerJsonObject,
+    message: JsonRecord,
     nativeTurnId?: string,
     actionEpoch?: number,
     voiceEpoch = this.boundaryContexts.ownerVoice.currentEpoch(),

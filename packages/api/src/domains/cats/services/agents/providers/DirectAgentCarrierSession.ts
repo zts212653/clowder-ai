@@ -12,7 +12,6 @@ import { excerptSanitizedStderr } from '../../../../../utils/sanitize-cli-stderr
 import { createStderrTail, type StderrTail } from '../../../../../utils/stderr-tail.js';
 import { type WindowsProviderHost, windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { AgentCarrierSession, AgentCarrierSessionOptions } from '../../types.js';
-import { codexHostServedModels } from './codex-served-model.js';
 
 /** Bounded stderr kept per direct session for exit diagnostics (pre-F319 value). */
 const DIRECT_STDERR_TAIL_CHARS = 8192;
@@ -59,12 +58,7 @@ function normalizeEnv(
 
 class DirectAgentCarrierSession implements AgentCarrierSession {
   private readonly child: PipedChild;
-  // F319 Phase B: every stderr line is offered to the served-model registry
-  // (trace lines only exist when observation is on); the diagnostic tail stays bounded.
-  private readonly stderr: StderrTail = createStderrTail({
-    maxChars: DIRECT_STDERR_TAIL_CHARS,
-    onLine: (line) => codexHostServedModels.ingestStderrLine(line),
-  });
+  private readonly stderr: StderrTail = createStderrTail({ maxChars: DIRECT_STDERR_TAIL_CHARS });
   private readonly stdoutDrain: CliExitOutputDrain;
   private readonly stdioClosed: Promise<void>;
   private readonly drainComplete: Promise<void>;

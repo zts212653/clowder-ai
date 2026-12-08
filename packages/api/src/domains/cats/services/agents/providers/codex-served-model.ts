@@ -334,7 +334,6 @@ export function createCodexHostServedModelRegistry(options?: {
 }
 
 /** Process-wide registry fed by every Codex app-server host's stderr. */
-export const codexHostServedModels: CodexHostServedModelRegistry = createCodexHostServedModelRegistry();
 
 export function snapshotFromHostEntry(entry: CodexHostServedModelEntry): CodexServedModelSnapshot {
   return snapshotFromObservation(entry);

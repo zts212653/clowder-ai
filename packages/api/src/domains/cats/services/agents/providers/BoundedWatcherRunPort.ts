@@ -1,22 +1,22 @@
-import type { CodexAppServerJsonObject } from './CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../../../utils/json-record.js';
 
 /** The port declares the native operation it needs without importing its runtime implementation. */
 export interface BoundedWatcherNativeClient {
-  request(method: string, params: CodexAppServerJsonObject): Promise<unknown>;
+  request(method: string, params: JsonRecord): Promise<unknown>;
 }
 
 /** Host checkpoint operations run at exact idle boundaries, while the native owner is still held. */
 export interface BoundedWatcherRunPort {
   configureProvider(input: {
-    config: CodexAppServerJsonObject;
-    account: CodexAppServerJsonObject | null;
+    config: JsonRecord;
+    account: JsonRecord | null;
     transportEnv: Readonly<Record<string, string>>;
-  }): Promise<CodexAppServerJsonObject>;
+  }): Promise<JsonRecord>;
   readonly instructions: string;
-  readonly config: CodexAppServerJsonObject;
-  readonly outputSchema: CodexAppServerJsonObject;
+  readonly config: JsonRecord;
+  readonly outputSchema: JsonRecord;
   readonly tools: readonly { name: string; description?: string; inputSchema: unknown }[];
-  callTool(input: CodexAppServerJsonObject): Promise<CodexAppServerJsonObject>;
+  callTool(input: JsonRecord): Promise<JsonRecord>;
   /** Bind a first native ID durably, or verify the same saved ID, before admitting a turn. */
   bindNative?(threadId: string): Promise<void>;
   beforeTurn(input: { threadId: string; client: BoundedWatcherNativeClient }): Promise<boolean>;

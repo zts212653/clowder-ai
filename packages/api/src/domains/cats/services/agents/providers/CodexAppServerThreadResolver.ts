@@ -5,7 +5,7 @@ import {
   type CodexSessionReplacementProvenance,
   captureCodexActiveWriterDetection,
 } from '../../runtime-session/CodexSessionReplacementProvenance.js';
-import { asCodexAppServerRecord } from './CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../../utils/json-record.js';
 import { isCodexAppServerRpcError } from './codex-app-server-rpc-error.js';
 import { projectCodexThreadMetadata, readCodexActiveWriterMetadata } from './codex-history-reader.js';
 
@@ -82,8 +82,8 @@ function classifyNativeResumeRejection(message: string): CodexNativeResumeReject
 }
 
 function threadIdOf(response: unknown): string {
-  const record = asCodexAppServerRecord(response);
-  const thread = asCodexAppServerRecord(record?.thread);
+  const record = asJsonRecord(response);
+  const thread = asJsonRecord(record?.thread);
   const threadId = thread?.id;
   if (typeof threadId !== 'string' || threadId.length === 0) {
     throw new Error('Codex app-server did not return a thread id');

@@ -1,7 +1,7 @@
 import { CANONICAL_TOOL_REGISTRY } from '@cat-cafe/mcp-server/dist/canonical-server-tools.js';
 import { normalizeToolExecutionPolicy } from '../../cats/services/agents/invocation/tool-execution-policy.js';
 import { WATCHER_TOOL_ROUTES as WATCHER_TOOLS } from '../../cats/services/agents/invocation/WatcherToolTicket.js';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../cats/services/agents/providers/codex-live-policy.js';
 
 /** This surface adds installed owner tools only. Matter storage and proposal receipts retain their own owners. */
@@ -44,6 +44,6 @@ export function watcherToolSurface(callbackEnv: Record<string, string>) {
       skills: { include_instructions: false },
       orchestrator: { skills: { enabled: false }, mcp: { enabled: false } },
       'apps._default.enabled': false,
-    } satisfies CodexAppServerJsonObject,
+    } satisfies JsonRecord,
   };
 }

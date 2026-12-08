@@ -3,7 +3,7 @@ import { parseWatcherSessionState, type WatcherUsage } from '@cat-cafe/shared';
 import { estimateTokens } from '../../../utils/token-counter.js';
 import type { createRequestGenerationRecorder } from '../../cats/services/agents/invocation/request-generation-recorder.js';
 import type { BoundedWatcherRunPort } from '../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { asCodexAppServerRecord } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../utils/json-record.js';
 import { boundedWatcherResult } from './context/watcher-context-budget.js';
 import {
   compactWatcherDirectory,
@@ -38,7 +38,7 @@ export function watcherNativePort(input: {
   return {
     configureProvider: async ({ config, account, transportEnv }) => {
       const id = typeof config.model_provider === 'string' ? config.model_provider : 'openai';
-      const provider = asCodexAppServerRecord(asCodexAppServerRecord(config.model_providers)?.[id]);
+      const provider = asJsonRecord(asJsonRecord(config.model_providers)?.[id]);
       const ownedOpenai = id === 'openai' || id === 'openai_https';
       const upstream =
         typeof provider?.base_url === 'string'
@@ -245,7 +245,7 @@ export function watcherNativePort(input: {
     },
     completed: async ({ client, usage }) => {
       run.boundary?.assertHealthy();
-      const rawUsage = asCodexAppServerRecord(usage);
+      const rawUsage = asJsonRecord(usage);
       const actualUsage: WatcherUsage = {
         reportedAt: Date.now(),
         prefixTokens: run.prefixTokens,

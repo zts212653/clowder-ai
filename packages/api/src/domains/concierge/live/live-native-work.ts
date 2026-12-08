@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 
 export type WorkKind = 'reasoning' | 'tool' | 'workspace_fetch' | 'workspace_dispatch' | 'screen_read';
 export type WorkPhase = 'started' | 'completed' | 'failed' | 'cancelled' | 'expired' | 'result_handed_to_voice';
@@ -65,7 +65,7 @@ export class LiveNativeWork {
   }
 
   /** False rejects a replayed or stale lifecycle envelope before the call changes carrier state. */
-  observe(message: CodexAppServerJsonObject, stoppingTurnId?: string): boolean {
+  observe(message: JsonRecord, stoppingTurnId?: string): boolean {
     if (this.closed) {
       const turn = record(record(message.params).turn);
       return message.method === 'turn/completed' && stoppingTurnId !== undefined && turn.id === stoppingTurnId;

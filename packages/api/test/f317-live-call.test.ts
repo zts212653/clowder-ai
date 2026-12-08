@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCatId } from '@cat-cafe/shared';
-import type { CodexAppServerJsonObject } from '../src/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../src/utils/json-record.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
@@ -116,7 +116,7 @@ test('a Host call starts native V3, persists spoken items and revokes its creden
     verifyNativeBinding: async (id) => id === 'native',
     publish: (message) => published.push(message.id),
   });
-  const observe = (method: string, fields: CodexAppServerJsonObject = {}) =>
+  const observe = (method: string, fields: JsonRecord = {}) =>
     call.observe({ method, params: { threadId: 'native', ...fields } });
   const config = await call.configure({
     CAT_CAFE_API_URL: 'http://localhost:3012',

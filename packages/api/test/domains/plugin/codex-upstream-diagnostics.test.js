@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapCodexAppServerNotification } from '../../../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
 import { CodexErrorEvidence } from '../../../dist/domains/cats/services/agents/providers/codex-error-evidence.js';
 import { RedisMessageStore } from '../../../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { createCodexAppServerObservation } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
@@ -44,20 +43,6 @@ const recoveredTool = {
   },
 };
 
-function diagnostic(sequence, terminal = BARE_STREAM_ERROR) {
-  const evidence = new CodexErrorEvidence();
-  evidence.observe({
-    type: 'app_server.lifecycle',
-    lifecycle: {
-      stage: 'turn_accepted',
-      threadId: 'root-thread',
-      turnId: 'root-turn',
-    },
-  });
-  for (const event of sequence) evidence.observe(mapCodexAppServerNotification(event));
-  return evidence.diagnostics(terminal, ref);
-}
-
 test('classifies witnessed high demand and upstream processing errors independently of the stream wrapper', () => {
   assert.equal(classifyCliError(HIGH_DEMAND), 'server_overloaded');
   assert.equal(classifyCliError(PROCESSING_ERROR), 'upstream_service_error');
@@ -88,12 +73,12 @@ test('actual sequence: high demand → successful tool → processing retries �
       },
     },
   ];
-  const diag = diagnostic(sequence, PROCESSING_ERROR);
+  const diag = await diagnoseOwnedWire([ack, ...sequence, terminalFrame(PROCESSING_ERROR)]);
   assert.equal(diag.reasonCode, 'upstream_service_error');
   assert.match(diag.publicSummary, /上游/);
   assert.doesNotMatch(diag.publicHint, /VPN|代理/);
   assert.equal(diag.debugRef.upstreamRequestId, REQUEST_ID);
-  assert.doesNotMatch(diag.safeExcerpt, /high demand/);
+  assert.equal(diag.safeExcerpt, undefined);
 
   // Exercise the real durable hash encoder and decoder, with an isolated Redis double.
   let fields;
@@ -124,42 +109,13 @@ test('actual sequence: high demand → successful tool → processing retries �
   assert.deepEqual((await store.getById(stored.id)).metadata.cliDiagnostics, diag);
 });
 
-test('retains the strong cause when the same retry episode ends with only a bare disconnection', () => {
-  const diag = diagnostic([retry(HIGH_DEMAND), retry(null, 5)]);
-  assert.equal(diag.reasonCode, 'server_overloaded');
-  assert.match(diag.safeExcerpt, /high demand/);
-});
-
-test('recovery clears old causes and each invocation starts fresh', () => {
-  const diag = diagnostic([retry(HIGH_DEMAND), recoveredTool]);
-  assert.equal(diag.reasonCode, 'stream_disconnected');
-  assert.doesNotMatch(diag.safeExcerpt, /high demand/);
-  assert.equal(diagnostic([]).reasonCode, 'stream_disconnected');
-});
-
-test('later explicit connection failures override old upstream evidence', () => {
-  assert.equal(diagnostic([retry(HIGH_DEMAND)], 'connect ETIMEDOUT').reasonCode, 'network_error');
-});
-
-test('foreign thread/turn evidence cannot contaminate the root failure', () => {
-  const diag = diagnostic([
-    retry(HIGH_DEMAND, 1, 'other-thread', 'other-turn'),
-    retry(HIGH_DEMAND, 2, 'root-thread', 'other-turn'),
-  ]);
-  assert.equal(diag.reasonCode, 'stream_disconnected');
-});
-
 test('bounded diagnostic evidence is sanitized before truncation', () => {
-  const diag = diagnostic([retry(`${HIGH_DEMAND} token=${'s'.repeat(2500)}\n${'x'.repeat(5000)}`)]);
+  const evidence = new CodexErrorEvidence();
+  evidence.observeError(retry(`${HIGH_DEMAND} token=${'s'.repeat(2500)}\n${'x'.repeat(5000)}`).params.error);
+  const diag = evidence.diagnostics(BARE_STREAM_ERROR, ref);
   assert.equal(diag.reasonCode, 'server_overloaded');
   assert.ok(diag.safeExcerpt.length <= 1500);
   assert.doesNotMatch(diag.safeExcerpt, /s{20}/);
-});
-
-test('null-details terminal keeps the latest request ID from its own retry episode', () => {
-  const diag = diagnostic([retry(PROCESSING_ERROR), retry(null, 5)]);
-  assert.equal(diag.reasonCode, 'upstream_service_error');
-  assert.equal(diag.debugRef.upstreamRequestId, REQUEST_ID);
 });
 
 test('request ID extraction rejects unbounded or malformed values', () => {
@@ -168,12 +124,6 @@ test('request ID extraction rejects unbounded or malformed values', () => {
     debugRef: ref,
   });
   assert.equal(diag.debugRef.upstreamRequestId, undefined);
-});
-
-test('an unrelated unknown terminal does not inherit a prior upstream diagnosis', () => {
-  const diag = diagnostic([retry(HIGH_DEMAND)], 'unclassified protocol failure');
-  assert.equal(diag.reasonCode, undefined);
-  assert.doesNotMatch(diag.safeExcerpt, /high demand/);
 });
 
 test('request correlation cannot bypass a caller-restricted public excerpt source', () => {

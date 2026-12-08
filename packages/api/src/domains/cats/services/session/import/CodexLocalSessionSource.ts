@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { humanSessionFirstLine, isCatCafeSessionInput, LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
-import { asCodexAppServerRecord } from '../../agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../../utils/json-record.js';
 import type { CodexAppServerNativeRpcClient } from '../../agents/providers/CodexAppServerNativeRpc.js';
 import { resolveCodexAppServerThread } from '../../agents/providers/CodexAppServerThreadResolver.js';
 import { CodexActiveWriterRecoveryError } from '../../runtime-session/CodexSessionReplacementProvenance.js';
@@ -18,7 +18,7 @@ export async function listCodexImportSessions(
   // Read interactive sources separately: newer Cafe exec/Desktop carriers must
   // not consume the CLI page. Headless exec sessions remain importable by ID.
   async function readPage(source: 'cli' | 'vscode', pageSize: number, cursor?: string) {
-    const response = asCodexAppServerRecord(
+    const response = asJsonRecord(
       await client.request('thread/list', {
         limit: pageSize,
         ...(cursor ? { cursor } : {}),
@@ -33,7 +33,7 @@ export async function listCodexImportSessions(
     for (const raw of response.data.slice(0, pageSize)) {
       // Local app-server rejects originators filters. Cafe and Desktop both
       // report vscode; use indexed originator without opening the rollout.
-      const thread = asCodexAppServerRecord(raw);
+      const thread = asJsonRecord(raw);
       if (
         thread?.originator === 'cat-cafe' ||
         (typeof thread?.preview === 'string' && isCatCafeSessionInput(thread.preview))
@@ -72,7 +72,7 @@ export async function listCodexImportSessions(
 }
 
 export function projectCodexLocalSession(raw: unknown): LocalSessionMetadata {
-  const thread = asCodexAppServerRecord(raw);
+  const thread = asJsonRecord(raw);
   if (typeof thread?.id !== 'string' || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) {
     throw Object.assign(new Error('The native session metadata is unavailable'), {
       code: 'SESSION_METADATA_UNAVAILABLE',
@@ -92,7 +92,7 @@ export async function inspectCodexImportSession(
   client: CodexAppServerNativeRpcClient,
   sessionId: string,
 ): Promise<LocalSessionMetadata> {
-  const raw = asCodexAppServerRecord(await client.request('thread/read', { threadId: sessionId, includeTurns: false }));
+  const raw = asJsonRecord(await client.request('thread/read', { threadId: sessionId, includeTurns: false }));
   const metadata = projectCodexLocalSession(raw?.thread);
   if (metadata.sessionId !== sessionId) throw new Error('Native session read returned a different ID');
   try {

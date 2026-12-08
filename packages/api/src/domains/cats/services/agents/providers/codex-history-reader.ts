@@ -1,4 +1,4 @@
-import { asCodexAppServerRecord as asRecord } from './CodexAppServerEventMapper.js';
+import { asJsonRecord as asRecord } from '../../../../../utils/json-record.js';
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 const CODEX_TURN_METADATA_PAGE = { limit: 100, sortDirection: 'desc', itemsView: 'notLoaded' } as const;

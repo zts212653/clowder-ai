@@ -1,5 +1,5 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import type { CodexAppServerJsonObject } from './CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../../../utils/json-record.js';
 import type { CodexAppServerNativeRpcClient } from './CodexAppServerNativeRpc.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
@@ -46,7 +46,7 @@ export interface CodexLiveRunPort {
   /** Exact server-owned invocation binding; a surface/exposure callback alone grants no result consumption. */
   isActiveCarrier?(query: { invocationId: string; catId: string; threadId: string }): boolean;
   /** Bind to credentials minted by the ordinary Host invocation before configuring native MCP. */
-  configure?(callbackEnv: Record<string, string>): Promise<CodexAppServerJsonObject>;
+  configure?(callbackEnv: Record<string, string>): Promise<JsonRecord>;
   /** Surface teardown when the enclosing normal invocation exits or fails before readiness. */
   fail?(error: Error): Promise<void>;
   /** Resolve only after Realtime is stopped and its active native turn is terminal. */
@@ -54,7 +54,7 @@ export interface CodexLiveRunPort {
   /** The original Host prompt has reached a bound native thread before this callback. */
   ready(threadId: string, client: CodexLiveNativeClient): Promise<void>;
   /** Exact native events drive credential projections and segment receipts, not a new task ledger. */
-  observe(message: CodexAppServerJsonObject): Promise<void>;
+  observe(message: JsonRecord): Promise<void>;
   /** Only F306-admitted child facts, never raw child finals through the root event path. */
   observeSubexecution?(event: ProviderSubexecutionSemanticEvent): Promise<void>;
   observeHostAcquisition?(mode: 'cold' | 'warm'): void;
@@ -67,7 +67,7 @@ export interface CodexLiveRunPort {
 }
 
 /** Spoken segments are persisted by the Live surface; deep drafts must not also become one giant Chat reply. */
-export function isLiveDraftEvent(event: CodexAppServerJsonObject): boolean {
-  const item = event.item as CodexAppServerJsonObject | undefined;
+export function isLiveDraftEvent(event: JsonRecord): boolean {
+  const item = event.item as JsonRecord | undefined;
   return event.type === 'turn.completed' || item?.type === 'agent_message' || item?.type === 'reasoning';
 }

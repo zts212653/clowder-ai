@@ -13,7 +13,6 @@
 // See docs/features/evidence/F296/gate0-app-server-dynamic-probe.md
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapCodexAppServerCompactionObservation } from '../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
 import { resolveAuthoritativeCompactionSupport } from '../dist/domains/cats/services/session/context/authoritative-compaction.js';
 
 function capability(provider, carrier, observesCompression = false) {
@@ -29,67 +28,6 @@ function capability(provider, carrier, observesCompression = false) {
     reason: 'test',
   };
 }
-
-function itemEnvelope(overrides = {}) {
-  return {
-    method: 'item/started',
-    params: {
-      threadId: 'thread-1',
-      turnId: 'turn-7',
-      item: { id: 'item-3', type: 'contextCompaction' },
-      ...overrides,
-    },
-  };
-}
-
-test('a real compaction item maps to a stable coordinate taken from its envelope', () => {
-  const observation = mapCodexAppServerCompactionObservation(itemEnvelope());
-  assert.deepEqual(observation, {
-    eventId: 'context-compaction:codex:app_server:thread-1:turn-7:item-3',
-    runtimeSessionId: 'thread-1',
-    evidenceRef: 'codex_app_server_context_compaction:thread-1:turn-7:item-3',
-  });
-});
-
-test('the same compaction observed twice yields one identical event id', () => {
-  // Replay suppression relies on identity, so item/started and item/completed
-  // for the same item must not look like two compactions.
-  const started = mapCodexAppServerCompactionObservation(itemEnvelope());
-  const completed = mapCodexAppServerCompactionObservation({
-    ...itemEnvelope(),
-    method: 'item/completed',
-  });
-  assert.equal(started.eventId, completed.eventId);
-});
-
-test('a compaction missing any binding coordinate is refused rather than guessed', () => {
-  for (const broken of [
-    { threadId: undefined },
-    { turnId: undefined },
-    { item: { type: 'contextCompaction' } },
-    { threadId: '' },
-    { turnId: '' },
-  ]) {
-    assert.equal(
-      mapCodexAppServerCompactionObservation(itemEnvelope(broken)),
-      null,
-      `must fail closed for ${JSON.stringify(broken)}`,
-    );
-  }
-});
-
-test('non-compaction items and the deprecated notification are not compactions', () => {
-  assert.equal(mapCodexAppServerCompactionObservation(itemEnvelope({ item: { id: 'i', type: 'agentMessage' } })), null);
-  assert.equal(
-    mapCodexAppServerCompactionObservation({
-      method: 'thread/compacted',
-      params: { threadId: 'thread-1', turnId: 'turn-7' },
-    }),
-    null,
-    'the deprecated notification must not be accepted as authoritative',
-  );
-  assert.equal(mapCodexAppServerCompactionObservation({ method: 'turn/completed', params: {} }), null);
-});
 
 test('the app-server compaction source is bound to the app-server carrier', () => {
   assert.deepEqual(

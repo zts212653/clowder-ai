@@ -23,7 +23,7 @@ import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { asCodexAppServerRecord } from '../../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../../utils/json-record.js';
 import {
   runCodexAppServerInitializedRpc,
   runCodexAppServerNativeRpc,
@@ -231,25 +231,25 @@ export function readAuthorizedCodexStatus(
         client.request('thread/list', { limit: 100, useStateDbOnly: true }),
       ]);
       const [threadReply, capabilities, profiles, account, rate, threads] = values.map((result) =>
-        result.status === 'fulfilled' ? asCodexAppServerRecord(result.value) : undefined,
+        result.status === 'fulfilled' ? asJsonRecord(result.value) : undefined,
       );
-      const thread = asCodexAppServerRecord(threadReply?.thread);
+      const thread = asJsonRecord(threadReply?.thread);
       if (thread?.id !== sessionId) throw new Error('native_status_session_unavailable');
       const parsedStatus = <T>(index: number, schema: z.ZodType<T>, value: unknown) => {
         if (values[index].status === 'rejected') return 'provider_request_failed';
         const result = schema.safeParse(value);
         return result.success ? result.data : 'invalid_response';
       };
-      const accountDetail = asCodexAppServerRecord(account?.account);
-      const limits = asCodexAppServerRecord(rate?.rateLimits);
+      const accountDetail = asJsonRecord(account?.account);
+      const limits = asJsonRecord(rate?.rateLimits);
       const window = (value: unknown) => {
-        const row = asCodexAppServerRecord(value);
+        const row = asJsonRecord(value);
         return row ? { usedPercent: row.usedPercent, resetsAt: row.resetsAt ?? null } : (value ?? null);
       };
       const ids = z.array(z.object({ id: z.string() })).safeParse(threads?.data);
       return {
         thread: parsedStatus(0, z.object(statusFields.thread), {
-          status: asCodexAppServerRecord(thread.status)?.type,
+          status: asJsonRecord(thread.status)?.type,
           canAcceptDirectInput: thread.canAcceptDirectInput,
         }),
         capabilities: parsedStatus(1, z.object(statusFields.capabilities), capabilities),
@@ -306,14 +306,14 @@ export function requestAuthorizedCodexFork(
     signal,
     capabilities: { experimentalApi: true },
     async run(client) {
-      const response = asCodexAppServerRecord(
+      const response = asJsonRecord(
         await client.request('thread/fork', {
           threadId: sessionId,
           excludeTurns: true,
           deferGoalContinuation: true,
         }),
       );
-      const thread = asCodexAppServerRecord(response?.thread);
+      const thread = asJsonRecord(response?.thread);
       if (typeof thread?.id !== 'string' || !thread.id || thread.forkedFromId !== sessionId)
         throw new Error('authoritative_native_fork_response_invalid');
       return thread.id;
@@ -437,10 +437,10 @@ export function requestAuthorizedCodexCompaction(
     signal,
     onNotification(message) {
       if (!startRequested || signal.aborted) return;
-      const params = asCodexAppServerRecord(message.params);
+      const params = asJsonRecord(message.params);
       if (params?.threadId !== sessionId) return;
       if (message.method === 'item/started' || message.method === 'item/completed') {
-        const item = asCodexAppServerRecord(params.item);
+        const item = asJsonRecord(params.item);
         if (
           item?.type === 'contextCompaction' &&
           typeof item.id === 'string' &&
@@ -451,7 +451,7 @@ export function requestAuthorizedCodexCompaction(
           report({ kind: 'compaction', threadId: sessionId, turnId: params.turnId, itemId: item.id });
       }
       if (message.method === 'turn/completed') {
-        const turn = asCodexAppServerRecord(params.turn);
+        const turn = asJsonRecord(params.turn);
         if (
           typeof turn?.id === 'string' &&
           turn.id.length <= 160 &&
@@ -517,10 +517,10 @@ export function readAuthorizedCodexSkills(
     timeoutMs,
     signal,
     async run(client, initialized) {
-      const userAgent = asCodexAppServerRecord(initialized)?.userAgent;
+      const userAgent = asJsonRecord(initialized)?.userAgent;
       const providerVersion = typeof userAgent === 'string' ? userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined;
       const response = await client.request('skills/list', { cwds: [cwd], forceReload: false }).then(
-        (raw) => ({ data: asCodexAppServerRecord(raw)?.data }),
+        (raw) => ({ data: asJsonRecord(raw)?.data }),
         () => undefined,
       );
       const visibleText = (value: unknown, limit: number) =>
@@ -533,7 +533,7 @@ export function readAuthorizedCodexSkills(
       let remaining = 400;
       const data = Array.isArray(response?.data)
         ? response.data.slice(0, 21).map((raw) => {
-            const group = asCodexAppServerRecord(raw);
+            const group = asJsonRecord(raw);
             if (!group) return null;
             const { skills, errors } = group;
             const limit = remaining;
@@ -542,7 +542,7 @@ export function readAuthorizedCodexSkills(
               errors: Array.isArray(errors) ? (errors.length > 0 ? [null] : []) : undefined,
               skills: Array.isArray(skills)
                 ? skills.slice(0, limit + 1).map((rawSkill) => {
-                    const skill = asCodexAppServerRecord(rawSkill);
+                    const skill = asJsonRecord(rawSkill);
                     if (!skill) return null;
                     return {
                       name: typeof skill.name === 'string' ? skill.name.slice(0, 65_536) : undefined,
@@ -622,7 +622,7 @@ export async function readAuthorizedCodexGoal(
 }
 
 function projectCodexReviewItem(value: unknown, completedAt: unknown): AgentAdapterReviewItem | undefined {
-  const item = asCodexAppServerRecord(value);
+  const item = asJsonRecord(value);
   if (typeof item?.id !== 'string' || typeof completedAt !== 'number' || !Number.isFinite(completedAt)) return;
   const { id, type, review, text } = item;
   if (type === 'enteredReviewMode' && typeof review === 'string')
@@ -657,13 +657,13 @@ export function requestAuthorizedCodexReview(input: {
   const { wire, sessionId, timeoutMs, signal, request, observe, onUpdate } = input;
   const projection = createAgentAdapterReviewProjection({ runtimeSessionId: sessionId, signal, observe, onUpdate });
   const terminalFromTurn = (
-    turn: ReturnType<typeof asCodexAppServerRecord>,
+    turn: ReturnType<typeof asJsonRecord>,
   ): Extract<AgentAdapterReviewEvent, { kind: 'settled' }> => {
     const status = turn?.status;
     return {
       kind: 'settled',
       status: status === 'completed' || status === 'interrupted' ? status : 'failed',
-      hasError: typeof asCodexAppServerRecord(turn?.error)?.message === 'string',
+      hasError: typeof asJsonRecord(turn?.error)?.message === 'string',
     };
   };
   let startRequested = false;
@@ -674,9 +674,9 @@ export function requestAuthorizedCodexReview(input: {
     signal,
     onNotification(message) {
       if (!startRequested || signal.aborted) return;
-      const params = asCodexAppServerRecord(message.params);
+      const params = asJsonRecord(message.params);
       if (typeof params?.threadId !== 'string') return;
-      const turn = asCodexAppServerRecord(params.turn);
+      const turn = asJsonRecord(params.turn);
       const turnId = message.method === 'turn/completed' ? turn?.id : params.turnId;
       if (typeof turnId !== 'string') return;
       const coordinate = { reviewThreadId: params.threadId, turnId };
@@ -687,14 +687,14 @@ export function requestAuthorizedCodexReview(input: {
     },
     async run(client) {
       startRequested = true;
-      const response = asCodexAppServerRecord(
+      const response = asJsonRecord(
         await client.request('review/start', {
           threadId: sessionId,
           target: reviewTarget(request.target),
           delivery: request.delivery,
         }),
       );
-      const turn = asCodexAppServerRecord(response?.turn);
+      const turn = asJsonRecord(response?.turn);
       const reviewThreadId = response?.reviewThreadId;
       const turnId = turn?.id;
       if (

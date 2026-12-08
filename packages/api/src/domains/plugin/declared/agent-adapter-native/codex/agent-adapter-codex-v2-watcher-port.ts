@@ -3,7 +3,7 @@ import type {
   BoundedWatcherNativeClient,
   BoundedWatcherRunPort,
 } from '../../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { asCodexAppServerRecord } from '../../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../../utils/json-record.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
@@ -45,10 +45,10 @@ export function watcherOpenPort(
           ...owner.config,
           ...overrides,
           mcp_servers: {
-            ...asCodexAppServerRecord(owner.config.mcp_servers),
+            ...asJsonRecord(owner.config.mcp_servers),
             ...disabledMcpServers,
           },
-          features: { ...asCodexAppServerRecord(owner.config.features), ...asCodexAppServerRecord(overrides.features) },
+          features: { ...asJsonRecord(owner.config.features), ...asJsonRecord(overrides.features) },
         },
       };
     },

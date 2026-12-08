@@ -4,7 +4,7 @@ import type {
   ProviderRequestGenerationCommitV1,
 } from '../../types.js';
 import { requireExactPreparedProviderMessage } from '../../types.js';
-import { asCodexAppServerRecord, type CodexAppServerJsonObject } from './CodexAppServerEventMapper.js';
+import { asJsonRecord, type JsonRecord } from '../../../../../utils/json-record.js';
 import type { CodexLiveContextKind } from './CodexLiveRunPort.js';
 import { CodexAppServerRpcError } from './codex-app-server-rpc-error.js';
 
@@ -23,8 +23,8 @@ class LiveContextCancelledError extends Error {
     super('Live context cancelled');
   }
 }
-function acceptedContextTurnId(result: ReturnType<typeof asCodexAppServerRecord>, activeTurnId: string | null): string {
-  const id = activeTurnId ? result?.turnId : asCodexAppServerRecord(result?.turn)?.id;
+function acceptedContextTurnId(result: ReturnType<typeof asJsonRecord>, activeTurnId: string | null): string {
+  const id = activeTurnId ? result?.turnId : asJsonRecord(result?.turn)?.id;
   if (typeof id !== 'string' || !id || (activeTurnId && id !== activeTurnId))
     throw new Error('Live context acceptance identity unavailable');
   return id;
@@ -39,7 +39,7 @@ interface Submission {
 interface Deps {
   enqueue(value: unknown): void;
   isOpen(): boolean;
-  request(method: string, params: CodexAppServerJsonObject): Promise<unknown>;
+  request(method: string, params: JsonRecord): Promise<unknown>;
   prepare?(input: LiveProviderInput): PreparedProviderRequestV1;
   commit?(input: PreparedProviderRequestV1): Promise<ProviderRequestGenerationCommitV1>;
   outcome?(receipt: LiveProviderInputOutcome): Promise<void>;
@@ -167,7 +167,7 @@ export class CodexLiveTurnInput {
       request = recorded.request;
       const text = recorded.text;
       if (!this.deps.isOpen()) throw new Error('Live call ended');
-      const result = asCodexAppServerRecord(
+      const result = asJsonRecord(
         await this.deps.request(activeTurnId ? 'turn/steer' : 'turn/start', {
           threadId,
           input: [{ type: 'text', text }],
@@ -175,7 +175,7 @@ export class CodexLiveTurnInput {
           ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
         }),
       );
-      const accepted = activeTurnId ? result?.turnId : asCodexAppServerRecord(result?.turn)?.id;
+      const accepted = activeTurnId ? result?.turnId : asJsonRecord(result?.turn)?.id;
       if (typeof accepted !== 'string' || !accepted || (activeTurnId && accepted !== activeTurnId))
         throw new Error('Live input acceptance identity unavailable');
       await this.settle(request, 'accepted', accepted);
@@ -207,13 +207,13 @@ export class CodexLiveTurnInput {
     text: string,
     contextKind: LiveProviderInput['contextKind'],
     clientUserMessageId?: string,
-  ): Promise<ReturnType<typeof asCodexAppServerRecord>> {
+  ): Promise<ReturnType<typeof asJsonRecord>> {
     if (contextKind === 'owner_voice_context' && !activeTurnId)
       throw new Error('Owner voice context requires an active native turn');
     const additionalContext = {
       'cat-cafe.live-context': { kind: contextKind === 'meeting_context' ? 'untrusted' : 'application', value: text },
     };
-    return asCodexAppServerRecord(
+    return asJsonRecord(
       await this.deps.request(activeTurnId ? 'turn/steer' : 'turn/start', {
         threadId,
         input: [{ type: 'text', text: LIVE_CONTEXT_TRIGGER }],
