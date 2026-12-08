@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
-import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
+import { captureRestrictedCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { BoundedWatcherRunPort } from '../../../../concierge/watcher/bounded-watcher-port.js';
@@ -11,6 +10,7 @@ import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/wa
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
 import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
+import { matchesAgentCallbackOwner } from '../../agent-adapter/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
@@ -38,23 +38,6 @@ const proxyKeys = [
   'all_proxy',
   'no_proxy',
 ] as const;
-const nativeEnvKeys = [
-  'SystemRoot',
-  'WINDIR',
-  'ComSpec',
-  'PATHEXT',
-  'PATH',
-  'ProgramData',
-  'HOME',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  ...proxyKeys,
-] as const;
-
 export async function readCodexV2WatcherScope(
   context: WatcherContext | undefined,
   job: WindowsProviderHostScope,
@@ -68,9 +51,8 @@ export async function readCodexV2WatcherScope(
   const callback = (curation ?? watcher)?.callbackEnv;
   const owner = job.execution;
   if (
+    !context ||
     !mode ||
-    !audit ||
-    !callback ||
     !launch?.assertSessionBindingCurrent ||
     !launch.projectRoot ||
     !launch.durableSessionId ||
@@ -78,25 +60,16 @@ export async function readCodexV2WatcherScope(
     (curation
       ? watcher ||
         (mode !== 'summarize' && mode !== 'recall') ||
-        context?.toolExecutionPolicy?.mode !== 'read_only' ||
+        context.toolExecutionPolicy?.mode !== 'read_only' ||
         owner.threadId !== memoryOperationsThreadId(owner.userId) ||
         !launch.codexOrdinary ||
         launch.codexOrdinary.interactionPort ||
         launch.codexOrdinary.mcp
-      : context?.toolExecutionPolicy?.mode !== watcher?.mode) ||
+      : context.toolExecutionPolicy?.mode !== watcher?.mode) ||
     (watcher?.mode === 'watcher' && (!watcher.bounded || Boolean(watcher.panel))) ||
     (watcher?.mode === 'watcher_panel' && (Boolean(watcher.bounded) || !watcher.panel)) ||
     launch.catId !== owner.catId ||
-    context?.invocationId !== owner.invocationId ||
-    audit.executionId !== owner.executionId ||
-    audit.invocationId !== owner.invocationId ||
-    audit.catId !== owner.catId ||
-    audit.threadId !== owner.threadId ||
-    audit.userId !== owner.userId ||
-    callback.CAT_CAFE_INVOCATION_ID !== owner.invocationId ||
-    callback.CAT_CAFE_CAT_ID !== owner.catId ||
-    callback.CAT_CAFE_THREAD_ID !== owner.threadId ||
-    callback.CAT_CAFE_USER_ID !== owner.userId
+    !matchesAgentCallbackOwner(owner, context.invocationId, audit, callback)
   )
     rejected('background invocation does not own the saved account, workspace and Windows Job');
   await launch.assertSessionBindingCurrent();
@@ -153,27 +126,10 @@ export async function planCodexV2WatcherProcess(
     cli_auth_credentials_store: 'file',
     chatgpt_base_url: authEndpoint,
   };
-  const args = account.mode === 'managed' ? account.scope.args : ['app-server', '--stdio'];
-  const accountEnv =
+  const { args, env: accountEnv } =
     account.mode === 'managed'
-      ? account.scope.env
-      : finalizeCodexAccountEnvironment(
-          resolveCodexAccountLaunch(
-            { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
-            { cwd, env: account.scope.inherited, authMode: 'oauth' },
-          ),
-          {
-            cwd,
-            args,
-            rpcConfig: accountSettings,
-            env: Object.fromEntries(
-              nativeEnvKeys.flatMap((name) => {
-                const value = account.scope.inherited[name];
-                return value ? [[name, value]] : [];
-              }),
-            ),
-          },
-        );
+      ? account.scope
+      : captureRestrictedCodexAccountEnvironment(cwd, account.scope.inherited, accountSettings);
   const env = Object.fromEntries(
     Object.entries({ ...accountEnv, ...loopbackProxyEnvironment(accountEnv, {}) }).flatMap(([name, value]) =>
       value == null ? [] : [[name, value]],
@@ -195,8 +151,7 @@ export async function planCodexV2WatcherProcess(
       mode: scope.mode,
       effectScripts: agentNativeEffectScripts(),
       initialAccount: account.mode === 'managed' ? account.scope.recipe.settings : undefined,
-      settings: accountSettings,
-      disabledServers: mcpServers,
+      inheritedServers: ambientServers,
     },
     env,
     nativePolicy,

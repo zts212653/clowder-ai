@@ -6,7 +6,9 @@ import {
   type AgentAdapterProcess,
   agentAdapterOpenResultSchema,
 } from '@clowder-ai/agent-contract';
+import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownership.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { AuditContext } from '../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
 
@@ -29,6 +31,26 @@ export function retainedAgentInvocation(
   )
     throw new HostProviderLaunchRejected('Native invocation mismatch');
   return invocation;
+}
+
+export function matchesAgentCallbackOwner(
+  owner: CliExecutionOwnerRef,
+  invocationId: string | undefined,
+  audit: AuditContext | undefined,
+  callback: Readonly<Record<string, string>> | undefined,
+) {
+  return (
+    owner.invocationId === invocationId &&
+    audit?.executionId === owner.executionId &&
+    audit.invocationId === owner.invocationId &&
+    audit.catId === owner.catId &&
+    audit.threadId === owner.threadId &&
+    audit.userId === owner.userId &&
+    callback?.CAT_CAFE_INVOCATION_ID === owner.invocationId &&
+    callback.CAT_CAFE_CAT_ID === owner.catId &&
+    callback.CAT_CAFE_THREAD_ID === owner.threadId &&
+    callback.CAT_CAFE_USER_ID === owner.userId
+  );
 }
 
 export function createAgentOpeningProcess({

@@ -133,7 +133,11 @@ test('the declared Live carrier preserves the role account and session while adm
 
   await writeFile(configPath, '[mcp_servers.cat-cafe-memory]\ncommand = "foreign-inherited-fixture"\n');
   await assert.rejects(
-    async () => planCodexV2LiveProcess(await readCodexV2LiveScope(await context(), job), signal),
+    async () =>
+      signedCodexAppServerArgs(
+        t,
+        await planCodexV2LiveProcess(await readCodexV2LiveScope(await context(), job), signal),
+      ),
     /cannot share an inherited MCP server name/,
   );
 });

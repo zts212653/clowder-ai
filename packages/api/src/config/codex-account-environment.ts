@@ -266,6 +266,53 @@ export function finalizeCodexAccountEnvironment(
   return env;
 }
 
+/** Reuse the selected native login while removing credentials outside its restricted OAuth recipe. */
+export function captureRestrictedCodexAccountEnvironment(
+  cwd: string,
+  inherited: NodeJS.ProcessEnv,
+  settings: Record<string, unknown>,
+) {
+  const args = ['app-server', '--stdio'];
+  const account = resolveCodexAccountLaunch(
+    { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
+    { cwd, env: inherited, authMode: 'oauth' },
+  );
+  const env = finalizeCodexAccountEnvironment(account, {
+    cwd,
+    args,
+    rpcConfig: settings,
+    env: Object.fromEntries(
+      [
+        'SystemRoot',
+        'WINDIR',
+        'ComSpec',
+        'PATHEXT',
+        'PATH',
+        'ProgramData',
+        'HOME',
+        'USERPROFILE',
+        'APPDATA',
+        'LOCALAPPDATA',
+        'TEMP',
+        'TMP',
+        'TMPDIR',
+        'HTTP_PROXY',
+        'HTTPS_PROXY',
+        'ALL_PROXY',
+        'NO_PROXY',
+        'http_proxy',
+        'https_proxy',
+        'all_proxy',
+        'no_proxy',
+      ].flatMap((name) => {
+        const value = inherited[name];
+        return value ? [[name, value]] : [];
+      }),
+    ),
+  });
+  return { args, env };
+}
+
 /** Preserve the physical profile and selected account when the signed CLI helper launches a turn. */
 export function captureCodexCliAccount({
   descriptor,

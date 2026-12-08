@@ -45,7 +45,22 @@ test(
         {
           cwd: root,
           mode: 'watcher',
-          account: { mode: 'managed', scope: { args: ['app-server', '--stdio'], env } },
+          account: {
+            mode: 'managed',
+            scope: {
+              args: ['app-server', '--stdio'],
+              recipe: {
+                kind: 'managedOAuth',
+                settings: {
+                  model_provider: 'openai',
+                  forced_login_method: 'chatgpt',
+                  cli_auth_credentials_store: 'file',
+                  forced_chatgpt_workspace_id: 'fixture-workspace',
+                },
+              },
+              env,
+            },
+          },
         },
         controller.signal,
       );
