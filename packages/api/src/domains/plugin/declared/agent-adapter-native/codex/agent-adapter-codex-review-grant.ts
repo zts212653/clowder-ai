@@ -124,7 +124,13 @@ export function requestAuthorizedCodexReview(input: {
       const turn = asCodexAppServerRecord(response?.turn);
       const reviewThreadId = response?.reviewThreadId;
       const turnId = turn?.id;
-      if (typeof reviewThreadId !== 'string' || !reviewThreadId || typeof turnId !== 'string' || !turnId)
+      if (
+        typeof reviewThreadId !== 'string' ||
+        !reviewThreadId ||
+        typeof turnId !== 'string' ||
+        !turnId ||
+        (request.delivery === 'inline' && reviewThreadId !== sessionId)
+      )
         throw new Error('authoritative_native_review_response_invalid');
       coordinate = { reviewThreadId, turnId };
       const early = pending

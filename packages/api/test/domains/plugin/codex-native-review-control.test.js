@@ -175,6 +175,26 @@ test('native review rejects a detached response whose turn has no stable identit
   );
 });
 
+test('an inline review acknowledgement cannot bind another native thread', async (t) => {
+  const { wire } = reviewWire();
+  const originalWrite = wire.write;
+  wire.write = async (message) => {
+    if (message.method !== 'review/start') return originalWrite(message);
+    wire.read().push({
+      id: message.id,
+      result: { reviewThreadId: 'foreign-thread', turn: { id: 'review-turn', status: 'completed', items: [] } },
+    });
+  };
+  await assert.rejects(
+    review(t, {
+      wire,
+      request: { target: { kind: 'uncommitted_changes' }, delivery: 'inline' },
+      onUpdate: () => assert.fail('A foreign inline review must not publish a binding'),
+    }),
+    /authoritative_native_review_response_invalid/,
+  );
+});
+
 test('native review buffers exact detached events before acknowledgement and strips foreign items', async (t) => {
   const { wire } = reviewWire();
   const originalWrite = wire.write;
