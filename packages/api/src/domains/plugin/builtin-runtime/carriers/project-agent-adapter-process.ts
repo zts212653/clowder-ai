@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { Readable } from 'node:stream';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { type AgentAdapterNativeRuntime, agentAdapterPlannedProcessRequestSchema } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { RetainedRemoteValue } from '../../execution-worker/protocol.js';
@@ -18,7 +18,8 @@ export function projectAgentAdapterProcess(
     if (!activation)
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent process activation unavailable');
     if (!(signal instanceof AbortSignal)) throw new TypeError('Agent process launch requires an AbortSignal');
-    const request = launchRequest.parse(input);
+    const planned = agentAdapterPlannedProcessRequestSchema.safeParse(input);
+    const request = planned.success ? { ...planned.data, args: [] } : launchRequest.parse(input);
     const startup = AbortSignal.any([operation, activation, signal]);
     startup.throwIfAborted();
     const child = await open(request, startup);

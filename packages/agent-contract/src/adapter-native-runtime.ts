@@ -163,7 +163,7 @@ export interface AgentAdapterNativeRuntime {
   live?: AgentAdapterLiveRuntime;
   /** The abort signal cancels launch. Activation and session release own the opened process. */
   openProcess?(
-    input: { hostSessionId: string; args: readonly string[] },
+    input: { hostSessionId: string; args: readonly string[]; planId?: string },
     signal: AbortSignal,
   ): Promise<AgentAdapterProcess>;
   /** Read the admitted native model directory without passing a command or launching a session. */

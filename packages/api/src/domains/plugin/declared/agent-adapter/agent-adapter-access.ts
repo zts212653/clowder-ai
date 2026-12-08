@@ -28,6 +28,8 @@ import {
   createAgentAdapterV2SessionProvider,
 } from './agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
+import { admitsAgentLaunchPlans } from './agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
 export type Ref = { pluginId: string; contributionId: string };
@@ -240,7 +242,6 @@ export function createAgentAdapterV2Access(
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
       const nativeIdentity = nativeSessionPluginIds.has(instance.pluginId);
-      if (nativeIdentity && !resolveTransport && !createNativeSession) return;
       const entries = agentAdapterEntries(declaration);
       const duplicate = entries.find(({ id }) => registry.has({ pluginId: instance.pluginId, contributionId: id }));
       if (duplicate) throw new Error(`Duplicate session implementation: ${instance.pluginId}/${duplicate.id}`);
@@ -258,22 +259,41 @@ export function createAgentAdapterV2Access(
             ...(ports ? { nativeRuntime: ports } : {}),
           });
         };
-        const nativeTransport = resolveTransport?.(
-          admission,
-          { ...entry, protocolVersion: declaration.protocolVersion },
-          invokeModule,
-        );
-        const nativeSession = nativeTransport
+        const declaredPlans = 'launchPlan' in entry ? entry.launchPlan : undefined;
+        const launchPlans =
+          declaredPlans && admitsAgentLaunchPlans(instance, admission.packageRecord) ? declaredPlans : undefined;
+        const nativeTransport = declaredPlans
           ? undefined
-          : createNativeSession?.({
-              admission,
-              entry,
-              packageRoot: runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest),
-            });
-        return { entry, ref, key, nativeTransport, nativeSession, invokeModule };
+          : resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule);
+        const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
+        const nativeSession =
+          nativeTransport || declaredPlans ? undefined : createNativeSession?.({ admission, entry, packageRoot });
+        return {
+          entry,
+          ref,
+          key,
+          nativeTransport,
+          nativeSession,
+          invokeModule,
+          declaredPlans,
+          launchPlans,
+          packageRoot,
+        };
       });
-      const releases = registrations.flatMap(({ entry, ref, key, nativeTransport, nativeSession, invokeModule }) => {
-        if (nativeIdentity && !nativeTransport && !nativeSession) return [];
+      const releases = registrations.flatMap((registration) => {
+        const {
+          entry,
+          ref,
+          key,
+          nativeTransport,
+          nativeSession,
+          invokeModule,
+          declaredPlans,
+          launchPlans,
+          packageRoot,
+        } = registration;
+        if ((declaredPlans && !launchPlans) || (nativeIdentity && !nativeTransport && !nativeSession && !launchPlans))
+          return [];
         const transport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal, context) => {
@@ -307,8 +327,20 @@ export function createAgentAdapterV2Access(
           ({ catId }) => {
             const registered = providers.get(catId);
             if (registered) return registered;
+            const plannedTransport =
+              launchPlans &&
+              createAgentLaunchTransport({
+                activation: lifetime,
+                packageDigest: instance.packageDigest,
+                packageRoot,
+                plans: launchPlans,
+                readAuthority: () => active(ref),
+                assertMember: (context) => assertPortableMemberAccess(catId, ref, context),
+                invoke: invokeModule,
+              });
             const sessionTransport: SelectedTransport = {
               transport:
+                plannedTransport ??
                 nativeTransport ??
                 ((action, params, signal, context) => {
                   if (
