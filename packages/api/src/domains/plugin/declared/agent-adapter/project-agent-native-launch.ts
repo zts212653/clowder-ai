@@ -7,6 +7,7 @@ export function projectNativeLaunch(
   options: HostOptions | undefined,
   adapterChecksRequiredTools = false,
   acceptsNativeImages = false,
+  acceptsScopedMemberMcp = false,
   ignoresNativeCliConfig = false,
 ) {
   if (!options) return;
@@ -102,7 +103,7 @@ export function projectNativeLaunch(
       ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
       : {}),
     unsupportedFeatures: Boolean(
-      options.pluginNativeLaunch ||
+      (options.pluginNativeLaunch && !acceptsScopedMemberMcp) ||
         (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
         (options.boundedWatcher && mode !== 'watcher') ||
         (options.panelWatcher && mode !== 'watcher_panel') ||

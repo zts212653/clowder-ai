@@ -151,7 +151,7 @@ test('native Kimi members select the official adapter without changing their sav
 
 test('the registered Kimi carrier preserves scoped member account admission', async () => {
   const { kimiNativeMemberPreparation } = await import(
-    '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js'
+    '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js'
   );
   const service = new RegisteredSessionAgentService({
     catId: 'kimi',

@@ -7,7 +7,7 @@ import { getCatModel } from '../../dist/config/cat-models.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { claudeNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { createClaudeSdkTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { createCodexAppServerTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';

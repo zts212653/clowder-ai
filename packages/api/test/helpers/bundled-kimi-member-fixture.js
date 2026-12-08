@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { resolveRuntimeMemberSessionRef } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { setupBundledOfficialAgentRuntime } from './bundled-official-agent-runtime.js';
 

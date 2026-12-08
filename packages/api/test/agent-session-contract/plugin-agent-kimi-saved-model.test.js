@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
 import { bundledAgentRegistry } from '../helpers/bundled-agent-registry.js';
 

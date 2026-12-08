@@ -7,7 +7,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { createAgentAdapterV2Discovery } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-v2-discovery.js';
 import { createRuntimeModelCatalog } from '../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
-import * as kimiNative from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import * as kimiNative from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { discoverAdditionalRuntimes } from '../../dist/routes/native-additional-runtimes.js';
 import { registerRuntimeCatalogRoute } from '../../dist/routes/runtime-catalog-route.js';
 import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';

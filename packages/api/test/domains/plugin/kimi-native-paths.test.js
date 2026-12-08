@@ -9,7 +9,7 @@ import {
   captureKimiMcpConfig,
   prepareKimiMcpConfig,
 } from '../../../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { grantKimiCatalog } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { grantKimiCatalog } from '../../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { nativeKimiLoginCommand } from '../../../dist/routes/native-kimi-login.js';
 import { resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
 

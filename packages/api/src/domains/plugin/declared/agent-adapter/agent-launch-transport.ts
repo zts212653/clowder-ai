@@ -15,6 +15,7 @@ import type {
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
+import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
@@ -174,7 +175,12 @@ export function createAgentLaunchTransport({
         ? 'read_only'
         : 'normal';
     const actionPlans = plans.filter((plan) => plan.action === action);
-    const scopedPlans = actionPlans.filter((plan) => (plan.mode ?? 'normal') === mode);
+    const scopedMember = context?.toolExecutionPolicy?.mode === 'plugin_native';
+    const scopedPlans = actionPlans.filter(
+      ({ mode: planMode, executable }) =>
+        (planMode ?? 'normal') === mode &&
+        (executable.source === 'packageNode' && executable.nativeInput?.scopedMemberMcp === true) === scopedMember,
+    );
     if (actionPlans.length && scopedPlans.length === 0)
       throw new HostProviderLaunchRejected('Agent launch policy has no admitted plan');
     const imageInput = context?.nativeLaunch?.messageImageInput;
@@ -198,6 +204,16 @@ export function createAgentLaunchTransport({
     const workspace = await validateProjectPath(context.cwd);
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
+    const scopedMemberLaunch = scopedMember ? context.scopedMemberLaunch : undefined;
+    if (
+      scopedMember &&
+      (!scopedMemberLaunch ||
+        !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
+        context.executionAccount?.authType !== 'api_key' ||
+        context.nativePreferences?.requiredTools?.length ||
+        (context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId))
+    )
+      throw new HostProviderLaunchRejected('Agent scoped member launch is unavailable');
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
     const configured = scopedPlans[0]?.executable;
     const configuredProfile =
@@ -207,6 +223,7 @@ export function createAgentLaunchTransport({
         throw new HostProviderLaunchRejected('Agent launch activation changed');
       assertMember(context);
       if (useFrozenAccount) context?.nativeAccountHome?.assertCurrent?.();
+      await scopedMemberLaunch?.assertCurrent();
       await context?.assertSessionBindingCurrent?.();
     }
     if (useFrozenAccount) context.nativeAccountHome?.assertCurrent?.();
@@ -477,6 +494,7 @@ export function createAgentLaunchTransport({
           return {
             cwd: workspace,
             profileHome: sessionHome,
+            ...(scopedMember ? { scopedMember: true as const } : {}),
             ...(assetPaths ? { nativeAssets: assetPaths } : {}),
             ...(workspaceRead ? { workspaceRead: true as const } : {}),
             ...(scopedPlans.some(
@@ -621,7 +639,9 @@ export function createAgentLaunchTransport({
             let suppressedServers: Record<string, { url?: string }> | undefined;
             let fileBackedCallback: Record<string, string> | undefined;
             if (
-              ((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) || acpMcpConfiguration) &&
+              ((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) ||
+                acpMcpConfiguration ||
+                scopedMember) &&
               callbackEnv
             ) {
               credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
@@ -803,19 +823,23 @@ export function createAgentLaunchTransport({
                 lockedProject,
               };
             }
-            const legacyStorage = legacyStorageRoots && Object.fromEntries(await Promise.all(
-              legacyStorageRoots.map(async (name) => {
-                const path = join(await realpath(resolveCatCafeDataRoot()), name);
-                const present = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-                  if (error.code !== 'ENOENT') throw error;
-                  return undefined;
-                });
-                if (!present) return [name, undefined];
-                if (!present.isDirectory() || !pathsEqual(path, await realpath(path)))
-                  throw new HostProviderLaunchRejected('Agent legacy storage root is linked');
-                return [name, path];
-              }),
-            ));
+            const legacyStorage =
+              legacyStorageRoots &&
+              Object.fromEntries(
+                await Promise.all(
+                  legacyStorageRoots.map(async (name) => {
+                    const path = join(await realpath(resolveCatCafeDataRoot()), name);
+                    const present = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+                      if (error.code !== 'ENOENT') throw error;
+                      return undefined;
+                    });
+                    if (!present) return [name, undefined];
+                    if (!present.isDirectory() || !pathsEqual(path, await realpath(path)))
+                      throw new HostProviderLaunchRejected('Agent legacy storage root is linked');
+                    return [name, path];
+                  }),
+                ),
+              );
             const metadata = {
               messageImagePaths,
               nativeEnvironment,
@@ -873,6 +897,18 @@ export function createAgentLaunchTransport({
               nativeConfigurationHome,
               accountHome,
               workspaceMcpStaged,
+              ...(scopedMemberLaunch && {
+                scopedMemberMcp: {
+                  name: scopedMemberLaunch.server.name,
+                  command: scopedMemberLaunch.server.command,
+                  args: scopedMemberLaunch.server.args,
+                  cwd: scopedMemberLaunch.server.workingDirectory,
+                  env: pluginMcpEnvironment(
+                    { source: 'plugin', env: { ...scopedMemberLaunch.server.env } },
+                    fileBackedCallback ?? {},
+                  ),
+                },
+              }),
               ...(legacyStorage && {
                 legacyStorage,
                 profileOwner,

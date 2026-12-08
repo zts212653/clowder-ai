@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { prepareKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 
 for (const scenario of [
   'capabilities',

@@ -17,7 +17,7 @@ import {
   type AgentAdapterSessionScope,
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
-import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../../../cats/services/agents/session-contract/kimi-member-preparation.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 

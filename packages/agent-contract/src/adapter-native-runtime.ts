@@ -274,6 +274,7 @@ export interface AgentAdapterNativeRuntime {
     carrier?: CatCarrier;
     cwd?: string;
     profileHome?: string;
+    scopedMember?: true;
     workspaceRead?: true;
     existingProfile?: true;
     nativeAssets?: Readonly<Record<string, string>>;

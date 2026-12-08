@@ -479,6 +479,10 @@ export function createAgentAdapterV2Access(
               profileScope && memberPlans?.length
                 ? {
                     readOnly: memberPlans.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only'),
+                    scopedMemberMcp: memberPlans.some(
+                      ({ executable }) =>
+                        executable.source === 'packageNode' && executable.nativeInput?.scopedMemberMcp,
+                    ),
                     nativeLaunch: memberPlans.some(
                       ({ executable }) => executable.source === 'packageNode' && executable.nativeInput !== undefined,
                     ),
@@ -661,6 +665,7 @@ export function createAgentAdapterV2Access(
                     (shipped && capabilities?.initialReadReceipt === true),
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
+                  acceptsScopedMemberMcp: managed?.scopedMemberMcp === true,
                   acceptsNativeImages:
                     nativeTransport?.acceptsNativeImages === true ||
                     (managed !== undefined &&
@@ -703,8 +708,13 @@ export function createAgentAdapterV2Access(
                   : {}),
               ...(supportsToolExecutionPolicy
                 ? { supportsToolExecutionPolicy }
-                : managed?.readOnly
-                  ? { supportsToolExecutionPolicy: ({ mode }) => !lifetime.aborted && mode === 'read_only' }
+                : managed?.readOnly || managed?.scopedMemberMcp
+                  ? {
+                      supportsToolExecutionPolicy: (policy) =>
+                        !lifetime.aborted &&
+                        ((policy.mode === 'read_only' && managed.readOnly) ||
+                          (policy.mode === 'plugin_native' && managed.scopedMemberMcp && !!policy.memberSession)),
+                    }
                   : {}),
               ...(leasedTurn || declaredTurn || (sessionLifetime === 'turn' && windowsProviderHosts === true)
                 ? { windowsProviderHosts: true as const }

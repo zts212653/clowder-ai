@@ -25,7 +25,7 @@ import { createPublishingMessageStore } from './domains/messaging/publishing-mes
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
-import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from './domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import {
   claudeV2CanaryRoleRef,

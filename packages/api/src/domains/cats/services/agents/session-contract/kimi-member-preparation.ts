@@ -1,15 +1,14 @@
 import { open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { CatId } from '@cat-cafe/shared';
-import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
-import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
-import { parseKimiModelMetadata } from '../../../../utils/kimi-model-metadata.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import { captureKimiMcpConfig } from '../../../cats/services/agents/providers/kimi-mcp-config.js';
-import { assertKimiMemberAccount } from '../../../cats/services/agents/providers/kimi-scoped-native.js';
-import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/l0-compiler.js';
-import type { AgentService, AgentServiceOptions } from '../../../cats/services/types.js';
+import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
+import { resolveKimiRuntimePaths } from '../../../../../utils/kimi-cli-runtime.js';
+import { parseKimiModelMetadata } from '../../../../../utils/kimi-model-metadata.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import { captureKimiMcpConfig } from '../providers/kimi-mcp-config.js';
+import { assertKimiMemberAccount } from '../providers/kimi-scoped-native.js';
+import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
+import type { AgentService, AgentServiceOptions } from '../../types.js';
 
 const isKimiNativeL0ChannelAvailable = () => resolveCliCommand('kimi') !== null;
 
@@ -96,20 +95,4 @@ export function kimiNativeMemberPreparation(catId: CatId) {
           : {}),
       }),
   };
-}
-
-/** Kimi 2.6.3 needs deferred discovery to deliver the read tool schema on a fresh session. */
-export function kimiWorkspaceMcpConfig(
-  workspace: string,
-  serverPath = fileURLToPath(new URL('./codex/codex-workspace-read-server.js', import.meta.url)),
-): string {
-  return JSON.stringify({
-    mcpServers: {
-      'clowder-workspace': {
-        deferred: true,
-        command: process.execPath,
-        args: [serverPath, workspace],
-      },
-    },
-  });
 }

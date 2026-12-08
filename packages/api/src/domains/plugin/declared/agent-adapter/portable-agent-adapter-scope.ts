@@ -22,7 +22,7 @@ export function assertPortableMemberAccess(
   catId: string,
   ref: Ref,
   context?: AgentAdapterV2HostContext,
-  profile?: { readOnly: boolean; nativeLaunch?: boolean },
+  profile?: { readOnly: boolean; nativeLaunch?: boolean; scopedMemberMcp?: boolean },
 ) {
   const role = catRegistry.tryGet(catId)?.config;
   const explicit =
@@ -36,9 +36,17 @@ export function assertPortableMemberAccess(
   const launch = context?.nativeLaunch;
   const unsupportedLaunch =
     launch && (!profile?.nativeLaunch || launch.unsupportedFeatures || launch.requiresDedicatedRuntime);
+  const policy = context?.toolExecutionPolicy;
+  const approvedPolicy =
+    !policy ||
+    (profile?.readOnly && policy.mode === 'read_only') ||
+    (profile?.scopedMemberMcp &&
+      policy.mode === 'plugin_native' &&
+      policy.memberSession &&
+      context?.scopedMemberLaunch);
   if (
     unsupportedLaunch ||
-    (context?.toolExecutionPolicy && !(profile?.readOnly && context.toolExecutionPolicy.mode === 'read_only')) ||
+    !approvedPolicy ||
     (!profile &&
       (context?.executionAccount || context?.nativeFileAccount || Object.keys(context?.accountEnv ?? {}).length))
   )

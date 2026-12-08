@@ -9,7 +9,7 @@ import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { claudeNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';

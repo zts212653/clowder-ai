@@ -33,6 +33,7 @@ import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
 import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
+import { captureScopedMemberLaunch } from '../../cats/services/agents/invocation/scoped-member-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction =
@@ -167,6 +168,7 @@ export type AgentAdapterV2HostContext = Pick<
   | 'registeredAcpLaunch'
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  scopedMemberLaunch?: HostOptions['pluginNativeLaunch'];
   instructions?: string;
   nativeMcp?: Pick<
     HostOptions,
@@ -270,6 +272,7 @@ interface PortableSessionTransport {
   readonly declaresResumeFallbackInstructions?: boolean;
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
+  readonly acceptsScopedMemberMcp?: boolean;
   readonly ignoresNativeCliConfig?: boolean;
   readonly preparedInputRuntime?: { provider: string; carrier: string; protocol: string };
   readonly recordsPreparedInput?: (mode: 'normal' | 'read_only') => boolean;
@@ -623,6 +626,7 @@ export function createAgentAdapterSessionProvider(
             hostOptions,
             options.requiredToolsPreflight,
             portable.acceptsNativeImages,
+            portable.acceptsScopedMemberMcp,
             portable.ignoresNativeCliConfig,
           );
         const reply = portable
@@ -641,6 +645,20 @@ export function createAgentAdapterSessionProvider(
               signal,
               {
                 action: 'openSession',
+                ...(portable.acceptsScopedMemberMcp
+                  ? {
+                      scopedMemberLaunch: captureScopedMemberLaunch(
+                        {
+                          scopedMemberLaunch: hostOptions?.pluginNativeLaunch,
+                          toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
+                          systemPrompt: hostOptions?.systemPrompt,
+                          contentBlocks: hostOptions?.contentBlocks,
+                          liveCompanion: hostOptions?.liveCompanion,
+                        },
+                        cwd,
+                      ),
+                    }
+                  : {}),
                 roleId: portable.catId,
                 model,
                 ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
@@ -920,6 +938,7 @@ export function createAgentAdapterSessionProvider(
           activeWork ? { ...hostOptions, beforeProviderLaunch: activeWork.recordInitial } : hostOptions,
           options.requiredToolsPreflight,
           portable.acceptsNativeImages,
+          portable.acceptsScopedMemberMcp,
           portable.ignoresNativeCliConfig,
         );
       const stream = await (portable
@@ -934,6 +953,20 @@ export function createAgentAdapterSessionProvider(
             liveness?.workerSignal ?? signal,
             {
               action: 'startTurn',
+              ...(portable.acceptsScopedMemberMcp
+                ? {
+                    scopedMemberLaunch: captureScopedMemberLaunch(
+                      {
+                        scopedMemberLaunch: hostOptions?.pluginNativeLaunch,
+                        toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+                        systemPrompt: hostOptions?.systemPrompt,
+                        contentBlocks: hostOptions?.contentBlocks,
+                        liveCompanion: hostOptions?.liveCompanion,
+                      },
+                      hostOptions?.workingDirectory ?? binding.scope.cwd,
+                    ),
+                  }
+                : {}),
               roleId: portable.catId,
               model: liveModel ? preferences?.model : binding.scope.model,
               nativeSessionId: binding.nativeId,

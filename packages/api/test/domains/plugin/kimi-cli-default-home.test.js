@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readKimiConfiguredModel } from '../../../dist/domains/cats/services/agents/providers/kimi-config.js';
-import { grantKimiCatalog } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { grantKimiCatalog } from '../../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';

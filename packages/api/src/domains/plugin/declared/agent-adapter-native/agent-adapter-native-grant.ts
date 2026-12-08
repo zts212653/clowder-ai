@@ -9,7 +9,7 @@ import { scopeOpenCodeHistory } from '../../../cats/services/session/import/Open
 import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
+import { grantKimiCatalog } from '../../../cats/services/agents/session-contract/kimi-member-preparation.js';
 import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
