@@ -863,7 +863,6 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
     MENUS: {},
     LIVE: {},
     KEY_FNS: [],
-    NAV_RESET: [],
     DROP_HANDLERS: [],
     ENT: {},
     SET_AFTER: {},
