@@ -62,11 +62,12 @@ test('native callbacks retain only the same invocation Job across the installed 
     },stop(){}};}};}};`,
     {
       configuration: [{ key: 'JOB', label: 'Job', kind: 'string', required: false }],
-      readConfig: async () => [
-        windowsProviderHostScopeFor(invocationId) === scope,
-        windowsProviderHostScopeFor('foreign-invocation') === undefined,
-        currentPluginCallContext('instance') === undefined,
-      ].join(':'),
+      readConfig: async () =>
+        [
+          windowsProviderHostScopeFor(invocationId) === scope,
+          windowsProviderHostScopeFor('foreign-invocation') === undefined,
+          currentPluginCallContext('instance') === undefined,
+        ].join(':'),
     },
   );
   await f.runtime.start('instance', f.record);
