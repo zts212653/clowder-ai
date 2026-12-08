@@ -271,6 +271,7 @@ export interface AgentAdapterNativeRuntime {
     readOnly?: boolean;
     cwd?: string;
     profileHome?: string;
+    workspaceRead?: true;
     nativeAssets?: Readonly<Record<string, string>>;
     roleId?: string;
     model?: string;

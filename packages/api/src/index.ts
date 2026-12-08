@@ -5813,18 +5813,19 @@ async function initializeApi(
   ]);
   const resolveCodexV2Transport = codexV2.createCodexAppServerTransport();
   const cliRawArchiveDir = resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive');
-  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport(
-    [
-      transcriptDataDir,
-      cliRawArchiveDir,
-      LOG_DIR_PATH,
-      resolve(process.env.AUDIT_LOG_DIR ?? './data/audit-logs'),
-      getDefaultUploadDir(process.env.UPLOAD_DIR),
-      resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
-      memoryServices.dataDir,
-    ].filter((path): path is string => Boolean(path && path !== ':memory:')),
-    { owner: privateUserId, mcpServerPath: claudeNativeMcpServerPath },
-  );
+  const protectedNativeReadRoots = [
+    transcriptDataDir,
+    cliRawArchiveDir,
+    LOG_DIR_PATH,
+    resolve(process.env.AUDIT_LOG_DIR ?? './data/audit-logs'),
+    getDefaultUploadDir(process.env.UPLOAD_DIR),
+    resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
+    memoryServices.dataDir,
+  ].filter((path): path is string => Boolean(path && path !== ':memory:'));
+  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport({
+    owner: privateUserId,
+    mcpServerPath: claudeNativeMcpServerPath,
+  });
   const resolveRemoteAdapterTransport = createAgentAdapterRemoteTransportResolver({
     resolveRoleBinding(roleId) {
       const config = catRegistry.tryGet(roleId)?.config;
@@ -5841,6 +5842,7 @@ async function initializeApi(
     },
   });
   const pluginRuntime = cloudConversations.createRuntime({
+    protectedNativeReadRoots,
     resolveAgentAdapterV2Transport: (...args) =>
       resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveRemoteAdapterTransport(...args),
     agentSessionImplementations: sessionImplementations,

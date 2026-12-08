@@ -37,6 +37,7 @@ import { createAgentFilePorts } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
+  isAgentReadWorkspaceSeparated,
   openAgentNativeProfile,
   readAgentAssetPaths,
   releaseAgentLaunchHome,
@@ -70,6 +71,7 @@ export function createAgentLaunchTransport({
   fileResources,
   nativeAssets,
   managedProfile,
+  protectedNativeReadRoots,
   readAuthority,
   assertMember,
   invoke,
@@ -87,6 +89,7 @@ export function createAgentLaunchTransport({
     legacy?: Extract<AgentAdapterEntry, { clientId: string }>['legacyProfile'];
     legacyAccount?: Extract<AgentAdapterEntry, { clientId: string }>['legacyAccountProfiles'];
   };
+  protectedNativeReadRoots?: readonly string[];
   readAuthority: () => Promise<LaunchAuthority | undefined>;
   assertMember: (context?: AgentAdapterV2HostContext) => void;
   invoke: Invoke;
@@ -195,6 +198,7 @@ export function createAgentLaunchTransport({
           workspace,
           accountRevision: executionAccount?.accountRevision ?? 'native',
           accountEndpoint: savedAccount?.baseUrl ?? '',
+          durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
         };
         profile = openAgentNativeProfile(
           accountLayout.key.map((field) => identity[field]),
@@ -265,12 +269,25 @@ export function createAgentLaunchTransport({
           if (hostSessionId !== sessionId) throw new HostProviderLaunchRejected('Agent profile session is unavailable');
           requested.throwIfAborted();
           const assetPaths = nativeAssets && (await readAgentAssetPaths(nativeAssets, packageRoot));
+          const workspaceRead =
+            protectedNativeReadRoots &&
+            profileProjectRoot &&
+            mode === 'normal' &&
+            role?.executionApproval === 'auto' &&
+            role.mcpSupport === false &&
+            scopedPlans.some(
+              ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.scopedWorkspaceRead,
+            ) &&
+            (await isAgentReadWorkspaceSeparated(workspace, profileProjectRoot, protectedNativeReadRoots).catch(
+              () => false,
+            ));
           await assertCurrent();
           requested.throwIfAborted();
           return {
             cwd: workspace,
             profileHome: sessionHome,
             ...(assetPaths ? { nativeAssets: assetPaths } : {}),
+            ...(workspaceRead ? { workspaceRead: true as const } : {}),
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),

@@ -241,6 +241,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
   readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
+  readonly protectedNativeReadRoots?: readonly string[];
   readonly memory?: {
     readonly provider: MemoryPluginHost;
     readonly evidenceDbPath: string;
@@ -790,6 +791,7 @@ export function createDormantPluginRuntimeComposition(
         ...request,
         grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
       }),
+    options.protectedNativeReadRoots,
   );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(

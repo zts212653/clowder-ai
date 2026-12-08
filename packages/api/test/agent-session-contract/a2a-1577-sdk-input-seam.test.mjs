@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createClaudeSdkTransport } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
-import { bindWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { bindWindowsProviderHostScope } from '../../dist/utils/windows-provider-host.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
 const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' };
 const invocationId = 'append-sdk-invocation';
@@ -84,62 +83,73 @@ for (const [mode, name] of [
       await processClosed;
     });
 
-    const transport = createClaudeSdkTransport();
     const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-      resolveAgentAdapterV2Transport: (admission, declaration, invokeModule) =>
-        transport(admission, declaration, async (action, params, signal, runtime) => {
-          if (action === 'release' && declaration.id === ref.contributionId) lifecycle.push('worker-release');
-          if (action !== 'startTurn') return invokeModule(action, params, signal, runtime);
-          assert.equal(typeof runtime?.openProcess, 'function');
-          // Keep the registered transport and Worker; replace only the authorized native process endpoint.
-          return invokeModule(action, params, signal, {
-            ...runtime,
-            async openProcess({ hostSessionId }) {
-              assert.equal(hostSessionId, invocationId);
-              assert.equal(child, undefined, 'Append stays in the existing SDK process');
-              child = spawn(process.execPath, ['-e', fixture, mode], { env: {}, stdio: 'pipe', windowsHide: true });
-              processClosed = new Promise((resolve, reject) => {
-                child.once('error', reject);
-                child.once('close', (code, signal) => resolve({ code, signal }));
-              });
-              const writeLine = async (line) => {
-                const event = JSON.parse(line);
-                if (event.type === 'user') {
-                  inputText.push(event.message.content[0].text);
-                  if (inputText.length > 1) await allowAppendWrite.promise;
-                  if (stop.signal.aborted) return;
-                }
-                await new Promise((resolve, reject) =>
-                  child.stdin.write(`${line}\n`, (error) => (error ? reject(error) : resolve())),
-                );
-              };
-              let pending = '';
-              return {
-                stdout: child.stdout,
-                stderr: child.stderr,
-                async write(chunk) {
-                  const lines = (pending + Buffer.from(chunk).toString('utf8')).split('\n');
-                  pending = lines.pop();
-                  for (const line of lines) await writeLine(line);
-                },
-                async endInput() {
-                  child.stdin.end();
-                },
-                exit: Readable.from(
-                  (async function* () {
-                    const exit = await processClosed;
-                    lifecycle.push('native-exit');
-                    yield exit;
-                  })(),
-                ),
-                async terminate() {
-                  child.kill();
-                  allowAppendWrite.resolve();
-                },
-              };
-            },
-          });
-        }),
+      resolveAgentAdapterV2Transport: (_admission, declaration, invokeModule) =>
+        declaration.id === ref.contributionId
+          ? Object.assign(
+              async (action, params, signal) => {
+                if (action === 'release' && declaration.id === ref.contributionId) lifecycle.push('worker-release');
+                if (action === 'describe') return invokeModule(action, { initialReadReceipt: true }, signal);
+                if (action !== 'startTurn') return invokeModule(action, params, signal);
+                return invokeModule(action, params, signal, {
+                  async openProcess({ hostSessionId }) {
+                    assert.equal(hostSessionId, invocationId);
+                    assert.equal(child, undefined, 'Append stays in the existing SDK process');
+                    child = spawn(process.execPath, ['-e', fixture, mode], {
+                      env: {},
+                      stdio: 'pipe',
+                      windowsHide: true,
+                    });
+                    processClosed = new Promise((resolve, reject) => {
+                      child.once('error', reject);
+                      child.once('close', (code, signal) => resolve({ code, signal }));
+                    });
+                    const writeLine = async (line) => {
+                      const event = JSON.parse(line);
+                      if (event.type === 'user') {
+                        inputText.push(event.message.content[0].text);
+                        if (inputText.length > 1) await allowAppendWrite.promise;
+                        if (stop.signal.aborted) return;
+                      }
+                      await new Promise((resolve, reject) =>
+                        child.stdin.write(`${line}\n`, (error) => (error ? reject(error) : resolve())),
+                      );
+                    };
+                    let pending = '';
+                    return {
+                      stdout: child.stdout,
+                      stderr: child.stderr,
+                      async write(chunk) {
+                        const lines = (pending + Buffer.from(chunk).toString('utf8')).split('\n');
+                        pending = lines.pop();
+                        for (const line of lines) await writeLine(line);
+                      },
+                      async endInput() {
+                        child.stdin.end();
+                      },
+                      exit: Readable.from(
+                        (async function* () {
+                          const exit = await processClosed;
+                          lifecycle.push('native-exit');
+                          yield exit;
+                        })(),
+                      ),
+                      async terminate() {
+                        child.kill();
+                        allowAppendWrite.resolve();
+                      },
+                    };
+                  },
+                });
+              },
+              {
+                sessionLifetime: 'turn',
+                windowsProviderHosts: true,
+                negotiatesInitialReadReceipt: true,
+                usesSessionInstructions: true,
+              },
+            )
+          : undefined,
     });
     assert.equal(registry.has(ref), true);
     const service = new RegisteredSessionAgentService({

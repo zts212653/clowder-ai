@@ -46,6 +46,9 @@ export function projectNativeLaunch(
     return;
   return {
     catId,
+    ...((watcher || live || memoryCuration || options.codexOrdinaryNativeProfile) && {
+      requiresDedicatedRuntime: true as const,
+    }),
     ...(watcher ? { watcher } : {}),
     ...(live ? { live } : {}),
     ...(memoryCuration ? { memoryCuration } : {}),

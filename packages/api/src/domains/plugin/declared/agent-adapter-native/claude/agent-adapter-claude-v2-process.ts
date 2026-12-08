@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { type CatConfig, catRegistry, type ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import {
@@ -9,17 +9,15 @@ import {
   resolveByAccountRef,
   validateRuntimeProviderBinding,
 } from '../../../../../config/account-resolver.js';
-import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-token-account.js';
 import { PROVIDER_BASE_URLS } from '../../../../../config/provider-endpoint.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
-import { isPathUnderRoots, pathsEqual } from '../../../../../utils/project-path.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
 import {
   prepareWindowsProviderHost,
   type WindowsProviderHost,
   type WindowsProviderLaunch,
-  windowsProviderHostScopeFor,
 } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
@@ -83,7 +81,6 @@ export interface ClaudeV2ProcessScope {
   readonly effort?: string;
   readonly resumeNativeSessionId?: string;
   readonly unsupportedFeatures: boolean;
-  readonly nativeRead?: boolean;
 }
 
 function rejected(reason: string): never {
@@ -149,37 +146,6 @@ function assertClaudeV2Role(scope: ClaudeV2ProcessScope, { role, available }: Cu
     role.mcpSupport !== false
   )
     rejected('saved role is not an active SDK member without MCP');
-  if (scope.nativeRead && role.executionApproval !== 'auto') rejected('saved role does not permit automatic approval');
-}
-
-export function allowsClaudeV2NativeRead(catId: string): boolean {
-  const role = catRegistry.tryGet(catId)?.config;
-  return role?.executionApproval === 'auto' && role.mcpSupport === false;
-}
-
-export async function isClaudeV2ReadWorkspaceSeparated(
-  { cwd, projectRoot }: Pick<ClaudeV2ProcessScope, 'cwd' | 'projectRoot'>,
-  protectedHostPaths: readonly string[] = [],
-) {
-  const workspace = await realpath(cwd);
-  const { primaryRoot, legacyRoot } = resolveAccountStoreTopology(projectRoot);
-  const roots = [
-    join(primaryRoot, '.cat-cafe'),
-    resolveCatCafeDataRoot(),
-    ...protectedHostPaths.map((path) => resolve(path)),
-  ];
-  if (legacyRoot) roots.push(join(legacyRoot, '.cat-cafe'));
-  const physicalRoots = await Promise.all(
-    roots.map((root) =>
-      realpath(root).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return root;
-        throw error;
-      }),
-    ),
-  );
-  return ![...roots, ...physicalRoots].some(
-    (root) => isPathUnderRoots(root, [workspace]) || isPathUnderRoots(workspace, [root]),
-  );
 }
 
 function currentClaudeV2Role(scope: ClaudeV2ProcessScope): CurrentClaudeRole {
@@ -200,39 +166,6 @@ export function assertClaudeV2ImportRoleCurrent(scope: ClaudeV2ProcessScope): vo
 }
 
 /** Validate only the frozen scope and the current saved account before creating a native lease. */
-export function authorizeClaudeV2Process(
-  scope: ClaudeV2ProcessScope,
-  request: Parameters<OpenProcess>[0],
-  current: CurrentClaudeRole,
-) {
-  assertClaudeV2Role(scope, current);
-  const { model, effort, resumeNativeSessionId, invocationId, nativeRead } = scope;
-  const args = [
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--input-format',
-    'stream-json',
-    ...(effort ? ['--effort', effort] : []),
-    '--model',
-    model,
-    ...(resumeNativeSessionId ? [`--resume=${resumeNativeSessionId}`] : []),
-    '--tools',
-    nativeRead ? 'Read' : '',
-    '--setting-sources=',
-    '--strict-mcp-config',
-    '--permission-mode',
-    nativeRead ? 'default' : 'plan',
-  ];
-  if (
-    request.hostSessionId !== invocationId ||
-    request.args.length !== args.length ||
-    request.args.some((arg, index) => arg !== args[index])
-  )
-    rejected('SDK argv exceeds the process grant');
-  return { args, gatewayEnv: managedGatewayEnv(scope, current.profile) };
-}
-
 export function launchWindowsAgentAdapterProcess(
   host: WindowsProviderHost,
   plan: WindowsProviderLaunch,
@@ -336,26 +269,6 @@ async function assertPrivateDirectory(path: string) {
     rejected('private state directory is unsafe');
 }
 
-/** Match the verified Claude Code versions' project key without opening or creating a transcript. */
-export async function hasClaudeV2ResumeTranscript(scope: ClaudeV2ProcessScope, sessionId: string): Promise<boolean> {
-  if (!nativeId.test(sessionId)) return false;
-  if (!isAbsolute(scope.cwd) || !isAbsolute(scope.projectRoot)) rejected('execution scope is unavailable');
-  const cwd = await realpath(scope.cwd).catch(() => rejected('physical workspace is unavailable'));
-  try {
-    const [root, home] = await privateSessionPaths(scope, cwd);
-    const transcript = claudeSessionTranscriptPath(home, cwd, sessionId);
-    const project = dirname(transcript);
-    for (const path of [root, home, dirname(project), project]) await assertPrivateDirectory(path);
-    if (!(await lstat(transcript)).isFile() || !pathsEqual(await realpath(transcript), transcript))
-      rejected('private transcript is unsafe');
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    if (error instanceof HostProviderLaunchRejected) throw error;
-    rejected('private transcript could not be verified');
-  }
-}
-
 async function privateSessionHome(scope: ClaudeV2ProcessScope, cwd: string) {
   const [root, home] = await privateSessionPaths(scope, cwd);
   for (const path of [root, home]) {
@@ -377,63 +290,4 @@ export async function prepareClaudeV2ImportDestination(scope: ClaudeV2ProcessSco
     await assertPrivateDirectory(path);
   }
   return transcript;
-}
-
-/** Capture the native process scope for this invocation before entering the plugin Worker. */
-export function createClaudeV2OpenProcess(
-  scope: ClaudeV2ProcessScope,
-  protectedHostPaths: readonly string[] = [],
-  onFailure?: (detail: { code?: string; message: string }) => void,
-): OpenProcess {
-  const job = windowsProviderHostScopeFor(scope.invocationId);
-  if (!job || job.execution.catId !== scope.catId) rejected('Invocation process authority is unavailable');
-  let launched = false;
-  return async (request, signal) => {
-    signal.throwIfAborted();
-    if (launched) rejected('process grant is already used');
-    const authorize = () => authorizeClaudeV2Process(scope, request, currentClaudeV2Role(scope));
-    authorize();
-    launched = true;
-    const native = await resolveClaudeExecutable(signal);
-    if (!native) rejected('native executable is unavailable');
-    const cwd = await realpath(scope.cwd);
-    const home = await privateSessionHome(scope, cwd);
-    const host = await job.take();
-    if ((await realpath(scope.cwd)) !== cwd) rejected('physical workspace changed');
-    if (scope.nativeRead && !(await isClaudeV2ReadWorkspaceSeparated(scope, protectedHostPaths).catch(() => false)))
-      rejected('workspace overlaps Host storage');
-    const { args, gatewayEnv } = authorize();
-    signal.throwIfAborted();
-    const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-    return launchPlatformAgentAdapterProcess(
-      host,
-      {
-        command: native.executable,
-        args,
-        cwd,
-        env: {
-          SystemRoot,
-          WINDIR,
-          ComSpec,
-          PATHEXT,
-          PATH,
-          HOME: home,
-          USERPROFILE: home,
-          APPDATA: home,
-          LOCALAPPDATA: home,
-          TMP: home,
-          TEMP: home,
-          TMPDIR: home,
-          CLAUDE_CONFIG_DIR: home,
-          CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-          DISABLE_AUTOUPDATER: '1',
-          DISABLE_ERROR_REPORTING: '1',
-          DISABLE_TELEMETRY: '1',
-          ...gatewayEnv,
-        },
-      },
-      { onFailure },
-    );
-  };
 }

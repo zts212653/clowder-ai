@@ -22,7 +22,7 @@ export function assertPortableMemberAccess(
   catId: string,
   ref: Ref,
   context?: AgentAdapterV2HostContext,
-  profile?: { readOnly: boolean },
+  profile?: { readOnly: boolean; nativeLaunch?: boolean },
 ) {
   const role = catRegistry.tryGet(catId)?.config;
   const explicit =
@@ -33,8 +33,11 @@ export function assertPortableMemberAccess(
   const choice = legacy ? sessionImplementationKey(legacy) : explicit;
   if (choice !== sessionImplementationKey(ref) || !isCatAvailable(catId))
     throw new HostProviderLaunchRejected('成员尚未启用或未绑定此 Agent 插件。');
+  const launch = context?.nativeLaunch;
+  const unsupportedLaunch =
+    launch && (!profile?.nativeLaunch || launch.unsupportedFeatures || launch.requiresDedicatedRuntime);
   if (
-    context?.nativeLaunch ||
+    unsupportedLaunch ||
     (context?.toolExecutionPolicy && !(profile?.readOnly && context.toolExecutionPolicy.mode === 'read_only')) ||
     (!profile &&
       (context?.executionAccount || context?.nativeFileAccount || Object.keys(context?.accountEnv ?? {}).length))

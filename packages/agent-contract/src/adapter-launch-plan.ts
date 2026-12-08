@@ -38,6 +38,7 @@ export const agentAdapterLaunchPlanSchema = z
     id: planId,
     action: z.enum(['openSession', 'startTurn']),
     carrier: z.enum(CAT_CARRIERS).optional(),
+    configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
     mode: z.enum(['normal', 'read_only']).optional(),
     requiresNativeProfile: z.literal(true).optional(),
     executable: z.discriminatedUnion('source', [
@@ -53,6 +54,7 @@ export const agentAdapterLaunchPlanSchema = z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),
             nativeSettings: z.literal(true).optional(),
+            scopedWorkspaceRead: z.literal(true).optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.union([z.literal(true), planId]).optional(),
             messageImages: z.literal(true).optional(),

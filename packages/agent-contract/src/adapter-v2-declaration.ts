@@ -157,9 +157,9 @@ const legacyProfile = z.strictObject({
 const legacyAccountProfile = z.strictObject({
   directory: legacyProfileDirectory,
   key: z
-    .array(z.enum(['role', 'project', 'workspace', 'accountRevision', 'accountEndpoint']))
+    .array(z.enum(['role', 'project', 'workspace', 'accountRevision', 'accountEndpoint', 'durableSession']))
     .min(2)
-    .max(5)
+    .max(6)
     .refine((key) => key.includes('workspace') && key.includes('project') && new Set(key).size === key.length),
 });
 const legacyAccountProfiles = z.strictObject({

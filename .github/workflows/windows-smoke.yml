@@ -208,7 +208,7 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-concurrency=1 --test-timeout=90000
-          test/a2a-1577-sdk-input-seam.test.mjs
+          test/agent-session-contract/a2a-1577-sdk-input-seam.test.mjs
       - name: Official Claude CLI launch and authentication (synthetic process)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs

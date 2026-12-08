@@ -32,6 +32,7 @@ export async function openBundledAgentRuntime({
   pluginOperationChanged,
   grantAgentAdapterNativeRuntime,
   resolveAgentAdapterV2Transport,
+  protectedNativeReadRoots,
 }) {
   const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginIds.includes(pluginId));
   assert.equal(bundledDefaults.length, pluginIds.length, 'each requested Agent must be bundled');
@@ -45,6 +46,7 @@ export async function openBundledAgentRuntime({
     agentSessionImplementations: registry,
     grantAgentAdapterNativeRuntime,
     resolveAgentAdapterV2Transport,
+    protectedNativeReadRoots,
   });
   let closing;
   const close = () => (closing ??= runtime.shutdown('isolated_native_member_fixture'));
@@ -103,11 +105,12 @@ export async function openRegisteredNativeMemberRuntime({
     if (ref && 'pluginId' in ref && officialFirstPartyPluginMetadata(ref)) refs.set(id, ref);
   }
   const codex = createCodexAppServerTransport();
-  const claude = createClaudeSdkTransport([resolve(projectRoot), ...protectedHostPaths], { owner, mcpServerPath });
+  const claude = createClaudeSdkTransport({ owner, mcpServerPath });
   const bundled = await openBundledAgentRuntime({
     projectRoot,
     pluginIds: [...new Set([...refs.values()].map(({ pluginId }) => pluginId))],
     signal,
+    protectedNativeReadRoots: [resolve(projectRoot), ...protectedHostPaths],
     resolveAgentAdapterV2Transport: (...args) => codex(...args) ?? claude(...args),
   });
   const services = new Map();

@@ -252,7 +252,7 @@ test('native login admission ties the original CLI login to the exact physical c
 test('native profile transport requires the verified Claude SDK archive', () => {
   const { admission, declaration } = officialAgentArchiveFixture('official.agent-claude-code', 'claude-sdk');
   const invoke = async () => assert.fail('Detection must not execute the worker');
-  const resolve = createClaudeSdkTransport([], { owner: execution.userId, mcpServerPath: 'C:/unused/mcp.js' });
+  const resolve = createClaudeSdkTransport({ owner: execution.userId, mcpServerPath: 'C:/unused/mcp.js' });
   assert.equal(resolve(admission, declaration, invoke)?.windowsProviderHosts, true);
   for (const provenance of [
     { kind: 'local-directory' as const },

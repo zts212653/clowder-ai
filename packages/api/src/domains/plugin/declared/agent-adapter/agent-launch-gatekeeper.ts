@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, posix, resolve } from 'node:path';
+import { isAbsolute, join, posix, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { resolveAccountStoreTopology } from '../../../../config/account-store-topology.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
@@ -108,6 +109,33 @@ export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
   const home = resolve(root, `agent-launch-${randomUUID()}`);
   createWin32PrivateDirectory(home);
   return home;
+}
+
+export async function isAgentReadWorkspaceSeparated(
+  cwd: string,
+  projectRoot: string,
+  protectedPaths: readonly string[],
+) {
+  const workspace = await validateProjectPath(cwd);
+  if (!workspace || !pathsEqual(cwd, workspace)) return false;
+  const { primaryRoot, legacyRoot } = resolveAccountStoreTopology(projectRoot);
+  const roots = [
+    join(primaryRoot, '.cat-cafe'),
+    resolveCatCafeDataRoot(),
+    ...protectedPaths.map((path) => resolve(path)),
+    ...(legacyRoot ? [join(legacyRoot, '.cat-cafe')] : []),
+  ];
+  const physicalRoots = await Promise.all(
+    roots.map((root) =>
+      realpath(root).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return root;
+        throw error;
+      }),
+    ),
+  );
+  return ![...roots, ...physicalRoots].some(
+    (root) => isPathUnderRoots(root, [workspace]) || isPathUnderRoots(workspace, [root]),
+  );
 }
 
 export async function openAgentNativeProfile(

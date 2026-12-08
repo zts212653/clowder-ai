@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, write
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { agentAdapterDeclaration, agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
@@ -268,6 +269,163 @@ test('an admitted action cannot launch a process after the plugin lifecycle revi
     transport('openSession', { sessionId: 'session' }, lifetime, { action: 'openSession', cwd: process.cwd() }),
     /activation changed/,
   );
+});
+
+test('a registered shipped plan admits ordinary native inputs and still rejects unsupported native settings', async (t) => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'registered-native-plan-')));
+  const previousData = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = workspace;
+  const previousRoles = catRegistry.getAllConfigs();
+  const catId = createCatId('planned-native-member-fixture');
+  const ref = { pluginId: 'catalog.native-plan-fixture', contributionId: 'native' };
+  catRegistry.register(catId, {
+    ...previousRoles.opus,
+    id: catId,
+    clientId: 'anthropic',
+    carrier: 'cli',
+    agentProvider: `plugin:${ref.pluginId}/${ref.contributionId}`,
+  });
+  t.after(async () => {
+    if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previousData;
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(previousRoles)) catRegistry.register(id, config);
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const instance = {
+    pluginInstanceId: 'planned-native',
+    pluginId: ref.pluginId,
+    lifecycleState: 'installed',
+    packageDigest: 'fixture-digest',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    configReadiness: 'ready',
+    installedAt: 0,
+    updatedAt: 0,
+    lifecycleRevision: 1,
+  } as const;
+  const packageRecord = {
+    pluginId: instance.pluginId,
+    packageDigest: instance.packageDigest,
+    provenance: { kind: 'catalog', catalogId: ref.pluginId, dependencyClosure: 'shipped' },
+    packageState: 'installed',
+  } as const;
+  const signal = new AbortController().signal;
+  let actions = 0;
+  const access = createAgentAdapterV2Access(
+    {
+      readCurrentAuthority: async () => ({ instance }),
+      snapshot: async () => ({ schemaVersion: 1, packages: [], instances: [] }),
+    },
+    {
+      agentAdapterV2: () =>
+        agentAdapterDeclaration.parse({
+          protocolVersion: 2,
+          adapters: [
+            {
+              id: ref.contributionId,
+              clientId: 'anthropic',
+              carriers: ['cli'],
+              profileScope: 'member',
+              operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
+              launchPlan: [
+                {
+                  id: 'turn',
+                  action: 'startTurn',
+                  executable: { source: 'packageNode', command: 'agent.mjs', nativeInput: { command: 'claude' } },
+                  args: [],
+                  cwd: 'workspace',
+                  transport: 'stdio',
+                },
+              ],
+            },
+          ],
+        }),
+      operationActivationSignal: () => signal,
+      agentAdapterPackageRoot: () => workspace,
+      async invoke(_, action) {
+        if (action.endsWith('.describe')) return { title: 'Planned fixture' };
+        assert.ok(action.endsWith('.openSession'));
+        actions++;
+        return { ok: true, binding: { state: 'pending_first_input' } };
+      },
+    },
+  );
+  const registry = new SessionImplementationRegistry();
+  const stop = access.registerSession(
+    { instance, packageRecord } as Parameters<typeof access.registerSession>[0],
+    registry,
+  );
+  assert.ok(stop);
+  t.after(stop);
+  const provider = registry.resolve(ref, { catId });
+  assert.ok(provider);
+  const open = {
+    sessionId: 'fixture',
+    cwd: workspace,
+    instructions: 'fixture identity',
+    model: 'claude-sonnet',
+    hostOptions: {
+      workingDirectory: workspace,
+      executionAccountProjectRoot: workspace,
+      executionPreferences: {
+        clientId: 'anthropic',
+        carrier: 'cli',
+        configurationSource: 'native_tool',
+        model: 'claude-sonnet',
+        nativeAuthentication: true,
+      },
+    },
+  } as const;
+  assert.equal((await provider.openSession(open, signal)).ok, true);
+  await assert.rejects(
+    provider.openSession(
+      {
+        ...open,
+        sessionId: 'restricted',
+        hostOptions: { ...open.hostOptions, cliConfigArgs: ['--unsupported'] },
+      },
+      signal,
+    ),
+    /原生启动/,
+  );
+  await assert.rejects(
+    provider.openSession(
+      {
+        ...open,
+        sessionId: 'retired-policy',
+        hostOptions: {
+          ...open.hostOptions,
+          toolExecutionPolicy: { mode: 'plugin_native', pluginInstanceId: 'fixture', contributionId: 'legacy' },
+        },
+      },
+      signal,
+    ),
+    /工具策略/,
+  );
+  const controller = new AbortController();
+  let recorded: unknown;
+  await assert.rejects(
+    provider.startTurn(
+      'fixture',
+      {
+        invocation: { invocationId: 'fixture-turn', callbackEnv: {}, mcpServers: [] },
+        prompt: { kind: 'frozen', text: 'fixture message' },
+        hostOptions: {
+          ...open.hostOptions,
+          async beforeProviderLaunch(prepared) {
+            recorded = prepared.message.body;
+            controller.abort(new Error('fixture launch revoked'));
+            return { requestGenerationId: 'fixture-request', generationOrdinal: 1, sessionId: 'fixture' };
+          },
+        },
+      },
+      controller.signal,
+    ),
+    /fixture launch revoked/,
+  );
+  assert.equal(recorded, 'fixture message');
+  assert.equal(actions, 1);
 });
 
 test('a declared direct process starts in a private HOME and retires before exit is observable', async (t) => {

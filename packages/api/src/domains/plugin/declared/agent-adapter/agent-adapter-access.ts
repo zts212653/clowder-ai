@@ -126,6 +126,7 @@ export function createAgentAdapterV2Access(
   >,
   resolveTransport?: ResolveAgentAdapterV2Transport,
   createNativeSession?: typeof createUnifiedSessionGrant,
+  protectedNativeReadRoots?: readonly string[],
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
@@ -312,7 +313,8 @@ export function createAgentAdapterV2Access(
             ? declaredPlans
             : undefined;
         const nativeTransport =
-          !profileScope && (!declaredPlans || launchPlans)
+          (!profileScope || launchPlans?.some(({ configurationSource }) => configurationSource)) &&
+          (!declaredPlans || launchPlans)
             ? resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule)
             : undefined;
         const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
@@ -414,8 +416,12 @@ export function createAgentAdapterV2Access(
             const registered = providers.get(catId);
             if (registered) return registered;
             const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
-            const carrier = catRegistry.tryGet(catId)?.config.carrier;
-            const memberPlans = launchPlans?.filter((plan) => plan.carrier === undefined || plan.carrier === carrier);
+            const role = catRegistry.tryGet(catId)?.config;
+            const memberPlans = launchPlans?.filter(
+              (plan) =>
+                (plan.carrier === undefined || plan.carrier === role?.carrier) &&
+                (plan.configurationSource === undefined || plan.configurationSource === role?.configurationSource),
+            );
             const mcpPlan = memberPlans?.find(
               ({ action, mode, executable }) =>
                 action === 'startTurn' &&
@@ -427,7 +433,12 @@ export function createAgentAdapterV2Access(
               shipped && memberPlans?.length && 'sessionLifetime' in entry && entry.sessionLifetime === 'turn';
             const managed =
               profileScope && memberPlans?.length
-                ? { readOnly: memberPlans.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') }
+                ? {
+                    readOnly: memberPlans.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only'),
+                    nativeLaunch: memberPlans.some(
+                      ({ executable }) => executable.source === 'packageNode' && executable.nativeInput !== undefined,
+                    ),
+                  }
                 : undefined;
             const plannedTransport = memberPlans?.length
               ? createAgentLaunchTransport({
@@ -435,6 +446,7 @@ export function createAgentAdapterV2Access(
                   packageDigest: instance.packageDigest,
                   packageRoot,
                   plans: memberPlans,
+                  protectedNativeReadRoots,
                   managedProfile: profileScope
                     ? {
                         scope: profileScope,
@@ -453,8 +465,8 @@ export function createAgentAdapterV2Access(
               : undefined;
             const sessionTransport: SelectedTransport = {
               transport:
-                nativeTransport ??
                 plannedTransport ??
+                nativeTransport ??
                 ((action, params, signal, context) => {
                   if (
                     ['openSession', 'startTurn', 'input', 'inspectInput', 'inspectSessionContinuity'].includes(action)
@@ -562,7 +574,7 @@ export function createAgentAdapterV2Access(
                     });
                   },
                   catId,
-                  portableRef: nativeTransport ? undefined : key,
+                  portableRef: plannedTransport || !nativeTransport ? key : undefined,
                   applies: 'applies' in entry ? entry.applies : undefined,
                   declaresRemoteHttp: capabilities?.remoteHttp === true,
                   negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
@@ -627,6 +639,7 @@ export function createAgentAdapterV2Access(
               },
               ...(usesSessionInstructions === true ||
               preparedNativeModes.length > 0 ||
+              managed?.nativeLaunch ||
               (managed &&
                 memberPlans?.some(
                   ({ executable }) =>
