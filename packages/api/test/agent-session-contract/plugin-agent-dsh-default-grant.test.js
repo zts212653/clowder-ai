@@ -1,29 +1,33 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { stringify } from 'yaml';
-import { getResolvedCats } from '../dist/config/resolved-cats.js';
-import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { resolveMemberSessionRef } from '../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
+import { getResolvedCats } from '../../dist/config/resolved-cats.js';
+import { freezeExecutionAccountBinding } from '../../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
+import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { resolveMemberSessionRef } from '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
-} from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
-import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
-import { createPluginManagerRuntimeComposition } from '../dist/domains/plugin/index.js';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-access-routes.js';
-import { createAgentRoleWrite } from '../dist/routes/agent-adapters/member-role-routes.js';
-import { catsRoutes } from '../dist/routes/cats.js';
-import { prepareDshDesktopSetup, readDshDesktopSetup } from '../dist/routes/dsh-desktop-setup.js';
-import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
-import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
-import { setup } from './helpers/agent-adapter-archive.js';
+} from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
+import {
+  createDormantPluginRuntimeComposition,
+  createPluginManagerRuntimeComposition,
+} from '../../dist/domains/plugin/index.js';
+import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
+import { createAgentRoleWrite } from '../../dist/routes/agent-adapters/member-role-routes.js';
+import { catsRoutes } from '../../dist/routes/cats.js';
+import { prepareDshDesktopSetup, readDshDesktopSetup } from '../../dist/routes/dsh-desktop-setup.js';
+import { readWindowsJobNamesLinkedTo } from '../../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
 
 const archive = process.env.CLOWDER_DSH_CANDIDATE_ARCHIVE;
 const desktop = process.env.CLOWDER_DSH_TEST_DESKTOP_ROOT;
@@ -43,8 +47,18 @@ test(
     t.diagnostic('DSH Desktop ' + desktopVersion);
 
     const registry = new SessionImplementationRegistry();
-    const { runtime } = await setup(t, registry);
-    const root = runtime.projectRoot;
+    const temp = resolve(tmpdir());
+    const root = await mkdtemp(join(temp, 'dsh-default-grant-'));
+    const runtime = createDormantPluginRuntimeComposition({
+      projectRoot: root,
+      agentSessionImplementations: registry,
+      messageStore: new MessageStore(),
+    });
+    t.after(async () => {
+      await runtime.shutdown();
+      assert.equal(dirname(root), temp);
+      await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 400 });
+    });
     const workspace = join(root, 'workspace');
     const nativeHome = join(root, 'fixture-desktop-home');
     const nativeCwd = join(nativeHome, 'profiles', 'desktop');
@@ -179,6 +193,7 @@ test(
       version: manifest.version,
       pluginId: ref.pluginId,
       distribution: 'bundled',
+      bundledFormat: 'archive',
       archiveUrl,
       packageDigest,
     };
