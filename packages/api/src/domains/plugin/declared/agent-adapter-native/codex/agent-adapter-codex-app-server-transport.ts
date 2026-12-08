@@ -32,10 +32,11 @@ import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
+import { createAgentOpeningProcess } from '../../agent-adapter/agent-opening-process.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
@@ -53,7 +54,6 @@ import {
   readOrdinaryCodexScope,
 } from './agent-adapter-codex-v2-ordinary.js';
 import {
-  codexV2AppServerArgs,
   codexV2SessionScopeKey,
   createPrivateCodexV2Home,
   inspectCodexExecutable,
@@ -243,7 +243,6 @@ async function openSession(
   const cwd = await realpath(gateway.workingDirectory);
   const scopeKey = codexV2SessionScopeKey(cwd, gateway);
   const instructions = params.instructions;
-  let used = false;
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   const waitForActiveWriter =
     context?.action === 'openSession' &&
@@ -252,38 +251,41 @@ async function openSession(
     !context.nativeLaunch?.watcher &&
     !context.nativeLaunch?.live &&
     !context.nativeLaunch?.memoryCuration;
+  const opening = createAgentOpeningProcess({
+    signal,
+    mayReplace:
+      imported && context?.action === 'openSession' && context.requestedNativeSessionId
+        ? () => windowsProviderHostScopeFor(sessionId) === scope && !admitted.has(sessionId)
+        : undefined,
+    async launch(lifetime) {
+      const command = await resolveCodexExecutable(lifetime);
+      if (!command) rejected('native executable unavailable');
+      const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
+      if ((await realpath(gateway.workingDirectory)) !== cwd) rejected('physical workspace changed');
+      const current = resolveCodexV2Gateway(context, params.model);
+      if (
+        codexV2SessionScopeKey(cwd, current) !== scopeKey ||
+        !sameCodexAccountProxyEnvironment(gateway.proxyEnv, current.proxyEnv)
+      )
+        rejected('selected account proxy configuration changed');
+      await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+      if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
+      const host = await scope.take();
+      lifetime.throwIfAborted();
+      observation = createCodexAppServerObservation(home);
+      const process = launchCodexV2Process(host, command, cwd, home, current, (detail) =>
+        failureHandlers.get(sessionId)?.(detail),
+      );
+      return { child: observation.wrap(process), owner: host };
+    },
+  });
   const result = agentAdapterOpenResultSchema.parse(
-    await invokeModule('openSession', { ...params, cwd, waitForActiveWriter }, signal, {
-      async openProcess(request, requested) {
-        if (
-          used ||
-          request.hostSessionId !== sessionId ||
-          request.args.length !== 1 ||
-          request.args[0] !== codexV2AppServerArgs[0]
-        )
-          rejected('native process request exceeds its grant');
-        used = true;
-        const lifetime = AbortSignal.any([signal, requested]);
-        lifetime.throwIfAborted();
-        const command = await resolveCodexExecutable(lifetime);
-        if (!command) rejected('native executable unavailable');
-        const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
-        const host = await scope.take();
-        if ((await realpath(gateway.workingDirectory)) !== cwd) rejected('physical workspace changed');
-        const current = resolveCodexV2Gateway(context, params.model);
-        if (!sameCodexAccountProxyEnvironment(gateway.proxyEnv, current.proxyEnv))
-          rejected('selected account proxy configuration changed');
-        lifetime.throwIfAborted();
-        observation = createCodexAppServerObservation(home);
-        const process = launchCodexV2Process(host, command, cwd, home, current, (detail) =>
-          failureHandlers.get(sessionId)?.(detail),
-        );
-        return observation.wrap(process);
-      },
-    }),
+    await invokeModule('openSession', { ...params, cwd, waitForActiveWriter }, signal, opening.ports).finally(
+      opening.seal,
+    ),
   );
   if (result.ok) {
-    if (!used || result.binding.state !== 'bound') rejected('native process did not bind a thread');
+    if (!opening.opened() || result.binding.state !== 'bound') rejected('native process did not bind a thread');
     admitted.set(sessionId, {
       instructions,
       scopeKey,
@@ -342,10 +344,63 @@ async function openOAuthSession(
     (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
       'off';
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
-  let used = false;
   let processOpened = false;
   let accountScope: string | undefined;
   let accountAuthorized = false;
+  const opening = createAgentOpeningProcess({
+    signal,
+    mayReplace:
+      requested && ordinaryPlan && !context.nativeLaunch?.codexImportedHistory
+        ? () => !accountScope && windowsProviderHostScopeFor(sessionId) === job && !admitted.has(sessionId)
+        : undefined,
+    async launch(lifetime) {
+      processOpened = false;
+      const command = await resolveCodexExecutable(lifetime);
+      if (!command) rejected('native executable unavailable');
+      const current = livePlan
+        ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
+        : watcherPlan
+          ? { ...(await readCodexV2WatcherScope(context, job, params.model)), ...watcherPlan }
+          : ordinaryPlan
+            ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
+            : await readCodexV2OAuthScope(context, params.model, job);
+      if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
+      await context.nativeLaunch?.assertSessionBindingCurrent?.();
+      await ordinaryPlan?.assertLegacyCurrent();
+      await watcherPlan?.assertCurrent();
+      if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
+      const host = await job.take();
+      lifetime.throwIfAborted();
+      const observeServedModel =
+        observationEnabled &&
+        (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true));
+      const codexHome =
+        !background &&
+        !liveScope &&
+        !context.nativeLaunch?.memoryCuration &&
+        typeof current.env.CODEX_HOME === 'string' &&
+        isAbsolute(current.env.CODEX_HOME)
+          ? current.env.CODEX_HOME
+          : undefined;
+      if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
+        observation = createCodexAppServerObservation(codexHome);
+      const process = launchCodexV2AppServer(
+        host,
+        {
+          command,
+          args: current.args,
+          cwd: current.cwd,
+          env: observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
+        },
+        (detail) => failureHandlers.get(sessionId)?.(detail),
+        observeServedModel && observation
+          ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine }
+          : undefined,
+      );
+      processOpened = true;
+      return { child: observation ? observation.wrap(process) : process, owner: host };
+    },
+  });
   const result = agentAdapterOpenResultSchema.parse(
     await invokeModule(
       'openSession',
@@ -365,6 +420,7 @@ async function openOAuthSession(
       },
       signal,
       {
+        ...opening.ports,
         ...(watcher?.bounded && watcherPlan
           ? {
               watcher: watcherOpenPort(
@@ -411,66 +467,12 @@ async function openOAuthSession(
               },
             }
           : {}),
-        async openProcess(request, requestedSignal) {
-          if (
-            used ||
-            request.hostSessionId !== sessionId ||
-            request.args.length !== 1 ||
-            request.args[0] !== 'app-server'
-          )
-            rejected('managed OAuth process request exceeds its grant');
-          used = true;
-          const lifetime = AbortSignal.any([signal, requestedSignal]);
-          lifetime.throwIfAborted();
-          const command = await resolveCodexExecutable(lifetime);
-          if (!command) rejected('native executable unavailable');
-          const current = livePlan
-            ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
-            : watcherPlan
-              ? { ...(await readCodexV2WatcherScope(context, job, params.model)), ...watcherPlan }
-              : ordinaryPlan
-                ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
-                : await readCodexV2OAuthScope(context, params.model, job);
-          if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
-          await context.nativeLaunch?.assertSessionBindingCurrent?.();
-          await ordinaryPlan?.assertLegacyCurrent();
-          await watcherPlan?.assertCurrent();
-          const host = await job.take();
-          lifetime.throwIfAborted();
-          const observeServedModel =
-            observationEnabled &&
-            (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true));
-          const codexHome =
-            !background &&
-            !liveScope &&
-            !context.nativeLaunch?.memoryCuration &&
-            typeof current.env.CODEX_HOME === 'string' &&
-            isAbsolute(current.env.CODEX_HOME)
-              ? current.env.CODEX_HOME
-              : undefined;
-          if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
-            observation = createCodexAppServerObservation(codexHome);
-          const process = launchCodexV2AppServer(
-            host,
-            {
-              command,
-              args: current.args,
-              cwd: current.cwd,
-              env: observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
-            },
-            (detail) => failureHandlers.get(sessionId)?.(detail),
-            observeServedModel && observation
-              ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine }
-              : undefined,
-          );
-          processOpened = true;
-          return observation ? observation.wrap(process) : process;
-        },
       },
-    ),
+    ).finally(opening.seal),
   );
   if (!result.ok) return result;
-  if (!used || result.binding.state !== 'bound') rejected('managed OAuth connection did not observe a native ID');
+  if (!opening.opened() || result.binding.state !== 'bound')
+    rejected('managed OAuth connection did not observe a native ID');
   const { nativeSessionId } = result.binding;
   if (requested && nativeSessionId !== requested) rejected('managed OAuth connection changed the saved native ID');
   signal.throwIfAborted();

@@ -192,6 +192,8 @@ export const agentAdapterProfileFileSchema = agentAdapterFileRequestSchema
 
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
+  /** One replacement of the exact openSession launch, after Host confirms retirement. */
+  replaceProcess?(signal: AbortSignal): Promise<AgentAdapterProcess>;
   acp?: AgentAdapterAcpRuntime;
   /** Execute the admitted control with its optional compaction decision or review update observer. */
   executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;

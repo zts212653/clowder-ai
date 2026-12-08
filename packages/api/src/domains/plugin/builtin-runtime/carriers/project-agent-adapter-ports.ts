@@ -63,6 +63,8 @@ export function projectAgentAdapterPorts(
   if (sessionAction && (legacy || capability?.watcher || capability?.watcherPanel)) ports.watcher = native.watcher;
   if (action === 'startTurn' && capability?.liveCompanion) ports.live = native.live;
   if (action === 'openSession') {
+    const replace = !legacy && native.openProcess && native.replaceProcess?.bind(native);
+    if (replace) ports.replaceProcess = (requested) => replace(scopedSignal(requested));
     const authorize = native.authorizeAccount?.bind(native);
     if (authorize) ports.authorizeAccount = (proof, requested) => authorize(proof, scopedSignal(requested));
   }
