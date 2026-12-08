@@ -94,10 +94,10 @@ export function projectOriginalPreferences(
     ...ports,
     ...(prepare && {
       async prepare(input, signal) {
-        if (input.hostSessionId !== scope.sessionId || input.resumeNativeSessionId !== nativeId)
-          throw new Error('Original ACP configuration is outside its admitted session');
-        const prepared = await prepare.call(ports, input, signal);
-        return { ...prepared, originalPreferences: prepared.originalPreferences ?? (await read(signal)) };
+        const { originalPreferences, ...prepared } = await prepare.call(ports, input, signal);
+        if (prepared.nativeSessionId !== undefined && prepared.nativeSessionId !== nativeId) return prepared;
+        const baseline = originalPreferences ?? (await read(signal));
+        return baseline ? { ...prepared, originalPreferences: baseline } : prepared;
       },
     }),
     ...(acp &&
@@ -105,12 +105,10 @@ export function projectOriginalPreferences(
         acp: {
           ...acp,
           async readConfiguration(hostSessionId, signal) {
-            if (hostSessionId !== scope.sessionId)
-              throw new Error('Original ACP configuration is outside its admitted session');
-            const configuration = await readConfiguration.call(acp, hostSessionId, signal);
-            if (configuration.nativeSessionId !== nativeId)
-              throw new Error('Original ACP configuration is outside its admitted session');
-            return { ...configuration, originalPreferences: configuration.originalPreferences ?? (await read(signal)) };
+          const { originalPreferences, ...configuration } = await readConfiguration.call(acp, hostSessionId, signal);
+          if (configuration.nativeSessionId !== nativeId) return configuration;
+          const baseline = originalPreferences ?? (await read(signal));
+          return baseline ? { ...configuration, originalPreferences: baseline } : configuration;
           },
         },
       }),

@@ -60,8 +60,9 @@ test('the native configuration projection uses the admitted binding in both ACP 
   const signal = new AbortController().signal;
   const projected = { provenance: 'legacy_record', modelOverridden: true, effortOverridden: false };
   const requested = { hostSessionId: scope.sessionId, resumeNativeSessionId: nativeId, instructions: '' };
+  const prepared = { cwd: root };
   const prepare = projectOriginalPreferences(
-    { prepare: async () => ({ cwd: root }) },
+    { prepare: async () => prepared },
     mounted,
     'role',
     'openSession',
@@ -69,10 +70,8 @@ test('the native configuration projection uses the admitted binding in both ACP 
     signal,
   );
   assert.deepEqual(await prepare.prepare(requested, signal), { cwd: root, originalPreferences: projected });
-  await assert.rejects(
-    prepare.prepare({ ...requested, resumeNativeSessionId: 'foreign' }, signal),
-    /outside its admitted session/,
-  );
+  prepared.nativeSessionId = 'foreign';
+  assert.deepEqual(await prepare.prepare(requested, signal), prepared);
   const state = { nativeSessionId: nativeId, preferenceScope: 'local' };
   const acp = projectOriginalPreferences(
     { acp: { readConfiguration: async () => state } },
@@ -87,5 +86,5 @@ test('the native configuration projection uses the admitted binding in both ACP 
     originalPreferences: projected,
   });
   state.nativeSessionId = 'foreign';
-  await assert.rejects(acp.acp.readConfiguration(scope.sessionId, signal), /outside its admitted session/);
+  assert.deepEqual(await acp.acp.readConfiguration(scope.sessionId, signal), state);
 });
