@@ -3,7 +3,10 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { createTappedAcpClient } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-client-helpers.js';
+import { symbols } from 'pino';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { logger } from '../../dist/infrastructure/logger.js';
+import { prepareWindowsProviderHost } from '../../dist/utils/windows-provider-host.js';
 import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
 
@@ -53,20 +56,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `,
   );
-  const failure = Promise.withResolvers();
-  const client = createTappedAcpClient(
-    {
-      command: process.execPath,
-      args: [command],
-      cwd,
-      inheritParentEnv: false,
-      preparedEnv: {
-        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-        OPENAI_API_KEY: secret,
-      },
+  const logs = [];
+  t.mock.method(logger[symbols.streamSym], 'write', (line) => logs.push(line));
+  const client = new AcpClient({
+    command: process.execPath,
+    args: [command],
+    cwd,
+    inheritParentEnv: false,
+    preparedEnv: {
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      OPENAI_API_KEY: secret,
     },
-    () => failure.resolve,
-  );
+    ...(process.platform === 'win32' && { prepareProviderHost: () => prepareWindowsProviderHost({ dataDir: cwd }) }),
+  });
   t.after(async () => {
     await client.close().catch(() => {});
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
@@ -112,9 +114,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return true;
   });
   await assert.rejects(client.setSessionConfigOption(nativeId, 'model', 'close-fixture'), /ACP process exited/);
-  const { message } = await failure.promise;
-  assert.match(message, /fixture child exit/);
-  assert.ok(!message.includes(secret));
+  const diagnostics = logs.join('');
+  assert.match(diagnostics, /fixture child exit/);
+  assert.ok(!diagnostics.includes(secret));
   await acp.release('host-session');
   if (job) {
     assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');

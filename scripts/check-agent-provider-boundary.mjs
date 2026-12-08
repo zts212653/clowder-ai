@@ -8,7 +8,6 @@ const nativeSource = `${apiSource}/domains/plugin/declared/agent-adapter-native/
 // Carry the existing launch compatibility code through the cutover. New agent ports belong in
 // the protocol-neutral adapter layer. Remove entries as the compatibility code moves out.
 const existingNativeLaunchModules = new Set([
-  'agent-adapter-acp-client-helpers.ts',
   'agent-adapter-acp-runtime.ts',
   'agent-adapter-agy-acp-grant.ts',
   'agent-adapter-agy-native-grant.ts',

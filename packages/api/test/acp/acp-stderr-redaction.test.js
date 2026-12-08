@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,8 @@ after(() => {
 
 const { AcpClient } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpClient.js');
 const { logger } = await import('../../dist/infrastructure/logger.js');
+const logFile = logger[symbols.streamSym].streams.find(({ stream }) => stream.fd !== 1).stream;
+if (logFile.fd < 0) await once(logFile, 'ready');
 
 test(`stdio logs and signals capacity without exposing a credential split across stderr chunks`, async (t) => {
   const prefix = `synthetic-value-stdio-`;
