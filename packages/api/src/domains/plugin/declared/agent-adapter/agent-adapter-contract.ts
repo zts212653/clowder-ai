@@ -2,6 +2,7 @@ import { CAT_CARRIERS } from '@cat-cafe/shared';
 import {
   AGENT_ADAPTER_OPTIONAL_OPERATIONS,
   agentAccessModelCatalogSchema,
+  agentAdapterDiscoveryMetadataSchema,
   agentAdapterMcpSchema,
 } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
@@ -135,14 +136,23 @@ export const agentAdapterDescription = z.strictObject({
     .optional(),
 });
 export const agentAdapterDetection = z.strictObject({
+  ...agentAdapterDiscoveryMetadataSchema.shape,
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),
   version: label.optional(),
   reason: z.string().trim().min(1).max(256).optional(),
 });
 const choice = z.strictObject({ label, value });
+const serviceTiers = z
+  .array(z.enum(['standard', 'fast']))
+  .max(2)
+  .optional();
 export const agentAdapterOptions = z.strictObject({
-  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
+  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional(), serviceTiers })).max(256),
   effortOptions: z.array(choice).max(32).optional(),
+  configuredModel: agentAdapterDiscoveryMetadataSchema.shape.configuredModel,
+  configuredEffort: agentAdapterDiscoveryMetadataSchema.shape.configuredEffort,
+  thinkingEnabled: z.boolean().optional(),
+  serviceTiers,
 });
 export const agentAdapterCatalog = agentAccessModelCatalogSchema.strict();
 export const agentAdapterAccount = z.strictObject({

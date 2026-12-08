@@ -283,25 +283,27 @@ it('keeps header getter results fixed after host receipts change, including an u
   }
 });
 
-it('keeps native preference getter results fixed after its form changes without reading before access', async () => {
+it('holds quick-start model values in an existing projection without issuing a catalog read', async () => {
   const { dom, w, action } = await boot();
   try {
     action.mockClear();
     const result = w.eval(`
-      S.nativeSetup = {partners: [{id: 'lazy-partner', runtime: {id: 'test-cli', installed: true}, form: {displayName: 'Lazy', defaultModel: 'original', cliEffort: '', cliConfigArgs: [], accountRef: 'bound-account', configurationSource: 'managed_account'}, selected: true, selectable: true}]};
+      const slot = {
+        id: 'sample-role', roleLabel: 'Sample', selected: true, selectable: true,
+        form: { displayName: 'Sample', defaultModel: 'original', mentionPatterns: '@sample' },
+      };
+      S.nativeSetup = { rows: [{ slot }], detectedRuntimes: [] };
       projectionNeeded = new Set();
       const before = VM.nativeSetup().items[0];
-      const deferred = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
-      const first = before.preferences.model;
-      const discovered = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
-      S.nativeSetup.partners[0].form.defaultModel = 'changed';
-      const after = VM.nativeSetup().items[0];
-      const result = {first, held: before.preferences.model, next: after.preferences.model, deferred, discovered};
+      const first = before.modelInput;
+      slot.form.defaultModel = 'changed';
+      const next = VM.nativeSetup().items[0].modelInput;
+      const catalogs = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
       projectionNeeded = null;
-      result;
+      ({ first, held: before.modelInput, next, catalogs });
     `);
-    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', deferred: 0, discovered: 1 });
-    expect(action.mock.calls.some(([name]) => name === 'memberRuntimeModels')).toBe(false);
+    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', catalogs: 0 });
+    expect(action.mock.calls.some(([name]) => name === 'qsRuntimeModels')).toBe(false);
   } finally {
     dom.window.close();
   }
@@ -2099,7 +2101,9 @@ describe('r136 setting owners through copied views', () => {
   });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
-    action.mockImplementation(async (name) => (name === 'nativeDetect' ? [] : undefined));
+    action.mockImplementation(async (name) =>
+      name === 'nativeDetect' ? { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' } } : undefined,
+    );
     const replay = {
       load: '',
       thread: null,

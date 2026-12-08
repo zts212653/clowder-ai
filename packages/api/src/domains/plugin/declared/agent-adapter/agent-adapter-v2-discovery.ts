@@ -221,7 +221,11 @@ export function createAgentAdapterV2Discovery({
             fresh: input.refresh ?? false,
             ...(input.account ? { account: agentAdapterAccountContext(ref, input.account) } : {}),
           },
-          { signal, lifetime: current.lifetime },
+          {
+            signal,
+            lifetime: current.lifetime,
+            ...(!input.account ? { transportFor: (lifetime) => discoveryTransport(ref, lifetime) } : {}),
+          },
         ),
       );
     },

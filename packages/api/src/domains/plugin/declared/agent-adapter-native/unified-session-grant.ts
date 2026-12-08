@@ -162,6 +162,7 @@ const supportedGrantActions: Partial<Record<AgentAdapterOperation, GrantRequest[
   describe: 'describe',
   detect: 'detect',
   catalog: 'modelCatalog',
+  options: 'modelCatalog',
   openSession: 'openSession',
   startTurn: 'startTurn',
   input: 'input',
@@ -267,6 +268,7 @@ export function createUnifiedSessionGrant({
     ): AgentAdapterNativeRuntime | undefined {
       const action = supportedGrantActions[operation];
       if (!action || !entry.operations.includes(operation)) return;
+      if (operation === 'options' && !entry.operations.includes('catalog')) return;
       lifetime.throwIfAborted();
       const quotaTerminal = context.account?.quotaTerminal;
       if (action === 'quota' && quotaTerminal) {
@@ -283,6 +285,22 @@ export function createUnifiedSessionGrant({
       const native = grant({ ...coordinates, ...context, action, activationSignal: lifetime });
       if (!native && (action === 'openSession' || action === 'startTurn'))
         throw new HostProviderLaunchRejected('当前成员没有可用的原生会话授权。请检查账号、工作区和附件。');
+      const hostOptions = context.hostSession?.hostOptions;
+      if (
+        native &&
+        (action === 'openSession' || action === 'startTurn') &&
+        hostOptions?.executionPreferences?.configurationSource === 'native_tool' &&
+        hostOptions.executionPreferences.nativeAuthentication
+      ) {
+        const savedTier = context.catId ? catRegistry.tryGet(context.catId)?.config.cli?.serviceTier : undefined;
+        return {
+          ...native,
+          launchPreferences: {
+            source: 'native_tool',
+            serviceTier: hostOptions.requestedServiceTier ?? savedTier,
+          },
+        };
+      }
       return native;
     },
     prepareParameters(

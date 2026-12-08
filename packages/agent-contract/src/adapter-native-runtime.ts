@@ -151,8 +151,17 @@ export interface AgentAdapterLiveRuntime {
   atSafeBoundary(kind: 'idle' | 'tool_complete' | 'turn_complete', activeNativeTurn: boolean): Promise<void>;
 }
 
+interface AgentAdapterNativeLaunch {
+  env?: Readonly<Record<string, string>>;
+  serviceTier?: 'standard' | 'fast';
+}
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
+  launchPreferences?: {
+    source: 'native_tool' | 'managed_account';
+    serviceTier?: AgentAdapterNativeLaunch['serviceTier'];
+  };
   acp?: AgentAdapterAcpRuntime;
   /** Read-only operations bound to the admitted member's local account. */
   localSessions?: {
@@ -197,7 +206,7 @@ export interface AgentAdapterNativeRuntime {
     signal: AbortSignal,
   ): Promise<void>;
   run?(
-    input: { hostSessionId: string; args: readonly string[]; stdin?: string },
+    input: { hostSessionId: string; args: readonly string[]; stdin?: string; nativeLaunch?: AgentAdapterNativeLaunch },
     signal: AbortSignal,
   ): Promise<AsyncIterable<{ kind: 'record'; value: unknown } | { kind: 'exit'; code: number | null }>>;
   /** Binds an ACP Worker to the active, verified Host session and tool authority. */

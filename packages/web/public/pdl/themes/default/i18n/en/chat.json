@@ -1,4 +1,39 @@
 {
+  "quickStart": {
+    "showcase": {
+      "threadTitle": "Cat team showcase",
+      "title": "Make your first HTML project together",
+      "subtitle": "Pick a task or edit the prompt. The cats hand off work in this conversation and the workbench opens the finished page.",
+      "joined": "Joined this conversation",
+      "skip": "Skip to chat",
+      "busy": "Starting the showcase",
+      "start": "Start the showcase",
+      "connect": "Choose and connect a workspace",
+      "prompt": "Collaboration task",
+      "relay": "Team handoff",
+      "preview": "Workbench preview",
+      "handoff": "Hand off the work in the order given below. Each member checks the previous contribution and reports the handoff in the conversation. Save the finished work as a single self-contained HTML file with inline CSS and JavaScript, using the exact filename given below. Reply with a Markdown link to that workspace-relative path.",
+      "preset": {
+        "cafe": {
+          "label": "Cat Café · Today's specials",
+          "prompt": "Make today's Cat Café menu with three specials, a flavor filter, and drink details. Make the filters and details operable with a keyboard."
+        },
+        "focus": {
+          "label": "Pomodoro timer and task board",
+          "prompt": "Build a Pomodoro timer and a board for today's tasks. Allow adding and completing tasks and starting, pausing, and resetting the timer. Keep the tasks and timer settings in the current browser."
+        },
+        "ideas": {
+          "label": "Team idea voting board",
+          "prompt": "Create an idea voting board with three starter ideas and a way to add more. Display vote totals and rankings. Allow voting for an idea and retracting a vote."
+        }
+      },
+      "error": {
+        "workspace": "Choose a folder to connect as this conversation’s workspace for saving and previewing HTML.",
+        "send": "The showcase message could not be sent. Try again.",
+        "thread": "The team conversation could not be created or opened. Try again."
+      }
+    }
+  },
   "works": {
     "load": {
       "loading": "Loading works…"
