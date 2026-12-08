@@ -40,7 +40,14 @@ export {
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from './adapter-local-session.js';
+export {
+  type AgentAdapterReviewEvent,
+  type AgentAdapterReviewItem,
+  type AgentAdapterReviewSnapshot,
+  agentAdapterReviewSnapshot,
+} from './adapter-native-review.js';
 export type {
+  AgentAdapterControlObserver,
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,
   AgentAdapterProcess,

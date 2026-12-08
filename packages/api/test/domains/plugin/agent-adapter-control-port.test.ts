@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentAdapterDeclaration, agentAdapterEntries } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterControlObserver,
+  agentAdapterDeclaration,
+  agentAdapterEntries,
+} from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import {
@@ -19,7 +23,7 @@ test('a V2 goal receives only its declared and explicitly granted control', asyn
           id: 'test-control',
           clientId: 'test-control',
           carriers: ['cli'],
-          operations: [...required, 'goal', 'compact'],
+          operations: [...required, 'goal', 'compact', 'review'],
         },
       ],
     }),
@@ -27,7 +31,7 @@ test('a V2 goal receives only its declared and explicitly granted control', asyn
   const operation = new AbortController();
   const worker = new AbortController();
   const granted = {
-    async executeControl(signal: AbortSignal, observe?: (event: unknown) => boolean | Promise<boolean>) {
+    async executeControl(signal: AbortSignal, observe?: AgentAdapterControlObserver) {
       signal.throwIfAborted();
       return observe?.('projected') ?? 'authorized';
     },
@@ -50,6 +54,15 @@ test('a V2 goal receives only its declared and explicitly granted control', asyn
   const compact = projectAgentAdapterPorts(entry, 'compact', operation.signal, granted)!;
   assert.deepEqual(Object.keys(compact), ['executeControl']);
   assert.equal(await compact.executeControl!(worker.signal, (event) => event === 'projected'), true);
+  const review = projectAgentAdapterPorts(entry, 'review', operation.signal, granted)!;
+  const reviewProgress = {
+    status: 'running',
+    runtimeSessionId: 'source',
+    reviewThreadId: 'review',
+    turnId: 'turn',
+    items: [],
+  } as const;
+  assert.deepEqual(await review.executeControl!(worker.signal, () => reviewProgress), reviewProgress);
   operation.abort();
   await assert.rejects(ports.executeControl!(worker.signal), { name: 'AbortError' });
 });

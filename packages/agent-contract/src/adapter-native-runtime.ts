@@ -1,6 +1,7 @@
 import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
 import type { AgentAdapterDetection } from './adapter-declaration.js';
 import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './adapter-local-session.js';
+import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
 interface AgentAdapterAcpConfiguration {
@@ -151,11 +152,15 @@ export interface AgentAdapterLiveRuntime {
   atSafeBoundary(kind: 'idle' | 'tool_complete' | 'turn_complete', activeNativeTurn: boolean): Promise<void>;
 }
 
+export type AgentAdapterControlObserver = (
+  event: unknown,
+) => boolean | AgentAdapterReviewSnapshot | Promise<boolean | AgentAdapterReviewSnapshot>;
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
-  /** Execute the admitted control. An observer can signal completion after receiving its projected events. */
-  executeControl?(signal: AbortSignal, observe?: (event: unknown) => boolean | Promise<boolean>): Promise<unknown>;
+  /** Execute the admitted control with its optional compaction decision or review update observer. */
+  executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;
   /** Read-only operations bound to the admitted member's local account. */
   localSessions?: {
     list?(limit: number, signal: AbortSignal): Promise<AgentAdapterLocalSessionList>;

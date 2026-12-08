@@ -32,7 +32,8 @@ export function projectAgentAdapterPorts(
       action === 'compact' ||
       action === 'capabilitySource' ||
       action === 'status' ||
-      action === 'fork') &&
+      action === 'fork' ||
+      action === 'review') &&
     'clientId' in entry &&
     entry.operations.includes(action)
   ) {
@@ -40,7 +41,9 @@ export function projectAgentAdapterPorts(
     if (!execute) return;
     return {
       executeControl: (requested, observe) =>
-        action === 'compact' ? execute(scopedSignal(requested), observe) : execute(scopedSignal(requested)),
+        action === 'compact' || action === 'review'
+          ? execute(scopedSignal(requested), observe)
+          : execute(scopedSignal(requested)),
     };
   }
 

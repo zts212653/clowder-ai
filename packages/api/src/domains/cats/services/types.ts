@@ -22,6 +22,7 @@ import type {
   RequestGenerationSourceRef,
   SanitizedRequestedRuntimeConfigV1,
 } from '@cat-cafe/shared';
+import type { AgentAdapterReviewItem, AgentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
 import type { Span } from '@opentelemetry/api';
 import type { RuntimeProviderProfile } from '../../../config/account-resolver.js';
 import type { AcpVariantConfig } from '../../../config/cat-config-loader.js';
@@ -756,26 +757,8 @@ export interface ProviderNativeReviewRequest {
   readonly delivery: 'inline' | 'detached';
 }
 
-export interface ProviderNativeReviewItem {
-  readonly id: string;
-  readonly kind: 'mode_entered' | 'message' | 'mode_exited';
-  readonly text: string;
-  readonly completedAt: number;
-}
-
-/** Provider-neutral review lifecycle; raw app-server turn/item shapes stop in the adapter. */
-export interface ProviderNativeReview {
-  readonly status: 'running' | 'completed' | 'failed';
-  readonly runtimeSessionId: string;
-  readonly reviewThreadId: string;
-  readonly turnId: string;
-  readonly items: readonly ProviderNativeReviewItem[];
-  readonly result?: {
-    readonly status: 'completed' | 'failed';
-    readonly summary?: string;
-    readonly errorCode?: string;
-  };
-}
+export type ProviderNativeReviewItem = AgentAdapterReviewItem;
+export type ProviderNativeReview = AgentAdapterReviewSnapshot;
 
 export type ProviderNativeAvailability<T extends object> =
   | ({ readonly availability: 'available' } & T)
