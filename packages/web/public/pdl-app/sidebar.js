@@ -80,28 +80,29 @@ function sidebarData() {
 function sidebarOwner() {
   return sidebarOwnerValue;
 }
-// Sidebar search (the navFind popup, query CS.navQ): finds threads by title, id and project path;
-// a feature number (f123) matches whole words and the board items tagged with it.
-function sidebarMatch(t, query) {
-  const q = (query || '').trim().toLowerCase();
-  if (!q) return true;
-  const title = t.title || '';
+// Feature-number searches share the same whole-word and backlog matches in both read sources.
+function sidebarSearchCriteria(query) {
   const featureNumber = /^f\s*0*(0|[1-9]\d*)$/i;
-  const number = featureNumber.exec(q)?.[1];
-  if (!number) return (title + ' ' + t.id + ' ' + t.projectPath).toLowerCase().includes(q);
-  const board = chatDataSnapshot.project && chatDataSnapshot.project.board;
-  return (
-    new RegExp('\\bf\\s*0*' + number + '\\b', 'i').test(title) ||
-    (!!board &&
-      board.items.some(function (item) {
-        return (
-          item.id === t.backlogItemId &&
-          item.tags.some(function (tag) {
-            return featureNumber.exec(tag)?.[1] === number;
-          })
-        );
-      }))
-  );
+  const number = featureNumber.exec(query)?.[1];
+  const titlePattern = number ? new RegExp('\\bf\\s*0*' + number + '\\b', 'i') : null;
+  const backlogIds = number
+    ? (chatDataSnapshot.project?.board?.items || [])
+        .filter(function (item) {
+          return item.tags?.some(function (tag) { return featureNumber.exec(tag)?.[1] === number; });
+        })
+        .map(function (item) { return item.id; })
+    : [];
+  const text = query.toLowerCase();
+  return {
+    number,
+    backlogIds,
+    matches: function (thread) {
+      const title = thread.title || '';
+      return titlePattern
+        ? titlePattern.test(title) || backlogIds.includes(thread.backlogItemId)
+        : (title + ' ' + thread.id + ' ' + thread.projectPath).toLowerCase().includes(text);
+    },
+  };
 }
 function sidebarSubmit(m) {
   const ids = Object.keys(m.sel).filter(function (id) {
@@ -134,14 +135,15 @@ function sidebarSubmit(m) {
   });
 }
 async function sidebarModalOpen(d) {
-  if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
+  if (!d.matches && sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
   if (!sidebarOwner() && (await chatAction('sidebarRead')) === false) return;
   const groups = sidebarOwner().preferences.groups;
   CS.modal = {
     kind: d.v,
     id: d.id,
     gid: d.gid,
-    sel: {},
+    sel: Object.fromEntries((d.matches || []).map(function (row) { return [row.id, true]; })),
+    matches: d.matches,
     cats: [],
     messageIds: [],
     groups: groups.map(function (g) {
@@ -149,12 +151,6 @@ async function sidebarModalOpen(d) {
     }),
   };
   if (d.id) CS.modal.sel[d.id] = true;
-  if (CS.f['org-preset']) {
-    CS.f['org-preset'].forEach(function (id) {
-      CS.modal.sel[id] = true;
-    });
-    delete CS.f['org-preset'];
-  }
   CS.f['org-to'] = d.gid || (groups[0] ? groups[0].id : '');
   CS.f['org-q'] = '';
   CS.f['org-name'] = '';
@@ -540,16 +536,8 @@ function bindSidebar() {
       locateNode('gid', group.id, { at: 'start', ring: false });
     }
   };
-  A.cafeSearchOrg = async function () {
-    if (sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
-    CS.f['org-preset'] = sidebarData()
-      .threads.filter(function (t) {
-        return !t.deletedAt && !t.systemKind && sidebarMatch(t, CS.navQ);
-      })
-      .map(function (t) {
-        return t.id;
-      });
-    return sidebarModalOpen({ v: 'org' });
+  A.cafeSearchOrg = function () {
+    return sidebarModalOpen({ v: 'org', matches: VM.navFind().items });
   };
   // a thread dropped on a section (to = group id, '' = no group) or on a row (target; after = below it in a manual group, onto an ungrouped row = a new group)
   A.cafeThreadMove = async function (d) {
@@ -610,10 +598,11 @@ function bindSidebar() {
   };
   VM.navFind = function () {
     const q = (CS.navQ || '').trim().slice(0, 200);
+    const criteria = sidebarSearchCriteria(q);
     const hits = new Map(
       q
         ? sidebarData().threads.filter(function (t) {
-            return t.id !== 'default' && !t.deletedAt && !t.systemKind && sidebarMatch(t, q);
+            return t.id !== 'default' && !t.deletedAt && !t.systemKind && criteria.matches(t);
           }).map(function (t) { return [t.id, t]; })
         : [],
     );
@@ -656,8 +645,21 @@ function bindSidebar() {
       const controller = new AbortController();
       searchRequest = controller;
       try {
-        const result = await chatPort.get('/api/threads', { view: 'sidebar', q }, { signal: controller.signal });
-        if (!controller.signal.aborted) remoteSearch = { q, items: result.threads };
+        const criteria = sidebarSearchCriteria(q);
+        // Keep each batch within the existing API's count and query length limits.
+        const size = 32;
+        const backlogQueries = Array.from({ length: Math.ceil(criteria.backlogIds.length / size) }, function (_, page) {
+          return { backlogItemIds: criteria.backlogIds.slice(page * size, (page + 1) * size).join(',') };
+        });
+        const results = await Promise.all(
+          [{ q: criteria.number || q }].concat(backlogQueries).map(function (params) {
+            return chatPort.get('/api/threads', { view: 'sidebar', ...params }, { signal: controller.signal });
+          }),
+        );
+        if (!controller.signal.aborted) {
+          const items = results.flatMap(function (result) { return result.threads; });
+          remoteSearch = { q, items: criteria.number ? items.filter(criteria.matches) : items };
+        }
       } catch {
         if (!controller.signal.aborted) remoteSearch = { q, items: [], failed: true };
       }
@@ -895,7 +897,7 @@ function bindSidebar() {
     };
   };
   MODALS.org = function (m) {
-    const all = sidebarData().threads.filter(function (t) {
+    const all = m.matches || sidebarData().threads.filter(function (t) {
         return t.id !== 'default' && !t.deletedAt && !t.systemKind;
       }),
       opts = (m.newName ? [{ v: 'new', label: m.newName, pending: true }] : []).concat(

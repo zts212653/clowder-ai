@@ -3272,6 +3272,58 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('preserves whole-feature and backlog matches on the folded history search', async () => {
+    const older = { id: 'title-match', title: 'Repair F 00123', projectPath: '/work', lastActiveAt: 5 };
+    const unrelated = { ...older, id: 'longer-number', title: 'Next F1234' };
+    const linked = { ...older, id: 'board-match', title: 'Delivery', backlogItemId: 'card-123', lastActiveAt: 4 };
+    const { dom, w, action, port } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      { sidebarOwner: { preferences: { groups: [] }, labels: [] } },
+      (fixture) => {
+        const get = fixture.get;
+        fixture.get = vi.fn(async (path, params) => {
+          if (path !== '/api/threads') return get(path, params);
+          if (params?.backlogItemIds === 'card-123') return { threads: [linked] };
+          return { threads: params?.q === '123' ? [older, unrelated] : [unrelated] };
+        });
+      },
+      {},
+      { board: { items: [{ id: 'card-123', title: 'Original planning item', tags: ['F00123'] }] } },
+    );
+    try {
+      const snapshot = w.eval('sidebarData()');
+      const recent = snapshot.threads[0];
+      w.clowderChat.pushSidebar({
+        ...snapshot,
+        threads: Array.from({ length: 32 }, (_, i) => ({ ...recent, id: 'recent-' + i })),
+        hasOlderThreads: true,
+        olderThreadCount: 176,
+      });
+      action.mockClear();
+      w.eval('A.searchOpen()');
+      const input = w.document.querySelector('#nav-q') as HTMLInputElement;
+      input.value = 'F123';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await vi.waitFor(() =>
+        expect(w.eval('VM.navFind().items.map((t) => t.id)')).toEqual(['title-match', 'board-match']),
+      );
+      expect(port.get).toHaveBeenCalledWith('/api/threads', { view: 'sidebar', q: '123' }, expect.anything());
+      expect(port.get).toHaveBeenCalledWith(
+        '/api/threads',
+        { view: 'sidebar', backlogItemIds: 'card-123' },
+        expect.anything(),
+      );
+      await w.eval('A.cafeSearchOrg()');
+      expect(w.eval('CS.modal.sel')).toEqual({ 'title-match': true, 'board-match': true });
+      expect(action).not.toHaveBeenCalledWith('sidebarLoadEarlier', expect.anything(), undefined);
+      expect(w.eval('sidebarData().threads.length')).toBe(32);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('closes the inbox when moving to another main page', async () => {
     const { dom, w } = await boot();
     try {
