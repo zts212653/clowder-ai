@@ -1181,9 +1181,11 @@ export function createAgentLaunchTransport({
         if (active.size === 0) processes.delete(sessionId);
       },
     });
+    const executionPreferences = context.nativePreferences?.executionPreferences;
     const configuresSavedAcp =
       context.action === 'startTurn' &&
       savedAcp &&
+      executionPreferences &&
       scopedPlans.some(
         ({ frozenStdin }) =>
           frozenStdin?.controlMethods?.includes('readConfiguration') &&
@@ -1196,7 +1198,7 @@ export function createAgentLaunchTransport({
           ? {
               ...params,
               preferences: {
-                model: context.nativePreferences?.executionPreferences?.model,
+                model: executionPreferences.model,
                 effort: context.nativeSettings?.nativeReasoningEffort,
               },
             }
