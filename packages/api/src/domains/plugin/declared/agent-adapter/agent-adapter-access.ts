@@ -745,8 +745,8 @@ export function createAgentAdapterV2Access(
               ),
               get contextIdentity() {
                 if (lifetime.aborted) return undefined;
-                if (shipped && role && 'contextCarrier' in entry && entry.contextCarrier)
-                  return { provider: role.clientId, carrier: entry.contextCarrier };
+                if (shipped && 'contextCarrier' in entry && entry.contextCarrier)
+                  return { provider: entry.clientId, carrier: entry.contextCarrier };
                 return contextIdentity;
               },
               ...(memberPlans?.some(

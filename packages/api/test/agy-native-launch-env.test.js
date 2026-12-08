@@ -54,8 +54,8 @@ test('isolated OAuth preserves configured proxy values without importing account
     },
     () => {
       const env = isolatedOAuthEnv('/isolated/profile');
-      // Windows shares one value between differently-cased variable names.
-      for (const key of Object.keys(proxies)) assert.equal(env[key], process.env[key], key);
+      const proxyEntries = (input) => Object.entries(input).filter(([key]) => /^(http|https|all|no)_proxy$/i.test(key));
+      assert.deepEqual(proxyEntries(env), proxyEntries(process.env));
       assert.equal(env.HOME, '/isolated/profile');
       assert.equal(env.GEMINI_API_KEY, null);
       assert.equal(env.GOOGLE_APPLICATION_CREDENTIALS, null);
