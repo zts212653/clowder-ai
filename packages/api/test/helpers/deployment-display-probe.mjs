@@ -1,6 +1,6 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 import { ENV_VARS } from '../../dist/config/env-registry.js';
-import { CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS } from '../../dist/domains/cats/services/agents/providers/codex-app-approval-routing.js';
+import { CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS } from '../../dist/domains/cats/services/agents/invocation/github-write-routing.js';
 import { QUEST_TASKS } from '../../dist/domains/cats/services/first-run-quest/quest-blocks.js';
 import { LEGACY_BUNDLED_MANIFESTS } from '../../dist/domains/plugin/legacy-bundled-manifests.js';
 import { DEFAULT_SIGNAL_NOTIFICATIONS } from '../../dist/domains/signals/config/notifications-loader.js';

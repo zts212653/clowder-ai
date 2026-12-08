@@ -326,7 +326,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
     session: Extract<Contract.OpenSessionResult, { ok: true }>,
     onRecallInputUpdate: InvokeOptions['onRecallInputUpdate'],
   ): AsyncIterable<AgentMessage> {
+    let cancellationRequested = false;
+    let finished = false;
     const cancel = () => {
+      if (cancellationRequested) return;
+      cancellationRequested = true;
       this.close(live);
       void this.input.provider
         .cancelTurn(live.sessionId, live.turn, 'abort')
@@ -338,7 +342,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
     try {
       while (true) {
         const next = await iterator.next();
-        if (next.done) return;
+        if (next.done) {
+          finished = true;
+          return;
+        }
         const event = next.value;
         const nativeTurnId = event.scope === 'turn' ? event.turn.nativeTurnId : event.nativeTurnRef;
         if (
@@ -349,6 +356,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
           this.input.log?.warn('Ignoring session event outside the active session or turn');
           continue;
         }
+        finished = event.type === 'done';
         await this.observe(next.value, live);
         if (next.value.type === 'native_bound')
           session.binding = { state: 'bound', nativeSessionId: next.value.nativeSessionId };
@@ -363,6 +371,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }
     } finally {
       signal.removeEventListener('abort', cancel);
+      if (!finished) cancel();
       await iterator.return?.();
     }
   }

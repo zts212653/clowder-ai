@@ -128,12 +128,12 @@ for (const [provider, invoke] of Object.entries(providers)) {
 }
 
 test('Codex in the default workspace uses the existing global MCP policy with a separate execution directory', async (t) => {
-  const { captureCodexMcpInput } = await import('../dist/domains/cats/services/agents/providers/codex-mcp-input.js');
+  const { captureNativeMemberMcp } = await import('../dist/config/capabilities/resolved-member-mcp.js');
   const f = fixture(t);
   putConfig(f.main, [managed({ globalEnabled: false })]);
   putConfig(f.project, [managed()]);
-  const implicit = await captureCodexMcpInput('codex', f.project, true);
-  const explicit = await captureCodexMcpInput('codex', f.project);
+  const implicit = await captureNativeMemberMcp('codex', f.project, true);
+  const explicit = await captureNativeMemberMcp('codex', f.project);
   const collabEnabled = (plan) => plan.servers.some((server) => server.name === 'cat-cafe-collab' && server.enabled);
   assert.equal(collabEnabled(implicit), false);
   assert.equal(collabEnabled(explicit), true);

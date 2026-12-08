@@ -1105,7 +1105,7 @@ export interface AgentServiceOptions {
     'capabilityId' | 'pluginId' | 'isCurrent'
   >[];
   frozenNativeMcpConfig?: import('../../../config/capabilities/native-mcp-plan.js').ProviderMcpConfigPlan;
-  frozenCodexMcpInput?: import('./agents/providers/codex-mcp-input.js').CodexMcpInputPlan;
+  frozenCodexMcpInput?: import('../../../config/capabilities/resolved-member-mcp.js').NativeMemberMcpPlan;
   codexOrdinaryNativeProfile?: ReturnType<
     typeof import('../../../config/native-accounts/codex-ordinary-native-profile.js').captureCodexOrdinaryNativeProfile
   >;

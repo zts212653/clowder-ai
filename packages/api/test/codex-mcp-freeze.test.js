@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
-import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { callMcpProbe, writeMcpProbe } from './helpers/mcp-probe.js';
 
@@ -116,7 +116,7 @@ for (const source of ['capabilities', 'http-bearer', 'plugin-mcp']) {
             ]
           : [],
     };
-    const frozen = await withInvocationPluginMcpView(() => captureCodexMcpInput(id, project), view, {
+    const frozen = await withInvocationPluginMcpView(() => captureNativeMemberMcp(id, project), view, {
       kind: 'member',
       projectRoot: project,
       memberCatId: id,

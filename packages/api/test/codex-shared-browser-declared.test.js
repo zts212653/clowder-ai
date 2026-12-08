@@ -7,7 +7,7 @@ import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocat
 import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
 import { SHARED_BROWSER_HTTP_PATH } from '../dist/domains/browser/shared-browser-descriptor.js';
 import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
-import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import './helpers/setup-cat-registry.js';
 
 function fixture(t) {
@@ -71,7 +71,7 @@ test('Codex shared-browser nomination declares the active HTTP alias and disable
   const { root, callback } = fixture(t);
   const config = await withInvocationPluginMcpView(
     async () => {
-      const frozen = await captureCodexMcpInput('codex', root);
+      const frozen = await captureNativeMemberMcp('codex', root);
       assert.ok(frozen.available);
       const sources = prepareNativeMemberMcpSources(frozen, callback);
       assert.ok(sources.playwright.enabled);

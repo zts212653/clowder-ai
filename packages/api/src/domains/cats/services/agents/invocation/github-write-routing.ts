@@ -1,17 +1,4 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
-export type CodexApprovalSurface = 'interactive' | 'unavailable';
-
-/** Raw member preferences cannot grant Apps write approval, including through inline parent tables. */
-export function isReservedCodexAppApprovalConfigKey(key: string): boolean {
-  const path = key.split('.');
-  if (path[0] !== 'apps') return false;
-  return (
-    path.length <= 2 ||
-    path.at(-1) === 'default_tools_approval_mode' ||
-    path.at(-1) === 'approval_mode' ||
-    ((path[2] === 'tools' || path[2] === 'links') && path.length <= 4)
-  );
-}
 
 export const CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS = `# ${deploymentDefaults.brand.displayName} GitHub routing
 
@@ -27,7 +14,7 @@ This host has no interactive approval surface for GitHub App write confirmations
 
 export function appendCatCafeGithubWriteRouting(
   developerInstructions: string,
-  approvalSurface: CodexApprovalSurface,
+  approvalSurface: 'interactive' | 'unavailable',
 ): string {
   const base = `${developerInstructions.trimEnd()}\n\n${CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS}\n`;
   if (approvalSurface !== 'unavailable') return base;

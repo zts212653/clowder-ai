@@ -1,28 +1,19 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../domains/browser/shared-browser-descriptor.js';
+import { SHARED_BROWSER_RESOLVER } from '../../domains/browser/shared-browser-descriptor.js';
 import { createModuleLogger } from '../../infrastructure/logger.js';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   expandManagedMcpNamesForUserMerge,
   MCP_CALLBACK_ENV_KEYS,
-  resolveCatCafeNodeCommand,
-  resolvePencilCommand,
-  resolveServersForCat,
   summarizeMcpInjection,
 } from './capability-orchestrator.js';
-import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from './invoke-capability-root.js';
-import { observeInvocationMcpSource, readInvocationMcpConfig, readInvocationMcpFile } from './invoke-mcp-config.js';
-import {
-  bindManagedMcpStdioConfig,
-  materializeNativeMcpHttp,
-  resolveManagedMcpEntrypoint,
-} from './managed-mcp-config.js';
-import { resolveWorkspaceRoot } from './mcp-config-adapters.js';
-import { isManagedCatCafeSplit, isRetiredHostMcpDescriptor } from './mcp-constants.js';
+import { observeInvocationMcpSource, readInvocationMcpFile } from './invoke-mcp-config.js';
+import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from './managed-mcp-config.js';
+import { isRetiredHostMcpDescriptor } from './mcp-constants.js';
 import { captureMcpEnvironment } from './mcp-environment-capture.js';
-import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from './mcp-launch-paths.js';
-import { bindPluginMcpEnvironment, pluginMcpEnvironment } from './plugin-mcp-environment.js';
+import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
+import { resolveMemberMcp } from './resolved-member-mcp.js';
 import { isRetiredGithubMcpConfigEntry } from './retired-github-mcp.js';
 
 const log = createModuleLogger('provider-mcp-config');
@@ -70,94 +61,44 @@ export async function captureProviderMcpConfig(input: {
 }): Promise<ProviderMcpConfigPlan> {
   const distDir = dirname(input.mcpServerPath);
   const binaryProjectRoot = resolve(distDir, '../../..');
-  const capabilitiesProjectRoot = await resolveInvokeCapabilityRoot(binaryProjectRoot);
   const catId = input.callbackEnv.CAT_CAFE_CAT_ID;
 
-  const catCafeEnvEntries = catCafeEnvironment(input, {
-    ALLOWED_WORKSPACE_DIRS: resolveWorkspaceRoot(input.workingDirectory),
+  const { servers, resolved, allowedWorkspaceDirs, configuredNames, managedNames } = await resolveMemberMcp({
+    binaryRoot: binaryProjectRoot,
+    catId,
+    workingDirectory: input.workingDirectory,
   });
-
+  const catCafeEnvEntries = catCafeEnvironment(input, { ALLOWED_WORKSPACE_DIRS: allowedWorkspaceDirs });
   const mcpServers: Record<string, Record<string, unknown>> = {};
-  const managedMcpServerNames = new Set<string>();
   const suppressed: Record<string, { url?: string }> = {};
   const pluginMcpServerNames: string[] = [];
   const catCafeMcpServerNames: string[] = [];
-  let resolved = false;
-  try {
-    // F249: Project config is the single truth source for MCP resolution.
-    // Try project first; fall back to global for uninitialized projects.
-    const {
-      config: capConfig,
-      configSourceRoot,
-      accessScope,
-    } = readInvocationMcpConfig(capabilitiesProjectRoot, input.workingDirectory);
-    if (capConfig && catId) {
-      if (input.provider === 'kimi') {
-        // Retired or unusable descriptors may be absent from resolveServersForCat.
-        // Their host-owned names must still exclude stale project definitions.
-        for (const cap of capConfig.capabilities) {
-          if (cap.type === 'mcp') managedMcpServerNames.add(cap.id.replace(/:/g, '__'));
-        }
-      }
-      for (const s of resolveServersForCat(capConfig, catId, { accessScope })) {
-        managedMcpServerNames.add(s.name);
-        if (!s.enabled) {
-          suppressed[s.name] = s.transport === 'streamableHttp' && s.url ? { url: s.url } : {};
-          continue;
-        }
-        if (isManagedCatCafeSplit(s)) {
-          const ep = CAT_CAFE_SPLIT_ENTRYPOINTS.get(s.name)!;
-          const epPath = resolveManagedMcpEntrypoint(ep);
-          if (existsSync(epPath)) {
-            catCafeMcpServerNames.push(s.name);
-            mcpServers[s.name] = {
-              command: resolveCatCafeNodeCommand(),
-              args: [epPath],
-              env: catCafeEnvEntries,
-            };
-          }
-        } else if (s.resolver === 'pencil') {
-          const pencil = await resolvePencilCommand({ projectRoot: configSourceRoot });
-          if (pencil) mcpServers[s.name] = { command: pencil.command, args: pencil.args };
-        } else if (s.resolver === SHARED_BROWSER_RESOLVER) {
-          // F333: pinned stdio; materializeNativeMcpHttp below nominates it to the shared HTTP route.
-          mcpServers[s.name] = sharedBrowserStdioServer();
-        } else if (s.transport === 'streamableHttp' && s.url) {
-          const entry: Record<string, unknown> = { type: 'http', url: s.url };
-          if (s.headers && Object.keys(s.headers).length > 0)
-            entry.headers = captureMcpEnvironment({ headers: s.headers }).headers;
-          mcpServers[s.name] = entry;
-        } else if (s.command) {
-          const workingDir = resolveMcpWorkingDir(s.workingDir, configSourceRoot);
-          const entry: Record<string, unknown> = {
-            command: resolveMcpCommand(s.command, workingDir, configSourceRoot),
-            args: resolveMcpArgs(s.args, workingDir, configSourceRoot),
-          };
-          const environment = pluginMcpEnvironment(s, input.callbackEnv);
-          if (environment && Object.keys(environment).length > 0) entry.env = environment;
-          if (s.source === 'plugin' && environment?.CLOWDER_PLUGIN_ACTION_TOKEN) pluginMcpServerNames.push(s.name);
-          if (workingDir) entry.cwd = workingDir;
-          mcpServers[s.name] = entry;
-        }
-      }
-      resolved = true;
+  for (const server of servers) {
+    if (!server.enabled) {
+      if (!server.unavailable)
+        suppressed[server.name] = server.transport === 'streamableHttp' && server.url ? { url: server.url } : {};
+      continue;
     }
-  } catch {
-    // best-effort fallback below
-  }
-  assertMappedCapabilitySource(resolved, binaryProjectRoot, capabilitiesProjectRoot);
-  if (!resolved) {
-    for (const [name, ep] of CAT_CAFE_SPLIT_ENTRYPOINTS) {
-      const epPath = resolveManagedMcpEntrypoint(ep);
-      if (existsSync(epPath)) {
-        catCafeMcpServerNames.push(name);
-        mcpServers[name] = {
-          command: resolveCatCafeNodeCommand(),
-          args: [epPath],
-          env: catCafeEnvEntries,
-        };
-      }
+    if (server.transport === 'streamableHttp' && server.url) {
+      mcpServers[server.name] = { type: 'http', url: server.url, ...(server.headers && { headers: server.headers }) };
+      continue;
     }
+    if (server.catCafe) catCafeMcpServerNames.push(server.name);
+    if (server.plugin) pluginMcpServerNames.push(server.name);
+    const env = server.catCafe
+      ? catCafeEnvEntries
+      : server.plugin
+        ? bindPluginMcpEnvironment(server.env ?? {}, input.callbackEnv)
+        : server.env;
+    mcpServers[server.name] = {
+      command: server.command,
+      args: server.args,
+      ...(env && Object.keys(env).length && { env }),
+      ...(server.workingDir &&
+        !server.catCafe &&
+        server.resolver !== 'pencil' &&
+        server.resolver !== SHARED_BROWSER_RESOLVER && { cwd: server.workingDir }),
+    };
   }
   // Merge user project .mcp.json: include user-owned servers (e.g.
   // `filesystem`) that are NOT managed by capabilities.json. Our managed
@@ -166,7 +107,8 @@ export async function captureProviderMcpConfig(input: {
   if (input.workingDirectory) {
     try {
       const excludedMcpServerNames = expandManagedMcpNamesForUserMerge([
-        ...managedMcpServerNames,
+        ...managedNames,
+        ...(input.provider === 'kimi' ? configuredNames : []),
         ...Object.keys(mcpServers),
         ...(input.provider === 'kimi' ? CAT_CAFE_SPLIT_ENTRYPOINTS.keys() : []),
       ]);

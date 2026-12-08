@@ -14,7 +14,7 @@ import {
   bindSessionCredentialFile,
   prepareSessionCredentialFile,
 } from '../../dist/config/capabilities/mcp-session-credentials.js';
-import { captureCodexMcpInput } from '../../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
+import { captureNativeMemberMcp } from '../../dist/config/capabilities/resolved-member-mcp.js';
 import { resolveProviderMcpConfig } from '../helpers/native-mcp-resolution.js';
 
 test('packaged first-party entrypoints retain callback binding across two ACP sessions and a resume', async (t) => {
@@ -157,7 +157,7 @@ for (const provider of ['native', 'codex']) {
       rmSync(root, { recursive: true, force: true });
     });
     if (provider === 'codex') {
-      const plan = await captureCodexMcpInput('codex', root);
+      const plan = await captureNativeMemberMcp('codex', root);
       const server = plan.servers.find((entry) => entry.name === 'cat-cafe-collab');
       assert.ok(server);
       assert.equal(

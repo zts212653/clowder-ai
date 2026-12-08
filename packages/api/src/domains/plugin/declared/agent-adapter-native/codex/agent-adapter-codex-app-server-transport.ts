@@ -24,7 +24,7 @@ import {
 } from '../../../../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
-import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
+import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/invocation/github-write-routing.js';
 import {
   launchWithVerifiedMessageImages,
   VerifiedMessageImageError,

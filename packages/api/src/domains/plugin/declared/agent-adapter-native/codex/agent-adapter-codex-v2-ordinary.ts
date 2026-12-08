@@ -14,7 +14,7 @@ import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
-import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
+import { captureNativeMemberMcp } from '../../../../../config/capabilities/resolved-member-mcp.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import { readAgentAssetPaths, refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
@@ -83,7 +83,7 @@ export function captureOrdinaryCodexOptions(
     return {
       codexOrdinaryNativeProfile,
       ...(!liveCompanion && !watcher && mcpSupport !== false
-        ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory, usesDefaultWorkspace) }
+        ? { frozenCodexMcpInput: await captureNativeMemberMcp(catId, workingDirectory, usesDefaultWorkspace) }
         : {}),
     };
   };
@@ -224,7 +224,7 @@ export async function planOrdinaryCodexProcess(
     if (!legacyProjection) return;
     const catId = scope.execution.catId;
     if (!ordinaryCodexRole(catId)) rejected('ordinary Codex role is no longer active');
-    const current = await captureCodexMcpInput(catId, cwd, mcp?.globalPolicy);
+    const current = await captureNativeMemberMcp(catId, cwd, mcp?.globalPolicy);
     const currentLegacy = current.servers.find((server) => server.enabled && server.name === 'node_repl');
     if (!currentLegacy || !(await legacyProjection.isCurrent(currentLegacy)))
       rejected('the approved legacy Node REPL configuration changed before launch');

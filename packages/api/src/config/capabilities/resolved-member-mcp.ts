@@ -2,75 +2,86 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
-import {
-  resolveBinaryRoot,
-  resolvePencilCommand,
-  resolveServersForCat,
-} from '../../../../../config/capabilities/capability-orchestrator.js';
-import {
-  assertMappedCapabilitySource,
-  resolveInvokeCapabilityRoot,
-} from '../../../../../config/capabilities/invoke-capability-root.js';
-import { readInvocationMcpConfig } from '../../../../../config/capabilities/invoke-mcp-config.js';
-import { resolveManagedMcpEntrypoint } from '../../../../../config/capabilities/managed-mcp-config.js';
-import { resolveWorkspaceRoot } from '../../../../../config/capabilities/mcp-config-adapters.js';
-import {
-  CAT_CAFE_SPLIT_ENTRYPOINTS,
-  isManagedCatCafeSplit,
-  resolveCatCafeNodeCommand,
-} from '../../../../../config/capabilities/mcp-constants.js';
-import {
-  resolveMcpArgs,
-  resolveMcpCommand,
-  resolveMcpWorkingDir,
-} from '../../../../../config/capabilities/mcp-launch-paths.js';
-import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
-import { resolveEnvReferences } from '../../../../../utils/env-references.js';
-import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
-import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../../../browser/shared-browser-descriptor.js';
+import { resolveBinaryRoot, resolvePencilCommand, resolveServersForCat } from './capability-orchestrator.js';
+import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from './invoke-capability-root.js';
+import { readInvocationMcpConfig } from './invoke-mcp-config.js';
+import { resolveManagedMcpEntrypoint } from './managed-mcp-config.js';
+import { resolveWorkspaceRoot } from './mcp-config-adapters.js';
+import { CAT_CAFE_SPLIT_ENTRYPOINTS, isManagedCatCafeSplit, resolveCatCafeNodeCommand } from './mcp-constants.js';
+import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from './mcp-launch-paths.js';
+import { pluginMcpEnvironment } from './plugin-mcp-environment.js';
+import { resolveEnvReferences } from '../../utils/env-references.js';
+import { findMonorepoRoot } from '../../utils/monorepo-root.js';
+import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../domains/browser/shared-browser-descriptor.js';
 
-type CapturedCodexMcpServer = McpServerDescriptor & {
+type CapturedMemberMcpServer = McpServerDescriptor & {
   readonly catCafe: boolean;
   readonly plugin: boolean;
   readonly legacyCodexDiscovery?: true;
+  readonly unavailable?: true;
 };
 
-export interface CodexMcpInputPlan {
+export interface NativeMemberMcpPlan {
   readonly available: boolean;
   readonly resolved: boolean;
   readonly globalPolicy?: true;
   readonly allowedWorkspaceDirs: string;
-  readonly servers: ReadonlyArray<CapturedCodexMcpServer>;
+  readonly servers: ReadonlyArray<CapturedMemberMcpServer>;
 }
 
-/** Capture existing Codex resolution rules; one-shot wrappers and callback credentials belong to launch. */
-export async function captureCodexMcpInput(
+/** Freeze installed commands, project roots and available tools before adding invocation credentials. */
+export async function captureNativeMemberMcp(
   catId?: string,
   workingDirectory?: string,
   globalPolicy = false,
-): Promise<CodexMcpInputPlan> {
+): Promise<NativeMemberMcpPlan> {
   const fileDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     resolveBinaryRoot(),
     process.cwd(),
     findMonorepoRoot(fileDir),
-    resolve(fileDir, '../../../../../../../..'),
+    resolve(fileDir, '../../../../..'),
   ].filter((root): root is string => !!root);
   const mcpDistDir = candidates
     .map((root) => resolve(root, 'packages/mcp-server/dist'))
     .find((directory) => existsSync(resolve(directory, 'index.js')));
   if (!mcpDistDir) return { available: false, resolved: false, allowedWorkspaceDirs: '', servers: [] };
   const binaryRoot = resolve(mcpDistDir, '../../..');
+  const { resolved, allowedWorkspaceDirs, servers } = await resolveMemberMcp({
+    binaryRoot,
+    catId,
+    workingDirectory,
+    globalPolicy,
+  });
+  return { available: true, resolved, allowedWorkspaceDirs, servers, ...(globalPolicy && { globalPolicy: true }) };
+}
+
+export async function resolveMemberMcp({
+  binaryRoot,
+  catId,
+  workingDirectory,
+  globalPolicy,
+}: {
+  binaryRoot: string;
+  catId?: string;
+  workingDirectory?: string;
+  globalPolicy?: boolean;
+}) {
   const capabilityRoot = await resolveInvokeCapabilityRoot(binaryRoot);
   const allowedWorkspaceDirs = resolveWorkspaceRoot(workingDirectory);
-  const servers: CapturedCodexMcpServer[] = [];
+  const servers: CapturedMemberMcpServer[] = [];
   let resolved = false;
+  const configuredNames: string[] = [];
+  const managedNames: string[] = [];
   try {
     const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(
       capabilityRoot,
       globalPolicy ? undefined : workingDirectory,
     );
     if (config && catId) {
+      configuredNames.push(
+        ...config.capabilities.flatMap((cap) => (cap.type === 'mcp' ? [cap.id.replace(/:/g, '__')] : [])),
+      );
       const legacyNodeRepl = config.capabilities.find((cap) => cap.id === 'node_repl' && cap.type === 'mcp');
       const legacyCodexDiscovery =
         legacyNodeRepl?.source === 'external' &&
@@ -80,6 +91,7 @@ export async function captureCodexMcpInput(
         !legacyNodeRepl.discoveredFromAliases?.length &&
         !legacyNodeRepl.sourceVariants?.length;
       for (const server of resolveServersForCat(config, catId, { accessScope })) {
+        managedNames.push(server.name);
         if (!server.enabled) {
           servers.push({ ...server, env: undefined, headers: undefined, catCafe: false, plugin: false });
           continue;
@@ -90,6 +102,7 @@ export async function captureCodexMcpInput(
             ...server,
             transport: 'stdio',
             enabled: Boolean(pencil),
+            ...(!pencil && { unavailable: true as const }),
             command: pencil?.command ?? 'echo',
             args: pencil?.args ?? ['disabled-shim'],
             env: undefined,
@@ -170,10 +183,10 @@ export async function captureCodexMcpInput(
         });
     }
   return structuredClone({
-    available: true,
+    configuredNames,
+    managedNames,
     resolved,
     allowedWorkspaceDirs,
     servers,
-    ...(globalPolicy ? { globalPolicy: true as const } : {}),
   });
 }

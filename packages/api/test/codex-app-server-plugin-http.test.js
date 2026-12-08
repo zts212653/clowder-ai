@@ -7,7 +7,7 @@ import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocat
 import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
 import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
-import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';
 import './helpers/setup-cat-registry.js';
 
@@ -116,7 +116,7 @@ function fixture(t, mode = 'shared') {
     async run(accountEnv) {
       const iterator = bindInvocationPluginMcpView(
         async function* () {
-          const frozen = await captureCodexMcpInput(callback.CAT_CAFE_CAT_ID, root);
+          const frozen = await captureNativeMemberMcp(callback.CAT_CAFE_CAT_ID, root);
           const sources = prepareNativeMemberMcpSources(frozen, callback);
           const shared = callback.CAT_CAFE_MCP_TRANSPORT === 'shared';
           const config = await codexMcpThreadConfigFromSources(sources, callback);

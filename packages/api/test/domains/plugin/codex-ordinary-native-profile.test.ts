@@ -28,7 +28,7 @@ import {
   readOrdinaryCodexScope,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
-import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
+import { loadCodexFixturePackage, signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 const officialPackage = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
@@ -387,14 +387,18 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
   const NativeId = '019a643b-2c83-7d82-81fc-b1b6498e2f8a';
   const sent: { resume: unknown; accountProofPort: boolean }[] = [];
   const handled = { ok: false, code: 'failed', reason: 'fixture reached the selected module' };
+  const { packageRoot, manifest } = await loadCodexFixturePackage(t);
+  const declaration = manifest.adapters.find(({ id }) => id === 'codex-app-server');
+  assert.ok(declaration);
   const transport = resolver(
     officialPackage.admission,
-    officialPackage.declaration,
+    { ...declaration, protocolVersion: 2 },
     async (_action, params, _signal, grant) => {
       assert.equal(typeof grant?.openProcess, 'function');
       sent.push({ resume: params.resume, accountProofPort: Boolean(grant?.authorizeAccount) });
       return handled;
     },
+    packageRoot,
   );
   assert.ok(transport);
   const signal = new AbortController().signal;
