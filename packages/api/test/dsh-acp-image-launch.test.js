@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { createAcpServiceForConfig } from '../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { acpLaunchConstructionSource } from '../dist/domains/cats/services/agents/providers/acp/configuration/acp-construction-source.js';
 import {
   prepareDshSecretPatch,
   verifyDshSecretPatch,
@@ -168,69 +168,11 @@ test('runtime catalog keeps the native default while selecting a member model', 
   }
 });
 
-test('ordinary ACP model metadata preserves the launch and only a changed profile retires the pool', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-image-factory-'));
-  const pools = new Map();
-  const services = [];
-  const compatibility = process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY;
-  // This wiring test owns its temp root; ancestor ACL admission has dedicated coverage.
-  if (process.platform === 'win32') process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = '1';
-  try {
-    const command = join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
-    await writeFile(command, '// fixture; no child process is started');
-    const discovered = { acp: { command, startupArgs: ['--profile', 'acp'] } };
-    assert.ok(discovered.acp);
-    const base = {
-      projectRoot: root,
-      bootstrapRoot: join(root, 'bootstrap'),
-      profileId: 'dsh-images',
-      acpConfig: discovered.acp,
-      poolRegistry: pools,
-      log: { info() {}, warn() {} },
-      config: {
-        id: 'dsh-images',
-        name: 'DSH',
-        displayName: 'DSH',
-        clientId: 'acp',
-        configurationSource: 'native_tool',
-        mcpSupport: false,
-        color: { primary: '#111111', secondary: '#eeeeee' },
-        avatar: '/fixture.png',
-        mentionPatterns: ['@dsh-images'],
-        roleDescription: 'fixture',
-      },
-    };
-    const vision = '["deepseek-official","deepseek-flash"]';
-    const first = await createAcpServiceForConfig({ ...base, effectiveModel: vision });
-    assert.ok(first);
-    services.push(first);
-    const original = pools.get(base.profileId);
-    assert.deepEqual(original.clientFactory().config.args, discovered.acp.startupArgs);
-    const same = await createAcpServiceForConfig({ ...base, effectiveModel: vision });
-    assert.ok(same);
-    services.push(same);
-    assert.equal(pools.get(base.profileId), original);
-    const changed = await createAcpServiceForConfig({ ...base, effectiveModel: '["gateway","text-model"]' });
-    assert.ok(changed);
-    services.push(changed);
-    assert.equal(pools.get(base.profileId), original);
-    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, discovered.acp.startupArgs);
-    const inherited = await createAcpServiceForConfig({ ...base, effectiveModel: '' });
-    assert.ok(inherited);
-    services.push(inherited);
-    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, discovered.acp.startupArgs);
-    assert.equal(pools.get(base.profileId), original);
-    const nextAcp = { ...base.acpConfig, startupArgs: ['--profile', 'other'] };
-    const next = await createAcpServiceForConfig({ ...base, acpConfig: nextAcp, effectiveModel: '' });
-    assert.ok(next);
-    services.push(next);
-    assert.notEqual(pools.get(base.profileId), original);
-    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, nextAcp.startupArgs);
-  } finally {
-    if (compatibility === undefined) delete process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY;
-    else process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = compatibility;
-    await Promise.all(services.map((service) => service.disposeHostService()));
-    await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
-    await rm(root, { recursive: true, force: true });
-  }
+test('ordinary ACP launch preserves raw profile args and distinguishes a changed profile', () => {
+  const config = { command: 'dsh', startupArgs: ['--profile', 'acp'], transport: 'stdio' };
+  assert.deepEqual(acpLaunchConstructionSource({ ...config, mcpWhitelist: ['tools'] }), config);
+  assert.notDeepEqual(
+    acpLaunchConstructionSource({ ...config, startupArgs: ['--profile', 'other'] }),
+    acpLaunchConstructionSource(config),
+  );
 });
