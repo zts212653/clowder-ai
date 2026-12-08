@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kimiNativeMemberPreparation } from '../../../../api/dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
+import { kimiNativeMemberPreparation } from '../../../../api/dist/config/native-accounts/kimi-member-preparation.js';
 import { RegisteredSessionAgentService } from '../../../../api/dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { SessionChainStore } from '../../../../api/dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { ThreadStore } from '../../../../api/dist/domains/cats/services/stores/ports/ThreadStore.js';
