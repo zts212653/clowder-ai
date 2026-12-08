@@ -69,6 +69,7 @@ export function projectNativeLaunch(
     projectRoot: options.executionAccountProjectRoot,
     credentialVersion: options.codexGatewayCredentialVersion,
     ...(options.codexImportedHistory ? { codexImportedHistory: options.codexImportedHistory } : {}),
+    ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
     workingDirectory: options.workingDirectory,
     executionPreferences: options.executionPreferences,
     ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
