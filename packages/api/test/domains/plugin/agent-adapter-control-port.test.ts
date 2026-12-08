@@ -15,16 +15,21 @@ test('a V2 goal receives only its declared and explicitly granted control', asyn
     agentAdapterDeclaration.parse({
       protocolVersion: 2,
       adapters: [
-        { id: 'test-control', clientId: 'test-control', carriers: ['cli'], operations: [...required, 'goal'] },
+        {
+          id: 'test-control',
+          clientId: 'test-control',
+          carriers: ['cli'],
+          operations: [...required, 'goal', 'compact'],
+        },
       ],
     }),
   )[0]!;
   const operation = new AbortController();
   const worker = new AbortController();
   const granted = {
-    async executeControl(signal: AbortSignal) {
+    async executeControl(signal: AbortSignal, observe?: (event: unknown) => boolean | Promise<boolean>) {
       signal.throwIfAborted();
-      return 'authorized';
+      return observe?.('projected') ?? 'authorized';
     },
     async openProcess() {
       throw new Error('A control never receives process authority');
@@ -38,6 +43,13 @@ test('a V2 goal receives only its declared and explicitly granted control', asyn
   const ports = projectAgentAdapterPorts(entry, 'goal', operation.signal, granted)!;
   assert.deepEqual(Object.keys(ports), ['executeControl']);
   assert.equal(await ports.executeControl!(worker.signal), 'authorized');
+  assert.equal(
+    await ports.executeControl!(worker.signal, () => assert.fail('goal carries no notifications')),
+    'authorized',
+  );
+  const compact = projectAgentAdapterPorts(entry, 'compact', operation.signal, granted)!;
+  assert.deepEqual(Object.keys(compact), ['executeControl']);
+  assert.equal(await compact.executeControl!(worker.signal, (event) => event === 'projected'), true);
   operation.abort();
   await assert.rejects(ports.executeControl!(worker.signal), { name: 'AbortError' });
 });

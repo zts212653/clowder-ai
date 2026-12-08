@@ -17,9 +17,9 @@ import type {
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
 import { readCodexSkillCapabilitySource } from '../../../../cats/services/agents/providers/CodexAppServerCapabilitySource.js';
+import { asCodexAppServerRecord } from '../../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
 import { runCodexAppServerNativeRpc } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import { requestCodexAppServerReview } from '../../../../cats/services/agents/providers/CodexAppServerReviewControl.js';
-import { requestCodexAppServerCompaction } from '../../../../cats/services/agents/providers/CodexAppServerSessionControl.js';
 import {
   readCodexNativeStatus,
   requestCodexAppServerFork,
@@ -275,6 +275,85 @@ async function runCodexNativeControl<T>(
   return result;
 }
 
+type ControlObserver = (event: unknown) => boolean | Promise<boolean>;
+
+export function requestAuthorizedCodexCompaction(
+  wire: AgentCarrierSession,
+  sessionId: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+  observe: ControlObserver,
+): Promise<void> {
+  let startRequested = false;
+  let resolveTerminal!: () => void;
+  let rejectTerminal!: (reason: unknown) => void;
+  const terminal = new Promise<void>((resolve, reject) => {
+    resolveTerminal = resolve;
+    rejectTerminal = reject;
+  });
+  void terminal.catch(() => undefined);
+  const report = (event: unknown) => {
+    void Promise.resolve()
+      .then(() => observe(event))
+      .then((done) => {
+        if (done === true) resolveTerminal();
+      }, rejectTerminal);
+  };
+  return runCodexAppServerNativeRpc({
+    wire,
+    threadId: sessionId,
+    timeoutMs,
+    signal,
+    onNotification(message) {
+      if (!startRequested || signal.aborted) return;
+      const params = asCodexAppServerRecord(message.params);
+      if (params?.threadId !== sessionId) return;
+      if (message.method === 'item/started' || message.method === 'item/completed') {
+        const item = asCodexAppServerRecord(params.item);
+        if (
+          item?.type === 'contextCompaction' &&
+          typeof item.id === 'string' &&
+          item.id.length <= 160 &&
+          typeof params.turnId === 'string' &&
+          params.turnId.length <= 160
+        )
+          report({ kind: 'compaction', threadId: sessionId, turnId: params.turnId, itemId: item.id });
+      }
+      if (message.method === 'turn/completed') {
+        const turn = asCodexAppServerRecord(params.turn);
+        if (
+          typeof turn?.id === 'string' &&
+          turn.id.length <= 160 &&
+          typeof turn.status === 'string' &&
+          turn.status.length <= 40
+        )
+          report({ kind: 'settled', threadId: sessionId, turnId: turn.id, status: turn.status });
+      }
+    },
+    async run(client) {
+      startRequested = true;
+      await client.request('thread/compact/start', { threadId: sessionId });
+      await terminal;
+    },
+  }).catch((error: unknown) => {
+    if (error instanceof Error) {
+      if (error.name === 'TimeoutError' || error.message === 'authoritative_native_rpc_timeout')
+        throw new Error('authoritative_compaction_observation_timeout');
+      if (error.message === 'authoritative_native_rpc_rejoin_mismatch')
+        throw new Error('authoritative_compaction_rejoin_mismatch');
+      if (error.message === 'authoritative_native_rpc_stream_closed')
+        throw new Error('authoritative_compaction_stream_closed');
+    }
+    throw error;
+  });
+}
+
+const compactionReceipt = z.object({
+  eventId: z.string().min(1).max(500),
+  runtimeSessionId: z.string(),
+  evidenceRef: z.string().min(1).max(500),
+});
+
 const goalFields = z.object({
   objective: z.string().max(4_000),
   status: z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']),
@@ -344,6 +423,35 @@ export function codexNativeControlsFor(
   | 'requestNativeGoal'
   | 'requestNativeCapabilitySource'
 > {
+  const dispatch = async <Result>(
+    operation: 'goal' | 'compact',
+    input: NativeControlInput,
+    params: { sessionId: string; action?: ProviderNativeGoalRequest['action'] },
+    receipt: z.ZodType<Result>,
+    run: (wire: AgentCarrierSession, signal: AbortSignal, observe?: ControlObserver) => Promise<unknown>,
+  ): Promise<Result> => {
+    const finished = new AbortController();
+    const signal = AbortSignal.any([AbortSignal.timeout(input.timeoutMs), finished.signal]);
+    let control: Promise<unknown> | undefined;
+    try {
+      const result = receipt.parse(
+        await invokeModule(operation, params, signal, {
+          executeControl(requested, observe) {
+            if (control) throw new Error('authoritative_native_control_already_dispatched');
+            control = runCodexNativeControl(catId, input, (wire) => run(wire, requested, observe), requested);
+            return control;
+          },
+        }),
+      );
+      if (!control) throw new Error('authoritative_native_control_not_dispatched');
+      await control;
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      finished.abort();
+      await control?.catch(() => undefined);
+    }
+  };
   return {
     requestNativeStatus: codexNativeStatusFor(catId),
     requestNativeCapabilitySource: async ({ scope, sessionId, cwd, invocationId, timeoutMs }) => {
@@ -360,16 +468,16 @@ export function codexNativeControlsFor(
         readCodexSkillCapabilitySource(wire, { cwd: workspace, timeoutMs }),
       ).catch(() => unavailable);
     },
-    requestNativeCompaction: (input) =>
-      runCodexNativeControl(catId, input, async (wire) => {
-        const event = await requestCodexAppServerCompaction({
-          wire,
-          threadId: input.sessionId,
-          timeoutMs: input.timeoutMs,
-        });
-        await input.onObserved?.(event);
-        return event;
-      }),
+    async requestNativeCompaction(input) {
+      const { sessionId, timeoutMs } = input;
+      const event = await dispatch('compact', input, { sessionId }, compactionReceipt, (wire, signal, observe) => {
+        if (!observe) throw new Error('authoritative_compaction_observer_unavailable');
+        return requestAuthorizedCodexCompaction(wire, sessionId, timeoutMs, signal, observe);
+      });
+      if (event.runtimeSessionId !== sessionId) throw new Error('authoritative_compaction_scope_unavailable');
+      await input.onObserved?.(event);
+      return event;
+    },
     requestNativeFork: async (input) => {
       const sourceCwd = input.scope?.source.workingDirectory;
       const targetCwd = input.scope?.target.workingDirectory;
@@ -394,40 +502,18 @@ export function codexNativeControlsFor(
         }),
       ),
     async requestNativeGoal(input) {
-      const finished = new AbortController();
-      const signal = AbortSignal.any([AbortSignal.timeout(input.timeoutMs), finished.signal]);
-      const { sessionId, request } = input;
-      let control: ReturnType<typeof readAuthorizedCodexGoal> | undefined;
-      try {
-        const result = goalReceipt.parse(
-          await invokeModule('goal', { sessionId, action: request.action }, signal, {
-            executeControl(requested) {
-              if (control) throw new Error('authoritative_native_goal_already_dispatched');
-              control = runCodexNativeControl(
-                catId,
-                input,
-                (wire) => readAuthorizedCodexGoal(wire, sessionId, request, input.timeoutMs, requested),
-                requested,
-              );
-              return control;
-            },
-          }),
-        );
-        if (
-          !control ||
-          result.action !== request.action ||
-          result.runtimeSessionId !== sessionId ||
-          (request.action === 'set' && result.goal === null) ||
-          (request.action === 'clear' && result.goal !== null)
-        )
-          throw new Error('authoritative_native_goal_response_invalid');
-        await control;
-        signal.throwIfAborted();
-        return result;
-      } finally {
-        finished.abort();
-        await control?.catch(() => undefined);
-      }
+      const { sessionId, request, timeoutMs } = input;
+      const result = await dispatch('goal', input, { sessionId, action: request.action }, goalReceipt, (wire, signal) =>
+        readAuthorizedCodexGoal(wire, sessionId, request, timeoutMs, signal),
+      );
+      if (
+        result.action !== request.action ||
+        result.runtimeSessionId !== sessionId ||
+        (request.action === 'set' && result.goal === null) ||
+        (request.action === 'clear' && result.goal !== null)
+      )
+        throw new Error('authoritative_native_goal_response_invalid');
+      return result;
     },
   };
 }

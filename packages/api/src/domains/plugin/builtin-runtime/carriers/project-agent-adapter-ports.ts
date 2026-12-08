@@ -27,9 +27,13 @@ export function projectAgentAdapterPorts(
       : undefined;
   }
 
-  if (action === 'goal' && 'clientId' in entry && entry.operations.includes(action)) {
+  if ((action === 'goal' || action === 'compact') && 'clientId' in entry && entry.operations.includes(action)) {
     const execute = native.executeControl?.bind(native);
-    return execute ? { executeControl: (requested) => execute(scopedSignal(requested)) } : undefined;
+    if (!execute) return;
+    return {
+      executeControl: (requested, observe) =>
+        action === 'compact' ? execute(scopedSignal(requested), observe) : execute(scopedSignal(requested)),
+    };
   }
 
   const sessionAction = action === 'openSession' || action === 'startTurn';

@@ -1,7 +1,60 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
+import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-const controlModule = import('../dist/domains/cats/services/agents/providers/CodexAppServerSessionControl.js');
+const controlModule = import(
+  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
+);
+
+test('the verified Codex archive runs goal and compact with only their current control grant', async (t) => {
+  const pluginId = 'official.agent-codex';
+  const sessionId = 'native-thread-1';
+  const codex = createCodexAppServerTransport();
+  let dispatch;
+  const { manager, setEnabled } = await setupBundledOfficialAgentRuntime(t, [pluginId], {
+    resolveAgentAdapterV2Transport(...args) {
+      const transport = codex(...args);
+      if (transport && args[1].id === 'codex-app-server') dispatch = args[2];
+      return transport;
+    },
+  });
+  assert.equal((await manager.get(pluginId)).plugin.packageDigest, BUNDLED_PACKAGE_ARCHIVES[pluginId].packageDigest);
+  assert.equal(typeof dispatch, 'function');
+  let controlCalls = 0;
+  const invokeGoal = () =>
+    dispatch('goal', { sessionId, action: 'get' }, t.signal, {
+      async executeControl(signal) {
+        signal.throwIfAborted();
+        controlCalls++;
+        return { goal: null };
+      },
+    });
+  assert.deepEqual(await invokeGoal(), { action: 'get', runtimeSessionId: sessionId, goal: null });
+  const compact = await dispatch('compact', { sessionId }, t.signal, {
+    async executeControl(signal, observe) {
+      signal.throwIfAborted();
+      assert.equal(
+        await observe({ kind: 'compaction', threadId: sessionId, turnId: 'turn-1', itemId: 'item-1' }),
+        false,
+      );
+      assert.equal(
+        await observe({ kind: 'settled', threadId: sessionId, turnId: 'turn-1', status: 'completed' }),
+        true,
+      );
+      controlCalls++;
+    },
+  });
+  assert.deepEqual(compact, {
+    eventId: 'context-compaction:codex:app_server:native-thread-1:turn-1:item-1',
+    runtimeSessionId: sessionId,
+    evidenceRef: 'codex_app_server_context_compaction:native-thread-1:turn-1:item-1',
+  });
+  await setEnabled(pluginId, false);
+  assert.throws(invokeGoal, /Agent control activation changed/);
+  assert.equal(controlCalls, 2);
+});
 
 class Inbox {
   #values = [];
@@ -38,10 +91,11 @@ function rejectAfter(ms) {
   });
 }
 
-test('native session control returns only a provider-minted compaction observation', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
+test('native session control filters notifications and completes only after provider acknowledgement', async () => {
+  const { requestAuthorizedCodexCompaction } = await controlModule;
   const inbox = new Inbox();
   const writes = [];
+  const events = [];
   const wire = {
     read: () => inbox,
     write: async (message) => {
@@ -51,13 +105,12 @@ test('native session control returns only a provider-minted compaction observati
         inbox.push({ id: message.id, result: { thread: { id: 'native-thread-1' } } });
       }
       if (message.method === 'thread/compact/start') {
-        inbox.push({ id: message.id, result: {} });
         inbox.push({
           method: 'item/started',
           params: {
             threadId: 'native-thread-1',
             turnId: 'compact-turn-1',
-            item: { id: 'compact-item-1', type: 'contextCompaction' },
+            item: { id: 'compact-item-1', type: 'contextCompaction', auth: 'hidden-fixture' },
           },
         });
         inbox.push({
@@ -73,143 +126,39 @@ test('native session control returns only a provider-minted compaction observati
     terminate: async () => inbox.close(),
   };
 
-  const observation = await requestCodexAppServerCompaction({
+  const dispatched = Promise.withResolvers();
+  const settled = requestAuthorizedCodexCompaction(
     wire,
-    threadId: 'native-thread-1',
-    timeoutMs: 1_000,
+    'native-thread-1',
+    1_000,
+    new AbortController().signal,
+    (event) => {
+      events.push(event);
+      if (event.kind === 'settled') dispatched.resolve();
+      return event.kind === 'settled';
+    },
+  );
+  let consumed = false;
+  void settled.then(() => {
+    consumed = true;
   });
-
-  assert.deepEqual(observation, {
-    eventId: 'context-compaction:codex:app_server:native-thread-1:compact-turn-1:compact-item-1',
-    runtimeSessionId: 'native-thread-1',
-    evidenceRef: 'codex_app_server_context_compaction:native-thread-1:compact-turn-1:compact-item-1',
-  });
+  await dispatched.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(consumed, false);
+  inbox.push({ id: writes.find(({ method }) => method === 'thread/compact/start').id, result: {} });
+  await settled;
+  assert.deepEqual(events, [
+    { kind: 'compaction', threadId: 'native-thread-1', turnId: 'compact-turn-1', itemId: 'compact-item-1' },
+    { kind: 'settled', threadId: 'native-thread-1', turnId: 'compact-turn-1', status: 'completed' },
+  ]);
   assert.deepEqual(
     writes.filter((message) => typeof message.method === 'string').map((message) => message.method),
     ['initialize', 'initialized', 'thread/resume', 'thread/compact/start'],
   );
 });
 
-test('native session control does not expose ready before the provider compact turn settles', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
-  const inbox = new Inbox();
-  let compactTurnStarted;
-  const compactTurnStartedPromise = new Promise((resolve) => {
-    compactTurnStarted = resolve;
-  });
-  const wire = {
-    read: () => inbox,
-    write: async (message) => {
-      if (message.method === 'initialize') inbox.push({ id: message.id, result: {} });
-      if (message.method === 'thread/resume') {
-        inbox.push({ id: message.id, result: { thread: { id: 'native-thread-1' } } });
-      }
-      if (message.method === 'thread/compact/start') {
-        inbox.push({ id: message.id, result: {} });
-        inbox.push({
-          method: 'item/started',
-          params: {
-            threadId: 'native-thread-1',
-            turnId: 'compact-turn-1',
-            item: { id: 'compact-item-1', type: 'contextCompaction' },
-          },
-        });
-        compactTurnStarted();
-      }
-    },
-    close: async () => inbox.close(),
-    terminate: async () => inbox.close(),
-  };
-
-  let settled = false;
-  const pending = requestCodexAppServerCompaction({
-    wire,
-    threadId: 'native-thread-1',
-    timeoutMs: 1_000,
-  }).then((value) => {
-    settled = true;
-    return value;
-  });
-  await compactTurnStartedPromise;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false, 'item observation alone must not expose a ready-to-send boundary');
-
-  inbox.push({
-    method: 'turn/completed',
-    params: {
-      threadId: 'native-thread-1',
-      turn: { id: 'compact-turn-1', status: 'completed' },
-    },
-  });
-  assert.deepEqual(await pending, {
-    eventId: 'context-compaction:codex:app_server:native-thread-1:compact-turn-1:compact-item-1',
-    runtimeSessionId: 'native-thread-1',
-    evidenceRef: 'codex_app_server_context_compaction:native-thread-1:compact-turn-1:compact-item-1',
-  });
-});
-
-test('native session control ignores other turns and rejects a failed provider compact turn', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
-  const inbox = new Inbox();
-  let compactTurnStarted;
-  const compactTurnStartedPromise = new Promise((resolve) => {
-    compactTurnStarted = resolve;
-  });
-  const wire = {
-    read: () => inbox,
-    write: async (message) => {
-      if (message.method === 'initialize') inbox.push({ id: message.id, result: {} });
-      if (message.method === 'thread/resume') {
-        inbox.push({ id: message.id, result: { thread: { id: 'native-thread-1' } } });
-      }
-      if (message.method === 'thread/compact/start') {
-        inbox.push({ id: message.id, result: {} });
-        inbox.push({
-          method: 'item/started',
-          params: {
-            threadId: 'native-thread-1',
-            turnId: 'compact-turn-1',
-            item: { id: 'compact-item-1', type: 'contextCompaction' },
-          },
-        });
-        compactTurnStarted();
-      }
-    },
-    close: async () => inbox.close(),
-    terminate: async () => inbox.close(),
-  };
-
-  let settled = false;
-  const pending = requestCodexAppServerCompaction({
-    wire,
-    threadId: 'native-thread-1',
-    timeoutMs: 1_000,
-  }).finally(() => {
-    settled = true;
-  });
-  await compactTurnStartedPromise;
-  inbox.push({
-    method: 'turn/completed',
-    params: {
-      threadId: 'native-thread-1',
-      turn: { id: 'other-turn', status: 'completed' },
-    },
-  });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false, 'another provider turn must not settle the compact request');
-
-  inbox.push({
-    method: 'turn/completed',
-    params: {
-      threadId: 'native-thread-1',
-      turn: { id: 'compact-turn-1', status: 'failed' },
-    },
-  });
-  await assert.rejects(pending, /authoritative_compaction_turn_failed:failed/);
-});
-
 test('native session control refuses to compact when rejoin returns a different runtime', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
+  const { requestAuthorizedCodexCompaction } = await controlModule;
   const inbox = new Inbox();
   const methods = [];
   const wire = {
@@ -226,14 +175,16 @@ test('native session control refuses to compact when rejoin returns a different 
   };
 
   await assert.rejects(
-    requestCodexAppServerCompaction({ wire, threadId: 'native-thread-1', timeoutMs: 100 }),
+    requestAuthorizedCodexCompaction(wire, 'native-thread-1', 100, new AbortController().signal, () =>
+      assert.fail('unexpected event'),
+    ),
     /authoritative_compaction_rejoin_mismatch/,
   );
   assert.deepEqual(methods, ['initialize', 'initialized', 'thread/resume']);
 });
 
 test('native session control rejects a compaction minted for another runtime', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
+  const { requestAuthorizedCodexCompaction } = await controlModule;
   const inbox = new Inbox();
   const wire = {
     read: () => inbox,
@@ -259,13 +210,15 @@ test('native session control rejects a compaction minted for another runtime', a
   };
 
   await assert.rejects(
-    requestCodexAppServerCompaction({ wire, threadId: 'native-thread-1', timeoutMs: 20 }),
+    requestAuthorizedCodexCompaction(wire, 'native-thread-1', 20, new AbortController().signal, () =>
+      assert.fail('unexpected event'),
+    ),
     /authoritative_compaction_observation_timeout/,
   );
 });
 
 test('native session control settles and releases the wire when the provider stream closes during initialize', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
+  const { requestAuthorizedCodexCompaction } = await controlModule;
   const inbox = new Inbox();
   inbox.close();
   let closeCalls = 0;
@@ -280,7 +233,9 @@ test('native session control settles and releases the wire when the provider str
 
   await assert.rejects(
     Promise.race([
-      requestCodexAppServerCompaction({ wire, threadId: 'native-thread-1', timeoutMs: 40 }),
+      requestAuthorizedCodexCompaction(wire, 'native-thread-1', 40, new AbortController().signal, () =>
+        assert.fail('unexpected event'),
+      ),
       rejectAfter(200),
     ]),
     /authoritative_compaction_stream_closed/,
@@ -289,7 +244,7 @@ test('native session control settles and releases the wire when the provider str
 });
 
 test('native session control deadline covers an initialize request that never answers', async () => {
-  const { requestCodexAppServerCompaction } = await controlModule;
+  const { requestAuthorizedCodexCompaction } = await controlModule;
   const inbox = new Inbox();
   let closeCalls = 0;
   const wire = {
@@ -304,7 +259,9 @@ test('native session control deadline covers an initialize request that never an
 
   await assert.rejects(
     Promise.race([
-      requestCodexAppServerCompaction({ wire, threadId: 'native-thread-1', timeoutMs: 40 }),
+      requestAuthorizedCodexCompaction(wire, 'native-thread-1', 40, new AbortController().signal, () =>
+        assert.fail('unexpected event'),
+      ),
       rejectAfter(200),
     ]),
     /authoritative_compaction_observation_timeout/,

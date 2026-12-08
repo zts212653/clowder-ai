@@ -154,8 +154,8 @@ export interface AgentAdapterLiveRuntime {
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
-  /** Execute the control already admitted by the Host. No launch or request parameters cross this port. */
-  executeControl?(signal: AbortSignal): Promise<unknown>;
+  /** Execute the admitted control. An observer can signal completion after receiving its projected events. */
+  executeControl?(signal: AbortSignal, observe?: (event: unknown) => boolean | Promise<boolean>): Promise<unknown>;
   /** Read-only operations bound to the admitted member's local account. */
   localSessions?: {
     list?(limit: number, signal: AbortSignal): Promise<AgentAdapterLocalSessionList>;
