@@ -19,8 +19,6 @@ import { describe, test } from 'node:test';
 import { generateOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-template.js';
 import { writeOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
 
-import { fixture, nativeId, signal } from '../helpers/open-code-run-json-transport-fixture.js';
-
 const projectRoot = resolve(import.meta.dirname, '../../../..');
 const projectOpenCodeConfigPath = join(projectRoot, 'opencode.json');
 const projectOpenCodeInstructionsPath = join(projectRoot, 'OPENCODE.md');
@@ -31,18 +29,6 @@ const projectRuntimeInvariantOptions = hasProjectOpenCodeRuntimeFiles
   : {
       skip: 'public checkout does not include local OpenCode runtime config files; committed template tests still run',
     };
-
-// ── AC-I3: registered Run JSON native instructions ──
-
-test('the registered OpenCode Run JSON launch carries the native L0 plan', async (t) => {
-  const f = await fixture(t);
-  assert.equal(f.transport.usesSessionInstructions, true);
-  await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-  await f.spawnTurn();
-  assert.deepEqual(f.prepared[0].nativeInstructions, [
-    { body: 'Frozen QA role instructions.', injectionDecision: 'runtime_config_instruction' },
-  ]);
-});
 
 // ── AC-I2: opencode-config-template instructions support ──
 

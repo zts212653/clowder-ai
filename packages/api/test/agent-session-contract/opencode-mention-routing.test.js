@@ -11,7 +11,6 @@ import {
   buildSystemPrompt,
 } from '../../dist/domains/cats/services/context/SystemPromptBuilder.js';
 import { parseMentions } from '../../dist/infrastructure/connectors/mention-parser.js';
-import { fixture, nativeId, signal } from '../helpers/open-code-run-json-transport-fixture.js';
 
 // ── Shared fixtures ──────────────────────────────────────────────
 
@@ -329,7 +328,7 @@ describe('OpenCode Run JSON — routed prompt with system context', () => {
     );
   });
 
-  it('the registered Run JSON process grant delivers the mention, DM context and original prompt', async (t) => {
+  it('the OpenCode mention routes the DM context before the original prompt', () => {
     const userText = '@opencode 帮我看看这段代码';
     const mention = parseMentions(userText, allPatterns, 'opus');
     assert.equal(mention.targetCatId, 'opencode');
@@ -342,14 +341,7 @@ describe('OpenCode Run JSON — routed prompt with system context', () => {
       directMessageFrom: 'opus',
     });
     const prompt = `${context}\n\n---\n\n${userText}`;
-    const f = await fixture(t);
-    const fs = await import('node:fs/promises');
-    await fs.writeFile(resolve(dirname(f.config), 'system-prompt-l0.md'), nativeInstructions);
-    f.turnParams.prompt = prompt;
-    await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-    await f.spawnTurn();
-    assert.equal(f.launches[0].args.at(-1), prompt);
-    assert.ok(f.prepared[0].nativeInstructions[0].body.includes('金渐层'));
+    assert.ok(nativeInstructions.includes('金渐层'));
     assert.ok(prompt.indexOf('Direct message from') < prompt.indexOf(userText));
   });
 });

@@ -8,7 +8,6 @@ import { SessionImplementationRegistry } from '../../dist/domains/cats/services/
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { createOpenCodeRunJsonTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
 import { claudeNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { createClaudeSdkTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { createCodexAppServerTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
@@ -105,12 +104,11 @@ export async function openRegisteredNativeMemberRuntime({
   }
   const codex = createCodexAppServerTransport();
   const claude = createClaudeSdkTransport([resolve(projectRoot), ...protectedHostPaths], { owner, mcpServerPath });
-  const opencode = createOpenCodeRunJsonTransport();
   const bundled = await openBundledAgentRuntime({
     projectRoot,
     pluginIds: [...new Set([...refs.values()].map(({ pluginId }) => pluginId))],
     signal,
-    resolveAgentAdapterV2Transport: (...args) => codex(...args) ?? claude(...args) ?? opencode(...args),
+    resolveAgentAdapterV2Transport: (...args) => codex(...args) ?? claude(...args),
   });
   const services = new Map();
   return {

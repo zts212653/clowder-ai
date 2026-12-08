@@ -1,6 +1,7 @@
 import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
+import { kimiScopedAcpMemberPreparation } from './domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
@@ -25,7 +26,6 @@ import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { kimiScopedAcpMemberPreparation } from './domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import {
   claudeV2CanaryRoleRef,
@@ -5806,13 +5806,11 @@ async function initializeApi(
     {};
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
-  const [codexV2, claudeV2, { createOpenCodeRunJsonTransport }, { createAgentAdapterRemoteTransportResolver }] =
-    await Promise.all([
-      import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'),
-      import('./domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js'),
-      import('./domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js'),
-      import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
-    ]);
+  const [codexV2, claudeV2, { createAgentAdapterRemoteTransportResolver }] = await Promise.all([
+    import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'),
+    import('./domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js'),
+    import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
+  ]);
   const resolveCodexV2Transport = codexV2.createCodexAppServerTransport();
   const cliRawArchiveDir = resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive');
   const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport(
@@ -5827,7 +5825,6 @@ async function initializeApi(
     ].filter((path): path is string => Boolean(path && path !== ':memory:')),
     { owner: privateUserId, mcpServerPath: claudeNativeMcpServerPath },
   );
-  const resolveOpenCodeV2Transport = createOpenCodeRunJsonTransport();
   const resolveRemoteAdapterTransport = createAgentAdapterRemoteTransportResolver({
     resolveRoleBinding(roleId) {
       const config = catRegistry.tryGet(roleId)?.config;
@@ -5845,10 +5842,7 @@ async function initializeApi(
   });
   const pluginRuntime = cloudConversations.createRuntime({
     resolveAgentAdapterV2Transport: (...args) =>
-      resolveCodexV2Transport(...args) ??
-      resolveClaudeV2Transport(...args) ??
-      resolveOpenCodeV2Transport(...args) ??
-      resolveRemoteAdapterTransport(...args),
+      resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveRemoteAdapterTransport(...args),
     agentSessionImplementations: sessionImplementations,
     memory: {
       provider: memoryProvider,

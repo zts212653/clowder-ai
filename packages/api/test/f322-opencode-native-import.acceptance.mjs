@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
 import { inspectOpenCodeLocalSession } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
-import { createOpenCodeRunJsonTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
 import { createUnixProviderHostScope } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { resolveOpenCodeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
 import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
@@ -21,21 +21,16 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const command = resolveCliCommand('opencode');
   const executable = await resolveOpenCodeExecutable(command, t.signal);
   assert.ok(executable, 'An installed compatible OpenCode executable is required');
-  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-    resolveAgentAdapterV2Transport: createOpenCodeRunJsonTransport({
-      resolveExecutable: async () => executable,
-      readRole: (id) =>
-        id === catId
-          ? {
-              clientId: 'opencode',
-              carrier: 'cli',
-              agentProvider: 'plugin:official.agent-opencode/opencode-run-json',
-              configurationSource: 'native_tool',
-              mcpSupport: false,
-            }
-          : undefined,
-    }),
+  catRegistry.register(catId, {
+    id: catId,
+    clientId: 'opencode',
+    carrier: 'cli',
+    defaultModel: model,
+    agentProvider: 'plugin:official.agent-opencode/opencode-run-json',
+    configurationSource: 'native_tool',
+    mcpSupport: false,
   });
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const root = await realpath(projectRoot);
   const cwd = join(root, 'workspace');
   const home = join(root, 'native-home');
@@ -58,7 +53,6 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
     TEMP: root,
     TMP: root,
     CAT_CAFE_TEST_SANDBOX: '1',
-    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_DISABLE_MODELS_FETCH: '1',
     OPENCODE_DISABLE_AUTOUPDATE: '1',
     LOCAL_SYNTHETIC_OPENCODE_KEY: 'f322-fictional-only',
@@ -95,27 +89,21 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const provider = registry.resolve(ref, { catId });
   assert.ok(provider?.windowsProviderHosts);
-  const invoke = async (invocationId, prompt, savedNativeId) => {
-    const config = join(root, '.cat-cafe', `oc-config-${catId}-${invocationId}`, 'opencode.json');
-    const instructions = join(dirname(config), 'system-prompt-l0.md');
-    await mkdir(dirname(config), { recursive: true });
-    await writeFile(instructions, marker);
-    await writeFile(
-      config,
-      JSON.stringify({
-        instructions: [instructions, join(root, 'OPENCODE.md')],
-        model,
-        providers: {
-          localproof: {
-            package: '@opencode/ai/providers/openai-compatible',
-            env: ['LOCAL_SYNTHETIC_OPENCODE_KEY'],
-            settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` },
-            models: { fixture: { name: 'Synthetic fixture', limit: { context: 16_000, output: 2_048 } } },
-          },
+  await writeFile(
+    join(cwd, 'opencode.json'),
+    JSON.stringify({
+      model,
+      providers: {
+        localproof: {
+          package: '@opencode/ai/providers/openai-compatible',
+          settings: { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'f322-fictional-only' },
+          models: { fixture: { name: 'Synthetic fixture', limit: { context: 16_000, output: 2_048 } } },
         },
-      }),
-    );
-    const callbackEnv = { CAT_CAFE_OC_INSTRUCTIONS_ONLY: '1', OPENCODE_CONFIG: config };
+      },
+    }),
+  );
+  const invoke = async (invocationId, prompt, savedNativeId) => {
+    const callbackEnv = {};
     const hostOptions = {
       invocationId,
       hostSessionId: 'durable-import-fixture',

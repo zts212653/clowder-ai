@@ -3834,6 +3834,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // The L0 file is written into the per-invocation config dir (P2: no separate
     // dir leak — cleaned up together with the runtime config in finally).
     let openCodeL0InstructionPaths: string[] | undefined;
+    let openCodeL0Instructions: string | undefined;
     if (provider === 'opencode') {
       try {
         // Use service's injectable l0CompilerFn if available (test seam, like Claude/Codex),
@@ -3851,19 +3852,22 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           requireFrozenInput: true,
         });
         // Write compiled L0 into the runtime config dir (created below or reused).
-        const safeCatId = (catId as string).replace(/[^a-zA-Z0-9._-]+/g, '-');
-        const safeInvocationId = invocationId.replace(/[^a-zA-Z0-9._-]+/g, '-');
-        const configDir = join(projectRoot, '.cat-cafe', `oc-config-${safeCatId}-${safeInvocationId}`);
-        mkdirSync(configDir, { recursive: true });
-        const l0Path = join(configDir, 'system-prompt-l0.md');
-        writeFileSync(l0Path, l0Content, 'utf8');
-        // Resolve OPENCODE.md from project root (OpenCode-specific addendum: question deny, interaction channel).
-        const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
-        openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
-        log.debug(
-          { catId, invocationId, l0Path, opencodeInstructionsPath, l0Bytes: l0Content.length },
-          'Compiled L0 for OpenCode (F203 Phase I)',
-        );
+        openCodeL0Instructions = usesOpenCodeRunJson ? l0Content : undefined;
+        if (!usesOpenCodeRunJson) {
+          const safeCatId = (catId as string).replace(/[^a-zA-Z0-9._-]+/g, '-');
+          const safeInvocationId = invocationId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+          const configDir = join(projectRoot, '.cat-cafe', `oc-config-${safeCatId}-${safeInvocationId}`);
+          mkdirSync(configDir, { recursive: true });
+          const l0Path = join(configDir, 'system-prompt-l0.md');
+          writeFileSync(l0Path, l0Content, 'utf8');
+          // Resolve OPENCODE.md from project root (OpenCode-specific addendum: question deny, interaction channel).
+          const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
+          openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
+          log.debug(
+            { catId, invocationId, l0Path, opencodeInstructionsPath, l0Bytes: l0Content.length },
+            'Compiled L0 for OpenCode (F203 Phase I)',
+          );
+        }
       } catch (err) {
         // Fail-closed: L0 compilation failure = cat invocation without identity is dangerous.
         // Log and throw — do not proceed with a naked invocation.
@@ -3898,6 +3902,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     let capacityBecameActionableAfterNativeBinding = false;
     if (
       provider === 'opencode' &&
+      !usesOpenCodeRunJson &&
       resolvedAccount != null &&
       effectiveModel &&
       effectiveProviderName &&
@@ -4666,7 +4671,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
       ...(resolvedAccount?.agy ? { nativeFileAccount: resolvedAccount.agy } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
-      ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
+      ...(service.usesSessionInstructions ? { systemPrompt: openCodeL0Instructions ?? params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),
       ...(service.usesSessionInstructions && frozenExecutionBinding.registeredAcpLaunch
         ? { registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch }
