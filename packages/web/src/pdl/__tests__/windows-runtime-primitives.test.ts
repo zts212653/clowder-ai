@@ -123,14 +123,14 @@ describe('Windows PDL primitives', () => {
     expect(shell).toMatch(/\.app:has\(> \.app-topbar\)\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
     expect(shell).toMatch(/\.app-topbar\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
     expect(responsive).toMatch(
-      /\.app:has\(> \.app-topbar\)[^{}]*\.nav[^{}]*\.panel[^{}]*\{[^{}]*top:\s*var\(--app-topbar-h\)/s,
+      /\.app:has\(> \.app-topbar\)[^{}]*\.nav[^{}]*\.panel[^{}]*\{[^{}]*top:\s*var\(--app-topbar-h\)/,
     );
   });
 
   it('only enables standard scrollbar theming where WebKit scrollbars cannot be styled', () => {
     for (const content of [library('css/stream.css'), readFileSync('src/app/console-shell.css', 'utf8')]) {
       expect(content).toMatch(
-        /@supports not selector\(::-webkit-scrollbar\)\s*\{\s*[^{}]+\{[^{}]+scrollbar-width:\s*thin/s,
+        /@supports not selector\(::-webkit-scrollbar\)\s*\{\s*[^{}]+\{[^{}]+scrollbar-width:\s*thin/,
       );
       expect(content.match(/scrollbar-width:\s*thin/g)).toHaveLength(1);
       expect(content).toMatch(/::-webkit-scrollbar\s*\{\s*width:\s*6px;\s*height:\s*6px;/);
