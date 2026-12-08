@@ -77,6 +77,7 @@ export function createAgentLaunchTransport({
       sessionId,
       resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : undefined,
       model: typeof params.model === 'string' ? params.model : undefined,
+      prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       activation,
       async assertCurrent() {
         if ((await currentRevision()) !== revision)

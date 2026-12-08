@@ -7,9 +7,13 @@ const packagePath = z
   .regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((path) => !path.split('/').some((part) => part === '.' || part === '..'));
 
+const positionalInput = z.enum(['sessionId', 'resumeSessionId', 'model', 'workspace', 'privateHome', 'prompt']);
+const flaggedInput = z.enum(['resumeSessionId', 'model', 'messageImagePaths']);
+
 export const agentAdapterLaunchPlanSchema = z.strictObject({
   id: planId,
   action: z.enum(['openSession', 'startTurn']),
+  requiresNativeProfile: z.literal(true).optional(),
   executable: z.discriminatedUnion('source', [
     z.strictObject({ source: z.literal('path'), command: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/) }),
     z.strictObject({ source: z.literal('package'), command: packagePath }),
@@ -21,10 +25,17 @@ export const agentAdapterLaunchPlanSchema = z.strictObject({
           .string()
           .max(2048)
           .refine((value) => !value.includes('\0')),
-        z.strictObject({ input: z.enum(['sessionId', 'resumeSessionId', 'model', 'workspace', 'privateHome']) }),
+        z.strictObject({ input: positionalInput }),
+        z.strictObject({ input: flaggedInput, flag: z.string().regex(/^--?[a-zA-Z][\w-]{0,62}$/) }),
       ]),
     )
-    .max(64),
+    .max(64)
+    .refine((args) =>
+      args.every(
+        (arg, index) =>
+          typeof arg === 'string' || arg.input !== 'prompt' || (index === args.length - 1 && args[index - 1] === '--'),
+      ),
+    ),
   cwd: z.enum(['workspace', 'privateHome']),
   transport: z.literal('stdio'),
 });

@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
-import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { isDeepStrictEqual } from 'node:util';
+import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
@@ -11,6 +12,7 @@ import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../u
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import { prepareWindowsProviderHost, windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import {
   confirmProviderRetired,
@@ -35,6 +37,27 @@ export function admitsAgentLaunchPlans(instance: Source, record: PackageRecord):
   );
 }
 
+function bundledLaunchPlans(pluginId: string, contributionId: string) {
+  return BUNDLED_AGENT_DEFINITIONS.find(
+    ({ manifest }) => manifest.pluginId === pluginId,
+  )?.producer.adapterDeclaration.adapters.find(({ id }) => id === contributionId)?.launchPlan;
+}
+
+export function requiresBoundNativeProfile(pluginId: string, entry: AgentAdapterEntry): boolean {
+  const declared = 'launchPlan' in entry ? entry.launchPlan : undefined;
+  const bundled = bundledLaunchPlans(pluginId, entry.id);
+  return (
+    declared?.some((plan) => plan.requiresNativeProfile === true) === true ||
+    bundled?.some((plan) => plan.requiresNativeProfile === true) === true
+  );
+}
+
+/** Native-profile ports grant only the launch plans frozen in the bundled producer receipt. */
+export function boundNativeProfileLaunchPlans(pluginId: string, entry: AgentAdapterEntry) {
+  if (!('launchPlan' in entry) || !entry.launchPlan?.every((plan) => plan.requiresNativeProfile)) return;
+  if (isDeepStrictEqual(bundledLaunchPlans(pluginId, entry.id), entry.launchPlan)) return entry.launchPlan;
+}
+
 type LaunchScope = {
   plans: readonly AgentAdapterLaunchPlan[];
   action: AgentAdapterLaunchPlan['action'];
@@ -43,6 +66,7 @@ type LaunchScope = {
   sessionId: string;
   resumeSessionId?: string;
   model?: string;
+  prompt?: string;
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
@@ -103,8 +127,9 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, resumeSessionId }: LaunchScope,
+  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt }: LaunchScope,
 ) {
+  if (plan.requiresNativeProfile) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
   if (!directory || !pathsEqual(workspace, directory)) refuse('Agent launch workspace is outside its admitted scope');
   const directoryIdentity = await lstat(directory, { bigint: true });
@@ -112,13 +137,12 @@ export async function captureAgentLaunchInput(
   const candidate = await verifyPlanExecutable(plan, packageRoot);
   if (!candidate) refuse('Agent launch executable is unavailable');
   const { declared, executable, script } = candidate;
-  const values = { sessionId, resumeSessionId, model, workspace: directory };
-  const args = plan.args.map((arg) => {
-    if (typeof arg === 'string' || arg.input === 'privateHome') return arg;
-    const value = values[arg.input];
-    if (value === undefined || (arg.input !== 'workspace' && !/^[a-zA-Z0-9][\w.:/@+-]{0,1023}$/.test(value)))
-      refuse('Agent launch input is unavailable or invalid');
-    return value;
+  const args = materializeAgentLaunchArguments(plan, {
+    sessionId,
+    resumeSessionId,
+    model,
+    workspace: directory,
+    prompt,
   });
   const fingerprint = createHash('sha256')
     .update(
@@ -135,6 +159,40 @@ export async function captureAgentLaunchInput(
     )
     .digest('hex');
   return { executable: executable.path, script: script?.path, workspace: directory, args, fingerprint };
+}
+
+/** Expand declared arguments from Host-owned inputs. A flagged optional input contributes nothing when absent. */
+export function materializeAgentLaunchArguments(
+  { args }: AgentAdapterLaunchPlan,
+  inputs: {
+    sessionId: string;
+    workspace: string;
+    resumeSessionId?: string;
+    model?: string;
+    prompt?: string;
+    messageImagePaths?: readonly string[];
+  },
+): (string | { input: 'privateHome' })[] {
+  return args.flatMap((arg): (string | { input: 'privateHome' })[] => {
+    if (typeof arg === 'string') return [arg];
+    if (arg.input === 'privateHome') return [{ input: 'privateHome' }];
+    if (arg.input === 'messageImagePaths') {
+      return (inputs.messageImagePaths ?? []).flatMap((path) => {
+        if (!isAbsolute(path) || path.includes('\0')) refuse('Agent launch image path is invalid');
+        return [arg.flag, path];
+      });
+    }
+    const value = inputs[arg.input];
+    if ('flag' in arg && !value) return [];
+    if (value === undefined || value.includes('\0')) refuse('Agent launch input is unavailable or invalid');
+    if ('flag' in arg && arg.input === 'model') {
+      if (value.startsWith('-')) refuse('Agent launch input is unavailable or invalid');
+      return [arg.flag, value];
+    }
+    if (arg.input !== 'workspace' && arg.input !== 'prompt' && !/^[a-zA-Z0-9][\w.:/@+-]{0,1023}$/.test(value))
+      refuse('Agent launch input is unavailable or invalid');
+    return 'flag' in arg ? [arg.flag, value] : [value];
+  });
 }
 
 const systemKeys = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec', 'LANG', 'LC_ALL'] as const;

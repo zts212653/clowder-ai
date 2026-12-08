@@ -11,6 +11,7 @@ import {
   admitsAgentLaunchPlans,
   captureAgentLaunchInput,
   createAgentLaunchProcess,
+  materializeAgentLaunchArguments,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
 
@@ -71,6 +72,44 @@ test('the process projection accepts a declared selector, not Worker launch auth
   );
 });
 
+test('declared positional prompts and optional flags expand from Host-owned inputs', () => {
+  const plan = agentAdapterLaunchPlanSchema.parse({
+    ...node,
+    action: 'startTurn',
+    args: [
+      'command',
+      { input: 'resumeSessionId', flag: '--resume' },
+      { input: 'model', flag: '-m' },
+      { input: 'messageImagePaths', flag: '--file' },
+      '--',
+      { input: 'prompt' },
+    ],
+  });
+  const workspace = dirname(process.execPath);
+  const image = join(workspace, 'example image.png');
+  const inputs = { sessionId: 'session', workspace, prompt: '--flag-looking text\n猫' };
+  assert.deepEqual(materializeAgentLaunchArguments(plan, inputs), ['command', '--', inputs.prompt]);
+  assert.deepEqual(
+    materializeAgentLaunchArguments(plan, {
+      ...inputs,
+      resumeSessionId: 'native',
+      model: 'vendor/model',
+      messageImagePaths: [image],
+    }),
+    ['command', '--resume', 'native', '-m', 'vendor/model', '--file', image, '--', inputs.prompt],
+  );
+  assert.throws(() => materializeAgentLaunchArguments(plan, { ...inputs, model: '--other-flag' }), /invalid/);
+  assert.throws(
+    () => materializeAgentLaunchArguments(plan, { ...inputs, messageImagePaths: ['relative.png'] }),
+    /invalid/,
+  );
+  assert.equal(agentAdapterLaunchPlanSchema.safeParse({ ...plan, args: [{ input: 'prompt' }] }).success, false);
+  assert.equal(
+    agentAdapterLaunchPlanSchema.safeParse({ ...plan, args: ['--', { input: 'prompt' }, '--after'] }).success,
+    false,
+  );
+});
+
 test('session.input is read-only, binds workspace and executable, and rejects a symlink escape', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-input-test-')));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -93,6 +132,10 @@ test('session.input is read-only, binds workspace and executable, and rejects a 
     process.env.PATH = old;
   });
   const snapshot = await captureAgentLaunchInput(node, scope);
+  await assert.rejects(
+    captureAgentLaunchInput({ ...node, requiresNativeProfile: true }, scope),
+    /scoped native profile/,
+  );
   assert.equal(snapshot.workspace, workspace);
   assert.equal(snapshot.args.at(-1), 'model');
   assert.notEqual(
@@ -171,8 +214,11 @@ test('an unknown catalog agent reports executable presence via its declared dete
   assert.deepEqual(await access.detect(ref), { status: 'ready' });
   unregister();
   plan = { ...plan, executable: { source: 'path', command: 's1-2-unlisted-fixture-does-not-exist' } };
-  register();
+  const unregisterMissing = register();
   assert.deepEqual(await access.detect(ref), { status: 'not-installed' });
+  unregisterMissing();
+  plan = { ...node, requiresNativeProfile: true };
+  assert.equal(access.registerSession(fakeAdmission, registry), undefined);
 });
 
 test('an admitted action cannot launch a process after the plugin lifecycle revision changes', async () => {
