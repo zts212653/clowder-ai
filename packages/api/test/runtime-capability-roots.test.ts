@@ -141,5 +141,8 @@ test('an explicit same-root registry remains authoritative when missing or corru
 test('ACP rejects a missing explicitly selected registry even when binary and config roots coincide', async (t) => {
   const f = await fixture(t);
   process.env.CAT_CAFE_CONFIG_ROOT = f.binary;
-  await assert.rejects(resolveAcpMcpServers(f.binary, [], undefined, { mcpSupport: true }), /missing or unreadable/);
+  await assert.rejects(
+    resolveAcpMcpServers(f.binary, [], undefined, { mcpSupport: true, capabilitiesConfig: null }),
+    /missing or unreadable/,
+  );
 });

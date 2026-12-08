@@ -28,10 +28,7 @@ import {
   invocationPluginMcpConfig,
   projectInvocationPluginMcp,
 } from '../../../../../../config/capabilities/invocation-plugin-mcp-view.js';
-import {
-  assertMappedCapabilitySource,
-  resolveDeclaredCapabilityRoot,
-} from '../../../../../../config/capabilities/invoke-capability-root.js';
+import { assertMappedCapabilitySource } from '../../../../../../config/capabilities/invoke-capability-root.js';
 import { readInvocationMcpFile } from '../../../../../../config/capabilities/invoke-mcp-config.js';
 import { resolveManagedMcpEntrypoint } from '../../../../../../config/capabilities/managed-mcp-config.js';
 import {
@@ -109,19 +106,6 @@ export function resolveBuiltinCatCafeServer(_projectRoot: string, name: string):
     args: [resolveManagedMcpEntrypoint(entry)],
     env: [],
   };
-}
-
-// ─── capabilities.json reader for external servers (#712) ────────
-
-function readCapabilitiesConfigSync(projectRoot: string): CapabilitiesConfig | null {
-  try {
-    const raw = readInvocationMcpFile(join(projectRoot, '.cat-cafe', 'capabilities.json'));
-    const data = JSON.parse(raw) as CapabilitiesConfig;
-    if ((data.version !== 1 && data.version !== 2) || !Array.isArray(data.capabilities)) return null;
-    return data;
-  } catch {
-    return null;
-  }
 }
 
 function capabilityEntryToAcpMcpServer(
@@ -255,13 +239,12 @@ export function resolveAcpUserProjectExcludeNames(
 export async function resolveAcpMcpServers(
   projectRoot: string,
   whitelist: string[],
-  userProjectRoot?: string,
-  opts?: {
+  userProjectRoot: string | undefined,
+  opts: {
     disabledServerIds?: ReadonlySet<string>;
     mcpSupport?: boolean;
     catId?: string;
-    /** Pre-loaded config from capability-orchestrator. When provided, avoids direct file reads. */
-    capabilitiesConfig?: CapabilitiesConfig | null;
+    capabilitiesConfig: CapabilitiesConfig | null;
     /**
      * Root directory of the capabilities.json that supplied the config.
      * Used to resolve relative paths (workingDir/command/args) in external MCP entries.
@@ -272,20 +255,17 @@ export async function resolveAcpMcpServers(
   },
 ): Promise<AcpMcpServer[]> {
   // F161: when mcpSupport is explicitly disabled, skip ALL MCP servers
-  if (opts?.mcpSupport === false) {
+  if (opts.mcpSupport === false) {
     log.info(
-      { catId: opts?.catId, mcpSupport: opts?.mcpSupport, hasUserProject: !!userProjectRoot },
+      { catId: opts.catId, mcpSupport: opts.mcpSupport, hasUserProject: !!userProjectRoot },
       'MCP support disabled for ACP member',
     );
     return [];
   }
-  const disabled = opts?.disabledServerIds;
-  // Use pre-loaded config from factory when available (proper API path);
-  // fall back to direct read only for backward compat / tests.
-  const configSourceRoot = opts?.configSourceRoot ?? resolveDeclaredCapabilityRoot() ?? projectRoot;
-  const loadedConfig =
-    opts?.capabilitiesConfig !== undefined ? opts.capabilitiesConfig : readCapabilitiesConfigSync(configSourceRoot);
-  const memberCatId = opts?.catId;
+  const disabled = opts.disabledServerIds;
+  const configSourceRoot = opts.configSourceRoot ?? projectRoot;
+  const loadedConfig = opts.capabilitiesConfig;
+  const memberCatId = opts.catId;
   const capConfig =
     loadedConfig && memberCatId
       ? invocationPluginMcpConfig(loadedConfig, memberCatId, (cap) => isMcpEnabledForCat(cap, memberCatId, opts))
@@ -335,7 +315,7 @@ export async function resolveAcpMcpServers(
   let effectiveWhitelist: string[];
   if (whitelist.length > 0) {
     effectiveWhitelist = whitelist;
-  } else if (opts?.mcpSupport === true) {
+  } else if (opts.mcpSupport === true) {
     const allEnabledIds = capConfig
       ? capConfig.capabilities
           .filter(
@@ -346,7 +326,7 @@ export async function resolveAcpMcpServers(
       : [];
     effectiveWhitelist = capConfig ? allEnabledIds : ['cat-cafe'];
     log.info(
-      { catId: opts?.catId, effectiveWhitelist, source: capConfig ? 'capabilities.json' : 'fallback' },
+      { catId: opts.catId, effectiveWhitelist, source: capConfig ? 'capabilities.json' : 'fallback' },
       '#712: empty whitelist + mcpSupport=true → all enabled project MCPs',
     );
   } else {
@@ -373,7 +353,7 @@ export async function resolveAcpMcpServers(
       continue;
     }
     if (carrierBlockedIds.has(name)) {
-      log.info({ name, catId: opts?.catId }, 'Skipping external server discovered from another carrier');
+      log.info({ name, catId: opts.catId }, 'Skipping external server discovered from another carrier');
       continue;
     }
     const builtin = resolveBuiltinCatCafeServer(projectRoot, name);
@@ -402,7 +382,7 @@ export async function resolveAcpMcpServers(
           missing.push(name);
           continue;
         }
-        const isEnabled = opts?.catId
+        const isEnabled = opts.catId
           ? isMcpEnabledForCat(storedCapability, opts.catId, { accessScope: opts.accessScope })
           : (storedCapability.globalEnabled ?? storedCapability.enabled ?? true);
         // Same-name servers keep a per-source launch config + switch; the ACP
@@ -416,7 +396,7 @@ export async function resolveAcpMcpServers(
           // Deliberately inactive for this carrier, not "missing": keep the
           // whitelist from aborting as if the server were absent.
           sourceDisabledIds.add(name);
-          log.info({ name, catId: opts?.catId }, 'Skipping source-disabled external server');
+          log.info({ name, catId: opts.catId }, 'Skipping source-disabled external server');
           continue;
         }
         // Project mcpServerOverride is an explicit replacement and wins over
@@ -539,12 +519,11 @@ export async function resolveAcpMcpServers(
  * only the enabled flag matters.
  */
 export function resolveDisabledServerIds(
-  projectRoot: string,
+  _projectRoot: string,
   catId: string,
-  preloadedConfig?: CapabilitiesConfig | null,
+  capConfig: CapabilitiesConfig | null,
   options: { accessScope?: 'global' | 'project' } = {},
 ): Set<string> {
-  const capConfig = preloadedConfig !== undefined ? preloadedConfig : readCapabilitiesConfigSync(projectRoot);
   if (!capConfig) return new Set();
   const disabled = new Set(
     invocationPluginMcpConfig(capConfig, catId, (cap) => isMcpEnabledForCat(cap, catId, options))

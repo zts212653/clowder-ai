@@ -10,8 +10,24 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const { resolveAcpMcpServers, resolveDisabledServerIds, resolveUserProjectMcpServers, summarizeAcpMcpServers } =
-  await import('../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
+const { readInvocationMcpConfig } = await import('../../dist/config/capabilities/invoke-mcp-config.js');
+const {
+  resolveAcpMcpServers: resolveCapturedServers,
+  resolveDisabledServerIds: disabledCapturedServers,
+  resolveUserProjectMcpServers,
+  summarizeAcpMcpServers,
+} = await import('../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
+
+function resolveAcpMcpServers(projectRoot, whitelist, userProjectRoot, options) {
+  return resolveCapturedServers(projectRoot, whitelist, userProjectRoot, {
+    capabilitiesConfig: readInvocationMcpConfig(projectRoot).config,
+    ...options,
+  });
+}
+
+function resolveDisabledServerIds(projectRoot, catId, config = readInvocationMcpConfig(projectRoot).config, options) {
+  return disabledCapturedServers(projectRoot, catId, config, options);
+}
 
 function toCapabilities(serverMap) {
   return {
