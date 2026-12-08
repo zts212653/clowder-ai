@@ -130,8 +130,8 @@ test(
             toolExecutionPolicy: surface.policy,
             requiredTools: surface.requiredTools,
             boundedWatcher: {
-              async configureProvider() {
-                return {};
+              async configureProvider({ config }) {
+                return config;
               },
               instructions: watcherSystemPrompt('codex'),
               tools: surface.tools.map((tool) => ({
@@ -218,7 +218,7 @@ test(
       if (originalHome === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = originalHome;
       await new Promise((resolveClose) => server.close(resolveClose));
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5 });
     }
   },
 );

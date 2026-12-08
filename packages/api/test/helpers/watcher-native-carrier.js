@@ -67,53 +67,55 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
     `model=${JSON.stringify(model)}`,
     ...(hooks.codeMode ? ['--enable', 'code_mode', '--enable', 'code_mode_only'] : []),
   ];
-  const wire = await createDirectJsonRpcSession(
-    {
-      command: executable,
-      args,
-      cwd,
-      signal: options.signal,
-      invocationId: options.invocationId,
-      inheritParentEnv: false,
-      env: {
-        PATH: process.env.PATH,
-        SystemRoot: process.env.SystemRoot,
-        ComSpec: process.env.ComSpec,
-        PATHEXT: process.env.PATHEXT,
-        HOME: home,
-        USERPROFILE: home,
-        CODEX_HOME: home,
-        CODEX_SQLITE_HOME: home,
-        TMP: home,
-        TEMP: home,
-        TMPDIR: home,
-        OPENAI_API_KEY: options.callbackEnv.OPENAI_API_KEY,
-        NO_PROXY: '127.0.0.1,localhost,::1',
-      },
-    },
-    { executionOwner: options.auditContext },
-  );
-  // The synthetic outer proxy belongs only to the Host upstream hop.
-  bindCodexAccountConfiguration(wire, { env: hooks.proxyEnv });
-  hooks.onProcess?.(wire.pid);
   const bundle = await loadBundledCodexFixture(options.signal);
-  const entry = (await bundle.load('index.mjs')).default;
-  const worker = await entry.create().start();
-  const signal = options.signal ?? new AbortController().signal;
-  const sessionId = options.invocationId ?? 'watcher-fixture';
-  const stdout = new PassThrough();
-  const exited = Promise.withResolvers();
-  const publish = (message) => stdout.write(Buffer.from(JSON.stringify(message) + '\n'));
-  const pump = (async () => {
-    try {
-      for await (const frame of wire.read()) publish(frame);
-    } finally {
-      stdout.end();
-      exited.resolve();
-    }
-  })();
-  void pump.catch(() => {});
+  let wire;
+  let worker;
   try {
+    const entry = (await bundle.load('index.mjs')).default;
+    worker = await entry.create().start();
+    wire = await createDirectJsonRpcSession(
+      {
+        command: executable,
+        args,
+        cwd,
+        signal: options.signal,
+        invocationId: options.invocationId,
+        inheritParentEnv: false,
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          ComSpec: process.env.ComSpec,
+          PATHEXT: process.env.PATHEXT,
+          HOME: home,
+          USERPROFILE: home,
+          CODEX_HOME: home,
+          CODEX_SQLITE_HOME: home,
+          TMP: home,
+          TEMP: home,
+          TMPDIR: home,
+          OPENAI_API_KEY: options.callbackEnv.OPENAI_API_KEY,
+          NO_PROXY: '127.0.0.1,localhost,::1',
+        },
+      },
+      { executionOwner: options.auditContext },
+    );
+    // The synthetic outer proxy belongs only to the Host upstream hop.
+    bindCodexAccountConfiguration(wire, { env: hooks.proxyEnv });
+    hooks.onProcess?.(wire.pid);
+    const signal = options.signal ?? new AbortController().signal;
+    const sessionId = options.invocationId ?? 'watcher-fixture';
+    const stdout = new PassThrough();
+    const exited = Promise.withResolvers();
+    const publish = (message) => stdout.write(Buffer.from(JSON.stringify(message) + '\n'));
+    const pump = (async () => {
+      try {
+        for await (const frame of wire.read()) publish(frame);
+      } finally {
+        stdout.end();
+        exited.resolve();
+      }
+    })();
+    void pump.catch(() => {});
     const opened = await worker.actions.openSession(
       {
         sessionId,
@@ -208,8 +210,14 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
       );
     }
   } finally {
-    await worker.stop();
-    await wire.close();
-    await bundle.close();
+    try {
+      await worker?.stop();
+    } finally {
+      try {
+        await wire?.close();
+      } finally {
+        await bundle.close();
+      }
+    }
   }
 }

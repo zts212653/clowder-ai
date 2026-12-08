@@ -214,6 +214,9 @@ async function runWindowFixture(t, ambientCarrier) {
 }
 
 for (const ambientCarrier of ['app_server', 'exec_json']) {
-  test(`official Codex CLI uses only current session usage across 12 resumes with ambient ${ambientCarrier}`, (t) =>
-    runWindowFixture(t, ambientCarrier));
+  test(
+    `official Codex CLI uses only current session usage across 12 resumes with ambient ${ambientCarrier}`,
+    { timeout: process.platform === 'win32' ? 180_000 : 60_000 },
+    (t) => runWindowFixture(t, ambientCarrier),
+  );
 }

@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLiveCompanionWorkerPort } from '../../dist/domains/concierge/live/companion/live-companion-worker-port.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
 import { preflightPluginArchive } from '../../dist/domains/plugin/external-runtime/archive-preflight.js';
 
 const sourcePrefix = 'package/src/';
-const codexFixtureSource = /^(?:app-server\/[a-z-]+|readonly-features|native-served-model)\.mjs$/u;
 
 export async function loadBundledCodexFixture(signal) {
   const bundled = Object.values(BUNDLED_PACKAGE_ARCHIVES).find((row) => row.pluginId === 'official.agent-codex');
@@ -21,17 +20,15 @@ export async function loadBundledCodexFixture(signal) {
   const members = await preflightPluginArchive(
     archive,
     signal,
-    (path, directory) =>
-      !directory && path.startsWith(sourcePrefix) && codexFixtureSource.test(path.slice(sourcePrefix.length)),
+    (path, directory) => !directory && path.startsWith(sourcePrefix) && path.endsWith('.mjs'),
     (chunk) => hash.update(chunk),
   );
   assert.equal('sha512-' + hash.digest('base64'), bundled.packageDigest);
   const root = await mkdtemp(join(tmpdir(), 'bundled-codex-live-test-'));
-  await mkdir(join(root, 'app-server'));
   for (const [path, data] of members) {
-    const name = path.slice(sourcePrefix.length);
-    assert.match(name, codexFixtureSource);
-    await writeFile(join(root, name), data);
+    const file = join(root, path.slice(sourcePrefix.length));
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, data);
   }
   return {
     load: (file) => import(pathToFileURL(join(root, 'app-server', file))),
