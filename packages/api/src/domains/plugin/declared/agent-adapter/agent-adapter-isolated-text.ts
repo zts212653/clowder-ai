@@ -56,15 +56,22 @@ export function createIsolatedAgentAdapterLauncher(deps: {
 }): IsolatedAgentAdapterLauncher {
   return async (packageRecord, action, text, signal, assertCurrent) => {
     await assertCurrent();
-    const located = await deps.packages.resolveInstalledPackage(packageRecord.packageDigest);
+    const located = await deps.packages.resolveInstalledPackage(
+      packageRecord.packageDigest,
+      undefined,
+      undefined,
+      signal,
+    );
     let cwd: string | undefined;
     let windowsHost: WindowsProviderHost | undefined;
     try {
+      signal.throwIfAborted();
       const { rootDir, entrypoint } = await verifyPackageEntrypoint(packageRecord, located);
       const root = join(deps.dataDir, 'isolated-text');
       await mkdir(root, { recursive: true, mode: 0o700 });
       cwd = await mkdtemp(join(root, 'turn-'));
       if (process.platform === 'win32') {
+        signal.throwIfAborted();
         windowsHost = await prepareWindowsProviderHost({ dataDir: deps.dataDir });
         await windowsHost.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       }
@@ -115,11 +122,15 @@ export function createIsolatedAgentAdapterLauncher(deps: {
       await assertCurrent();
       return textResult;
     } finally {
-      if (windowsHost) {
-        if ((await windowsHost.close()).verdict !== 'absent') throw new Error('isolated_text_process_not_reaped');
-        clearWindowsJobOwner(windowsHost.job.path);
+      try {
+        if (windowsHost) {
+          if ((await windowsHost.close()).verdict !== 'absent') throw new Error('isolated_text_process_not_reaped');
+          clearWindowsJobOwner(windowsHost.job.path);
+        }
+        if (cwd) await rmdir(cwd);
+      } finally {
+        await located.release();
       }
-      await Promise.all([cwd ? rmdir(cwd) : undefined, located.release()]);
     }
   };
 }
