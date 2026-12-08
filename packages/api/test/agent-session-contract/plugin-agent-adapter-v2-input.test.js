@@ -122,13 +122,32 @@ async function startTurn({
     operations: [...requiredOperations, ...(declareInput ? ['input'] : [])],
   };
   const instance = {
-    ...ref,
+    pluginId: ref.pluginId,
     pluginInstanceId: 'instance',
     packageDigest: 'fixture-digest',
     lifecycleRevision: 1,
     lifecycleState: 'installed',
+    configReadiness: 'ready',
     activationState: 'enabled',
     runtimeState: 'healthy',
+    installedAt: 1,
+    updatedAt: 1,
+  };
+  const manifest = { pluginId: ref.pluginId, version: '1.0.0', contractVersion: '0.1.0', name: 'Input fixture' };
+  const admission = {
+    instance,
+    packageRecord: {
+      pluginId: manifest.pluginId,
+      packageDigest: instance.packageDigest,
+      version: manifest.version,
+      contractVersion: manifest.contractVersion,
+      manifest,
+      signalSchemas: {},
+      provenance: { kind: 'local-archive' },
+      packageState: 'installed',
+      verifiedAt: 1,
+      updatedAt: 1,
+    },
   };
   const activation = new AbortController();
   const finish = Promise.withResolvers();
@@ -137,7 +156,7 @@ async function startTurn({
   let released = 0;
   const registry = new SessionImplementationRegistry();
   const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => ({ instance }) },
+    { readCurrentAuthority: async () => admission },
     {
       agentAdapterV2: () => declaration,
       operationActivationSignal: () => activation.signal,
@@ -167,7 +186,7 @@ async function startTurn({
     },
     (_admission, _declaration, invokeModule) => invokeModule,
   );
-  access.registerSession({ instance }, registry);
+  access.registerSession(admission, registry);
   const provider = registry.resolve(ref, { catId: 'cat-1' });
   const bridge = new AgentSessionBridgeService({
     catId: 'cat-1',
