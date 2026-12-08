@@ -5,8 +5,8 @@ import { type CatConfig, catRegistry, createCatId, type NativeSessionBinding } f
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveAgyFileAccountOwner } from '../../../../config/agy-quota-identity.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
+import { encodeAgyStreamJsonUserMessage } from '../../../cats/services/agents/providers/agy-native/agy-native-input.js';
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
-import { encodeAgyStreamJsonUserMessage } from '../../../cats/services/agents/providers/agy-stream-json-parser.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';

@@ -3,20 +3,20 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve, win32 } from 'node:path';
 import { test } from 'node:test';
 import { type CatConfig, catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
-import { agyOAuthFile, prepareAgyAccount } from '../src/config/agy-account.js';
-import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
-import { freezeExecutionAccountBinding } from '../src/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { encodeAgyStreamJsonUserMessage } from '../src/domains/cats/services/agents/providers/agy-stream-json-parser.js';
-import { AgentSessionBridgeService } from '../src/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { RegisteredSessionAgentService } from '../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { SessionFailure } from '../src/domains/cats/services/agents/session-contract/types.js';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
-import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
-import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter-session-provider.js';
-import { invalidateCliCommand, resolveCliCommand } from '../src/utils/cli-resolve.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
-import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
+import { agyOAuthFile, prepareAgyAccount } from '../../../src/config/agy-account.js';
+import { writeCatalogAccount } from '../../../src/config/catalog-accounts.js';
+import { freezeExecutionAccountBinding } from '../../../src/domains/cats/services/agents/invocation/execution-account-binding.js';
+import { encodeAgyStreamJsonUserMessage } from '../../../src/domains/cats/services/agents/providers/agy-native/agy-native-input.js';
+import { AgentSessionBridgeService } from '../../../src/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { RegisteredSessionAgentService } from '../../../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { SessionFailure } from '../../../src/domains/cats/services/agents/session-contract/types.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../../src/domains/plugin/bundled-package-index.js';
+import type { AgentAdapterRuntimeGrant } from '../../../src/domains/plugin/declared/agent-adapter-access.js';
+import { grantAgentAdapterNativeRuntime as grant } from '../../../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { createAgentAdapterSessionProvider } from '../../../src/domains/plugin/declared/agent-adapter-session-provider.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../src/utils/cli-resolve.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
+import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
 
 const scope = {
   sessionId: 'host-fixture',

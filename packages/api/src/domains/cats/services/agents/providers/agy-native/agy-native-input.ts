@@ -3,6 +3,10 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { MessageContent } from '@cat-cafe/shared';
 import { getDefaultUploadDir } from '../../../../../../utils/upload-paths.js';
 
+export function encodeAgyStreamJsonUserMessage(text: string): string {
+  return JSON.stringify({ event: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+}
+
 export type AgyNativeMessageInjectionDecision =
   | 'adapter_native_file_attachment_references'
   | 'agy_native_dynamic_l0'

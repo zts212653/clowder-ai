@@ -17,11 +17,10 @@ import type { LivenessWarningEvent } from '../../../../../../utils/ProcessLivene
 import { getDefaultUploadDir } from '../../../../../../utils/upload-paths.js';
 import type { AgentServiceOptions, PreparedProviderRequestV1 } from '../../../types.js';
 import { preflightAgyProfile, resolveAgyProfile, resolveAgySpawnCwd } from '../agy-profile-manager.js';
-import { encodeAgyStreamJsonUserMessage } from '../agy-stream-json-parser.js';
 import { materializeAgyNativeAgentFile } from './agy-native-agent-file.js';
 import { materializeAgyNativeEffectGuard } from './agy-native-effect-guard.js';
 import { AgyNativeResumeMismatchError, AgyNativeStartupError } from './agy-native-errors.js';
-import { prepareAgyNativeInput } from './agy-native-input.js';
+import { encodeAgyStreamJsonUserMessage, prepareAgyNativeInput } from './agy-native-input.js';
 import { prepareAgyNativeKeychain } from './agy-native-keychain.js';
 import { validateAgyNativeAccountMcp } from './agy-native-mcp-config.js';
 import {

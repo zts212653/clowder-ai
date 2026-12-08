@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { readMessageOutputLayout } from '@cat-cafe/shared';
-import { AgyNativeProgress } from '../src/domains/cats/services/agents/providers/agy-native/agy-native-progress.js';
-import { parseAgyStreamJsonLine } from '../src/domains/cats/services/agents/providers/agy-stream-json-parser.js';
-import { RoutingMessageOutputProjection } from '../src/domains/cats/services/agents/routing/message-output-projection.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { RoutingMessageOutputProjection } from '../../../src/domains/cats/services/agents/routing/message-output-projection.js';
 import {
   createRoutingMessageTransform,
   toStoredToolEvent,
-} from '../src/domains/cats/services/agents/routing/route-helpers.js';
-import type { AgentMessage } from '../src/domains/cats/services/types.js';
+} from '../../../src/domains/cats/services/agents/routing/route-helpers.js';
+import type { AgentMessage } from '../../../src/domains/cats/services/types.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const catId = 'gemini-argon' as AgentMessage['catId'];
 const owner = { threadId: 'thread', catId, turnInvocationId: 'turn' };
@@ -24,15 +24,33 @@ function legacy(before: string, after: string) {
   return projection;
 }
 
-test('real Gemini native history keeps its proven boundary after only the final newline is trimmed', () => {
-  const rows: unknown[] = JSON.parse(
-    readFileSync(new URL('./fixtures/f322-gemini-argon-boundary.json', import.meta.url), 'utf8'),
+test('recorded native output through the bundled AGY Worker keeps its boundary after trimming', async (t) => {
+  const rows = JSON.parse(
+    readFileSync(new URL('../../fixtures/f322-gemini-argon-boundary.json', import.meta.url), 'utf8'),
   );
-  const progress = new AgyNativeProgress(catId, {
-    provider: 'google',
-    model: 'gemini-4-argon-high',
-    sessionId: '3afa4a86-b575-4666-becb-02a213e68409',
+  const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
+  const nativeSessionId = rows.at(-1).result.conversation_id;
+  const expected = rows.at(-1).result.response;
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
+    grantAgentAdapterNativeRuntime({ action }) {
+      if (action === 'openSession') return { prepare: async () => ({ agentFile: 'fixture-agent/agent.md' }) };
+      if (action !== 'startTurn') return;
+      return {
+        async *run() {
+          yield { kind: 'record', value: { event: 'init', conversation_id: nativeSessionId } };
+          for (const value of rows) yield { kind: 'record', value };
+          yield { kind: 'exit', code: 0 };
+        },
+      };
+    },
   });
+  const service = new RegisteredSessionAgentService({
+    catId,
+    ref,
+    registry,
+    resolveInstructions: async () => 'Fixture AGY agent',
+  });
+  t.after(async () => service.releaseAll('fixture-closed'));
   const transform = createRoutingMessageTransform();
   const projection = new RoutingMessageOutputProjection(owner);
   const accept = (message: AgentMessage) => {
@@ -43,25 +61,23 @@ test('real Gemini native history keeps its proven boundary after only the final 
     }
   };
   let replacements = 0;
-  for (const row of rows) {
-    const event = parseAgyStreamJsonLine(JSON.stringify(row));
-    if (event?.kind === 'step') for (const message of progress.step(event)) accept(message);
-    if (event?.kind === 'result') {
-      for (const message of progress.final([{ type: 'text', catId, timestamp: 4, content: event.response }])) {
-        if (message.textMode === 'replace') replacements += 1;
-        accept(message);
-      }
-    }
+  for await (const message of service.invoke('Recorded payload', {
+    hostSessionId: 'fixture-session',
+    invocationId: owner.turnInvocationId,
+    workingDirectory: projectRoot,
+    signal: t.signal,
+  })) {
+    if (message.textMode === 'replace') replacements += 1;
+    accept(message);
   }
-  accept({ type: 'done', catId, timestamp: 5 });
   projection.settle(success);
   const raw = projection.snapshot();
-  assert.equal(raw.content.length, 227);
+  assert.equal(raw.content, expected);
   assert.equal(raw.layout.status, 'available');
   assert.ok(readMessageOutputLayout(raw.layout));
   assert.equal(replacements, 0);
   const final = projection.snapshot(raw.content.trimEnd());
-  assert.equal(final.content.length, 226);
+  assert.equal(final.content, expected.trimEnd());
   assert.equal(final.layout.status, 'available');
   assert.equal(final.layout.basis, 'successful_turn_last_tool');
   assert.ok(readMessageOutputLayout(final.layout));
