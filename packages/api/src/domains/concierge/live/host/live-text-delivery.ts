@@ -1,5 +1,4 @@
 import type { LiveNativeClient } from '../live-native-port.js';
-import { isCodexAppServerRpcError } from '../../../cats/services/agents/providers/codex-app-server-rpc-error.js';
 import { companionTextDigest } from '../../../cats/services/stores/companion-submission-state.js';
 import { bounded } from '../live-call-async.js';
 import type { LiveCompanionCallOptions } from '../live-call-options.js';
@@ -37,27 +36,27 @@ export async function sendLiveText(input: {
   if (previous) return bounded(previous);
   if (!stored.idempotent) input.options.publish(stored.message);
   if (!input.isAvailable()) throw new Error('Live stopped before text delivery');
-  const receipt = input.client
-    .submitText(input.text, stored.message.id)
-    .then(async () => {
-      const accepted = await input.options.messageStore.recordCompanionDeliveryAcceptance(stored.message.id, {
-        ownerUserId: input.options.binding.userId,
-        threadId: input.options.binding.threadId,
-        clientMessageId: input.clientMessageId,
-        callId: input.options.binding.callId,
-        contentDigest: companionTextDigest(input.text),
-        acceptedAt: Date.now(),
-      });
-      if (!accepted) throw new Error('Live text acceptance history unavailable');
-      input.exposedMessages.set(stored.message.id, { kind: 'text', digest: liveMessageDigest(stored.message) });
-      return { messageId: stored.message.id, delivery: 'accepted' as const };
-    })
-    .catch((error: unknown) => {
-      // Only a native rejection permits retry; ambiguous transport keeps the receipt.
-      if (isCodexAppServerRpcError(error) && input.deliveries.get(stored.message.id) === receipt)
-        input.deliveries.delete(stored.message.id);
-      throw error;
+  const receipt = input.client.submitText(input.text, stored.message.id).then(async (verdict) => {
+    if (typeof verdict !== 'string') {
+      // A confirmed rejection permits retry; an interrupted call keeps its receipt.
+      if (verdict?.outcome === 'rejected') {
+        if (input.deliveries.get(stored.message.id) === receipt) input.deliveries.delete(stored.message.id);
+        throw new Error('The native runtime rejected the Live text');
+      }
+      throw new Error('Native Live text acceptance is unavailable');
+    }
+    const accepted = await input.options.messageStore.recordCompanionDeliveryAcceptance(stored.message.id, {
+      ownerUserId: input.options.binding.userId,
+      threadId: input.options.binding.threadId,
+      clientMessageId: input.clientMessageId,
+      callId: input.options.binding.callId,
+      contentDigest: companionTextDigest(input.text),
+      acceptedAt: Date.now(),
     });
+    if (!accepted) throw new Error('Live text acceptance history unavailable');
+    input.exposedMessages.set(stored.message.id, { kind: 'text', digest: liveMessageDigest(stored.message) });
+    return { messageId: stored.message.id, delivery: 'accepted' as const };
+  });
   input.deliveries.set(stored.message.id, receipt);
   return { ...(await bounded(receipt)), newlyPersisted: !stored.idempotent };
 }

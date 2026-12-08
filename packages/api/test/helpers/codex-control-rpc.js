@@ -1,6 +1,5 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 import { agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
-import { CodexAppServerRpcError } from '../../dist/domains/cats/services/agents/providers/codex-app-server-rpc-error.js';
 import { asJsonRecord } from '../../dist/utils/json-record.js';
 import { validateCodexAccountConfiguration } from './codex-control-account.js';
 /** Hold one admitted connection while a trusted Worker runs the native control protocol. */
@@ -122,9 +121,8 @@ function settlePending(message, pending) {
   }
   const error = asJsonRecord(message.error);
   waiter.reject(
-    new CodexAppServerRpcError({
+    Object.assign(new Error(typeof error?.message === 'string' ? error.message : 'Codex app-server request failed'), {
       method: waiter.method,
-      message: typeof error?.message === 'string' ? error.message : 'Codex app-server request failed',
       ...(typeof error?.code === 'number' ? { code: error.code } : {}),
     }),
   );

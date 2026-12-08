@@ -26,8 +26,8 @@ export interface HarnessOptions {
   readonly nativeThreadId?: string;
   readonly threadId?: string;
   readonly withIdentity?: boolean;
-  /** Default: accept and return a turn id. Throw to simulate rejection or an ambiguous transport failure. */
-  readonly submitText?: (text: string, source: string) => Promise<string>;
+  /** Default: accept and return a turn id. Throw to simulate an ambiguous transport failure. */
+  readonly submitText?: CodexLiveNativeClient['submitText'];
 }
 
 export interface SubmittedText {

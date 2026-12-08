@@ -143,7 +143,7 @@ export interface AgentAdapterLiveRuntime {
     scope: { hostSessionId: string; nativeSessionId: string },
     peer: {
       request(method: string, params: Record<string, unknown>): Promise<unknown>;
-      submitText(text: string, sourceMessageId: string): Promise<string>;
+      submitText(text: string, sourceMessageId: string): Promise<string | { outcome: 'rejected' }>;
       submitContextAtBoundary?(
         text: string,
         sourceRefs: readonly string[],

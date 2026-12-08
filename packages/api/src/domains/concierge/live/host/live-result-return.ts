@@ -57,7 +57,7 @@ export class LiveResultReturn {
       submitText: (text, sourceMessageId) => {
         this.register(sourceMessageId, true, [sourceMessageId]);
         return client.submitText(text, sourceMessageId).then((turnId) => {
-          this.deps.acceptedInput?.(turnId, [sourceMessageId]);
+          if (typeof turnId === 'string') this.deps.acceptedInput?.(turnId, [sourceMessageId]);
           return turnId;
         });
       },

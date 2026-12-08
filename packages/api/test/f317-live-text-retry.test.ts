@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CodexAppServerRpcError } from '../src/domains/cats/services/agents/providers/codex-app-server-rpc-error.js';
+import type { CodexLiveNativeClient } from '../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
 
-async function fixture(submitText: (text: string, source: string) => Promise<string>) {
+async function fixture(submitText: CodexLiveNativeClient['submitText']) {
   const store = new MessageStore();
   const published: string[] = [];
   const call = await LiveCompanionCall.create({
@@ -37,12 +37,11 @@ test('a rejected typed message retries with the same durable source; concurrent 
   const submitted: string[] = [];
   const h = await fixture(async (_text, source) => {
     submitted.push(source);
-    if (submitted.length === 1)
-      throw new CodexAppServerRpcError({ method: 'turn/steer', message: 'turn already completed' });
+    if (submitted.length === 1) return { outcome: 'rejected' };
     return 'next-turn';
   });
   try {
-    await assert.rejects(h.call.sendText('continue', 'client'), /turn already completed/);
+    await assert.rejects(h.call.sendText('continue', 'client'), /native runtime rejected/);
     assert.equal(h.call.exposureReason(h.store.getById(h.published[0])!), null);
     const results = await Promise.all([h.call.sendText('continue', 'client'), h.call.sendText('continue', 'client')]);
     assert.deepEqual(

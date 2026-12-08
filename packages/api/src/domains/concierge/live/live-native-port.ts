@@ -1,5 +1,5 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import type { AgentAdapterControlConnection } from '@clowder-ai/agent-contract';
+import type { AgentAdapterControlConnection, AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
 import type { JsonRecord } from '../../../utils/json-record.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
@@ -20,7 +20,7 @@ export type LiveContextKind =
   | 'late_result_notice';
 
 export interface LiveNativeClient extends Pick<AgentAdapterControlConnection, 'request'> {
-  submitText(text: string, sourceMessageId: string): Promise<string>;
+  submitText: Parameters<AgentAdapterLiveRuntime['attachAndHold']>[1]['submitText'];
   /** Only callable while the native notification loop owns a verified safe boundary. */
   submitContextAtBoundary?(
     text: string,
