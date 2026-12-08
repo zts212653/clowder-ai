@@ -10,8 +10,9 @@
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
 
 /* ── 列表 ── */
-/* 整张列表没有一行带行首图标时，不留那一格空白（默认留着是为了和带图标的行对齐） */
-.g-shell .lr-list:not(:has(.lr-lead:not(:empty))) .lr-lead:empty { display: none; }
+/* 整张列表没有一行带行首图标时，不留那一格空白（默认留着是为了和带图标的行对齐）。
+   前缀用根节点：待办浮层画在 .app 外面，里面「等你决定」那几行也是这种情况 */
+:root[data-look="graphite"] .lr-list:not(:has(.lr-lead:not(:empty))) .lr-lead:empty { display: none; }
 
 /* ── 设置页 ── */
 
