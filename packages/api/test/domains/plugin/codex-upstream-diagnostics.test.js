@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapCodexAppServerNotification } from '../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
-import { CodexErrorEvidence } from '../dist/domains/cats/services/agents/providers/codex-error-evidence.js';
-import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { createCodexAppServerObservation } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
-import { buildCliDiagnostics, classifyCliError } from '../dist/utils/cli-diagnostics.js';
+import { mapCodexAppServerNotification } from '../../../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { CodexErrorEvidence } from '../../../dist/domains/cats/services/agents/providers/codex-error-evidence.js';
+import { RedisMessageStore } from '../../../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { createCodexAppServerObservation } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
+import { buildCliDiagnostics, classifyCliError } from '../../../dist/utils/cli-diagnostics.js';
 
 // Error-only witnesses from archive 5f771d02... (2026-10-11), never session bodies.
 const HIGH_DEMAND = 'We’re currently experiencing high demand, which may cause temporary errors.';
