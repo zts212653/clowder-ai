@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import Database from 'better-sqlite3';
 import {
-  buildOpenCodePostToolFallbackText,
-  projectSafeOpenCodeToolOutput,
   recoverOpenCodeSilentCompletion,
   resolveOpenCodeDbCandidates,
-} from '../dist/domains/cats/services/agents/providers/opencode-recovery.js';
+} from '../../../dist/domains/cats/services/agents/providers/opencode-recovery.js';
 
 function createPartDb(dbPath, rows) {
   mkdirSync(dirname(dbPath), { recursive: true });
@@ -34,8 +32,9 @@ function createPartDb(dbPath, rows) {
 }
 
 describe('opencode recovery boundary', () => {
-  test('recovers from OPENCODE_DB before default locations', () => {
+  test('recovers from OPENCODE_DB before default locations', (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cat-cafe-opencode-recovery-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const dbPath = join(root, 'custom', 'opencode-custom.db');
     createPartDb(dbPath, [
       { sessionId: 'ses_env', messageId: 'msg_env', data: JSON.stringify({ type: 'text', text: 'from env db' }) },
@@ -53,8 +52,9 @@ describe('opencode recovery boundary', () => {
     assert.equal(recovered.source, 'OPENCODE_DB');
   });
 
-  test('resolves relative OPENCODE_DB under the OpenCode data root', () => {
+  test('resolves relative OPENCODE_DB under the OpenCode data root', (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cat-cafe-opencode-relative-db-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const xdgRoot = join(root, 'xdg');
     const dbPath = join(xdgRoot, 'opencode', 'custom.db');
     createPartDb(dbPath, [
@@ -85,8 +85,9 @@ describe('opencode recovery boundary', () => {
     assert.equal(recovered.source, 'OPENCODE_DB');
   });
 
-  test('discovers channel database files under XDG data root', () => {
+  test('discovers channel database files under XDG data root', (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cat-cafe-opencode-xdg-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const xdgRoot = join(root, 'xdg');
     const dbPath = join(xdgRoot, 'opencode', 'opencode-beta.db');
     createPartDb(dbPath, [
@@ -112,8 +113,9 @@ describe('opencode recovery boundary', () => {
     assert.equal(recovered.source, 'xdg');
   });
 
-  test('fails closed when db is missing or schema drifts', () => {
+  test('fails closed when db is missing or schema drifts', (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cat-cafe-opencode-schema-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const missing = recoverOpenCodeSilentCompletion({
       sessionId: 'ses_missing',
       messageId: 'msg_missing',
@@ -143,8 +145,9 @@ describe('opencode recovery boundary', () => {
     assert.equal(drift.reason, 'schema_unavailable');
   });
 
-  test('skips malformed and non-text parts while joining same-message text parts', () => {
+  test('skips malformed and non-text parts while joining same-message text parts', (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cat-cafe-opencode-parts-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const dbPath = join(root, 'opencode.db');
     createPartDb(dbPath, [
       { sessionId: 'ses_parts', messageId: 'msg_parts', data: '{not-json' },
@@ -168,52 +171,5 @@ describe('opencode recovery boundary', () => {
     });
 
     assert.equal(recovered.text, 'part A part B');
-  });
-
-  test('safe tool-output projection redacts provider tokens and absolute paths', () => {
-    const projected = projectSafeOpenCodeToolOutput(
-      [
-        'token=sk-review-secret-123',
-        'C:\\Users\\Alice\\secrets\\config.json',
-        '/home/user/.ssh/id_rsa',
-        '/usr/local/bin/opencode',
-        '/root/.ssh/id_rsa',
-        '/data/app/config.env',
-        '/srv/opencode/runtime.log',
-        '/secrets/acme/private.pem',
-        '/custom/private/file.txt',
-        '/single-segment-secret',
-        '\\\\server\\share\\private.txt',
-      ].join(' '),
-    );
-
-    assert.doesNotMatch(projected, /sk-review-secret/);
-    assert.doesNotMatch(projected, /C:\\Users\\Alice/);
-    assert.doesNotMatch(projected, /\/Users\/alice/);
-    assert.doesNotMatch(projected, /\/usr\/local/);
-    assert.doesNotMatch(projected, /\/root\/\.ssh/);
-    assert.doesNotMatch(projected, /\/data\/app/);
-    assert.doesNotMatch(projected, /\/srv\/opencode/);
-    assert.doesNotMatch(projected, /\/secrets\/acme/);
-    assert.doesNotMatch(projected, /\/custom\/private/);
-    assert.doesNotMatch(projected, /\/single-segment-secret/);
-    assert.doesNotMatch(projected, /\\\\server\\share/);
-    assert.match(projected, /\[redacted/);
-  });
-
-  test('user-visible fallback omits arbitrary tool output instead of extending a secret denylist', () => {
-    const fallback = buildOpenCodePostToolFallbackText(
-      {
-        toolName: 'read',
-        status: 'completed',
-        output: 'file:///secrets/acme/private.pem AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE',
-      },
-      'no_text',
-    );
-
-    assert.doesNotMatch(fallback, /file:\/\/\//);
-    assert.doesNotMatch(fallback, /AKIAIOSFODNN7EXAMPLE/);
-    assert.doesNotMatch(fallback, /Latest tool output/);
-    assert.match(fallback, /not included in this user-visible fallback/i);
   });
 });

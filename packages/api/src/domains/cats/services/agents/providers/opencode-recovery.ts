@@ -2,67 +2,11 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir, platform as osPlatform } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import Database from 'better-sqlite3';
-import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
 
 export const OPENCODE_DB_ENV = 'OPENCODE_DB';
 export const OPENCODE_MESSAGE_REF_CONFLICT = 'conflict';
-export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT';
-export const OPENCODE_PERMISSION_ENV = 'OPENCODE_PERMISSION';
-export const OPENCODE_NO_TOOL_FINALIZER_AGENT = 'cat-cafe-no-tool-finalizer';
-export const OPENCODE_NO_TOOL_PERMISSION = {
-  '*': 'deny',
-  read: 'deny',
-  list: 'deny',
-  glob: 'deny',
-  grep: 'deny',
-  lsp: 'deny',
-  skill: 'deny',
-  webfetch: 'deny',
-  websearch: 'deny',
-  edit: 'deny',
-  write: 'deny',
-  apply_patch: 'deny',
-  bash: 'deny',
-  shell: 'deny',
-  task: 'deny',
-  subagent: 'deny',
-  todowrite: 'deny',
-  todoread: 'deny',
-  question: 'deny',
-  external_directory: 'deny',
-  doom_loop: 'deny',
-} as const;
-export const OPENCODE_NO_TOOL_FLAGS = {
-  read: false,
-  list: false,
-  glob: false,
-  grep: false,
-  lsp: false,
-  skill: false,
-  webfetch: false,
-  websearch: false,
-  edit: false,
-  write: false,
-  apply_patch: false,
-  bash: false,
-  shell: false,
-  task: false,
-  subagent: false,
-  todowrite: false,
-  todoread: false,
-  question: false,
-} as const;
-
-const MAX_OPENCODE_VISIBLE_TOOL_OUTPUT_CHARS = 4_000;
-const DEFAULT_SAFE_TOOL_OUTPUT_CHARS = 1_000;
 const OPENCODE_DB_FILE_PATTERN = /^opencode(?:[-_.][\w-]+)?\.db$/;
 const OPENCODE_CONFIG_FILENAMES = ['opencode.json', 'opencode.jsonc'] as const;
-
-export interface OpenCodeToolTrace {
-  toolName: string;
-  status?: string;
-  output?: unknown;
-}
 
 export interface OpenCodeMessageRef {
   sessionId?: string;
@@ -101,85 +45,6 @@ export interface OpenCodeSilentRecoveryResult {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
-}
-
-function truncateForVisibleText(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  return `${value.slice(0, maxChars)}\n...[truncated ${value.length - maxChars} chars]`;
-}
-
-function stringifyForVisibleText(value: unknown, maxChars: number): string {
-  if (value == null) return '';
-  if (typeof value === 'string') return truncateForVisibleText(value, maxChars);
-  const jsonText = JSON.stringify(value, null, 2);
-  return truncateForVisibleText(typeof jsonText === 'string' ? jsonText : String(value), maxChars);
-}
-
-function redactGenericAbsolutePaths(value: string): string {
-  return value
-    .replace(
-      /(^|[\s"'(=[{,])\\\\(?:[^\s"'<>|\\]+\\)+[^\s"'<>|\\]+/g,
-      (_match, prefix: string) => `${prefix}[redacted path]`,
-    )
-    .replace(/\b[A-Za-z]:\\(?:[^\s"'<>|]+\\)*[^\s"'<>|]+/g, '[redacted path]')
-    .replace(
-      /(^|[\s"'(=[{,])\/(?!\/)[^\s"'<>|:]+(?:\/[^\s"'<>|:]+)*/g,
-      (_match, prefix: string) => `${prefix}[redacted path]`,
-    );
-}
-
-function redactShortProviderSecrets(value: string): string {
-  return value.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted secret]');
-}
-
-export function projectSafeOpenCodeToolOutput(value: unknown, maxChars = DEFAULT_SAFE_TOOL_OUTPUT_CHARS): string {
-  const raw = stringifyForVisibleText(value, MAX_OPENCODE_VISIBLE_TOOL_OUTPUT_CHARS);
-  if (raw.trim().length === 0) return '';
-  const sanitized = redactGenericAbsolutePaths(redactShortProviderSecrets(sanitizeCliStderr(raw)));
-  return truncateForVisibleText(sanitized, maxChars);
-}
-
-export function extractOpenCodeToolTrace(event: unknown): OpenCodeToolTrace | null {
-  if (!isRecord(event)) return null;
-  if (event.type !== 'tool_use') return null;
-  const part = isRecord(event.part) ? event.part : {};
-  const state = isRecord(part.state) ? part.state : {};
-  const toolName = typeof part.tool === 'string' && part.tool.length > 0 ? part.tool : 'unknown';
-  const trace: OpenCodeToolTrace = { toolName };
-  if (typeof state.status === 'string' && state.status.length > 0) {
-    trace.status = state.status;
-  }
-  if ('output' in state) {
-    trace.output = state.output;
-  }
-  return trace;
-}
-
-export function buildOpenCodePostToolFinalizerPrompt(trace: OpenCodeToolTrace | null): string {
-  const toolName = trace ? trace.toolName : 'a tool';
-  const outputText = projectSafeOpenCodeToolOutput(
-    trace ? trace.output : undefined,
-    MAX_OPENCODE_VISIBLE_TOOL_OUTPUT_CHARS,
-  );
-  return [
-    'The previous OpenCode turn stopped immediately after a tool call and did not produce the final assistant text.',
-    'Do not call any tools. Use only the existing session state and the sanitized latest tool result below to write the final answer to the user.',
-    `Latest tool: ${toolName}${trace?.status ? ` (${trace.status})` : ''}.`,
-    outputText.length > 0 ? `Latest tool output (sanitized):\n${outputText}` : 'No safe tool output was captured.',
-    'If the available tool result is insufficient, state the limitation briefly instead of inventing details.',
-  ].join('\n\n');
-}
-
-export function buildOpenCodePostToolFallbackText(trace: OpenCodeToolTrace | null, reason: string): string {
-  const toolName = trace ? trace.toolName : 'a tool';
-  const lines = [
-    `OpenCode stopped after running \`${toolName}\` but did not produce a final text response.`,
-    `No-tool finalizer recovery did not produce text: ${reason}.`,
-    trace?.status ? `Tool status: ${trace.status}.` : undefined,
-    'Tool output is intentionally not included in this user-visible fallback.',
-    'This is a recovery message; do not treat the task as complete without checking internal diagnostics.',
-  ];
-  return lines.filter((line): line is string => Boolean(line)).join('\n\n');
 }
 
 export function extractOpenCodeMessageRef(
@@ -348,24 +213,6 @@ export function hasOpenCodeManagedConfig(options: OpenCodeManagedConfigDetection
   return defaultManagedConfigPaths(options).some((path) => existsSync(path));
 }
 
-export function buildOpenCodeNoToolFinalizerConfig(
-  finalizerAgent = OPENCODE_NO_TOOL_FINALIZER_AGENT,
-): Record<string, unknown> {
-  return {
-    $schema: 'https://opencode.ai/config.json',
-    default_agent: finalizerAgent,
-    permission: OPENCODE_NO_TOOL_PERMISSION,
-    tools: OPENCODE_NO_TOOL_FLAGS,
-    agent: {
-      [finalizerAgent]: {
-        mode: 'primary',
-        permission: OPENCODE_NO_TOOL_PERMISSION,
-        tools: OPENCODE_NO_TOOL_FLAGS,
-      },
-    },
-  };
-}
-
 export function recoverOpenCodeSilentCompletion(options: OpenCodeSilentRecoveryOptions): OpenCodeSilentRecoveryResult {
   if (!options.sessionId || !options.messageId) return { text: null, reason: 'missing_ref' };
 
@@ -429,44 +276,4 @@ export function recoverOpenCodeSilentCompletion(options: OpenCodeSilentRecoveryO
   if (!sawExistingDb) return { text: null, reason: 'missing_db' };
   if (sawSchemaError) return { text: null, source: schemaErrorSource, reason: 'schema_unavailable' };
   return { text: null, reason: 'no_text' };
-}
-
-export function identifierPrefix(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  return value.slice(0, 8);
-}
-
-export class SessionSingleFlight {
-  private readonly tails = new Map<string, Promise<void>>();
-
-  async *run<T>(key: string | undefined, factory: () => AsyncIterable<T>): AsyncIterable<T> {
-    const release = await this.acquire(key);
-    try {
-      yield* factory();
-    } finally {
-      release();
-    }
-  }
-
-  private async acquire(key: string | undefined): Promise<() => void> {
-    if (!key) return () => {};
-
-    const previous = this.tails.get(key) ?? Promise.resolve();
-    let releaseCurrent!: () => void;
-    const current = new Promise<void>((resolve) => {
-      releaseCurrent = resolve;
-    });
-    const tail = previous.catch(() => undefined).then(() => current);
-    this.tails.set(key, tail);
-
-    await previous.catch(() => undefined);
-
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      releaseCurrent();
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    };
-  }
 }

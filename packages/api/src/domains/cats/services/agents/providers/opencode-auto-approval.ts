@@ -5,24 +5,11 @@ import { isCliError, isCliPlainTextResult, isCliTimeout, spawnCli } from '../../
 const log = createModuleLogger('opencode-agent');
 
 export const OPENCODE_AUTO_APPROVE_FLAG = '--auto';
-export const OPENCODE_STANDALONE_FLAG = '--standalone';
-/**
- * OpenCode only emits `reasoning` parts in `run --format json` when this flag
- * is present. Without it the provider's `reasoning_content` still arrives and
- * is counted in `tokens.reasoning`, but it never reaches the event stream.
- */
-export const OPENCODE_THINKING_FLAG = '--thinking';
 const OPENCODE_DEFAULT_AUTO_APPROVE_FLAGS = [
   OPENCODE_AUTO_APPROVE_FLAG,
   '--dangerously-skip-permissions',
   '--yolo',
 ] as const;
-const OPENCODE_AUTO_APPROVE_FLAG_ALIASES = new Set([
-  ...OPENCODE_DEFAULT_AUTO_APPROVE_FLAGS,
-  '--no-auto',
-  '--no-yolo',
-  '--no-dangerously-skip-permissions',
-]);
 const OPENCODE_AUTO_APPROVE_PROBE_TIMEOUT_MS = 10_000;
 const OPENCODE_AUTO_APPROVE_UNAVAILABLE_MESSAGE =
   'OpenCode run --help did not advertise a supported auto-approval flag; continuing without default approval flag injection.';
@@ -42,59 +29,6 @@ export type OpenCodeAutoApproveProbeFn = (options: {
   env?: Record<string, string | null>;
 }) => Promise<OpenCodeAutoApproveProbeResult>;
 type OpenCodeHelpProbeResult = { status: 'ok'; helpText: string } | { status: 'transient-failure' };
-
-export function getCliFlagName(part: string): string | null {
-  if (!part.startsWith('-')) return null;
-  const equalsIndex = part.indexOf('=');
-  return equalsIndex > 0 ? part.slice(0, equalsIndex) : part;
-}
-
-export function parseOpenCodeCliConfigArgs(cliConfigArgs?: readonly string[]): string[] {
-  const userParts: string[] = [];
-  for (const arg of cliConfigArgs ?? []) {
-    userParts.push(...arg.trim().split(/\s+/));
-  }
-  return userParts;
-}
-
-export function userControlsOpenCodeAutoApprove(userFlags: ReadonlySet<string>): boolean {
-  return Array.from(OPENCODE_AUTO_APPROVE_FLAG_ALIASES).some((flag) => userFlags.has(flag));
-}
-
-function hasStandaloneBooleanValue(flag: string, value = ''): boolean {
-  return flag === OPENCODE_STANDALONE_FLAG && /^(?:true|false|0|1)$/.test(value);
-}
-
-/** Transport alone may cross the read-only/finalizer argument boundary. */
-export function getOpenCodeTransportArgs(cliConfigArgs?: readonly string[]): string[] {
-  const userParts = parseOpenCodeCliConfigArgs(cliConfigArgs);
-  const transport: string[] = [];
-  for (let i = 0; i < userParts.length && userParts[i] !== '--'; i++) {
-    const name = getCliFlagName(userParts[i]);
-    if ([OPENCODE_STANDALONE_FLAG, '--no-standalone'].includes(name ?? '')) {
-      transport.push(userParts[i]);
-      if (hasStandaloneBooleanValue(userParts[i], userParts[i + 1])) {
-        transport.push(userParts[++i]);
-      }
-    } else if (name === '--server') {
-      transport.push(userParts[i]);
-      if (userParts[i] === '--server' && userParts[i + 1] && !userParts[i + 1].startsWith('-')) {
-        transport.push(userParts[++i]);
-      }
-    }
-  }
-  return transport;
-}
-
-export function usesSharedOpenCodeServer(transport: readonly string[]): boolean {
-  return transport.some((part, index) => {
-    const name = getCliFlagName(part);
-    if (name === '--server' || name === '--no-standalone') return true;
-    if (name !== OPENCODE_STANDALONE_FLAG) return false;
-    if (part !== OPENCODE_STANDALONE_FLAG) return part !== '--standalone=true';
-    return /^(?:false|0)$/.test(transport[index + 1] ?? '');
-  });
-}
 
 async function probeOpenCodeHelp(
   command: string,
