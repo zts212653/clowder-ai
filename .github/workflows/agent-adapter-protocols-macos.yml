@@ -40,6 +40,8 @@ jobs:
           --test --test-concurrency=1 --test-timeout=60000
           test/agent-adapter-cross-platform.test.js
           test/agent-adapter-unix-scope.test.ts
+          test/domains/plugin/isolated-text.test.js test/domains/plugin/isolated-text-account.test.js
+          test/domains/plugin/isolated-text-retirement.test.js
           test/memory/f321-registered-curation-provider.test.ts
           test/memory/f321-plugin-curation-execution.test.ts
           test/memory/f321-bundled-codex-metering.test.ts

@@ -44,6 +44,8 @@ test('isolated text declines implicit, OAuth, mismatched, and insecure account s
     { models: ['different-model'] },
     { baseUrl: 'http://gateway.example.test/messages' },
     { baseUrl: 'https://user:pass@gateway.example.test/messages' },
+    { baseUrl: 'https://gateway.example.test/messages?unexpected=route' },
+    { baseUrl: 'https://gateway.example.test/messages#fragment' },
   ];
   for (const override of disallowed) {
     assert.equal(

@@ -30,6 +30,7 @@ export function resolveIsolatedTextAccount(
     return;
   if (account.baseUrl) {
     const url = parseProviderBaseUrl(account.baseUrl);
+    if (url.search || url.hash) return;
     if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return;
   }
   return Object.freeze({ apiKey: account.apiKey.trim(), baseUrl: account.baseUrl, model });
