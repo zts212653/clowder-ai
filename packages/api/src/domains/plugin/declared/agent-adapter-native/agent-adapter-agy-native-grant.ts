@@ -239,7 +239,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
         const { prepareAgyNativeLaunch } = await import(
           '../../../cats/services/agents/providers/agy-native/agy-native-launch.js'
         );
-        const { readAgyNativeEnvelope, verifiedInitSessionId, verifyAgyNativeResult } = await import(
+        const { asRecord, readAgyNativeEnvelope, verifiedInitSessionId, verifyAgyNativeResult } = await import(
           '../../../cats/services/agents/providers/agy-native/agy-native-stream-validation.js'
         );
         const plan = await prepareAgyNativeLaunch({
@@ -297,6 +297,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
           }));
           const stream = await run(input, active);
           let bound: string | undefined;
+          let terminal = false;
           for await (const frame of stream) {
             if (frame.kind === 'record') {
               const record = readAgyNativeEnvelope(frame.value);
@@ -326,7 +327,29 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
                 await opts.beforeProviderLaunch?.(plan.preparedRequest);
                 await assertLaunchCurrent();
                 writeInput(stdinInput);
-              } else if (record.event === 'result') verifyAgyNativeResult(record, bound ?? null);
+              } else if (record.event === 'result') {
+                verifyAgyNativeResult(record, bound ?? null);
+                terminal = true;
+              } else if (bundled && !active.aborted && bound && !terminal && record.event === 'step_update') {
+                const step = asRecord(record.step_update);
+                const index = step?.step_index;
+                if (
+                  step?.conversation_id === bound &&
+                  step.step_type === 'checkpoint' &&
+                  step.state === 'DONE' &&
+                  typeof index === 'number' &&
+                  Number.isSafeInteger(index) &&
+                  index >= 0
+                )
+                  scope.recordNativeCompaction?.(
+                    {
+                      eventId: `agy-native:${bound}:checkpoint:${index}`,
+                      runtimeSessionId: bound,
+                      evidenceRef: `agy_native_checkpoint:${bound}:${index}`,
+                    },
+                    { eventSource: 'agy_native_checkpoint', provider: 'google', carrier: 'agy_stream_json' },
+                  );
+              }
             }
             yield frame;
           }

@@ -343,6 +343,7 @@ export interface AgentMessage {
     | {
         readonly eventSource: 'codex_app_server_context_compaction' | 'agy_native_checkpoint';
         readonly event: ProviderCompactionObservation;
+        readonly attestedCarrier?: NativeCompactionCarrier;
       };
   /** Which cat (agent) produced this message */
   catId: CatId;
@@ -702,6 +703,13 @@ export interface ProviderCompactionObservation {
   /** The runtime this compaction actually applies to. Never inferred from a binding. */
   readonly runtimeSessionId: string;
   readonly evidenceRef: string;
+}
+
+/** A Host-verified native stream identity attached only to an exact turn observation. */
+export interface NativeCompactionCarrier {
+  readonly eventSource: 'agy_native_checkpoint';
+  readonly provider: 'google';
+  readonly carrier: 'agy_stream_json';
 }
 
 export type ProviderNativeGoalStatus = 'active' | 'paused' | 'blocked' | 'usageLimited' | 'budgetLimited' | 'complete';

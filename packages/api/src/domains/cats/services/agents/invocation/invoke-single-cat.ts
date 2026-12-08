@@ -6664,6 +6664,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never do (F149, F198 Phase C), so a member cannot keep itself alive without working.
         memberTimeout?.observe(msg);
         if (msg.contextCompaction) {
+          const compactionCapability =
+            'event' in msg.contextCompaction
+              ? (msg.contextCompaction.attestedCarrier ?? contextCapability)
+              : contextCapability;
           // F117 K2: in-process hooks are authenticated by construction and registered by the
           // carrier itself; only a project hook depends on callback auth and the workspace files.
           const hookAuthenticationReady =
@@ -6677,9 +6681,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           // Ask the state machine with no attestation first. Only its specific
           // "attestation unavailable" edge authorizes the session read below;
           // auth/carrier/capability failures stop before sequence state.
-          let support = contextCapability
+          let support = compactionCapability
             ? resolveAuthoritativeCompactionSupport({
-                capability: contextCapability,
+                capability: compactionCapability,
                 eventSource: msg.contextCompaction.eventSource,
                 hookAuthenticationReady,
                 hookCarrierReady,

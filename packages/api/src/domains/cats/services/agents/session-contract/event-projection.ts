@@ -25,10 +25,21 @@ export function projectSessionEvent(
       metadata.model = event.model ?? metadata.model;
       return [];
     case 'continuity':
-    case 'compaction_observed':
     case 'input_read':
     case 'input_completion':
       return [];
+    case 'compaction_observed':
+      if (!event.nativeCarrier) return [];
+      message = {
+        type: 'status',
+        content: 'thinking',
+        contextCompaction: {
+          eventSource: event.nativeCarrier.eventSource,
+          event: event.observation,
+          attestedCarrier: event.nativeCarrier,
+        },
+      };
+      break;
     case 'thinking':
       message = { type: 'system_info', content: JSON.stringify({ type: 'thinking', text: event.text }) };
       break;

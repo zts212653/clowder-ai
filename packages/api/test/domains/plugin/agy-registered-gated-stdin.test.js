@@ -5,17 +5,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
+import { invokeSingleCat } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import {
+  ContextEpochOwner,
+  contextEpochScopeKey,
+} from '../../../dist/domains/cats/services/session/context/ContextEpochOwner.js';
+import { InMemoryContextEpochStore } from '../../../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
+import { SessionChainStore } from '../../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../../dist/domains/plugin/bundled-package-index.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const fixtureKey = Symbol.for('clowder.test.agy-gated-stdin');
 const dataModule = (source) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
 const grantUrl = new URL(
-  '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js',
+  '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js',
   import.meta.url,
 );
 grantUrl.search = 'gated-stdin-fixture';
 
-async function useFixture(t, mode) {
+async function setupFixture(t, mode) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-host-stdin-boundary-')));
   const previousData = process.env.CAT_CAFE_DATA_DIR;
   process.env.CAT_CAFE_DATA_DIR = root;
@@ -28,6 +37,8 @@ async function useFixture(t, mode) {
     id: catId,
     clientId: 'google',
     carrier: 'cli',
+    configurationSource: 'native_tool',
+    defaultModel: model,
     cli: { command: 'agy' },
     agyProfile: { enabled: true, carrier: 'native', model },
   });
@@ -47,7 +58,10 @@ async function useFixture(t, mode) {
               agentName, effectiveModel: model, permissionMode: 'request-review',
               preparedRequest: { message: { body: prompt } },
               cliOptions: { cwd: workspace, stdinInput: JSON.stringify({ message: { content: [{ text: prompt }] } }) + '\\n' },
-              binding: { l0Hash: 'a'.repeat(64) },
+              binding: {
+                v: 1, carrier: 'agy_stream_json', l0Hash: 'a'.repeat(64),
+                workspaceRoot: workspace, profileHome: workspace, model, agentName, permissionMode: 'request-review',
+              },
               async bindSession(id) { state.events.push('bound:' + id); },
             };
           }
@@ -76,7 +90,11 @@ async function useFixture(t, mode) {
                   permission_mode: 'request-review', model: state.mode === 'wrong-init' ? 'foreign' : state.cli.model,
                 },
               } };
-              yield { kind: 'record', value: { event: 'result', result: { conversation_id: state.nativeId } } };
+              for (const value of state.steps ?? []) yield { kind: 'record', value };
+              yield { kind: 'record', value: {
+                event: 'result', result: { conversation_id: state.nativeId, status: 'SUCCESS', response: 'fixture reply' },
+              } };
+              for (const value of state.afterResult ?? []) yield { kind: 'record', value };
               yield { kind: 'exit', code: 0 };
             };
           }
@@ -97,6 +115,11 @@ async function useFixture(t, mode) {
     await rm(root, { recursive: true, force: true });
   });
   const { grantAgentAdapterAgy } = await import(grantUrl.href);
+  return { catId, grantAgentAdapterAgy, model, nativeId, prompt, root, state };
+}
+
+async function useFixture(t, mode) {
+  const { catId, grantAgentAdapterAgy, model, prompt, root, state } = await setupFixture(t, mode);
   const pluginId = 'official.agent-agy';
   const activation = new AbortController();
   state.cancel = () => activation.abort(new Error('fixture cancellation'));
@@ -202,3 +225,140 @@ test('an AGY generation recorder refusal never writes the verified prompt', asyn
   );
   assert.deepEqual(state.writes, []);
 });
+
+for (const mode of ['matched', 'different checkpoint', 'other carrier', 'unobserved']) {
+  test(`the bundled AGY compaction requires both turn receipts (${mode})`, async (t) => {
+    const { catId, grantAgentAdapterAgy, model, nativeId, root, state } = await setupFixture(t, 'compaction');
+    const previousRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+    process.env.CAT_CAFE_CONFIG_ROOT = root;
+    t.after(() => {
+      if (previousRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+      else process.env.CAT_CAFE_CONFIG_ROOT = previousRoot;
+    });
+    const checkpoint = (state, index) => ({
+      event: 'step_update',
+      step_update: { conversation_id: nativeId, step_index: index, step_type: 'checkpoint', state },
+    });
+    state.steps =
+      mode === 'unobserved'
+        ? [checkpoint('ACTIVE', 4)]
+        : [checkpoint('ACTIVE', 4), checkpoint('DONE', 4), checkpoint('DONE', 4)];
+    state.afterResult = [checkpoint('DONE', 6)];
+    const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
+    const nativeReceipts = [];
+    const { registry } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
+      grantAgentAdapterNativeRuntime(request) {
+        const scope = request.hostSession;
+        if (request.action !== 'startTurn' || !scope) return grantAgentAdapterAgy(request);
+        const port = grantAgentAdapterAgy({
+          ...request,
+          hostSession: {
+            ...scope,
+            recordNativeBinding(binding) {
+              scope.recordNativeBinding?.(mode === 'other carrier' ? { ...binding, carrier: 'agy_acp' } : binding);
+            },
+            recordNativeCompaction(observation, carrier) {
+              nativeReceipts.push(observation);
+              scope.recordNativeCompaction?.(observation, carrier);
+            },
+          },
+        });
+        assert.ok(port?.run, 'the actual Host AGY stream grant must be used');
+        return {
+          ...port,
+          async *run(input, signal) {
+            for await (const frame of await port.run(input, signal)) {
+              const step = frame.kind === 'record' && frame.value.step_update;
+              // Alter only what the Worker sees after the actual Host stream has examined the record.
+              if (step?.step_index === 4 && mode === 'different checkpoint' && step.state === 'DONE')
+                yield { kind: 'record', value: checkpoint('DONE', 5) };
+              else if (step?.step_index === 4 && mode === 'unobserved')
+                yield { kind: 'record', value: checkpoint('DONE', 4) };
+              else yield frame;
+            }
+          },
+        };
+      },
+    });
+    const registered = new RegisteredSessionAgentService({
+      catId,
+      ref,
+      registry,
+      metadata: { provider: 'google', model },
+      resolveInstructions: async () => 'fixture agent instructions',
+    });
+    t.after(() => registered.releaseAll('fixture-close'));
+
+    const scope = { userId: 'fixture-owner', catId, threadId: 'fixture-thread' };
+    const scopeKey = contextEpochScopeKey(scope);
+    const store = new InMemoryContextEpochStore();
+    const contextEpochOwner = new ContextEpochOwner(store);
+    assert.ok(
+      store.compareAndPut(
+        {
+          scopeKey,
+          contextEpoch: 1,
+          contextMode: 'hot',
+          boundRuntimeSessionId: nativeId,
+          lastTransitionRef: 'fixture-resume',
+          version: 1,
+          updatedAt: 1,
+        },
+        0,
+      ),
+    );
+    const messages = await Array.fromAsync(
+      invokeSingleCat(
+        {
+          registry: {
+            create: async () => ({ invocationId: 'fixture-compaction-turn', callbackToken: 'fixture-callback' }),
+            verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
+          },
+          sessionManager: {
+            get: async () => undefined,
+            store: async () => {},
+            delete: async () => {},
+            resolveWorkingDirectory: () => root,
+          },
+          contextEpochOwner,
+        sessionChainStore: new SessionChainStore(),
+          threadStore: null,
+        apiUrl: 'http://127.0.0.1:0',
+        },
+        {
+          ...scope,
+          service: registered,
+          prompt: 'fixture compact',
+          ownerAuthProvenance: 'unknown',
+          invocationOrigin: 'interactive',
+          routeTopology: 'serial',
+          isLastCat: true,
+          signal: t.signal,
+        },
+      ),
+    );
+    assert.equal(
+      messages.find(({ type }) => type === 'text')?.content,
+      'fixture reply',
+      JSON.stringify(messages.map(({ type, error, errorCode }) => ({ type, error, errorCode }))),
+    );
+    assert.equal(messages.at(-1)?.providerOutcome, 'completed');
+    const receipt = {
+      eventId: `agy-native:${nativeId}:checkpoint:4`,
+      runtimeSessionId: nativeId,
+      evidenceRef: `agy_native_checkpoint:${nativeId}:4`,
+    };
+    assert.deepEqual(nativeReceipts, mode === 'unobserved' ? [] : [receipt, receipt]);
+    const epoch = store.get(scopeKey);
+    if (mode === 'matched') {
+      assert.equal(epoch.contextEpoch, 2);
+      assert.equal(epoch.contextMode, 'cold');
+      assert.deepEqual(epoch.consumedCompactionEventIds, [receipt.eventId]);
+      assert.deepEqual(epoch.pendingCompaction, receipt);
+    } else {
+      assert.equal(epoch.contextEpoch, 1);
+      assert.equal(epoch.contextMode, 'hot');
+      assert.equal(epoch.pendingCompaction, undefined);
+    }
+  });
+}

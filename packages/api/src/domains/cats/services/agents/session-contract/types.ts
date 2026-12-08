@@ -168,7 +168,11 @@ export type SessionEvent = { scope: 'session'; sessionId: HostSessionId; seq: nu
       ephemeralSession?: boolean;
     }
   | { type: 'continuity'; evidence: Service.ProviderContinuityEvidence }
-  | { type: 'compaction_observed'; observation: Service.ProviderCompactionObservation }
+  | {
+      type: 'compaction_observed';
+      observation: Service.ProviderCompactionObservation;
+      nativeCarrier?: Service.NativeCompactionCarrier;
+    }
   | { type: 'context'; usage?: Service.TokenUsage; windowTokens?: number; model?: string }
 );
 
