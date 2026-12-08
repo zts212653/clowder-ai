@@ -28,7 +28,11 @@ import {
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
-import { admitsAgentLaunchPlans, createAgentLaunchInspection } from './agent-launch-gatekeeper.js';
+import {
+  admitsAgentLaunchPlans,
+  createAgentLaunchInspection,
+  requiresBoundNativeProfile,
+} from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
@@ -272,9 +276,10 @@ export function createAgentAdapterV2Access(
         const declaredPlans = 'launchPlan' in entry ? entry.launchPlan : undefined;
         const launchPlans =
           declaredPlans && admitsAgentLaunchPlans(instance, admission.packageRecord) ? declaredPlans : undefined;
-        const nativeTransport = declaredPlans
-          ? undefined
-          : resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule);
+        const nativeTransport =
+          !declaredPlans || launchPlans
+            ? resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule)
+            : undefined;
         const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
         const nativeSession =
           nativeTransport || declaredPlans ? undefined : createNativeSession?.({ admission, entry, packageRoot });
@@ -302,7 +307,11 @@ export function createAgentAdapterV2Access(
           launchPlans,
           packageRoot,
         } = registration;
-        if ((declaredPlans && !launchPlans) || (nativeIdentity && !nativeTransport && !nativeSession && !launchPlans))
+        if (
+          (declaredPlans && !launchPlans) ||
+          (requiresBoundNativeProfile(instance.pluginId, entry) && !nativeTransport) ||
+          (nativeIdentity && !nativeTransport && !nativeSession && !launchPlans)
+        )
           return [];
         const transport: TransportInvoke =
           nativeTransport ??
@@ -359,8 +368,8 @@ export function createAgentAdapterV2Access(
               });
             const sessionTransport: SelectedTransport = {
               transport:
-                plannedTransport ??
                 nativeTransport ??
+                plannedTransport ??
                 ((action, params, signal, context) => {
                   if (
                     ['openSession', 'startTurn', 'input', 'inspectInput', 'inspectSessionContinuity'].includes(action)
