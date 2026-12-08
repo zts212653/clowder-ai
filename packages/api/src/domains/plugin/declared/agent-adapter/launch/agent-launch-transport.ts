@@ -331,6 +331,21 @@ export function createAgentLaunchTransport({
     )
       throw new HostProviderLaunchRejected('Agent launch account is unavailable');
     const accountMode = savedAccount && !savedAccount.syntheticNative ? savedAccount.authType : 'native';
+    const model = context.nativePreferences?.executionPreferences
+      ? context.model
+      : context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined);
+    if (
+      accountMode === 'api_key' &&
+      !model?.trim() &&
+      scopedPlans.some(
+        ({ carrier, executable }) =>
+          carrier === 'acp' &&
+          executable.source === 'packageNode' &&
+          executable.nativeInput?.accountModels &&
+          executable.nativeInput.accountSlots?.apiKey,
+      )
+    )
+      throw new HostProviderLaunchRejected('Agent ACP API key requires an explicit frozen model');
     const operation = scopedPlans[0]?.executable;
     const configuration = operation?.source === 'packageNode' ? operation.nativeInput?.nativeConfiguration : undefined;
     let nativeConfigurationHome: string | undefined;
@@ -584,9 +599,7 @@ export function createAgentLaunchTransport({
           : 'nativeSessionId' in context
             ? context.nativeSessionId
             : undefined,
-      model: context.nativePreferences?.executionPreferences
-        ? context.model
-        : context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined),
+      model,
       role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
