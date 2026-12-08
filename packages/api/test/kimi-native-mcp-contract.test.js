@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { assertInheritedHostAuthorityCleared, directMcpContract } from './helpers/direct-mcp-contract.js';
 import { nativeLoaders, nativeSchemas } from './helpers/kimi-native-contract.js';
 import { kimiNativeFixture, managedCapability, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
@@ -159,7 +159,7 @@ test('root user MCP keeps its source-relative cwd while retired and managed alia
       assert.equal(filesystem.command, 'never-executed');
       assert.equal(resolve(filesystem.cwd), join(f.project, 'tools'));
       assert.deepEqual(filesystem.args, ['relative-script.js']);
-      assert.deepEqual(filesystem.env, {}, 'foreign upstream must not acquire host identity or callback env');
+      assertInheritedHostAuthorityCleared(filesystem.env);
     }
   } finally {
     await lease.dispose();
@@ -229,7 +229,7 @@ test('gitdir worktree discovery and nested user MCP paths follow their actual so
 
         assert.equal(upstream.command, 'never-executed');
         assert.equal(resolve(upstream.cwd), cwd);
-        assert.deepEqual(upstream.env, {}, 'foreign upstream must not acquire host identity or callback env');
+        assertInheritedHostAuthorityCleared(upstream.env);
       }
     }
   } finally {
