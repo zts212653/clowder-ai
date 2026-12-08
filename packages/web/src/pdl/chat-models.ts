@@ -149,6 +149,9 @@ const executionViews = new WeakMap<
     value: ReturnType<typeof buildExecutionVM>;
   }
 >();
+// Only settled, standalone text rows use this cache. Cards and cross-message/owner projections keep reading
+// their sources each pass; a hit must not remove their subscriptions or retain a stale disposition.
+const messageViews = new WeakMap<ChatMessage, { inputs: readonly unknown[]; value: unknown }>();
 function executionVM(
   message: ChatMessage,
   output: ReplyOutputProjection | undefined,
@@ -704,7 +707,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       rows = sourceMessages(timeline),
       proposalsOf = byMessage(data.proposals, (p) => p.target.mid),
       schedulesOf = byMessage(data.schedules, (s) => s.mid),
-      memoryOf = byMessage(data.memoryProposals, (binding) => binding.target.mid);
+      memoryOf = byMessage(data.memoryProposals, (binding) => binding.target.mid),
+      recalledIds = new Set(data.messages.filter((m) => m.extra?.recall).map((m) => m.id));
     const item = (message: (typeof rows)[number], i: number) => {
       const from = messageSender(message),
         { output, body, stdout, md } = text(message);
@@ -894,7 +898,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           message.replyTo && message.replyPreview
             ? {
                 mid: message.replyTo,
-                text: safePreview(message.replyTo, message.replyPreview.content),
+                text: recalledIds.has(message.replyTo) ? '' : message.replyPreview.content,
+                markdown: true,
                 from: message.replyPreview.senderCatId
                   ? { kind: 'agent', catId: message.replyPreview.senderCatId }
                   : { kind: 'user', userId: 'me' },
@@ -1017,7 +1022,57 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       };
     };
     // only ids and a builder leave the model: rows stay inside (a recalled body is never exposed)
-    return { ids: rows.map((message) => message.id), item: (i: number) => item(rows[i], i) };
+    return {
+      ids: rows.map((message) => message.id),
+      item: (i: number) => {
+        const message = rows[i],
+          extra = message.extra;
+        const standalone =
+          !message.isStreaming &&
+          !(message.lifecycle?.kind === 'response' && message.lifecycle.status === 'processing') &&
+          !message.lifecycle?.dispatchRefs?.length &&
+          !(message.lifecycle?.kind === 'response' && message.lifecycle.inputMessageIds.length > 1) &&
+          !extra?.recall &&
+          !extra?.crossPost &&
+          !extra?.watcher &&
+          !extra?.rich?.blocks?.length &&
+          !extra?.messageBundle &&
+          !extra?.outputLayout &&
+          !message.summary &&
+          !message.contentBlocks?.length &&
+          message.source?.connector !== 'hold-ball' &&
+          message.source?.connector !== 'watcher-panel' &&
+          !message.content.includes('[爪感差') &&
+          !pluginDeliveryReceipt(message) &&
+          !guessAndRenderCardType(message, data.threadId).length &&
+          !evidenceCards?.[message.id] &&
+          !data.cloudRecoveries?.[message.id] &&
+          !proposalsOf.has(message.id) &&
+          !schedulesOf.has(message.id) &&
+          !memoryOf.has(message.id) &&
+          !related.generations?.[message.id];
+        if (!standalone) return item(message, i);
+        const picked = ui.picked[message.id];
+        const inputs = [
+          i,
+          data.threadId,
+          data.outputs?.[message.id],
+          recallCounts?.[message.id],
+          !!message.replyTo && recalledIds.has(message.replyTo),
+          ui.multi,
+          picked ? (wholeSelected(message, picked) ? true : 'mixed') : false,
+          !!picked?.text,
+          ui.execOpen[message.id] ?? !!ui.recordExpanded,
+          ui.speaking === message.id,
+        ];
+        const old = messageViews.get(message);
+        if (old && inputs.every((value, index) => value === old.inputs[index]))
+          return old.value as ReturnType<typeof item>;
+        const value = item(message, i);
+        messageViews.set(message, { inputs, value });
+        return value;
+      },
+    };
   };
   const items = () => {
     const parts = streamParts();
@@ -1068,6 +1123,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       ? {
           mid: data.reply.id,
           text: safePreview(data.reply.id, data.reply.content),
+          markdown: true,
           from: data.reply.senderCatId
             ? { kind: 'agent', catId: data.reply.senderCatId }
             : { kind: 'user', userId: 'me' },
@@ -1360,7 +1416,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             kind: item.type === 'user' ? 'user' : 'cat',
             time: item.timestamp,
             name: item.catId ? (catalog ??= members()).find((m) => m.id === item.catId)?.name : data.me.name,
-            ...(includeExcerpt ? { excerpt: text(item).md } : {}),
+            ...(includeExcerpt ? { excerpt: text(item).md, markdown: true } : {}),
           };
         },
       };

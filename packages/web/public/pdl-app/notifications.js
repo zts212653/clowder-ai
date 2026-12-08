@@ -83,8 +83,9 @@ function bindNotifications() {
   A.openUrl = function (d) {
     if (d.url && /^https?:\/\//.test(d.url)) api.send('platform:openUrl', { url: d.url });
   };
-  const system = VM.system,
-    vapid = { pub: '', priv: '', sub: '' };
+  const system = VM.system;
+  S.pushDraft = { pub: '', priv: '', sub: '' };
+  const vapid = S.pushDraft;
   let snapshot = null,
     client = null,
     load = 'loading',
@@ -236,7 +237,7 @@ function bindNotifications() {
       attemptAt: d.lastAttemptAt,
       hasHttpStatus: d.lastHttpStatus !== null,
       result: result,
-      vapid: vapid,
+      vapid: S.pushDraft,
       subscribed: client.isSubscribed,
       unavailable: !canSubscribe && !client.isSubscribed,
       canSubscribe: !busy && canSubscribe,
