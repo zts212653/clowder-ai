@@ -51,12 +51,16 @@ export interface FileData {
 
 const EMPTY_WORKTREES: WorktreeEntry[] = [];
 
-async function discoverWorktrees(projectPath: string): Promise<WorktreeEntry[]> {
+async function discoverWorktrees(projectPath: string, onMissing?: () => void): Promise<WorktreeEntry[]> {
   const params = new URLSearchParams();
   if (projectPath && projectPath !== 'default') params.set('repoRoot', projectPath);
   const qs = params.toString();
   const res = await apiFetch(`/api/workspace/worktrees${qs ? `?${qs}` : ''}`);
-  if (!res.ok) throw new Error('worktree discovery failed');
+  if (!res.ok) {
+    if (res.status !== 400 || !onMissing) throw new Error('worktree discovery failed');
+    onMissing();
+    return [];
+  }
   const data = await res.json();
   return data.worktrees ?? [];
 }
@@ -148,10 +152,16 @@ export function useWorkspace({
         (openedProjectRoot.current?.projectKey === projectKey ? openedProjectRoot.current.root : undefined);
       setWorktreesLoading(true);
       setWorktreesError(null);
+      // A remembered scope is optional; a direct selection still requires it to exist.
+      const forgetMissingScope = selection?.projectRoot
+        ? undefined
+        : () => {
+            if (isCurrentRequest()) openedProjectRoot.current = null;
+          };
       try {
         const [base, scoped] = await Promise.all([
           discoverWorktrees(projectPath),
-          root && root !== projectPath ? discoverWorktrees(root) : Promise.resolve(null),
+          root && root !== projectPath ? discoverWorktrees(root, forgetMissingScope) : Promise.resolve(null),
         ]);
         if (!isCurrentRequest()) return false;
 
