@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { type FileHandle, lstat, mkdir, open, opendir, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { isAbsolute, posix, resolve } from 'node:path';
 import type { AgentAdapterFileResource, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
@@ -13,6 +13,22 @@ const listBudget = 256;
 const scanBudget = 4096;
 const absent = (error: unknown) =>
   error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(String(error.code));
+
+export async function ensureAgentProfileDirectory(root: string, relative: string): Promise<string> {
+  let directory = root;
+  for (const part of relative === '.' ? [] : relative.split('/')) {
+    const next = resolve(directory, part);
+    if (pathsEqual(next, directory) || !isPathUnderRoots(next, [directory]))
+      throw new Error('Agent profile directory is outside its declared scope');
+    await mkdir(next, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    if (!(await lstat(next)).isDirectory() || !pathsEqual(await realpath(next), next))
+      throw new Error('Agent profile directory is linked');
+    directory = next;
+  }
+  return directory;
+}
 
 /** Keep static reads inside the physical root and pin the opened file before interpreting its bytes. */
 export async function readAgentResourceFile<T>(
@@ -92,6 +108,7 @@ export function createAgentFilePorts(
           path.split('.').reduce<unknown>((value, segment) => {
             if (value && typeof value === 'object' && Object.hasOwn(value, segment))
               return (value as Record<string, unknown>)[segment];
+            return undefined;
           }, document);
         return JSON.stringify({
           values: Object.fromEntries(
@@ -142,9 +159,7 @@ export function createAgentFilePorts(
       const { root, resource } = allowed;
       const target = resolve(root, resource.path);
       if (!isPathUnderRoots(target, [root])) throw new Error('Agent profile file is outside its declared scope');
-      const parent = dirname(target);
-      await mkdir(parent, { recursive: true, mode: 0o700 });
-      if (!pathsEqual(await realpath(parent), parent)) throw new Error('Agent profile directory is linked');
+      const parent = await ensureAgentProfileDirectory(root, posix.dirname(resource.path));
       const previous = await lstat(target).catch((error: unknown) => {
         if (!absent(error)) throw error;
       });

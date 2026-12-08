@@ -5,6 +5,7 @@ import { getRegisteredAcpConfig, isCatAvailable } from '../../../../config/cat-c
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 
 type Ref = { pluginId: string; contributionId: string };
@@ -17,19 +18,26 @@ export function agentAdapterAccountContext(ref: Ref, slot: AccountSlot) {
   return { accountRef: slot.ref, accountHome: join(slot.dataRoot, 'agent-adapter-accounts', key) };
 }
 
-export function assertPortableMemberAccess(catId: string, ref: Ref, context?: AgentAdapterV2HostContext) {
+export function assertPortableMemberAccess(
+  catId: string,
+  ref: Ref,
+  context?: AgentAdapterV2HostContext,
+  managedProfile = false,
+) {
   const role = catRegistry.tryGet(catId)?.config;
-  const choice =
+  const explicit =
     role?.agentProvider === undefined && role?.carrier === 'acp'
       ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })?.agentProvider
       : role?.agentProvider;
+  const legacy =
+    managedProfile && role ? resolveRuntimeMemberSessionRef({ ...role, agentProvider: explicit }) : undefined;
+  const choice = legacy ? sessionImplementationKey(legacy) : explicit;
   if (choice !== sessionImplementationKey(ref) || !isCatAvailable(catId))
     throw new HostProviderLaunchRejected('成员尚未启用或未绑定此 Agent 插件。');
   if (
     context?.nativeLaunch ||
-    context?.executionAccount ||
     context?.toolExecutionPolicy ||
-    Object.keys(context?.accountEnv ?? {}).length
+    (!managedProfile && (context?.executionAccount || Object.keys(context?.accountEnv ?? {}).length))
   )
     throw new HostProviderLaunchRejected('此 Agent 插件未获准使用成员的原生启动、账号或工具策略。');
 }

@@ -9,6 +9,8 @@ const packagePath = z
 
 const positionalInput = z.enum(['sessionId', 'resumeSessionId', 'model', 'workspace', 'privateHome', 'prompt']);
 const flaggedInput = z.enum(['resumeSessionId', 'model', 'messageImagePaths']);
+const credentialName = z.string().regex(/^[A-Z][A-Z0-9_]{0,95}$/);
+const option = z.string().regex(/^--?[a-zA-Z][\w-]{0,62}$/);
 const inputToken = '{{input}}';
 const frozenInputTemplate = z
   .string()
@@ -25,41 +27,70 @@ const frozenInputTemplate = z
     }
   });
 
-export const agentAdapterLaunchPlanSchema = z.strictObject({
-  id: planId,
-  action: z.enum(['openSession', 'startTurn']),
-  requiresNativeProfile: z.literal(true).optional(),
-  executable: z.discriminatedUnion('source', [
-    z.strictObject({ source: z.literal('path'), command: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/) }),
-    z.strictObject({ source: z.literal('package'), command: packagePath }),
-  ]),
-  args: z
-    .array(
-      z.union([
+export const agentAdapterLaunchPlanSchema = z
+  .strictObject({
+    id: planId,
+    action: z.enum(['openSession', 'startTurn']),
+    requiresNativeProfile: z.literal(true).optional(),
+    executable: z.discriminatedUnion('source', [
+      z.strictObject({ source: z.literal('path'), command: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/) }),
+      z.strictObject({ source: z.literal('package'), command: packagePath }),
+    ]),
+    args: z
+      .array(
+        z.union([
+          z
+            .string()
+            .max(2048)
+            .refine((value) => !value.includes('\0')),
+          z.strictObject({ input: positionalInput }),
+          z.strictObject({ input: flaggedInput, flag: option }),
+          z.strictObject({
+            input: z.literal('privateHome'),
+            path: packagePath,
+            prefix: z
+              .string()
+              .regex(/^--[a-zA-Z][\w-]{0,62}=$/)
+              .optional(),
+          }),
+        ]),
+      )
+      .max(64)
+      .refine((args) =>
+        args.every(
+          (arg, index) =>
+            typeof arg === 'string' ||
+            arg.input !== 'prompt' ||
+            (index === args.length - 1 && args[index - 1] === '--'),
+        ),
+      ),
+    cwd: z.enum(['workspace', 'privateHome']),
+    privateCwd: packagePath.optional(),
+    transport: z.literal('stdio'),
+    env: z
+      .record(
+        credentialName,
         z
           .string()
-          .max(2048)
+          .max(2_048)
           .refine((value) => !value.includes('\0')),
-        z.strictObject({ input: positionalInput }),
-        z.strictObject({ input: flaggedInput, flag: z.string().regex(/^--?[a-zA-Z][\w-]{0,62}$/) }),
-      ]),
-    )
-    .max(64)
-    .refine((args) =>
-      args.every(
-        (arg, index) =>
-          typeof arg === 'string' || arg.input !== 'prompt' || (index === args.length - 1 && args[index - 1] === '--'),
-      ),
-    ),
-  cwd: z.enum(['workspace', 'privateHome']),
-  transport: z.literal('stdio'),
-  frozenStdin: z
-    .strictObject({
-      input: z.enum(['prompt', 'instructions']),
-      jsonLine: frozenInputTemplate,
-    })
-    .optional(),
-});
+      )
+      .refine((values) => Object.keys(values).length <= 24)
+      .optional(),
+    credentialEnv: z
+      .array(credentialName)
+      .min(1)
+      .max(16)
+      .refine((names) => new Set(names).size === names.length)
+      .optional(),
+    frozenStdin: z
+      .strictObject({
+        input: z.enum(['prompt', 'instructions']),
+        jsonLine: frozenInputTemplate,
+      })
+      .optional(),
+  })
+  .refine(({ cwd, privateCwd }) => !privateCwd || cwd === 'privateHome', 'A private cwd must belong to the profile');
 
 export type AgentAdapterLaunchPlan = z.infer<typeof agentAdapterLaunchPlanSchema>;
 

@@ -5,11 +5,17 @@ import type {
   AgentAdapterOperation,
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
+import { pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { createAgentFilePorts } from './agent-file-resources.js';
-import { createAgentLaunchHome, createAgentLaunchProcess, releaseAgentLaunchHome } from './agent-launch-gatekeeper.js';
+import {
+  createAgentLaunchHome,
+  createAgentLaunchProcess,
+  openAgentNativeProfile,
+  releaseAgentLaunchHome,
+} from './agent-launch-gatekeeper.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
@@ -28,6 +34,7 @@ export function createAgentLaunchTransport({
   packageRoot,
   plans,
   fileResources,
+  managedProfile,
   readAuthority,
   assertMember,
   invoke,
@@ -37,19 +44,20 @@ export function createAgentLaunchTransport({
   packageRoot?: string;
   plans: readonly AgentAdapterLaunchPlan[];
   fileResources?: readonly AgentAdapterFileResource[];
+  managedProfile?: { scope: 'session' | 'member'; implementation: string };
   readAuthority: () => Promise<LaunchAuthority | undefined>;
   assertMember: (context?: AgentAdapterV2HostContext) => void;
   invoke: Invoke;
 }) {
   const processes = new Map<string, Set<AgentAdapterProcess>>();
   const profiles = new Map<string, Promise<string>>();
-  const hasProfile = fileResources?.some(({ root }) => root === 'profile');
+  const hasProfile = managedProfile || fileResources?.some(({ root }) => root === 'profile');
 
   async function retireSession(sessionId: string, release: boolean) {
     await Promise.all([...(processes.get(sessionId) ?? [])].map((child) => child.terminate()));
     const profile = release ? profiles.get(sessionId) : undefined;
     if (profile) {
-      await releaseAgentLaunchHome(await profile);
+      if (!managedProfile) await releaseAgentLaunchHome(await profile);
       profiles.delete(sessionId);
     }
   }
@@ -90,10 +98,13 @@ export function createAgentLaunchTransport({
 
     assertMember(context);
     const canLaunch = plans.some((plan) => plan.action === action);
-    if (!canLaunch && !fileResources?.length) return invoke(action, params, signal);
+    if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
       throw new HostProviderLaunchRejected('Agent launch session scope is unavailable');
     const revision = await currentRevision();
+    const workspace = await validateProjectPath(context.cwd);
+    if (!workspace || !pathsEqual(context.cwd, workspace))
+      throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     async function assertCurrent() {
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
@@ -101,13 +112,29 @@ export function createAgentLaunchTransport({
     }
     let profile = profiles.get(sessionId);
     if (hasProfile && !profile) {
-      profile = createAgentLaunchHome();
+      const { executionAccount, nativeLaunch, profileOwner, roleId } = context;
+      profile = managedProfile
+        ? openAgentNativeProfile([
+            managedProfile.implementation,
+            roleId,
+            nativeLaunch?.projectRoot,
+            workspace,
+            profileOwner?.userId,
+            managedProfile.scope === 'session' ? (profileOwner?.threadId ?? sessionId) : undefined,
+            executionAccount?.accountRef,
+          ])
+        : createAgentLaunchHome();
       profiles.set(sessionId, profile);
+      void profile.catch(() => profiles.delete(sessionId));
     }
     const sessionHome = await profile;
     const filePorts =
       fileResources &&
-      createAgentFilePorts(fileResources, { workspace: context.cwd, profile: sessionHome }, assertCurrent);
+      createAgentFilePorts(
+        fileResources,
+        { workspace, profile: sessionHome, configuration: sessionHome, history: sessionHome },
+        assertCurrent,
+      );
     const stage = filePorts?.stageProfileFile;
     if (stage && filePorts)
       filePorts.stageProfileFile = (input, requested) => {
@@ -116,7 +143,7 @@ export function createAgentLaunchTransport({
         return stage(input, requested);
       };
     const coordinates =
-      filePorts &&
+      (filePorts || managedProfile) &&
       ({
         ...filePorts,
         async prepare({ hostSessionId }, requested) {
@@ -124,7 +151,7 @@ export function createAgentLaunchTransport({
           await assertCurrent();
           requested.throwIfAborted();
           return {
-            cwd: context.cwd,
+            cwd: workspace,
             profileHome: sessionHome,
             roleId: context.roleId,
             model: context.model,
@@ -139,7 +166,7 @@ export function createAgentLaunchTransport({
       plans,
       action,
       packageRoot,
-      workspace: context.cwd,
+      workspace,
       sessionId,
       resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
       model: context.model ?? (typeof params.model === 'string' ? params.model : undefined),
@@ -147,6 +174,7 @@ export function createAgentLaunchTransport({
       instructions:
         action === 'openSession' && typeof params.instructions === 'string' ? params.instructions : undefined,
       sessionHome,
+      accountEnv: managedProfile ? context.accountEnv : undefined,
       activation,
       assertCurrent,
       onRetired() {

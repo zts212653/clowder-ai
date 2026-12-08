@@ -166,6 +166,7 @@ const adapterEntry = z
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
+    profileScope: z.enum(['session', 'member']).optional(),
     nativeFileResources: z
       .array(nativeFileResource)
       .min(1)
@@ -199,6 +200,15 @@ const adapterEntry = z
       })
       .optional(),
   })
+  .refine(
+    (declaration) => !declaration.profileScope || declaration.launchPlan,
+    'A private profile requires declared launch plans',
+  )
+  .refine(
+    (declaration) =>
+      !declaration.launchPlan?.some(({ credentialEnv, env }) => credentialEnv || env) || declaration.profileScope,
+    'Declared process environments require a declared private profile',
+  )
   .refine(
     (declaration) =>
       !(declaration.catalogProbe || declaration.catalogConfigInputs) || declaration.operations.includes('catalog'),

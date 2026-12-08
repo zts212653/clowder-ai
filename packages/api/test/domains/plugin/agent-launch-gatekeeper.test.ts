@@ -219,6 +219,8 @@ test('an unknown catalog agent reports executable presence via its declared dete
   unregisterMissing();
   plan = { ...node, requiresNativeProfile: true };
   assert.equal(access.registerSession(fakeAdmission, registry), undefined);
+  plan = { ...node, credentialEnv: ['FIXTURE_CREDENTIAL'] };
+  assert.throws(() => register(), /declared private profile/);
 });
 
 test('an admitted action cannot launch a process after the plugin lifecycle revision changes', async () => {
@@ -289,3 +291,92 @@ test('a declared direct process starts in a private HOME and retires before exit
   assert.notEqual(result.home, process.env.HOME);
   await assert.rejects(realpath(result.home), { code: 'ENOENT' });
 });
+
+test(
+  'a frozen input process uses admitted credentials and reopens its private profile across sessions',
+  { timeout: 45_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-managed-profile-')));
+    const previousPath = process.env.PATH;
+    const previousData = process.env.CAT_CAFE_DATA_DIR;
+    process.env.PATH = [dirname(process.execPath), previousPath].join(delimiter);
+    process.env.CAT_CAFE_DATA_DIR = root;
+    t.after(async () => {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousData;
+      await rm(root, { recursive: true, force: true });
+    });
+    const workspace = join(root, 'workspace');
+    await mkdir(workspace);
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      action: 'startTurn',
+      requiresNativeProfile: true,
+      cwd: 'privateHome',
+      privateCwd: 'child',
+      env: { FIXTURE_MODE: 'planned' },
+      args: [
+        '-e',
+        'process.stdin.once("data", input => { process.stdout.write(input); console.error(process.env.FIXTURE_CREDENTIAL); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === require("node:path").join(process.env.HOME, "child") && process.argv[1] === "--profile=" + require("node:path").join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
+        '--',
+        { input: 'privateHome', path: 'settings', prefix: '--profile=' },
+      ],
+      credentialEnv: ['FIXTURE_CREDENTIAL'],
+      frozenStdin: { input: 'prompt', jsonLine: '{"text":{{input}}}' },
+    });
+    const lifetime = new AbortController().signal;
+    const instance = { packageDigest: 'admitted', lifecycleRevision: 1 };
+    const homes: string[] = [];
+    const transport = createAgentLaunchTransport({
+      activation: lifetime,
+      packageDigest: instance.packageDigest,
+      plans: [plan],
+      managedProfile: { scope: 'session', implementation: 'fixture/integration' },
+      readAuthority: async () => ({ instance, lifetime }),
+      assertMember: () => {},
+      async invoke(action, params, signal, ports) {
+        if (action !== 'startTurn') return;
+        const sessionId = String(params.sessionId);
+        const prepared = await ports?.prepare?.({ hostSessionId: sessionId }, signal);
+        assert.ok(prepared?.profileHome);
+        homes.push(prepared.profileHome);
+        assert.deepEqual(Object.keys(prepared).sort(), ['cwd', 'model', 'nativeSessionId', 'profileHome', 'roleId']);
+        const child = await ports?.openProcess?.({ hostSessionId: sessionId, planId: plan.id }, signal);
+        assert.ok(child?.writeFrozenInput);
+        t.after(() => child.terminate());
+        await assert.rejects(child.write(Buffer.from('unchecked')), /only its frozen input/);
+        await child.writeFrozenInput();
+        await assert.rejects(child.writeFrozenInput(), /already been consumed/);
+        const chunks = async (stream: AsyncIterable<Uint8Array>) => {
+          const bytes = await Array.fromAsync(stream);
+          return Buffer.concat(bytes).toString('utf8');
+        };
+        const [stdout, stderr, exit] = await Promise.all([
+          chunks(child.stdout),
+          chunks(child.stderr),
+          child.exit[Symbol.asyncIterator]().next(),
+        ]);
+        assert.deepEqual(JSON.parse(stdout), { text: 'quoted "input"\n猫' });
+        assert.equal(stderr.trim(), '[TOKEN_REDACTED]');
+        assert.deepEqual(exit.value, { code: 0, signal: null });
+      },
+    });
+    const context = {
+      action: 'startTurn',
+      cwd: workspace,
+      invocationId: 'one',
+      roleId: 'member',
+      profileOwner: { userId: 'owner', threadId: 'thread' },
+      accountEnv: { FIXTURE_CREDENTIAL: 'exact-fixture-secret', FIXTURE_UNUSED: 'unused' },
+    } as const;
+    for (const sessionId of ['first', 'second']) {
+      await transport('startTurn', { sessionId, prompt: 'quoted "input"\n猫' }, lifetime, context);
+      await transport('release', { sessionId }, lifetime);
+    }
+    assert.equal(homes.length, 2);
+    assert.equal(homes[0], homes[1]);
+    assert.equal(await realpath(homes[0]), homes[0]);
+  },
+);

@@ -250,6 +250,9 @@ export function createAgentAdapterV2Access(
       if (!declaration || !lifetime || lifetime.aborted) return;
       const nativeIdentity = nativeSessionPluginIds.has(instance.pluginId);
       const entries = agentAdapterEntries(declaration);
+      const shipped =
+        admission.packageRecord.provenance?.kind === 'catalog' &&
+        admission.packageRecord.provenance.dependencyClosure === 'shipped';
       const duplicate = entries.find(({ id }) => registry.has({ pluginId: instance.pluginId, contributionId: id }));
       if (duplicate) throw new Error(`Duplicate session implementation: ${instance.pluginId}/${duplicate.id}`);
       const registrations = entries.map((entry) => {
@@ -277,10 +280,14 @@ export function createAgentAdapterV2Access(
           });
         };
         const declaredPlans = 'launchPlan' in entry ? entry.launchPlan : undefined;
+        const profileScope = 'profileScope' in entry ? entry.profileScope : undefined;
+        const needsShipped = profileScope || declaredPlans?.some(({ credentialEnv }) => credentialEnv);
         const launchPlans =
-          declaredPlans && admitsAgentLaunchPlans(instance, admission.packageRecord) ? declaredPlans : undefined;
+          declaredPlans && (!needsShipped || shipped) && admitsAgentLaunchPlans(instance, admission.packageRecord)
+            ? declaredPlans
+            : undefined;
         const nativeTransport =
-          !declaredPlans || launchPlans
+          !profileScope && (!declaredPlans || launchPlans)
             ? resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule)
             : undefined;
         const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
@@ -295,6 +302,7 @@ export function createAgentAdapterV2Access(
           invokeModule,
           declaredPlans,
           launchPlans,
+          profileScope,
           packageRoot,
         };
       });
@@ -308,11 +316,12 @@ export function createAgentAdapterV2Access(
           invokeModule,
           declaredPlans,
           launchPlans,
+          profileScope,
           packageRoot,
         } = registration;
         if (
           (declaredPlans && !launchPlans) ||
-          (requiresBoundNativeProfile(instance.pluginId, entry) && !nativeTransport) ||
+          (!profileScope && requiresBoundNativeProfile(instance.pluginId, entry) && !nativeTransport) ||
           (nativeIdentity && !nativeTransport && !nativeSession && !launchPlans)
         )
           return [];
@@ -353,9 +362,6 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
-        const shipped =
-          admission.packageRecord.provenance?.kind === 'catalog' &&
-          admission.packageRecord.provenance.dependencyClosure === 'shipped';
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -368,9 +374,10 @@ export function createAgentAdapterV2Access(
                 packageDigest: instance.packageDigest,
                 packageRoot,
                 plans: launchPlans,
+                managedProfile: profileScope ? { scope: profileScope, implementation: key } : undefined,
                 fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
                 readAuthority: () => active(ref),
-                assertMember: (context) => assertPortableMemberAccess(catId, ref, context),
+                assertMember: (context) => assertPortableMemberAccess(catId, ref, context, profileScope !== undefined),
                 invoke: invokeModule,
               });
             const sessionTransport: SelectedTransport = {
@@ -443,7 +450,6 @@ export function createAgentAdapterV2Access(
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
                   acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
-                  acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,
                 },
                 lifetime,
                 {
@@ -452,6 +458,7 @@ export function createAgentAdapterV2Access(
                   declaresProviderSummary: capabilities?.providerSummary === true,
                   continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
                   requiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
+                  acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,
                 },
               ),
               get contextIdentity() {

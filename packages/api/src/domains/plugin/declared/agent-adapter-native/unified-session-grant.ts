@@ -18,6 +18,7 @@ import { HostProviderLaunchRejected } from '../../../cats/services/agents/sessio
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../agent-adapter/declared-catalog-reader.js';
 import { createDeclaredLocalSessionHistory } from '../agent-adapter/declared-local-session-history.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
@@ -32,7 +33,6 @@ import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.j
 import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { grantOpenCodeNativeControl } from './agent-adapter-opencode-acp-grant.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from '../agent-adapter/declared-catalog-reader.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
 type GrantRequest = Parameters<AgentAdapterRuntimeGrant>[0];
@@ -225,6 +225,7 @@ export function createUnifiedSessionGrant({
         declaresProviderSummary: 'capabilities' in entry && entry.capabilities?.providerSummary === true,
         nativeLivenessWarnings: 'carriers' in entry && entry.carriers.includes('cli'),
         nativeContextUsage: options.contextCapability !== undefined,
+        acceptsNativeCompaction: 'capabilities' in entry && entry.capabilities?.nativeCompaction === true,
       });
       const {
         contextIdentity,

@@ -73,6 +73,7 @@ type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
   roleId?: string;
   model?: string;
 } & (
@@ -129,7 +130,6 @@ interface PortableSessionTransport {
   readonly declaresResumeFallbackInstructions?: boolean;
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
-  readonly acceptsNativeCompaction?: boolean;
 }
 
 function protocolError(): never {
@@ -150,6 +150,7 @@ export function createAgentAdapterSessionProvider(
     readonly declaresProviderSummary?: boolean;
     readonly nativeLivenessWarnings?: boolean;
     readonly nativeContextUsage?: boolean;
+    readonly acceptsNativeCompaction?: boolean;
     readonly declaresInput?: boolean;
     readonly declaresInspectInput?: boolean;
     readonly continuityPreflight?: boolean;
@@ -259,7 +260,7 @@ export function createAgentAdapterSessionProvider(
       }
       if (event.type === 'compaction_observed') {
         const adapterAttested =
-          portable?.acceptsNativeCompaction &&
+          options.acceptsNativeCompaction &&
           (verified?.cliSessionId ?? prior?.nativeId) === event.observation.runtimeSessionId;
         yield {
           ...event,
@@ -416,6 +417,7 @@ export function createAgentAdapterSessionProvider(
                 ...(request ? { requestedNativeSessionId: request.nativeSessionId } : {}),
                 executionAccount: executionAccount ?? hostOptions?.executionAccount,
                 accountEnv: hostOptions?.accountEnv,
+                profileOwner: hostOptions?.auditContext,
                 toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
                 ...(nativeLaunch ? { nativeLaunch } : {}),
               },
@@ -598,6 +600,7 @@ export function createAgentAdapterSessionProvider(
               invocationId: turn.invocationId,
               executionAccount: hostOptions?.executionAccount,
               accountEnv: hostOptions?.accountEnv,
+              profileOwner: hostOptions?.auditContext,
               toolExecutionPolicy: input.invocation.toolExecutionPolicy,
               recordNativeServedModel(facts) {
                 nativeServedModel = facts;

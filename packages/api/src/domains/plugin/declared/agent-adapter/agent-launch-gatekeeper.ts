@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
@@ -20,6 +21,7 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
+import { ensureAgentProfileDirectory } from './agent-file-resources.js';
 
 type Source = Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest' | 'lifecycleState'>;
 type PackageRecord = Pick<
@@ -69,6 +71,7 @@ type LaunchScope = {
   prompt?: string;
   instructions?: string;
   sessionHome?: string;
+  accountEnv?: Readonly<Record<string, string>>;
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
@@ -84,6 +87,21 @@ export async function createAgentLaunchHome(): Promise<string> {
   const home = resolve(root, `agent-launch-${randomUUID()}`);
   createWin32PrivateDirectory(home);
   return home;
+}
+
+export async function openAgentNativeProfile(identity: readonly (string | undefined)[]): Promise<string> {
+  const dataRoot = resolve(resolveCatCafeDataRoot());
+  const root = resolve(dataRoot, 'agent-runtime-profiles');
+  await mkdir(dataRoot, { recursive: true });
+  if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  if (!pathsEqual(root, await realpath(root))) refuse('Agent profile data root is unsafe');
+  const path = resolve(root, createHash('sha256').update(JSON.stringify(identity)).digest('hex'));
+  if (process.platform === 'win32') createWin32PrivateDirectory(path);
+  else await mkdir(path, { recursive: true, mode: 0o700 });
+  if (!pathsEqual(path, await realpath(path)) || !isPrivateDirectorySecure([path]))
+    refuse('Agent launch private directory is unsafe');
+  return path;
 }
 
 export async function releaseAgentLaunchHome(home: string): Promise<void> {
@@ -148,9 +166,9 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt, instructions }: LaunchScope,
+  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt, instructions, sessionHome }: LaunchScope,
 ) {
-  if (plan.requiresNativeProfile) refuse('Agent launch requires a scoped native profile');
+  if (plan.requiresNativeProfile && !sessionHome) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
   if (!directory || !pathsEqual(workspace, directory)) refuse('Agent launch workspace is outside its admitted scope');
   const directoryIdentity = await lstat(directory, { bigint: true });
@@ -189,6 +207,8 @@ export async function captureAgentLaunchInput(
   return { executable: executable.path, script: script?.path, workspace: directory, args, stdin, fingerprint };
 }
 
+type PrivateArgument = { input: 'privateHome'; path?: string; prefix?: string };
+
 /** Expand declared arguments from Host-owned inputs. A flagged optional input contributes nothing when absent. */
 export function materializeAgentLaunchArguments(
   { args }: AgentAdapterLaunchPlan,
@@ -200,10 +220,10 @@ export function materializeAgentLaunchArguments(
     prompt?: string;
     messageImagePaths?: readonly string[];
   },
-): (string | { input: 'privateHome' })[] {
-  return args.flatMap((arg): (string | { input: 'privateHome' })[] => {
+): (string | PrivateArgument)[] {
+  return args.flatMap((arg): (string | PrivateArgument)[] => {
     if (typeof arg === 'string') return [arg];
-    if (arg.input === 'privateHome') return [{ input: 'privateHome' }];
+    if (arg.input === 'privateHome') return ['path' in arg ? arg : { input: 'privateHome' }];
     if (arg.input === 'messageImagePaths') {
       return (inputs.messageImagePaths ?? []).flatMap((path) => {
         if (!isAbsolute(path) || path.includes('\0')) refuse('Agent launch image path is invalid');
@@ -224,6 +244,8 @@ export function materializeAgentLaunchArguments(
 }
 
 const systemKeys = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec', 'LANG', 'LC_ALL'] as const;
+const controlEnv =
+  /^(?:CAT_CAFE_|NODE_|NPM_|LD_|DYLD_|PYTHON|GIT_|BASH_|PSMODULEPATH$|PATH$|PATHEXT$|SYSTEMROOT$|WINDIR$|COMSPEC$|HOME$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|XDG_|TEMP$|TMP$|TMPDIR$|PWD$|INIT_CWD$)/i;
 
 export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentAdapterNativeRuntime['openProcess']> {
   let started = false;
@@ -258,8 +280,22 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         !isPrivateDirectorySecure([home])
       )
         refuse('Agent launch private directory is unsafe');
-      const cwd = plan.cwd === 'privateHome' ? home : frozen.workspace;
-      const args = frozen.args.map((arg) => (typeof arg === 'string' ? arg : home));
+      const cwd =
+        plan.cwd === 'privateHome' ? await ensureAgentProfileDirectory(home, plan.privateCwd ?? '.') : frozen.workspace;
+      const args = await Promise.all(
+        frozen.args.map(async (arg) => {
+          if (typeof arg === 'string') return arg;
+          if (!arg.path) return home;
+          const parent = await ensureAgentProfileDirectory(home, posix.dirname(arg.path));
+          const path = resolve(parent, posix.basename(arg.path));
+          const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          if (stat?.isSymbolicLink() || (stat && !pathsEqual(path, await realpath(path))))
+            refuse('Agent launch private argument is linked');
+          return (arg.prefix ?? '') + path;
+        }),
+      );
       if (frozen.script) args.unshift(frozen.script);
       host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
       if (windows) {
@@ -270,9 +306,21 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         refuse('Agent launch input changed during preparation');
       await scope.assertCurrent();
       signal.throwIfAborted();
+      if (Object.keys(plan.env ?? {}).some((name) => controlEnv.test(name)))
+        refuse('Agent launch environment overlaps process controls');
+      const accountEnv = Object.fromEntries(
+        (plan.credentialEnv ?? []).flatMap((name) => {
+          if (controlEnv.test(name)) refuse('Agent launch credential slot overlaps process controls');
+          const value = scope.accountEnv?.[name];
+          return value ? [[name, value]] : [];
+        }),
+      );
       const env = buildChildEnv(
         {
           ...Object.fromEntries(systemKeys.map((key) => [key, process.env[key] ?? null])),
+          ...plan.env,
+          ...accountEnv,
+          GIT_TERMINAL_PROMPT: '0',
           HOME: home,
           USERPROFILE: home,
           APPDATA: home,
@@ -290,7 +338,13 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         host,
         { command: frozen.executable, args, cwd, env },
         {
-          redactStderr: (line) => sanitizeCliStderr(line, { additionalHomePaths: [home] }),
+          redactStderr: (line) => {
+            const redacted = Object.values(accountEnv).reduce(
+              (content, value) => content.replaceAll(value, '[TOKEN_REDACTED]'),
+              line,
+            );
+            return sanitizeCliStderr(redacted, { additionalHomePaths: [home] });
+          },
         },
       );
       let frozenInput = frozen.stdin;
