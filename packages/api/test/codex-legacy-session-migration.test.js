@@ -251,7 +251,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
   const { canRecoverOrdinaryCodexHistory, readOrdinaryCodexScope } = await import(
     '../dist/config/native-accounts/codex-ordinary-launch.js'
   );
-  const { codexV2OAuthBindings } = await import(nativeDir + 'agent-adapter-codex-v2-oauth.js');
+  const { codexV2OAuthBindings } = await import('../dist/config/native-accounts/codex-app-server-history-owner.js');
   const officialPackage = officialAgentArchiveFixture(pluginId, 'codex-app-server');
   const transport = createCodexAppServerTransport()(officialPackage.admission, officialPackage.declaration, async () =>
     assert.fail('preview opened a Worker or exposed the historical UUID'),

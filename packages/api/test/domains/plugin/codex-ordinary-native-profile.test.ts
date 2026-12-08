@@ -15,6 +15,8 @@ import {
   codexGatewayCredentialVersion,
 } from '../../../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
+import { codexV2OAuthBindings } from '../../../src/config/native-accounts/codex-app-server-history-owner.js';
+import { readCodexV2OAuthScope } from '../../../src/config/native-accounts/codex-managed-app-server-scope.js';
 import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
@@ -23,10 +25,6 @@ import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-ac
 import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
 import { createAgentInteractionPort } from '../../../src/domains/plugin/declared/agent-adapter/agent-interaction-port.js';
 import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import {
-  codexV2OAuthBindings,
-  readCodexV2OAuthScope,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
 import { loadCodexFixturePackage, signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
@@ -392,7 +390,7 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
   assert.ok(declaration);
   const transport = resolver(
     officialPackage.admission,
-    { ...declaration, protocolVersion: 2 },
+    { ...declaration, protocolVersion: manifest.protocolVersion },
     async (_action, params, _signal, grant) => {
       assert.equal(typeof grant?.openProcess, 'function');
       sent.push({ resume: params.resume, accountProofPort: Boolean(grant?.authorizeAccount) });

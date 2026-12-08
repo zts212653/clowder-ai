@@ -14,6 +14,7 @@ import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWor
 import {
   agyAdapterRef,
   kimiAdapterRef,
+  codexV2OAuthRoleRef,
   matchesRuntimeOfficialAgentProvider,
   openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
@@ -159,7 +160,6 @@ import {
   readAgentServedModelObservation,
   retainAgentDiagnosticLine,
 } from '../../../../plugin/declared/agent-adapter/agent-served-model-observation.js';
-import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,

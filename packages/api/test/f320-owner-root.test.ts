@@ -10,8 +10,8 @@ import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js
 import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
 import { codexManagedLaunchArgs } from '../src/config/codex-managed-launch.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
+import { readCodexV2OAuthScope } from '../src/config/native-accounts/codex-managed-app-server-scope.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { readCodexV2OAuthScope } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { ownedManagedFixture } from './helpers/f320-owned-account.js';
 

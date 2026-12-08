@@ -1,5 +1,8 @@
 import type { CatConfig } from '@cat-cafe/shared';
-import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import {
+  type SessionImplementationRef,
+  sessionImplementationKey,
+} from '../../cats/services/agents/session-contract/implementation-registry.js';
 import { parsePluginAgentRef } from '../../cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_BINDINGS } from '../bundled-plugin-definitions.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
@@ -22,6 +25,7 @@ export const codexAdapter = {
   packageName: '@clowder-ai/agent-codex',
 } as const;
 export const codexAdapterRef = 'plugin:official.agent-codex/codex';
+export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
 export const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' } as const;
 export const claudeV2CatalogRef = { pluginId: claudeAdapter.pluginId, contributionId: 'claude-sdk' } as const;
 export const claudeAdapterRef = `plugin:${claudeAdapter.pluginId}/${claudeAdapter.contributionId}` as const;
@@ -55,6 +59,11 @@ export function resolveRuntimeMemberSessionRef(
   nested?: unknown,
 ): SessionImplementationRef | undefined {
   return officialAgentBindings.resolve(member, legacy, nested);
+}
+
+export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
+  const ref = resolveRuntimeMemberSessionRef(member);
+  return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), codexV2OAuthRoleRef);
 }
 
 export const officialNativeClients = [

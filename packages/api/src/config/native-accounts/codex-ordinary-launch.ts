@@ -9,12 +9,10 @@ import {
 } from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
 import {
-  codexV2OAuthBindings,
-  codexV2OAuthNativeId,
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
-} from '../../domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
-import { matchesRuntimeOfficialAgentProvider } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+  matchesRuntimeOfficialAgentProvider,
+} from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
 import { requireLegacyNodeReplConsent } from '../../domains/runtime-interaction/codex-node-repl-migration-consent.js';
 import { loopbackProxyEnvironment } from '../../utils/loopback-proxy-environment.js';
@@ -29,6 +27,7 @@ import { resolveCodexAccountLaunch } from '../codex-account-launch.js';
 import { readCodexLaunchProjection } from '../codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../codex-managed-support.js';
 import { admitCodexNativeRepl } from '../codex-native-repl-admission.js';
+import { codexV2OAuthBindings, codexV2OAuthNativeId } from './codex-app-server-history-owner.js';
 import { captureCodexOrdinaryNativeProfile } from './codex-ordinary-native-profile.js';
 
 export function ordinaryCodexRole(catId: string | undefined) {

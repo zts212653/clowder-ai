@@ -1,34 +1,19 @@
-import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
-import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import {
-  applyCodexAccountRequirements,
-  finalizeCodexAccountEnvironment,
-} from '../../../../../config/codex-account-environment.js';
-import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
-import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
-import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
-import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
-import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
-import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentSessionBindings } from '../../agent-adapter/agent-session-bindings.js';
-import {
-  matchesRuntimeOfficialAgentProvider,
-  resolveRuntimeMemberSessionRef,
-} from '../../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-
-export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
-export const codexV2OAuthNativeId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-export const codexV2OAuthBindings = createAgentSessionBindings('codex-v2-oauth-bindings', codexV2OAuthNativeId);
-
-export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
-  const ref = resolveRuntimeMemberSessionRef(member);
-  return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), codexV2OAuthRoleRef);
-}
+  agentProfileKey,
+  refuseAgentLaunch as rejected,
+} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { hasCodexAppServerBinding } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
+import type { WindowsProviderHostScope } from '../../utils/windows-provider-host.js';
+import { resolveByAccountRef, validateRuntimeProviderBinding } from '../account-resolver.js';
+import { isCatAvailable } from '../cat-config-loader.js';
+import { applyCodexAccountRequirements, finalizeCodexAccountEnvironment } from '../codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../codex-account-launch.js';
+import { readCodexLaunchProjection } from '../codex-launch-config.js';
+import { assertNoWindowsCodexManagedPolicies } from '../codex-managed-support.js';
 
 export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, workspaceId: string) {
   assertNoWindowsCodexManagedPolicies(credentialHome);
@@ -90,8 +75,6 @@ export async function readCodexV2OAuthScope(
   if (
     !role ||
     !hasCodexAppServerBinding(role) ||
-    role.clientId !== 'openai' ||
-    role.carrier !== 'app_server' ||
     role.configurationSource !== 'managed_account' ||
     (role.accountBindingMode !== 'override' && role.accountBindingMode !== 'follow') ||
     role.accountRef !== captured.accountRef ||
@@ -142,20 +125,16 @@ export async function readCodexV2OAuthScope(
       ...Object.fromEntries(privateHome.map((name) => [name, credentialHome])),
     },
   });
-  const key = createHash('sha256')
-    .update(
-      JSON.stringify([
-        job.execution.userId,
-        job.execution.threadId,
-        launch.catId,
-        launch.durableSessionId,
-        accountRevision,
-        current.accountOwnerRoot,
-        cwd,
-        provider,
-      ]),
-    )
-    .digest('hex');
+  const key = agentProfileKey([
+    job.execution.userId,
+    job.execution.threadId,
+    launch.catId,
+    launch.durableSessionId,
+    accountRevision,
+    current.accountOwnerRoot,
+    cwd,
+    provider,
+  ]);
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );

@@ -3,11 +3,9 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { codexV2OAuthBindings } from '../dist/config/native-accounts/codex-app-server-history-owner.js';
+import { planCodexV2OAuthSettings } from '../dist/config/native-accounts/codex-managed-app-server-scope.js';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import {
-  codexV2OAuthBindings,
-  planCodexV2OAuthSettings,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';

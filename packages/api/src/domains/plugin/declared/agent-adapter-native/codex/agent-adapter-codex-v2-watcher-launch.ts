@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { captureRestrictedCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
+import { readCodexV2OAuthScope } from '../../../../../config/native-accounts/codex-managed-app-server-scope.js';
 import { readOrdinaryCodexScope } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
@@ -13,7 +14,6 @@ import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import { matchesAgentCallbackOwner } from '../../agent-adapter/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 
 type WatcherContext = AgentAdapterV2HostContext & {
   nativeLaunch?: NonNullable<AgentAdapterV2HostContext['nativeLaunch']> & {

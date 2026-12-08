@@ -17,6 +17,8 @@ import {
   codexGatewayProfileIdentity,
   codexGatewayProfileInput,
 } from '../../../../../config/codex-execution-account.js';
+import { codexV2OAuthBindings } from '../../../../../config/native-accounts/codex-app-server-history-owner.js';
+import { readCodexV2OAuthScope } from '../../../../../config/native-accounts/codex-managed-app-server-scope.js';
 import {
   captureOrdinaryCodexOptions,
   ordinaryCodexRole,
@@ -62,16 +64,10 @@ import {
 } from '../../agent-adapter/agent-opening-process.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
-import { codexAdapter } from '../../agent-adapter-official-clients.js';
+import { codexAdapter, codexV2OAuthRoleRef, hasCodexAppServerBinding } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
-import {
-  codexV2OAuthBindings,
-  codexV2OAuthRoleRef,
-  hasCodexAppServerBinding,
-  readCodexV2OAuthScope,
-} from './agent-adapter-codex-v2-oauth.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 
 const memberRef = codexV2OAuthRoleRef;

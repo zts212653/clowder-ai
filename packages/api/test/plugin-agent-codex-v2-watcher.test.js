@@ -10,7 +10,7 @@ import {
   watcherTurnPort,
 } from '../dist/domains/concierge/watcher/watcher-adapter-ports.js';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 test('App Server consumes the same implicit role binding and rejects null or different carriers', () => {

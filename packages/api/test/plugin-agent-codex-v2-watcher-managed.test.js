@@ -69,7 +69,7 @@ async function withSyntheticProcess(run) {
       switch (port) {
         case 'agent-opening-process.js':
           return portSource(remote + 'export const openDeclaredAgentConnection = async () => ({});');
-        case 'agent-adapter-codex-v2-oauth.js':
+        case 'codex-app-server-history-owner.js':
           return portSource(
             remote +
               'export const codexV2OAuthBindings = { record: async (key,id,account) => { globalThis[Symbol.for("clowder.test.watcher-managed-oauth")].push({key,id,account}); return true; } };',
