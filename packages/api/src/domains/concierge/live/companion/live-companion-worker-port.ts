@@ -1,3 +1,4 @@
+import { isProviderSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
 import {
   type CodexLiveRunPort,
@@ -123,9 +124,15 @@ export function createLiveCompanionWorkerPort(
       await call.observe(message);
     },
     async observeSubexecution(event) {
-      if (!active || event.root_execution_id !== scope.nativeSessionId)
+      if (
+        !active ||
+        !isProviderSemanticEvent(event) ||
+        event.kind !== 'subexecution' ||
+        event.rootExecutionId !== scope.nativeSessionId
+      )
         throw new Error('Live Worker binding unavailable');
       await ready.promise;
+      if (!active) return;
       await call.observeSubexecution?.(event);
     },
     async atSafeBoundary(kind, activeNativeTurn) {

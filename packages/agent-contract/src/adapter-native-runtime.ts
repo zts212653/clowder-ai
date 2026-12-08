@@ -1,3 +1,4 @@
+import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import { z } from 'zod';
 import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
 import type { AgentAdapterDetection } from './adapter-declaration.js';
@@ -102,24 +103,6 @@ type AgentAdapterLiveContextKind =
   | 'owner_voice_context'
   | 'late_result_notice';
 
-export interface AgentAdapterLiveSubexecutionEvent extends Record<string, unknown> {
-  readonly type: 'app_server.subexecution';
-  readonly event_id: string;
-  readonly occurred_at: number;
-  readonly stage: 'started' | 'message' | 'completed' | 'failed' | 'interrupted';
-  readonly subexecution_id: string;
-  readonly root_execution_id: string;
-  readonly parent_execution_id: string;
-  readonly root_turn_id: string;
-  readonly parent_turn_id: string;
-  readonly turn_id?: string;
-  readonly agent_path: string;
-  readonly nickname?: string;
-  readonly depth: number;
-  readonly content?: string;
-  readonly message_phase?: 'commentary' | 'final_answer' | 'unknown';
-}
-
 /** Scoped to the registered native session and retained by the adapter until the Live surface finishes. */
 export interface AgentAdapterLiveRuntime {
   /** Authorize the first native turn after publishing its binding, immediately before dispatch. */
@@ -151,7 +134,7 @@ export interface AgentAdapterLiveRuntime {
     nativeTurnId?: string;
   }): Promise<void>;
   observe(event: Record<string, unknown>): Promise<void>;
-  observeSubexecution(event: AgentAdapterLiveSubexecutionEvent): Promise<void>;
+  observeSubexecution(event: ProviderSubexecutionSemanticEvent): Promise<void>;
   atSafeBoundary(kind: 'idle' | 'tool_complete' | 'turn_complete', activeNativeTurn: boolean): Promise<void>;
 }
 

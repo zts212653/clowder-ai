@@ -1,6 +1,6 @@
+import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { CodexAppServerJsonObject } from './CodexAppServerEventMapper.js';
 import type { CodexAppServerNativeRpcClient } from './CodexAppServerNativeRpc.js';
-import type { CodexSubexecutionEvent } from './CodexSubexecutionIdentity.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
 export class CodexLiveStartupCancelledError extends Error {
@@ -56,7 +56,7 @@ export interface CodexLiveRunPort {
   /** Exact native events drive credential projections and segment receipts, not a new task ledger. */
   observe(message: CodexAppServerJsonObject): Promise<void>;
   /** Only F306-admitted child facts, never raw child finals through the root event path. */
-  observeSubexecution?(event: CodexSubexecutionEvent): Promise<void>;
+  observeSubexecution?(event: ProviderSubexecutionSemanticEvent): Promise<void>;
   observeHostAcquisition?(mode: 'cold' | 'warm'): void;
   hasPendingInboxWake?(): boolean;
   /** Only a Host-owned settled page receipt can request a wake while its native turn is active. */

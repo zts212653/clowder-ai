@@ -1,7 +1,7 @@
+import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
 import type { CodexLiveNativeClient, CodexLiveRunPort } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { CodexLiveStartupCancelledError } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
-import type { CodexSubexecutionEvent } from '../../cats/services/agents/providers/CodexSubexecutionIdentity.js';
 import type { FreshnessReadableMessage } from '../../cats/services/freshness/freshness-unseen-source.js';
 import type {
   HostTextSubmission,
@@ -351,7 +351,7 @@ export class LiveCompanionCall implements CodexLiveRunPort {
       await this.fail(new Error('Live transport closed'));
     }
   }
-  observeSubexecution(event: CodexSubexecutionEvent): Promise<void> {
+  observeSubexecution(event: ProviderSubexecutionSemanticEvent): Promise<void> {
     return this.subexecutionLog.observe(event);
   }
   observeHostAcquisition(mode: 'cold' | 'warm'): void {
