@@ -1,176 +1,31 @@
-import { lstatSync, readdirSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import Database from 'better-sqlite3';
+import type { UnixProcessSnapshotEntry } from '../../../../../../../utils/cli-process-ownership.js';
 import {
-  findOwnedUnixProcesses,
-  readCliProcessOwnerRecords,
-  sameUnixProcess,
-  type UnixProcessIdentity,
-  type UnixProcessSnapshotEntry,
-} from '../../../../../../../utils/cli-process-ownership.js';
-import { isClowderJobName } from '../../../../../../../utils/windows-job-native.js';
-import { AGY_NATIVE_CREDENTIAL_DIR } from '../agy-native-credential-file.js';
-import { AGY_NATIVE_RUNS } from '../agy-native-run-profile.js';
+  isNativeTurnRetiredFromSnapshot as isRetired,
+  nativeTurnEnvironmentMarkers as environmentMarkers,
+  parseNativeTurnOwner as parseOwner,
+  type ProfileTurnOwner,
+  retireOrphanCredentials as retireCredentials,
+} from '../../../../../../plugin/declared/agent-adapter/native-profile-lease/store.js';
+import { legacyAgyLeaseLayout } from '../legacy-lease-layout.js';
 
-export interface ProfileTurnWindowsJob {
-  readonly jobName: string;
-  readonly sessionId: number;
-}
+export {
+  NativeProfileBusyError as AgyNativeProfileBusyError,
+  type NativeProfileTurnScope as AgyNativeTurnScope,
+  openNativeTurnStore,
+  type ProfileTurnOwner,
+  type ProfileTurnWindowsJob,
+} from '../../../../../../plugin/declared/agent-adapter/native-profile-lease/store.js';
 
-export interface ProfileTurnOwner {
-  readonly identity: UnixProcessIdentity;
-  readonly dataRoot: string;
-  readonly invocationId?: string;
-  readonly runHome?: string;
-  readonly preparation?: boolean;
-  readonly windowsJob?: ProfileTurnWindowsJob;
-  readonly windowsCarrierJobs?: readonly ProfileTurnWindowsJob[];
-}
+export const nativeTurnEnvironmentMarkers = (owner: ProfileTurnOwner, home: string) =>
+  environmentMarkers(owner, home, legacyAgyLeaseLayout);
 
-export interface AgyNativeTurnScope {
-  readonly conversationId?: string;
-  readonly runHome?: string;
-  readonly preparation?: boolean;
-  readonly trackWindowsCarrierJobs?: boolean;
-  readonly requireUnowned?: boolean;
-}
+export const parseNativeTurnOwner = (raw: string, home: string) => parseOwner(raw, home, legacyAgyLeaseLayout);
 
-export class AgyNativeProfileBusyError extends Error {}
+export const retireOrphanCredentials = (home: string, accountHome: string) =>
+  retireCredentials(home, accountHome, legacyAgyLeaseLayout);
 
-export function nativeTurnEnvironmentMarkers(owner: ProfileTurnOwner, home: string): string[] {
-  // CLI owner markers remain in every row, including manifests that appear
-  // during the scan. Only the profile's command/environment text is scoped.
-  return [owner.runHome ? `--gemini_dir=${join(owner.runHome, '.gemini')}` : `HOME=${home}`];
-}
-
-export function isNativeTurnRetiredFromSnapshot(
+export const isNativeTurnRetiredFromSnapshot = (
   owner: ProfileTurnOwner,
   home: string,
   snapshot: ReadonlyMap<number, UnixProcessSnapshotEntry>,
-): boolean {
-  if (sameUnixProcess(owner.identity, snapshot.get(owner.identity.pid))) return false;
-  // The API may have died while its supervised provider tree is still draining.
-  const records = readCliProcessOwnerRecords(owner.dataRoot);
-  if (records.invalidPaths.length) return false;
-  if (
-    records.records.some(
-      ({ manifest }) =>
-        Boolean(owner.invocationId) &&
-        manifest.execution?.invocationId === owner.invocationId &&
-        findOwnedUnixProcesses(snapshot, manifest.ownerId).length > 0,
-    )
-  )
-    return false;
-  const marker = owner.runHome ? `--gemini_dir=${join(owner.runHome, '.gemini')}` : `HOME=${home}`;
-  return ![...snapshot.values()].some((entry) => {
-    const environment = entry.commandAndEnvironment ?? '';
-    if (
-      owner.preparation &&
-      !/\/security (?:create-keychain|unlock-keychain|set-keychain-settings|default-keychain|list-keychains)\b/.test(
-        environment,
-      )
-    )
-      return false;
-    const start = environment.indexOf(marker);
-    return (
-      start >= 0 &&
-      (start === 0 || /\s/.test(environment[start - 1] ?? '')) &&
-      (start + marker.length === environment.length || /\s/.test(environment[start + marker.length] ?? ''))
-    );
-  });
-}
-
-export function retireOrphanCredentials(home: string, accountHome: string): void {
-  // Validate ancestors too: a run-home symlink must never redirect orphan cleanup
-  // into another live invocation's configuration.
-  for (const path of [
-    ...(home !== accountHome ? [join(accountHome, AGY_NATIVE_RUNS), home] : [home]),
-    join(home, '.gemini'),
-    join(home, '.gemini/config'),
-  ]) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) return;
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Native orphan credential ancestor is unsafe');
-  }
-  const directory = join(home, '.gemini/config', AGY_NATIVE_CREDENTIAL_DIR);
-  let files: string[];
-  try {
-    const stat = lstatSync(directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Native credential directory is unsafe');
-    files = readdirSync(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  for (const name of files) {
-    if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
-    const path = join(directory, name);
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Native orphan credential is not a regular host file');
-    rmSync(path);
-  }
-}
-
-function isProfileTurnWindowsJob(job: unknown): job is ProfileTurnWindowsJob {
-  return (
-    typeof job === 'object' &&
-    job !== null &&
-    'jobName' in job &&
-    typeof job.jobName === 'string' &&
-    isClowderJobName(job.jobName) &&
-    'sessionId' in job &&
-    typeof job.sessionId === 'number' &&
-    Number.isSafeInteger(job.sessionId) &&
-    job.sessionId >= 0
-  );
-}
-
-export function parseNativeTurnOwner(raw: string, home: string): ProfileTurnOwner {
-  const owner = JSON.parse(raw) as ProfileTurnOwner;
-  if (!owner.identity?.startedAt || !Number.isSafeInteger(owner.identity.pid) || !owner.dataRoot)
-    throw new Error('Native profile lease has invalid ownership evidence');
-  if (
-    owner.runHome &&
-    (dirname(owner.runHome) !== join(home, AGY_NATIVE_RUNS) || !/^run-[A-Za-z0-9]+$/.test(basename(owner.runHome)))
-  )
-    throw new Error('Native conversation lease has an invalid run directory');
-  if (
-    (owner.windowsJob !== undefined && !isProfileTurnWindowsJob(owner.windowsJob)) ||
-    (owner.windowsCarrierJobs !== undefined &&
-      (!Array.isArray(owner.windowsCarrierJobs) || !owner.windowsCarrierJobs.every(isProfileTurnWindowsJob)))
-  )
-    throw new Error('Native profile lease has invalid Windows job ownership evidence');
-  return owner;
-}
-
-export function openNativeTurnStore(
-  home: string,
-  scope: AgyNativeTurnScope,
-  timeout = 5000,
-): {
-  db: Database.Database;
-  table: 'native_conversation_turn' | 'native_profile_turn';
-  key: 'conversation_id' | 'slot';
-  value: string | number;
-} {
-  const path = join(home, '.cat-cafe-native-turn.sqlite');
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat && (stat.isSymbolicLink() || !stat.isFile()))
-    throw new Error('Native profile lease is not a regular host file');
-  const db = new Database(path, { timeout });
-  const conversation = scope.conversationId;
-  const table = conversation ? 'native_conversation_turn' : 'native_profile_turn';
-  const key = conversation ? 'conversation_id' : 'slot';
-  const value = conversation ?? 1;
-  try {
-    db.exec(
-      conversation
-        ? 'CREATE TABLE IF NOT EXISTS native_conversation_turn (conversation_id TEXT PRIMARY KEY, token TEXT NOT NULL, owner TEXT NOT NULL)'
-        : 'CREATE TABLE IF NOT EXISTS native_profile_turn (slot INTEGER PRIMARY KEY CHECK(slot = 1), token TEXT NOT NULL, owner TEXT NOT NULL)',
-    );
-    return { db, table, key, value };
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
+) => isRetired(owner, home, snapshot, legacyAgyLeaseLayout);
