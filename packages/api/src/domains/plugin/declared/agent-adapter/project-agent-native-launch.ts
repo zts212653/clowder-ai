@@ -42,7 +42,6 @@ export function projectNativeLaunch(
     !options.codexAccountLaunch &&
     !options.codexOrdinaryNativeProfile &&
     !images?.length &&
-    clientId !== 'anthropic' &&
     clientId !== 'opencode'
   )
     return;
@@ -83,17 +82,6 @@ export function projectNativeLaunch(
             images,
             uploadDir: options.uploadDir,
             resolveTrustedImagePath: options.resolveTrustedImagePath,
-          },
-        }
-      : {}),
-    ...(clientId === 'anthropic' && options.executionPreferences?.nativeAuthentication
-      ? {
-          claudeNativeProfile: {
-            callbackEnv: options.callbackEnv,
-            frozenL0Input: options.frozenL0Input,
-            frozenNativeMcpConfig: options.frozenNativeMcpConfig,
-            systemPrompt: options.systemPrompt,
-            compactionPlan: options.compactionLaunchPlan?.ready ? options.compactionLaunchPlan : undefined,
           },
         }
       : {}),

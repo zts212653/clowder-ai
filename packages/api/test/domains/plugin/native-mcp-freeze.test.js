@@ -7,10 +7,9 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import {
-  captureClaudeMcpConfig,
-  resolveClaudeMcpConfig,
-} from '../../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
-import { materializeProviderMcpConfig } from '../../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+  captureProviderMcpConfig,
+  materializeProviderMcpConfig,
+} from '../../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { ensureFakeCliOnPath } from '../../helpers/fake-cli-path.js';
 
 ensureFakeCliOnPath('claude');
@@ -90,7 +89,17 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
     writeConfig('before');
     const service = {
       injectsL0Natively: () => true,
-      captureInvocationOptions: (input) => captureClaudeMcpConfig({ ...input, catId: id, mcpServerPath }),
+      async captureInvocationOptions({ toolExecutionPolicy, workingDirectory }) {
+        if (toolExecutionPolicy?.mode === 'read_only') return {};
+        return {
+          frozenNativeMcpConfig: await captureProviderMcpConfig({
+            workingDirectory,
+            callbackEnv: { CAT_CAFE_CAT_ID: id },
+            provider: 'claude',
+            mcpServerPath,
+          }),
+        };
+      },
     };
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',
@@ -143,12 +152,7 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
       },
     };
     let launchedServers;
-    if (scenario === 'official-sdk') {
-      assert.ok(binding.providerOptions?.frozenNativeMcpConfig);
-      const mcp = await resolveClaudeMcpConfig({ ...options, mcpServerPath });
-      assert.ok(mcp);
-      launchedServers = mcp.servers;
-    } else if (scenario !== 'read-only') {
+    if (scenario !== 'read-only') {
       const { CAT_CAFE_CALLBACK_TOKEN: _token, ...callbackEnv } = options.callbackEnv;
       ({ servers: launchedServers } = await materializeProviderMcpConfig(
         binding.providerOptions.frozenNativeMcpConfig,

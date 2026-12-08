@@ -329,7 +329,12 @@ export function createAgentAdapterV2Access(
         };
         const declaredPlans = 'launchPlan' in entry ? entry.launchPlan : undefined;
         const profileScope = 'profileScope' in entry ? entry.profileScope : undefined;
-        const needsShipped = profileScope || declaredPlans?.some(({ credentialEnv }) => credentialEnv);
+        const needsShipped =
+          profileScope ||
+          declaredPlans?.some(
+            ({ credentialEnv, executable }) =>
+              credentialEnv || (executable.source === 'packageNode' && executable.nativeInput?.compactionHook),
+          );
         const launchPlans =
           declaredPlans && (!needsShipped || shipped) && admitsAgentLaunchPlans(instance, admission.packageRecord)
             ? declaredPlans

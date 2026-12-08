@@ -608,6 +608,7 @@ export function createAgentLaunchTransport({
               profileLease,
               runDirectory,
               nativeSettings,
+              compactionHook,
               existingProfile,
               accountStorage,
               historyAppend,
@@ -647,6 +648,17 @@ export function createAgentLaunchTransport({
             )
               throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
             const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
+            const recordCompactionCarrier =
+              context.action === 'startTurn' && mode !== 'read_only' ? context.recordCompactionCarrier : undefined;
+            const hook =
+              recordCompactionCarrier && compactionHook && callbackEnv?.CAT_CAFE_API_URL
+                ? {
+                    ...(await readAgentAssetPaths([{ id: 'script', path: compactionHook.script }], packageRoot)),
+                    identity: compactionHook.identity,
+                    apiUrl: callbackEnv.CAT_CAFE_API_URL,
+                    productName: deploymentDefaults.brand.name,
+                  }
+                : undefined;
             let servers: Readonly<Record<string, Record<string, unknown>>> | undefined;
             let credentialFile: string | undefined;
             const workspaceMcpStaged = Boolean(workspaceMcpFile && context.nativeMcp?.workspaceEnabled !== false);
@@ -655,7 +667,8 @@ export function createAgentLaunchTransport({
             if (
               ((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) ||
                 acpMcpConfiguration ||
-                scopedMember) &&
+                scopedMember ||
+                hook) &&
               callbackEnv
             ) {
               credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
@@ -976,6 +989,7 @@ export function createAgentLaunchTransport({
                 },
               }),
               ...(servers && { mcpConfiguration: { mcpServers: servers, suppressedServers }, credentialFile }),
+              ...(hook && { compactionHook: hook, credentialFile }),
               ...(acpMcpConfiguration && {
                 acpMcpServers,
                 ...(credentialFile && { credentialFile }),
@@ -1053,6 +1067,7 @@ export function createAgentLaunchTransport({
                   : undefined;
               if (lease && profileLease?.scope !== 'profile' && context.action === 'startTurn')
                 context.onNativeBound?.(lease.bindConversation);
+              if (hook && recordCompactionCarrier) await recordCompactionCarrier(hook.identity);
               return {
                 metadata: { ...metadata, ...(approval && { approvalBridgeFile: approval.bridgeFile }) },
                 ...(servers && {

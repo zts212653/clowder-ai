@@ -186,7 +186,6 @@ export type AgentAdapterV2HostContext = Pick<
   nativeHistory?: { authority: NonNullable<HostOptions['agyAcpRecovery']>; hostSessionId?: string };
   nativeSettings?: {
     systemPrompt?: string;
-    settingsDocument?: string;
     contextWindowTokens?: number | null;
     autoCompactTokenLimit?: number;
     nativeReasoningEffort?: string;
@@ -218,6 +217,7 @@ export type AgentAdapterV2HostContext = Pick<
           facts?: Omit<PreparedInput, 'nativeInstructions'>,
         ) => Promise<unknown>;
         onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
+        recordCompactionCarrier?: HostOptions['recordCompactionCarrier'];
         livenessProbe?: NonNullable<NonNullable<TurnInput['hostOptions']>['livenessProbe']>;
         onLivenessWarning?: (warning: LivenessWarningEvent) => void;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
@@ -991,6 +991,7 @@ export function createAgentAdapterSessionProvider(
               onNativeBound(listener) {
                 onNativeBound = listener;
               },
+              recordCompactionCarrier: hostOptions?.recordCompactionCarrier,
               livenessProbe: hostOptions?.livenessProbe,
               onLivenessWarning: liveness?.report,
               cwd: hostOptions?.workingDirectory,
@@ -1024,9 +1025,6 @@ export function createAgentAdapterSessionProvider(
               nativeSettings: {
                 systemPrompt: hostOptions?.systemPrompt,
                 cliConfigArgs: hostOptions?.cliConfigArgs,
-                settingsDocument: hostOptions?.compactionLaunchPlan?.ready
-                  ? hostOptions.compactionLaunchPlan.settingsDocument
-                  : undefined,
                 contextWindowTokens: nativeWindow,
                 autoCompactTokenLimit:
                   nativeWindow && nativeWindow > 0 ? deriveAutoCompactTokenLimit(nativeWindow) : undefined,

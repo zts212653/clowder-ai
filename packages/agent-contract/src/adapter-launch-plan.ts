@@ -78,6 +78,12 @@ export const agentAdapterLaunchPlanSchema = z
               .max(4)
               .optional(),
             nativeSettings: z.literal(true).optional(),
+            compactionHook: z
+              .strictObject({
+                identity: planId,
+                script: packagePath.refine((path) => path.endsWith('.mjs')),
+              })
+              .optional(),
             scopedWorkspaceRead: z.literal(true).optional(),
             existingProfile: z
               .strictObject({

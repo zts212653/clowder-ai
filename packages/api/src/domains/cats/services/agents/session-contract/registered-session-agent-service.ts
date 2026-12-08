@@ -360,7 +360,7 @@ export class RegisteredSessionAgentService implements AgentService {
     const resolveScopedAccount = this.input.nativePreparation?.resolveScopedNativeAccount;
     const providerClient = options?.executionPreferences?.clientId;
     const account = options?.executionAccount;
-    if (!legacyScopedAcp && scoped && resolveScopedAccount && providerClient && account && options.workingDirectory) {
+    if (!legacyScopedAcp && scoped && resolveScopedAccount && providerClient && account && options?.workingDirectory) {
       const cwd = options.workingDirectory;
       const assertCurrent = options.assertSessionBindingCurrent;
       options = {

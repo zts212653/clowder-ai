@@ -1,9 +1,7 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
-import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
-import { captureClaudeMcpConfig } from '../../../cats/services/agents/providers/claude-mcp-config.js';
 import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
@@ -63,13 +61,6 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     contextIdentity: { provider: 'anthropic', carrier: 'print_sdk' },
     windowsProviderHosts: true,
     supportsToolExecutionPolicy: supportsReadOnlyCli,
-    captureOptions(catId, input) {
-      return captureClaudeMcpConfig({
-        ...input,
-        catId,
-        mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath(),
-      });
-    },
   },
   codex: {
     contextIdentity: { provider: 'openai', carrier: 'exec_json' },

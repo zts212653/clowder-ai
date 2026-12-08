@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
-import { resolveClaudeMcpConfig } from '../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
+import { resolveProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { buildCodexMcpLaunch } from '../../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
 import { upstreamMcpServersFromArgs } from './direct-mcp-contract.js';
 
@@ -95,12 +95,11 @@ async function codexConfig(_f, workingDirectory) {
 
 export const providers = {
   codex: codexConfig,
-  claude: async (f, workingDirectory) =>
-    (
-      await resolveClaudeMcpConfig({
-        workingDirectory,
-        mcpServerPath: f.mcpServerPath,
-        callbackEnv: { ...callbackFixture, CAT_CAFE_CAT_ID: 'opus' },
-      })
-    ).servers,
+  claude: (f, workingDirectory) =>
+    resolveProviderMcpConfig({
+      provider: 'claude',
+      workingDirectory,
+      mcpServerPath: f.mcpServerPath,
+      callbackEnv: { ...callbackFixture, CAT_CAFE_CAT_ID: 'opus' },
+    }),
 };

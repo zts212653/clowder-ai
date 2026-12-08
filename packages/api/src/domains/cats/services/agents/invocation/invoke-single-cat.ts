@@ -193,7 +193,6 @@ import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
-import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
 import { mergeRustLogDirective, servedFactsPayload } from '../providers/codex-served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
@@ -4337,18 +4336,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const entrustedWorkSourceMessageId = params.a2aTriggerMessageId ?? params.executionCausal?.triggerMessageId;
     const entrustedWorkTaskStore = deps.taskStore;
 
-    // #1542: build the managed compaction launch plan once. The SAME plan is
-    // handed to the carrier (which derives the single `--settings` injection)
-    // and consumed at the compaction boundary as carrier-readiness evidence —
-    // readiness proves the exact carrier this invocation will launch, never a
-    // guessed project root. Assets resolve from the API install root, so this
-    // works for thread-workspace cwds and zero-write external projects alike.
-    const compactionLaunchPlan = provider === 'anthropic' ? buildClaudeCompactionLaunchPlan() : undefined;
-    if (compactionLaunchPlan?.ready && typeof deps.registry.setExpectedCompactionCarrier === 'function') {
-      // #1542 guard 4: bind the carrier identity to the DURABLE callback
-      // principal — survives API restarts and never evicts live authority.
-      await deps.registry.setExpectedCompactionCarrier(invocationId, compactionLaunchPlan.carrierIdentity);
-    }
+    let compactionCarrierReady = false;
 
     const codexAccountLaunch = frozenExecutionBinding.codexAccountLaunch;
     const nativeAccountCwd = workingDirectory ?? projectRoot;
@@ -4416,7 +4404,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(codexImportedHistory ? { codexImportedHistory } : {}),
       ...(params.routeIntent ? { routeIntent: params.routeIntent } : {}),
       callbackEnv,
-      ...(compactionLaunchPlan ? { compactionLaunchPlan } : {}),
+      ...(typeof deps.registry.setExpectedCompactionCarrier === 'function' && {
+        async recordCompactionCarrier(identity: string) {
+          await deps.registry.setExpectedCompactionCarrier(invocationId, identity);
+          compactionCarrierReady = true;
+        },
+      }),
       ...(invocationCapacitySnapshot
         ? {
             contextCapacity: invocationCapacitySnapshot.capacity,
@@ -6483,7 +6476,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               : (deps.hookAuthenticationReady ?? false));
           // In-process hooks prove their own carrier registration. Project hooks
           // require the plan actually passed to this invocation's launch.
-          const hookCarrierReady = claudeCompactionHooks !== undefined || compactionLaunchPlan?.ready === true;
+          const hookCarrierReady = claudeCompactionHooks !== undefined || compactionCarrierReady;
           // Ask the state machine with no attestation first. Only its specific
           // "attestation unavailable" edge authorizes the session read below;
           // auth/carrier/capability failures stop before sequence state.

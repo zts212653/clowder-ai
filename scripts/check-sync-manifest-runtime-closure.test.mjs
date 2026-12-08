@@ -852,14 +852,8 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
     assert.ok(!excluded.has(hook), `${hook} must not be excluded from the public filtered tree`);
   });
 
-  it('exports the packaged managed compaction carrier as source-owned runtime data', () => {
-    const planSource = readFileSync(
-      resolve(ROOT, 'packages/api/src/domains/cats/services/agents/providers/claude-compaction-launch-plan.ts'),
-      'utf8',
-    );
-    const carrierName = planSource.match(/const CARRIER_SCRIPT_NAME = '([^']+)'/);
-    assert.ok(carrierName, 'the launch plan must declare its packaged carrier asset');
-    const carrierPath = `.claude/hooks/${carrierName[1]}`;
+  it('exports the legacy project compaction hook as source-owned runtime data', () => {
+    const carrierPath = '.claude/hooks/f24-compaction.mjs';
     const desktop = JSON.parse(readFileSync(resolve(ROOT, 'desktop/package.json'), 'utf8'));
     assert.ok(
       desktop.build.extraResources.some((resource) => resource.from === `../${carrierPath}`),

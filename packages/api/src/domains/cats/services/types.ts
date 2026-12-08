@@ -29,7 +29,6 @@ import type { AcpVariantConfig } from '../../../config/cat-config-loader.js';
 import type { CodexAccountLaunchDescriptor } from '../../../config/codex-account-launch.js';
 import type { CliDiagnostics } from '../../../utils/cli-diagnostics.js';
 import type { CliSpawnOptions } from '../../../utils/cli-types.js';
-import type { ClaudeCompactionLaunchPlanResult } from './agents/providers/claude-compaction-launch-plan.js';
 import type { CodexSessionReplacementProvenance } from './runtime-session/CodexSessionReplacementProvenance.js';
 import type { AntigravitySessionLifecycle } from './runtime-session/LegacyAntigravityLifecycle.js';
 import type { TurnExecutionMessageProjection } from './stores/ports/TurnExecutionStore.js';
@@ -1182,13 +1181,8 @@ export interface AgentServiceOptions {
   sessionId?: string;
   /** MCP server-qualified tool IDs (`serverName::toolName`) required before this invocation may start. */
   requiredTools?: readonly string[];
-  /**
-   * #1542: launch plan for the managed Claude compaction carrier. Built once
-   * per print-SDK attempt by invoke-single-cat; ClaudeAgentService derives the
-   * single final `--settings` injection from it, and the compaction boundary
-   * consumes the same plan as its carrier-readiness evidence.
-   */
-  compactionLaunchPlan?: ClaudeCompactionLaunchPlanResult;
+  /** Persist the callback carrier admitted for this invocation before its native process starts. */
+  recordCompactionCarrier?: (identity: string) => Promise<void>;
   /** #1208: same capacity snapshot used by prompt assembly and lifecycle health. */
   contextCapacity?: AgentContextCapacity;
   /**
