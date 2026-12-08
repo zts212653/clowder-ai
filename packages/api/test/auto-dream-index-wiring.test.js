@@ -15,7 +15,7 @@ describe('F255 production bootstrap wiring', () => {
 
   it('binds every private memory surface to one normalized startup owner', () => {
     assert.match(source, /const privateUserId = \(process\.env\.CAT_CAFE_USER_ID \?\? 'default-user'\)\.trim\(\);/);
-    assert.match(source, /await app\.register\(sessionRoute, \{ ownerUserId: privateUserId \}\);/);
+    assert.match(source, /await app\.register\(sessionRoute, \{\s*ownerUserId: privateUserId\s*[,}]/);
     assert.match(source, /privateUserId,\n\s+\/\/ Phase E-2/);
     assert.match(
       source,
