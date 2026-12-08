@@ -1,3 +1,5 @@
+import { dirname } from 'node:path';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import {
   type AgentAdapterLaunchPlan,
   type AgentAdapterNativeRuntime,
@@ -5,7 +7,7 @@ import {
   agentAdapterOpenResultSchema,
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
+import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
 
 export function createAgentOpeningProcess({
   signal,
@@ -107,7 +109,7 @@ export function openDeclaredAgentConnection(
     assertCurrent,
     onFailure,
     observeStderr,
-    async prepareHelperInput() {
+    async prepareHelperInput({ secretHookAsset }) {
       const options: Record<string, string> = {};
       const credentialSlots: Record<string, string> = {};
       const credentialNames: Record<string, string> = {};
@@ -119,7 +121,13 @@ export function openDeclaredAgentConnection(
           credentialNames[name] = slot;
         } else options[name] = value;
       }
-      return { metadata: { startup: { args, recipe, env: options, credentialNames } }, credentialSlots, credentials };
+      const assets = secretHookAsset
+        ? await readAgentAssetPaths(
+            [{ id: 'secretHook', path: secretHookAsset }],
+            dirname(secretRuntimeScript(secretHookAsset)),
+          )
+        : undefined;
+      return { metadata: { ...assets, startup: { args, recipe, env: options, credentialNames } }, credentialSlots, credentials };
     },
   });
   return open({ hostSessionId: invocationId, planId: declaration.plan.id, args: [] }, signal);

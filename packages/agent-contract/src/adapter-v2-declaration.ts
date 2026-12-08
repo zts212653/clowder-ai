@@ -257,6 +257,10 @@ const adapterEntry = z
       .min(1)
       .max(16)
       .refine((plans) => new Set(plans.map(({ id }) => id)).size === plans.length, 'Launch plan IDs must be unique')
+      .refine(
+        (plans) => plans.filter(({ diagnosticOnly }) => diagnosticOnly).length <= 1,
+        'An adapter may declare one diagnostic plan',
+      )
       .optional(),
     legacyRefs: z
       .array(z.string().regex(/^plugin:[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,63}$/))

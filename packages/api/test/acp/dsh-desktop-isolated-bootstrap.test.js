@@ -6,9 +6,8 @@ import { dirname, join, resolve, win32 } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { stringify } from 'yaml';
-import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { auditedWindowsAcpStartup } from '../../dist/config/acp-bootstrap/acp-bootstrap-startup-policy.js';
-import { prepareDshSecretPatch } from '../../dist/domains/cats/services/agents/providers/dsh-secret-patch.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { DSH_DESKTOP_RUNTIME } from '../../dist/routes/dsh-desktop-runtime.js';
 import { dshSetupBootstrap } from '../../dist/routes/dsh-setup-launch.js';
 import { resolveDshDesktopLaunch } from '../../dist/utils/dsh-desktop-launch.js';
@@ -83,9 +82,6 @@ test(
       const managed = dshSetupBootstrap({ ...launch, args: managedArgs });
       assert.equal(managed.cwd, join(privateRoot, managed.cwd.split(/[\\/]/).at(-1)));
       assert.equal(managed.dshDefaultModel, JSON.stringify(['deepseek-official', 'deepseek-v4-flash']));
-      const override = JSON.stringify(['deepseek-official', 'deepseek-v4-pro']);
-      const layeredArgs = await prepareDshSecretPatch(command, managedArgs, project, override);
-      assert.equal(dshSetupBootstrap({ ...launch, args: layeredArgs }).dshDefaultModel, managed.dshDefaultModel);
       const alternate = join(home, 'different-model.patch.yml');
       writeFileSync(alternate, readFileSync(patch, 'utf8').replace('deepseek-v4-flash', 'deepseek-v4-pro'));
       assert.throws(

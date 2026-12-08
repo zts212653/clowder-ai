@@ -10,16 +10,10 @@ import { resolveDshDesktopHome } from '../utils/dsh-desktop-launch.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { registerAgentAccessRoutes } from './agent-adapters/agent-access-routes.js';
+import type { RunDshConnectionDiagnostic } from './dsh-connection-diagnostic.js';
 import { type DshDesktopSource, prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
 import { type DshSetupLaunch, resolveDshSetupLaunch } from './dsh-setup-launch.js';
-import {
-  type PreparedDshSetup,
-  prepareDshSetup,
-  type RunDshConnection,
-  readDshSetup,
-  runDshSetupConnection,
-  testDshSetup,
-} from './dsh-setup-service.js';
+import { type PreparedDshSetup, prepareDshSetup, readDshSetup, testDshSetup } from './dsh-setup-service.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
 import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
 
@@ -61,7 +55,7 @@ export interface DshSetupRouteOptions {
   resolveLaunch?: (id: string) => DshSetupLaunch | Promise<DshSetupLaunch>;
   resolveDesktopLaunch?: (id: string) => DshDesktopSource | Promise<DshDesktopSource>;
   audit?: (target: string, owner: string) => Promise<unknown>;
-  runConnection?: RunDshConnection;
+  runConnection?: RunDshConnectionDiagnostic;
   readConnectionGeneration?: () => Promise<string | undefined>;
   readDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
@@ -234,13 +228,14 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
     if (!receipt || receipt.owner !== owner) throw Error('dsh_setup_expired');
     if (receipt.generation !== generation) throw Error('dsh_setup_changed');
     await audit('dsh-acp-connection-test', owner);
-    const runConnection = options.runConnection ?? runDshSetupConnection;
-    await testDshSetup(receipt.value, { model: data.model, effort: data.effort }, async (...args) => {
-      await assertCurrent(context);
-      const result = await runConnection(...args);
-      await assertCurrent(context);
-      return result;
-    });
+    if (!options.runConnection) throw Error('dsh_setup_unavailable');
+    await testDshSetup(
+      receipt.value,
+      { model: data.model, effort: data.effort },
+      options.runConnection,
+      context.signal,
+      () => assertCurrent(context),
+    );
     return { ok: true };
   });
 }

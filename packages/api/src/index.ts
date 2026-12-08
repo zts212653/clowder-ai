@@ -490,6 +490,7 @@ import { callbackProposeTasteRoutes } from './routes/callback-propose-taste-rout
 import { callbackRuntimeInteractionRoutes } from './routes/callback-runtime-interaction-routes.js';
 import { configSecretsRoutes } from './routes/config-secrets.js';
 import { dispatchProposalRoutes } from './routes/dispatch-proposal-routes.js';
+import { createDshConnectionDiagnostic } from './routes/dsh-connection-diagnostic.js';
 import { entityMemoryOwnerRoutes } from './routes/entity-memory-owner.js';
 import { readEntityMemorySource } from './routes/entity-memory-source.js';
 import { buildEntityRecord, registerEntityProposalDecisionRoutes } from './routes/entity-proposal-decision-routes.js';
@@ -3845,6 +3846,9 @@ async function initializeApi(
     dshDesktopOnboardingOwned: (command) => dshDesktopOnboardingOwned(command),
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdaptersV2.modelCatalog(...args),
     readDshConnectionGeneration: () => readDshConnectionGeneration(),
+    runDshConnectionDiagnostic: createDshConnectionDiagnostic((...args) =>
+      pluginRuntime.agentAdaptersV2.openDiagnostic(...args),
+    ),
     runtimeCatalog: {
       modelCatalogGeneration: (kind, cwd) => runtimeModelCatalog.modelCatalogGeneration(kind, cwd),
       discoverModelCatalog: (target) => runtimeModelCatalog.discoverModelCatalog(target),

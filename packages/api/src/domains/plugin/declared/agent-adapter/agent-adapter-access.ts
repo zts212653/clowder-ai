@@ -43,6 +43,7 @@ import {
   requiresBoundNativeProfile,
 } from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
+import { openDeclaredAgentConnection } from './agent-opening-process.js';
 import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
 import { captureDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
 import {
@@ -332,7 +333,8 @@ export function createAgentAdapterV2Access(
             ...(ports ? { nativeRuntime: ports } : {}),
           });
         };
-        const declaredPlans = 'launchPlan' in entry ? entry.launchPlan : undefined;
+        const declaredPlans =
+          'launchPlan' in entry ? entry.launchPlan?.filter(({ diagnosticOnly }) => !diagnosticOnly) : undefined;
         const profileScope = 'profileScope' in entry ? entry.profileScope : undefined;
         const needsShipped =
           profileScope ||
@@ -1000,6 +1002,43 @@ export function createAgentAdapterV2Access(
       // Prefer an SDK catalog or a dedicated plan, then retain declaration order within the verified package.
       const selected = enabled.find(({ dedicated }) => dedicated) ?? enabled[0];
       if (selected && enabled.every(({ ref }) => ref.pluginId === selected.ref.pluginId)) return selected.ref;
+    },
+    async openDiagnostic(ref: Ref, input: Omit<Parameters<typeof openDeclaredAgentConnection>[1], 'home'>) {
+      const current = await active(ref);
+      if (
+        !current?.packageRecord ||
+        !('launchPlan' in current.entry) ||
+        !discoveryTransport(ref, current.lifetime) ||
+        !admitsAgentLaunchPlans(current.instance, current.packageRecord) ||
+        !isVerifiedAgentArchive({ instance: current.instance, packageRecord: current.packageRecord }, current.entry)
+      )
+        throw new HostProviderLaunchRejected('Agent diagnostic activation is unavailable');
+      const { instance, lifetime } = current;
+      const plan = current.entry.launchPlan?.find(({ diagnosticOnly }) => diagnosticOnly);
+      const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
+      if (!plan || !packageRoot) throw new HostProviderLaunchRejected('Agent diagnostic plan is unavailable');
+      return openDeclaredAgentConnection(
+        { plan, packageRoot },
+        {
+          ...input,
+          env: {
+            ...Object.fromEntries((plan.credentialEnv ?? []).map((name) => [name, process.env[name]])),
+            ...input.env,
+          },
+          signal: AbortSignal.any([lifetime, input.signal]),
+          async assertCurrent() {
+            const pending = await active(ref);
+            if (
+              pending?.lifetime !== lifetime ||
+              pending.instance.packageDigest !== instance.packageDigest ||
+              pending.instance.lifecycleRevision !== instance.lifecycleRevision ||
+              !discoveryTransport(ref, lifetime)
+            )
+              throw new HostProviderLaunchRejected('Agent diagnostic activation changed');
+            await input.assertCurrent();
+          },
+        },
+      );
     },
     ...createAgentAdapterV2Discovery({ active, invoke, discoveryTransport }),
     async sessionIdPattern(ref: Ref) {

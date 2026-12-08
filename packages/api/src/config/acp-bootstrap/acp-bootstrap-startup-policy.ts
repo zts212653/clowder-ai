@@ -6,12 +6,11 @@ import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:p
 import { pathToFileURL } from 'node:url';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { z } from 'zod';
-import { isSupportedStandaloneDshVersion } from '../native-accounts/dsh-installation.js';
 import { verifyDshDesktopStartupPatch } from '../../routes/dsh-check-launch.js';
 import { resolveCliCommandOrBare } from '../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../../utils/cli-spawn-win.js';
 import { dshDesktopL0Compatibility } from '../../utils/dsh-desktop-launch.js';
-import { verifyDshSecretPatch } from '../../domains/cats/services/agents/providers/dsh-secret-patch.js';
+import { isSupportedStandaloneDshVersion } from '../native-accounts/dsh-installation.js';
 
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 type DesktopIsolation = `dsh-desktop-${string}`;
@@ -187,8 +186,7 @@ function auditedDshDesktop(
         !extraPatch ||
         !isAbsolute(extraPatch) ||
         win32.parse(resolve(extraPatch)).root.toLowerCase() !== volume ||
-        (!verifyDshSecretPatch(extraPatch) &&
-          !verifyDshDesktopL0Patch(extraPatch, explicitRoot, { patch, nativeScope: scope, home })))
+        !verifyDshDesktopL0Patch(extraPatch, explicitRoot, { patch, nativeScope: scope, home }))
     )
       return undefined;
   }
@@ -221,9 +219,7 @@ export function auditedWindowsAcpStartup(
     if (plan.shell || !/^node(?:\.exe)?$/i.test(basename(plan.command))) return undefined;
     const [entry, ...rest] = plan.args;
     if (!entry || !isAbsolute(entry)) return undefined;
-    const managedPatch =
-      rest.length === 4 && rest[2] === '--patch' && typeof rest[3] === 'string' && verifyDshSecretPatch(rest[3]);
-    if ((rest.length !== 2 && !managedPatch) || rest[0] !== '--profile' || rest[1] !== 'acp') return undefined;
+    if (rest.length !== 2 || rest[0] !== '--profile' || rest[1] !== 'acp') return undefined;
     const packageRoot = dirname(dirname(entry));
     const scope = dirname(packageRoot);
     const manifestPath = join(packageRoot, 'package.json');

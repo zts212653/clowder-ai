@@ -14,7 +14,7 @@ import {
 import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
 import { registerDshSetupRoutes } from './dsh-setup-route.js';
 import { registerMemberCanonResponse } from './member-canon-response.js';
-import { type ResolveDshMemberConnectionClient, registerDshMemberConnectionChecks } from './member-connection-check.js';
+import { registerDshMemberConnectionChecks } from './member-connection-check.js';
 import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
 import { discoverNativeRuntimesWithReadiness } from './native-runtimes.js';
 import { registerRuntimeCatalogRoute } from './runtime-catalog-route.js';
@@ -99,6 +99,7 @@ import {
 } from '../config/member-config-revision.js';
 import { createOwnedRuntimeCat, MemberCreateConflict, memberCreationReceipt } from '../config/member-create-receipt.js';
 import { memberEnvironmentSchema } from '../config/member-environment.js';
+import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from '../config/native-accounts/agy-profile-home.js';
 import { inferOpenCodeProviderFromModelName } from '../config/opencode-model.js';
 import { resolveProjectTemplatePath } from '../config/project-template-path.js';
 import { getResolvedCats } from '../config/resolved-cats.js';
@@ -115,7 +116,6 @@ import {
   getRuntimeOverrideRevision,
   setRuntimeOverride,
 } from '../config/session-strategy-overrides.js';
-import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from '../config/native-accounts/agy-profile-home.js';
 import type { InvocationCapacitySnapshot } from '../domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
@@ -1053,7 +1053,7 @@ interface CatsRoutesOptions {
   agentRoleRead?: AgentRoleRead;
   agentRoleWrite?: AgentRoleWrite;
   readDshConnectionGeneration?: () => Promise<string | undefined>;
-  resolveDshMemberConnectionClient?: ResolveDshMemberConnectionClient;
+  runDshConnectionDiagnostic?: import('./dsh-connection-diagnostic.js').RunDshConnectionDiagnostic;
   nativeRuntimeDiscovery?: ReturnType<typeof registerAgentAccessRoutes>['readLegacyNativeRuntimes'];
   agentAccessDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readAdapterModelCatalog?: import('./dsh-setup-route.js').DshSetupRouteOptions['readAdapterModelCatalog'];
@@ -1082,6 +1082,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   if (opts.memberAssets) registerMemberCanonResponse(app, opts.memberAssets);
   registerRuntimeCatalogRoute(app, opts.runtimeCatalog);
   registerDshSetupRoutes(app, {
+    runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
     readDetection: opts.agentAccessDetection,
     readDshAdapterDesktop: opts.readDshAdapterDesktop,
@@ -1091,7 +1092,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   registerDshMemberConnectionChecks(app, {
     redis: opts.connectionCheckRedis,
     resolvePluginMcpView: opts.resolvePluginMcpView,
-    resolveClient: opts.resolveDshMemberConnectionClient,
+    runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
   });
   app.get('/api/cats/native-runtimes', async (request, reply) => {

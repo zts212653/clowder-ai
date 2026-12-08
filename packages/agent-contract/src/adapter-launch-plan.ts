@@ -59,6 +59,7 @@ export const agentAdapterLaunchPlanSchema = z
     carrier: z.enum(CAT_CARRIERS).optional(),
     configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
     carrierFallback: z.literal(true).optional(),
+    diagnosticOnly: z.literal(true).optional(),
     mode: z.enum(['normal', 'read_only']).optional(),
     requiresNativeProfile: z.literal(true).optional(),
     executable: z.discriminatedUnion('source', [
@@ -269,6 +270,18 @@ export const agentAdapterLaunchPlanSchema = z
       })
       .optional(),
   })
+  .refine(
+    ({ action, diagnosticOnly, executable, cwd, frozenStdin }) =>
+      !diagnosticOnly ||
+      (action === 'openSession' &&
+        executable.source === 'packageNode' &&
+        !!executable.nativeInput &&
+        !executable.nativeInput.command &&
+        !executable.nativeInput.registeredAcp &&
+        cwd === 'privateHome' &&
+        !frozenStdin),
+    'A diagnostic launch requires a private package helper',
+  )
   .refine(
     ({ executable, frozenStdin }) =>
       !frozenStdin?.controlMethods || (executable.source === 'packageNode' && !!executable.nativeInput),
