@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 
 const history = new Map();
 const pending = new Map();
+let privateProbe = false;
 const http = process.argv.indexOf('--http');
 const send = (value) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...value })}\n`);
 const reply = (id, result) => send({ id, result });
@@ -33,7 +34,12 @@ async function request(message) {
       if (!history.has(sessionId)) history.set(sessionId, '');
       reply(id, { sessionId });
       break;
+    case '_clowder/hello':
+      privateProbe = true;
+      reply(id, {});
+      break;
     case 'session/prompt': {
+      if (privateProbe) throw new Error('ordinary ACP must not probe private turn protocols');
       const text = params.prompt
         .filter((part) => part.type === 'text')
         .map((part) => part.text)

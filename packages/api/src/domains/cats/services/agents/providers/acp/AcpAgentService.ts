@@ -73,7 +73,6 @@ import { createAgyAcpPermissionHandler } from './agy/agy-acp-permission.js';
 import { type AgyAcpConfig, prepareAgyAcpSession, selectAgyAcpModel } from './agy/agy-acp-session.js';
 import { prepareAgyAcpResume } from './agy/agy-acp-session-recovery.js';
 import { captureAcpMcpSources } from './configuration/acp-mcp-source.js';
-import { DshTurnInput } from './dsh/dsh-turn-input.js';
 import { invokeKimiMember } from './kimi/kimi-member-invocation.js';
 import {
   captureKimiLedgerBoundary,
@@ -166,8 +165,6 @@ type PromptPhase =
   | 'busy_backoff';
 
 export interface AcpAgentServiceConfig {
-  /** Factory admitted the reviewed Desktop turn bridge for this pooled carrier. */
-  dshTurnInput?: boolean;
   executionApproval?: 'auto' | 'ask_user';
   defaultPermissionDecision?: 'allow' | 'reject';
   /** Opaque model value from the admitted Desktop ACP profile. */
@@ -252,7 +249,6 @@ export class AcpAgentService implements AgentService {
   readonly windowsProviderHosts = false;
   private readonly dshDefaultModel?: string;
   private readonly dshDefaultsLaunch?: DshDefaultsLaunch;
-  private readonly dshTurnInput: boolean;
   private readonly nativeKimi?: KimiNativeLaunch;
   private readonly antigravity?: AgyAcpConfig;
   readonly catId: CatId;
@@ -294,7 +290,6 @@ export class AcpAgentService implements AgentService {
   }
 
   constructor(config: AcpAgentServiceConfig) {
-    this.dshTurnInput = config.dshTurnInput === true;
     this.dshDefaultModel = config.dshDefaultModel;
     this.dshDefaultsLaunch = config.dshDefaultsLaunch;
     this.nativeKimi = config.nativeKimi;
@@ -366,12 +361,11 @@ export class AcpAgentService implements AgentService {
   }
 
   freshnessCarrierCapability(): import('../../../types.js').AgentFreshnessCarrierCapability {
-    // Factory admission verifies the bridge; each invocation still requires a successful wire handshake.
     return {
       provider: this.antigravity ? 'google' : 'other',
       carrier: this.antigravity ? 'agy_acp' : 'other',
-      deliverySemantics: this.dshTurnInput ? 'exact_active_turn' : 'unsupported',
-      activeInvocationGuidance: this.dshTurnInput ? 'supported' : 'unsupported',
+      deliverySemantics: 'unsupported',
+      activeInvocationGuidance: 'unsupported',
     };
   }
 
@@ -733,7 +727,6 @@ export class AcpAgentService implements AgentService {
     // stopped the carrier. Emitting it earlier would mark an unknown stop even when the pool then
     // completes a controlled close, suppressing the cancel terminal the route must broadcast.
     let deferredTerminal: { metadata: MessageMetadata; unconfirmed: boolean } | undefined;
-    let dshTurn: DshTurnInput | undefined;
     let agyActive = true;
     let permissionLifetime: AbortController | undefined;
     let permissionHandler: AcpPermissionHandler | undefined;
@@ -1150,17 +1143,6 @@ export class AcpAgentService implements AgentService {
       log.info({ ...ctx, sessionId, promptDigest, idleTtlMs: this.idleTtlMs }, 'ACP promptStream starting');
       eventCount = 0;
       let hasResponseOutput = false;
-      if (this.dshTurnInput) {
-        const dshClient = lease.client as unknown as AcpClient;
-        const capability = await dshClient.probeTurnBridge();
-        if (options?.signal?.aborted) {
-          yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
-          return;
-        }
-        const bridgeSteerAvailable = capability?.steer === true && capability.nativeTurns === true;
-        if (bridgeSteerAvailable && options?.activeRunDispatch)
-          dshTurn = new DshTurnInput(dshClient, sessionId, options);
-      }
       for await (const event of this.promptStreamWithBusyRetry(
         client,
         sessionId,
@@ -1299,10 +1281,6 @@ export class AcpAgentService implements AgentService {
           // Repoint the outer sessionId so the abort handler cancels the fresh
           // session, not the dead resumed one.
           sessionId = freshSessionId;
-          if (dshTurn && options) {
-            await dshTurn.dispose();
-            dshTurn = new DshTurnInput(lease.client as unknown as AcpClient, freshSessionId, options);
-          }
 
           // A replacement session keeps the current permission policy. Late requests from the old session are cancelled.
           if (permissionHandler) {
@@ -1529,7 +1507,6 @@ export class AcpAgentService implements AgentService {
       if (sessionId && client.hasPromptFinalResponse?.(sessionId) === true) markPromptAcknowledged();
       deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
     } finally {
-      const [dshSettlement] = await Promise.allSettled([dshTurn?.dispose()]);
       if (sessionId) cancelActivePromptSession(sessionId);
       agyActive = false;
       permissionLifetime?.abort('provider_cancelled');
@@ -1611,7 +1588,6 @@ export class AcpAgentService implements AgentService {
           }
           throw releaseError;
         }
-        if (dshSettlement.status === 'rejected') throw dshSettlement.reason;
         if (deferredTerminal) {
           yield {
             type: 'done',

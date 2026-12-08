@@ -41,6 +41,7 @@ interface LiveTurn {
     {
       read?: Service.AgentClientDispatchInput['onInputRead'];
       complete?: Service.AgentClientDispatchInput['onInputCompleted'];
+      completed?: boolean;
     }
   >;
   release?: () => void;
@@ -297,10 +298,15 @@ export class AgentSessionBridgeService implements Service.AgentService {
     }
     if (event.type === 'input_completion') {
       const receipt = live.receipts.get(event.deliveryId);
-      if (receipt?.complete) {
-        const complete = receipt.complete;
-        delete receipt.complete;
-        await complete(event.completed).catch(() => this.input.log?.warn('Input completion receipt failed'));
+      if (receipt?.complete && receipt.completed === undefined) {
+        // Keep the first native result for one persistence retry at turn cleanup.
+        receipt.completed = event.completed;
+        try {
+          await receipt.complete(receipt.completed);
+          delete receipt.complete;
+        } catch {
+          this.input.log?.warn('Input completion receipt failed');
+        }
       }
     }
     if (event.type === 'continuity') this.input.log?.info('Session continuity', event.evidence);
@@ -456,6 +462,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     let live: LiveTurn | undefined;
     let startMayHaveAccepted = false;
     let terminal: AgentMessage | undefined;
+    let completionReceiptFailed = false;
     try {
       const prepared = await this.prepare(options, signal, prompt, metadata);
       live = prepared.live;
@@ -514,7 +521,13 @@ export class AgentSessionBridgeService implements Service.AgentService {
       if (live) {
         this.active.delete(live.sessionId);
         this.close(live);
-        await Promise.allSettled([...live.receipts.values()].map(({ complete }) => complete?.(false)));
+        const pendingReceipts = [...live.receipts.values()];
+        const writes = await Promise.allSettled(
+          pendingReceipts.map(async ({ complete, completed }) => complete?.(completed ?? false)),
+        );
+        completionReceiptFailed = writes.some(
+          (write, index) => write.status === 'rejected' && pendingReceipts[index]?.completed !== undefined,
+        );
         live.receipts.clear();
       }
     }
@@ -526,6 +539,15 @@ export class AgentSessionBridgeService implements Service.AgentService {
     if (signal.aborted && !terminal.errorCode) {
       terminal.errorCode = 'cancelled';
       terminal.providerOutcome = 'cancelled';
+    }
+    if (completionReceiptFailed) {
+      const errorCode = 'input_completion_receipt_failed';
+      terminal.errorCode ??= errorCode;
+      if (!signal.aborted)
+        yield this.message('error', metadata, {
+          errorCode,
+          error: 'Could not save the provider input completion receipt',
+        });
     }
     yield terminal;
   }

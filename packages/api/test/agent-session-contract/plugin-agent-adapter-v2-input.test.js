@@ -5,6 +5,7 @@ import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agen
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
+import { appendRecoveryFixture, recoveryProcessor } from '../helpers/append-recovery-fixture.js';
 
 const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
 const hostSessionId = 'host-session';
@@ -108,7 +109,13 @@ test('unified native V2 session forwards negotiated input, receipts and pre-send
   );
 });
 
-async function startTurn({ declareInput, capabilities, signal, registeredInvocationId = invocationId }) {
+async function startTurn({
+  declareInput,
+  capabilities,
+  inputAvailable,
+  signal,
+  registeredInvocationId = invocationId,
+}) {
   const declaration = {
     protocolVersion: 2,
     id: ref.contributionId,
@@ -137,7 +144,11 @@ async function startTurn({ declareInput, capabilities, signal, registeredInvocat
       async invoke(_instance, action, params, context) {
         if (action === 'describe') return { title: 'Fixture', ...(capabilities ? { input: capabilities } : {}) };
         if (action === 'openSession')
-          return { ok: true, binding: { state: 'bound', nativeSessionId: 'native-session' } };
+          return {
+            ok: true,
+            binding: { state: 'bound', nativeSessionId: 'native-session' },
+            ...(inputAvailable === undefined ? {} : { inputAvailable }),
+          };
         if (action === 'startTurn') {
           return (async function* () {
             yield { type: 'output', text: 'working' };
@@ -187,6 +198,52 @@ async function startTurn({ declareInput, capabilities, signal, registeredInvocat
       return released;
     },
   };
+}
+
+for (const mode of ['read-completed', 'read-failed', 'unread-completed']) {
+  test(`declared adapter completion receipts reach Queue and History (${mode})`, async () => {
+    const run = await startTurn({ declareInput: true, capabilities: { readReceipt: true, completionReceipt: true } });
+    const [dispatcher] = run.registrations;
+    assert.equal(dispatcher.capabilities.inputCompletionReceipt, true);
+    const queue = await appendRecoveryFixture((input, control) => dispatcher.dispatch(input, control), {
+      invocationId,
+      inputCompletionReceipt: true,
+    });
+    assert.equal((await queue.append()).outcome, 'appended');
+    const sourceId = queue.admission.message.id;
+    const pending = (await queue.messageStore.getById(sourceId)).lifecycle.dispatchRefs[0];
+    assert.equal(pending.appendAcceptance, 'written');
+    assert.equal(pending.inputRead.status, 'pending');
+    assert.equal(pending.appendDelivery.requiresCompletion, true);
+    const { deliveryId } = run.calls[0].params;
+    const read = mode.startsWith('read-');
+    const completed = mode === 'read-completed';
+    assert.equal(
+      await run.close([
+        ...(read ? [{ type: 'input_read', deliveryId }] : []),
+        { type: 'input_completion', deliveryId, completed },
+      ]),
+      1,
+    );
+
+    const source = await queue.messageStore.getById(sourceId);
+    assert.equal(source.lifecycle.dispatchRefs[0].inputRead.status, read ? 'read' : 'pending');
+    if (completed) assert.equal(source.lifecycle.dispatchRefs[0].appendAcceptance, 'accepted');
+    else assert.equal(source.lifecycle.appendFailures[0].acceptance, 'incomplete');
+    let replayed = 0;
+    const restarted = recoveryProcessor({
+      queue: queue.queue,
+      messageStore: queue.messageStore,
+      routeExecution: async function* () {
+        replayed++;
+        yield* [];
+      },
+    });
+    await restarted.reconcileAppendDeliveries('thread');
+    await restarted.requestDrain('thread');
+    assert.equal(replayed, 0);
+    assert.ok((await queue.messageStore.getById(queue.response.id)).lifecycle.inputMessageIds.includes(sourceId));
+  });
 }
 
 test('V2 permits a declared optional input operation', () => {
@@ -291,6 +348,17 @@ test('V2 defaults preserve unsupported input and append-only adapters never rece
   );
   assert.deepEqual(turn.calls, []);
   await turn.close();
+});
+
+test('declared input stays unavailable when the native open declines negotiation', async () => {
+  const run = await startTurn({
+    declareInput: true,
+    capabilities: { readReceipt: true, completionReceipt: true },
+    inputAvailable: false,
+  });
+  assert.deepEqual(run.registrations, []);
+  assert.equal(await run.close(), 0);
+  assert.deepEqual(run.calls, []);
 });
 
 test('Stop fences new input and drains exact read evidence to the first callback', async () => {

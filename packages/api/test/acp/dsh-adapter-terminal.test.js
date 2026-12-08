@@ -63,6 +63,50 @@ test('host-backed DSH forwards late usage and delivery receipts before terminal'
   assert.deepEqual(frames[2].event.usage, { inputTokens: 42 });
 });
 
+test('host-backed DSH cancellation during bridge negotiation sends no prompt or input', async (t) => {
+  const started = Promise.withResolvers();
+  const probe = Promise.withResolvers();
+  const controller = new AbortController();
+  const calls = { prompts: 0, subscriptions: 0, closed: false };
+  const runtime = createAgentAdapterAcpRuntime(
+    async () => ({
+      cwd: process.cwd(),
+      client: {
+        async newSession() {
+          return { sessionId: 'native-fixture' };
+        },
+        async close() {
+          calls.closed = true;
+        },
+        async *promptStream() {
+          calls.prompts++;
+        },
+      },
+      turnBridge: {
+        async probeTurnBridge() {
+          started.resolve();
+          return probe.promise;
+        },
+        onTurnBridgeEvent() {
+          calls.subscriptions++;
+          return () => {};
+        },
+      },
+    }),
+    t.signal,
+  );
+  const hostSessionId = 'host-fixture';
+  const opening = runtime.open({ hostSessionId }, controller.signal);
+  await started.promise;
+  controller.abort();
+  probe.resolve({ steer: true, nativeTurns: true });
+  await assert.rejects(opening, { name: 'AbortError' });
+  await assert.rejects(async () => {
+    await Array.fromAsync(await runtime.prompt({ hostSessionId, prompt: 'must not start' }, t.signal));
+  }, /unavailable/);
+  assert.deepEqual(calls, { prompts: 0, subscriptions: 0, closed: true });
+});
+
 test('host-backed DSH reports a fixed diagnosis for confirmed provider rejection', async (t) => {
   const runtime = fixture(
     t.signal,

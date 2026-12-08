@@ -282,7 +282,24 @@ test(
         registry,
         ref: { pluginId: 'local.agent-session-reference', contributionId: 'agent' },
       });
-      const first = await collect(bridge.invoke('first', options({ hostSessionId: 'host' })));
+      assert.equal(service.freshnessCarrierCapability().activeInvocationGuidance, 'unsupported');
+      let registeredInput = false;
+      const first = await collect(
+        bridge.invoke(
+          'first',
+          options({
+            hostSessionId: 'host',
+            activeRunDispatch: {
+              invocationId: 'inv',
+              register() {
+                registeredInput = true;
+              },
+            },
+          }),
+        ),
+      );
+      assert.equal(registeredInput, false);
+      assert.ok(first.some((m) => m.type === 'text'));
       const id = first.find((m) => m.type === 'session_init').sessionId;
       const second = await collect(bridge.invoke('second #tool', options({ hostSessionId: 'host' })));
       assert.ok(second.some((m) => m.content?.includes('previous=first')));
