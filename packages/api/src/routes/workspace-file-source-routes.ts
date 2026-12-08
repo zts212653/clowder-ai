@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { prepareAbsoluteFileDirectory } from '../domains/workspace/workspace-absolute-file-source.js';
@@ -106,13 +106,29 @@ export function registerWorkspaceFileSourceRoutes(
       const entries = await listWorkspaceRootEntries(undefined, roots);
       const target = await resolveWorkspaceAbsolutePath(absolutePath, undefined, entries);
       if (target.kind !== 'file') return reply.code(400).send({ error: { code: 'file_required' } });
+      // Independently authorize both reader identities before comparing their physical paths.
+      const [reader, content] = await Promise.allSettled([
+        getWorktreeRoot(target.worktreeId, undefined, roots),
+        resolveWorkspaceContentRoot(target.worktreeId, roots),
+      ]);
+      if (reader.status === 'rejected') throw reader.reason;
+      const physicalPaths = new Map<string, Promise<string>>();
+      const physicalPathFor = (path: string) => {
+        const exactPath = resolve(path);
+        const checked = physicalPaths.get(exactPath) ?? realpath(exactPath);
+        physicalPaths.set(exactPath, checked);
+        return checked;
+      };
       // A reused UI alias must not redirect the native file reader to another registered root.
-      const readerPath = join(await getWorktreeRoot(target.worktreeId, undefined, roots), target.path);
-      const physicalPath = await realpath(absolutePath);
-      if ((await realpath(readerPath)) !== physicalPath)
+      const [physicalPath, readerPath] = await Promise.all([
+        physicalPathFor(absolutePath),
+        physicalPathFor(join(reader.value, target.path)),
+      ]);
+      if (readerPath !== physicalPath)
         throw new WorkspaceSecurityError('Workspace alias no longer identifies this file', 'DENIED');
-      const contentRoot = await resolveWorkspaceContentRoot(target.worktreeId, roots);
-      if ((await realpath(join(contentRoot.root, target.path))) !== (await realpath(absolutePath)))
+      if (content.status === 'rejected') throw content.reason;
+      const contentRoot = content.value;
+      if ((await physicalPathFor(join(contentRoot.root, target.path))) !== physicalPath)
         throw new WorkspaceSecurityError('Content owner does not identify the selected file', 'DENIED');
       const locator = await createWorkspaceContentSource(ownerUserId, roots).resolveFileLocator({
         principal: { userId: ownerUserId },
