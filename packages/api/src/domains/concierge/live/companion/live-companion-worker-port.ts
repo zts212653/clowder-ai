@@ -4,13 +4,15 @@ import {
   type CodexLiveRunPort,
   CodexLiveStartupCancelledError,
 } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
-import { LIVE_CONTEXT_TRIGGER } from '../../../cats/services/agents/providers/CodexLiveTurnInput.js';
 import type {
   LiveProviderInputOutcome,
   PreparedProviderRequestV1,
   ProviderRequestGenerationCommitV1,
 } from '../../../cats/services/types.js';
 import { deferred } from '../live-call-async.js';
+
+const LIVE_CONTEXT_TRIGGER =
+  'The Host attached source-linked context at its original trust level. Continue this call; this is not a new user request.';
 
 type Scope = { hostSessionId: string; nativeSessionId: string };
 type Evidence = Pick<PreparedProviderRequestV1, 'runtime' | 'tools'> & {

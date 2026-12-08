@@ -72,7 +72,7 @@ test('active writer returns a typed failure without starting a replacement', asy
     ),
     (error) => (error as { code?: string }).code === 'SESSION_ACTIVE_WRITER',
   );
-  assert.equal(calls.includes('thread/start'), false);
+  assert.deepEqual(calls, ['thread/read', 'thread/resume']);
 });
 
 test('not found and wrong resume ID fail closed', async () => {

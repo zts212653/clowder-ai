@@ -2,8 +2,6 @@ import { isAbsolute } from 'node:path';
 import { humanSessionFirstLine, isCatCafeSessionInput, LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
 import { asJsonRecord } from '../../../../../utils/json-record.js';
 import type { CodexAppServerNativeRpcClient } from '../../agents/providers/CodexAppServerNativeRpc.js';
-import { resolveCodexAppServerThread } from '../../agents/providers/CodexAppServerThreadResolver.js';
-import { CodexActiveWriterRecoveryError } from '../../runtime-session/CodexSessionReplacementProvenance.js';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
 
 const INDEX_PAGE_SIZE = 50;
@@ -95,22 +93,13 @@ export async function inspectCodexImportSession(
   const raw = asJsonRecord(await client.request('thread/read', { threadId: sessionId, includeTurns: false }));
   const metadata = projectCodexLocalSession(raw?.thread);
   if (metadata.sessionId !== sessionId) throw new Error('Native session read returned a different ID');
-  try {
-    const verdict = await resolveCodexAppServerThread({
-      thread: { kind: 'resume', threadId: sessionId },
-      params: { threadId: sessionId, excludeTurns: true },
-      requireExactResume: true,
-      localLiveLease: false,
-      request: (method, params) =>
-        client.request(method, method === 'thread/read' ? { ...params, includeTurns: false } : params),
-      now: Date.now,
-    });
-    if (verdict.kind !== 'resumed') throw new Error('The original native session could not be resumed');
-    return metadata;
-  } catch (error) {
-    if (error instanceof CodexActiveWriterRecoveryError) {
-      throw Object.assign(error, { code: 'SESSION_ACTIVE_WRITER' });
-    }
-    throw error;
-  }
+  const resumed = asJsonRecord(
+    await client.request('thread/resume', { threadId: sessionId, excludeTurns: true }).catch((error: unknown) => {
+      if (error instanceof Error && error.message.trim() === `thread ${sessionId} already has an active writer`)
+        throw Object.assign(new Error('This session is running in Codex'), { code: 'SESSION_ACTIVE_WRITER' });
+      throw error;
+    }),
+  );
+  if (asJsonRecord(resumed?.thread)?.id !== sessionId) throw new Error('The original native session could not be resumed');
+  return metadata;
 }
