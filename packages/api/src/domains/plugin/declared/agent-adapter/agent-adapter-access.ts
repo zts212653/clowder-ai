@@ -634,18 +634,20 @@ export function createAgentAdapterV2Access(
                 ))
                 ? { usesSessionInstructions: true as const }
                 : {}),
-              get captureInvocationOptions() {
+              get captureInvocationOptions(): HostSessionImplementation['captureInvocationOptions'] {
                 const capture = captureInvocationOptionsFor?.(catId);
                 if (capture || mcpPlan?.executable.source !== 'packageNode') return capture;
                 const provider = mcpPlan.executable.nativeInput?.mcpConfiguration;
                 return async ({ mcpSupport, signal, toolExecutionPolicy, workingDirectory }) => {
                   if (mcpSupport === false || toolExecutionPolicy?.mode === 'read_only') return {};
                   signal?.throwIfAborted();
+                  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath();
+                  if (!mcpServerPath) return {};
                   return {
                     frozenNativeMcpConfig: await captureProviderMcpConfig({
                       callbackEnv: { CAT_CAFE_CAT_ID: catId },
                       workingDirectory,
-                      mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath(),
+                      mcpServerPath,
                       provider: typeof provider === 'string' ? provider : undefined,
                     }),
                   };
