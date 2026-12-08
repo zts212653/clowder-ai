@@ -7,16 +7,18 @@ import { test } from 'node:test';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
-} from '../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
-import { resolveAcpMcpServers } from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
-import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
+} from '../../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { resolveAcpMcpServers } from '../../../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
+import { readInvocationMcpConfig } from '../../../dist/config/capabilities/invoke-mcp-config.js';
 import {
   SHARED_BROWSER_HTTP_PATH,
   sharedBrowserStdioServer,
-} from '../dist/domains/browser/shared-browser-descriptor.js';
-import { codexConfigObjectFromArgs, codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
-import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
-import { resolveProviderMcpConfig } from './helpers/native-mcp-resolution.js';
+} from '../../../dist/domains/browser/shared-browser-descriptor.js';
+import { resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { resolveWindowsSpawnPlan } from '../../../dist/utils/cli-spawn-win.js';
+import { codexConfigObjectFromArgs, codexMcpThreadConfigFromSources } from '../../helpers/codex-launch-config.js';
+import { resolveKimiMcpFixture } from '../../helpers/kimi-native-fixture.js';
+import { resolveProviderMcpConfig } from '../../helpers/native-mcp-resolution.js';
 
 const PLAYWRIGHT = {
   id: 'playwright',
@@ -114,18 +116,12 @@ const tomlValue = (value) =>
         .join(', ')} }`
     : JSON.stringify(value);
 
-function codexBinary() {
-  try {
-    return execFileSync('sh', ['-c', 'command -v codex'], { encoding: 'utf8' }).trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
+const codex = resolveCliCommand('codex');
 
 test(
   'the real codex binary loads the Codex thread config over an account config that already has playwright (2026-11-09 incident)',
   {
-    skip: codexBinary() ? false : 'codex is not installed here',
+    skip: !codex && 'codex is not installed here',
   },
   async (t) => {
     const { shared } = fixture(t);
@@ -150,10 +146,15 @@ test(
       const home = mkdtempSync(join(tmpdir(), 'f333-codex-home-'));
       t.after(() => rmSync(home, { recursive: true, force: true }));
       writeFileSync(join(home, 'config.toml'), accountConfig);
+      const listArgs = [...overrides, 'mcp', 'list', '--json'];
+      const launch =
+        process.platform === 'win32' ? resolveWindowsSpawnPlan(codex, listArgs) : { command: codex, args: listArgs };
+      assert.ok(!launch.shell, 'the installed Codex shim resolves to a direct process');
       const listed = JSON.parse(
-        execFileSync(codexBinary(), [...overrides, 'mcp', 'list', '--json'], {
+        execFileSync(launch.command, launch.args, {
+          cwd: home,
           encoding: 'utf8',
-          env: { ...process.env, CODEX_HOME: home },
+          env: { ...process.env, ...launch.env, CODEX_HOME: home, CODEX_SQLITE_HOME: home },
         }),
       );
       const byName = Object.fromEntries(listed.map((server) => [server.name, server]));
