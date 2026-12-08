@@ -10,14 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import { agentSessionMutex } from '../../dist/domains/cats/services/agents/invocation/AgentSessionMutex.js';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { routeParallel } from '../../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
-import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { InMemoryTurnExecutionStore } from '../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { SessionChainStore } from '../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { buildCancelMessages, SocketManager } from '../../dist/infrastructure/websocket/SocketManager.js';
+import { openAcpFixture } from '../helpers/configured-acp-member.js';
 import { appendTestLifecycleResponseSource } from '../helpers/message-from-fixtures.js';
 import { deferred } from './fake-session-provider.js';
 
@@ -68,7 +68,7 @@ for (const { route, mixed } of [
           runtimeModules: await Promise.all(
             [
               'invocation/invoke-single-cat.js',
-              'providers/acp/AcpAgentService.js',
+              'session-contract/acp-stdio-session-provider.js',
               'routing/route-serial.js',
               'routing/route-parallel.js',
               'session-contract/AgentSessionBridgeService.js',
@@ -95,50 +95,40 @@ for (const { route, mixed } of [
           nativeCredentialsUsed: false,
           startedAt: new Date().toISOString(),
         };
-        const pools = new Map();
+        let member;
         const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
         // This fixture verifies cancel delivery, not trust in the machine's Temp ancestors.
         // Strict-mode rejection remains covered by the native bootstrap security tests.
         if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
         try {
-          const native = await createAcpServiceForConfig({
-            projectRoot: root,
-            bootstrapRoot: join(root, 'bootstrap'),
-            profileId: 'codex',
-            config,
-            effectiveModel: '',
-            acpConfig: {
-              command: process.execPath,
-              startupArgs: [fixture, '--state-dir', root],
+          const opened = await openAcpFixture(
+            t,
+            {
+              projectRoot: root,
+              config,
+              model: '',
+              acpConfig: {
+                bootstrapRoot: join(root, 'bootstrap'),
+                command: process.execPath,
+                startupArgs: [fixture, '--state-dir', root],
+              },
             },
-            poolRegistry: pools,
-            log: { info() {}, warn() {} },
+            bridged,
+          );
+          const { service } = opened;
+          member = opened.member;
+          const initialize = AcpClient.prototype.initialize;
+          t.mock.method(AcpClient.prototype, 'initialize', function (...args) {
+            client = this;
+            return initialize.apply(this, args);
           });
-          assert.ok(native);
-          const pool = pools.get('codex'),
-            createClient = pool.clientFactory;
-          pool.clientFactory = (...args) => {
-            client = createClient(...args);
-            // Cancellation witness only: isolate mock native state at the existing client test seam.
-            client.config.env = { HOME: root, USERPROFILE: root };
-            client.config.inheritParentEnv = false;
-            const close = client.close.bind(client);
-            cleanupClient = close;
-            client.close = async () => {
-              closing.resolve();
-              await stop.promise;
-              throw new Error('owned route retirement failure');
-            };
-            return client;
-          };
-          const service = bridged
-            ? new AgentSessionBridgeService({
-                catId: 'codex',
-                provider: new AcpSessionProvider({ catId: 'codex', service: native }),
-                passHostOptions: true,
-                resolveHostSession: () => ({ sessionId: 'host' }),
-              })
-            : native;
+          const close = AcpClient.prototype.close;
+          t.mock.method(AcpClient.prototype, 'close', async function () {
+            cleanupClient = close.bind(this);
+            closing.resolve();
+            await stop.promise;
+            throw new Error('owned route retirement failure');
+          });
           const tracker = new InvocationTracker();
           const threadId = `cancel-acp-${bridged}`;
           const targets = mixed ? ['codex', 'kimi'] : ['codex'];
@@ -152,6 +142,7 @@ for (const { route, mixed } of [
           }));
           let invocationSeq = 0;
           const turns = new InMemoryTurnExecutionStore();
+          const sessions = new SessionChainStore();
           const deps = {
             services: {
               codex: service,
@@ -173,6 +164,7 @@ for (const { route, mixed } of [
                 create: () => ({ invocationId: `child-turn-${++invocationSeq}`, callbackToken: 'fixture-token' }),
                 verify: () => ({ ok: false }),
               },
+              sessionChainStore: sessions,
               sessionManager: {
                 get: async () => null,
                 getOrCreate: async () => ({}),
@@ -231,7 +223,10 @@ for (const { route, mixed } of [
               }
             }
           })();
-          await closing.promise;
+          await Promise.race([
+            closing.promise,
+            run.then(() => assert.fail('ACP turn ended before native retirement: ' + JSON.stringify(errors))),
+          ]);
           await writeFile(
             join(root, 'instance.json'),
             JSON.stringify({ ...instance, pid: client.pid, status: 'running' }, null, 2),
@@ -286,7 +281,11 @@ for (const { route, mixed } of [
           );
           const blockedTask = 'owned-unknown-stop-do-not-send-6c8e1';
           const blocked = await Array.fromAsync(
-            service.invoke(blockedTask, { invocationId: 'blocked', workingDirectory: root }),
+            service.invoke(blockedTask, {
+              invocationId: 'blocked',
+              workingDirectory: root,
+              hostSessionId: sessions.getChain('codex', threadId, 'user1')[0]?.id,
+            }),
           );
           if (bridged) assert.equal(blocked[0].errorCode, 'busy');
           else
@@ -294,11 +293,7 @@ for (const { route, mixed } of [
               blocked.some((event) => event.type === 'error'),
               true,
             );
-          assert.equal(
-            pools.get('codex').getMetrics().coldStartCount,
-            1,
-            'unknown stop must not create another carrier',
-          );
+          assert.equal(member.getMetrics().coldStartCount, 1, 'unknown stop must not create another carrier');
           assert.equal(store.getById(responseMessageId).lifecycle.invocationId, responseInvocationId);
           const sessionFiles = (await readdir(root)).filter((name) => /^[a-f0-9-]{36}\.json$/.test(name));
           assert.equal(sessionFiles.length, 1);
@@ -309,15 +304,12 @@ for (const { route, mixed } of [
             'unknown stop must not deliver the next task',
           );
           assert.notEqual(requests[0].message.isFinal, true);
-          assert.equal(pools.get('codex').getMetrics().activeLeaseCount, 0);
+          assert.equal(member.getMetrics().activeLeaseCount, 0);
         } finally {
           stop.resolve();
-          await run.catch(() => {});
-          await assert.rejects(
-            Promise.all([...pools.values()].map((pool) => pool.closeAll())),
-            /owned route retirement failure/,
-          );
-          await cleanupClient();
+          await run?.catch(() => {});
+          await assert.rejects(member?.stop(), /owned route retirement failure/);
+          await cleanupClient?.();
           agentSessionMutex.forceReleaseByScope({ threadId: `cancel-acp-${bridged}`, userId: 'user1', catId: 'codex' });
           await writeFile(
             join(root, 'instance.json'),

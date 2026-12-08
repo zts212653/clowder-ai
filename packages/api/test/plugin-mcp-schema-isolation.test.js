@@ -9,7 +9,6 @@ import {
   invocationPluginMcpIssues,
   withInvocationPluginMcpView,
 } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import {
   resolveAcpMcpServers,
   resolveDisabledServerIds,
@@ -17,6 +16,7 @@ import {
 import { inspectPluginMcpSchema } from '../dist/domains/plugin/declared/mcp-schema-admission.js';
 import { NativeMcpLaunches } from '../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 import { fixture, policy } from './helpers/native-plugin-launch-fixture.js';
 
 test('a malformed optional MCP contribution cannot enter either member transport or poison normal Host tools', async (t) => {
@@ -135,23 +135,17 @@ test('a malformed optional MCP contribution cannot enter either member transport
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi works' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
     recentCapacitySignal: null,
   };
-  const service = new AcpAgentService({
-    catId: 'codex',
+  const service = scriptedAcpMember({
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: true },
     projectRoot: root,
-    mcpServers: sources,
-    mcpSupport: true,
-    modelName: 'fixture',
-    poolKey: { projectPath: root, providerProfile: 'fixture' },
-    pool: {
-      acquire: async (poolKey) => ({ client, poolKey, release() {}, closeTurn: async () => {} }),
-      rememberSession() {},
-    },
+    client,
   });
   const frozen = await withInvocationPluginMcpView(
     async () => {

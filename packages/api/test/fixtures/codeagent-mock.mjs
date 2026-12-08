@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 const root = process.argv[process.argv.indexOf('--state-dir') + 1];
 if (!process.argv.includes('--state-dir') || !root) throw new Error('--state-dir is required');
 mkdirSync(root, { recursive: true });
+writeFileSync(join(root, 'owner.pid'), String(process.pid));
 const sessions = new Map();
 const active = new Map();
 const permissions = new Map();

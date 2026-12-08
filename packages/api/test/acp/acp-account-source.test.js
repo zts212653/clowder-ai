@@ -7,9 +7,10 @@ import { catRegistry } from '@cat-cafe/shared';
 import { writeCatalogAccount } from '../../dist/config/catalog-accounts.js';
 import { writeCredential } from '../../dist/config/credentials.js';
 import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { ExecutionAdmissionConflict } from '../../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 for (const change of ['home', 'env', 'credential', 'quota', 'after-binding', 'account-selection', 'native-selection']) {
   test(`factory ACP account source handles a ${change} write at admission`, async (t) => {
@@ -53,27 +54,14 @@ for (const change of ['home', 'env', 'credential', 'quota', 'after-binding', 'ac
     };
     writeCatalogAccount(root, 'owned-acp', account);
     if (change === 'credential') writeCredential('owned-acp', { apiKey: 'fixture-before-only' }, root);
-    const pools = new Map();
-    const factoryInput = {
+    const input = {
       projectRoot: root,
-      profileId: catId,
       config,
-      effectiveModel: 'fixture-model',
+      model: 'fixture-model',
       acpConfig: { command: process.execPath, startupArgs: ['--fixture-acp'] },
-      bootstrapRoot: join(root, 'bootstrap'),
-      poolRegistry: pools,
-      log: { info() {}, warn() {} },
     };
-    const service = await createAcpServiceForConfig(factoryInput);
-    assert.ok(service);
-    const view = service.forInvocation();
-    t.after(async () => {
-      await view.releaseInvocation();
-      await service.disposeHostService();
-    });
-    const pool = pools.get(catId);
-    const launch = pool.clientFactory().config;
-    assert.equal(launch.env.HOME, join(root, 'before'));
+    const member = configuredAcpMemberForAdmission(t, input);
+    const view = member.service;
     const mutate = () => {
       if (change === 'account-selection' || change === 'native-selection') {
         if (change === 'account-selection')
@@ -118,62 +106,44 @@ for (const change of ['home', 'env', 'credential', 'quota', 'after-binding', 'ac
         pending,
         (error) => error instanceof ExecutionAdmissionConflict && !/fixture-(before|after)-only/.test(error.message),
       );
-      assert.equal(pool.getMetrics().coldStartCount, 0);
-      await view.releaseInvocation();
-      await service.disposeHostService();
-      const replacement = await createAcpServiceForConfig({
-        ...factoryInput,
+      assert.equal(member.getMetrics().coldStartCount, 0);
+      await member.retire();
+      const replacement = configuredAcpMemberForAdmission(t, {
+        ...input,
         config: catRegistry.tryGet(catId).config,
       });
-      assert.ok(replacement);
-      t.after(() => replacement.disposeHostService());
       const next = await prepareInvocationExecutionBinding(
         { threadStore: null, apiUrl: 'http://127.0.0.1:13004' },
-        { catId, service: replacement, threadId: 'thread', userId: 'owner' },
+        { catId, service: replacement.service, threadId: 'thread', userId: 'owner' },
       );
-      const nextLaunch = pools.get(catId).clientFactory().config;
       if (change === 'native-selection') {
         assert.equal(next.resolvedAccount, null);
-        assert.equal(nextLaunch.env, undefined);
         return;
       }
-      assert.equal(nextLaunch.env.HOME, next.accountEnv.HOME);
       if (change !== 'account-selection')
-        assert.equal(nextLaunch.env.FIXTURE_ORDINARY, change === 'env' ? 'after' : 'before');
+        assert.equal(next.accountEnv.FIXTURE_ORDINARY, change === 'env' ? 'after' : 'before');
       if (change === 'account-selection') assert.equal(next.effectiveAccountRef, 'other-owned-acp');
-      if (change === 'home') assert.equal(nextLaunch.env.HOME, join(root, 'after'));
-      if (change === 'credential') assert.equal(nextLaunch.env.FIXTURE_TOKEN, 'fixture-after-only');
+      if (change === 'home') assert.equal(next.accountEnv.HOME, join(root, 'after'));
+      if (change === 'credential') assert.equal(next.accountEnv.FIXTURE_TOKEN, 'fixture-after-only');
       return;
     }
     const binding = await pending;
     assert.equal(binding.accountEnv.HOME, join(root, 'before'));
     if (change === 'after-binding') mutate();
     let starts = 0;
-    pool.clientFactory = () => ({
-      isAlive: true,
-      agentCapabilities: {},
-      promptCapabilities: {},
-      async initialize() {
-        starts++;
-        return {};
-      },
-      async newSession() {
-        return { sessionId: 'owned-account-session' };
-      },
-      async *promptStream() {
-        yield {
-          sessionId: 'owned-account-session',
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'owned-account-reply' } },
-        };
-        return 'end_turn';
-      },
-      onCapacity() {},
-      offCapacity() {},
-      clearRecentCapacitySignal() {},
-      isSessionSafeForReuse() {
-        return true;
-      },
-      async close() {},
+    t.mock.method(AcpClient.prototype, 'initialize', async function () {
+      starts++;
+      assert.equal(this.config.preparedEnv.HOME, join(root, 'before'));
+      return {};
+    });
+    t.mock.method(AcpClient.prototype, 'newSession', async () => ({ sessionId: 'owned-account-session' }));
+    t.mock.method(AcpClient.prototype, 'hasPromptFinalResponse', () => true);
+    t.mock.method(AcpClient.prototype, 'promptStream', async function* () {
+      yield {
+        sessionId: 'owned-account-session',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'owned-account-reply' } },
+      };
+      return 'end_turn';
     });
     const messages = await Array.fromAsync(
       view.invoke('owned task', {
@@ -187,6 +157,5 @@ for (const change of ['home', 'env', 'credential', 'quota', 'after-binding', 'ac
     );
     assert.ok(messages.some((m) => m.type === 'text' && m.content === 'owned-account-reply'));
     assert.equal(starts, 1);
-    assert.equal(launch.env.HOME, join(root, 'before'));
   });
 }

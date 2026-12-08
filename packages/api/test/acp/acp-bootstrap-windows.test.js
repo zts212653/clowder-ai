@@ -289,52 +289,37 @@ describe('native Windows ACP bootstrap privacy', { skip: process.platform !== 'w
     }
   });
 
-  it('revalidates a pooled cold start after the root ACL changes', async () => {
-    const { createAcpServiceForConfig } = await import(
-      '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js'
+  it('revalidates a configured cold start after the root ACL changes', async (t) => {
+    const { createConfiguredAcpMember } = await import(
+      '../../dist/domains/cats/services/agents/session-contract/configured-acp-member.js'
     );
+    const { AcpClient } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpClient.js');
     const { root, project } = fixture();
-    const poolRegistry = new Map();
-    const id = 'native-reopen';
-    try {
-      assert.ok(
-        await createAcpServiceForConfig({
-          projectRoot: project,
-          bootstrapRoot: root,
-          profileId: id,
-          effectiveModel: 'test-model',
-          config: {
-            id,
-            name: id,
-            displayName: id,
-            color: { primary: '#111111', secondary: '#eeeeee' },
-            avatar: '/fixture.png',
-            mentionPatterns: ['@native-reopen'],
-            roleDescription: 'fixture',
-            clientId: 'acp',
-            defaultModel: 'test-model',
-            mcpSupport: false,
-          },
-          acpConfig: { command: 'never-spawn', startupArgs: [] },
-          poolRegistry,
-          log: { info() {}, warn() {} },
-        }),
-      );
-      const pool = poolRegistry.get(id);
-      assert.ok(pool.clientFactory());
-      inspectOrChangeAcl(
-        root,
-        `
-        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-          [System.Security.Principal.SecurityIdentifier]::new('S-1-5-11'), 'Modify', 'Allow')
-        $acl.AddAccessRule($rule)
-        Set-Acl -LiteralPath $path -AclObject $acl
-      `,
-      );
-      assert.throws(() => pool.clientFactory(), /unsafe Allow ACL/);
-      assert.equal(poolRegistry.get(id), pool, 'validation failure must not force-close the active pool');
-    } finally {
-      await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
-    }
+    const member = createConfiguredAcpMember({
+      projectRoot: project,
+      model: '',
+      config: {
+        id: 'native-reopen',
+        clientId: 'acp',
+        defaultModel: '',
+        mcpSupport: false,
+        configurationSource: 'native_tool',
+      },
+      acpConfig: { command: process.execPath, startupArgs: [], bootstrapRoot: root },
+    });
+    t.after(() => member.stop());
+    t.mock.method(AcpClient.prototype, 'initialize', () => assert.fail('unsafe ACL must stop before the child starts'));
+    inspectOrChangeAcl(
+      root,
+      `
+      $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        [System.Security.Principal.SecurityIdentifier]::new('S-1-5-11'), 'Modify', 'Allow')
+      $acl.AddAccessRule($rule)
+      Set-Acl -LiteralPath $path -AclObject $acl
+    `,
+    );
+    const events = await Array.fromAsync(member.service.invoke('must not launch'));
+    assert.match(events.find(({ type }) => type === 'error')?.error ?? '', /unsafe Allow ACL/);
+    assert.equal(member.getMetrics().liveProcessCount, 0);
   });
 });

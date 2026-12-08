@@ -55,9 +55,7 @@ test('OpenCode selection already at the advertised model sends no redundant conf
 for (const requested of [model, 'deepseek-v4.1-flash-free']) {
   test(`native ACP invocation replays OpenCode configOptions and prompts with selected model: ${requested}`, async () => {
     const { catRegistry } = await import('@cat-cafe/shared');
-    const { AcpAgentService } = await import(
-      '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js'
-    );
+    const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
     const catId = requested === model ? 'opencode-model-full' : 'opencode-model-short';
     catRegistry.register(catId, {
       id: catId,
@@ -89,23 +87,16 @@ for (const requested of [model, 'deepseek-v4.1-flash-free']) {
           sessionId: 'opencode-session',
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '好的。' } },
         };
+        return 'end_turn';
       },
       onCapacity() {},
       offCapacity() {},
       clearRecentCapacitySignal() {},
     };
-    const poolKey = { projectPath: '/tmp', providerProfile: catId };
-    const service = new AcpAgentService({
-      catId,
-      pool: {
-        async acquire() {
-          return { client, poolKey, release() {} };
-        },
-      },
-      poolKey,
+    const service = scriptedAcpMember({
+      config: catRegistry.getAllConfigs()[catId],
+      client,
       projectRoot: '/tmp',
-      providerName: 'acp',
-      modelName: requested,
     });
     const messages = [];
     for await (const message of service.invoke('只回复好的。')) messages.push(message);

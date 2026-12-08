@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import { transformAcpEvent } from '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
@@ -303,6 +302,7 @@ for (const explicitBinding of [false, true]) {
         );
         assert.ok(service);
         if (service instanceof RegisteredSessionAgentService) await service.prepare();
+        assert.equal(service.implementationSnapshot().clientId, 'acp');
         assert.equal(service.freshnessCarrierCapability().activeInvocationGuidance, 'unsupported');
         const run = (prompt, opts = {}) => collect(service.invoke(prompt, options({ hostSessionId: 'host', ...opts })));
         let registeredInput = false;
@@ -482,7 +482,7 @@ test(
   { timeout: 15000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'session-http-'));
-    const pools = new Map();
+    let member;
     const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
     // This case tests HTTP payload projection, not trust in the machine's Temp ancestors.
     // Native strict-mode rejection remains covered by acp-bootstrap-strict-native.test.ts.
@@ -497,10 +497,8 @@ test(
       return { json: async () => ({ text: 'HTTP:' + body.text }) };
     };`,
       );
-      const service = await createAcpServiceForConfig({
+      member = createConfiguredAcpMember({
         projectRoot: root,
-        bootstrapRoot: join(root, 'bootstrap'),
-        profileId: 'codex',
         config: {
           id: 'codex',
           clientId: 'acp',
@@ -508,8 +506,9 @@ test(
           mcpSupport: false,
           configurationSource: 'native_tool',
         },
-        effectiveModel: '',
+        model: '',
         acpConfig: {
+          bootstrapRoot: join(root, 'bootstrap'),
           command: 'node',
           startupArgs: [
             '--import',
@@ -519,15 +518,14 @@ test(
             'https://fixture.invalid/agent',
           ],
         },
-        poolRegistry: pools,
-        log: { info() {}, warn() {} },
       });
-      const { bridge } = harness(service);
-      const messages = await collect(bridge.invoke('question', options()));
-      assert.ok(messages.some((m) => m.content === 'HTTP:question'));
-      await bridge.releaseAll('done');
+      const messages = await collect(member.service.invoke('question', options()));
+      assert.ok(
+        messages.some((m) => m.content === 'HTTP:question'),
+        JSON.stringify(messages),
+      );
     } finally {
-      await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
+      await member?.stop();
       if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
       else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
       await rm(root, { recursive: true, force: true });

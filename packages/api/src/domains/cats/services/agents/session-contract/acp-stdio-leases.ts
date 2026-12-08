@@ -27,6 +27,11 @@ export function createAcpStdioLeases(input: {
   const sealed = new Set<string>();
   const retirement = new AcpRetirementBarrier();
   const scope = 'carrier';
+  let retiring = false;
+  let resolveEmpty: (() => void) | undefined;
+  const empty = new Promise<void>((resolve) => {
+    resolveEmpty = resolve;
+  });
   let coldStartCount = 0;
   let warmHitCount = 0;
   let evictionCount = 0;
@@ -37,7 +42,9 @@ export function createAcpStdioLeases(input: {
     carriers.delete(carrier);
     carrier.startup.abort();
     for (const id of carrier.sessions) if (owners.get(id) === carrier) owners.delete(id);
-    return retirement.track(scope, () => carrier.client.close(), carrier.client.pid);
+    const stopped = retirement.track(scope, () => carrier.client.close(), carrier.client.pid);
+    if (retiring && !carriers.size) resolveEmpty?.();
+    return stopped;
   };
 
   const stop = async () => {
@@ -47,8 +54,19 @@ export function createAcpStdioLeases(input: {
     await retirement.drain();
   };
 
+  const retireWhenIdle = async () => {
+    retiring = true;
+    for (const carrier of carriers) {
+      if (!carrier.leases) void retire(carrier).catch(() => {});
+    }
+    if (!carriers.size) resolveEmpty?.();
+    await empty;
+    await retirement.wait(scope, AbortSignal.timeout(30_000));
+  };
+
   return {
     async acquire(requestedId: string | undefined, signal: AbortSignal) {
+      if (retiring) throw new Error('ACP carrier is retiring');
       const admission = AbortSignal.any([input.lifetime, signal, AbortSignal.timeout(30_000)]);
       admission.throwIfAborted();
       await retirement.wait(scope, admission);
@@ -65,6 +83,7 @@ export function createAcpStdioLeases(input: {
       await retirement.wait(scope, admission);
       admission.throwIfAborted();
 
+      if (retiring) throw new Error('ACP carrier is retiring');
       let sessionId = requestedId;
       const resumeAvailable = !sessionId || !sealed.has(sessionId);
       if (!resumeAvailable) sessionId = undefined;
@@ -124,7 +143,7 @@ export function createAcpStdioLeases(input: {
         }
         entry.leases--;
         if (entry.leases || !carriers.has(entry)) return false;
-        if (entry.draining || input.lifetime.aborted || client.hasExited) {
+        if (entry.draining || retiring || input.lifetime.aborted || client.hasExited) {
           await retire(entry);
           return true;
         }
@@ -190,6 +209,7 @@ export function createAcpStdioLeases(input: {
       return close;
     },
     stop,
+    retireWhenIdle,
     getMetrics() {
       const activeLeaseCount = [...carriers].reduce((total, carrier) => total + carrier.leases, 0);
       return {

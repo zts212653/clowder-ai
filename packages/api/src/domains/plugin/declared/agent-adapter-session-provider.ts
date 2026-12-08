@@ -243,6 +243,7 @@ export function createAgentAdapterSessionProvider(
     let publishedTurnBinding = false;
     let emittedTerminalError = false;
     let emittedOutput = false;
+    let reportedAcpModel: string | undefined;
     if (admitted)
       yield {
         type: 'native_bound',
@@ -262,6 +263,11 @@ export function createAgentAdapterSessionProvider(
       }
       if (hostAcpCompatibility && value && typeof value === 'object' && hostAcpUpdate in value) {
         const message = value[hostAcpUpdate] as AgentMessage;
+        const model = message.metadata?.model;
+        if (model && model !== reportedAcpModel) {
+          reportedAcpModel = model;
+          yield { type: 'context', model, scope: 'session', sessionId, seq: ++seq };
+        }
         const event = projectHostAcpUpdate(message);
         if (event) {
           if (event.type === 'output' || event.type === 'tool_call' || event.type === 'tool_result')

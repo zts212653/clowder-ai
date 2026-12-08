@@ -33,6 +33,7 @@ import {
 } from '../providers/acp/session-configuration.js';
 import type { AcpMcpServer, AcpNewSessionResult } from '../providers/acp/types.js';
 import { isInvocationBoundMcpLaunch } from '../providers/session-credential-file.js';
+import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
 
 type Pool = ReturnType<typeof createAcpStdioLeases>;
@@ -67,7 +68,7 @@ export function createAcpStdioSessionProvider({
   const captureInvocationOptions: NonNullable<AgentService['captureInvocationOptions']> = async (input) => {
     assertCurrent();
     const declared = acpConfig();
-    const whitelist = input.mcpWhitelist ?? declared.mcpWhitelist ?? [];
+    const whitelist = [...(input.mcpWhitelist ?? declared.mcpWhitelist ?? [])];
     const mcpSupport = input.mcpSupport ?? config.mcpSupport !== false;
     const frozenAcpMcpServers = await captureAcpMcpSources({
       projectRoot,
@@ -83,7 +84,9 @@ export function createAcpStdioSessionProvider({
       input.mcpWhitelist === undefined &&
       (whitelist.length !== latest.length || whitelist.some((id, index) => id !== latest[index]))
     )
-      throw new Error('ACP session configuration changed during admission; retry this invocation.');
+      throw new ExecutionAdmissionConflict(
+        'ACP session configuration changed during admission; retry this invocation.',
+      );
     const issues = mcpSupport ? invocationPluginMcpIssues(whitelist) : [];
     return {
       frozenAcpMcpServers,
@@ -128,7 +131,7 @@ export function createAcpStdioSessionProvider({
     try {
       if (options?.toolExecutionPolicy || options?.requiredTools?.length)
         throw new Error('This ACP member has no scoped tool authority');
-      assertCurrent();
+      // Once admitted, this turn keeps the fixed launch and the same Host capture across waits.
       const mcp = options?.frozenAcpMcpServers ? options : await captureInvocationOptions({ workingDirectory: cwd });
       const frozen = mcp.frozenAcpMcpServers ?? [];
       const current = () =>
@@ -166,7 +169,6 @@ export function createAcpStdioSessionProvider({
           supportsHttpMcpTransport(wire.agentCapabilities?.mcpCapabilities),
         );
         active.throwIfAborted();
-        assertCurrent();
         const session = id ? await wire.loadSession(id, cwd, tools) : await wire.newSession(cwd, tools);
         if (id && requireExact && session.sessionId !== id)
           throw new AcpSessionBindingError('ACP restored a different session ID');
@@ -181,8 +183,9 @@ export function createAcpStdioSessionProvider({
       const preferences = options?.executionPreferences;
       const native = (preferences?.configurationSource ?? config.configurationSource) === 'native_tool';
       const desired = {
-        model: (preferences?.model ?? sessionModel) || undefined,
-        effort: (options?.reasoningEffortOverride ?? preferences?.effort) || undefined,
+        model: (preferences ? preferences.model : sessionModel) || undefined,
+        effort:
+          (options?.reasoningEffortOverride ?? (preferences ? preferences.effort : config.cli?.effort)) || undefined,
       };
       const nativeDefaults =
         native && requested && turnLease.resumeAvailable && !requireExact
@@ -238,16 +241,19 @@ export function createAcpStdioSessionProvider({
       const toolNotice = missing.length
         ? '可选插件能力暂不可用：' + [...new Set(missing)].join(', ') + '。任务需要这些能力时请明确说明不可用。'
         : undefined;
-      if (toolNotice) yield { type: 'status', detail: toolNotice };
+      if (toolNotice)
+        yield {
+          [hostAcpUpdate]: { type: 'system_info', catId: config.id, content: toolNotice, timestamp: Date.now() },
+        };
 
       const streamPrompt = async function* (id: string, prompt: string, tools: AcpMcpServer[], replacement: boolean) {
         let updates = 0;
         let visible = false;
+        let warnedAboutCapacity = false;
         const state = createAcpSessionState();
         const began = Date.now();
         for (let attempt = 0; ; attempt++) {
           active.throwIfAborted();
-          assertCurrent();
           const boundaryReason = attempt ? 'provider_busy' : replacement ? 'missing_session' : undefined;
           const receipt: PreparedProviderRequestV1 = {
             v: 1,
@@ -280,11 +286,29 @@ export function createAcpStdioSessionProvider({
                 if (thinking) yield { [hostAcpUpdate]: thinking };
                 return { updates, visible, stopReason: next.value, elapsed: Date.now() - began };
               }
-              const update = next.value.update?.sessionUpdate;
+              const update = next.value.update;
+              if (update?.sessionUpdate === 'provider_capacity_signal') {
+                if (!warnedAboutCapacity && typeof update.message === 'string') {
+                  warnedAboutCapacity = true;
+                  yield {
+                    [hostAcpUpdate]: {
+                      type: 'provider_signal',
+                      catId: config.id,
+                      content: JSON.stringify({
+                        type: 'warning',
+                        presentation: 'transient_status',
+                        message: metadata.provider + ' 服务端容量不足，正在重试 (' + update.message.slice(0, 100) + ')',
+                      }),
+                      metadata,
+                      timestamp: Date.now(),
+                    },
+                  };
+                }
+                continue;
+              }
               if (
-                update === 'provider_capacity_signal' ||
-                update === 'stream_idle_warning' ||
-                update === 'stream_tool_wait_warning'
+                update?.sessionUpdate === 'stream_idle_warning' ||
+                update?.sessionUpdate === 'stream_tool_wait_warning'
               )
                 continue;
               updates++;
@@ -399,10 +423,10 @@ export function createAcpStdioSessionProvider({
       try {
         if (await lease?.release()) stopUnconfirmed = false;
       } finally {
+        if (stopUnconfirmed) scope.recordAcpStopUnconfirmed?.();
         saved.active = undefined;
       }
     }
-    if (stopUnconfirmed) scope.recordAcpStopUnconfirmed?.();
     yield { type: 'done', outcome, ...(errorCode ? { errorCode } : {}) };
   }
 

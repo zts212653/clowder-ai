@@ -7,72 +7,51 @@ import { catRegistry } from '@cat-cafe/shared';
 import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
 import { reconcileCatRegistry } from '../dist/config/cat-registry-reconciliation.js';
 import { prepareSharedMcpLaunch } from '../dist/domains/cats/services/agents/invocation/shared-mcp-launch.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import { AcpProcessPool } from '../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
 import {
   generateOpenCodeRuntimeConfig,
   summarizeOpenCodeRuntimeConfigForDebug,
 } from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
+import { createAcpStdioLeases } from '../dist/domains/cats/services/agents/session-contract/acp-stdio-leases.js';
 import { resolveCatCafeDataRoot } from '../dist/utils/cli-process-ownership.js';
 import { buildChildEnv } from '../dist/utils/cli-spawn.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 import './helpers/setup-cat-registry.js';
 
 const families = ['collab', 'memory', 'signals', 'limb', 'audio'];
 
-test('a failed ACP turn close preserves the completed turn and releases its lease and capacity listener', async () => {
-  let released = 0;
-  let detached = 0;
-  const client = {
-    async newSession() {
-      return { sessionId: 'fixture-close-session' };
-    },
-    async setSessionConfigOption() {},
-    async *promptStream(sessionId) {
-      yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
-    },
-    onCapacity() {},
-    offCapacity() {
-      detached++;
-    },
-    clearRecentCapacitySignal() {},
-    recentCapacitySignal: null,
-  };
-  const service = new AcpAgentService({
-    catId: 'kimi',
-    pool: {
-      async acquire(poolKey) {
-        return {
-          client,
-          poolKey,
-          release() {
-            released++;
-          },
-          async closeTurn() {
-            throw new Error('fixture-close-failed');
-          },
-        };
-      },
-      rememberSession() {},
-    },
-    poolKey: { projectPath: '/tmp', providerProfile: 'fixture' },
+test('a failed ACP turn close preserves the completed turn and releases its lease', async (t) => {
+  let closes = 0;
+  const service = scriptedAcpMember({
+    config: { id: 'kimi', clientId: 'kimi', defaultModel: 'fixture', mcpSupport: false },
     projectRoot: '/tmp',
-    providerName: 'kimi',
-    modelName: 'fixture',
-    mcpServers: [],
-    mcpSupport: false,
+    client: {
+      agentCapabilities: { sessionCapabilities: { close: {} } },
+      async newSession() {
+        return { sessionId: 'fixture-close-session' };
+      },
+      async closeSession() {
+        closes++;
+        throw new Error('fixture-close-failed');
+      },
+      async *promptStream(sessionId) {
+        yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
+        return 'end_turn';
+      },
+    },
   });
-  await assert.doesNotReject(async () => {
-    for await (const _event of service.invoke('fixture', {
+  t.after(() => service.stop());
+  const messages = await Array.fromAsync(
+    service.invoke('fixture', {
       callbackEnv: {
         CAT_CAFE_MCP_TRANSPORT: 'shared',
         CAT_CAFE_CREDENTIAL_FILE: '/fixture/turn.json',
       },
-    })) {
-      /* drain the real service cleanup */
-    }
-  });
-  assert.equal(released, 1, 'close failure cannot strand a pool lease');
-  assert.equal(detached, 1, 'close failure cannot retain the capacity listener');
+    }),
+  );
+  assert.equal(messages.at(-1).providerOutcome, 'completed');
+  assert.equal(closes, 1);
+  assert.equal(service.getMetrics().activeLeaseCount, 0);
+  assert.equal(service.getMetrics().liveProcessCount, 0);
 });
 
 test('a declared but unavailable capability source cannot grant every shared family', async () => {
@@ -222,105 +201,67 @@ for (const transport of ['shared', 'stdio'])
     assert.equal(env.F333_FIXTURE_SETTING, 'preserved');
   });
 
-test('turn cleanup retires only its exclusive ACP carrier and preserves another active lease', async () => {
-  const clients = [];
-  const pool = new AcpProcessPool({ maxLiveProcesses: 2 }, {}, () => {
-    const client = {
-      isAlive: true,
-      isCwdIntact: true,
-      initialize: async () => {},
-      close: async () => {
-        client.isAlive = false;
+for (const mode of ['exclusive', 'shared', 'failed-close']) {
+  test('ACP turn-bound cleanup preserves sibling custody: ' + mode, async (t) => {
+    const logicalCloses = [];
+    const clients = [];
+    const pool = createAcpStdioLeases({
+      maxProcesses: 2,
+      multiplex: mode !== 'exclusive',
+      lifetime: t.signal,
+      idleTtlMs: 60_000,
+      createClient() {
+        const client = {
+          isAlive: true,
+          isCwdIntact: true,
+          initialize: async () => {},
+          isSessionSafeForReuse: () => true,
+          async close() {
+            this.isAlive = false;
+          },
+          ...(mode === 'exclusive' ? {} : { agentCapabilities: { sessionCapabilities: { close: {} } } }),
+          async closeSession(id) {
+            logicalCloses.push(id);
+            if (mode === 'failed-close') throw new Error('fixture-session-close-failed');
+          },
+        };
+        clients.push(client);
+        return client;
       },
-    };
-    clients.push(client);
-    return client;
-  });
-  const key = { projectPath: '/fixture', providerProfile: 'fixture' };
-  const first = await pool.acquire(key);
-  const second = await pool.acquire(key);
-  try {
-    await first.closeTurn('session-A');
-    assert.equal(clients[0].isAlive, false);
-    assert.equal(clients[1].isAlive, true);
-    first.release();
-    assert.equal(pool.getMetrics().activeLeaseCount, 1);
-  } finally {
-    first.release();
-    second.release();
-    await pool.closeAll();
-  }
-});
+    });
+    const acquire = (id) => pool.acquire(id, t.signal);
+    const first = await acquire();
+    first.remember('session-A');
+    const peer = await acquire();
+    peer.remember('session-B');
+    let replacement;
+    try {
+      if (mode === 'failed-close') {
+        await assert.rejects(first.closeTurn(), /fixture-session-close-failed/);
+        assert.equal(first.client.isAlive, true);
+        await first.release();
+        await assert.rejects(acquire('session-A'), /retirement is still unconfirmed/);
+      } else {
+        await first.closeTurn();
+        await first.release();
+      }
+      assert.deepEqual(logicalCloses, mode === 'exclusive' ? [] : ['session-A']);
+      assert.equal(peer.client.isAlive, true);
+      assert.equal(first.client.isAlive, mode !== 'exclusive');
+      assert.equal(pool.getMetrics().activeLeaseCount, 1);
 
-test('multiplexed ACP cleanup ends the original logical session without stopping its shared carrier', async () => {
-  const sessions = [];
-  let processCloses = 0;
-  const pool = new AcpProcessPool({ maxLiveProcesses: 1 }, { supportsMultiplexing: true }, () => ({
-    isAlive: true,
-    isCwdIntact: true,
-    initialize: async () => {},
-    agentCapabilities: { sessionCapabilities: { close: {} } },
-    closeSession: async (id) => {
-      sessions.push(id);
-    },
-    close: async () => {
-      processCloses++;
-    },
-  }));
-  const key = { projectPath: '/fixture', providerProfile: 'fixture' };
-  const first = await pool.acquire(key);
-  const second = await pool.acquire(key);
-  try {
-    await first.closeTurn('session-A');
-    assert.deepEqual(sessions, ['session-A']);
-    assert.equal(processCloses, 0);
-    assert.equal(first.client, second.client);
-  } finally {
-    first.release();
-    second.release();
-    await pool.closeAll();
-  }
-});
-
-test('failed ACP session close drains only its carrier after active peers finish and prevents warm reuse', async () => {
-  const clients = [];
-  const pool = new AcpProcessPool({ maxLiveProcesses: 2 }, { supportsMultiplexing: true }, () => {
-    const client = {
-      isAlive: true,
-      isCwdIntact: true,
-      initialize: async () => {},
-      agentCapabilities: { sessionCapabilities: { close: {} } },
-      closeSession: async () => {
-        throw new Error('fixture-session-close-failed');
-      },
-      close: async () => {
-        client.isAlive = false;
-      },
-    };
-    clients.push(client);
-    return client;
+      await peer.release();
+      if (mode === 'failed-close') {
+        assert.equal(first.client.isAlive, false);
+        replacement = await acquire('session-A');
+        assert.equal(replacement.resumeAvailable, true);
+        assert.notEqual(replacement.client, first.client);
+      }
+    } finally {
+      await first.release();
+      await peer.release();
+      await replacement?.release();
+      await pool.stop();
+    }
   });
-  const key = { projectPath: '/fixture', providerProfile: 'fixture-close-failure' };
-  const first = await pool.acquire(key);
-  const peer = await pool.acquire(key);
-  pool.rememberSession(key, 'session-A', first);
-  let replacement;
-  try {
-    await assert.rejects(first.closeTurn('session-A'), /fixture-session-close-failed/);
-    assert.equal(first.client.isAlive, true, 'an active peer cannot be killed by another turn cleanup');
-    replacement = await pool.acquire(key, { sessionId: 'session-A' });
-    assert.notEqual(replacement.client, first.client, 'failed cleanup cannot return the old carrier to warm reuse');
-    first.release();
-    assert.equal(peer.client.isAlive, true);
-    peer.release();
-    await new Promise((done) => setImmediate(done));
-    assert.equal(peer.client.isAlive, false, 'drained unsafe carrier must retire');
-    assert.equal(replacement.client.isAlive, true);
-    assert.equal(pool.getMetrics().activeLeaseCount, 1);
-  } finally {
-    first.release();
-    peer.release();
-    replacement?.release();
-    await pool.closeAll();
-  }
-});
+}

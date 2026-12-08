@@ -4,7 +4,7 @@ import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 import { assertInheritedHostAuthorityCleared, directMcpContract } from './helpers/direct-mcp-contract.js';
 import { capabilityFile, fixture, managed, memberIds, providers, putConfig } from './helpers/invoke-mcp-workspace.js';
 
@@ -12,14 +12,12 @@ test('ACP capture preserves explicit project authorization before any provider l
   const f = fixture(t);
   putConfig(f.main, [managed({ globalEnabled: false, blockedCats: [] })]);
   putConfig(f.project, [managed({ globalEnabled: false, blockedCats: [] })]);
-  const service = new AcpAgentService({
-    catId: 'codex',
+  const service = configuredAcpMemberForAdmission(t, {
     projectRoot: f.runtime,
-    mcpSupport: true,
-    mcpWhitelist: ['cat-cafe-collab'],
-    pool: {},
-    poolKey: { projectPath: f.runtime, providerProfile: 'codex' },
-  });
+    config: { id: 'codex', clientId: 'acp', defaultModel: 'fixture', configurationSource: 'native_tool' },
+    model: '',
+    acpConfig: { mcpWhitelist: ['cat-cafe-collab'] },
+  }).service;
   const capture = async (workingDirectory) =>
     (await service.captureInvocationOptions({ workingDirectory })).frozenAcpMcpServers.map((server) => server.name);
   assert.deepEqual(await capture(f.main), []);

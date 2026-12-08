@@ -8,6 +8,7 @@ import {
   resolveForClient,
   validateRuntimeProviderBinding,
 } from '../../../../../config/account-resolver.js';
+import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import {
   resolveBoundAccountRefForCat,
   usesNativeToolConfiguration,
@@ -25,7 +26,8 @@ import {
   acpAccountConstructionSource,
   acpLaunchConstructionSource,
 } from '../providers/acp/configuration/acp-construction-source.js';
-import { StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
+import { agentServiceGeneration } from '../registry/AgentRegistry.js';
+import { AgentServiceUnavailableError, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { retiredAgentExecutionFailure } from '../registry/retired-agent-execution.js';
 import { AgentSessionBridgeService } from './AgentSessionBridgeService.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
@@ -47,35 +49,52 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
   const startupConfig = acpLaunchConstructionSource(acpConfig);
   const profileId = config.id;
   const retired = retiredAgentExecutionFailure({ clientId: config.clientId, carrier: 'acp' }, acpConfig);
-  if (retired) throw new Error(retired.message);
+  if (retired) throw new AgentServiceUnavailableError(profileId, retired);
   if (acpConfig.transport === 'httpstream')
-    throw new Error('ACP httpstream has been retired. Configure an ACP stdio transport to run this member.');
+    throw new AgentServiceUnavailableError(profileId, {
+      code: 'ACP_TRANSPORT_RETIRED',
+      message: 'ACP httpstream has been retired. Configure an ACP stdio transport to run this member.',
+    });
   if (config.agyProfile?.carrier === 'acp') throw new Error('Use the bound Agent adapter for the native profile.');
   const launch = resolveAcpBootstrap(projectRoot, profileId, acpConfig, model);
   const retiredLaunch = retiredAgentExecutionFailure(
     { clientId: config.clientId, carrier: 'acp' },
     { command: launch.command, startupArgs: launch.args },
   );
-  if (retiredLaunch) throw new Error(retiredLaunch.message);
+  if (retiredLaunch) throw new AgentServiceUnavailableError(profileId, retiredLaunch);
 
   const resolveAccount = () => {
     if (usesNativeToolConfiguration(config)) return { account: null };
     const accountRef = resolveBoundAccountRefForCat(projectRoot, profileId, config);
     const builtinClient = resolveBuiltinClientForProvider(config.clientId);
-    const account = builtinClient
-      ? resolveForClient(projectRoot, builtinClient, accountRef)
-      : accountRef
-        ? resolveByAccountRef(projectRoot, accountRef)
-        : null;
-    if (accountRef && !account) throw new Error('ACP member account binding is unavailable');
+    let account;
+    try {
+      account = builtinClient
+        ? resolveForClient(projectRoot, builtinClient, accountRef)
+        : accountRef
+          ? resolveByAccountRef(projectRoot, accountRef)
+          : null;
+    } catch (error) {
+      if (!(error instanceof AccountStoreVerdictError)) throw error;
+      throw new AgentServiceUnavailableError(profileId, { code: 'rejected-account-binding', message: error.message });
+    }
+    if (accountRef && !account)
+      throw new AgentServiceUnavailableError(profileId, {
+        code: 'missing-account-binding',
+        message: 'ACP member account binding is unavailable',
+      });
     if (account) {
       const incompatibility = validateRuntimeProviderBinding(config.clientId, account, model);
-      if (incompatibility) throw new Error(incompatibility);
+      if (incompatibility)
+        throw new AgentServiceUnavailableError(profileId, {
+          code: 'incompatible-account-binding',
+          message: incompatibility,
+        });
     }
     return { accountRef, account };
   };
 
-  const accountSource = resolveAccount();
+  const accountSource = structuredClone(resolveAccount());
   const construction = acpAccountConstructionSource(config, launch.model, accountSource);
   invalidateCliCommand(launch.command);
   const selected = resolveCliCommandOrBare(launch.command);
@@ -178,6 +197,11 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
   const service: AgentService = {
     cancellationMode: 'drain',
     windowsProviderHosts: false,
+    implementationSnapshot: () => ({
+      key: 'builtin:acp',
+      generation: agentServiceGeneration(service),
+      clientId: config.clientId,
+    }),
     freshnessCarrierCapability: () => ({
       provider: 'other',
       carrier: 'other',
@@ -214,6 +238,7 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
     provider,
     service,
     stop,
+    retire: leases.retireWhenIdle,
     getMetrics: leases.getMetrics,
     matches(next: ConfiguredAcpMemberInput) {
       if (
@@ -249,7 +274,7 @@ export function createDeclaredAcpMember(
       .then(async () => {
         const next = currentInput();
         if (current?.matches(next)) return current;
-        await current?.stop();
+        await current?.retire();
         if (disposed) throw new Error('ACP member registration is unavailable');
         const member = createConfiguredAcpMember(next);
         await observe(member);

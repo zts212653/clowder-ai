@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { fixture } from './helpers/alpha-plugin-runtime-fixture.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 
 for (const deployment of ['runtime', 'alpha']) {
@@ -56,15 +56,11 @@ for (const deployment of ['runtime', 'alpha']) {
           catRegistry.register(id, member);
         });
       });
-      const service = new AcpAgentService({
-        catId,
-        clientId: 'acp',
+      const service = configuredAcpMemberForAdmission(t, {
         projectRoot: host,
-        mcpSupport: true,
-        mcpWhitelist: [],
-        pool: {},
-        poolKey: { projectPath: host, providerProfile: catId },
-      });
+        config: { ...catRegistry.getAllConfigs()[catId], configurationSource: 'native_tool' },
+        model: '',
+      }).service;
       let reads = 0;
       const prepare = () =>
         prepareInvocationExecutionBinding(

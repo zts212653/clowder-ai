@@ -213,6 +213,7 @@ import { createZombieTerminalRecovery } from './domains/cats/services/agents/inv
 import { isNativeRealtimeCompanionDeployment } from './domains/cats/services/agents/providers/CodexRealtimeFeatureConfig.js';
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
+import { AgentServiceUnavailableError } from './domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
 import {
   type ConfiguredAcpMember,
@@ -2479,7 +2480,7 @@ async function initializeApi(
                 activeRegisteredSessionIds.add(id);
                 const previousCatalog = catalogAcpMembers.get(id);
                 if (previousCatalog) {
-                  await previousCatalog.stop();
+                  await previousCatalog.retire();
                   catalogAcpMembers.delete(id);
                   if (configuredAcpMembers.get(id) === previousCatalog) configuredAcpMembers.delete(id);
                 }
@@ -2521,7 +2522,12 @@ async function initializeApi(
                   await registered.prepare();
                 } catch (error) {
                   const message = error instanceof Error ? error.message : String(error);
-                  agentRegistry.markUnavailable(id, { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message });
+                  agentRegistry.markUnavailable(
+                    id,
+                    error instanceof AgentServiceUnavailableError
+                      ? error.reason
+                      : { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message },
+                  );
                   app.log.warn({ catId: id, err: error }, 'Plugin ACP member preparation failed');
                   return;
                 }
@@ -2554,7 +2560,7 @@ async function initializeApi(
                   const previous = configuredAcpMembers.get(id);
                   if (previous && catalogAcpMembers.get(id) === previous && previous.matches(next))
                     return previous.service;
-                  await previous?.stop();
+                  await previous?.retire();
                   const member = createConfiguredAcpMember(next);
                   configuredAcpMembers.set(id, member);
                   catalogAcpMembers.set(id, member);
@@ -2562,7 +2568,12 @@ async function initializeApi(
                 } catch (error) {
                   const reason = error instanceof Error ? error.message : String(error);
                   app.log.warn({ catId: id, err: error }, 'ACP member startup failed');
-                  agentRegistry.markUnavailable(id, { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message: reason });
+                  agentRegistry.markUnavailable(
+                    id,
+                    error instanceof AgentServiceUnavailableError
+                      ? error.reason
+                      : { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message: reason },
+                  );
                   return;
                 }
               },
@@ -2579,7 +2590,7 @@ async function initializeApi(
       }
       for (const [id, member] of catalogAcpMembers) {
         if (activeCatalogAcpIds.has(id)) continue;
-        await member.stop();
+        await member.retire();
         catalogAcpMembers.delete(id);
         if (configuredAcpMembers.get(id) === member) configuredAcpMembers.delete(id);
       }
@@ -5864,7 +5875,7 @@ async function initializeApi(
             },
             async (member) => {
               const previous = configuredAcpMembers.get(catId);
-              if (previous !== member) await previous?.stop();
+              if (previous !== member) await previous?.retire();
               configuredAcpMembers.set(catId, member);
             },
           ),

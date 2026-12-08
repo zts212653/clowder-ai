@@ -118,15 +118,6 @@
       ]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "state": "exempt",
-      "reason": "Current provider pool health heartbeat; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts#AcpProcessPool.startHealthCheck.healthTimer"
-      ]
-    },
-    {
       "id": "exempt:domains/cats/services/tts/tts-cache-cleaner.ts",
       "owner": "packages/api/src/domains/cats/services/tts/tts-cache-cleaner.ts",
       "state": "exempt",

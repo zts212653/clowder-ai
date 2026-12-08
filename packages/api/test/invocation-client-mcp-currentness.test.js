@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
@@ -14,6 +13,7 @@ import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/age
 import { claudeNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
 
 ['claude', 'kimi'].forEach((client) => ensureFakeCliOnPath(client));
@@ -103,15 +103,11 @@ for (const { client, change } of cases) {
             ? claudeNativeMemberPreparation(catId, mcpServerPath)
             : kimiNativeMemberPreparation(catId)),
         })
-      : new AcpAgentService({
-          catId,
-          clientId: 'acp',
+      : configuredAcpMemberForAdmission(t, {
           projectRoot: host,
-          mcpSupport: true,
-          mcpWhitelist: [],
-          pool: {},
-          poolKey: { projectPath: host, providerProfile: catId },
-        });
+          config: { ...catRegistry.getAllConfigs()[catId], configurationSource: 'native_tool' },
+          model: '',
+        }).service;
     let reads = 0;
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',
