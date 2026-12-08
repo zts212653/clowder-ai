@@ -481,17 +481,18 @@ export function createAgentAdapterV2Access(
           captureInvocationOptionsFor,
         } = transport;
 
-        const providers = new Map<string, HostSessionImplementation>();
+        const providers = new Map<string, { scope: string | undefined; provider: HostSessionImplementation }>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
         const originalPreferenceDirectory =
           shipped && 'legacyAcpPreferenceDirectory' in entry ? entry.legacyAcpPreferenceDirectory : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
-            const registered = providers.get(catId);
-            if (registered) return registered;
-            const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const role = catRegistry.tryGet(catId)?.config;
+            const scope = launchPlans && JSON.stringify([role?.configurationSource, role?.carrier]);
+            const registered = providers.get(catId);
+            if (registered && registered.scope === scope) return registered.provider;
+            const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const configuredPlans = launchPlans?.filter(
               ({ configurationSource }) =>
                 configurationSource === undefined || configurationSource === role?.configurationSource,
@@ -936,7 +937,7 @@ export function createAgentAdapterV2Access(
                   }
                 : {}),
             });
-            providers.set(catId, registeredProvider);
+            providers.set(catId, { scope, provider: registeredProvider });
             return registeredProvider;
           },
           JSON.stringify([key, declaration.protocolVersion]),

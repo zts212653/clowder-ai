@@ -5,7 +5,16 @@ import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plu
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { createUnifiedSessionGrant } from '../../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 
-export function bundledAgentRegistry({ ref, pluginInstanceId, lifetime, invoke, grant, packageRoot, localArchive }) {
+export function bundledAgentRegistry({
+  ref,
+  pluginInstanceId,
+  lifetime,
+  invoke,
+  grant,
+  packageRoot,
+  localArchive,
+  shipped,
+}) {
   const definition = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === ref.pluginId);
   assert.ok(definition, `Official fixture needs a real bundled declaration: ${ref.pluginId}`);
   const { catalogId, manifest, producer } = definition;
@@ -28,7 +37,12 @@ export function bundledAgentRegistry({ ref, pluginInstanceId, lifetime, invoke, 
       packageDigest,
       provenance: localArchive
         ? { kind: 'local-archive', packageName: producer.packageName }
-        : { kind: 'catalog', catalogId, packageName: producer.packageName },
+        : {
+            kind: 'catalog',
+            catalogId,
+            packageName: producer.packageName,
+            ...(shipped && { dependencyClosure: 'shipped' }),
+          },
     },
   };
   const prefix = `${ref.contributionId}.`;

@@ -67,6 +67,7 @@ test('a qualified Kimi member follows CLI defaults and collects ACP tools after 
     pluginInstanceId: 'kimi-fixture-approved',
     lifetime: activation.signal,
     packageRoot: root,
+    shipped: true,
   });
   const service = new RegisteredSessionAgentService({
     catId,
