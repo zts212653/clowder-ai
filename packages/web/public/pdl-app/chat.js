@@ -960,7 +960,7 @@ window.clowderChat = {
       return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
     };
     ENGINE_PARTS.mainPage = function (route) {
-      return ['home', 'works', 'memory'].includes(route) || space() === 'settings';
+      return ['home', 'works', 'memory'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
     };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;

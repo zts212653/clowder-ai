@@ -3300,10 +3300,14 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(left().getAttribute('aria-pressed')).toBe('false');
       expect(right().getAttribute('aria-pressed')).toBe('true');
+      expect(w.eval("ENGINE_PARTS.mainPage('members')")).toBe(true);
       w.eval("go('works', { address: true })");
       expect(w.location.pathname + w.location.hash).toBe('/#works');
       w.eval("go('memory', { address: true })");
       expect(w.location.pathname + w.location.hash).toBe('/#memory');
+      w.eval("spaceOpen('settings')");
+      expect(w.location.pathname + w.location.hash).toBe('/#members');
+      expect(w.eval("ENGINE_PARTS.mainPage('work')")).toBe(false);
     } finally {
       await closeUxFixture(dom);
     }
