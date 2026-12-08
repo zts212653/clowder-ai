@@ -73,6 +73,7 @@ for (const preferences of [
       model: binding.executionPreferences.model,
       nativeAccountHome: { path: cwd },
       toolExecutionPolicy: { mode: 'read_only' },
+      nativePreferences: { executionPreferences: binding.executionPreferences },
       nativeSettings: { nativeReasoningEffort: binding.executionPreferences.effort },
     };
     await exec.open(session, context);

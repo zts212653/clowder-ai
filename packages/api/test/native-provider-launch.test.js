@@ -108,7 +108,10 @@ test('registered native Codex CLI keeps local provider and effort without admitt
     assert.equal(args[0], 'exec');
     assert.equal(args.includes('resume'), Boolean(sessionId));
     if (sessionId) assert.ok(args.includes(sessionId));
-    assert.ok(!args.some((arg) => arg === '--model' || /^model(?:_provider|_reasoning_effort)?=/.test(arg)));
+    assert.deepEqual(
+      args.filter((arg) => arg === '--model' || /^model(?:_provider|_reasoning_effort)?=/.test(arg)),
+      [],
+    );
     assert.equal(args.includes('--ignore-user-config'), false);
     assert.equal(args.filter((arg) => arg === 'features.plugins=false').length, 1);
     assert.ok(!args.includes('--enable=plugins') && !args.includes('-cfeatures.plugins=true'));

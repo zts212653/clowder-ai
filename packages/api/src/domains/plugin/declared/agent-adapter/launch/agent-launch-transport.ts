@@ -584,7 +584,9 @@ export function createAgentLaunchTransport({
           : 'nativeSessionId' in context
             ? context.nativeSessionId
             : undefined,
-      model: context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined),
+      model: context.nativePreferences?.executionPreferences
+        ? context.model
+        : context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined),
       role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),

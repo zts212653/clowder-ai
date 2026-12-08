@@ -1025,7 +1025,7 @@ export function createAgentAdapterSessionProvider(
               parentSpan: hostOptions?.parentSpan,
               livenessProbe: hostOptions?.livenessProbe,
               onLivenessWarning: liveness?.report,
-              cwd: hostOptions?.workingDirectory,
+              cwd: hostOptions?.workingDirectory ?? binding.scope.cwd,
               invocationId: turn.invocationId,
               executionAccount: hostOptions?.executionAccount,
               accountEnv: hostOptions?.accountEnv,
