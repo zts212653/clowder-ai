@@ -30,7 +30,6 @@ import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
 import type { createUnifiedSessionGrant } from '../agent-adapter-native/unified-session-grant.js';
 import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
 import {
-  type AgentAdapterSessionScope,
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
   nativeAcpFacts,
@@ -437,12 +436,9 @@ export function createAgentAdapterV2Access(
               ({ carrier }) => carrier === undefined || carrier === role?.carrier,
             );
             const fallbackPlans =
-              nativeSession && !primaryPlans?.length
-                ? configuredPlans?.filter(({ carrierFallback }) => carrierFallback)
-                : undefined;
-            const memberPlans = primaryPlans?.length ? primaryPlans : fallbackPlans;
-            const fallbackScopes = fallbackPlans?.length ? new Map<string, AgentAdapterSessionScope>() : undefined;
-            if (fallbackScopes) lifetime.addEventListener('abort', () => fallbackScopes.clear(), { once: true });
+              configuredPlans?.filter(({ carrier, carrierFallback }) => carrierFallback && carrier !== role?.carrier) ??
+              [];
+            const memberPlans = primaryPlans && [...primaryPlans, ...fallbackPlans];
             const mcpPlan = memberPlans?.find(
               ({ action, mode, executable }) =>
                 action === 'startTurn' &&
@@ -486,22 +482,7 @@ export function createAgentAdapterV2Access(
                   nativeAssets: shipped && 'nativeAssets' in entry ? entry.nativeAssets : undefined,
                   readAuthority: () => active(ref),
                   assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
-                  invoke:
-                    fallbackScopes && nativeSession
-                      ? async (method, input, signal, ports, context) => {
-                          const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
-                          if (sessionId && context?.legacyScope) fallbackScopes.set(sessionId, context.legacyScope);
-                          const scope = sessionId ? fallbackScopes.get(sessionId) : undefined;
-                          const legacy = scope
-                            ? nativeSession.grant(lifetime, method, { catId, hostSession: scope })
-                            : undefined;
-                          try {
-                            return await invokeModule(method, input, signal, { ...legacy, ...ports });
-                          } finally {
-                            if (sessionId && method === 'release') fallbackScopes.delete(sessionId);
-                          }
-                        }
-                      : invokeModule,
+                  invoke: invokeModule,
                 })
               : undefined;
             const sessionTransport: SelectedTransport = {
@@ -646,7 +627,6 @@ export function createAgentAdapterV2Access(
                   },
                   catId,
                   portableRef: plannedTransport || !nativeTransport ? key : undefined,
-                  preservesNativeCarrier: Boolean(fallbackScopes),
                   applies: 'applies' in entry ? entry.applies : undefined,
                   declaresRemoteHttp: capabilities?.remoteHttp === true,
                   negotiatesInitialReadReceipt:

@@ -837,7 +837,6 @@ export class AcpClient {
       throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
     }
     this.promptFinalResponses.delete(sessionId);
-    this.failedProviderSessions.delete(sessionId);
     const prompt = toAcpPromptContent(input, this.promptCapabilities);
     // KD-12: Activity-based turn budget — resets on each event.
     // If agent produces events continuously, budget never fires. Only triggers

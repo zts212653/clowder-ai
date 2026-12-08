@@ -122,14 +122,6 @@ export function projectAgentAdapterPorts(
   }
   if (!legacy && (sessionAction || action === 'cancel' || action === 'release')) {
     ports.acp = native.acp;
-    if (action === 'startTurn' && native.acp) {
-      const acp = native.acp;
-      ports.acp = {
-        ...acp,
-        prompt: ({ hostSessionId, prompt }, requested) =>
-          acp.prompt({ hostSessionId, prompt, declaredLedger: entry.acpTerminalLedger }, scopedSignal(requested)),
-      };
-    }
     ports.acpStdio = native.acpStdio;
   }
   if (!legacy && (action === 'input' || action === 'inspectInput') && native.acp?.[action]) {

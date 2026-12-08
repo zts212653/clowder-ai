@@ -5,7 +5,6 @@ import type { AgentAdapterDetection } from './adapter-declaration.js';
 import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './adapter-local-session.js';
 import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
 import type { agentAdapterCompactionSchema } from './adapter-session-events.js';
-import type { DeclaredAcpTerminalLedger } from './adapter-v2-declaration.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
 export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
@@ -55,7 +54,7 @@ interface AgentAdapterAcpRuntime {
     | { ok: false; code: 'resume_unavailable' | 'failed'; reason?: string }
   >;
   prompt(
-    input: { hostSessionId: string; prompt: string; declaredLedger?: DeclaredAcpTerminalLedger },
+    input: { hostSessionId: string; prompt: string },
     signal: AbortSignal,
   ): Promise<
     AsyncIterable<
@@ -68,7 +67,6 @@ interface AgentAdapterAcpRuntime {
           usage?: Readonly<Record<string, number>>;
           errorCode?: string;
           errorMessage?: string;
-          terminalLedger?: Readonly<Record<string, boolean | number | string>>;
         }
     >
   >;

@@ -167,7 +167,6 @@ export type AgentAdapterV2HostContext = Pick<
   | 'registeredAcpLaunch'
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
-  legacyScope?: AgentAdapterSessionScope;
   instructions?: string;
   nativeMcp?: Pick<
     HostOptions,
@@ -265,7 +264,6 @@ interface PortableSessionTransport {
   readonly invoke: AgentAdapterPortableInvocation;
   readonly catId: string;
   readonly portableRef?: string;
-  readonly preservesNativeCarrier?: boolean;
   readonly applies?: Description['applies'];
   readonly declaresRemoteHttp?: boolean;
   readonly negotiatesInitialReadReceipt?: boolean;
@@ -643,18 +641,6 @@ export function createAgentAdapterSessionProvider(
               signal,
               {
                 action: 'openSession',
-                ...(portable.preservesNativeCarrier
-                  ? {
-                      legacyScope: {
-                        ...scope,
-                        instructions: effectiveInstructions,
-                        hostOptions,
-                        ...(request
-                          ? { resumeNativeSessionId: request.nativeSessionId, resumePolicy: request.onUnavailable }
-                          : {}),
-                      },
-                    }
-                  : {}),
                 roleId: portable.catId,
                 model,
                 ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
@@ -948,11 +934,6 @@ export function createAgentAdapterSessionProvider(
             liveness?.workerSignal ?? signal,
             {
               action: 'startTurn',
-              ...(portable.preservesNativeCarrier
-                ? {
-                    legacyScope: { ...binding.scope, hostOptions, prompt, nativeSessionId: binding.nativeId },
-                  }
-                : {}),
               roleId: portable.catId,
               model: liveModel ? preferences?.model : binding.scope.model,
               nativeSessionId: binding.nativeId,

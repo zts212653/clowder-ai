@@ -11,7 +11,6 @@ import {
 } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
-import { watchAgentSessionFile } from './agent-acp-terminal-ledger.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
 
@@ -31,13 +30,11 @@ type NativeClient = Pick<
   | 'closeSession'
   | 'setSessionConfigOption'
   | 'close'
-> &
-  Partial<Pick<AcpClient, 'spawnContext'>>;
+>;
 
 type Session = {
   client: NativeClient;
   nativeId: string;
-  cwd: string;
   startup: Parameters<AcpRuntime['open']>[0]['startup'];
   configurationScope?: string;
   configOptions?: unknown;
@@ -106,7 +103,6 @@ export function createAgentAdapterAcpRuntime(
       sessions.set(input.hostSessionId, {
         client,
         nativeId: native.sessionId,
-        cwd,
         startup: input.startup,
         configurationScope,
         configOptions: native.configOptions,
@@ -213,11 +209,6 @@ export function createAgentAdapterAcpRuntime(
       return (async function* () {
         const session = await ready(hostSessionId, scope, refresh);
         const { client, nativeId } = session;
-        const ledger = input.declaredLedger;
-        const readTerminal =
-          ledger && client.spawnContext
-            ? await watchAgentSessionFile(ledger, client.spawnContext.env, session.cwd, nativeId, scope)
-            : undefined;
         let usage: Readonly<Record<string, number>> | undefined;
         let failure: PromptFailure | undefined;
         const stream = client.promptStream(nativeId, hostPrompt ?? input.prompt, {
@@ -237,14 +228,12 @@ export function createAgentAdapterAcpRuntime(
               return { done: true, value: 'refusal' } as const;
             });
             if (next.done) {
-              const terminalLedger = !scope.aborted && next.value === 'end_turn' ? await readTerminal?.() : undefined;
               yield {
                 kind: 'terminal',
                 stopReason: next.value,
                 finalResponse: client.hasPromptFinalResponse(nativeId),
                 ...(usage ? { usage } : {}),
                 ...failure,
-                ...(terminalLedger && { terminalLedger }),
               } satisfies AcpFrame;
               return;
             }

@@ -1,4 +1,4 @@
-import { lstat, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { observeInvocationMcpSource } from '../../../../../config/capabilities/invoke-mcp-config.js';
 import {
@@ -32,26 +32,6 @@ export function deferKimiMcpTools(plan: KimiMcpConfigPlan): KimiMcpConfigPlan {
       ),
     },
   };
-}
-
-/** The native fork inherits source MCP servers even when the ACP request includes an empty array. */
-export async function kimiForkMcpIsEmpty(workspace: string, home: string): Promise<boolean> {
-  const localMcp = await lstat(join(workspace, '.kimi-code', 'mcp.json')).then(
-    () => true,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return false;
-    },
-  );
-  if (localMcp) return false;
-  const plan = await captureKimiMcpSurface({
-    callbackEnv: {},
-    workingDirectory: workspace,
-    mcpServerPath: '',
-    nativeDirectory: home,
-    mcpSupport: false,
-  });
-  return Object.keys(plan.mcpConfig?.servers ?? {}).length === 0;
 }
 
 async function optionalText(path: string): Promise<string | undefined> {

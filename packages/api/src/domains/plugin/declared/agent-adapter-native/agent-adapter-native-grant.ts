@@ -9,9 +9,7 @@ import { scopeOpenCodeHistory } from '../../../cats/services/session/import/Open
 import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
-import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
@@ -39,9 +37,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);
-  if (grant.command === 'kimi' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
-    return grantKimiWorkspaceAcp(request) ?? grantKimiStandardAcp(request);
-  }
 
   if (request.action === 'quota' && request.account && grant.terminalCommand) {
     const { account } = request;

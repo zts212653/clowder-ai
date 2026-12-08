@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiAdapter as ref } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import './helpers/setup-cat-registry.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { readWindowsJobNamesLinkedToSync } from '../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecordsSync } from '../dist/utils/windows-job-owner.js';
@@ -95,6 +97,10 @@ test(
     assert.equal(authority?.packageRecord?.provenance?.kind, 'catalog');
     assert.equal(authority?.instance?.packageDigest, admission.instance.packageDigest);
     assert.ok(registry.has(ref));
+    catRegistry.register(catId, {
+      id: catId, clientId: 'kimi', carrier: 'cli', defaultModel: model, configurationSource: 'native_tool',
+      agentProvider: 'plugin:official.agent-kimi/kimi', executionApproval: 'ask_user',
+    });
     const member = new RegisteredSessionAgentService({ catId, ref, registry });
     t.after(() => member.releaseAll('test finished'));
     const decisions = [];
@@ -123,7 +129,7 @@ test(
       auditContext: { catId, threadId: 'owner-thread', userId: 'owner', invocationId: 'approved-invocation' },
       runtimeInteractionPort: {
         async request(prompt) {
-          decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description) });
+          decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description).args });
           if (process.platform === 'win32') {
             const { invocationId } = prompt.owner;
             const names = readWindowsJobNamesLinkedToSync(invocationId, state);
@@ -140,7 +146,7 @@ test(
             assert.equal(process.kill(descendantPid, 0), true);
             windowsJobs.set(invocationId, { record, descendantPid });
           }
-          return { kind: 'decision', decisionId: allow ? 'allow' : 'deny' };
+          return { kind: 'decision', decisionId: allow ? 'allow_once' : 'reject_once' };
         },
       },
     };
@@ -163,14 +169,15 @@ test(
     const warm = await invoke('warm-deny', oldId);
     assert.equal(warm.at(-1)?.errorCode, undefined, warm.find(({ type }) => type === 'error')?.error);
     assert.equal(warm.at(-1)?.metadata?.sessionId, nativeId);
-    await assert.rejects(readFile(join(home, 'method-load')), { code: 'ENOENT' });
+    assert.equal(await readFile(join(home, 'method-load'), 'utf8'), 'fixture');
     const originalJob = windowsJobs.get('initial-deny');
     if (process.platform === 'win32') {
       assert.ok(originalJob);
-      assert.deepEqual(windowsJobs.get('warm-deny'), originalJob, 'ordinary turns reuse the same resident Job');
+      assert.notEqual(windowsJobs.get('warm-deny')?.record.jobName, originalJob.record.jobName);
       assert.deepEqual(readWindowsJobNamesLinkedToSync('initial-deny', state), []);
       assert.deepEqual(readWindowsJobNamesLinkedToSync('warm-deny', state), []);
-      assert.equal((await queryWindowsJobStopEvidence(originalJob.record)).verdict, 'present');
+      await assertRetired(originalJob);
+      await assertRetired(windowsJobs.get('warm-deny'));
     }
     await member.releaseAll('verify durable reopen');
     if (originalJob) await assertRetired(originalJob);
@@ -178,7 +185,7 @@ test(
     const resumed = await invoke('exact-resume', oldId);
     assert.equal(resumed.at(-1)?.errorCode, undefined, resumed.find(({ type }) => type === 'error')?.error);
     assert.equal(resumed.at(-1)?.metadata?.sessionId, nativeId);
-    assert.equal(await readFile(join(home, 'method-load'), 'utf8'), 'fixture');
+    assert.equal(await readFile(join(home, 'method-load'), 'utf8'), 'fixturefixture');
     assert.equal(await readFile(join(work, input.path), 'utf8'), input.content);
     const resumedJob = windowsJobs.get('exact-resume');
     if (originalJob) {
@@ -199,7 +206,7 @@ test(
     await assert.rejects(readFile(join(work, afterRevocation.path)), { code: 'ENOENT' });
     assert.equal(decisions.length, 3);
     assert.ok(decisions.every(({ data }) => data.target === join(work, input.path) && data.content === input.content));
-    await member.releaseAll('verify final resident Job retirement');
+    await member.releaseAll('verify final Job retirement');
     if (resumedJob) await assertRetired(resumedJob);
     await writeFile(join(home, 'forget-native'), 'fixture');
     const unavailable = await invoke('missing-exact-resume', oldId);
@@ -209,7 +216,7 @@ test(
       assert.deepEqual(readWindowsJobNamesLinkedToSync('missing-exact-resume', state), []);
       assert.deepEqual(readWindowsJobOwnerRecordsSync(state), { records: [], invalidPaths: [] });
       t.diagnostic(
-        'Windows: active links covered the resident Job and live descendant; cold resume allocated a new Job; both retired with native absence.',
+        'Windows: active links covered each turn and live descendant; every turn retired with native absence.',
       );
     }
     assert.ok(

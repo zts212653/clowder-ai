@@ -97,16 +97,6 @@ const localNativeHome = z.strictObject({
     .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
     .optional(),
 });
-const acpTerminalLedger = z.strictObject({
-  home: localNativeHome,
-  sessionsDirectory: nativeRelativePath,
-  workspacePrefix: z.string().regex(/^[a-z0-9_-]{0,24}$/i),
-  sessionPrefix: z.string().regex(/^[a-z0-9_-]{0,24}$/i),
-  path: nativeRelativePath,
-  record: z.strictObject({ key: catalogField, value: z.string().min(1).max(64) }),
-  fields: z.array(nativeJsonField).min(1).max(12),
-});
-export type DeclaredAcpTerminalLedger = z.infer<typeof acpTerminalLedger>;
 const catalogConfigInputs = z
   .array(z.strictObject({ home: localNativeHome.optional(), path: nativeRelativePath }))
   .min(1)
@@ -217,7 +207,6 @@ const adapterEntry = z
     catalogConfigInputs: catalogConfigInputs.optional(),
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
-    acpTerminalLedger: acpTerminalLedger.optional(),
     localSessionHistory: localSessionHistory.optional(),
     profileScope: z.enum(['session', 'member']).optional(),
     sessionLifetime: z.literal('turn').optional(),

@@ -116,6 +116,7 @@ export const agentAdapterLaunchPlanSchema = z
               })
               .optional(),
             acpMcpConfiguration: z.literal(true).optional(),
+            legacyStorageRoots: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/)).min(1).max(4).optional(),
             resumeBinding: z.literal(true).optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
             runDirectory: packagePath.optional(),

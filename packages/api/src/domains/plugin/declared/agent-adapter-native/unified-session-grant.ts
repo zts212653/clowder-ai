@@ -17,9 +17,7 @@ import {
   type AgentAdapterSessionScope,
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
-import { usesKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
-import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
@@ -104,13 +102,6 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     requiresReopenForExecutionPreferences(previous, next) {
       return previous?.carrier !== next?.carrier;
     },
-    windowsProviderHostForTurn(options) {
-      return (
-        process.platform === 'win32' &&
-        options.executionPreferences?.carrier === 'cli' &&
-        !usesKimiWorkspaceAcp(options.executionPreferences, options.executionAccount)
-      );
-    },
     captureOptions(catId, input) {
       return catRegistry.tryGet(catId)?.config.carrier === 'cli'
         ? kimiNativeMemberPreparation(createCatId(catId)).nativePreparation.captureInvocationOptions(input)
@@ -192,12 +183,8 @@ export function createUnifiedSessionGrant({
         captureOptions,
         supportsToolExecutionPolicy,
       } = options;
-      const member = catRegistry.tryGet(catId)?.config;
       return {
         ...provider,
-        ...(member?.carrier === 'acp' && client.command === 'kimi'
-          ? { nativeControl: grantKimiNativeControl(catId, lifetime) }
-          : {}),
         get contextIdentity() {
           return lifetime.aborted ? undefined : contextIdentity;
         },

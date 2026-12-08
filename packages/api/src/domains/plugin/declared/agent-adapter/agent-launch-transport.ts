@@ -562,6 +562,7 @@ export function createAgentLaunchTransport({
               accountModels,
               mcpConfiguration,
               acpMcpConfiguration,
+              legacyStorageRoots,
               resumeBinding,
               workspaceMcpFile,
               profileFields,
@@ -802,6 +803,19 @@ export function createAgentLaunchTransport({
                 lockedProject,
               };
             }
+            const legacyStorage = legacyStorageRoots && Object.fromEntries(await Promise.all(
+              legacyStorageRoots.map(async (name) => {
+                const path = join(await realpath(resolveCatCafeDataRoot()), name);
+                const present = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+                  if (error.code !== 'ENOENT') throw error;
+                  return undefined;
+                });
+                if (!present) return [name, undefined];
+                if (!present.isDirectory() || !pathsEqual(path, await realpath(path)))
+                  throw new HostProviderLaunchRejected('Agent legacy storage root is linked');
+                return [name, path];
+              }),
+            ));
             const metadata = {
               messageImagePaths,
               nativeEnvironment,
@@ -859,6 +873,14 @@ export function createAgentLaunchTransport({
               nativeConfigurationHome,
               accountHome,
               workspaceMcpStaged,
+              ...(legacyStorage && {
+                legacyStorage,
+                profileOwner,
+                profileProjectRoot,
+                accountRevision: nativeConfigurationRevision ?? executionAccount?.accountRevision,
+                hostSessionId: sessionId,
+                requiredTools: context.nativePreferences?.requiredTools,
+              }),
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(nativeAssets && { nativeAssets: await readAgentAssetPaths(nativeAssets, packageRoot) }),
               ...(skillMount && {
