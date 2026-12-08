@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
-import {
-  humanSessionFirstLine,
-  isCatCafeSessionInput,
-  isLocalSessionId,
-  localSessionImportTool,
-} from '../../shared/src/utils/local-session-import.js';
+import { humanSessionFirstLine, isCatCafeSessionInput } from '../../../../shared/src/utils/local-session-import.js';
 
 test('legacy OpenCode identity headers are origin evidence only at the input start', () => {
   const legacy = '你是 金渐层（opencode），由 opencode 提供的 AI 猫猫。';
@@ -20,11 +15,11 @@ test('legacy OpenCode identity headers are origin evidence only at the input sta
 
 test('the current production prompt prefixes remain recognizable in their actual prepend order', async () => {
   const { catRegistry, createCatId } = await import('@cat-cafe/shared');
-  const { loadCatConfig, toAllCatConfigs } = await import('../src/config/cat-config-loader.js');
-  const { buildInvocationContext } = await import('../src/domains/cats/services/context/SystemPromptBuilder.js');
-  const { buildStagingPrepend } = await import('../src/domains/cats/services/context/StagingContent.js');
+  const { loadCatConfig, toAllCatConfigs } = await import('../../../src/config/cat-config-loader.js');
+  const { buildInvocationContext } = await import('../../../src/domains/cats/services/context/SystemPromptBuilder.js');
+  const { buildStagingPrepend } = await import('../../../src/domains/cats/services/context/StagingContent.js');
   const { RoutingContextPromptProjector } = await import(
-    '../src/domains/routing-context/RoutingContextPromptProjector.js'
+    '../../../src/domains/routing-context/RoutingContextPromptProjector.js'
   );
   // Same read-model fixture shape as routing-context-prompt-projector.test.js;
   // only the production projector supplies the routing envelope bytes.
@@ -131,24 +126,6 @@ test('does not call a realtime delegation envelope a human first line', () => {
   );
   assert.equal(humanSessionFirstLine('<realtime_delegation> clipped'), '');
   assert.equal(humanSessionFirstLine('解释 <realtime_delegation> 的用法'), '解释 <realtime_delegation> 的用法');
-});
-
-test('native ID admission is per-tool and does not expose transports without an external-import identity contract', () => {
-  assert.equal(isLocalSessionId('opencode', 'ses_real123'), true);
-  assert.equal(isLocalSessionId('openai', 'ses_real123'), false);
-  assert.equal(isLocalSessionId('opencode', '../escape'), false);
-  assert.equal(localSessionImportTool({ clientId: 'opencode', cli: {} })?.label, 'OpenCode');
-  for (const clientId of ['kimi', 'antigravity', 'google', 'acp', 'a2a'])
-    assert.equal(localSessionImportTool({ clientId, cli: {} }), undefined);
-  for (const clientId of ['kimi', 'google', 'acp']) {
-    assert.equal(localSessionImportTool({ clientId }, true)?.clientId, clientId);
-    assert.equal(isLocalSessionId(clientId, '../escape'), false);
-  }
-  assert.equal(isLocalSessionId('kimi', 'session_123e4567-e89b-12d3-a456-426614174000'), true);
-  assert.equal(isLocalSessionId('google', 'native-session-id'), true);
-  assert.equal(isLocalSessionId('acp', 'native-session-id'), true);
-  assert.equal(localSessionImportTool({ clientId: 'a2a' }, true), undefined);
-  assert.equal(localSessionImportTool({ id: 'gpt-pro', clientId: 'openai', cli: {} }), undefined);
 });
 
 test('skips complete native wrappers, but never guesses past a clipped wrapper', () => {

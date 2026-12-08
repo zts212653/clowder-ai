@@ -1,5 +1,5 @@
 import { catRegistry } from '@cat-cafe/shared';
-import { loadCatConfig, toAllCatConfigs } from '../src/config/cat-config-loader.js';
+import { loadCatConfig, toAllCatConfigs } from '../../../src/config/cat-config-loader.js';
 
 for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig('../../cat-template.json')))) {
   if (!catRegistry.has(id)) catRegistry.register(id, config);
@@ -8,10 +8,11 @@ for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig('../../c
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
-import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { sessionChainRoutes } from '../src/routes/session-chain.js';
-import { importExecutionBoundary } from './helpers/import-execution-boundary.js';
+import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
+import { ThreadStore } from '../../../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { sessionChainRoutes } from '../../../src/routes/session-chain.js';
+import { importExecutionBoundary } from '../../helpers/import-execution-boundary.js';
+import { localHistoryAccess } from '../../helpers/local-history-access.js';
 
 // These fixtures model local single-user mode; dedicated owner cases below
 // explicitly exercise configured ownership without inheriting runtime identity.
@@ -100,6 +101,7 @@ test('recent metadata is lazy, capped, and duplicates use one bulk index lookup 
   const options = {
     threadStore: threads,
     sessionChainStore: sessions,
+    ...localHistoryAccess(),
     listLocalSessions: async (catId: string, limit: number) => {
       listings++;
       requestedLimit = limit;
@@ -147,6 +149,7 @@ test(
     await app.register(sessionChainRoutes, {
       threadStore: new ThreadStore(),
       sessionChainStore: new SessionChainStore(),
+      ...localHistoryAccess(),
       listLocalSessions: async () => ({
         sessions: [
           { ...metadata(1), projectPath },
@@ -174,6 +177,7 @@ test('listing rejects cloud members and invalid limits before calling a provider
   const options = {
     threadStore: new ThreadStore(),
     sessionChainStore: new SessionChainStore(),
+    ...localHistoryAccess(),
     listLocalSessions: async () => {
       listings++;
       throw new Error('native index unavailable');
@@ -246,6 +250,7 @@ test('known Cafe sessions are removed before the public limit while imported ext
   await app.register(sessionChainRoutes, {
     threadStore,
     sessionChainStore,
+    ...localHistoryAccess(),
     listLocalSessions: async () => ({
       sessions: Array.from({ length: 50 }, (_, i) => ({ ...metadata(i + 1), lastActivityAt: 50 - i })),
       limited: false,
@@ -294,6 +299,7 @@ for (const path of ['list', 'inspect', 'externalBind'] as const) {
         await app.register(sessionChainRoutes, {
           threadStore: threads,
           sessionChainStore: sessions,
+          ...localHistoryAccess(),
           listLocalSessions: async () => {
             nativeReads++;
             return { sessions: [metadata(1)], limited: false };

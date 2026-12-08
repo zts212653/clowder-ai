@@ -1,18 +1,19 @@
-import './helpers/setup-cat-registry.js';
+import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
-import { captureImportedSessionBoundary } from '../dist/domains/cats/services/agents/invocation/import-execution-boundary.js';
-import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { SessionSealer } from '../dist/domains/cats/services/session/SessionSealer.js';
-import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
-import { DeclaredRuntimeContributions } from '../dist/domains/plugin/declared/declared-runtime-contributions.js';
-import { pluginWebhookForwardingRoutes } from '../dist/routes/plugin/plugin-webhook-forwarding-routes.js';
-import { sessionChainRoutes } from '../dist/routes/session-chain.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { routingJourneyDeps } from './helpers/routing-journey-deps.js';
+import { captureImportedSessionBoundary } from '../../../dist/domains/cats/services/agents/invocation/import-execution-boundary.js';
+import { invokeSingleCat } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
+import { SessionSealer } from '../../../dist/domains/cats/services/session/SessionSealer.js';
+import { SessionChainStore } from '../../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
+import { DeclaredRuntimeContributions } from '../../../dist/domains/plugin/declared/declared-runtime-contributions.js';
+import { pluginWebhookForwardingRoutes } from '../../../dist/routes/plugin/plugin-webhook-forwarding-routes.js';
+import { sessionChainRoutes } from '../../../dist/routes/session-chain.js';
+import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
+import { localHistoryAccess } from '../../helpers/local-history-access.js';
+import { routingJourneyDeps } from '../../helpers/routing-journey-deps.js';
 
 function fixture(t) {
   t.after(isolateAccountAuthEnvironment());
@@ -137,6 +138,7 @@ test('successful public native import must allow the next task to reach the prov
     sessionChainStore: f.store,
     threadStore: f.deps.threadStore,
     sessionSealer: f.deps.sessionSealer,
+    ...localHistoryAccess({ [f.catId]: 'codex' }),
     resolveImportExecutionBoundary: f.importBoundary,
     inspectLocalSession: async () => ({
       sessionId: nativeId,
@@ -226,6 +228,7 @@ for (const failure of ['unavailable', 'capture-failed', 'different-client']) {
     await app.register(sessionChainRoutes, {
       sessionChainStore: f.store,
       threadStore: f.deps.threadStore,
+      ...localHistoryAccess({ [f.catId]: 'codex' }),
       inspectLocalSession: async () => ({
         sessionId: nativeId,
         clientId: 'openai',
@@ -246,7 +249,7 @@ for (const failure of ['unavailable', 'capture-failed', 'different-client']) {
       url: `/api/threads/thread/sessions/${f.catId}/bind`,
       payload: { cliSessionId: nativeId, externalImport: true },
     });
-    assert.equal(response.statusCode, failure === 'unavailable' ? 503 : 409);
+    assert.equal(response.statusCode, failure === 'unavailable' ? 400 : 409);
     assert.equal(f.store.getByCliSessionId(nativeId), null);
     assert.equal(f.calls.length, 0);
   });

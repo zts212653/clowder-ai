@@ -1044,7 +1044,8 @@ export function createAgentAdapterV2Access(
     ...createAgentAdapterV2Discovery({ active, invoke, discoveryTransport }),
     async sessionIdPattern(ref: Ref) {
       const entry = (await active(ref))?.entry;
-      return entry && 'sessionIdPattern' in entry ? entry.sessionIdPattern : undefined;
+      if (!entry) return null;
+      return 'sessionIdPattern' in entry ? entry.sessionIdPattern : undefined;
     },
     async legacyHistoryLayout(ref: Ref) {
       const current = await active(ref);

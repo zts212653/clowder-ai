@@ -24,21 +24,23 @@ export function registerLocalSessionListRoute(app: FastifyInstance, options: Loc
     const ownerError = resolveOwnerGate(userId);
     if (ownerError)
       return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
-    const cat = catRegistry.tryGet(request.params.catId);
+    const { catId } = request.params;
+    const cat = catRegistry.tryGet(catId);
     const query = querySchema.safeParse(request.query);
-    if (!query.success || !cat || !supportsLocalSessionRead(options, cat.config, 'listLocalSessions'))
+    if (!query.success || !cat || !supportsLocalSessionRead(options, catId, 'listLocalSessions'))
       return reply.status(400).send({ error: 'Choose a supported local member; limit must be 1–20' });
     if (!options.listLocalSessions) return reply.status(503).send({ error: 'Recent session index unavailable' });
     try {
-      const sessionIdPattern = await options.localSessionIdPattern?.(request.params.catId);
-      const listing = await options.listLocalSessions(request.params.catId, LOCAL_SESSION_CANDIDATE_LIMIT);
+      const sessionIdPattern = await options.localSessionIdPattern?.(catId);
+      if (sessionIdPattern === null) return reply.status(400).send({ error: 'Choose a supported local member' });
+      const listing = await options.listLocalSessions(catId, LOCAL_SESSION_CANDIDATE_LIMIT);
       const candidates = listing.sessions
         .slice(0, LOCAL_SESSION_CANDIDATE_LIMIT)
         .flatMap((raw) => {
           const parsed = rowSchema.safeParse(raw);
           return parsed.success &&
             parsed.data.clientId === cat.config.clientId &&
-            isReadableLocalSessionId(parsed.data.clientId, parsed.data.sessionId, sessionIdPattern)
+            isReadableLocalSessionId(parsed.data.sessionId, sessionIdPattern)
             ? [{ ...parsed.data, firstPrompt: humanSessionFirstLine(parsed.data.firstPrompt), recentPrompt: undefined }]
             : [];
         })

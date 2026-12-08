@@ -995,9 +995,9 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       const member = catRegistry.tryGet(catId)?.config;
       if (
         !member ||
-        !supportsLocalSessionRead(opts, member, 'inspectLocalSession') ||
-        (opts.supportsLocalSessionRead && !opts.resolveImportExecutionBoundary) ||
-        !isReadableLocalSessionId(member.clientId, cliSessionId, await opts.localSessionIdPattern?.(catId))
+        !supportsLocalSessionRead(opts, catId, 'inspectLocalSession') ||
+        !opts.resolveImportExecutionBoundary ||
+        !isReadableLocalSessionId(cliSessionId, await opts.localSessionIdPattern?.(catId))
       ) {
         return reply.status(400).send({ error: 'Invalid session ID' });
       }
@@ -1031,8 +1031,6 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
           .status(409)
           .send({ code: 'SESSION_PROJECT_MISMATCH', error: 'The project must follow the original session' });
       }
-      if (!opts.resolveImportExecutionBoundary)
-        return reply.status(503).send({ error: 'Session execution boundary verification is unavailable' });
       try {
         const resolved = await opts.resolveImportExecutionBoundary(
           { catId: catId as CatId, threadId, userId },

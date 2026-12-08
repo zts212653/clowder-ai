@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
-import { loadCatConfig, toAllCatConfigs } from '../src/config/cat-config-loader.js';
-import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
-import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { sessionChainRoutes } from '../src/routes/session-chain.js';
-import { importExecutionBoundary } from './helpers/import-execution-boundary.js';
+import { loadCatConfig, toAllCatConfigs } from '../../../src/config/cat-config-loader.js';
+import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
+import { ThreadStore } from '../../../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { sessionChainRoutes } from '../../../src/routes/session-chain.js';
+import { importExecutionBoundary } from '../../helpers/import-execution-boundary.js';
+import { localHistoryAccess } from '../../helpers/local-history-access.js';
 
 for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig('../../cat-template.json'))))
   if (!catRegistry.has(id)) catRegistry.register(id, config);
@@ -34,6 +35,7 @@ test('OpenCode list, preflight, native binding and duplicate rejection share the
   await app.register(sessionChainRoutes, {
     threadStore: threads,
     sessionChainStore: sessions,
+    ...localHistoryAccess({ codex: 'codex', 'f322-oc': 'opencode' }),
     resolveImportExecutionBoundary: importExecutionBoundary('/project', 'opencode'),
     inspectLocalSession: async () => metadata,
     listLocalSessions: async () => ({ sessions: [metadata], limited: false }),
@@ -46,12 +48,15 @@ test('OpenCode list, preflight, native binding and duplicate rejection share the
     );
     assert.equal((await app.inject({ url: '/api/local-sessions/f322-oc/ses_original', headers })).statusCode, 200);
     assert.equal((await app.inject({ url: '/api/local-sessions/codex/ses_original', headers })).statusCode, 400);
-    const bound = await app.inject({
-      method: 'PATCH',
-      url: `/api/threads/${thread.id}/sessions/f322-oc/bind`,
-      headers,
-      payload: { cliSessionId: 'ses_original', externalImport: true },
-    });
+    const bind = (cliSessionId: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/threads/${thread.id}/sessions/f322-oc/bind`,
+        headers,
+        payload: { cliSessionId, externalImport: true },
+      });
+    assert.equal((await bind('ses_wrong_shape')).statusCode, 400);
+    const bound = await bind('ses_original');
     assert.equal(bound.statusCode, 200);
     assert.equal(bound.json().session.externalImport.clientId, 'opencode');
     assert.equal((await app.inject({ url: '/api/local-sessions/f322-oc/ses_original', headers })).statusCode, 409);
@@ -74,6 +79,7 @@ test('known Cafe rows are omitted without leaking another user’s bound name', 
   await app.register(sessionChainRoutes, {
     threadStore: threads,
     sessionChainStore: sessions,
+    ...localHistoryAccess(),
     listLocalSessions: async () => ({
       limited: false,
       sessions: [
@@ -105,6 +111,8 @@ test('OpenCode child-session preflight and external binding explain rejection wi
   await app.register(sessionChainRoutes, {
     threadStore,
     sessionChainStore,
+    ...localHistoryAccess({ 'f322-oc': 'opencode' }),
+    resolveImportExecutionBoundary: importExecutionBoundary('/project', 'opencode'),
     inspectLocalSession: async () => {
       throw Object.assign(new Error('Subagent session'), { code: 'SESSION_NOT_TOP_LEVEL' });
     },

@@ -1,12 +1,9 @@
+import { catRegistry, humanSessionFirstLine } from '@cat-cafe/shared';
 import {
-  type CatConfig,
-  catRegistry,
-  humanSessionFirstLine,
-  isLocalSessionId,
-  LOCAL_SESSION_IMPORT_TOOLS,
-  localSessionImportTool,
-} from '@cat-cafe/shared';
-import { type AgentAdapterSessionIdPattern, matchesAgentAdapterSessionId } from '@clowder-ai/agent-contract';
+  type AgentAdapterSessionIdPattern,
+  agentAdapterSessionIdPatternSchema,
+  matchesAgentAdapterSessionId,
+} from '@clowder-ai/agent-contract';
 import type { FastifyInstance } from 'fastify';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -28,29 +25,22 @@ export interface LocalSessionImportOptions {
   ) => Promise<LocalSessionMetadata>;
   listLocalSessions?: (catId: string, limit: number) => Promise<LocalSessionList>;
   supportsLocalSessionRead?: (catId: string, operation: LocalSessionReadOperation) => boolean;
-  localSessionIdPattern?: (catId: string) => Promise<AgentAdapterSessionIdPattern | undefined>;
+  /** Null means the adapter is unavailable; undefined means it has no declared grammar. */
+  localSessionIdPattern?: (catId: string) => Promise<AgentAdapterSessionIdPattern | null | undefined>;
 }
+
+const opaqueSessionIdPattern = agentAdapterSessionIdPatternSchema.parse('^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$');
 
 export function supportsLocalSessionRead(
   options: LocalSessionImportOptions,
-  member: CatConfig,
+  catId: string,
   ...operations: LocalSessionReadOperation[]
 ): boolean {
-  const supports = options.supportsLocalSessionRead;
-  return supports
-    ? operations.every((operation) => supports(member.id, operation))
-    : Boolean(localSessionImportTool(member));
+  return operations.every((operation) => options.supportsLocalSessionRead?.(catId, operation) === true);
 }
 
-export function isReadableLocalSessionId(
-  clientId: string,
-  sessionId: string,
-  pattern?: AgentAdapterSessionIdPattern,
-): boolean {
-  if (pattern) return matchesAgentAdapterSessionId(pattern, sessionId);
-  if (LOCAL_SESSION_IMPORT_TOOLS.some((tool) => tool.clientId === clientId))
-    return isLocalSessionId(clientId, sessionId);
-  return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(sessionId);
+export function isReadableLocalSessionId(sessionId: string, pattern?: AgentAdapterSessionIdPattern | null): boolean {
+  return pattern !== null && matchesAgentAdapterSessionId(pattern ?? opaqueSessionIdPattern, sessionId);
 }
 
 export async function localSessionConflict(
@@ -92,7 +82,7 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
     if (ownerError)
       return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
     const catIds = Object.values(catRegistry.getAllConfigs())
-      .filter((member) => supportsLocalSessionRead(options, member, 'listLocalSessions', 'inspectLocalSession'))
+      .filter(({ id }) => supportsLocalSessionRead(options, id, 'listLocalSessions', 'inspectLocalSession'))
       .map(({ id }) => id);
     return { catIds };
   });
@@ -108,8 +98,8 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
       const cat = catRegistry.tryGet(catId);
       if (
         !cat ||
-        !supportsLocalSessionRead(options, cat.config, 'inspectLocalSession') ||
-        !isReadableLocalSessionId(cat.config.clientId, sessionId, await options.localSessionIdPattern?.(catId))
+        !supportsLocalSessionRead(options, catId, 'inspectLocalSession') ||
+        !isReadableLocalSessionId(sessionId, await options.localSessionIdPattern?.(catId))
       ) {
         return reply.status(400).send({ error: 'Choose a supported local member and a valid native session ID' });
       }
