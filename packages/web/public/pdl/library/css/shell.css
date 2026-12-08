@@ -30,6 +30,9 @@
 .nav-head { height: var(--row-h); display: flex; align-items: center; gap: var(--sp-xs); padding: 0 var(--sp-s) 0 var(--gutter-panel); flex-shrink: 0; }   /* 标题行的起始内边距：区域标题行共用 --gutter-panel */
 .nav-title { flex: 1; }
 .nav:has(> #cafe-nav-scroll) > .nav-head { padding-inline: var(--sp-s) calc(var(--sp-s) + 6px); }
+/* 工作区标题栏与下一行筛选控件共用右边线。 */
+#cafe-nav-scroll > :has(+ .cafe-navbar):has(> button[data-act="toggle"][data-path="cs.navHidden"]:last-child) { padding-inline-end: 0; }
+#cafe-nav-scroll > :has(+ .cafe-navbar) > button[data-act="toggle"][data-path="cs.navHidden"]:last-child { margin-inline-end: 0; inline-size: var(--ctl-s); }
 .btn.btn-icon.panel-toggle { width: var(--ctl-m); height: var(--ctl-m); flex: none; border: 0; }
 .btn.btn-icon.panel-toggle:hover { background: var(--bg-hover); }
 .nav-plugin-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-xs); flex: none; padding: var(--sp-xs) var(--gutter-panel); color: var(--fg-muted); font-size: var(--fs-s); }

@@ -116,7 +116,13 @@
 .lr-aside-swap { display: grid; align-items: center; justify-items: end; min-height: 1lh; }
 .lr-aside-swap > :is(.lr-aside-t, .lr-acts.swap) { grid-area: 1 / 1; }
 .lr-aside-swap > .lr-acts.swap { position: static; transform: none; }
+.nav .cafe-trow[data-swap] { container: sidebar-thread / inline-size; }
 .nav .cafe-trow > .lr-head { min-height: var(--row-h); padding-block: var(--sp-hair); }
+/* 窄行的徽标和右端操作分两层，给标题留出宽度。 */
+@container sidebar-thread (max-width: 260px) {
+  .lr-head:has(> .lr-aside > .lr-aside-b) { column-gap: var(--sp-xs); }
+  .lr-aside:has(> .lr-aside-b) { display: grid; align-content: center; justify-items: end; row-gap: var(--sp-hairline); }
+}
 .nav .cafe-trow > .lr-head > .lr-main { min-width: 0; padding-inline-end: 0; }
 .nav .cafe-trow > .lr-head > .lr-main > .lr-sub {
   display: block;
