@@ -267,11 +267,10 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterRuntimeGrant>[0]):
                   'model_auto_compact_token_limit=' + String(deriveAutoCompactTokenLimit(window)),
                 ]
               : []),
-            ...buildCodexModelCatalogArgs(model, {
-              carrier: 'exec_json',
+            ...(await buildCodexModelCatalogArgs(model, {
+              packageRoot: request.packageRoot,
               nativeContextWindowTokens: window,
-              updatePlanEnabled: false,
-            }),
+            })),
             ...providerArgs,
             ...(speed.kind === 'inherit'
               ? []
@@ -640,11 +639,10 @@ export function grantAgentAdapterCodexExec(
                 `model_auto_compact_token_limit=${String(deriveAutoCompactTokenLimit(window))}`,
               ]
             : []),
-          ...buildCodexModelCatalogArgs(model ?? '', {
-            carrier: 'exec_json',
+          ...(await buildCodexModelCatalogArgs(model, {
+            packageRoot: request.packageRoot,
             nativeContextWindowTokens: window,
-            updatePlanEnabled: false,
-          }),
+          })),
           ...(loopback ? ['-c', 'features.respect_system_proxy=false'] : []),
           ...(authKind === 'oauth'
             ? [
