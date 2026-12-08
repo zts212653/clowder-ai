@@ -3,14 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { isolateKimiTestEnvironment } from './helpers/kimi-test-environment.js';
+import { isolateKimiTestEnvironment } from '../../helpers/kimi-test-environment.js';
 
 after(isolateKimiTestEnvironment());
 
-const { readKimiConfiguredModel, readKimiModelConfigInfo } = await import(
-  '../dist/domains/cats/services/agents/providers/kimi-config.js'
-);
-const { invalidateCliCommand } = await import('../dist/utils/cli-resolve.js');
+const { readKimiConfiguredModel } = await import('../../../dist/domains/cats/services/agents/providers/kimi-config.js');
+const { invalidateCliCommand } = await import('../../../dist/utils/cli-resolve.js');
 
 const ENV_KEYS = [
   'HOME',
@@ -24,8 +22,7 @@ const ENV_KEYS = [
   'CAT_CAFE_MCP_SERVER_PATH',
 ];
 
-const NATIVE_MODEL_CONFIG =
-  'default_model="fixture-native"\n[models."fixture-native"]\ncapabilities=["thinking","image_in"]\nmax_context_size=424242\n';
+const NATIVE_MODEL_CONFIG = 'default_model="fixture-native"\n';
 
 /**
  * A native kimi-code fixture that owns the whole HOME/PATH surface.
@@ -66,18 +63,12 @@ function nativeKimiFixture(t, { config } = {}) {
   return { root, shareDir };
 }
 
-test('native model identity and its metadata come from the selected Kimi configuration', (t) => {
+test('native model identity comes from the selected Kimi configuration', (t) => {
   nativeKimiFixture(t, { config: NATIVE_MODEL_CONFIG });
   assert.equal(readKimiConfiguredModel(), 'fixture-native');
-  assert.deepEqual(readKimiModelConfigInfo('fixture-native'), {
-    defaultThinking: true,
-    capabilities: ['thinking', 'image_in'],
-    maxContextSize: 424242,
-  });
 });
 
-test('native mode preserves unknown model identity and context when its configuration is absent', (t) => {
+test('native mode preserves unknown model identity when its configuration is absent', (t) => {
   nativeKimiFixture(t);
   assert.equal(readKimiConfiguredModel(), undefined);
-  assert.equal(readKimiModelConfigInfo('fixture-native').maxContextSize, undefined);
 });

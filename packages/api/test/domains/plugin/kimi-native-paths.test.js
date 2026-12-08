@@ -4,18 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import {
-  readKimiContextUsedTokens,
-  readKimiModelConfigInfo,
-  resolveKimiConfigPath,
-  resolveKimiShareDir,
-} from '../dist/domains/cats/services/agents/providers/kimi-config.js';
+import { readKimiConfiguredModel } from '../../../dist/domains/cats/services/agents/providers/kimi-config.js';
 import {
   captureKimiMcpConfig,
   prepareKimiMcpConfig,
-} from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { grantKimiCatalog } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { nativeKimiLoginCommand } from '../dist/routes/native-kimi-login.js';
+} from '../../../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { grantKimiCatalog } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { nativeKimiLoginCommand } from '../../../dist/routes/native-kimi-login.js';
+import { resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-native-paths-'));
@@ -25,7 +21,7 @@ function fixture(t) {
   for (const directory of [modern, legacy, osHome]) mkdirSync(directory);
   writeFileSync(
     join(modern, 'config.toml'),
-    'default_model="fixture-v2"\n[models."fixture-v2"]\nmax_context_size=424242\ncapabilities=["thinking"]\n' +
+    'default_model="fixture-v2"\n[models."fixture-v2"]\n' +
       '[providers.fixture]\napi_key="synthetic-secret-not-returned"\n',
   );
   writeFileSync(join(legacy, 'config.toml'), 'default_model="fixture-legacy"\n');
@@ -54,30 +50,30 @@ test('the Kimi catalog honors explicit KIMI_CODE_HOME instead of an old config f
   assert.doesNotMatch(JSON.stringify(catalog), /api_key|refresh_token|synthetic-secret-not-returned/);
 });
 
-test('host paths and model metadata use the modern home before legacy overrides', (t) => {
+test('host paths and model observation use the modern home before legacy overrides', (t) => {
   const { modern, legacy } = fixture(t);
   const env = { KIMI_CODE_HOME: modern, KIMI_SHARE_DIR: legacy, KIMI_CONFIG_FILE: join(legacy, 'config.toml') };
-  assert.equal(resolveKimiShareDir(env), modern);
-  assert.equal(resolveKimiConfigPath(env), join(modern, 'config.toml'));
-  assert.equal(readKimiModelConfigInfo('fixture-v2', env).maxContextSize, 424242);
+  const paths = resolveKimiRuntimePaths(env);
+  assert.deepEqual(paths, { shareDir: modern, configPath: join(modern, 'config.toml') });
+  assert.equal(readKimiConfiguredModel(undefined, paths), 'fixture-v2');
 });
 
 test('retired share/config variables do not redirect Kimi Code paths', (t) => {
   const { legacy, osHome } = fixture(t);
-  assert.equal(resolveKimiShareDir({ KIMI_SHARE_DIR: legacy }), join(osHome, '.kimi-code'));
+  assert.equal(resolveKimiRuntimePaths({ KIMI_SHARE_DIR: legacy }).shareDir, join(osHome, '.kimi-code'));
   assert.equal(
-    resolveKimiConfigPath({ KIMI_CONFIG_FILE: join(legacy, 'other.toml') }),
+    resolveKimiRuntimePaths({ KIMI_CONFIG_FILE: join(legacy, 'other.toml') }).configPath,
     join(osHome, '.kimi-code', 'config.toml'),
   );
-  assert.equal(resolveKimiShareDir(), join(osHome, '.kimi-code'));
+  assert.equal(resolveKimiRuntimePaths({}).shareDir, join(osHome, '.kimi-code'));
 });
 
 test('process modern home is used unless the current invocation explicitly selects another modern home', (t) => {
   const { modern, legacy } = fixture(t);
   process.env.KIMI_CODE_HOME = modern;
-  assert.equal(resolveKimiShareDir(), modern);
-  assert.equal(resolveKimiConfigPath(), join(modern, 'config.toml'));
-  assert.equal(resolveKimiShareDir({ KIMI_CODE_HOME: legacy }), legacy);
+  assert.equal(resolveKimiRuntimePaths({}).shareDir, modern);
+  assert.equal(resolveKimiRuntimePaths({}).configPath, join(modern, 'config.toml'));
+  assert.equal(resolveKimiRuntimePaths({ KIMI_CODE_HOME: legacy }).shareDir, legacy);
 });
 
 test('copyable login guidance binds or clears modern HOME in each supported shell', (t) => {
@@ -98,7 +94,7 @@ test('copyable login guidance binds or clears modern HOME in each supported shel
   }
 });
 
-test('account HOME overrides callback HOME for prepared Kimi metadata and environment', async (t) => {
+test('account HOME overrides callback HOME for prepared Kimi model observation and environment', async (t) => {
   const { modern, legacy, root } = fixture(t);
   const callbackEnv = { CAT_CAFE_CAT_ID: 'fixture', KIMI_CODE_HOME: legacy };
   const accountEnv = { KIMI_CODE_HOME: modern };
@@ -111,12 +107,7 @@ test('account HOME overrides callback HOME for prepared Kimi metadata and enviro
   const lease = await prepareKimiMcpConfig({ callbackEnv, workingDirectory: root, frozenKimiMcpConfig });
   try {
     assert.equal(lease.env.KIMI_CODE_HOME, modern);
-    const sessionId = 'fixture-session';
-    const session = join(modern, 'sessions', 'fixture-workdir', sessionId);
-    mkdirSync(session, { recursive: true });
-    writeFileSync(join(session, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
-    assert.equal(readKimiModelConfigInfo('fixture-v2', merged).maxContextSize, 424242);
-    assert.equal(await readKimiContextUsedTokens(sessionId, merged), 37);
+    assert.equal(readKimiConfiguredModel(undefined, resolveKimiRuntimePaths(lease.env)), 'fixture-v2');
   } finally {
     await lease.dispose();
   }

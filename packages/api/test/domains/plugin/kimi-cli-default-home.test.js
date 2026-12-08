@@ -3,15 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  readKimiConfiguredModel,
-  readKimiContextUsedTokens,
-  readKimiModelConfigInfo,
-} from '../dist/domains/cats/services/agents/providers/kimi-config.js';
-import { grantKimiCatalog } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
-import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
-import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../dist/utils/kimi-cli-runtime.js';
+import { readKimiConfiguredModel } from '../../../dist/domains/cats/services/agents/providers/kimi-config.js';
+import { grantKimiCatalog } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
+import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
 
 function fixture(t, { legacy = false, modernConfig = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-default-home-'));
@@ -36,16 +32,13 @@ function fixture(t, { legacy = false, modernConfig = true } = {}) {
     writeFileSync(file, '#!/bin/sh\nexit 0\n');
     chmodSync(file, 0o755);
   }
-  for (const [directory, alias, window] of [
-    ['.kimi', 'legacy-alias', 12345],
-    ['.kimi-code', 'modern-alias', 45678],
+  for (const [directory, alias] of [
+    ['.kimi', 'legacy-alias'],
+    ['.kimi-code', 'modern-alias'],
   ]) {
     if (directory === '.kimi-code' && !modernConfig) continue;
     mkdirSync(join(root, directory));
-    writeFileSync(
-      join(root, directory, 'config.toml'),
-      `default_model="${alias}"\n[models."${alias}"]\nmax_context_size=${window}\n`,
-    );
+    writeFileSync(join(root, directory, 'config.toml'), `default_model="${alias}"\n[models."${alias}"]\n`);
   }
   for (const command of ['kimi-cli', 'kimi']) invalidateCliCommand(command);
   t.after(() => {
@@ -105,18 +98,8 @@ test('account-specific OS home affects the native default without inventing an a
   assert.deepEqual(env, { HOME: accountHome, USERPROFILE: accountHome });
 });
 
-test('native model and context reads stay on the modern HOME with an obsolete shim present', async (t) => {
+test('native model observation stays on the modern HOME with an obsolete shim present', (t) => {
   const { root } = fixture(t, { legacy: true });
-  const modern = join(root, '.kimi-code');
-  const legacy = join(root, '.kimi');
-  const known = join(modern, 'sessions', 'owned-project', 'owned-session');
-  const stale = join(legacy, 'sessions', 'stale-project', 'legacy-session');
-  for (const directory of [known, stale]) mkdirSync(directory, { recursive: true });
-  writeFileSync(join(known, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
-  writeFileSync(join(stale, 'context.jsonl'), '{"role":"_usage","token_count":999}\n');
-  const paths = resolveKimiRuntimePaths({ KIMI_SHARE_DIR: legacy });
+  const paths = resolveKimiRuntimePaths({ KIMI_SHARE_DIR: join(root, '.kimi') });
   assert.equal(readKimiConfiguredModel(undefined, paths), 'modern-alias');
-  assert.equal(readKimiModelConfigInfo('modern-alias', undefined, paths).maxContextSize, 45678);
-  assert.equal(await readKimiContextUsedTokens('owned-session', undefined, paths), 37);
-  assert.equal(await readKimiContextUsedTokens('legacy-session', undefined, paths), undefined);
 });
