@@ -21,6 +21,8 @@ export interface AgyNativeMcpConfigInput {
   readonly serverNames: readonly string[];
   /** Already resolved through canonical per-cat/project capability discovery. */
   readonly resolvedServers?: Readonly<Record<string, Record<string, unknown>>>;
+  /** Server names contributed by installed plugins; never inferred from a name prefix. */
+  readonly pluginServerNames?: readonly string[];
   readonly callback?: { readonly apiUrl: string; readonly credentialFile: string };
   /** Captured Host-issued member descriptor; never mixed with project/global discovery. */
   readonly memberServer?: NativeMcpServer;
@@ -33,8 +35,8 @@ interface StdioServerConfig {
 }
 
 /** A 17-character alias leaves 42 characters for a tool name under AGY's 64-character limit. */
-export function agyNativeMcpServerName(name: string): string {
-  if (!name.startsWith('plugin__')) return name;
+export function agyNativeMcpServerName(name: string, source?: string): string {
+  if (source !== 'plugin') return name;
   const contribution =
     name
       .split('__')
@@ -45,12 +47,17 @@ export function agyNativeMcpServerName(name: string): string {
   return `p_${contribution}_${digest}`;
 }
 
-function materializeResolvedServers(resolved: NonNullable<AgyNativeMcpConfigInput['resolvedServers']>) {
+function materializeResolvedServers(
+  resolved: NonNullable<AgyNativeMcpConfigInput['resolvedServers']>,
+  pluginServerNames?: readonly string[],
+) {
+  const pluginNames = new Set(pluginServerNames ?? []);
   const servers = new Map<string, Record<string, unknown>>();
   for (const [name, entry] of Object.entries(resolved)) {
-    const providerName = agyNativeMcpServerName(name);
-    // A direct workspace name cannot shadow a managed plugin's generated alias.
-    if (providerName === name && servers.has(providerName)) continue;
+    const isPlugin = pluginNames.has(name);
+    const providerName = agyNativeMcpServerName(name, isPlugin ? 'plugin' : undefined);
+    // A non-plugin workspace name cannot shadow a managed plugin's generated alias.
+    if (!isPlugin && servers.has(providerName)) continue;
     // The upstream remote transport uses serverUrl, not Claude's type/url envelope.
     if (entry.type === 'http' && typeof entry.url === 'string') {
       const { type: _type, url, ...rest } = entry;
@@ -161,7 +168,7 @@ export function materializeAgyNativeMcpConfig(input: AgyNativeMcpConfigInput): s
         [member.name]: { command: member.command, args: member.args, cwd: member.workingDirectory, env: member.env },
       }
     : input.resolvedServers
-      ? materializeResolvedServers(input.resolvedServers)
+      ? materializeResolvedServers(input.resolvedServers, input.pluginServerNames)
       : Object.fromEntries(
           [...new Set(input.serverNames)]
             .sort()
