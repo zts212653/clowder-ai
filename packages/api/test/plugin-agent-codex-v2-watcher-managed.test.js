@@ -22,10 +22,7 @@ const identity = { userId: 'watched-user', workspaceId: 'watched-workspace' };
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fixture = Symbol.for('clowder.test.watcher-managed-oauth');
 const windows = { skip: process.platform !== 'win32' };
-const canaryUrl = new URL(
-  '../dist/config/native-accounts/codex-app-server-session.js',
-  import.meta.url,
-);
+const canaryUrl = new URL('../dist/config/native-accounts/codex-app-server-session.js', import.meta.url);
 
 function resolveTransport(canary, invoke) {
   const { admission, declaration } = officialAgentArchiveFixture(pluginId, contributionId);

@@ -8,10 +8,10 @@ import {
 } from '../../../../../utils/cli-process-ownership.js';
 import { currentWindowsApiJob, type WindowsJobOwnerRecord } from '../../../../../utils/windows-job-owner.js';
 import {
+  isNativeTurnRetiredFromSnapshot,
   NativeProfileBusyError,
   type NativeProfileLeaseLayout,
   type NativeProfileTurnScope,
-  isNativeTurnRetiredFromSnapshot,
   nativeTurnEnvironmentMarkers,
   openNativeTurnStore,
   type ProfileTurnOwner,

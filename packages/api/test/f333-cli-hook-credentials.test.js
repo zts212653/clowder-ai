@@ -8,8 +8,8 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { resolveModeFilePath } from '../../../.claude/hooks/f236-anchor-posttool.mjs';
 import { originFromEnvironment } from '../../../scripts/lib/worktree-origin.mjs';
-import { findGitBashPath } from '../dist/utils/cli-spawn-win.js';
 import { buildChildEnv } from '../dist/utils/cli-spawn.js';
+import { findGitBashPath } from '../dist/utils/cli-spawn-win.js';
 
 const hook = resolve('../../.claude/hooks/f24-compaction.mjs');
 const bash = process.platform === 'win32' ? (findGitBashPath() ?? 'bash') : '/bin/bash';

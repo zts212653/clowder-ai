@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCatId } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { codexNativeImageOutputs } from '../../src/domains/collaborative-content/modification/media-publication/codex-native-image-origin.js';
 import { publishGeneratedImage } from '../../src/domains/cats/services/agents/providers/generated-image-publication.js';
 import { CliRawArchive } from '../../src/domains/cats/services/session/CliRawArchive.js';
+import { codexNativeImageOutputs } from '../../src/domains/collaborative-content/modification/media-publication/codex-native-image-origin.js';
 import { mediaMessageFixture } from './media-message-fixture.js';
 
 export async function mediaPublicationFixture(

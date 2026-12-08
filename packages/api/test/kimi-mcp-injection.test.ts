@@ -8,9 +8,9 @@ import { dirname, join } from 'node:path';
 import { mock, type TestContext, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { captureKimiMcpFixture, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { buildChildEnv } from '../src/utils/cli-spawn.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { captureKimiMcpFixture, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'kimi-mcp-injection-'));

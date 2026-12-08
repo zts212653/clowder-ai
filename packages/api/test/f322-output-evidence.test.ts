@@ -31,10 +31,17 @@ function project(payloads: Record<string, unknown>[]) {
 }
 
 test('separate Worker message, channel and completion persist without a stored message ID', () => {
-  const messages = ['You，', '我查完了。'].map((text, index) => nativeOutput({
-    runtimeSessionId: identity.runtimeSessionId, turnId: identity.turnId, catId: 'codex-sol',
-    itemId: index ? 'second' : 'first', channel: index ? 'final' : 'commentary', text, prefix: index === 1,
-  }));
+  const messages = ['You，', '我查完了。'].map((text, index) =>
+    nativeOutput({
+      runtimeSessionId: identity.runtimeSessionId,
+      turnId: identity.turnId,
+      catId: 'codex-sol',
+      itemId: index ? 'second' : 'first',
+      channel: index ? 'final' : 'commentary',
+      text,
+      prefix: index === 1,
+    }),
+  );
   assert.deepEqual(messages[0]?.outputMessage, {
     ...identity,
     channel: 'commentary',

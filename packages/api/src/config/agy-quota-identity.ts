@@ -1,6 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { builtinAccountIdForClient, type CatConfig, type ExecutionAccountSnapshot } from '@cat-cafe/shared';
-import { resolveAgyProfileHome } from './native-accounts/agy-profile-home.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { type RuntimeProviderProfile, resolveByAccountRef } from './account-resolver.js';
@@ -14,6 +13,7 @@ import {
 } from './agy-oauth-payload-digest.js';
 import { resolveCatCatalogPath } from './cat-catalog-store.js';
 import { loadCatConfig, toAllCatConfigs } from './cat-config-loader.js';
+import { resolveAgyProfileHome } from './native-accounts/agy-profile-home.js';
 
 export type AgyKeychainIdentityInspector = (profileHome: string) => Promise<string | undefined> | string | undefined;
 
@@ -123,7 +123,10 @@ function selectBoundGoogleCandidates(catalog: ReturnType<typeof loadCatConfig>, 
   return active.length > 0 ? active : bound;
 }
 
-function collectCandidateHomes(candidates: readonly CatConfig[], usesKeychain: boolean):
+function collectCandidateHomes(
+  candidates: readonly CatConfig[],
+  usesKeychain: boolean,
+):
   | { ok: true; primaryTarget: AgyQuotaSampleTarget; uniqueHomes: string[] }
   | { ok: false; target?: AgyQuotaSampleTarget } {
   const uniqueHomes: string[] = [];

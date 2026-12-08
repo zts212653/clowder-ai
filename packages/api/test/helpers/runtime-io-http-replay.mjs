@@ -10,7 +10,6 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { getMemoizedMcpHostVersion } from '../../dist/scripts/f286-schema-delivery/probe.js';
 import { CanonicalTasteMemoryCueSource } from '../../dist/domains/memory/cue/sources/TasteMemoryCueSource.js';
 import {
   HostInventoryControlPlane,
@@ -22,6 +21,7 @@ import { FileTasteRepository } from '../../dist/domains/taste/services/TasteRepo
 import { PromptCaptureStore } from '../../dist/infrastructure/debug/prompt-capture-store.js';
 import { loadEvalHubSummaryAsync } from '../../dist/infrastructure/harness-eval/hub/eval-hub-read-model.js';
 import { fetchAndCreateMainReader } from '../../dist/infrastructure/harness-eval/publish-verdict/publication/replay-detection.js';
+import { getMemoizedMcpHostVersion } from '../../dist/scripts/f286-schema-delivery/probe.js';
 import { manifest } from '../plugin-official-package-installer.fixture.js';
 
 const exec = promisify(execFile);

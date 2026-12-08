@@ -202,5 +202,8 @@ test('fork keeps a busy source on its current native session without dispatching
   });
   assert.equal(response.statusCode, 409);
   assert.equal(response.json().code, 'NATIVE_SESSION_BUSY');
-  assert.equal(calls.some((call) => call.kind === 'fork'), false);
+  assert.equal(
+    calls.some((call) => call.kind === 'fork'),
+    false,
+  );
 });

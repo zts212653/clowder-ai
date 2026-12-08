@@ -16,6 +16,7 @@ import {
 } from '../../../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
 import { codexV2OAuthBindings } from '../../../src/config/native-accounts/codex-app-server-history-owner.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import { readCodexV2OAuthScope } from '../../../src/config/native-accounts/codex-managed-app-server-scope.js';
 import {
   planOrdinaryCodexProcess,
@@ -24,7 +25,6 @@ import {
 import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-accounts/codex-ordinary-native-profile.js';
 import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
 import { createAgentInteractionPort } from '../../../src/domains/plugin/declared/agent-adapter/agent-interaction-port.js';
-import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
 import { loadCodexFixturePackage, signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';

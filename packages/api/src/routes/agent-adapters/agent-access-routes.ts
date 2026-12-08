@@ -13,7 +13,6 @@ import { sessionImplementationKey } from '../../domains/cats/services/agents/ses
 import { parsePluginAgentRef } from '../../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { findDshAdapterDesktop } from '../../utils/dsh-desktop-launch.js';
 import {
   dshDesktopAdapterRef,
   matchesOfficialAgentCatalog,
@@ -22,6 +21,7 @@ import {
 import type { InventoryAuthority, PluginInventoryStore } from '../../domains/plugin/host-inventory/ports.js';
 import type { PluginInstanceRecord } from '../../domains/plugin/host-inventory/types.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
+import { findDshAdapterDesktop } from '../../utils/dsh-desktop-launch.js';
 import { requestLifetime } from '../plugin/plugin-webhook-forwarding-routes.js';
 import { pluginAccessError, requirePluginReadAccess } from '../plugin-access-guards.js';
 import { readRegisteredAcpCandidates } from './registered-acp-discovery.js';

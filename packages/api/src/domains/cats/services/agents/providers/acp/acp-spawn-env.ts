@@ -1,10 +1,10 @@
-import { resolveMemberEnvironment } from '../../../../../../config/member-environment.js';
 import {
   BUILTIN_ENV_MAPS,
   extractUserEnvTemplates,
   hasSupportedEnvTemplate,
   resolveEnvMap,
 } from '../../../../../../config/account-environment-templates.js';
+import { resolveMemberEnvironment } from '../../../../../../config/member-environment.js';
 
 export interface AcpProcessEnvAccount {
   id: string;

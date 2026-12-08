@@ -4,7 +4,9 @@ import { before, test } from 'node:test';
 import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
 
 let controls;
-before(async (t) => { controls = await setupCodexNativeControls(t); });
+before(async (t) => {
+  controls = await setupCodexNativeControls(t);
+});
 
 class Inbox {
   #values = [];
@@ -128,12 +130,14 @@ test('status reads authoritative groups independently and keeps provider list di
   const result = await controls.invoke('status', { sessionId: 'native-source', cwd: '/tmp/project' }, fixture);
 
   assert.deepEqual(result.thread, { availability: 'available', status: 'idle', canAcceptDirectInput: true });
-  assert.deepEqual(result.capabilities, { availability: 'available',
+  assert.deepEqual(result.capabilities, {
+    availability: 'available',
     imageGeneration: true,
     namespaceTools: false,
     webSearch: true,
   });
-  assert.deepEqual(result.permissionProfiles, { availability: 'available',
+  assert.deepEqual(result.permissionProfiles, {
+    availability: 'available',
     activeId: null,
     profiles: [
       { id: ':workspace', allowed: true },
@@ -142,7 +146,8 @@ test('status reads authoritative groups independently and keeps provider list di
   });
   assert.deepEqual(result.account, { availability: 'available', authenticated: true, kind: 'chatgpt', plan: 'pro' });
   assert.deepEqual(result.rateLimits, { availability: 'unavailable', reason: 'provider_request_failed' });
-  assert.deepEqual(result.nativeThreadList, { availability: 'available',
+  assert.deepEqual(result.nativeThreadList, {
+    availability: 'available',
     count: 2,
     boundThreadPresent: true,
     hasMore: true,

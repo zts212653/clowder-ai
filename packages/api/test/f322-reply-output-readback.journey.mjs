@@ -35,7 +35,10 @@ function* observedChildren(events, metadata) {
   for (const semanticEvent of events) {
     metadata.subexecutionEvents = [...metadata.subexecutionEvents, semanticEvent];
     yield {
-      type: 'provider_signal', catId: 'codex', semanticEvent, timestamp: semanticEvent.occurredAt,
+      type: 'provider_signal',
+      catId: 'codex',
+      semanticEvent,
+      timestamp: semanticEvent.occurredAt,
       metadata: { ...metadata },
     };
   }
@@ -49,8 +52,17 @@ function observedService(events) {
         ['process', 'commentary', '检查 **日志** 🐾。'],
         ['answer', 'final', '保留 **答案段** 🐾。\n\n第二段完整回答。'],
       ]) {
-        yield { ...nativeOutput({ text, itemId: id, channel, runtimeSessionId: 'native-readback',
-          turnId: 'native-turn', prefix: id === 'answer' }), metadata: { ...metadata } };
+        yield {
+          ...nativeOutput({
+            text,
+            itemId: id,
+            channel,
+            runtimeSessionId: 'native-readback',
+            turnId: 'native-turn',
+            prefix: id === 'answer',
+          }),
+          metadata: { ...metadata },
+        };
         if (id === 'process') {
           yield { type: 'tool_use', catId: 'codex', toolName: 'read', toolUseId: 'readback-pair', timestamp: 2 };
           yield { type: 'tool_result', catId: 'codex', toolUseId: 'readback-pair', content: 'ok', timestamp: 3 };

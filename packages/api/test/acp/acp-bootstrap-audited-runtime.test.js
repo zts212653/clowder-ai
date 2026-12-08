@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { test } from 'node:test';
-import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { verifyAcpBootstrap } from '../../dist/config/acp-bootstrap/acp-bootstrap-context.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 
 const provider = 'dsh';
 test(

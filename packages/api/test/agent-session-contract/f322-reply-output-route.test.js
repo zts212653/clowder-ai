@@ -47,8 +47,13 @@ function fixture(nativeProducer = false, childFrames = [], childBeforeText = fal
           };
         for (const semanticEvent of childFrames) {
           metadata.subexecutionEvents = [...metadata.subexecutionEvents, semanticEvent];
-          yield { type: 'provider_signal', catId: 'codex', semanticEvent, timestamp: semanticEvent.occurredAt,
-            metadata: { ...metadata } };
+          yield {
+            type: 'provider_signal',
+            catId: 'codex',
+            semanticEvent,
+            timestamp: semanticEvent.occurredAt,
+            metadata: { ...metadata },
+          };
         }
         if (childBeforeText)
           yield {
@@ -490,9 +495,13 @@ for (const [name, route] of [
             };
         }
         yield withNativeSignatureRemoval(
-          nativeOutput({ text: body, itemId: 'answer', channel: 'final' }), '\n\n' + signature,
+          nativeOutput({ text: body, itemId: 'answer', channel: 'final' }),
+          '\n\n' + signature,
         );
-        yield finalizedSignature({ text: signature, basis: inherited ? 'provider_observed_fallback' : 'runtime_canonical' });
+        yield finalizedSignature({
+          text: signature,
+          basis: inherited ? 'provider_observed_fallback' : 'runtime_canonical',
+        });
         yield { type: 'done', catId: 'codex', timestamp: Date.now() };
       };
       for await (const event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) live.push(event);
@@ -522,7 +531,10 @@ for (const [name, route] of [
             timestamp: Date.now(),
           };
         for (const [index, delta] of Array.from(answer).entries()) {
-          yield { ...nativeOutput({ text: delta, itemId: 'answer', channel: 'unknown', complete: false }), timestamp: Date.now() };
+          yield {
+            ...nativeOutput({ text: delta, itemId: 'answer', channel: 'unknown', complete: false }),
+            timestamp: Date.now(),
+          };
           if (interleaved && index === 0)
             yield {
               type: 'tool_result',
@@ -587,9 +599,6 @@ for (const [name, route] of [
     }
     assert.equal(drafts[0]?.content, '');
     assert.equal(drafts[0]?.metadata?.subexecutionEvents.length, 1);
-    assert.deepEqual(
-      drafts[3]?.metadata?.subexecutionEvents,
-      frames,
-    );
+    assert.deepEqual(drafts[3]?.metadata?.subexecutionEvents, frames);
   });
 }

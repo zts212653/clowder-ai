@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import sharp from 'sharp';
 import type { RichMediaGalleryBlock } from '@cat-cafe/shared';
 import type { AgentAdapterLaunchPlan } from '@clowder-ai/agent-contract';
+import sharp from 'sharp';
+import { publishGeneratedImage } from '../src/domains/cats/services/agents/providers/generated-image-publication.js';
 import {
   codexImageOriginEnvelope,
   codexNativeImageOutputs,
 } from '../src/domains/collaborative-content/modification/media-publication/codex-native-image-origin.js';
-import { publishGeneratedImage } from '../src/domains/cats/services/agents/providers/generated-image-publication.js';
 import { createAgentGeneratedImagePort } from '../src/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 
 const plan = {

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
 } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { readSessionContractSettings } from '../../dist/domains/cats/services/agents/session-contract/session-contract-settings.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { collect, FakeSessionProvider, options } from './fake-session-provider.js';
 
 class GenericCliFixture {

@@ -40,7 +40,7 @@ export function isCodexProviderFile(filename) {
   return /^(?:Codex|(?:agent-adapter-)?codex-).*\.tsx?$/.test(filename);
 }
 
-const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
+const PROVIDERS_DIR = 'packages/api/src/config/native-accounts';
 
 /** Load the TypeScript compiler; throw on failure so we can fail-CLOSED. */
 export function loadTypescript() {

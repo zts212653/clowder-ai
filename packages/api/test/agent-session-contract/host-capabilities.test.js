@@ -4,7 +4,6 @@ import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { resolveInvocationCapacitySnapshot } from '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { InvocationServiceScope } from '../../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { assertToolExecutionPolicySupported } from '../../dist/domains/cats/services/agents/invocation/tool-execution-policy.js';
-import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import {
   AcpSessionProvider,
   createRefreshingAcpSessionProvider,
@@ -12,6 +11,7 @@ import {
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
 const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };

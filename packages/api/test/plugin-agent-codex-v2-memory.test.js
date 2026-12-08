@@ -5,12 +5,12 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import {
   planCodexV2WatcherProcess,
   readCodexV2WatcherScope,
 } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
 import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
-import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 

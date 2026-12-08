@@ -6,14 +6,19 @@ import { setupCodexNativeControls } from '../../helpers/codex-native-control-fix
 const pluginId = 'official.agent-codex';
 const sessionId = 'native-thread-1';
 let controls;
-before(async (t) => { controls = await setupCodexNativeControls(t); });
+before(async (t) => {
+  controls = await setupCodexNativeControls(t);
+});
 
 function compact(wire, timeoutMs = 1_000) {
   return controls.invoke('compact', { sessionId }, { wire, timeoutMs });
 }
 
 test('the verified Codex archive projects the current control connection and revokes a disabled activation', async (t) => {
-  assert.equal((await controls.manager.get(pluginId)).plugin.packageDigest, BUNDLED_PACKAGE_ARCHIVES[pluginId].packageDigest);
+  assert.equal(
+    (await controls.manager.get(pluginId)).plugin.packageDigest,
+    BUNDLED_PACKAGE_ARCHIVES[pluginId].packageDigest,
+  );
   let controlCalls = 0;
   const invokeGoal = () =>
     controls.dispatch('goal', { sessionId, request: { action: 'get' } }, t.signal, {
@@ -34,9 +39,13 @@ test('the verified Codex archive projects the current control connection and rev
   const revoke = await setupCodexNativeControls(t);
   const admitted = revoke.dispatch;
   await revoke.setEnabled(pluginId, false);
-  assert.throws(() => admitted('goal', { sessionId }, t.signal, {
-    withControlConnection: () => assert.fail('disabled activation must not reach the connection'),
-  }), /Agent control activation changed/);
+  assert.throws(
+    () =>
+      admitted('goal', { sessionId }, t.signal, {
+        withControlConnection: () => assert.fail('disabled activation must not reach the connection'),
+      }),
+    /Agent control activation changed/,
+  );
   assert.equal(controlCalls, 1);
 });
 
@@ -120,7 +129,10 @@ test('native session control filters notifications and completes only after prov
   assert.equal(consumed, false);
   inbox.push({ id: writes.find(({ method }) => method === 'thread/compact/start').id, result: {} });
   const observation = await settled;
-  assert.equal(observation.eventId, 'context-compaction:codex:app_server:native-thread-1:compact-turn-1:compact-item-1');
+  assert.equal(
+    observation.eventId,
+    'context-compaction:codex:app_server:native-thread-1:compact-turn-1:compact-item-1',
+  );
   assert.doesNotMatch(JSON.stringify(observation), /hidden-fixture/);
   assert.deepEqual(
     writes.filter((message) => typeof message.method === 'string').map((message) => message.method),
@@ -144,10 +156,7 @@ test('native session control refuses to compact when rejoin returns a different 
     terminate: async () => inbox.close(),
   };
 
-  await assert.rejects(
-    compact(wire, 300),
-    /authoritative_compaction_rejoin_mismatch/,
-  );
+  await assert.rejects(compact(wire, 300), /authoritative_compaction_rejoin_mismatch/);
   assert.deepEqual(methods, ['initialize', 'initialized', 'thread/resume']);
 });
 
@@ -176,10 +185,7 @@ test('native session control rejects a compaction minted for another runtime', a
     terminate: async () => inbox.close(),
   };
 
-  await assert.rejects(
-    compact(wire, 100),
-    /authoritative_compaction_observation_timeout/,
-  );
+  await assert.rejects(compact(wire, 100), /authoritative_compaction_observation_timeout/);
 });
 
 test('native session control settles and releases the wire when the provider stream closes during initialize', async () => {
@@ -195,13 +201,7 @@ test('native session control settles and releases the wire when the provider str
     terminate: async () => {},
   };
 
-  await assert.rejects(
-    Promise.race([
-      compact(wire, 200),
-      rejectAfter(1000),
-    ]),
-    /authoritative_compaction_stream_closed/,
-  );
+  await assert.rejects(Promise.race([compact(wire, 200), rejectAfter(1000)]), /authoritative_compaction_stream_closed/);
   assert.equal(closeCalls, 1);
 });
 
@@ -219,10 +219,7 @@ test('native session control deadline covers an initialize request that never an
   };
 
   await assert.rejects(
-    Promise.race([
-      compact(wire, 200),
-      rejectAfter(1000),
-    ]),
+    Promise.race([compact(wire, 200), rejectAfter(1000)]),
     /authoritative_compaction_observation_timeout/,
   );
   assert.equal(closeCalls, 1);

@@ -57,7 +57,11 @@ async function createClaudeEventService(t) {
   t.after(() => service.releaseAll('fixture-close'));
   return {
     invoke(prompt, options) {
-      return service.invoke(prompt, { ...options, hostSessionId: 'fixture-1272-session', workingDirectory: projectRoot });
+      return service.invoke(prompt, {
+        ...options,
+        hostSessionId: 'fixture-1272-session',
+        workingDirectory: projectRoot,
+      });
     },
   };
 }

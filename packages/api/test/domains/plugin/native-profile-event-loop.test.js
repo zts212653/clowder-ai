@@ -6,8 +6,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { acquireProfileTurn, waitForProfileTurn } from '../../helpers/native-profile-lease-fixture.js';
 import { cleanupDurableManagedGateAttempt } from '../../../dist/infrastructure/managed-runner-durable-attempt.js';
+import { acquireProfileTurn, waitForProfileTurn } from '../../helpers/native-profile-lease-fixture.js';
 
 test('waiting for a known live Native owner never synchronously enumerates the host', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'native-loop-'));

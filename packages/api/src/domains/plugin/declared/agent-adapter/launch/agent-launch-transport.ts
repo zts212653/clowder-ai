@@ -19,12 +19,12 @@ import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
 } from '../../../../../config/capabilities/agent-mcp/acp-mcp-materialization.js';
-import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
 import { writeSessionCredentialFile } from '../../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
 } from '../../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
+import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
 import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';

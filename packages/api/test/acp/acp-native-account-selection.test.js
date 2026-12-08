@@ -47,11 +47,12 @@ for (const source of ['native-whitespace', 'legacy-to-native']) {
       authType: 'oauth',
       envVars: { HOME: join(root, 'app-account-home') },
     });
-    const build = (member) => configuredAcpMemberForAdmission(t, {
-      projectRoot: root,
-      config: member,
-      model: 'fixture-model',
-    });
+    const build = (member) =>
+      configuredAcpMemberForAdmission(t, {
+        projectRoot: root,
+        config: member,
+        model: 'fixture-model',
+      });
     let preparedHome;
     t.mock.method(AcpClient.prototype, 'initialize', async function () {
       preparedHome = this.config.preparedEnv.HOME;

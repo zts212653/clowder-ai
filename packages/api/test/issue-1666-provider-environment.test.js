@@ -9,8 +9,8 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexCliAccount } from '../dist/config/codex-account-environment.js';
-import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
+import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import {

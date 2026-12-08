@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 import { auditedWindowsAcpStartup } from '../../dist/config/acp-bootstrap/acp-bootstrap-startup-policy.js';
 import { dshDesktopL0Compatibility } from '../../dist/utils/dsh-desktop-launch.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 const selection = '["deepseek-official","deepseek-flash"]';
 

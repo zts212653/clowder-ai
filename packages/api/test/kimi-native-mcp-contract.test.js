@@ -5,10 +5,9 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 import { nativeLoaders, nativeSchemas } from './helpers/kimi-native-contract.js';
-import { kimiNativeFixture, managedCapability } from './helpers/kimi-native-fixture.js';
+import { kimiNativeFixture, managedCapability, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
 const transports = {
   stdio: { command: 'never-executed', args: ['--no-spawn'] },

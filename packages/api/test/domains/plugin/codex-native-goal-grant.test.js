@@ -4,7 +4,9 @@ import { before, test } from 'node:test';
 import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
 
 let controls;
-before(async (t) => { controls = await setupCodexNativeControls(t); });
+before(async (t) => {
+  controls = await setupCodexNativeControls(t);
+});
 
 class Inbox {
   #values = [];
@@ -128,10 +130,14 @@ test('native goal control rejects malformed provider goal responses', async () =
     return originalWrite(message);
   };
   await assert.rejects(
-    controls.invoke('goal', {
-      sessionId: 'native-thread-1',
-      request: { action: 'set', objective: 'Ship Phase C', status: 'active' },
-    }, fixture),
+    controls.invoke(
+      'goal',
+      {
+        sessionId: 'native-thread-1',
+        request: { action: 'set', objective: 'Ship Phase C', status: 'active' },
+      },
+      fixture,
+    ),
     /authoritative_native_goal_response_invalid/,
   );
 });

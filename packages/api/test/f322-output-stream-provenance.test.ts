@@ -173,8 +173,15 @@ for (const toolAfter of ['first delta', 'all deltas']) {
     const body = '结论一\n\n结论二';
     const { projection, delta, complete, emit } = stream();
     delta('answer', '结论一');
-    const tool = { type: 'tool_result', catId: 'codex61-sol', toolUseId: 'pending', toolName: 'bash',
-      content: 'build', timestamp: 2, toolResultStatus: 'ok' } as const;
+    const tool = {
+      type: 'tool_result',
+      catId: 'codex61-sol',
+      toolUseId: 'pending',
+      toolName: 'bash',
+      content: 'build',
+      timestamp: 2,
+      toolResultStatus: 'ok',
+    } as const;
     if (toolAfter === 'first delta') emit(tool);
     delta('answer', `\n\n结论二\n\n${signature}`);
     if (toolAfter === 'all deltas') emit(tool);
@@ -194,9 +201,15 @@ test('serialized completion metadata cannot assert a producer-only signature rem
   const { projection, delta, emit } = stream();
   delta('answer', `${body}\n\n${signature}`);
   projection.tool({ id: 'result', type: 'tool_result', executionRef: 'child', label: 'build', timestamp: 2 });
-  const completion = withNativeSignatureRemoval(nativeOutput({
-    itemId: 'answer', channel: 'final', text: body, catId: 'codex61-sol',
-  }), `\n\n${signature}`);
+  const completion = withNativeSignatureRemoval(
+    nativeOutput({
+      itemId: 'answer',
+      channel: 'final',
+      text: body,
+      catId: 'codex61-sol',
+    }),
+    `\n\n${signature}`,
+  );
   // Even a same-named string field after JSON cannot borrow the private fact.
   emit(JSON.parse(JSON.stringify({ ...completion, nativeSignatureSuffix: `\n\n${signature}` })) as AgentMessage);
   const result = projection.snapshot();

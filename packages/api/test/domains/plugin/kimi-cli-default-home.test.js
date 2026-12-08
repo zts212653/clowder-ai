@@ -3,10 +3,10 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
+import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 
 function fixture(t, { legacy = false, modernConfig = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-default-home-'));

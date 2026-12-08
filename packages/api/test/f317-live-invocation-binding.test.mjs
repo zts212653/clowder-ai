@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { invokeSingleCat } from '../src/domains/cats/services/agents/invocation/invoke-single-cat.ts';
 import { createCodexAppServerTransport } from '../src/config/native-accounts/codex-app-server-session.ts';
+import { invokeSingleCat } from '../src/domains/cats/services/agents/invocation/invoke-single-cat.ts';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 let directory;

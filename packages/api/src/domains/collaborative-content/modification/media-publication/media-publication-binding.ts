@@ -4,7 +4,6 @@ import { basename, extname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContentModificationRecord, RespondWithMediaVersion, TurnExecutionRecord } from '@cat-cafe/shared';
 import { IMAGE_MIME_BY_EXTENSION, MAX_IMAGE_FILE_SIZE } from '../../../../utils/image-storage.js';
-import type { CodexNativeImageEvidenceReader } from './CodexNativeImageEvidenceReader.js';
 import { generatedImagePublicationLocation } from '../../../cats/services/agents/providers/generated-image-publication.js';
 import {
   deriveGrowingSourceMessageRevision,
@@ -18,6 +17,7 @@ import type { PublishedMediaService } from '../../../video-studio/content-owner/
 import { currentReviewModification } from '../../artifact-review/modification-request-reference.js';
 import { reviewAuthorityState } from '../../artifact-review/review-authority.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';
+import type { CodexNativeImageEvidenceReader } from './CodexNativeImageEvidenceReader.js';
 import { sameAudience, witnessedPublicationCaller } from './media-publication-caller.js';
 import type { MediaPublicationReturnIntent } from './media-publication-return.js';
 import { readModificationSourceExecution } from './source-execution.js';

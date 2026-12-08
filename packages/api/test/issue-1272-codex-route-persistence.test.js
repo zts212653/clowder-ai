@@ -13,8 +13,10 @@ function createOutputService(canonical = true) {
         const content = `${index || !canonical ? '\n\n' : ''}第 ${index + 1} 段不同进度。`;
         yield { type: 'text', catId: CAT, content, timestamp: 2 };
       }
-      yield finalizedSignature({ text: '[砚砚/gpt-5.6-sol🐾]',
-        basis: canonical ? 'runtime_canonical' : 'provider_observed_fallback' });
+      yield finalizedSignature({
+        text: '[砚砚/gpt-5.6-sol🐾]',
+        basis: canonical ? 'runtime_canonical' : 'provider_observed_fallback',
+      });
       yield { type: 'done', catId: CAT, timestamp: Date.now() };
     },
   };

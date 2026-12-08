@@ -8,7 +8,13 @@ import { resolveAgyProfileHome } from '../dist/config/native-accounts/agy-profil
 test('saved AGY login and quota resolve the same isolated member profile', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-profile-home-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const profile = { enabled: true, carrier: 'native', model: 'fixture-model', homeRoot: root, profileId: 'saved-member' };
+  const profile = {
+    enabled: true,
+    carrier: 'native',
+    model: 'fixture-model',
+    homeRoot: root,
+    profileId: 'saved-member',
+  };
   const expected = join(root, 'saved-member');
   assert.equal(resolveAgyProfileHome('role', profile, true), expected);
   assert.equal(existsSync(expected), false);

@@ -3,7 +3,9 @@ import { before, test } from 'node:test';
 import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
 
 let controls;
-before(async (t) => { controls = await setupCodexNativeControls(t); });
+before(async (t) => {
+  controls = await setupCodexNativeControls(t);
+});
 
 const sessionId = 'native-thread-1';
 

@@ -7,10 +7,8 @@ import { test } from 'node:test';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
 import { buildAgyDataReceiverCommand } from '../../../scripts/lib/agy-data-input-contract.mjs';
 
-const bridgeUrl = new URL(
-  '../dist/domains/plugin/declared/agent-adapter/agent-approval-bridge.js',
-  import.meta.url,
-).href;
+const bridgeUrl = new URL('../dist/domains/plugin/declared/agent-adapter/agent-approval-bridge.js', import.meta.url)
+  .href;
 const probe = `
   import assert from 'node:assert/strict';
   const { startAgentApprovalBridge } = await import(process.argv[1]);

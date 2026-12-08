@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { captureKimiMcpFixture, prepareKimiMcpFixture } from '../../helpers/kimi-native-fixture.js';
-import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { nativeKimiLoginCommand } from '../../../dist/routes/native-kimi-login.js';
 import { resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
+import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
+import { captureKimiMcpFixture, prepareKimiMcpFixture } from '../../helpers/kimi-native-fixture.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-native-paths-'));

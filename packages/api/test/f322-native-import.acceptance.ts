@@ -3,9 +3,9 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
-import { createDirectJsonRpcSession } from '../src/infrastructure/managed-runner/direct-json-rpc-session.js';
 import type { LocalSessionMetadata } from '../src/domains/cats/services/types.js';
+import { createDirectJsonRpcSession } from '../src/infrastructure/managed-runner/direct-json-rpc-session.js';
+import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 import { setupCodexNativeControls } from './helpers/codex-native-control-fixture.js';
 
 test('the bundled adapter refuses a locked native import and rejoins the original thread after release', async (t) => {
@@ -50,9 +50,15 @@ test('the bundled adapter refuses a locked native import and rejoins the origina
       await completed;
       const other = await createDirectJsonRpcSession({ ...options, invocationId: 'f322-conflicting-import' });
       try {
-        await controls.invoke('inspectLocalSession', { sessionId: id }, {
-          wire: other, timeoutMs: 10_000, signal: t.signal,
-        });
+        await controls.invoke(
+          'inspectLocalSession',
+          { sessionId: id },
+          {
+            wire: other,
+            timeoutMs: 10_000,
+            signal: t.signal,
+          },
+        );
         throw new Error('Expected a live writer conflict');
       } catch (error) {
         assert.equal((error as { code?: string }).code, 'SESSION_ACTIVE_WRITER');
@@ -62,9 +68,15 @@ test('the bundled adapter refuses a locked native import and rejoins the origina
     },
   });
   const unlocked = await createDirectJsonRpcSession({ ...options, invocationId: 'f322-unlocked-import' });
-  const metadata = await controls.invoke('inspectLocalSession', { sessionId: id }, {
-    wire: unlocked, timeoutMs: 10_000, signal: t.signal,
-  }) as LocalSessionMetadata;
+  const metadata = (await controls.invoke(
+    'inspectLocalSession',
+    { sessionId: id },
+    {
+      wire: unlocked,
+      timeoutMs: 10_000,
+      signal: t.signal,
+    },
+  )) as LocalSessionMetadata;
   assert.equal(metadata.sessionId, id);
   assert.equal(metadata.projectPath, await realpath(cwd));
   evidence.exactResumeAfterClose = true;

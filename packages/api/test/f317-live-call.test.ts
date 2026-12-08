@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCatId } from '@cat-cafe/shared';
-import type { JsonRecord } from '../src/utils/json-record.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
+import type { JsonRecord } from '../src/utils/json-record.js';
 
 test('a crashed desktop expires the Host call without needing another user message', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

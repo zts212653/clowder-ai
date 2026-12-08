@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Database from 'better-sqlite3';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { AgentRegistry } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
@@ -10,7 +11,6 @@ import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { createActorResolver } from '../dist/infrastructure/scheduler/ActorResolver.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
