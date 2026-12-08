@@ -44,6 +44,7 @@ import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { projectOriginalPreferences } from './agent-original-preferences.js';
 import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { declaredDiscoveryProcess } from './declared-discovery-process.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
 import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
@@ -376,7 +377,7 @@ export function createAgentAdapterV2Access(
         )
           return [];
         const catalogProbe = shipped ? boundCatalogProbe(instance.pluginId, entry) : undefined;
-        const transport: TransportInvoke =
+        const fallbackTransport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal, context) => {
             const catalog =
@@ -404,6 +405,32 @@ export function createAgentAdapterV2Access(
               inspect ?? catalog ?? nativeSession?.grant(lifetime, action, history),
             );
           });
+        const transport: TransportInvoke = async (action, params, signal, context) => {
+            if ((action === 'detect' || action === 'catalog') && shipped && launchPlans?.some((plan) => plan.action === action)) {
+              if (action === 'catalog' && context?.action !== 'catalog')
+                throw new HostProviderLaunchRejected('Agent catalog is outside its authorized workspace');
+              const target = context?.action === 'catalog' ? context : undefined;
+              return declaredDiscoveryProcess({
+                action,
+                plans: launchPlans,
+                packageRoot,
+                cwd: target?.cwd,
+                command: target?.command,
+                model: typeof params.model === 'string' ? params.model : undefined,
+                lifetime,
+                signal,
+                async assertCurrent() {
+                  const current = await active(ref);
+                  if (current?.lifetime !== lifetime || current.instance.packageDigest !== instance.packageDigest ||
+                      current.instance.lifecycleRevision !== instance.lifecycleRevision)
+                    throw new HostProviderLaunchRejected('Agent discovery activation changed');
+                },
+                run: (coordinates, ports) => invokeModule(action, coordinates, signal, ports),
+              });
+            }
+            return fallbackTransport(action, params, signal, context);
+        };
+        Object.assign(transport, fallbackTransport);
         const {
           contextIdentity,
           sessionLifetime,

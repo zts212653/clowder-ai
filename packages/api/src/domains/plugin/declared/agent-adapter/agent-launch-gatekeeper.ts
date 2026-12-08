@@ -73,6 +73,7 @@ type LaunchScope = {
   plans: readonly AgentAdapterLaunchPlan[];
   action: AgentAdapterLaunchPlan['action'];
   packageRoot?: string;
+  nativeCommand?: string;
   workspace: string;
   sessionId: string;
   invocationId?: string;
@@ -246,8 +247,10 @@ export async function readAgentAssetPaths(
   return Object.fromEntries(entries);
 }
 
-async function verifyPlanExecutable(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
-  const candidate = await resolvePlanExecutable(selection, packageRoot);
+async function verifyPlanExecutable(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string, selectedPath?: string) {
+  if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
+    refuse('Agent discovery command is outside its admitted executable path');
+  const candidate = selectedPath ?? await resolvePlanExecutable(selection, packageRoot);
   if (!candidate) return;
   const declared = await physicalFile(candidate);
   if (selection.source === 'packageNode') {
@@ -304,6 +307,7 @@ export async function captureAgentLaunchInput(
     instructions,
     sessionHome,
     registeredAcpLaunch,
+    nativeCommand,
   }: LaunchScope,
 ) {
   if (plan.requiresNativeProfile && !sessionHome) refuse('Agent launch requires a scoped native profile');
@@ -321,7 +325,7 @@ export async function captureAgentLaunchInput(
           executable: await physicalFile(registeredAcpLaunch.command),
           script: undefined,
         }
-      : await verifyPlanExecutable({ source: 'path', command: nativeInput.command });
+      : await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand);
   if (nativeInput && !helperCommand) refuse('Agent helper native executable is unavailable');
   const { declared, executable, script } = candidate;
   const args = materializeAgentLaunchArguments(plan, {
@@ -347,6 +351,7 @@ export async function captureAgentLaunchInput(
         script,
         helperCommand,
         registeredAcpLaunch,
+    nativeCommand,
         directory,
         String(directoryIdentity.dev),
         String(directoryIdentity.ino),

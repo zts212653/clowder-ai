@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
-import { launchWindowsAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
-import { launchCodexV2AppServer } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
+import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';import { launchCodexV2AppServer } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
 import { prepareWindowsProviderHost } from '../dist/utils/windows-provider-host.js';
 
 function startupFixture(reasons) {
@@ -83,7 +82,7 @@ test('a failed Windows ownership check is never retried', async () => {
 });
 
 for (const [name, launch] of [
-  ['Claude/OpenCode', launchWindowsAgentAdapterProcess],
+  ['Claude/OpenCode', launchPlatformAgentAdapterProcess],
   ['Codex', launchCodexV2AppServer],
 ]) {
   test(`${name} keeps the API alive when the owned provider Host stdin closes during a write`, async () => {

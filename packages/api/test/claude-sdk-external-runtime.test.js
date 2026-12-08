@@ -10,7 +10,6 @@ import {
   launchPlatformAgentAdapterProcess,
   probeCliVersion,
 } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
-import { resolveClaudeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
 import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
@@ -120,19 +119,6 @@ test('the archived Claude SDK Worker serves an external program through the Host
       );
     }
   }
-});
-
-test('the current Claude executable admission refuses a missing external runtime', async (t) => {
-  const parent = resolve(tmpdir());
-  const root = await mkdtemp(join(parent, 'claude-executable-absent-'));
-  t.after(async () => {
-    assert.equal(dirname(root), parent);
-    await rm(root, { recursive: true, force: true });
-  });
-  await assert.rejects(
-    resolveClaudeExecutable(t.signal, join(root, 'absent-claude.exe')),
-    /native executable is not a canonical executable file/,
-  );
 });
 
 test('the current external version probe releases the event loop and honours cancellation', async () => {

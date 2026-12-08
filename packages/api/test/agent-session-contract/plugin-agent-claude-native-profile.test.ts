@@ -6,7 +6,7 @@ import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-f
 test('native profile transport requires the verified Claude SDK archive', () => {
   const { admission, declaration } = officialAgentArchiveFixture('official.agent-claude-code', 'claude-sdk');
   const invoke = async () => assert.fail('Detection must not execute the worker');
-  const resolve = createClaudeSdkTransport({ owner: 'private-owner' });
+  const resolve = createClaudeSdkTransport();
   assert.equal(resolve(admission, declaration, invoke)?.windowsProviderHosts, true);
   for (const provenance of [
     { kind: 'local-directory' as const },

@@ -20,7 +20,11 @@ export function projectAgentAdapterPorts(
   if (!native) return;
   const scopedSignal = (requested: AbortSignal) => AbortSignal.any([signal, requested]);
   const inspect = native.inspect?.bind(native);
-  if (action === 'detect') return inspect ? { inspect: (requested) => inspect(scopedSignal(requested)) } : undefined;
+  if (action === 'detect') {
+    if (native.openProcess && 'launchPlan' in entry && entry.launchPlan?.some((plan) => plan.action === 'detect'))
+      return { openProcess: native.openProcess.bind(native) };
+    return inspect ? { inspect: (requested) => inspect(scopedSignal(requested)) } : undefined;
+  }
 
   const withConnection = native.withControlConnection?.bind(native);
   if (withConnection && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {

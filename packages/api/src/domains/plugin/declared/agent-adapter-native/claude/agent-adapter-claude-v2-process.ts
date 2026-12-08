@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { type CatConfig, catRegistry, type ExecutionAccountSnapshot } from '@cat-cafe/shared';
-import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import {
   type RuntimeProviderProfile,
   resolveByAccountRef,
@@ -14,11 +12,6 @@ import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-tok
 import { PROVIDER_BASE_URLS } from '../../../../../config/provider-endpoint.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
-import {
-  prepareWindowsProviderHost,
-  type WindowsProviderHost,
-  type WindowsProviderLaunch,
-} from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
@@ -27,12 +20,9 @@ import {
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
 import {
-  createUnixProviderHost,
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
-  launchPlatformAgentAdapterProcess,
 } from '../../agent-adapter/agent-adapter-platform-process.js';
-import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
 
@@ -42,7 +32,6 @@ export function hasClaudeSdkBinding(member: Parameters<typeof resolveRuntimeMemb
 }
 
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 type CanaryRole = Pick<
   CatConfig,
   | 'agentProvider'
@@ -149,96 +138,6 @@ export function assertClaudeV2ImportRoleCurrent(scope: ClaudeV2ProcessScope): vo
   const current = currentClaudeV2Role(scope);
   assertClaudeV2Role(scope, current);
   managedGatewayEnv(scope, current.profile);
-}
-
-/** Validate only the frozen scope and the current saved account before creating a native lease. */
-export function launchWindowsAgentAdapterProcess(
-  host: WindowsProviderHost,
-  plan: WindowsProviderLaunch,
-): AgentAdapterProcess {
-  return launchPlatformAgentAdapterProcess(host, plan);
-}
-
-/** Run only a tool-free metadata query, under a fresh profile and one owned Windows Job. */
-export async function withClaudeV2CatalogProcess<T>(
-  command: string,
-  requestId: string,
-  lifetime: AbortSignal,
-  read: (openProcess: OpenProcess, cwd: string) => Promise<T>,
-) {
-  const args = [
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--input-format',
-    'stream-json',
-    '--tools',
-    '',
-    '--setting-sources=',
-    '--strict-mcp-config',
-    '--permission-mode',
-    'plan',
-    '--no-session-persistence',
-  ];
-  let host: WindowsProviderHost | undefined;
-  let launch: Promise<AgentAdapterProcess> | undefined;
-  lifetime.throwIfAborted();
-  const temp = await realpath(tmpdir());
-  const scratch = await mkdtemp(join(temp, 'clowder-claude-catalog-'));
-  try {
-    const home = await realpath(scratch);
-    if (!pathsEqual(dirname(home), temp)) rejected('catalog scratch directory is outside temp');
-    hardenPrivateDirectory(home);
-    const cwd = join(home, 'workspace');
-    await mkdir(cwd);
-    return await read(async (request, signal) => {
-      const operation = AbortSignal.any([lifetime, signal]);
-      operation.throwIfAborted();
-      if (
-        launch ||
-        request.hostSessionId !== requestId ||
-        request.args.length !== args.length ||
-        request.args.some((arg, index) => arg !== args[index])
-      )
-        rejected('SDK catalog argv exceeds the process grant');
-      launch = (async () => {
-        const native = await resolveClaudeExecutable(operation, command);
-        if (!native) rejected('native executable is unavailable');
-        host = process.platform === 'win32' ? await prepareWindowsProviderHost() : createUnixProviderHost();
-        operation.throwIfAborted();
-        const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-        return launchPlatformAgentAdapterProcess(host, {
-          command: native.executable,
-          args,
-          cwd,
-          env: {
-            SystemRoot,
-            WINDIR,
-            ComSpec,
-            PATHEXT,
-            PATH,
-            HOME: home,
-            USERPROFILE: home,
-            APPDATA: home,
-            LOCALAPPDATA: home,
-            TMP: home,
-            TEMP: home,
-            TMPDIR: home,
-            CLAUDE_CONFIG_DIR: home,
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-            DISABLE_AUTOUPDATER: '1',
-            DISABLE_ERROR_REPORTING: '1',
-            DISABLE_TELEMETRY: '1',
-          },
-        });
-      })();
-      return launch;
-    }, cwd);
-  } finally {
-    await launch?.catch(() => undefined);
-    if (host && (await host.close()).verdict !== 'absent') rejected('SDK catalog Job exit is unconfirmed');
-    await rm(scratch, { recursive: true, force: true });
-  }
 }
 
 async function privateSessionPaths(scope: ClaudeV2ProcessScope, cwd: string) {
