@@ -3,20 +3,42 @@ name: CI
 on:
   push:
     branches: [main, next, develop]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - 'designs/**'
-      - 'assets/**'
   pull_request:
     branches: [main, next, develop]
     # Required checks must report for docs/assets-only PRs as well.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: CI scope
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_api_build: ${{ steps.scope.outputs.run_api_build }}
+      run_web_build: ${{ steps.scope.outputs.run_web_build }}
+      run_public_tests: ${{ steps.scope.outputs.run_public_tests }}
+      run_lint_artifacts: ${{ steps.scope.outputs.run_lint_artifacts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test .github/scripts/classify-ci-scope.test.mjs
+      - id: scope
+        name: Classify CI scope
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/classify-ci-scope.mjs
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -34,6 +56,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node .github/scripts/check-public-test-ci-contract.mjs
+      - run: node --test .github/scripts/classify-ci-scope.test.mjs
       - name: Verify real namespace receipt and privilege boundary
         run: |
           python3 -B .github/scripts/public-test-namespace-init.test.py
@@ -46,23 +69,48 @@ jobs:
 
   build:
     name: Build
+    needs: changes
+    if: always()
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/playwright-browsers
     steps:
+      - name: Require successful CI scope classification
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_API_BUILD: ${{ needs.changes.outputs.run_api_build }}
+          RUN_WEB_BUILD: ${{ needs.changes.outputs.run_web_build }}
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES_RESULT" == 'success' ]]
+          [[ "$RUN_API_BUILD" == 'true' || "$RUN_API_BUILD" == 'false' ]]
+          [[ "$RUN_WEB_BUILD" == 'true' || "$RUN_WEB_BUILD" == 'false' ]]
+      - name: Report no build required
+        if: needs.changes.outputs.run_api_build == 'false' && needs.changes.outputs.run_web_build == 'false'
+        run: echo "No API or Web build required for this PR."
       - uses: actions/checkout@v4
+        if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
       - uses: pnpm/action-setup@v4
+        if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
       - run: pnpm --filter @cat-cafe/api build
+        if: needs.changes.outputs.run_api_build == 'true'
+      - run: pnpm --filter @cat-cafe/shared build
+        if: needs.changes.outputs.run_web_build == 'true' && needs.changes.outputs.run_api_build == 'false'
       - name: Recoverable merged worktree retention and historical notices
+        if: needs.changes.outputs.run_api_build == 'true'
         run: |
           node --test scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test --test-concurrency=1 --test-timeout=60000 test/worktree-notice-quarantine.test.mjs test/plugin-worktree-retention.test.mjs test/worktree-notice-service.test.mjs test/worktree-notice-release.test.mjs
       - name: Codex final environment and account consumers
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
@@ -72,6 +120,7 @@ jobs:
           test/f320-api-auth-consumers.test.ts
           test/issue-1654-native-codex-launch.test.ts
       - name: Codex provider fixture isolates inherited proxy aliases
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
@@ -79,19 +128,26 @@ jobs:
           node --import ./test/helpers/setup-cat-registry.js
           --test --test-concurrency=1 --test-timeout=60000
           test/issue-1666-provider-environment.test.js
-      - name: ACP catalog static discovery and cancelled editor requests
+      - name: ACP catalog static discovery
+        if: needs.changes.outputs.run_api_build == 'true'
         run: |
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --import tsx --test --test-timeout=60000 test/agent-client-catalog-static-read.test.ts test/agent-client-catalog-configuration.test.ts test/plugin-icon-static-read.test.ts
+      - name: ACP catalog cancelled editor requests
+        if: needs.changes.outputs.run_web_build == 'true'
+        run: >-
           pnpm --filter @cat-cafe/web exec vitest run src/hooks/__tests__/useAgentClientLibraries-lifecycle.test.tsx src/utils/__tests__/api-client-get-coordination.test.ts src/utils/__tests__/api-client-timeout.test.ts
       - name: DSH packaged secret guard admission
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test test/secret-dsh.test.ts
       - name: Named recipient confirmation before Queue admission
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --test test/message-routing-confirmation.test.js
       - name: Configurable ACP plugin lifecycle and observed model adoption
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           node --test
           packages/api/test/plugin-fixed-acp-client.test.js
@@ -104,10 +160,12 @@ jobs:
           packages/api/test/agent-session-contract/client-library-lifecycle.test.js
           packages/api/test/acp-bootstrap-config-recovery.test.js
       - name: ACP plugin configuration and member model UI
+        if: needs.changes.outputs.run_web_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/web exec node scripts/run-with-node-env-test.mjs pnpm exec vitest run
           src/hooks/__tests__/useSendMessage-routing-confirmation.test.ts
       - name: Scoped member sessions preserve frozen execution contracts
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
@@ -125,8 +183,10 @@ jobs:
           test/plugin-member-root-codex.test.ts
           test/codex-plugin-native-launch.test.js
       - name: Owner-confirmed plugin feedback and private-context suppression
+        if: needs.changes.outputs.run_api_build == 'true'
         run: pnpm --filter @cat-cafe/api test:plugin-feedback
       - name: Stable implementation rebuild and verified native import resume
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1 --env DEFAULT_OWNER_USER_ID=owner
@@ -136,6 +196,7 @@ jobs:
           test/agent-session-contract/persisted-execution-boundary.test.js
           test/agent-session-contract/late-execution-boundary.test.js
       - name: Native import admission and plugin HTTP resource isolation
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
@@ -144,6 +205,7 @@ jobs:
           test/f322-recent-sessions.test.ts
           test/plugin-ui-resource.test.ts
       - name: Provider EOF preserves lifecycle fences
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
@@ -157,23 +219,28 @@ jobs:
           test/f202-c1-carrier-neutral-lifecycle.test.js
           test/plugin-runtime-info.test.ts
       - name: Managed Codex layout link diagnostic
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test --test-timeout=60000 --test-name-pattern="managed layout"
           test/codex-managed-layout-diagnostic.test.ts
       - name: ACP Host policy matrix and existing Unix permissions
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           node --import tsx --test
           packages/api/test/acp/acp-bootstrap-posix-preservation.test.ts
           packages/api/test/acp/acp-host-policy-matrix.test.ts
       - name: Audit diagnostics respect explicit paths
+        if: needs.changes.outputs.run_api_build == 'true'
         run: node --test scripts/logs-health-audit.test.mjs
       - name: Plugin native auth link diagnostic
+        if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
           test/f320-plugin-account.test.ts
       - name: Native PR and Issue tracking source fence (original candidate bytes)
+        if: needs.changes.outputs.run_api_build == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -186,11 +253,14 @@ jobs:
           export F202_CANDIDATE_MATRIX="$candidate_dir/f202-c1-candidate-2b4f0418c1dd/candidate-matrix.json"
           pnpm --filter @cat-cafe/api test:native-tracking-artifact
       - run: pnpm --filter @cat-cafe/web build
+        if: needs.changes.outputs.run_web_build == 'true'
       - name: Install Chromium for the browser journeys
+        if: needs.changes.outputs.run_api_build == 'true'
         # Browser runtime libraries already ship with the runner image; apt only
         # adds fonts here and is blocked by the Ubuntu mirror DNS failure.
         run: pnpm --filter @cat-cafe/web exec playwright install chromium
       - name: Plugin document direct-navigation origin isolation
+        if: needs.changes.outputs.run_api_build == 'true'
         env:
           PLUGIN_ORIGIN_ARTIFACTS: ${{ github.workspace }}/.tmp/plugin-document-origin-ci
         run: >-
@@ -199,7 +269,7 @@ jobs:
           --env FEEDBACK_PLAYWRIGHT_MODULE=${{ github.workspace }}/packages/web/node_modules/playwright
           node --import tsx test/plugin-html-origin.journey.mts
       - name: Preserve first-run browser evidence
-        if: always()
+        if: always() && needs.changes.result == 'success' && needs.changes.outputs.run_api_build == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: first-run-entry-${{ github.sha }}-${{ runner.os }}
@@ -210,6 +280,8 @@ jobs:
 
   web-first-run-onboarding:
     name: Test (Web First-run Onboarding)
+    needs: changes
+    if: needs.changes.outputs.run_web_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -239,6 +311,8 @@ jobs:
 
   public-test-prepare:
     name: Public test plan
+    needs: changes
+    if: needs.changes.outputs.run_public_tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -535,20 +609,48 @@ jobs:
     name: Public contract surfaces
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      run_public_tests: ${{ steps.scope.outputs.run_public_tests }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Keep OpenCode's behavior gate independent of the public-suite jobs.
+      - id: scope
+        name: Classify CI scope
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/classify-ci-scope.mjs
+      - name: Require valid public contract scope
+        shell: bash
+        env:
+          RUN_PUBLIC_TESTS: ${{ steps.scope.outputs.run_public_tests }}
+        run: |
+          [[ "$RUN_PUBLIC_TESTS" == 'true' || "$RUN_PUBLIC_TESTS" == 'false' ]]
+      - uses: pnpm/action-setup@v4
+        if: steps.scope.outputs.run_public_tests == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.run_public_tests == 'true'
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: steps.scope.outputs.run_public_tests == 'true'
       - run: pnpm --filter @cat-cafe/shared build
+        if: steps.scope.outputs.run_public_tests == 'true'
       - run: pnpm --filter @cat-cafe/mcp-server build
+        if: steps.scope.outputs.run_public_tests == 'true'
       - run: pnpm --filter @cat-cafe/api build
+        if: steps.scope.outputs.run_public_tests == 'true'
       - name: Install OpenCode behavior baseline
+        if: steps.scope.outputs.run_public_tests == 'true'
         run: npm install --global opencode-ai@1.18.9
       - name: Verify OpenCode model ID routing
+        if: steps.scope.outputs.run_public_tests == 'true'
         run: >-
           node --test
           packages/api/test/opencode-model-id-ci-contract.test.js
@@ -556,23 +658,40 @@ jobs:
         env:
           REQUIRE_OPENCODE_MODEL_ID_TEST: '1'
       - name: Install desktop runtime dependencies
+        if: steps.scope.outputs.run_public_tests == 'true'
         run: npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Desktop tests
+        if: steps.scope.outputs.run_public_tests == 'true'
         run: node --test desktop/*.test.js
       - name: Operator CLI tests
+        if: steps.scope.outputs.run_public_tests == 'true'
         run: pnpm --filter @cat-cafe/operator-cli test
 
   test:
     name: Test (Public)
-    needs: [public-test-prepare, public-test-shards, public-test-summary, public-test-serial, public-test-contract, web-first-run-onboarding]
+    needs: [changes, public-test-prepare, public-test-shards, public-test-summary, public-test-serial, public-test-contract, web-first-run-onboarding]
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Require successful CI scope classification
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_PUBLIC_TESTS: ${{ needs.changes.outputs.run_public_tests }}
+          RUN_WEB_BUILD: ${{ needs.changes.outputs.run_web_build }}
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES_RESULT" == 'success' ]]
+          [[ "$RUN_PUBLIC_TESTS" == 'true' || "$RUN_PUBLIC_TESTS" == 'false' ]]
+          [[ "$RUN_WEB_BUILD" == 'true' || "$RUN_WEB_BUILD" == 'false' ]]
       - name: Require complete public-test evidence
         shell: bash
         env:
+          RUN_PUBLIC_TESTS: ${{ needs.changes.outputs.run_public_tests }}
+          RUN_WEB_BUILD: ${{ needs.changes.outputs.run_web_build }}
           PREPARE_RESULT: ${{ needs.public-test-prepare.result }}
           CONTRACT_RESULT: ${{ needs.public-test-contract.result }}
+          CONTRACT_PUBLIC_TESTS: ${{ needs.public-test-contract.outputs.run_public_tests }}
           SHARDED_RESULT: ${{ needs.public-test-shards.result }}
           SUMMARY_RESULT: ${{ needs.public-test-summary.result }}
           SERIAL_RESULT: ${{ needs.public-test-serial.result }}
@@ -580,8 +699,24 @@ jobs:
           TEST_MODE: ${{ needs.public-test-prepare.outputs.mode }}
         run: |
           set -euo pipefail
+          if [[ "$RUN_PUBLIC_TESTS" == 'false' ]]; then
+            [[ "$PREPARE_RESULT" == 'skipped' ]]
+            [[ "$CONTRACT_RESULT" == 'success' ]]
+            [[ "$CONTRACT_PUBLIC_TESTS" == 'false' ]]
+            [[ "$SHARDED_RESULT" == 'skipped' ]]
+            [[ "$SUMMARY_RESULT" == 'skipped' ]]
+            [[ "$SERIAL_RESULT" == 'skipped' ]]
+            if [[ "$RUN_WEB_BUILD" == 'true' ]]; then
+              [[ "$WEB_FIRST_RUN_ONBOARDING_RESULT" == 'success' ]]
+            else
+              [[ "$WEB_FIRST_RUN_ONBOARDING_RESULT" == 'skipped' ]]
+            fi
+            echo "No public API tests required for this PR."
+            exit 0
+          fi
           [[ "$PREPARE_RESULT" == 'success' ]]
           [[ "$CONTRACT_RESULT" == 'success' ]]
+          [[ "$CONTRACT_PUBLIC_TESTS" == 'true' ]]
           [[ "$WEB_FIRST_RUN_ONBOARDING_RESULT" == 'success' ]]
           case "$TEST_MODE" in
             sharded)
