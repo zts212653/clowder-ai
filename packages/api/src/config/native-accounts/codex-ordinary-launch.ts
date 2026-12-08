@@ -1,41 +1,41 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
-import { materializeMemberHttpMcp } from '../../../../../config/capabilities/managed-mcp-config.js';
-import { prepareNativeMemberMcpSources } from '../../../../../config/capabilities/native-member-mcp-sources.js';
-import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
-import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
-import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
-import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
-import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
-import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
-import { admitCodexNativeRepl } from '../../../../../config/codex-native-repl-admission.js';
-import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-accounts/codex-ordinary-native-profile.js';
-import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
-import { pathsEqual } from '../../../../../utils/project-path.js';
-import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
-import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
-import { captureNativeMemberMcp } from '../../../../../config/capabilities/resolved-member-mcp.js';
-import type { AgentService } from '../../../../cats/services/types.js';
-import { requireLegacyNodeReplConsent } from '../../../../runtime-interaction/codex-node-repl-migration-consent.js';
-import { readAgentAssetPaths, refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
-import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
-import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
+import type { FrozenExecutionBinding } from '../../domains/cats/services/agents/invocation/execution-account-binding.js';
+import type { AgentService } from '../../domains/cats/services/types.js';
+import {
+  readAgentAssetPaths,
+  refuseAgentLaunch as rejected,
+} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
 import {
   codexV2OAuthBindings,
   codexV2OAuthNativeId,
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
-} from './agent-adapter-codex-v2-oauth.js';
+} from '../../domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { matchesRuntimeOfficialAgentProvider } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
+import { requireLegacyNodeReplConsent } from '../../domains/runtime-interaction/codex-node-repl-migration-consent.js';
+import { loopbackProxyEnvironment } from '../../utils/loopback-proxy-environment.js';
+import { pathsEqual } from '../../utils/project-path.js';
+import type { WindowsProviderHostScope } from '../../utils/windows-provider-host.js';
+import { prepareMemberSharedHttpMcp } from '../capabilities/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../capabilities/resolved-member-mcp.js';
+import { usesNativeToolConfiguration } from '../cat-account-binding.js';
+import { isCatAvailable } from '../cat-config-loader.js';
+import { finalizeCodexAccountEnvironment } from '../codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../codex-account-launch.js';
+import { readCodexLaunchProjection } from '../codex-launch-config.js';
+import { assertNoWindowsCodexManagedPolicies } from '../codex-managed-support.js';
+import { admitCodexNativeRepl } from '../codex-native-repl-admission.js';
+import { captureCodexOrdinaryNativeProfile } from './codex-ordinary-native-profile.js';
 
 export function ordinaryCodexRole(catId: string | undefined) {
   if (!catId) return;
   const role = catRegistry.tryGet(catId)?.config;
   return role &&
     hasCodexAppServerBinding(role) &&
-    role.clientId === 'openai' &&
-    role.carrier === 'app_server' &&
     usesNativeToolConfiguration(role) &&
     isCatAvailable(catId)
     ? role
@@ -248,62 +248,21 @@ export async function planOrdinaryCodexProcess(
       assertCurrent: assertLegacyCurrent,
     });
   }
-  let servers: Record<string, Record<string, unknown>> = {};
-  if (mcp?.available && callback) {
-    const selected = mcp.servers.filter((server) => server !== legacy);
-    if (
-      selected.some(
-        ({ enabled, transport, headers }) =>
-          enabled &&
-          transport === 'streamableHttp' &&
-          Object.entries(headers ?? {}).some(
-            ([key, value]) => key.toLowerCase() === 'authorization' && /^Bearer\s+.+/i.test(value),
-          ),
-      )
-    )
-      rejected('external bearer MCP is outside the current grant');
-    const sources = prepareNativeMemberMcpSources({ ...mcp, servers: selected }, callback);
-    servers = await materializeMemberHttpMcp(
-      {
-        'cat-cafe': { command: 'echo', args: ['legacy-shim'], enabled: false },
-        ...sources,
-      },
-      callback,
-    );
-  }
-
-  const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
-  const sharedMcpPolicy = active.map(([name, value]) => {
-    const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
-    const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
-    if (
-      !target ||
-      target.origin !== origin.origin ||
-      !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
-      target.pathname !== '/api/member-mcp/mcp' ||
-      typeof codexConfigRecord(value.headers)['x-callback-token'] !== 'string'
-    )
-      rejected('MCP server is outside the admitted Host member gateway');
-    return { name, approvalMode: 'approve', scopedGateway: true };
-  });
+  const {
+    servers,
+    policy: mcpPolicy,
+    credentials,
+  } = mcp?.available && callback
+    ? await prepareMemberSharedHttpMcp({ ...mcp, servers: mcp.servers.filter((server) => server !== legacy) }, callback)
+    : { servers: {}, policy: [], credentials: [] };
   if (legacy && Object.hasOwn(servers, legacy.name))
     rejected('ordinary Codex cannot replace an approved native MCP server');
-  const mcpPolicy = sharedMcpPolicy;
-
   const { shellEnvironmentExclusions } = projection;
-  const args = ['app-server', '--stdio'];
-  const accountSettings = {
-    model_provider: profile.provider,
-    chatgpt_base_url: 'https://chatgpt.com/backend-api/',
-    forced_login_method: 'chatgpt',
-    cli_auth_credentials_store: 'file',
-  };
   const recipe = {
     kind: 'ordinary',
     projectOnly: Boolean(nativeMcp),
     effectScripts: agentNativeEffectScripts(),
     settings: {
-      ...accountSettings,
       approval_policy: nativePolicy.approvalPolicy,
       sandbox_mode: nativePolicy.sandbox,
     },
@@ -341,22 +300,18 @@ export async function planOrdinaryCodexProcess(
   ];
   const env = finalizeCodexAccountEnvironment(nativeLaunch, {
     cwd,
-    args,
-    rpcConfig: accountSettings,
+    args: [],
     env: {
       ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
       ...legacyProjection?.env,
-      ...(active.length ? loopbackProxyEnvironment(inherited, inherited) : {}),
+      ...(mcpPolicy.length ? loopbackProxyEnvironment(inherited, inherited) : {}),
     },
   });
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  const credentials = active.flatMap(([, server]) =>
-    Object.values(codexConfigRecord(server.headers)).filter((value): value is string => typeof value === 'string'),
-  );
   return {
-    args,
+    args: [],
     recipe,
     env: childEnv,
     nativePolicy,

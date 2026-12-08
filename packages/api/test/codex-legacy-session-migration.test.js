@@ -249,7 +249,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
   const nativeDir = '../dist/domains/plugin/declared/agent-adapter-native/codex/';
   const { createCodexAppServerTransport } = await import(nativeDir + 'agent-adapter-codex-app-server-transport.js');
   const { canRecoverOrdinaryCodexHistory, readOrdinaryCodexScope } = await import(
-    nativeDir + 'agent-adapter-codex-v2-ordinary.js'
+    '../dist/config/native-accounts/codex-ordinary-launch.js'
   );
   const { codexV2OAuthBindings } = await import(nativeDir + 'agent-adapter-codex-v2-oauth.js');
   const officialPackage = officialAgentArchiveFixture(pluginId, 'codex-app-server');

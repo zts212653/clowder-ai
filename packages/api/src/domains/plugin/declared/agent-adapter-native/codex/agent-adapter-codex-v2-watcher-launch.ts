@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { captureRestrictedCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
-import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
-import type { BoundedWatcherRunPort } from '../../../../concierge/watcher/bounded-watcher-port.js';
+import { readOrdinaryCodexScope } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
+import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
+import type { BoundedWatcherRunPort } from '../../../../concierge/watcher/bounded-watcher-port.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
 import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
@@ -13,7 +14,6 @@ import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effec
 import { matchesAgentCallbackOwner } from '../../agent-adapter/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
-import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
 
 type WatcherContext = AgentAdapterV2HostContext & {
   nativeLaunch?: NonNullable<AgentAdapterV2HostContext['nativeLaunch']> & {

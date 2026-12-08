@@ -17,13 +17,18 @@ import {
   codexGatewayProfileIdentity,
   codexGatewayProfileInput,
 } from '../../../../../config/codex-execution-account.js';
+import {
+  captureOrdinaryCodexOptions,
+  ordinaryCodexRole,
+  planOrdinaryCodexProcess,
+  readOrdinaryCodexScope,
+} from '../../../../../config/native-accounts/codex-ordinary-launch.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import {
   codexAccountProxyEnvironment,
   sameCodexAccountProxyEnvironment,
 } from '../../../../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
-import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/invocation/github-write-routing.js';
 import {
   launchWithVerifiedMessageImages,
@@ -55,7 +60,6 @@ import {
   type RetainedAgentSessions,
   retainedAgentInvocation,
 } from '../../agent-adapter/agent-opening-process.js';
-import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
@@ -68,12 +72,6 @@ import {
   hasCodexAppServerBinding,
   readCodexV2OAuthScope,
 } from './agent-adapter-codex-v2-oauth.js';
-import {
-  captureOrdinaryCodexOptions,
-  ordinaryCodexRole,
-  planOrdinaryCodexProcess,
-  readOrdinaryCodexScope,
-} from './agent-adapter-codex-v2-ordinary.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 
 const memberRef = codexV2OAuthRoleRef;

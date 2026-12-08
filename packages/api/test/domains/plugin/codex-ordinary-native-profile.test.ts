@@ -15,6 +15,10 @@ import {
   codexGatewayCredentialVersion,
 } from '../../../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
+import {
+  planOrdinaryCodexProcess,
+  readOrdinaryCodexScope,
+} from '../../../src/config/native-accounts/codex-ordinary-launch.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-accounts/codex-ordinary-native-profile.js';
 import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
 import { createAgentInteractionPort } from '../../../src/domains/plugin/declared/agent-adapter/agent-interaction-port.js';
@@ -23,10 +27,6 @@ import {
   codexV2OAuthBindings,
   readCodexV2OAuthScope,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
-import {
-  planOrdinaryCodexProcess,
-  readOrdinaryCodexScope,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
 import { loadCodexFixturePackage, signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';

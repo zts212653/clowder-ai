@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
 import { codexCliConfig } from '../dist/config/codex-launch-config.js';
-import { captureCodexOrdinaryNativeProfile } from '../dist/config/native-accounts/codex-ordinary-native-profile.js';
-import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
+} from '../dist/config/native-accounts/codex-ordinary-launch.js';
+import { captureCodexOrdinaryNativeProfile } from '../dist/config/native-accounts/codex-ordinary-native-profile.js';
+import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 
 const configSpellings = [

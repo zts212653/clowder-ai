@@ -7946,9 +7946,7 @@ async function initializeApi(
     },
     canRecoverOrdinaryCodexHistory: async (record) => {
       const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
-      const { canRecoverOrdinaryCodexHistory } = await import(
-        './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
-      );
+      const { canRecoverOrdinaryCodexHistory } = await import('./config/native-accounts/codex-ordinary-launch.js');
       if (!(await canRecoverOrdinaryCodexHistory(record, await captureLocalImportBinding(record)))) return false;
       return !listPendingHoldWaits(dynamicTaskStore.listHoldWaitCandidates()).some(
         (wait) => wait.threadId === record.threadId && wait.catId === record.catId && wait.userId === record.userId,

@@ -29,7 +29,6 @@ const existingNativeLaunchModules = new Set([
   'codex/agent-adapter-codex-v2-import.ts',
   'codex/agent-adapter-codex-v2-live-launch.ts',
   'codex/agent-adapter-codex-v2-oauth.ts',
-  'codex/agent-adapter-codex-v2-ordinary.ts',
   'codex/agent-adapter-codex-v2-watcher-launch.ts',
   'declared-catalog-reader.ts',
   'dsh/agent-adapter-dsh-acp-client.ts',

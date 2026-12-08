@@ -1,11 +1,12 @@
 import { captureRestrictedCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
+import { readOrdinaryCodexScope } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
+import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import { matchesAgentCallbackOwner } from '../../agent-adapter/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
 
 export async function readCodexV2LiveScope(
   context: AgentAdapterV2HostContext | undefined,
@@ -56,7 +57,11 @@ export async function planCodexV2LiveProcess(
     configured: { ...configured, mcp_servers: servers },
     inheritedServers,
   };
-  const { args, env } = captureRestrictedCodexAccountEnvironment(cwd, inherited, accountSettings);
+  const { args, env } = captureRestrictedCodexAccountEnvironment(
+    cwd,
+    { ...inherited, ...loopbackProxyEnvironment(inherited, {}) },
+    accountSettings,
+  );
   live.call.startupSignal?.throwIfAborted();
   signal.throwIfAborted();
   return {
