@@ -12,7 +12,6 @@ const remainingProviderSupport = new Set([
   'l0-input-capture.js',
   'CodexAppServerLifecycleRegistry.js',
   'CodexRealtimeFeatureConfig.js',
-  'CodexAppServerCapabilitySource.js',
 ]);
 const fixturePath = /(?:^|\/)(?:__tests__|test|tests|fixtures|test-fixtures)(?:\/|$)/;
 

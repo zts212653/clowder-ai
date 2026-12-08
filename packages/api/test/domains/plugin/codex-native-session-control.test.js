@@ -8,7 +8,7 @@ const controlModule = import(
   '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
 );
 
-test('the verified Codex archive runs goal and compact with only their current control grant', async (t) => {
+test('the verified Codex archive uses only its current control grant', async (t) => {
   const pluginId = 'official.agent-codex';
   const sessionId = 'native-thread-1';
   const codex = createCodexAppServerTransport();
@@ -51,9 +51,25 @@ test('the verified Codex archive runs goal and compact with only their current c
     runtimeSessionId: sessionId,
     evidenceRef: 'codex_app_server_context_compaction:native-thread-1:turn-1:item-1',
   });
+  const skills = await dispatch('capabilitySource', { sessionId }, t.signal, {
+    async executeControl(signal) {
+      signal.throwIfAborted();
+      controlCalls++;
+      return {
+        providerVersion: '0.174.0',
+        skillsAvailable: true,
+        skills: { data: [{ skills: [{ name: 'project-skill' }], errors: [] }] },
+      };
+    },
+  });
+  assert.equal(skills.availability, 'degraded');
+  assert.deepEqual(
+    skills.artifacts.map(({ name }) => name),
+    ['project-skill'],
+  );
   await setEnabled(pluginId, false);
   assert.throws(invokeGoal, /Agent control activation changed/);
-  assert.equal(controlCalls, 2);
+  assert.equal(controlCalls, 3);
 });
 
 class Inbox {

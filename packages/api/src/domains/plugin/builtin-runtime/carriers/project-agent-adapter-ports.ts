@@ -27,7 +27,11 @@ export function projectAgentAdapterPorts(
       : undefined;
   }
 
-  if ((action === 'goal' || action === 'compact') && 'clientId' in entry && entry.operations.includes(action)) {
+  if (
+    (action === 'goal' || action === 'compact' || action === 'capabilitySource') &&
+    'clientId' in entry &&
+    entry.operations.includes(action)
+  ) {
     const execute = native.executeControl?.bind(native);
     if (!execute) return;
     return {

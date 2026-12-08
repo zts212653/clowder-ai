@@ -16,9 +16,11 @@ import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { readCodexSkillCapabilitySource } from '../../../../cats/services/agents/providers/CodexAppServerCapabilitySource.js';
 import { asCodexAppServerRecord } from '../../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
-import { runCodexAppServerNativeRpc } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import {
+  runCodexAppServerInitializedRpc,
+  runCodexAppServerNativeRpc,
+} from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import { requestCodexAppServerReview } from '../../../../cats/services/agents/providers/CodexAppServerReviewControl.js';
 import {
   readCodexNativeStatus,
@@ -354,6 +356,85 @@ const compactionReceipt = z.object({
   evidenceRef: z.string().min(1).max(500),
 });
 
+const capabilityReceipt = z.object({
+  availability: z.enum(['live', 'degraded', 'unavailable']),
+  providerVersion: z.string().max(160),
+  observedAt: z.string().datetime(),
+  artifacts: z
+    .array(
+      z.object({
+        id: z.string().max(160),
+        kind: z.literal('skill'),
+        name: z.string().max(160),
+        description: z.string().max(500),
+        sourceLocator: z.string().max(2_000),
+        trustLevel: z.enum(['official', 'community']),
+        publisher: z.literal('Codex provider'),
+        lifecycle: z.object({ installed: z.literal(true), enabled: z.boolean(), maturity: z.literal('stable') }),
+      }),
+    )
+    .max(400),
+  issues: z.array(z.string().max(200)).max(20),
+});
+
+export function readAuthorizedCodexSkills(
+  wire: AgentCarrierSession,
+  cwd: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+) {
+  return runCodexAppServerInitializedRpc({
+    wire,
+    timeoutMs,
+    signal,
+    async run(client, initialized) {
+      const userAgent = asCodexAppServerRecord(initialized)?.userAgent;
+      const providerVersion = typeof userAgent === 'string' ? userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined;
+      const response = await client.request('skills/list', { cwds: [cwd], forceReload: false }).then(
+        (raw) => ({ data: asCodexAppServerRecord(raw)?.data }),
+        () => undefined,
+      );
+      const visibleText = (value: unknown, limit: number) =>
+        typeof value === 'string'
+          ? value
+              .replace(/[\u0000-\u001f\u007f]/g, ' ')
+              .trim()
+              .slice(0, limit)
+          : undefined;
+      let remaining = 400;
+      const data = Array.isArray(response?.data)
+        ? response.data.slice(0, 21).map((raw) => {
+            const group = asCodexAppServerRecord(raw);
+            if (!group) return null;
+            const { skills, errors } = group;
+            const limit = remaining;
+            if (Array.isArray(skills)) remaining = Math.max(0, remaining - skills.length);
+            return {
+              errors: Array.isArray(errors) ? (errors.length > 0 ? [null] : []) : undefined,
+              skills: Array.isArray(skills)
+                ? skills.slice(0, limit + 1).map((rawSkill) => {
+                    const skill = asCodexAppServerRecord(rawSkill);
+                    if (!skill) return null;
+                    return {
+                      name: typeof skill.name === 'string' ? skill.name.slice(0, 65_536) : undefined,
+                      scope: visibleText(skill.scope, 32),
+                      description: visibleText(skill.description, 500),
+                      enabled: skill.enabled === true,
+                    };
+                  })
+                : undefined,
+            };
+          })
+        : undefined;
+      return {
+        providerVersion: providerVersion?.slice(0, 160) ?? 'unknown',
+        skillsAvailable: Boolean(response),
+        skills: { data },
+      };
+    },
+  });
+}
+
 const goalFields = z.object({
   objective: z.string().max(4_000),
   status: z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']),
@@ -424,7 +505,7 @@ export function codexNativeControlsFor(
   | 'requestNativeCapabilitySource'
 > {
   const dispatch = async <Result>(
-    operation: 'goal' | 'compact',
+    operation: 'goal' | 'compact' | 'capabilitySource',
     input: NativeControlInput,
     params: { sessionId: string; action?: ProviderNativeGoalRequest['action'] },
     receipt: z.ZodType<Result>,
@@ -464,8 +545,12 @@ export function codexNativeControlsFor(
       };
       const workspace = scope?.source.workingDirectory;
       if (!workspace || !sessionId || !pathsEqual(cwd, workspace)) return unavailable;
-      return runCodexNativeControl(catId, { invocationId, timeoutMs, scope, sessionId }, (wire) =>
-        readCodexSkillCapabilitySource(wire, { cwd: workspace, timeoutMs }),
+      return dispatch(
+        'capabilitySource',
+        { invocationId, timeoutMs, scope, sessionId },
+        { sessionId },
+        capabilityReceipt,
+        (wire, signal) => readAuthorizedCodexSkills(wire, workspace, timeoutMs, signal),
       ).catch(() => unavailable);
     },
     async requestNativeCompaction(input) {

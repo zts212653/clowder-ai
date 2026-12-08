@@ -7676,9 +7676,6 @@ async function initializeApi(
 
   {
     const { createAdapterRegistry, deduplicateInFlightCapabilitySource } = await import('./marketplace/index.js');
-    const { selectCodexCapabilitySourceService } = await import(
-      './domains/cats/services/agents/providers/CodexAppServerCapabilitySource.js'
-    );
     const { loadClaudeCatalog, loadOpenClawCatalog, loadAntigravityCatalog } = await import(
       './marketplace/catalog-loaders.js'
     );
@@ -7686,13 +7683,18 @@ async function initializeApi(
       claude: { catalogLoader: loadClaudeCatalog },
       codex: {
         sourceLoader: deduplicateInFlightCapabilitySource(async () => {
-          const codexCapabilityService = selectCodexCapabilitySourceService(agentRegistry.getAllEntries().values());
+          const selected = [...agentRegistry.getAllEntries()].find(([, service]) => {
+            const capability = service.freshnessCarrierCapability?.();
+            return (
+              capability?.provider === 'openai_codex' &&
+              capability.carrier === 'codex_app_server' &&
+              service.requestNativeCapabilitySource
+            );
+          });
+          const [selectedCatId, codexCapabilityService] = selected ?? [];
           if (!codexCapabilityService?.requestNativeCapabilitySource) {
             throw new Error('Codex provider source unavailable');
           }
-          const selectedCatId = [...agentRegistry.getAllEntries()].find(
-            ([, service]) => service === codexCapabilityService,
-          )?.[0];
           if (!selectedCatId) throw new Error('Codex provider source owner unavailable');
           const projectRoot = resolveActiveProjectRoot(process.cwd());
           const catConfig = catRegistry.tryGet(selectedCatId)?.config;
