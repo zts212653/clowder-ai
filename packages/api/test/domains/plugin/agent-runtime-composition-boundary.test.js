@@ -156,7 +156,7 @@ test('the registered-agent fallback accepts only an unbound ACP member', () => {
 });
 
 test('common turn orchestration does not load the old OpenCode, Claude SDK or AGY implementation', () => {
-  const file = new URL('../src/domains/cats/services/agents/invocation/invoke-single-cat.ts', import.meta.url);
+  const file = new URL('../../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts', import.meta.url);
   const invocation = ts.createSourceFile(
     'invoke-single-cat.ts',
     readFileSync(file, 'utf8'),

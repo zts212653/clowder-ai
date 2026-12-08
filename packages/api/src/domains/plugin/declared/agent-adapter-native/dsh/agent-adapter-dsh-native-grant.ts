@@ -42,7 +42,6 @@ type SessionLaunch = {
   saved: SavedLaunch;
   packageRoot: string;
 };
-const activations = new WeakMap<AbortSignal, { acp: Acp; launches: Map<string, SessionLaunch> }>();
 
 export async function findDshAdapterDesktop() {
   if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } as const };
