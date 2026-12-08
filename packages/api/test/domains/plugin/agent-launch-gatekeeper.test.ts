@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
-import { SessionImplementationRegistry } from '../../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { projectAgentAdapterProcess } from '../../../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
-import { createAgentAdapterV2Access } from '../../../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../../../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   admitsAgentLaunchPlans,
   captureAgentLaunchInput,
   createAgentLaunchProcess,
-} from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+} from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
   id: 'fixture',
