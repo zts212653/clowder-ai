@@ -9,7 +9,7 @@ import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/
 import {
   captureNativeDefaults,
   defaultsForNativeResume,
-} from '../dist/domains/cats/services/agents/providers/acp/native-session-defaults.js';
+} from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
 import { applySessionConfiguration } from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
 
 for (const [kind, category] of [

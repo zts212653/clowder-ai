@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -35,16 +35,20 @@ function walkTypeScriptFiles(directory) {
 
 export function scanProviderRequestRecorderCoverage(repoRoot = DEFAULT_REPO_ROOT) {
   const providerRoot = join(repoRoot, 'packages/api/src/domains/cats/services/agents/providers');
-  const files = walkTypeScriptFiles(providerRoot);
+  const sessionRoot = join(dirname(providerRoot), 'session-contract');
+  const files = [
+    ...walkTypeScriptFiles(providerRoot).map((file) => ({ file, session: false })),
+    ...(existsSync(sessionRoot) ? walkTypeScriptFiles(sessionRoot).map((file) => ({ file, session: true })) : []),
+  ];
   const implementers = [];
   const issues = [];
 
-  for (const file of files) {
+  for (const { file, session } of files) {
     const source = readFileSync(file, 'utf8');
-    if (!IMPLEMENTER_PATTERN.test(source)) continue;
+    const launchSites = directLaunchSiteCount(source);
+    if (!(session ? launchSites > 0 : IMPLEMENTER_PATTERN.test(source))) continue;
     const name = relative(repoRoot, file);
     implementers.push(name);
-    const launchSites = directLaunchSiteCount(source);
     const awaitedFences = matchCount(source, AWAITED_RECORDER_PATTERN);
     if (launchSites > awaitedFences) {
       issues.push(

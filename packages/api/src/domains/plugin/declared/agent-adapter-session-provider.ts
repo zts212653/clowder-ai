@@ -25,7 +25,7 @@ import type {
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
-import type { LocalSessionReadInput } from '../../cats/services/types.js';
+import type { AgentMessage, LocalSessionReadInput } from '../../cats/services/types.js';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
@@ -43,6 +43,45 @@ type SessionAction =
 type NativeContextUsage = { contextWindowSize: number; contextUsedTokens: number };
 type NativeExitDetail = { code?: string; message: string; cliDiagnostics?: CliDiagnostics };
 type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
+
+// A scoped Host ACP carrier can retain typed transform details without adding fields to the Worker protocol.
+export const hostAcpUpdate = Symbol('host-acp-update');
+
+function projectHostAcpUpdate(message: AgentMessage): Record<string, unknown> | undefined {
+  switch (message.type) {
+    case 'text':
+      return { type: 'output', text: message.content ?? '', textMode: message.textMode ?? 'append' };
+    case 'tool_use':
+      return {
+        type: 'tool_call',
+        callId: message.toolUseId,
+        name: message.toolName,
+        source: message.toolSource,
+        rawPayload: message.toolRawPayload,
+        input: message.toolInput,
+      };
+    case 'tool_result':
+      return {
+        type: 'tool_result',
+        callId: message.toolUseId,
+        name: message.toolName,
+        source: message.toolSource,
+        rawPayload: message.toolRawPayload,
+        input: message.toolInput,
+        status: message.toolResultStatus ?? 'unknown',
+        output: message.content,
+      };
+    case 'status':
+      return { type: 'status', detail: message.content };
+    case 'system_info':
+    case 'provider_signal':
+    case 'liveness_signal':
+    case 'agent_loop':
+      return { type: message.type, content: message.content };
+    default:
+      return;
+  }
+}
 /** Host-only launch facts. This scope, including hostOptions, must never be serialized to the Worker. */
 export type AgentAdapterSessionScope = Readonly<
   Pick<
@@ -59,6 +98,8 @@ export type AgentAdapterSessionScope = Readonly<
     resumeNativeSessionId?: string;
     resumePolicy?: NonNullable<OpenSessionInput['resume']>['onUnavailable'];
     nativeSessionId?: string;
+    recordAcpResumeFallback?(from: string, to: string): void;
+    recordAcpStopUnconfirmed?(): void;
     prompt?: string;
   }
 >;
@@ -145,6 +186,7 @@ export function createAgentAdapterSessionProvider(
   lifetime: AbortSignal,
   options: {
     readonly requireExactSavedResume?: 'registered-acp' | 'always';
+    readonly hostAcpCompatibility?: true;
     readonly restoreHistoryOnIdentityChange?: boolean;
     readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
     readonly declaresProviderSummary?: boolean;
@@ -158,6 +200,7 @@ export function createAgentAdapterSessionProvider(
   } = {},
 ): AgentSessionProvider {
   const portable = typeof transport === 'function' ? undefined : transport;
+  const hostAcpCompatibility = !portable && options.hostAcpCompatibility === true;
   const invoke: AgentAdapterSessionInvocation =
     typeof transport === 'function' ? transport : (action, params, signal) => transport.invoke(action, params, signal);
   const bindings = new Map<
@@ -168,6 +211,7 @@ export function createAgentAdapterSessionProvider(
       inputAvailable?: boolean;
       rejectedNativeId?: string;
       hostBinding?: NativeSessionBinding;
+      exactResume?: boolean;
     }
   >();
   let description: Description | undefined;
@@ -186,12 +230,15 @@ export function createAgentAdapterSessionProvider(
       readNativeServedModel?: () => NativeServedModel | undefined;
       readNativeGeneratedImages?: () => Iterable<RichMediaGalleryBlock>;
       initialReceipt?: { deliveryId: string; acknowledge: () => void };
+      takeAcpResumeFallback?: (from: string, to: string) => boolean;
+      acpStopUnconfirmed?: () => boolean;
     },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
     let publishedTurnBinding = false;
     let emittedTerminalError = false;
+    let emittedOutput = false;
     if (admitted)
       yield {
         type: 'native_bound',
@@ -209,6 +256,23 @@ export function createAgentAdapterSessionProvider(
         yield { type: 'liveness_signal', content, scope: 'turn', sessionId, turn, seq: ++seq };
         continue;
       }
+      if (hostAcpCompatibility && value && typeof value === 'object' && hostAcpUpdate in value) {
+        const message = value[hostAcpUpdate] as AgentMessage;
+        const event = projectHostAcpUpdate(message);
+        if (event) {
+          if (event.type === 'output' || event.type === 'tool_call' || event.type === 'tool_result')
+            emittedOutput = true;
+          yield {
+            ...event,
+            scope: 'turn',
+            sessionId,
+            turn,
+            seq: ++seq,
+            ...(message.metadata?.usage ? { messageUsage: structuredClone(message.metadata.usage) } : {}),
+          } as AgentSessionEvent;
+        }
+        continue;
+      }
       const result = agentAdapterV2EventSchema.safeParse(value);
       if (!result.success) protocolError();
       let event = result.data;
@@ -217,6 +281,7 @@ export function createAgentAdapterSessionProvider(
         protocolError();
       if (event.type === 'input_completion' && !(supportsInput(sessionId) && description?.input?.completionReceipt))
         protocolError();
+      if (event.type === 'output' || event.type === 'tool_call' || event.type === 'tool_result') emittedOutput = true;
       const initialReceipt = terminal.initialReceipt;
       if (event.type === 'input_read' && initialReceipt?.deliveryId === event.deliveryId) {
         initialReceipt.acknowledge();
@@ -230,7 +295,9 @@ export function createAgentAdapterSessionProvider(
         if (
           !prior ||
           prior.rejectedNativeId === event.nativeSessionId ||
-          (prior.nativeId !== undefined && prior.nativeId !== event.nativeSessionId) ||
+          (prior.nativeId !== undefined &&
+            prior.nativeId !== event.nativeSessionId &&
+            (emittedOutput || !terminal.takeAcpResumeFallback?.(prior.nativeId, event.nativeSessionId))) ||
           (verified && verified.cliSessionId !== event.nativeSessionId)
         )
           protocolError();
@@ -321,6 +388,9 @@ export function createAgentAdapterSessionProvider(
       yield {
         ...event,
         ...(nativeServedModel ? { nativeServedModel } : {}),
+        ...(event.type === 'done' && terminal.acpStopUnconfirmed?.()
+          ? { providerTeardown: 'unconfirmed' as const }
+          : {}),
         scope: 'turn',
         sessionId,
         turn,
@@ -350,6 +420,7 @@ export function createAgentAdapterSessionProvider(
           (previous?.effort !== next?.effort && applies()?.options !== 'live')
       : options.requiresReopenForExecutionPreferences,
     requiresExactSavedResume,
+    ...(hostAcpCompatibility ? { checksExactResumeBeforeInput: true } : {}),
     async openSession(input, signal) {
       if (portable || options.declaresInput)
         description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
@@ -456,7 +527,12 @@ export function createAgentAdapterSessionProvider(
       const result = fallback ? await open(undefined, fallbackInstructions) : first;
       if (!result.ok) return result;
       const nativeId = result.binding.state === 'bound' ? result.binding.nativeSessionId : undefined;
-      if (fallback ? nativeId === fallback.previousSessionId : resume && nativeId !== resume.nativeSessionId)
+      const bindsBeforeTurn = !hostAcpCompatibility || nativeId !== undefined;
+      if (
+        fallback
+          ? nativeId === fallback.previousSessionId
+          : resume && bindsBeforeTurn && nativeId !== resume.nativeSessionId
+      )
         return { ok: false, code: 'resume_unavailable', reason: 'Agent adapter returned an unexpected session' };
       if (hostBinding && hostBinding.cliSessionId !== nativeId) protocolError();
       bindings.set(sessionId, {
@@ -464,6 +540,7 @@ export function createAgentAdapterSessionProvider(
         hostBinding,
         scope: fallbackInstructions === undefined ? scope : { ...scope, instructions: fallbackInstructions },
         inputAvailable: result.inputAvailable,
+        ...(hostAcpCompatibility ? { exactResume: resume?.onUnavailable === 'fail' } : {}),
         ...(fallback ? { rejectedNativeId: fallback.previousSessionId } : {}),
       });
       return { ...result, ...(fallback ? { resumeFallback: fallback } : {}) };
@@ -512,6 +589,9 @@ export function createAgentAdapterSessionProvider(
       let nativeExitDetail: NativeExitDetail | undefined;
       let nativeUsage: NativeContextUsage | undefined;
       let nativeServedModel: NativeServedModel | undefined;
+      let acpResumeFallback: { from: string; to: string } | undefined;
+      let acpFallbackUsed = false;
+      let acpStopUnconfirmed = false;
       const launch: { rejection?: HostProviderLaunchRejected } = {};
       const liveness =
         options.nativeLivenessWarnings && input.hostOptions?.livenessProbe
@@ -526,6 +606,8 @@ export function createAgentAdapterSessionProvider(
           : {}),
       };
       const { hostOptions } = input;
+      const exactAcpResume = binding.exactResume || hostOptions?.requireExactResume === true;
+      delete binding.exactResume;
       const preferences = hostOptions?.executionPreferences;
       const liveModel = portable && applies()?.model === 'live';
       const liveEffort = portable && applies()?.options === 'live';
@@ -641,6 +723,17 @@ export function createAgentAdapterSessionProvider(
                 }
               : {}),
             ...(liveness ? { recordNativeLivenessWarning: liveness.report } : {}),
+            ...(hostAcpCompatibility
+              ? {
+                  recordAcpResumeFallback(from: string, to: string) {
+                    if (exactAcpResume || acpResumeFallback || acpFallbackUsed) protocolError();
+                    acpResumeFallback = { from, to };
+                  },
+                  recordAcpStopUnconfirmed() {
+                    acpStopUnconfirmed = true;
+                  },
+                }
+              : {}),
             ...(hostOptions === undefined ? {} : { hostOptions }),
             ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
             prompt,
@@ -662,6 +755,17 @@ export function createAgentAdapterSessionProvider(
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
         () => (signal?.aborted ? undefined : nativeExitDetail),
         {
+          ...(hostAcpCompatibility
+            ? {
+                takeAcpResumeFallback(from: string, to: string) {
+                  if (acpResumeFallback?.from !== from || acpResumeFallback.to !== to) return false;
+                  acpFallbackUsed = true;
+                  acpResumeFallback = undefined;
+                  return true;
+                },
+                acpStopUnconfirmed: () => acpStopUnconfirmed,
+              }
+            : {}),
           readNativeUsage: options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
           readNativeServedModel: () => (signal?.aborted ? undefined : nativeServedModel),
           readNativeGeneratedImages: portable

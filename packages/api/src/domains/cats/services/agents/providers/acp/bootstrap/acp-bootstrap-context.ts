@@ -5,7 +5,6 @@ import { resolveAcpHostPolicy } from '../../../../../../../config/acp-host-polic
 import type { AcpVariantConfig } from '../../../../../../../config/cat-config-loader.js';
 import { readDshCheckBinding } from '../../../../../../../routes/dsh-check-launch.js';
 import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
-import type { PoolKey } from '../AcpProcessPool.js';
 import { resolveAcpBootstrapArgs, resolveAcpBootstrapCommand, resolveAcpBootstrapCwd } from '../acp-bootstrap-cwd.js';
 import { isExplicitAcpBootstrapRoot } from './acp-bootstrap-root.js';
 import { auditedWindowsAcpStartup } from './acp-bootstrap-startup-policy.js';
@@ -16,7 +15,7 @@ export interface AcpBootstrapContext {
   command: string;
   args: string[];
   model?: string;
-  poolKey: PoolKey;
+  poolKey: { projectPath: string; providerProfile: string };
 }
 export interface VerifiedAcpBootstrapContext extends AcpBootstrapContext {
   cwd: string;

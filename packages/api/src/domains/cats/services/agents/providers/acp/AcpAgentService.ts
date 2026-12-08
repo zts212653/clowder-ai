@@ -84,12 +84,8 @@ import {
   resolveKimiShareDir,
 } from './kimi/kimi-turn-outcome.js';
 import { AcpChildExitTimeout } from './lifecycle/acp-child-shutdown.js';
-import {
-  captureNativeDefaults,
-  configureDshNativeSession,
-  defaultsForNativeResume,
-} from './native-session-defaults.js';
-import { applySessionConfiguration, reportedSessionModel } from './session-configuration.js';
+import { configureDshNativeSession } from './native-session-defaults.js';
+import { applySessionConfiguration, captureNativeDefaults, defaultsForNativeResume, reportedSessionModel } from './session-configuration.js';
 import type {
   AcpInitializeResult,
   AcpMcpServer,

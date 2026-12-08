@@ -2,7 +2,6 @@ import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
-import { createRefreshingAcpSessionProvider } from './domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
@@ -211,15 +210,15 @@ import {
   stopWithWindowsJobProof,
 } from './domains/cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import { createZombieTerminalRecovery } from './domains/cats/services/agents/invocation/ZombieTerminalRecovery.js';
-import {
-  type AcpPoolRegistry,
-  createAcpServiceForConfig,
-} from './domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { closeStaleAcpPools } from './domains/cats/services/agents/providers/acp/acp-pool-registry.js';
 import { isNativeRealtimeCompanionDeployment } from './domains/cats/services/agents/providers/CodexRealtimeFeatureConfig.js';
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
+import {
+  type ConfiguredAcpMember,
+  createConfiguredAcpMember,
+  createDeclaredAcpMember,
+} from './domains/cats/services/agents/session-contract/configured-acp-member.js';
 import { FreshnessAttentionEventLog } from './domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { FreshnessInvocationStateStore } from './domains/cats/services/freshness/FreshnessInvocationStateStore.js';
 import { FreshnessOutputCommitCoordinator } from './domains/cats/services/freshness/glass-box/FreshnessOutputCommitCoordinator.js';
@@ -2437,8 +2436,8 @@ async function initializeApi(
     notifyLifecycle: schedulerLifecycleToast,
   });
 
-  // ── F149 Phase C: ACP process pool registry (variantId → AcpProcessPool) ──
-  const acpPoolRegistry: AcpPoolRegistry = new Map();
+  const configuredAcpMembers = new Map<string, ConfiguredAcpMember>();
+  const catalogAcpMembers = new Map<string, ConfiguredAcpMember>();
   const sessionContractSettings = readSessionContractSettings(process.env);
   for (const warning of sessionContractSettings.warnings) app.log.warn(warning);
   const sessionImplementations = new SessionImplementationRegistry();
@@ -2448,13 +2447,11 @@ async function initializeApi(
   // ── F32-b: AgentRegistry (catId → AgentService) — one instance per cat ──
   // Each cat gets its own AgentService instance with its catId + model.
   const agentRegistry = new AgentRegistry();
-  let sessionConfigurationRevision = 0;
   const syncAgentRegistry = async (configs: Record<string, CatConfig>, warmPrompts = true) =>
     agentRegistry.refresh(async () => {
-      sessionConfigurationRevision++;
       clearL0Cache(); // Invalidate stale L0 compilations from previous sync
       const projectRoot = resolveActiveProjectRoot();
-      const activeAcpProfileIds = new Set<string>();
+      const activeCatalogAcpIds = new Set<string>();
       const activeRegisteredSessionIds = new Set<string>();
       for (const [id, config] of Object.entries(configs)) {
         await saveSpan(
@@ -2479,8 +2476,13 @@ async function initializeApi(
             >(
               sessionRef,
               async (sessionRef) => {
-                activeAcpProfileIds.add(id);
                 activeRegisteredSessionIds.add(id);
+                const previousCatalog = catalogAcpMembers.get(id);
+                if (previousCatalog) {
+                  await previousCatalog.stop();
+                  catalogAcpMembers.delete(id);
+                  if (configuredAcpMembers.get(id) === previousCatalog) configuredAcpMembers.delete(id);
+                }
                 const previous = registeredSessionServices.get(id);
                 if (previous && previous.implementationKey !== sessionImplementationKey(sessionRef)) {
                   await previous.releaseAll('member_binding_changed');
@@ -2540,21 +2542,23 @@ async function initializeApi(
                   });
                   return;
                 }
-                activeAcpProfileIds.add(id);
+                activeCatalogAcpIds.add(id);
                 try {
-                  return (
-                    (await createAcpServiceForConfig({
-                      projectRoot,
-                      profileId: id,
-                      config,
-                      effectiveModel: getCatModel(id),
-                      acpConfig,
-                      resolveCurrentAcpConfig: () => getRegisteredAcpConfig(id, projectRoot),
-                      poolRegistry: acpPoolRegistry,
-                      log: app.log,
-                      onUnavailable: (reason) => agentRegistry.markUnavailable(id, reason),
-                    })) ?? undefined
-                  );
+                  const next = {
+                    projectRoot,
+                    config,
+                    model: getCatModel(id),
+                    acpConfig,
+                    readCurrentAcpConfig: () => getRegisteredAcpConfig(id, projectRoot),
+                  };
+                  const previous = configuredAcpMembers.get(id);
+                  if (previous && catalogAcpMembers.get(id) === previous && previous.matches(next))
+                    return previous.service;
+                  await previous?.stop();
+                  const member = createConfiguredAcpMember(next);
+                  configuredAcpMembers.set(id, member);
+                  catalogAcpMembers.set(id, member);
+                  return member.service;
                 } catch (error) {
                   const reason = error instanceof Error ? error.message : String(error);
                   app.log.warn({ catId: id, err: error }, 'ACP member startup failed');
@@ -2573,12 +2577,12 @@ async function initializeApi(
         await registered.releaseAll('member_removed');
         registeredSessionServices.delete(id);
       }
-      await closeStaleAcpPools(acpPoolRegistry, activeAcpProfileIds, {
-        reason: 'config-sync',
-        onCloseError: (err, profileId, reason) => {
-          app.log.warn({ err, profileId, reason }, 'ACP registry sync failed to close stale member pool');
-        },
-      });
+      for (const [id, member] of catalogAcpMembers) {
+        if (activeCatalogAcpIds.has(id)) continue;
+        await member.stop();
+        catalogAcpMembers.delete(id);
+        if (configuredAcpMembers.get(id) === member) configuredAcpMembers.delete(id);
+      }
       if (router) saveSpan('registry.router', () => router.refreshFromRegistry(agentRegistry));
 
       // Pre-compile L0 system prompts for all registered cats in parallel.
@@ -3837,10 +3841,11 @@ async function initializeApi(
       return reply.code(403).send({ error: 'Diagnostics disabled' });
     }
     const pools: Record<string, unknown> = {};
-    for (const [variantId, pool] of acpPoolRegistry) {
-      pools[variantId] = pool.getMetrics();
+    for (const [variantId, member] of configuredAcpMembers) {
+      const metrics = member.getMetrics();
+      if (metrics.liveProcessCount) pools[variantId] = metrics;
     }
-    return { pools, poolCount: acpPoolRegistry.size };
+    return { pools, poolCount: Object.keys(pools).length };
   });
 
   await app.register(quotaRoutes, {
@@ -5846,24 +5851,23 @@ async function initializeApi(
         registry: sessionImplementations,
         services: registeredSessionServices,
         createProvider: (declaration, { catId }) =>
-          createRefreshingAcpSessionProvider({
-            catId,
-            scope: acpPoolRegistry,
-            revision: () => sessionConfigurationRevision,
-            createService: () => {
+          createDeclaredAcpMember(
+            () => {
               const config = catRegistry.getAllConfigs()[catId];
               if (!config) throw new Error('Plugin ACP member unavailable');
-              return createAcpServiceForConfig({
+              return {
                 projectRoot: resolveActiveProjectRoot(),
-                profileId: catId,
                 config,
-                effectiveModel: getCatModel(catId),
+                model: getCatModel(catId),
                 acpConfig: declaration.acp,
-                poolRegistry: acpPoolRegistry,
-                log: app.log,
-              });
+              };
             },
-          }),
+            async (member) => {
+              const previous = configuredAcpMembers.get(catId);
+              if (previous !== member) await previous?.stop();
+              configuredAcpMembers.set(catId, member);
+            },
+          ),
       }),
     collectiveArtifactOwner: collectiveArtifactOwnerHolder,
     collectiveMaterialSource: collectiveMaterialSourceHolder,
@@ -8441,12 +8445,12 @@ async function initializeApi(
   // F-BLOAT: Progressive disclosure docs endpoints (no auth, static content)
   await app.register(registerCallbackDocsRoutes);
 
-  // F149 Phase C: graceful shutdown for ACP process pools
   app.addHook('onClose', async () => {
-    for (const pool of acpPoolRegistry.values()) {
-      await pool.closeAll();
-    }
-    acpPoolRegistry.clear();
+    const results = await Promise.allSettled([...configuredAcpMembers.values()].map((member) => member.stop()));
+    configuredAcpMembers.clear();
+    catalogAcpMembers.clear();
+    const failed = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
+    if (failed.length) throw new AggregateError(failed, 'ACP member shutdown failed');
   });
 
   app.addHook('onClose', async () => {

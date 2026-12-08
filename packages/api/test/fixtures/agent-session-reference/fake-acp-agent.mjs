@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
 const history = new Map();
+const scopes = new Map();
+let cancellationCount = 0;
 const pending = new Map();
 let privateProbe = false;
 const http = process.argv.indexOf('--http');
@@ -26,12 +28,14 @@ async function request(message) {
     case 'session/new': {
       const next = randomUUID();
       history.set(next, '');
+      scopes.set(next, { cwd: params.cwd, tools: (params.mcpServers ?? []).map(({ name }) => name) });
       reply(id, { sessionId: next });
       break;
     }
     case 'session/load':
     case 'session/resume':
       if (!history.has(sessionId)) history.set(sessionId, '');
+      scopes.set(sessionId, { cwd: params.cwd, tools: (params.mcpServers ?? []).map(({ name }) => name) });
       reply(id, { sessionId });
       break;
     case '_clowder/hello':
@@ -53,6 +57,8 @@ async function request(message) {
       const controller = new AbortController();
       const finish = async () => {
         let answer = `previous=${history.get(sessionId) ?? ''}; current=${text}`;
+        if (text === '#release-peer') answer += `; cancellationCount=${cancellationCount}`;
+        if (text.startsWith('#inspect-scope')) answer = JSON.stringify(scopes.get(sessionId));
         if (http >= 0)
           answer = (
             await (
@@ -81,6 +87,7 @@ async function request(message) {
       break;
     }
     case 'session/cancel': {
+      cancellationCount++;
       const turn = pending.get(sessionId);
       if (turn) {
         turn.controller.abort();

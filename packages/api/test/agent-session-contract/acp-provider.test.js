@@ -8,6 +8,10 @@ import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agen
 import { transformAcpEvent } from '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import {
+  createConfiguredAcpMember,
+  createDeclaredAcpMember,
+} from '../../dist/domains/cats/services/agents/session-contract/configured-acp-member.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { registerPluginAgentProvider } from '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider-registration.js';
 import { createRefreshingAcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/refreshing-acp-session-provider.js';
@@ -248,7 +252,7 @@ for (const explicitBinding of [false, true]) {
     { timeout: 25_000 },
     async () => {
       const root = await mkdtemp(join(tmpdir(), 'session-reference-'));
-      const pools = new Map();
+      let member;
       const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
       // The transport fixture does not attest trust in the host machine's Temp ancestors.
       if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
@@ -258,25 +262,21 @@ for (const explicitBinding of [false, true]) {
           fileURLToPath(new URL('../fixtures/agent-session-reference/fake-acp-agent.mjs', import.meta.url)),
         ],
         supportsMultiplexing: true,
+        bootstrapRoot: join(root, 'bootstrap'),
         pool: { maxLiveProcesses: 1 },
       };
-      const createService = (acpConfig) =>
-        createAcpServiceForConfig({
-          projectRoot: root,
-          bootstrapRoot: join(root, 'bootstrap'),
-          profileId: 'codex',
-          config: {
-            id: 'codex',
-            clientId: 'acp',
-            defaultModel: 'fixture',
-            mcpSupport: false,
-            configurationSource: 'native_tool',
-          },
-          effectiveModel: '',
-          acpConfig,
-          poolRegistry: pools,
-          log: { info() {}, warn() {} },
-        });
+      const input = (acpConfig) => ({
+        projectRoot: root,
+        config: {
+          id: 'codex',
+          clientId: 'acp',
+          defaultModel: 'fixture',
+          mcpSupport: false,
+          configurationSource: 'native_tool',
+        },
+        model: '',
+        acpConfig,
+      });
       const registry = new SessionImplementationRegistry();
       const ref = explicitBinding ? { pluginId: 'local.agent-session-reference', contributionId: 'agent' } : undefined;
       const registration =
@@ -285,18 +285,21 @@ for (const explicitBinding of [false, true]) {
           pluginId: ref.pluginId,
           declaration: { id: ref.contributionId, transport: 'acp', acp },
           createProvider: (declaration) =>
-            createRefreshingAcpSessionProvider({
-              catId: 'codex',
-              scope: pools,
-              revision: () => 1,
-              createService: () => createService(declaration.acp),
-            }),
+            createDeclaredAcpMember(
+              () => input(declaration.acp),
+              (created) => {
+                member = created;
+              },
+            ),
         });
       try {
         const service = await selectSessionAgentService(
           ref,
           (selected) => new RegisteredSessionAgentService({ catId: 'codex', ref: selected, registry }),
-          () => createService(acp),
+          () => {
+            member = createConfiguredAcpMember(input(acp));
+            return member.service;
+          },
         );
         assert.ok(service);
         if (service instanceof RegisteredSessionAgentService) await service.prepare();
@@ -378,25 +381,37 @@ for (const explicitBinding of [false, true]) {
         };
         const firstHeld = await hold('fallback', ids[1]);
         const sibling = await hold('sibling');
-        const pool = pools.get('codex');
+        const pool = member;
         assert.equal(pool.getMetrics().liveProcessCount, 1);
         assert.equal(pool.getMetrics().activeLeaseCount, 2);
         firstHeld.controller.abort();
         const stopped = await collect(firstHeld.iterator);
         assert.equal(stopped.at(-1).type, 'done');
         assert.equal(pool.getMetrics().activeLeaseCount, 1);
-        await run('#release-peer', { hostSessionId: 'trigger' });
+        const trigger = await run('#release-peer', { hostSessionId: 'trigger' });
+        assert.match(trigger.find((message) => message.type === 'text')?.content ?? '', /cancellationCount=1$/);
         const finished = await collect(sibling.iterator);
         assert.ok(finished.some((m) => m.type === 'text' && m.content?.includes('current=#wait')));
         assert.equal(finished.at(-1).type, 'done');
         assert.equal(pool.getMetrics().activeLeaseCount, 0);
         assert.equal(pool.getMetrics().liveProcessCount, 1);
+        const scope = await run('#inspect-scope', {
+          hostSessionId: 'mcp-probe',
+          frozenAcpMcpServers: [
+            { name: 'approved', command: 'unused', args: [], env: [] },
+            { name: 'fixture__revoked', command: 'unused', args: [], env: [], hostSource: 'plugin' },
+          ],
+          frozenAcpMcpCurrentness: [{ capabilityId: 'fixture:revoked', isCurrent: () => false }],
+        });
+        assert.deepEqual(JSON.parse(scope.find(({ type }) => type === 'text').content), {
+          cwd: root,
+          tools: ['approved'],
+        });
 
         if (service instanceof RegisteredSessionAgentService) await service.releaseAll('test_complete');
-        else await service.disposeHostService();
       } finally {
         registration?.unregister();
-        await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
+        await member?.stop();
         if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
         else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
         await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

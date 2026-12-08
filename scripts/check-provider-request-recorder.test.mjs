@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
   assertProviderRequestRecorderCoverage,
@@ -12,7 +12,11 @@ function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), 'f299-provider-census-'));
   const providerRoot = join(root, 'packages/api/src/domains/cats/services/agents/providers');
   mkdirSync(providerRoot, { recursive: true });
-  for (const [name, source] of Object.entries(files)) writeFileSync(join(providerRoot, name), source);
+  for (const [name, source] of Object.entries(files)) {
+    const path = join(providerRoot, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, source);
+  }
   return root;
 }
 
@@ -59,4 +63,21 @@ test('rejects a second launch site that reuses the file-level fence of the first
   });
   const result = scanProviderRequestRecorderCoverage(root);
   assert.match(result.issues.join('\n'), /2 direct provider launch sites but only 1 awaited/);
+});
+
+test('discovers declared session launch sites and rejects an unawaited recorder', () => {
+  const file = '../session-contract/DeclaredCarrier.ts';
+  const root = fixture({
+    [file]: `
+      function createDeclaredCarrier(client, options) {
+        options.beforeProviderLaunch(request);
+        return client.promptStream(sessionId, request.message.body);
+      }
+    `,
+  });
+  const result = scanProviderRequestRecorderCoverage(root);
+  assert.deepEqual(result.implementers, [
+    join('packages/api/src/domains/cats/services/agents/session-contract', 'DeclaredCarrier.ts'),
+  ]);
+  assert.match(result.issues.join('\n'), /DeclaredCarrier\.ts: 1 direct provider launch site[s]? but only 0 awaited/);
 });
