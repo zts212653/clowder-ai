@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
+import { z } from 'zod';
 import { validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
@@ -16,7 +17,7 @@ import type {
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
 import { readCodexSkillCapabilitySource } from '../../../../cats/services/agents/providers/CodexAppServerCapabilitySource.js';
-import { requestCodexAppServerGoal } from '../../../../cats/services/agents/providers/CodexAppServerGoalControl.js';
+import { runCodexAppServerNativeRpc } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import { requestCodexAppServerReview } from '../../../../cats/services/agents/providers/CodexAppServerReviewControl.js';
 import { requestCodexAppServerCompaction } from '../../../../cats/services/agents/providers/CodexAppServerSessionControl.js';
 import {
@@ -28,7 +29,9 @@ import type {
   AgentService,
   LocalSessionMetadata,
   ProviderNativeControlScope,
+  ProviderNativeGoalRequest,
 } from '../../../../cats/services/types.js';
+import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
@@ -197,6 +200,7 @@ async function runCodexNativeControl<T>(
   catId: string,
   { sessionId, invocationId, timeoutMs, scope }: NativeControlInput,
   run: (wire: AgentCarrierSession) => Promise<T>,
+  signal = AbortSignal.timeout(timeoutMs),
 ): Promise<T> {
   const config = catRegistry.tryGet(catId)?.config;
   const cwd = scope?.source.workingDirectory;
@@ -236,7 +240,7 @@ async function runCodexNativeControl<T>(
   )
     throw new Error('Codex native control account roots changed');
 
-  const signal = AbortSignal.timeout(timeoutMs);
+  signal.throwIfAborted();
   const job =
     process.platform === 'win32'
       ? await createWindowsProviderHostScope({
@@ -271,8 +275,66 @@ async function runCodexNativeControl<T>(
   return result;
 }
 
+const goalFields = z.object({
+  objective: z.string().max(4_000),
+  status: z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']),
+  tokenBudget: z.number().nullable(),
+  tokensUsed: z.number(),
+  timeUsedSeconds: z.number(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+const goalReceipt = z.object({
+  action: z.enum(['set', 'get', 'clear']),
+  runtimeSessionId: z.string(),
+  goal: goalFields.nullable(),
+});
+const goalReply = z.object({
+  cleared: z.boolean().optional(),
+  goal: goalFields
+    .extend({
+      threadId: z.string(),
+      tokenBudget: z.number().nullable().catch(null),
+      tokensUsed: z.number().catch(0),
+      timeUsedSeconds: z.number().catch(0),
+    })
+    .nullable()
+    .optional(),
+});
+
+export async function readAuthorizedCodexGoal(
+  wire: AgentCarrierSession,
+  sessionId: string,
+  request: ProviderNativeGoalRequest,
+  timeoutMs: number,
+  signal: AbortSignal,
+) {
+  return runCodexAppServerNativeRpc({
+    wire,
+    threadId: sessionId,
+    timeoutMs,
+    signal,
+    async run(client) {
+      const params =
+        request.action === 'set'
+          ? {
+              threadId: sessionId,
+              objective: request.objective,
+              status: request.status,
+              ...(request.tokenBudget === undefined ? {} : { tokenBudget: request.tokenBudget }),
+            }
+          : { threadId: sessionId };
+      const response = goalReply.safeParse(await client.request(`thread/goal/${request.action}`, params));
+      if (!response.success || (response.data.goal && response.data.goal.threadId !== sessionId))
+        throw new Error('authoritative_native_goal_response_invalid');
+      return response.data;
+    },
+  });
+}
+
 export function codexNativeControlsFor(
   catId: string,
+  invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2],
 ): Pick<
   AgentService,
   | 'requestNativeStatus'
@@ -331,14 +393,41 @@ export function codexNativeControlsFor(
           onUpdate: input.onUpdate,
         }),
       ),
-    requestNativeGoal: (input) =>
-      runCodexNativeControl(catId, input, (wire) =>
-        requestCodexAppServerGoal({
-          wire,
-          threadId: input.sessionId,
-          timeoutMs: input.timeoutMs,
-          request: input.request,
-        }),
-      ),
+    async requestNativeGoal(input) {
+      const finished = new AbortController();
+      const signal = AbortSignal.any([AbortSignal.timeout(input.timeoutMs), finished.signal]);
+      const { sessionId, request } = input;
+      let control: ReturnType<typeof readAuthorizedCodexGoal> | undefined;
+      try {
+        const result = goalReceipt.parse(
+          await invokeModule('goal', { sessionId, action: request.action }, signal, {
+            executeControl(requested) {
+              if (control) throw new Error('authoritative_native_goal_already_dispatched');
+              control = runCodexNativeControl(
+                catId,
+                input,
+                (wire) => readAuthorizedCodexGoal(wire, sessionId, request, input.timeoutMs, requested),
+                requested,
+              );
+              return control;
+            },
+          }),
+        );
+        if (
+          !control ||
+          result.action !== request.action ||
+          result.runtimeSessionId !== sessionId ||
+          (request.action === 'set' && result.goal === null) ||
+          (request.action === 'clear' && result.goal !== null)
+        )
+          throw new Error('authoritative_native_goal_response_invalid');
+        await control;
+        signal.throwIfAborted();
+        return result;
+      } finally {
+        finished.abort();
+        await control?.catch(() => undefined);
+      }
+    },
   };
 }

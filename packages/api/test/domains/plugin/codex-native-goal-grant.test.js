@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const controlModule = import('../dist/domains/cats/services/agents/providers/CodexAppServerGoalControl.js');
+import { readAuthorizedCodexGoal } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+
+const signal = new AbortController().signal;
 
 class Inbox {
   #values = [];
@@ -57,6 +59,7 @@ function goalWire(resumeId = 'native-thread-1') {
                 timeUsedSeconds: 0,
                 createdAt: 100,
                 updatedAt: 101,
+                other: 'unprojected',
               },
             },
           });
@@ -75,21 +78,23 @@ function goalWire(resumeId = 'native-thread-1') {
 }
 
 test('native goal control binds set/get/clear to the resumed provider thread', async () => {
-  const { requestCodexAppServerGoal } = await controlModule;
   for (const request of [
     { action: 'set', objective: 'Ship Phase C', status: 'active', tokenBudget: 20_000 },
     { action: 'get' },
     { action: 'clear' },
   ]) {
     const fixture = goalWire();
-    const result = await requestCodexAppServerGoal({
-      wire: fixture.wire,
-      threadId: 'native-thread-1',
-      timeoutMs: 1_000,
-      request,
-    });
-    assert.equal(result.action, request.action);
-    assert.equal(result.runtimeSessionId, 'native-thread-1');
+    const result = await readAuthorizedCodexGoal(fixture.wire, 'native-thread-1', request, 1_000, signal);
+    if (request.action === 'set') {
+      assert.equal(result.goal?.threadId, 'native-thread-1');
+      assert.equal(result.goal?.other, undefined);
+      assert.deepEqual(fixture.writes.at(-1).params, {
+        threadId: 'native-thread-1',
+        objective: request.objective,
+        status: request.status,
+        tokenBudget: request.tokenBudget,
+      });
+    }
     assert.deepEqual(
       fixture.writes.filter((message) => typeof message.method === 'string').map((message) => message.method),
       ['initialize', 'initialized', 'thread/resume', `thread/goal/${request.action}`],
@@ -98,15 +103,9 @@ test('native goal control binds set/get/clear to the resumed provider thread', a
 });
 
 test('native goal control rejects a mismatched resumed runtime before mutation', async () => {
-  const { requestCodexAppServerGoal } = await controlModule;
   const fixture = goalWire('other-thread');
   await assert.rejects(
-    requestCodexAppServerGoal({
-      wire: fixture.wire,
-      threadId: 'native-thread-1',
-      timeoutMs: 1_000,
-      request: { action: 'clear' },
-    }),
+    readAuthorizedCodexGoal(fixture.wire, 'native-thread-1', { action: 'clear' }, 1_000, signal),
     /authoritative_native_rpc_rejoin_mismatch/,
   );
   assert.equal(
@@ -116,7 +115,6 @@ test('native goal control rejects a mismatched resumed runtime before mutation',
 });
 
 test('native goal control rejects malformed provider goal responses', async () => {
-  const { requestCodexAppServerGoal } = await controlModule;
   const fixture = goalWire();
   const originalWrite = fixture.wire.write;
   fixture.wire.write = async (message) => {
@@ -129,12 +127,17 @@ test('native goal control rejects malformed provider goal responses', async () =
     return originalWrite(message);
   };
   await assert.rejects(
-    requestCodexAppServerGoal({
-      wire: fixture.wire,
-      threadId: 'native-thread-1',
-      timeoutMs: 1_000,
-      request: { action: 'set', objective: 'Ship Phase C', status: 'active' },
-    }),
+    readAuthorizedCodexGoal(
+      fixture.wire,
+      'native-thread-1',
+      {
+        action: 'set',
+        objective: 'Ship Phase C',
+        status: 'active',
+      },
+      1_000,
+      signal,
+    ),
     /authoritative_native_goal_response_invalid/,
   );
 });

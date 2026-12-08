@@ -791,7 +791,7 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
       startTurnDeadlineAtWorker: true as const,
-      nativeControlFor: codexNativeControlsFor,
+      nativeControlFor: (catId: string) => codexNativeControlsFor(catId, invokeModule),
       acceptsNativeImages: true as const,
       captureInvocationOptionsFor: (catId: string) =>
         captureOrdinaryCodexOptions(catId, {

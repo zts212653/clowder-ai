@@ -25,12 +25,14 @@ export async function runCodexAppServerNativeRpc<T>(input: {
   readonly threadId: string;
   readonly timeoutMs: number;
   readonly capabilities?: CodexAppServerJsonObject;
+  readonly signal?: AbortSignal;
   readonly run: (client: CodexAppServerNativeRpcClient, resumed: unknown) => Promise<T>;
   readonly onNotification?: (message: CodexAppServerJsonObject) => void | Promise<void>;
 }): Promise<T> {
   return runCodexAppServerInitializedRpc({
     wire: input.wire,
     timeoutMs: input.timeoutMs,
+    ...(input.signal ? { signal: input.signal } : {}),
     ...(input.capabilities ? { capabilities: input.capabilities } : {}),
     ...(input.onNotification ? { onNotification: input.onNotification } : {}),
     run: async (client) => {

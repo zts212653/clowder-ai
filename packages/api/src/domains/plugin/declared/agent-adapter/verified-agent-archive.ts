@@ -10,7 +10,7 @@ type AgentArchiveRecord = Pick<
 >;
 const nativeControlOperations = new Map<string, readonly AgentAdapterOperation[]>([
   ['claude-sdk', ['fork', 'compact']],
-  ['codex-app-server', ['compact', 'status', 'fork', 'review', 'goal', 'capabilitySource']],
+  ['codex-app-server', ['compact', 'status', 'fork', 'review', 'capabilitySource']],
   ['kimi', ['fork']],
   ['opencode', ['fork', 'compact']],
 ]);
