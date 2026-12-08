@@ -50,7 +50,11 @@ async function hasGitMarkerInParents(cwd: string, mode: MarkerMode = 'discovery'
   }
 }
 
-async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'discovery'): Promise<boolean> {
+async function hasBareGitRepositoryMarkers(
+  cwd: string,
+  mode: MarkerMode = 'discovery',
+  runGit = execGit,
+): Promise<boolean> {
   const root = resolve(cwd);
   const inspect = mode === 'strict' ? lstat : stat;
   let inaccessible = false;
@@ -74,7 +78,7 @@ async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'disc
 
   // A partial bare layout is recognizable from its repository-local config.
   // Ask Git to parse it; ordinary HEAD/objects names alone prove nothing.
-  const config = await execGit(
+  const config = await runGit(
     root,
     ['config', '--includes', '--file', join(root, 'config'), '--type=bool', '--get', 'core.bare'],
     {
@@ -92,15 +96,16 @@ function isConfirmedNonRepositoryError(err: unknown): boolean {
   return (
     isGitExit128(err) &&
     typeof stderr === 'string' &&
-    /(?:^|\n)fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point [^\r\n]+)\)(?:: \.git)?(?:\r?\n|$)/.test(
+    (/(?:^|\n)fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point [^\r\n]+)\)(?:: \.git)?(?:\r?\n|$)/.test(
       stderr,
-    )
+    ) ||
+      /(?:^|\n)致命错误：不是 git 仓库（或者任何父目录）：\.git(?:\r?\n|$)/.test(stderr))
   );
 }
 
 /**
  * A valid repository context includes bare repositories, whose log still works.
- * Exit 128 also covers config/permission failures. Only Git's confirmed C-locale
+ * Exit 128 also covers config/permission failures. Only Git's confirmed
  * non-repository diagnostic can establish the normal empty state; filesystem
  * markers merely prevent damaged repositories from being called non-Git.
  */
@@ -157,16 +162,24 @@ export function gitWorktreeProbeCount() {
 }
 
 async function loadGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
-  worktreeProbeCount += 1;
-  const result = await execGit(cwd, ['worktree', 'list', '--porcelain'], { ...process.env, LC_ALL: 'C' });
+  const env = { ...process.env, LC_ALL: 'C' };
+  const runGit: typeof execGit = (root, args) => {
+    worktreeProbeCount += 1;
+    return execGit(root, args, env);
+  };
+  const result = await runGit(cwd, ['worktree', 'list', '--porcelain']);
   if (result.ok) return { kind: 'listed', stdout: result.stdout };
   if (isGitExecutableUnavailableError(result.err)) return { kind: 'unavailable' };
-  if (
-    isConfirmedNonRepositoryError(result.err) &&
-    !(await hasGitMarkerInParents(cwd, 'strict')) &&
-    !(await hasBareGitRepositoryMarkers(cwd, 'strict'))
-  )
-    return { kind: 'not-git' };
+  if (!isGitExit128(result.err) || (await hasGitMarkerInParents(cwd, 'strict'))) throw result.err;
+
+  const nonRepository = isConfirmedNonRepositoryError(result.err);
+  const bare = await hasBareGitRepositoryMarkers(cwd, 'strict', runGit);
+  if (nonRepository && !bare) return { kind: 'not-git' };
+  if (!nonRepository && bare) {
+    // An ambiguous list failure can hide the bare repository's own configuration diagnostic.
+    const diagnostic = await runGit(cwd, ['rev-parse', '--is-bare-repository']);
+    if (!diagnostic.ok && !isGitExecutableUnavailableError(diagnostic.err)) throw diagnostic.err;
+  }
   throw result.err;
 }
 
