@@ -1174,6 +1174,7 @@ function bindMembers() {
         'commandArgs',
         'cliConfigArgs',
         'codexSpeed',
+        'mcpSupport',
         'provider',
         'acpCommand',
         'acpStartupArgs',

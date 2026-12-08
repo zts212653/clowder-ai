@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -47,6 +47,12 @@ test('Kimi native catalog reads bounded model and effort metadata without exposi
 
 test('Kimi runtime-models dispatches through the active plugin generation', async (t) => {
   const app = Fastify();
+  const previousHome = process.env.KIMI_CODE_HOME;
+  const home = await mkdtemp(join(tmpdir(), 'kimi-catalog-mtime-'));
+  process.env.KIMI_CODE_HOME = home;
+  const config = join(home, 'config.toml');
+  await writeFile(config, '# catalog version 1\n');
+  await utimes(config, 1700000000, 1700000000);
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
   const previousMembers = catRegistry.getAllConfigs();
   const saved = { id: 'fixture-kimi-acp', clientId: 'kimi', carrier: 'acp', configurationSource: 'native_tool' };
@@ -59,10 +65,12 @@ test('Kimi runtime-models dispatches through the active plugin generation', asyn
   t.after(async () => {
     catRegistry.reset();
     for (const [id, config] of Object.entries(previousMembers)) catRegistry.register(id, config);
+    if (previousHome === undefined) delete process.env.KIMI_CODE_HOME;
+    else process.env.KIMI_CODE_HOME = previousHome;
     await app.close();
   });
   const catalog = {
-    status: 'configured',
+    status: 'live',
     models: [{ value: 'kimi-model', label: 'Kimi model', efforts: [] }],
     defaultModel: 'kimi-model',
     selectedModel: 'kimi-model',
@@ -99,11 +107,17 @@ test('Kimi runtime-models dispatches through the active plugin generation', asyn
   const response = await request();
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json(), catalog);
+  assert.deepEqual((await request()).json(), catalog);
+  assert.equal(calls, 1);
+  await writeFile(config, '# catalog version 2\n');
+  await utimes(config, 1700000001, 1700000001);
+  assert.deepEqual((await request()).json(), catalog);
+  assert.equal(calls, 2);
   const acp = await request(`acp:${saved.id}`);
   assert.equal(acp.statusCode, 200);
   assert.deepEqual(acp.json(), catalog);
   assert.equal((await request('acp:misbound-kimi-acp')).statusCode, 404);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   generation = undefined;
   assert.deepEqual((await request()).json(), { status: 'configured', models: [], message: 'plugin_unavailable' });
   assert.deepEqual((await request(`acp:${saved.id}`)).json(), {
@@ -111,5 +125,5 @@ test('Kimi runtime-models dispatches through the active plugin generation', asyn
     models: [],
     message: 'plugin_unavailable',
   });
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });

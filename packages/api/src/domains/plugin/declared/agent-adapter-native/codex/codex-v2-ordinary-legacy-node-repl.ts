@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
@@ -30,6 +30,7 @@ const keys = [
 ] as const;
 const launchPrefix = 'CLOWDER_CODEX_V2_NODE_REPL_';
 const launchFile = fileURLToPath(import.meta.url);
+const programEntry = 'app/resources/cua_node/bin/node_repl.exe';
 const coreEnvironment = [
   'APPDATA',
   'COMSPEC',
@@ -56,12 +57,24 @@ const coreEnvironment = [
   'WINDIR',
 ];
 
-async function approvedProgram(command: string) {
-  if (!isAbsolute(command) || basename(command).toLowerCase() !== 'node_repl.exe') return;
+async function physicalStoreProgram(command: string) {
+  if (process.platform !== 'win32' || !isAbsolute(command)) return;
+  const path = command.replaceAll('\\', '/');
+  const entry = '/' + programEntry;
+  if (
+    !path.toLowerCase().endsWith(entry) ||
+    !/\/WindowsApps\/OpenAI\.Codex_[^/]+_2p2nqsd0c76g0$/i.test(path.slice(0, -entry.length))
+  )
+    return;
   const executable = await realpath(command).catch(() => undefined);
   if (!executable || !pathsEqual(executable, command) || !(await lstat(executable)).isFile()) return;
+  return executable;
+}
+
+async function approvedProgram(command: string) {
+  const executable = await physicalStoreProgram(command);
+  if (!executable) return;
   // Use the registered Store publisher and installation location to establish the source.
-  if (!/[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+_2p2nqsd0c76g0[\\/]/i.test(executable)) return;
   const result = await promisify(execFile)(
     windowsPowerShellPath(),
     [
@@ -77,9 +90,7 @@ async function approvedProgram(command: string) {
     !result?.stdout
       .trim()
       .split(/\r?\n/)
-      .some(
-        (root) => isAbsolute(root) && pathsEqual(join(root, 'app/resources/cua_node/bin/node_repl.exe'), executable),
-      )
+      .some((root) => isAbsolute(root) && pathsEqual(join(root, programEntry), executable))
   )
     return;
 
@@ -87,6 +98,12 @@ async function approvedProgram(command: string) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(executable)) hash.update(chunk);
   return { command: executable, binaryDigest: hash.digest('hex') };
+}
+
+function launchDigest(command: string, cwd: string, environment: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([command.toLowerCase(), cwd.toLowerCase(), environment]))
+    .digest('hex');
 }
 
 export async function projectLegacyCodexNodeRepl(
@@ -124,8 +141,7 @@ export async function projectLegacyCodexNodeRepl(
   const prefix = launchPrefix + randomUUID().replaceAll('-', '') + '_';
   const aliases = {
     ...Object.fromEntries(keys.map((key) => [prefix + key, env[key]!])),
-    [prefix + 'DIGEST']: frozenEnvironment,
-    [prefix + 'BINARY_DIGEST']: binaryDigest,
+    [prefix + 'DIGEST']: launchDigest(command, cwd, frozenEnvironment),
   };
   return {
     server: {
@@ -148,17 +164,15 @@ if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === launchFile.toL
   if (!command || !prefix || unexpected.length || !/^CLOWDER_CODEX_V2_NODE_REPL_[a-f0-9]{32}_$/u.test(prefix))
     throw new Error('Legacy Node REPL launch scope unavailable');
   const selected = keys.map((key) => [key, process.env[prefix + key]] as const);
-  const binaryDigest = process.env[prefix + 'BINARY_DIGEST'];
-  if (
-    !binaryDigest ||
-    createHash('sha256').update(JSON.stringify(selected)).digest('hex') !== process.env[prefix + 'DIGEST'] ||
-    (await approvedProgram(command))?.binaryDigest !== binaryDigest
-  )
+  const environment = createHash('sha256').update(JSON.stringify(selected)).digest('hex');
+  if (launchDigest(command, process.cwd(), environment) !== process.env[prefix + 'DIGEST'])
     throw new Error('Legacy Node REPL launch authority changed');
+  const executable = await physicalStoreProgram(command);
+  if (!executable) throw new Error('Legacy Node REPL launch authority changed');
   const core = Object.fromEntries(
     coreEnvironment.flatMap((key) => (process.env[key] ? [[key, process.env[key]]] : [])),
   );
-  const child = spawn(command, [], {
+  const child = spawn(executable, [], {
     cwd: process.cwd(),
     env: { ...core, ...Object.fromEntries(selected) },
     windowsHide: true,

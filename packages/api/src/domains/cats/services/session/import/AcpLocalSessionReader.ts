@@ -1,4 +1,4 @@
-import { isAbsolute, normalize } from 'node:path';
+import { isAbsolute, normalize, resolve } from 'node:path';
 import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from '@clowder-ai/agent-contract';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { AcpClient } from '../../agents/providers/acp/AcpClient.js';
@@ -6,7 +6,9 @@ import type { AcpClient } from '../../agents/providers/acp/AcpClient.js';
 export function matchesAcpSessionWorkspace(reported: string, cwd: string): boolean {
   // Some Windows ACP clients report an extra slash before the drive letter.
   if (process.platform === 'win32' && /^\/[a-z]:\//i.test(reported)) {
-    return reported.slice(1).replaceAll('/', '\\').toLowerCase() === cwd.toLowerCase();
+    const drivePath = reported.slice(1);
+    if (drivePath.split(/[\\/]/).includes('..')) return false;
+    return pathsEqual(resolve(drivePath), cwd);
   }
   return isAbsolute(reported) && pathsEqual(normalize(reported), cwd);
 }

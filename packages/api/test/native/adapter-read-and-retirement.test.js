@@ -54,6 +54,7 @@ test(
             { sessionId: 'traversal-id', cwd: rootedDrive + '/foreign/..' },
             { sessionId: 'uri-id', cwd: 'file://' + rootedDrive },
             { sessionId: 'expected-id', cwd: rootedDrive },
+            { sessionId: 'normalizable-id', cwd: rootedDrive + '/./' },
           ],
         };
       },
@@ -61,7 +62,10 @@ test(
     const listing = await readAcpLocalSessions(client, cwd, 10, t.signal);
     assert.deepEqual(
       listing.sessions.map(({ sessionId, projectPath }) => [sessionId, projectPath]),
-      [['expected-id', cwd]],
+      [
+        ['expected-id', cwd],
+        ['normalizable-id', cwd],
+      ],
     );
     for (const foreign of ['foreign-id', 'traversal-id', 'uri-id']) {
       await assert.rejects(inspectAcpLocalSession(client, cwd, 'google', foreign, t.signal), /session is unavailable/);
@@ -91,4 +95,14 @@ test('provider retirement fails closed when process owner evidence is unavailabl
     confirmProviderRetired({ close: () => new Promise(() => {}) }, 'fixture', 5),
     /provider Job exit is unconfirmed/,
   );
+});
+
+test('provider retirement times out while polling without leaving a rejection or another poll', async () => {
+  let closeAttempts = 0;
+  await assert.rejects(
+    confirmProviderRetired({ close: async () => (++closeAttempts, { verdict: 'present' }) }, 'fixture', 5),
+    /provider Job exit is unconfirmed/,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closeAttempts, 1);
 });

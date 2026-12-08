@@ -137,7 +137,15 @@ async function fixture(t: TestContext, login: 'none' | 'stored' | 'user-settings
   const credentials = join(profile, '.credentials.json');
   const userSettings = join(profile, 'settings.json');
   if (login === 'stored') await writeFile(credentials, '{}');
-  if (login !== 'stored' && login !== 'none') await writeFile(userSettings, '{}');
+  if (login !== 'stored' && login !== 'none')
+    await writeFile(userSettings, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'offline-fixture-only' } }));
+  if (login === 'mixed-settings') {
+    await mkdir(join(cwd, '.claude'));
+    await writeFile(
+      join(cwd, '.claude', 'settings.local.json'),
+      JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'offline-workspace-fixture' } }),
+    );
+  }
   const previous = {
     CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
@@ -270,8 +278,6 @@ test(
       [
         ['--setting-sources=user,project,local', 'auth', 'status'],
         ['--setting-sources=', 'auth', 'status'],
-        ['--setting-sources=user', 'auth', 'status'],
-        ['--setting-sources=project,local', 'auth', 'status'],
       ],
     );
     assert.ok(claudeNativeProfileArgs(h.options).includes('--setting-sources=user,project,local'));
@@ -280,7 +286,7 @@ test(
       opened.openProcess({ hostSessionId: execution.invocationId, args: claudeNativeProfileArgs(h.options) }, signal),
       /login changed/,
     );
-    assert.equal(h.requests.length, 4, 'changed user settings must prevent the SDK subprocess');
+    assert.equal(h.requests.length, 2, 'changed user settings must prevent the SDK subprocess');
     await assert.rejects(
       prepareClaudeNativeProfileLease(
         { ...h.options, permissionMode: 'plan', mcpConfigPath: undefined, mcpServerNames: [] },
@@ -289,7 +295,68 @@ test(
       ),
       /native CLI did not confirm a first-party subscription login/,
     );
-    assert.equal(h.requests.length, 5, 'Plan must never run with OAuth sourced from disabled settings');
+    assert.equal(h.requests.length, 3, 'Plan must never run with OAuth sourced from disabled settings');
+  },
+);
+
+test(
+  'a nested workspace with repo settings still runs the native source comparisons',
+  { skip: process.platform !== 'win32' || !executable, timeout: 60_000 },
+  async (t) => {
+    const h = await fixture(t, 'user-settings');
+    const cwd = join(h.cwd, 'nested');
+    await Promise.all([mkdir(cwd), mkdir(join(h.cwd, '.git')), mkdir(join(h.cwd, '.claude'))]);
+    await writeFile(join(h.cwd, '.claude', 'settings.local.json'), '{}');
+    const opened = await prepareClaudeNativeProfileLease({ ...h.options, cwd }, h.fake, signal);
+    assert.ok(opened.ok);
+    assert.deepEqual(
+      h.requests.map((row) => row.args[0]),
+      [
+        '--setting-sources=user,project,local',
+        '--setting-sources=',
+        '--setting-sources=user',
+        '--setting-sources=project,local',
+      ],
+    );
+  },
+);
+
+test(
+  'workspace settings appearing after two-probe admission prevent the SDK subprocess',
+  { skip: process.platform !== 'win32' || !executable, timeout: 60_000 },
+  async (t) => {
+    const h = await fixture(t, 'user-settings');
+    const cwd = join(h.cwd, 'nested');
+    await Promise.all([mkdir(cwd), mkdir(join(h.cwd, '.git'))]);
+    const opened = await prepareClaudeNativeProfileLease({ ...h.options, cwd }, h.fake, signal);
+    assert.ok(opened.ok);
+    await mkdir(join(h.cwd, '.claude'));
+    await writeFile(join(h.cwd, '.claude', 'settings.local.json'), '{}');
+    await assert.rejects(
+      opened.openProcess({ hostSessionId: execution.invocationId, args: [] }, signal),
+      /login changed/,
+    );
+    assert.equal(h.requests.length, 2);
+  },
+);
+
+test(
+  'linked worktrees still run the native source comparisons',
+  { skip: process.platform !== 'win32' || !executable, timeout: 60_000 },
+  async (t) => {
+    const h = await fixture(t, 'user-settings');
+    await writeFile(join(h.cwd, '.git'), 'gitdir: ../main/.git/worktrees/fixture\n');
+    const opened = await prepareClaudeNativeProfileLease(h.options, h.fake, signal);
+    assert.ok(opened.ok);
+    assert.deepEqual(
+      h.requests.map((row) => row.args[0]),
+      [
+        '--setting-sources=user,project,local',
+        '--setting-sources=',
+        '--setting-sources=user',
+        '--setting-sources=project,local',
+      ],
+    );
   },
 );
 
@@ -324,6 +391,7 @@ for (const login of ['mixed-settings', 'ambient'] as const) {
         /native authentication does not belong to the original user settings/,
       );
       assert.ok(h.requests.every((plan) => plan.args.includes('auth')));
+      assert.equal(h.requests.length, login === 'mixed-settings' ? 4 : 2);
     },
   );
 }
@@ -354,7 +422,7 @@ test(
       ),
       /outside this lease/,
     );
-    assert.equal(h.requests.length, 4, 'only the four metadata probes were allowed');
+    assert.equal(h.requests.length, 2, 'only the two metadata probes were allowed');
     const context = { signal, nativeRuntime: { openProcess: opened.openProcess } };
     const open = {
       sessionId: execution.invocationId,
@@ -385,8 +453,6 @@ test(
       [
         ['--setting-sources=user,project,local', 'auth', 'status'],
         ['--setting-sources=', 'auth', 'status'],
-        ['--setting-sources=user', 'auth', 'status'],
-        ['--setting-sources=project,local', 'auth', 'status'],
         claudeNativeProfileArgs(h.options),
       ],
     );

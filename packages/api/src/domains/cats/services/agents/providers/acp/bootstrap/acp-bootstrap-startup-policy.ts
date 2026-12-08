@@ -2,23 +2,20 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { z } from 'zod';
+import { isSupportedStandaloneDshVersion } from '../../../../../../../config/native-accounts/dsh-installation.js';
 import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-check-launch.js';
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
 import { dshDesktopL0Compatibility } from '../../../../../../../utils/dsh-desktop-launch.js';
 import { verifyDshSecretPatch } from '../../dsh-secret-patch.js';
 
-const DSH_HASHES = {
-  entry: '1a03dee18683483ff6a1b27b2a1e650230da6bcca9a0f55f7d81b3308c3f307f',
-  '@deepseek-ai/dsh-app-boot': '234db45e1b3f8c683b5bc1f551948b2a2ec52a6468c7b6937725a23f1c0e0d96',
-  '@deepseek-ai/dsh-acp': 'c08ed51ebe53b7b45ca8f475630afc0271bf4ccb8b53f13b456fe2b4568a61b3',
-} as const;
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 type DesktopIsolation = `dsh-desktop-${string}`;
+type StandaloneIsolation = `dsh-${string}`;
 const desktopNativeFiles = [
   'resources/app.asar.unpacked/dsh/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
   'resources/app.asar.unpacked/dsh/node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node',
@@ -72,6 +69,18 @@ const desktopAcpProfile = z
       .strict(),
   })
   .strict();
+
+function isDirectFile(path: string): boolean {
+  return lstatSync(path).isFile() && realpathSync(path).toLowerCase() === resolve(path).toLowerCase();
+}
+
+function hasDirectPathOrIsAbsent(path: string, directory: boolean): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return (
+    !stat ||
+    ((directory ? stat.isDirectory() : stat.isFile()) && realpathSync(path).toLowerCase() === path.toLowerCase())
+  );
+}
 
 function noOpPatch(path: string): boolean {
   if (!existsSync(path)) return true;
@@ -197,7 +206,7 @@ export function auditedWindowsAcpStartup(
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
   explicitDshRoot?: string,
-): 'dsh-0.2.0-rc.2' | DesktopIsolation | undefined {
+): StandaloneIsolation | DesktopIsolation | undefined {
   if (process.platform !== 'win32') return undefined;
   try {
     const variable = (name: string): string | undefined => {
@@ -214,34 +223,32 @@ export function auditedWindowsAcpStartup(
     if (!entry || !isAbsolute(entry)) return undefined;
     const managedPatch =
       rest.length === 4 && rest[2] === '--patch' && typeof rest[3] === 'string' && verifyDshSecretPatch(rest[3]);
+    if ((rest.length !== 2 && !managedPatch) || rest[0] !== '--profile' || rest[1] !== 'acp') return undefined;
+    const packageRoot = dirname(dirname(entry));
+    const scope = dirname(packageRoot);
+    const manifestPath = join(packageRoot, 'package.json');
     if (
-      (rest.length !== 2 && !managedPatch) ||
-      rest[0] !== '--profile' ||
-      rest[1] !== 'acp' ||
-      hash(entry) !== DSH_HASHES.entry
+      !/[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js$/i.test(entry) ||
+      !isDirectFile(entry) ||
+      !isDirectFile(manifestPath)
     )
       return undefined;
-    if (
-      hash(join(dirname(entry), 'profile-boot.js')) !==
-        'c53d4e2caf21428e263b525e657dafaf63fd183f7ef016aabda56af7998b6c4f' ||
-      hash(join(dirname(entry), 'profile-boot-BZ2ZjNWi.js')) !==
-        'c394b2aa2ce08a3b1fcc8c544257c7d689dd4d0b1cfaf8602687e65eeaba5aa1'
-    )
-      return undefined;
-    const manifest: unknown = JSON.parse(readFileSync(join(dirname(dirname(entry)), 'package.json'), 'utf8'));
-    if (
-      !manifest ||
-      typeof manifest !== 'object' ||
-      !('name' in manifest) ||
-      manifest.name !== '@deepseek-ai/dsh' ||
-      !('version' in manifest) ||
-      manifest.version !== '0.2.0-rc.2'
-    )
-      return undefined;
+    const manifest = z
+      .object({ name: z.literal('@deepseek-ai/dsh'), version: z.string() })
+      .parse(JSON.parse(readFileSync(manifestPath, 'utf8')));
+    if (!isSupportedStandaloneDshVersion(manifest.version)) return undefined;
     const require = createRequire(entry);
-    for (const module of ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-acp'] as const) {
-      if (hash(require.resolve(module)) !== DSH_HASHES[module]) return undefined;
+    for (const name of ['dsh-app-boot', 'dsh-acp', 'dsh-base', 'dsh-acp-app']) {
+      const modulePath = require.resolve(`@deepseek-ai/${name}`);
+      const roots = [join(scope, name), join(packageRoot, 'node_modules', '@deepseek-ai', name)];
+      const root = roots.find((path) => modulePath.toLowerCase().startsWith(`${path.toLowerCase()}${sep}`));
+      if (!root || !isDirectFile(modulePath)) return undefined;
+      if (name === 'dsh-base' || name === 'dsh-acp-app') {
+        if (!isDirectFile(join(root, 'package.json')) || !isDirectFile(join(root, 'cordis.patch.yml')))
+          return undefined;
+      }
     }
+    const isolation = `dsh-${manifest.version}` as const;
     const configuredHome = variable('DSH_HOME')?.trim();
     // Relative/tilde homes would resolve differently in the isolated child cwd.
     if (configuredHome && !isAbsolute(configuredHome)) return undefined;
@@ -249,12 +256,24 @@ export function auditedWindowsAcpStartup(
     if (!configuredHome && userProfile && resolve(userProfile).toLowerCase() !== homedir().toLowerCase())
       return undefined;
     const home = resolve(configuredHome || join(homedir(), '.dsh'));
-    const profile = join(home, 'profiles', 'acp');
-    if (![home, profile].every((path) => noOpPatch(join(path, 'cordis.patch.yml')))) return undefined;
-    if (!existsSync(join(profile, 'package.json'))) {
-      return !existsSync(profile) || readdirSync(profile).length === 0 ? 'dsh-0.2.0-rc.2' : undefined;
+    const profiles = join(home, 'profiles');
+    const profile = join(profiles, 'acp');
+    if (![home, profiles, profile].every((path) => hasDirectPathOrIsAbsent(path, true))) return undefined;
+    if (lstatSync(join(profile, 'node_modules'), { throwIfNoEntry: false })) return undefined;
+    if (!hasDirectPathOrIsAbsent(join(profile, 'cordis.yml'), false)) return undefined;
+    if (
+      ![home, profile].every((path) => {
+        const patch = join(path, 'cordis.patch.yml');
+        return hasDirectPathOrIsAbsent(patch, false) && noOpPatch(patch);
+      })
+    )
+      return undefined;
+    const profileManifest = join(profile, 'package.json');
+    if (!hasDirectPathOrIsAbsent(profileManifest, false)) return undefined;
+    if (!existsSync(profileManifest)) {
+      return !existsSync(profile) || readdirSync(profile).length === 0 ? isolation : undefined;
     }
-    const config: unknown = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'));
+    const config: unknown = JSON.parse(readFileSync(profileManifest, 'utf8'));
     const expected = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app'];
     if (
       !config ||
@@ -269,7 +288,7 @@ export function auditedWindowsAcpStartup(
       JSON.stringify(config.dsh.profile.bundles) !== JSON.stringify(expected)
     )
       return undefined;
-    return 'dsh-0.2.0-rc.2';
+    return isolation;
   } catch {
     return undefined;
   }

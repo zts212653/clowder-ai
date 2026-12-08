@@ -41,7 +41,9 @@ export async function confirmProviderRetired(
   const poll = (async () => {
     while (!signal.aborted) {
       if ((await host.close().catch(() => undefined))?.verdict === 'absent') return true;
-      await delay(300, undefined, { signal, ref: false });
+      await delay(300, undefined, { signal, ref: false }).catch((error: unknown) => {
+        if (!signal.aborted) throw error;
+      });
     }
     return false;
   })();

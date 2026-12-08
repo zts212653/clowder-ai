@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { mkdir, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { RuntimeInteractionCardRef, RuntimeInteractionRequest } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { requireLegacyNodeReplConsent } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-legacy-node-repl-consent.js';
@@ -13,6 +17,118 @@ import { runtimeInteractionRoutes } from '../src/routes/runtime-interaction-rout
 import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+
+test(
+  'the Windows legacy wrapper uses the Host grant without repeating the Store probe',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const root = await realpath(makePrivateAgentTestDirectory('codex-repl-wrapper-'));
+    const installed = join(root, 'WindowsApps', 'OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0');
+    const program = join(installed, 'app', 'resources', 'cua_node', 'bin', 'node_repl.exe');
+    await mkdir(dirname(program), { recursive: true });
+    await writeFile(program, 'synthetic executable bytes');
+    let storeReads = 0;
+    const childProcess = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
+    const { execFile, spawn } = childProcess;
+    childProcess.execFile = Object.assign(
+      () => {
+        throw new Error('Unexpected direct PowerShell call');
+      },
+      {
+        [promisify.custom]: async () => {
+          storeReads++;
+          return { stdout: installed, stderr: '' };
+        },
+      },
+    ) as typeof childProcess.execFile;
+    const launches: string[] = [];
+    childProcess.spawn = ((command: string) => {
+      launches.push(command);
+      return new EventEmitter();
+    }) as typeof childProcess.spawn;
+    syncBuiltinESMExports();
+    const argv = process.argv;
+    const aliases: string[] = [];
+    t.after(async () => {
+      process.argv = argv;
+      for (const name of aliases) delete process.env[name];
+      childProcess.execFile = execFile;
+      childProcess.spawn = spawn;
+      syncBuiltinESMExports();
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    });
+
+    const moduleUrl = new URL(
+      '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.ts',
+      import.meta.url,
+    );
+    const { projectLegacyCodexNodeRepl } = await import(moduleUrl.href);
+    const env = Object.fromEntries(
+      [
+        'BROWSER_USE_AVAILABLE_BACKENDS',
+        'BROWSER_USE_CODEX_APP_BUILD_FLAVOR',
+        'BROWSER_USE_CODEX_APP_VERSION',
+        'BROWSER_USE_TINYSKY_ENABLED',
+        'CODEX_CLI_PATH',
+        'CODEX_HOME',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE',
+        'NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS',
+        'NODE_REPL_NODE_MODULE_DIRS',
+        'NODE_REPL_NODE_PATH',
+        'NODE_REPL_TRUSTED_CODE_PATHS',
+        'NODE_REPL_TRUSTED_SERVICES',
+        'NODE_REPL_UNTRUSTED_ENV_ALLOWLIST',
+        'SKY_CUA_NATIVE_PIPE',
+        'SKY_CUA_NATIVE_PIPE_DIRECTORY',
+      ].map((name) => [name, 'synthetic']),
+    );
+    const cwd = await realpath(process.cwd());
+    const granted = await projectLegacyCodexNodeRepl(
+      {
+        args: [],
+        capabilityId: 'node_repl',
+        command: program,
+        enabled: true,
+        env,
+        legacyCodexDiscovery: true,
+        name: 'node_repl',
+        source: 'external',
+      },
+      cwd,
+    );
+    assert.equal(storeReads, 1);
+    assert.equal(granted.binaryDigest, sha('synthetic executable bytes'));
+    Object.assign(process.env, granted.env);
+    aliases.push(...granted.server.env_vars);
+    const invoke = (attempt: string, command = program) => {
+      process.argv = [process.execPath, fileURLToPath(moduleUrl), command, granted.server.args[2]];
+      return import(`${moduleUrl.href}?wrapper=${attempt}`);
+    };
+    await invoke('approved');
+    assert.equal(storeReads, 1);
+    assert.deepEqual(launches, [program]);
+
+    const frozen = granted.server.args[2] + 'NODE_REPL_NODE_PATH';
+    process.env[frozen] = 'changed';
+    await assert.rejects(invoke('changed-environment'), /launch authority changed/);
+    process.env[frozen] = env.NODE_REPL_NODE_PATH;
+
+    const other = program.replace('_1.0.0.0_', '_2.0.0.0_');
+    await mkdir(dirname(other), { recursive: true });
+    await writeFile(other, 'synthetic executable bytes');
+    await assert.rejects(invoke('changed-executable', other), /launch authority changed/);
+    const moved = join(root, 'different-physical-bin');
+    await rename(dirname(program), moved);
+    await symlink(moved, dirname(program), 'junction');
+    await assert.rejects(invoke('linked-executable'), /launch authority changed/);
+    assert.equal(storeReads, 1);
+    assert.deepEqual(launches, [program]);
+  },
+);
 
 test('the exact owner card gates legacy Node REPL and rejects a changed frozen value', async (t) => {
   const root = makePrivateAgentTestDirectory('codex-repl-consent-');

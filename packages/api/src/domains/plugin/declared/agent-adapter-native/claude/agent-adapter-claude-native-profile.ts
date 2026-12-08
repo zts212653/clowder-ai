@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
@@ -161,7 +161,7 @@ async function readNativeAuth(process: AgentAdapterProcess, signal: AbortSignal)
 }
 
 async function profileFileGeneration(file: string) {
-  // These may be credential-bearing files. Only the original CLI reads their contents.
+  // The ownership receipt includes metadata only. The OAuth source proof never reads stored credentials.
   const info = await lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
     return undefined;
@@ -169,6 +169,30 @@ async function profileFileGeneration(file: string) {
   if (!info) return;
   if (!info.isFile() || !samePath(await realpath(file), file)) rejected('profile file redirects');
   return digest([info.dev, info.ino, info.birthtimeNs, info.ctimeNs, info.mtimeNs, info.size].map(String));
+}
+
+async function lacksWorkspaceClaudeSettings(cwd: string) {
+  const optionalStat = (path: string) =>
+    lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  try {
+    // Only use the shortcut when adding project/local cannot add any settings.
+    const roots = new Set([cwd]);
+    for (let dir = cwd; ; dir = dirname(dir)) {
+      const git = await optionalStat(join(dir, '.git'));
+      // Linked worktrees can load settings from the main checkout. Let Claude resolve those sources.
+      if (git && !git.isDirectory()) return false;
+      if (git) roots.add(dir);
+      if (git || dirname(dir) === dir) break;
+    }
+    const files = [...roots].flatMap((root) =>
+      ['settings.json', 'settings.local.json'].map((name) => optionalStat(join(root, '.claude', name))),
+    );
+    return !(await Promise.all(files)).some(Boolean);
+  } catch {
+    return false;
+  }
 }
 
 async function ownerReceipt(stateRoot: string, proof: string, create: boolean) {
@@ -311,16 +335,36 @@ export async function prepareClaudeNativeProfileLease(
     return !login && user ? digest(['settings:user', user, project, local]) : undefined;
   };
   const method = await probe(settingSources);
-  const readGeneration = method === 'claude.ai' ? () => profileFileGeneration(credentialFile) : settingsGeneration;
   if (method !== 'claude.ai' && (method !== 'oauth_token' || request.permissionMode !== 'bypassPermissions'))
     rejected('native CLI did not confirm a first-party subscription login');
-  const generation = await readGeneration();
+  const readProfileGeneration =
+    method === 'claude.ai' ? () => profileFileGeneration(credentialFile) : settingsGeneration;
+  const generation = await readProfileGeneration();
   if (!generation) rejected('native Claude login could not be confirmed');
-  // Native status reports oauth_token for both ambient and user settings credentials.
+  const hasUserOAuthToken = () =>
+    readFile(userSettings, 'utf8')
+      .then((content) => {
+        const settings: { env?: { CLAUDE_CODE_OAUTH_TOKEN?: unknown } } | null = JSON.parse(content);
+        const token = settings?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+        return typeof token === 'string' && Boolean(token.trim());
+      })
+      .catch(() => false);
+  const unambiguousSettings =
+    method === 'oauth_token' &&
+    !userOnly &&
+    (await hasUserOAuthToken()) &&
+    (await lacksWorkspaceClaudeSettings(working));
+  const readGeneration = async () => {
+    if (unambiguousSettings && !(await lacksWorkspaceClaudeSettings(working))) return;
+    return readProfileGeneration();
+  };
+  // Managed or ambient credentials can still appear with user, project and local disabled.
   if (
     method === 'oauth_token' &&
     ((await probe('')) !== 'none' ||
-      (!userOnly && ((await probe('user')) !== 'oauth_token' || (await probe('project,local')) !== 'none')) ||
+      (!userOnly &&
+        !unambiguousSettings &&
+        ((await probe('user')) !== 'oauth_token' || (await probe('project,local')) !== 'none')) ||
       (await readGeneration()) !== generation)
   )
     rejected('native authentication does not belong to the original user settings');

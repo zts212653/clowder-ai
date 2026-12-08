@@ -15,7 +15,6 @@ test('local session picker reflects enabled readers, without reading a member pr
     { id: 'gpt-pro', clientId: 'openai', cli: { command: 'codex' } },
     { id: 'legacy-claude', clientId: 'anthropic', cli: { command: 'claude' } },
   ];
-  for (const role of roles) catRegistry.register(role.id, role);
   const app = Fastify();
   t.after(async () => {
     catRegistry.reset();
@@ -24,6 +23,8 @@ test('local session picker reflects enabled readers, without reading a member pr
     else process.env.DEFAULT_OWNER_USER_ID = previousOwner;
     await app.close();
   });
+  catRegistry.reset();
+  for (const role of roles) catRegistry.register(role.id, role);
   const readers = new Set(['saved-agy', 'saved-dsh', 'saved-kimi', 'gpt-pro']);
   registerLocalSessionImportRoutes(app, {
     supportsLocalSessionRead: (id, operation) =>

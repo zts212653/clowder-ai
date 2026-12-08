@@ -12,6 +12,7 @@ import {
   resolveRuntimeMemberSessionRef,
 } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
+import { resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
@@ -283,6 +284,8 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
     const home = homedir(),
       codex = process.env.CODEX_HOME || join(home, '.codex'),
       claude = process.env.CLAUDE_CONFIG_DIR || join(home, '.claude');
+    const kimi =
+      catalogAdapter?.pluginId === 'official.agent-kimi' ? resolveKimiRuntimePaths({}).configPath : undefined;
     const key = JSON.stringify([
       target,
       codex,
@@ -293,6 +296,8 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
       modified(join(claude, 'settings.json')),
       modified(join(root, '.claude/settings.json')),
       modified(join(root, '.claude/settings.local.json')),
+      kimi,
+      kimi && modified(kimi),
     ]);
     const configured = {
       ...fallback,
