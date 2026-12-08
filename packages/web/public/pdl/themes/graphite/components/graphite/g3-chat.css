@@ -18,6 +18,9 @@
 .g-shell .msg .msg-meta .meta-btn { color: inherit; }
 .g-shell .msg .msg-meta .meta-btn:hover { color: var(--fg); }
 
+/* 正在跑的那条消息，这一行前面有个点。默认主题用「选中」的蓝画它，石墨里那个蓝跟了墨色；在跑是状态，改用信号色 */
+.g-shell .cafe-m :is(.msg-meta-start, .vw-meta) { --yn-blue: var(--info); }
+
 /* 我的消息：一块比纸面深一档的填色，不描边 */
 .g-shell .msg.user-msg .bubble { background: var(--bg-bubble); border-radius: 12px; padding: 8px 12px; }
 

@@ -601,8 +601,11 @@ pdl:
       --glass-secondary: var(--bg-page)
       --glass-head: var(--bg-page)
       --glass-inline: var(--bg-group)
-      # 默认主题用这个蓝标选中的筛选项、按下的图标、勾选的菜单项：石墨里选中是墨色，不另起一个颜色
+      # 默认主题用这个蓝标选中的筛选项、按下的图标、勾选的菜单项：石墨里选中是墨色，不另起一个颜色。
+      # 它还被拿去画两样不是「选中」的东西（在跑的消息前面的点、Token 趋势图的柱子），那两处在样式里把变量改回去
       --yn-blue: var(--accent)
+      # 图表里的蓝（图例写着「蓝 输入 / 黄 输出」，柱子得真是蓝的）
+      --g-chart-blue: "#0071e3"
       --yn-glass-bg: var(--bg-page)
       --yn-composer-glass: var(--bg-raised)
       --yn-composer-focus-glass: var(--bg-raised)
@@ -663,6 +666,7 @@ pdl:
       --d-wash: 14%
       --glass-inline: var(--bg-group)
       --yn-blue: var(--accent)
+      --g-chart-blue: "#2997ff"
       --yn-glass-bg: var(--bg-page)
       --yn-composer-glass: var(--bg-raised)
       --yn-composer-focus-glass: var(--bg-raised)

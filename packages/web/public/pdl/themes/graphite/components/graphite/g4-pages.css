@@ -1,8 +1,10 @@
-/* 石墨 · 新对话页、设置页和其它整页（常态隐藏、悬停才出的那些在 g9-reveal.css） */
+/* 石墨 · 新对话页、设置页、工作台面板（常态隐藏、悬停才出的那些在 g9-reveal.css） */
 
-/* ── 新对话页 ── */
-/* 不写问候语：一页空白、中间一个输入框，本身就说明了这里做什么 */
-.g-shell [data-view="cafe.home"] .cafe-greet { display: none; }
+/* ── 新对话页、空的对话 ── */
+/* 不写问候语：一页空白、一个输入框，本身就说明了这里做什么。空对话里那三张提示卡（说说要做的事 / @ 一只猫 / 引用上下文）也不出现，
+   它们做的事输入框里都有 */
+.g-shell :is([data-view="cafe.home"], [data-view="chat.welcome"]) .cafe-greet,
+.g-shell [data-view="chat.welcome"] .tpl-grid { display: none; }
 /* 输入框下面的两个入口（协作引导、接上已有会话）：不描边的灰字，指到才亮 */
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-weight: 400; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
@@ -22,3 +24,7 @@
 :root[data-look="graphite"] [data-act="rail"] { display: none; }
 /* 主题列表里石墨那一行的色点：包没有地方声明自己的颜色，列表给的是默认配色的强调色；用着石墨时改成墨色 */
 .g-shell .lr-head[data-id="pkg:graphite"] .theme-dot { --u-background: var(--accent) !important; }
+
+/* ── 工作台 ── */
+/* 猫粮面板的 Token 趋势图：柱子是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明） */
+.g-shell .group.bars { --yn-blue: var(--g-chart-blue); }

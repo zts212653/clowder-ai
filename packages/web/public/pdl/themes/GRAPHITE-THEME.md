@@ -22,6 +22,7 @@
 | 对话行 | 两行，带参与者和状态短语 | 一行标题；在跑的前面转一圈，等你决定的前面一个点 |
 | 消息 | 带竖条的气泡、句柄、时间 | 小头像加名字，正文不描边；时间、召回、轨迹悬停才出 |
 | 新对话页 | 问候语 + 输入框 | 只有输入框，下面两个入口是灰字 |
+| 空的对话 | 欢迎语 + 三张提示卡 | 只有输入框 |
 | 设置页 | 每行一个问号，只读行带「只读 / 需重启」 | 这些指到那一行才出 |
 | 主题页 | 可选三栏 / 两栏、背景图 | 这两项不出现（石墨下没有意义） |
 | 选中的筛选项、菜单项 | 蓝色 | 墨色 |
@@ -49,7 +50,7 @@
 | `graphite/components/graphite/g1-catfood.js` | 默认主题脚本里拼出来的「额度」换成「猫粮」 |
 | `graphite/components/graphite/g2-shell.css` | 侧栏、对话行、主区顶栏 |
 | `graphite/components/graphite/g3-chat.css` | 消息、输入框 |
-| `graphite/components/graphite/g4-pages.css` | 新对话页、列表、设置页 |
+| `graphite/components/graphite/g4-pages.css` | 新对话页、列表、设置页、工作台面板 |
 | `graphite/components/graphite/g9-reveal.css` | 所有「常态隐藏、悬停才出」的规则 |
 | `graphite/i18n/` | 改过的文案 |
 | `graphite/assets/`、`graphite/licenses/` | Geist 字体（OFL-1.1）和八张头像 |
@@ -60,6 +61,7 @@
 
 - **悬停显现只写在 `g9-reveal.css`。** 整份规则包在 `@media (hover: hover)` 里，触屏上照常显示；用透明度藏（位置留着，出现时版面不跳）；键盘走到它、或它处在按下 / 展开状态时一直显示。每加一处，先写藏，再写什么时候出。
 - **不重写默认主题已有的样式**，只写差别。能改变量就不写规则。
+- **`--yn-blue` 跟着墨色走**（它在默认主题里标的是选中、按下、勾选）。默认主题拿它画状态或数据的地方，在那一处把变量改回该有的颜色，不去压那条规则：在跑的消息前面的点用 `--info`（`g3-chat.css`），Token 趋势图的柱子用 `--g-chart-blue`（`g4-pages.css`）。以后看到石墨里哪块本该有颜色的东西成了黑白，先查它是不是用了这个变量。
 - **结构的改动写进推导脚本**，不直接写进 `theme.yaml`。脚本里每一处都点名默认主题的某个入口或某句话，默认主题不再有它时脚本报错，不会悄悄漏掉。
 - **引用不到默认主题的片段**（`$frag`，见 [#2331](https://github.com/zts212653/clowder-ai/issues/2331)）：抄过来的声明由脚本就地展开。
 - `theme.yaml` 里带 ` #` 的值要加引号（阴影里的十六进制颜色），否则后半截会被当成注释。
@@ -75,7 +77,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 
 脚本管不到的三样要自己过一遍：
 
-- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.inbox`，以及 `#st-layout`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-view="cafe.home"]`、`[data-view="works.recent"]`。
+- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-sub` `.msg-meta-start` `.vw-meta` `.group.bars` `.theme-dot` `.inbox`，以及 `#st-layout`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
 - 文案的键（`i18n/zh/graphite.json` 里那些）。
 - `g1-catfood.js` 接的两个视图模型：`VM.ynOpsQuota`、`VM.ynTeamLedger`。
 
@@ -88,6 +90,8 @@ node test/browser/theme-preview/serve.mjs --theme graphite --web 5183 --api 3183
 ```
 
 真实的网页加主题文件，后面是一份演示数据：没有 Redis、没有猫在跑。改主题文件或演示数据后刷新页面即可。演示接口没接住的请求会记到启动时打印的日志里；目前召回、日程、项目资料、视频项目、功能看板这几块没有演示数据，面板显示的是读取失败或空状态。
+
+演示数据照不到的地方（日程、功能看板、信号、运维、空的对话、没有参与者的对话行）要在带真实数据的开发实例上看：按 worktree 的规矩给这个工位配自己的端口偏移，用 `pnpm dev:direct` 起，在主题页选石墨。演示预览和开发实例同时开时，给预览指定单独的构建目录（`CAT_CAFE_WEB_TEST_DIST_DIR=.next-test-graphite` 加对应的 `CAT_CAFE_WEB_TEST_TSCONFIG`），两边不抢 `.next`。
 
 ## 还没做的
 

@@ -23,8 +23,11 @@
 .g-shell .nav .cafe-trow .lr-title { font-size: var(--fs-s); font-weight: 400; letter-spacing: 0; color: var(--fg); }
 .g-shell .nav .cafe-trow.selected .lr-title { font-weight: 500; color: var(--fg-strong); }
 .g-shell .nav .cafe-trow .lr-main { position: relative; }
-.g-shell .nav .cafe-trow .yn-lr-sub { display: none; }
+/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留） */
+.g-shell .nav .cafe-trow :is(.lr-sub, .yn-lr-sub) { display: none; }
 .g-shell .nav .cafe-trow .lr-aside-t { display: none; }
+/* 行首的置顶按钮：默认贴在两行高的行的左上角；一行高的行里放到行首那一格的正中 */
+.g-shell .nav .cafe-trow > .lr-pre { top: 50%; left: 8px; translate: 0 -50%; }
 .g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) > .lr-head::before { content: ""; position: absolute; left: 8px; top: 50%; translate: 0 -50%; border-radius: 50%; pointer-events: none; }
 .g-shell .nav .cafe-trow:has(.yn-run-phrase) > .lr-head::before { width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
 .g-shell .nav .cafe-trow:has(.yn-trow-pending):not(:has(.yn-run-phrase)) > .lr-head::before { left: 10px; width: 6px; height: 6px; background: var(--warn); }
