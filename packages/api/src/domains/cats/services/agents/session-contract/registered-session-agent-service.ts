@@ -22,7 +22,9 @@ interface RegisteredInput {
     | 'freshnessCarrierCapability'
     | 'supportsToolExecutionPolicy'
     | 'assertScopedMemberAccount'
+    | 'resolveScopedNativeAccount'
   >;
+  prepareScopedAcpLaunch?: AgentServiceOptions['prepareScopedAcpLaunch'];
   authorizeScopedMemberTools?(): boolean;
   resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   metadata?: { provider: string; model: string };
@@ -107,7 +109,7 @@ export class RegisteredSessionAgentService implements AgentService {
     if (!authorizeScopedMemberTools) return supports;
     return (policy) =>
       policy.mode === 'plugin_native' && policy.memberSession
-        ? authorizeScopedMemberTools()
+        ? (!this.input.prepareScopedAcpLaunch || Boolean(source?.scopedAcpProvider)) && authorizeScopedMemberTools()
         : supports?.(policy) === true;
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
@@ -134,7 +136,9 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get resolveScopedNativeAccount(): AgentService['resolveScopedNativeAccount'] {
     const service = this.hostService();
-    return service?.resolveScopedNativeAccount?.bind(service);
+    return (
+      service?.resolveScopedNativeAccount?.bind(service) ?? this.input.nativePreparation?.resolveScopedNativeAccount
+    );
   }
   get freshnessCarrierCapability(): AgentService['freshnessCarrierCapability'] {
     const service = this.hostService();
@@ -279,7 +283,8 @@ export class RegisteredSessionAgentService implements AgentService {
         : service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount:
         service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount,
-      resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
+      resolveScopedNativeAccount:
+        service?.resolveScopedNativeAccount?.bind(service) ?? this.input.nativePreparation?.resolveScopedNativeAccount,
       freshnessCarrierCapability:
         service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability,
       contextCapability: service?.contextCapability?.bind(service) ?? source?.contextCapability,
@@ -330,7 +335,11 @@ export class RegisteredSessionAgentService implements AgentService {
     binding: PreparedBinding,
   ): AsyncIterable<AgentMessage> {
     const source = binding.source;
-    const provider = binding?.provider;
+    const scopedAcp =
+      options?.toolExecutionPolicy?.mode === 'plugin_native' &&
+      options.pluginNativeLaunch &&
+      this.input.prepareScopedAcpLaunch;
+    const provider = scopedAcp ? source?.scopedAcpProvider : binding.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
     const toolPolicy = options?.toolExecutionPolicy;
@@ -344,6 +353,8 @@ export class RegisteredSessionAgentService implements AgentService {
     } else if (source?.prepareHostService && !binding?.service) code = 'session_host_service_unavailable';
     else if (!provider) code = 'session_host_service_unavailable';
     else if (options?.liveCompanion && !source?.liveCompanion) code = 'live_carrier_unavailable';
+    else if (toolPolicy?.mode === 'plugin_native' && this.input.prepareScopedAcpLaunch && !options?.pluginNativeLaunch)
+      code = 'scoped_member_launch_unavailable';
     else if (
       toolPolicy &&
       !watcherAuthorized &&
@@ -371,11 +382,13 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
+    if (options && scopedAcp) options = { ...options, prepareScopedAcpLaunch: scopedAcp };
     // Saved ACP transports with a linked Job own a dedicated session bridge for the turn.
     if (
       provider &&
       options &&
-      (source?.sessionLifetime === 'turn' ||
+      (scopedAcp ||
+        source?.sessionLifetime === 'turn' ||
         (options.registeredAcpLaunch && source?.windowsProviderHostForTurn?.(options)))
     ) {
       if (this.cached) await this.releaseAll('implementation_replaced');
@@ -386,7 +399,7 @@ export class RegisteredSessionAgentService implements AgentService {
         requireExactResume: true,
         resolveHostSession: () => ({
           sessionId: options.invocationId ?? '',
-          resumeNativeSessionId: options.sessionId,
+          resumeNativeSessionId: scopedAcp ? undefined : options.sessionId,
         }),
       });
       const instance = { bridge, lifetime: new AbortController() };

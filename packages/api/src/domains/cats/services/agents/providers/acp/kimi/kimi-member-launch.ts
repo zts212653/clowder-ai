@@ -2,13 +2,136 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import { pluginMcpEnvironment } from '../../../../../../../config/capabilities/plugin-mcp-environment.js';
-import type { KimiNativeAccount } from '../../../../../../../config/native-accounts/kimi-account.js';
-import type { KimiNativeLaunch } from '../../../../../../../config/native-accounts/kimi-installation.js';
-import type { AgentServiceOptions } from '../../../../types.js';
+import {
+  type KimiNativeAccount,
+  readKimiNativeAccount,
+} from '../../../../../../../config/native-accounts/kimi-account.js';
+import {
+  inspectKimiNativeLaunch,
+  type KimiNativeLaunch,
+} from '../../../../../../../config/native-accounts/kimi-installation.js';
+import { hardenWin32PrivateDirectoryAcl } from '../../../../../../../config/win32-fs-security.js';
+import type { PrepareScopedAcpLaunch } from '../../../../../../plugin/declared/agent-adapter/agent-scoped-acp-runtime.js';
+import type { AgentService, AgentServiceOptions } from '../../../../types.js';
+import { providerProfileAccountSnapshot } from '../../../invocation/execution-account-binding.js';
+import { captureScopedMemberLaunch } from '../../../invocation/scoped-member-launch.js';
+import { compileL0ViaSubprocess } from '../../l0-compiler.js';
 
 const TEMPLATE_VARIABLE =
   /\$\{(?:base_prompt|agents_md|cwd|cwd_listing|skills|skills_section|plugin_sections|additional_dirs_info|additional_dirs_section|os|shell|windows_notes|reply_style_guide|product_name|role_additional|notify_user_guidance|todo_list_guidance)\}/;
+
+export function kimiScopedAcpMemberPreparation(
+  catId: string,
+  readSaved: () => (Omit<KimiNativeLaunch, 'packagePath'> & { model: string }) | undefined,
+) {
+  function resolveSaved() {
+    const saved = readSaved();
+    const native = saved && inspectKimiNativeLaunch(saved);
+    if (!native || !saved) throw new Error('kimi_native_account_unavailable');
+    return { native, model: saved.model };
+  }
+  async function readAccount(accountRef?: string) {
+    const current = resolveSaved();
+    return { ...current, account: await readKimiNativeAccount(current.native, current.model, accountRef) };
+  }
+  function assertScopedMemberAccount(account: ExecutionAccountSnapshot) {
+    if (account.authType !== 'oauth') throw new Error('kimi_scoped_native_account_unavailable');
+  }
+  const nativePreparation = {
+    injectsL0Natively: () => false,
+    async resolveScopedNativeAccount({ accountRef }) {
+      return (await readAccount(accountRef)).account.profile;
+    },
+    assertScopedMemberAccount,
+    freshnessCarrierCapability: () => ({
+      provider: 'kimi',
+      carrier: 'other',
+      deliverySemantics: 'unsupported',
+      activeInvocationGuidance: 'unsupported',
+    }),
+  } satisfies Pick<
+    AgentService,
+    'injectsL0Natively' | 'resolveScopedNativeAccount' | 'assertScopedMemberAccount' | 'freshnessCarrierCapability'
+  >;
+  const prepareScopedAcpLaunch: PrepareScopedAcpLaunch = async ({ instructions, options }, signal) => {
+    const member = captureScopedMemberLaunch(
+      { ...options, scopedMemberLaunch: options.pluginNativeLaunch },
+      options.workingDirectory,
+    );
+    const executionAccount = options.executionAccount && Object.freeze(structuredClone(options.executionAccount));
+    if (
+      !member ||
+      !executionAccount ||
+      options.spawnCliOverride ||
+      options.agentCarrierSessionFactory ||
+      options.requiredTools?.length ||
+      options.cliConfigArgs?.length
+    )
+      throw new Error('kimi_member_launch_required');
+    assertScopedMemberAccount(executionAccount);
+    const { native, account } = await readAccount(executionAccount.accountRef);
+    const assertCurrent = async (active: AbortSignal) => {
+      active.throwIfAborted();
+      await member.assertCurrent();
+      const current = providerProfileAccountSnapshot(
+        'kimi',
+        (await readAccount(executionAccount.accountRef)).account.profile,
+      );
+      if (
+        current.accountRef !== executionAccount.accountRef ||
+        current.authType !== executionAccount.authType ||
+        current.accountRevision !== executionAccount.accountRevision
+      )
+        throw new Error('kimi_member_account_changed');
+    };
+    if (Object.entries(options.accountEnv ?? {}).some(([key, value]) => account.accountEnv[key] !== value))
+      throw new Error('kimi_member_account_env_changed');
+    await assertCurrent(signal);
+    const launch = await prepareKimiMemberLaunch({
+      native,
+      account,
+      identity: instructions,
+      member,
+      callbackEnv: Object.freeze({ ...options.callbackEnv }),
+    });
+    return {
+      ...launch,
+      model: account.model,
+      modelAlias: account.modelAlias,
+      provider: 'kimi',
+      instructionDelivery: 'kimi_scoped_native_system',
+      allowedToolPrefix: `mcp__${launch.serverName}__`,
+      source: { directory: account.home, files: ['config.toml', 'mcp.json'] },
+      assertCurrent,
+    };
+  };
+  return {
+    nativePreparation,
+    prepareScopedAcpLaunch,
+    authorizeScopedMemberTools() {
+      try {
+        resolveSaved();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async resolveInstructions(options: AgentServiceOptions) {
+      if (!options.pluginNativeLaunch) return options.systemPrompt ?? '';
+      const { account } = await readAccount(options.executionAccount?.accountRef);
+      return compileL0ViaSubprocess({
+        catId,
+        userId: options.callbackEnv?.CAT_CAFE_USER_ID,
+        projection: 'scoped-member',
+        runtimeModel: account.model,
+        frozenInput: options.frozenL0Input,
+        requireFrozenInput: true,
+      });
+    },
+  };
+}
 
 /** Use the installed public workspace-agent/MCP formats. Credentials remain in the original native home. */
 export async function prepareKimiMemberLaunch(input: {
@@ -23,6 +146,7 @@ export async function prepareKimiMemberLaunch(input: {
   const root = await mkdtemp(join(tmpdir(), 'cat-cafe-kimi-member-'));
   const dispose = () => rm(root, { recursive: true, force: true });
   try {
+    hardenWin32PrivateDirectoryAcl(root);
     const workspace = join(root, 'workspace'),
       config = join(workspace, '.kimi-code');
     await mkdir(join(config, 'agents'), { recursive: true });

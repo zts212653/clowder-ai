@@ -232,6 +232,7 @@ const adapterEntry = z
         resumeFallbackInstructions: z.boolean().optional(),
         nativeCompaction: z.boolean().optional(),
         nativeContextFromArtifact: z.boolean().optional(),
+        scopedMemberAcp: z.literal(true).optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),

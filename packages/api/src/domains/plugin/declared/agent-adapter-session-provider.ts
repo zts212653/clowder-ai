@@ -258,6 +258,9 @@ export function createAgentAdapterSessionProvider(
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
+    const ephemeral = bindings.get(sessionId)?.scope.hostOptions?.prepareScopedAcpLaunch
+      ? { ephemeralSession: true }
+      : {};
     let publishedTurnBinding = false;
     let emittedTerminalError = false;
     let emittedOutput = false;
@@ -267,6 +270,7 @@ export function createAgentAdapterSessionProvider(
         type: 'native_bound',
         nativeSessionId: admitted.cliSessionId,
         nativeSessionBinding: admitted,
+        ...ephemeral,
         scope: 'session',
         sessionId,
         seq: ++seq,
@@ -334,6 +338,7 @@ export function createAgentAdapterSessionProvider(
         yield {
           ...event,
           ...(verified ? { nativeSessionBinding: verified } : {}),
+          ...ephemeral,
           scope: 'session',
           sessionId,
           seq: ++seq,
@@ -348,6 +353,7 @@ export function createAgentAdapterSessionProvider(
           type: 'native_bound',
           nativeSessionId: verified.cliSessionId,
           nativeSessionBinding: verified,
+          ...ephemeral,
           scope: 'session',
           sessionId,
           seq: ++seq,

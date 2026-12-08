@@ -25,6 +25,7 @@ import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiScopedAcpMemberPreparation } from './domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import {
   claudeV2CanaryRoleRef,
@@ -2513,9 +2514,22 @@ async function initializeApi(
                       model: getCatModel(id),
                     },
                     ...(config.clientId === 'kimi' &&
-                    config.carrier !== 'acp' &&
                     sessionImplementationKey(sessionRef) === sessionImplementationKey(kimiAdapter)
-                      ? kimiNativeMemberPreparation(catId)
+                      ? config.carrier === 'acp'
+                        ? kimiScopedAcpMemberPreparation(catId, () => {
+                            const member = catRegistry.tryGet(catId)?.config;
+                            const acp = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+                            if (!member?.accountRef || member.carrier !== 'acp' || !acp) return;
+                            return {
+                              command: acp.command,
+                              args: acp.startupArgs,
+                              env: {},
+                              projectRoot,
+                              accountRef: member.accountRef,
+                              model: getCatModel(catId),
+                            };
+                          })
+                        : kimiNativeMemberPreparation(catId)
                       : {}),
                     ...(config.clientId === 'google' &&
                     config.carrier === 'acp' &&
