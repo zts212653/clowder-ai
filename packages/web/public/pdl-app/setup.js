@@ -41,36 +41,50 @@ function bindSetup() {
     CS.modal = m;
     CS.f['im-title'] = '';
     render(true);
+    await readImportMembers(m);
+  };
+  async function readImportMembers(m) {
     try {
       const { catIds } = await api.get('/api/local-sessions');
       if (CS.modal !== m) return;
       m.catIds = catIds;
+      if (!m.cat || !catIds.includes(m.cat)) {
+        const first = cats(m)[0];
+        m.tool = first ? first.clientId : '';
+        m.cat = first ? first.id : '';
+        m.sel = null;
+        m.verify = null;
+        m.sessions = [];
+        await A.cafeImRefresh();
+      }
     } catch (error) {
       if (CS.modal !== m) return;
       m.sessLoad = 'error';
       m.error = error.message;
-      render(true);
-      return;
     }
-    const first = cats(m)[0];
-    m.tool = first ? first.clientId : '';
-    m.cat = first ? first.id : '';
-    await A.cafeImRefresh();
     render(true);
-  };
-  A.cafeImRefresh = async function () {
+  }
+  api.on('cat-cafe:plugin-operation-changed', function (event) {
     const m = CS.modal;
+    if (m?.kind === 'import' && event?.pluginId) return settleHold(readImportMembers(m));
+  });
+  A.cafeImRefresh = async function () {
+    const m = CS.modal,
+      cat = m.cat;
     m.sessLoad = 'loading';
     render(true);
-    if (!m.cat) {
+    if (!m.cat || !m.catIds.includes(m.cat)) {
       m.sessLoad = 'empty';
       return;
     }
     try {
-      m.sessions = (await api.get('/api/local-sessions/' + encodeURIComponent(m.cat))).sessions;
+      const { sessions } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
+      if (CS.modal !== m || m.cat !== cat) return;
+      m.sessions = sessions;
       m.sessLoad = m.sessions.length ? '' : 'empty';
       m.error = '';
     } catch (error) {
+      if (CS.modal !== m || m.cat !== cat) return;
       m.sessLoad = 'error';
       m.error = error.message;
     }
@@ -79,15 +93,19 @@ function bindSetup() {
   // An id the recent list does not have (typed into the list's filter): the verified session becomes a selected row.
   A.cafeImVerify = async function (d) {
     const m = CS.modal,
+      cat = m.cat,
       id = String(d.v || '').trim();
-    if (!id) return;
+    if (!id || !m.cat || !m.catIds.includes(m.cat)) return;
     try {
-      m.verify = (
-        await api.get('/api/local-sessions/' + encodeURIComponent(m.cat) + '/' + encodeURIComponent(id))
-      ).session;
+      const { session } = await api.get(
+        '/api/local-sessions/' + encodeURIComponent(cat) + '/' + encodeURIComponent(id),
+      );
+      if (CS.modal !== m || m.cat !== cat) return;
+      m.verify = session;
       m.sel = m.verify.sessionId;
       m.error = '';
     } catch (error) {
+      if (CS.modal !== m || m.cat !== cat) return;
       m.verify = null;
       m.error = error.message;
     }

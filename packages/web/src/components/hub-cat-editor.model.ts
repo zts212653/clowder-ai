@@ -1,5 +1,3 @@
-export { matchesOfficialFirstPartyPlugin, officialFirstPartyPluginMeta } from './member-official-agent-choices';
-
 import {
   builtinAccountFamilyForClient,
   type CatCarrier,

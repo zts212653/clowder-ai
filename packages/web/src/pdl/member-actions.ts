@@ -342,7 +342,15 @@ export function prepareNativePartner(partner: NativePartner) {
   return prepareNativeMember(partner.form, undefined, partner.runtime);
 }
 
+async function readMemberAdapter(ref?: string | null) {
+  if (!ref) return undefined;
+  const { libraries } = await request<AgentClientDirectory>('/api/agent-providers');
+  return libraries.flatMap((library) => library.clients).find((client) => client.ref === ref && client.available);
+}
+
 export async function createNativeMember(partner: NativePartner, journeyId: string) {
+  const form = partner.creationForm ?? partner.form;
+  const adapter = await readMemberAdapter(form.acpAgentProvider);
   const receipt = await request<{ cat: CatData }>(
     '/api/cats',
     {
@@ -352,7 +360,7 @@ export async function createNativeMember(partner: NativePartner, journeyId: stri
         'X-Cat-Cafe-Onboarding-Journey': journeyId,
         'Idempotency-Key': `onboarding:${journeyId}:cat:${partner.creationRequestKey}`,
       },
-      body: JSON.stringify(buildNativeCreationPayload(partner.creationForm ?? partner.form)),
+      body: JSON.stringify(buildNativeCreationPayload(form, { adapter })),
     },
     { mutationTimeoutMs: MEMBER_WRITE_TIMEOUT_MS },
   );
@@ -415,14 +423,17 @@ export async function saveMember(
   shared?: Pick<CodexRuntimeSettings, 'sandboxMode' | 'approvalPolicy'> & { baseline: CodexRuntimeSettings },
   changed?: (update: MemberSaveUpdate) => void,
 ) {
-  const accounts = await request<AccountsResponse>('/api/accounts');
+  const [accounts, adapter] = await Promise.all([
+    request<AccountsResponse>('/api/accounts'),
+    readMemberAdapter(form.acpAgentProvider),
+  ]);
   const account = filterAccounts(
     form.clientId,
     accounts.providers,
     form.carrier === 'acp' ? form.acpAgentProvider : null,
   ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
-  const context = { accountAuthType: account?.authType ?? null };
+  const context = { accountAuthType: account?.authType ?? null, adapter };
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };

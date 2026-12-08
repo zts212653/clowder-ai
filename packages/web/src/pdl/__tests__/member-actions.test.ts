@@ -141,6 +141,10 @@ it('projects actual strategy capability and native launch choices without turnin
   const adapter = 'plugin:official.agent-dsh/dsh';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref: adapter, available: true, clientId: 'acp', carriers: ['acp'] }] }],
+      });
     if (path === '/api/config/session-strategy')
       return Response.json({
         cats: [
@@ -883,9 +887,12 @@ it.each([
   ['plugin:acme/agent', 'acp'],
 ])('projects and saves the exact plugin runtime %s as %s', async (ref, clientId) => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const declared = clientId === 'opencode' ? { clientId, carriers: ['acp'], isFirstParty: true } : {};
   vi.mocked(apiFetch).mockImplementation((path, init) =>
     path === '/api/agent-providers'
-      ? Promise.resolve(Response.json({ libraries: [{ clients: [{ ref, name: 'Plugin client', available: true }] }] }))
+      ? Promise.resolve(
+          Response.json({ libraries: [{ clients: [{ ref, name: 'Plugin client', available: true, ...declared }] }] }),
+        )
       : base(path, init),
   );
 
