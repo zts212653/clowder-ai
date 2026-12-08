@@ -6,6 +6,11 @@ APP_CLASS.push(function () { return 'g-shell'; });
 FONT_SETS.bundled = [FONT_SETS.bundled[0], 'Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif', null, '"Geist Mono", ' + SYS_MONO];
 RADIUS_SETS.tight[1] = [4, 5, 8, 10]; RADIUS_SETS.normal[1] = [6, 7, 10, 14]; RADIUS_SETS.round[1] = [8, 10, 14, 18];
 STYLE_DEFAULT.readSize = '14';
+/* 石墨没有壁纸，也没有「两栏」布局（主题页里这两项不出现，见 g4-pages.css）。以前在别的主题下选过的偏好还存在本机：
+   不拦的话 .app 会带上 bg-shell / layout-two，主区变透明、壁纸透出来，窄屏下主区被挤进一列窄的。
+   只改「读出来是什么」，不碰存着的值：换回别的主题（会整页重新载入）时原样恢复 */
+bgUrl = function () { return ''; };
+Object.defineProperty(S, 'layout', { configurable: true, enumerable: true, get: function () { return 'three'; }, set: function () {} });
 onStart('boot', function () {
   document.documentElement.setAttribute('data-look', 'graphite');
   applyStyle();
