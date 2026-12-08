@@ -1076,8 +1076,6 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
-  /** A registered adapter's one-turn scoped ACP lease. The callback never crosses the Worker boundary. */
-  prepareScopedAcpLaunch?: import('../../plugin/declared/agent-adapter/launch/agent-scoped-acp-runtime.js').PrepareScopedAcpLaunch;
   /** Host-only snapshot of the selected saved ACP startup. Never a Worker parameter. */
   registeredAcpLaunch?: {
     readonly projectRoot: string;

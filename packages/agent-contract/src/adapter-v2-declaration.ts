@@ -295,7 +295,6 @@ const adapterEntry = z
         resumeFallbackInstructions: z.boolean().optional(),
         nativeCompaction: z.boolean().optional(),
         nativeContextFromArtifact: z.boolean().optional(),
-        scopedMemberAcp: z.literal(true).optional(),
         nativeOutputSignatures: z.boolean().optional(),
         staleIdentityRequiresHistory: z.literal(true).optional(),
         initialReadReceipt: z.literal(true).optional(),

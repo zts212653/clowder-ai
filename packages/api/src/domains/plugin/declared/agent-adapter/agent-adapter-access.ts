@@ -52,7 +52,6 @@ import {
 } from './launch/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './launch/agent-launch-transport.js';
 import { openDeclaredAgentConnection } from './launch/agent-opening-process.js';
-import { createScopedAcpGrant } from './launch/agent-scoped-acp-runtime.js';
 import { captureDeclaredWorkspaceMcp } from './launch/agent-workspace-config-lease.js';
 import { declaredDiscoveryProcess } from './launch/declared-discovery-process.js';
 import { freezeAcpInvocationOptions } from './launch/frozen-acp-invocation-options.js';
@@ -495,7 +494,6 @@ export function createAgentAdapterV2Access(
             const scope = launchPlans && JSON.stringify([role?.configurationSource, role?.carrier]);
             const registered = providers.get(catId);
             if (registered && registered.scope === scope) return registered.provider;
-            const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const configuredPlans = launchPlans?.filter(
               ({ configurationSource }) =>
                 configurationSource === undefined || configurationSource === role?.configurationSource,
@@ -862,28 +860,6 @@ export function createAgentAdapterV2Access(
               },
             };
             const registeredProvider = Object.assign(provider, {
-              ...(scopedAcp
-                ? {
-                    scopedAcpProvider: createAgentAdapterSessionProvider(
-                      (action, params, signal, hostSession) =>
-                        invoke(ref, action, params, {
-                          signal,
-                          lifetime,
-                          transportFor: () => ({
-                            transport(method, input, actionSignal) {
-                              return invokeModule(
-                                method,
-                                input,
-                                actionSignal,
-                                hostSession && scopedAcp(method, hostSession),
-                              );
-                            },
-                          }),
-                        }),
-                      lifetime,
-                    ),
-                  }
-                : {}),
               mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
               nativeControl: nativeControlPorts(
                 entry.operations,

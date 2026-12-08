@@ -351,8 +351,7 @@ export function createAgentAdapterSessionProvider(
     const admitted = bindings.get(sessionId)?.hostBinding;
     const hostOptions = bindings.get(sessionId)?.scope.hostOptions;
     const ephemeral =
-      hostOptions?.prepareScopedAcpLaunch ||
-      (hostOptions?.registeredAcpLaunch && hostOptions.toolExecutionPolicy?.mode === 'plugin_native')
+      hostOptions?.registeredAcpLaunch && hostOptions.toolExecutionPolicy?.mode === 'plugin_native'
         ? { ephemeralSession: true }
         : {};
     let publishedTurnBinding = false;

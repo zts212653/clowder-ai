@@ -16,7 +16,6 @@ interface RegisteredInput {
   catId: CatId;
   ref: SessionImplementationRef;
   registry: SessionImplementationRegistry;
-  prepareScopedAcpLaunch?: AgentServiceOptions['prepareScopedAcpLaunch'];
   nativePreparation?: Pick<
     AgentService,
     | 'injectsL0Natively'
@@ -115,9 +114,7 @@ export class RegisteredSessionAgentService implements AgentService {
     if (!authorizeScopedMemberTools) return supports;
     return (policy) =>
       policy.mode === 'plugin_native' && policy.memberSession
-        ? (this.input.prepareScopedAcpLaunch
-            ? Boolean(source?.scopedAcpProvider)
-            : !this.input.nativePreparation?.resolveScopedNativeAccount || supports?.(policy) === true) &&
+        ? (!this.input.nativePreparation?.resolveScopedNativeAccount || supports?.(policy) === true) &&
           authorizeScopedMemberTools()
         : supports?.(policy) === true;
   }
@@ -348,15 +345,14 @@ export class RegisteredSessionAgentService implements AgentService {
   ): AsyncIterable<AgentMessage> {
     const source = binding.source;
     const scoped = options?.toolExecutionPolicy?.mode === 'plugin_native' && options.pluginNativeLaunch;
-    const legacyScopedAcp = scoped && this.input.prepareScopedAcpLaunch;
-    const provider = legacyScopedAcp ? source?.scopedAcpProvider : binding.provider;
+    const provider = binding.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
     const toolPolicy = options?.toolExecutionPolicy;
     const resolveScopedAccount = this.input.nativePreparation?.resolveScopedNativeAccount;
     const providerClient = options?.executionPreferences?.clientId;
     const account = options?.executionAccount;
-    if (!legacyScopedAcp && scoped && resolveScopedAccount && providerClient && account && options?.workingDirectory) {
+    if (scoped && resolveScopedAccount && providerClient && account && options?.workingDirectory) {
       const cwd = options.workingDirectory;
       const assertCurrent = options.assertSessionBindingCurrent;
       options = {
@@ -384,8 +380,8 @@ export class RegisteredSessionAgentService implements AgentService {
     else if (options?.liveCompanion && !source?.liveCompanion) code = 'live_carrier_unavailable';
     else if (
       toolPolicy?.mode === 'plugin_native' &&
-      ((this.input.prepareScopedAcpLaunch && !scoped) ||
-        (resolveScopedAccount && (!scoped || !account || !providerClient || !options?.workingDirectory)))
+      resolveScopedAccount &&
+      (!scoped || !account || !providerClient || !options?.workingDirectory)
     )
       code = 'scoped_member_launch_unavailable';
     else if (
@@ -415,8 +411,7 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
-    if (options && legacyScopedAcp) options = { ...options, prepareScopedAcpLaunch: legacyScopedAcp };
-    const isolatedTurn = legacyScopedAcp || (scoped && resolveScopedAccount);
+    const isolatedTurn = scoped && resolveScopedAccount;
     // Saved ACP transports with a linked Job own a dedicated session bridge for the turn.
     if (
       provider &&
