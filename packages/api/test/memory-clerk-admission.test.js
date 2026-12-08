@@ -78,7 +78,12 @@ describe('memory clerk execution admission', () => {
             packageState: 'installed',
             manifest,
             packageDigest,
-            provenance: { kind: 'catalog', catalogId: pluginId, packageName: producer.packageName },
+            provenance: {
+              kind: 'catalog',
+              catalogId: pluginId,
+              packageName: producer.packageName,
+              dependencyClosure: 'shipped',
+            },
           },
         },
         sessions,

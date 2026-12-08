@@ -51,7 +51,7 @@ for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
         pluginInstanceId: 'client-identity-fixture',
         lifetime: t.signal,
         invoke: forbidden,
-        grant: forbidden,
+        shipped: true,
       });
       assert.ok(registry.has(ref));
       concrete = new RegisteredSessionAgentService({

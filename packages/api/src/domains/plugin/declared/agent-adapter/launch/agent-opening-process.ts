@@ -36,7 +36,7 @@ export function createRetainedAgentTransport<State>(
   },
 ): RetainedTransport {
   const sessions: RetainedAgentSessions<State> = new Map();
-  return (action, params, signal, context) => {
+  return async (action, params, signal, context) => {
     switch (action) {
       case 'openSession': {
         const invocation = retainedAgentInvocation(action, params, context);

@@ -553,8 +553,8 @@ export function createAgentAdapterV2Access(
               : undefined;
             const sessionTransport: SelectedTransport = {
               transport:
-                plannedTransport ??
                 nativeTransport ??
+                plannedTransport ??
                 ((action, params, signal, context) => {
                   if (
                     ['openSession', 'startTurn', 'input', 'inspectInput', 'inspectSessionContinuity'].includes(action)
@@ -614,8 +614,7 @@ export function createAgentAdapterV2Access(
                     executable.source === 'packageNode' &&
                     executable.nativeInput?.accountHistoryControl,
                 );
-              let historyTransport =
-                plannedTransport && nativeTransport ? { transport: nativeTransport } : sessionTransport;
+              let historyTransport = sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
                 const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
                 const localSessions = client.success
@@ -705,7 +704,7 @@ export function createAgentAdapterV2Access(
                     });
                   },
                   catId,
-                  portableRef: plannedTransport || !nativeTransport ? key : undefined,
+                  portableRef: nativeTransport ? undefined : key,
                   applies: 'applies' in entry ? entry.applies : undefined,
                   declaresRemoteHttp: capabilities?.remoteHttp === true,
                   negotiatesInitialReadReceipt:
