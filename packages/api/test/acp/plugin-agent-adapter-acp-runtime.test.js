@@ -91,7 +91,7 @@ test('an ACP adapter can report a resume failure that keeps the old binding inst
       },
     }),
     signal,
-    (error) => (error.code === -32603 ? 'dsh_resume_mcp_startup: 恢复会话时工具服务启动失败，已保留原历史。' : undefined),
+    (error) => (error.code === -32603 ? 'dsh_resume_file_access: 无法打开原会话文件（EBUSY），已保留原历史。' : undefined),
   );
   const provider = createAgentAdapterSessionProvider(async (_, input) => {
     const result = await runtime.open(

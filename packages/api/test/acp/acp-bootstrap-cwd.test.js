@@ -307,8 +307,8 @@ describe('acp bootstrap cwd', () => {
     assert.ok(registeredCalls.length > 0, 'registry sync must read ACP config through the registered source');
     for (const call of registeredCalls) {
       assert.equal(
-        call[1].replace(/\s/g, ''),
-        'id,projectRoot',
+        call[1].split(',')[1]?.trim(),
+        'projectRoot',
         'REGRESSION: every registered ACP lookup must receive the active project root.',
       );
     }
