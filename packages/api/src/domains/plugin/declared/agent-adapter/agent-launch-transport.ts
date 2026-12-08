@@ -97,7 +97,12 @@ export function createAgentLaunchTransport({
     }
 
     assertMember(context);
-    const canLaunch = plans.some((plan) => plan.action === action);
+    const mode = context?.toolExecutionPolicy?.mode === 'read_only' ? 'read_only' : 'normal';
+    const actionPlans = plans.filter((plan) => plan.action === action);
+    const scopedPlans = actionPlans.filter((plan) => (plan.mode ?? 'normal') === mode);
+    if (actionPlans.length && scopedPlans.length === 0)
+      throw new HostProviderLaunchRejected('Agent launch policy has no admitted plan');
+    const canLaunch = scopedPlans.length > 0;
     if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
       throw new HostProviderLaunchRejected('Agent launch session scope is unavailable');
@@ -155,6 +160,7 @@ export function createAgentLaunchTransport({
             profileHome: sessionHome,
             roleId: context.roleId,
             model: context.model,
+            ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
             nativeSessionId:
               context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
           };
@@ -163,7 +169,7 @@ export function createAgentLaunchTransport({
     if (!canLaunch) return invoke(action, params, signal, coordinates);
     let child: AgentAdapterProcess | undefined;
     const open = createAgentLaunchProcess({
-      plans,
+      plans: scopedPlans,
       action,
       packageRoot,
       workspace,

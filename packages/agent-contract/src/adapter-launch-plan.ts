@@ -31,6 +31,7 @@ export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
     action: z.enum(['openSession', 'startTurn']),
+    mode: z.enum(['normal', 'read_only']).optional(),
     requiresNativeProfile: z.literal(true).optional(),
     executable: z.discriminatedUnion('source', [
       z.strictObject({ source: z.literal('path'), command: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/) }),

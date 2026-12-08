@@ -1,10 +1,5 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
-import {
-  type AgentAdapterEntry,
-  type AgentAdapterNativeRuntime,
-  type AgentAdapterOperation,
-  agentAdapterLocalSessionSchema,
-} from '@clowder-ai/agent-contract';
+import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
@@ -18,8 +13,6 @@ import { HostProviderLaunchRejected } from '../../../cats/services/agents/sessio
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from '../agent-adapter/declared-catalog-reader.js';
-import { createDeclaredLocalSessionHistory } from '../agent-adapter/declared-local-session-history.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import {
@@ -207,7 +200,6 @@ export function createUnifiedSessionGrant({
     packageRoot,
   };
   const options = sessionPolicies[client.command];
-  const catalogProbe = boundCatalogProbe(instance.pluginId, entry);
 
   return {
     createProvider(
@@ -265,9 +257,6 @@ export function createUnifiedSessionGrant({
           : {}),
       };
     },
-    grantCatalog(target: { cwd: string; command: string }, signal: AbortSignal) {
-      return catalogProbe ? { readCatalog: createDeclaredCatalogReader(catalogProbe, target, signal) } : undefined;
-    },
     grant(
       lifetime: AbortSignal,
       operation: AgentAdapterOperation,
@@ -276,37 +265,6 @@ export function createUnifiedSessionGrant({
       const action = supportedGrantActions[operation];
       if (!action || !entry.operations.includes(operation)) return;
       lifetime.throwIfAborted();
-      if (
-        (action === 'listLocalSessions' || action === 'inspectLocalSession') &&
-        'localSessionHistory' in entry &&
-        entry.localSessionHistory &&
-        entry.sessionIdPattern &&
-        context.localSession
-      ) {
-        const clientId = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
-        const localSessions = clientId.success
-          ? createDeclaredLocalSessionHistory(
-              entry.localSessionHistory,
-              entry.sessionIdPattern,
-              clientId.data,
-              context.localSession,
-              lifetime,
-            )
-          : undefined;
-        return localSessions ? { localSessions } : undefined;
-      }
-      const quotaTerminal = context.account?.quotaTerminal;
-      if (action === 'quota' && quotaTerminal) {
-        return {
-          terminal: {
-            capture: (input, signal) => quotaTerminal.capture(input, AbortSignal.any([lifetime, signal])),
-          },
-        };
-      }
-      const quotaRequest = context.account?.quotaRequest;
-      if (action === 'quota' && quotaRequest) {
-        return { requestJson: (input, signal) => quotaRequest(input, AbortSignal.any([lifetime, signal])) };
-      }
       const native = grant({ ...coordinates, ...context, action, activationSignal: lifetime });
       if (!native && (action === 'openSession' || action === 'startTurn'))
         throw new HostProviderLaunchRejected('当前成员没有可用的原生会话授权。请检查账号、工作区和附件。');

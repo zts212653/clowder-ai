@@ -639,7 +639,8 @@ export function createAgentAdapterSessionProvider(
       const audit = hostOptions?.auditContext;
       const nativeSessionId = binding.nativeId;
       const activeWork =
-        portable?.acceptsNativeCompaction &&
+        portable &&
+        options.acceptsNativeCompaction &&
         nativeSessionId &&
         prepare &&
         anchor?.invocationId === turn.invocationId &&

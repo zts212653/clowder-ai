@@ -34,6 +34,8 @@ import {
   requiresBoundNativeProfile,
 } from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
 export type Ref = { pluginId: string; contributionId: string };
@@ -343,12 +345,19 @@ export function createAgentAdapterV2Access(
           (nativeIdentity && !nativeTransport && !nativeSession && !launchPlans)
         )
           return [];
+        const catalogProbe = shipped ? boundCatalogProbe(instance.pluginId, entry) : undefined;
         const transport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal, context) => {
             const catalog =
-              action === 'catalog' && context?.action === 'catalog'
-                ? nativeSession?.grantCatalog({ cwd: context.cwd, command: context.command }, signal)
+              action === 'catalog' && context?.action === 'catalog' && catalogProbe
+                ? {
+                    readCatalog: createDeclaredCatalogReader(
+                      catalogProbe,
+                      { cwd: context.cwd, command: context.command },
+                      signal,
+                    ),
+                  }
                 : undefined;
             const history =
               context?.action === 'listLocalSessions' || context?.action === 'inspectLocalSession'
@@ -380,6 +389,12 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
+        const managed = profileScope
+          ? {
+              readOnly:
+                launchPlans?.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') === true,
+            }
+          : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -395,7 +410,7 @@ export function createAgentAdapterV2Access(
                 managedProfile: profileScope ? { scope: profileScope, implementation: key } : undefined,
                 fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
                 readAuthority: () => active(ref),
-                assertMember: (context) => assertPortableMemberAccess(catId, ref, context, profileScope !== undefined),
+                assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
                 invoke: invokeModule,
               });
             const sessionTransport: SelectedTransport = {
@@ -415,12 +430,29 @@ export function createAgentAdapterV2Access(
               params: { limit: number } | { sessionId: string },
               scope: LocalSessionReadInput,
             ) => {
-              if (!nativeIdentity) assertPortableMemberAccess(catId, ref);
+              if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
+              const historyScope = { ...scope, ...params };
+              let historyTransport = sessionTransport;
+              if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
+                const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
+                const localSessions = client.success
+                  ? createDeclaredLocalSessionHistory(
+                      entry.localSessionHistory,
+                      entry.sessionIdPattern,
+                      client.data,
+                      historyScope,
+                      lifetime,
+                    )
+                  : undefined;
+                historyTransport = {
+                  transport: (method, input, signal) => invokeModule(method, input, signal, { localSessions }),
+                };
+              }
               return invoke(ref, action, params, {
                 lifetime,
-                transportFor: () => sessionTransport,
+                transportFor: () => historyTransport,
                 ...(nativeIdentity
-                  ? { hostContext: { action, cwd: scope.cwd, roleId: catId, localSession: { ...scope, ...params } } }
+                  ? { hostContext: { action, cwd: scope.cwd, roleId: catId, localSession: historyScope } }
                   : {}),
               });
             };
@@ -452,7 +484,7 @@ export function createAgentAdapterV2Access(
                 {
                   invoke: (action, params, signal, hostContext) => {
                     if (hostContext?.action === 'startTurn' && hostContext.prepareWorkerTurn)
-                      assertPortableMemberAccess(catId, ref, hostContext);
+                      assertPortableMemberAccess(catId, ref, hostContext, managed);
                     return invoke(ref, action, params, {
                       signal,
                       lifetime,
@@ -483,7 +515,11 @@ export function createAgentAdapterV2Access(
                 return lifetime.aborted ? undefined : contextIdentity;
               },
               ...(sessionLifetime ? { sessionLifetime } : {}),
-              ...(supportsToolExecutionPolicy ? { supportsToolExecutionPolicy } : {}),
+              ...(supportsToolExecutionPolicy
+                ? { supportsToolExecutionPolicy }
+                : managed?.readOnly
+                  ? { supportsToolExecutionPolicy: ({ mode }) => !lifetime.aborted && mode === 'read_only' }
+                  : {}),
               ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
               get codexWatcherModes() {
                 return codexWatcherModesFor?.(catId);
@@ -550,10 +586,16 @@ export function createAgentAdapterV2Access(
         const discovery: SelectedTransport = {
           transport,
           signal: discoveryLifetime.signal,
-          ...(nativeSession
+          ...(nativeSession || (shipped && entry.operations.includes('quota'))
             ? {
-                withAccount: (account) => (action, params, signal) =>
-                  invokeModule(action, params, signal, nativeSession.grant(lifetime, action, { account })),
+                withAccount: (account) => (action, params, signal) => {
+                  if (action === 'quota' && (account.quotaTerminal || account.quotaRequest))
+                    return invokeModule(action, params, signal, {
+                      terminal: account.quotaTerminal,
+                      requestJson: account.quotaTerminal ? undefined : account.quotaRequest,
+                    });
+                  return invokeModule(action, params, signal, nativeSession?.grant(lifetime, action, { account }));
+                },
               }
             : {}),
         };

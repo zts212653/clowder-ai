@@ -342,7 +342,14 @@ test(
         const prepared = await ports?.prepare?.({ hostSessionId: sessionId }, signal);
         assert.ok(prepared?.profileHome);
         homes.push(prepared.profileHome);
-        assert.deepEqual(Object.keys(prepared).sort(), ['cwd', 'model', 'nativeSessionId', 'profileHome', 'roleId']);
+        assert.deepEqual(Object.keys(prepared).sort(), [
+          'cwd',
+          'model',
+          'nativeSessionId',
+          'profileHome',
+          'readOnly',
+          'roleId',
+        ]);
         const child = await ports?.openProcess?.({ hostSessionId: sessionId, planId: plan.id }, signal);
         assert.ok(child?.writeFrozenInput);
         t.after(() => child.terminate());
@@ -371,6 +378,13 @@ test(
       profileOwner: { userId: 'owner', threadId: 'thread' },
       accountEnv: { FIXTURE_CREDENTIAL: 'exact-fixture-secret', FIXTURE_UNUSED: 'unused' },
     } as const;
+    await assert.rejects(
+      transport('startTurn', { sessionId: 'first', prompt: 'unused' }, lifetime, {
+        ...context,
+        toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
+      }),
+      /no admitted plan/,
+    );
     for (const sessionId of ['first', 'second']) {
       await transport('startTurn', { sessionId, prompt: 'quoted "input"\n猫' }, lifetime, context);
       await transport('release', { sessionId }, lifetime);

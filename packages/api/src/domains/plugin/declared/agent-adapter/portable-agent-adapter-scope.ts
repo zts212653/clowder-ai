@@ -22,22 +22,21 @@ export function assertPortableMemberAccess(
   catId: string,
   ref: Ref,
   context?: AgentAdapterV2HostContext,
-  managedProfile = false,
+  profile?: { readOnly: boolean },
 ) {
   const role = catRegistry.tryGet(catId)?.config;
   const explicit =
     role?.agentProvider === undefined && role?.carrier === 'acp'
       ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })?.agentProvider
       : role?.agentProvider;
-  const legacy =
-    managedProfile && role ? resolveRuntimeMemberSessionRef({ ...role, agentProvider: explicit }) : undefined;
+  const legacy = profile && role ? resolveRuntimeMemberSessionRef({ ...role, agentProvider: explicit }) : undefined;
   const choice = legacy ? sessionImplementationKey(legacy) : explicit;
   if (choice !== sessionImplementationKey(ref) || !isCatAvailable(catId))
     throw new HostProviderLaunchRejected('成员尚未启用或未绑定此 Agent 插件。');
   if (
     context?.nativeLaunch ||
-    context?.toolExecutionPolicy ||
-    (!managedProfile && (context?.executionAccount || Object.keys(context?.accountEnv ?? {}).length))
+    (context?.toolExecutionPolicy && !(profile?.readOnly && context.toolExecutionPolicy.mode === 'read_only')) ||
+    (!profile && (context?.executionAccount || Object.keys(context?.accountEnv ?? {}).length))
   )
     throw new HostProviderLaunchRejected('此 Agent 插件未获准使用成员的原生启动、账号或工具策略。');
 }
