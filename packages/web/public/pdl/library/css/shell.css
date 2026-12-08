@@ -40,6 +40,7 @@
 .nav-earlier { display: flex; align-items: center; justify-content: center; gap: var(--sp-xs); width: 100%; min-height: var(--ctl-m); padding: 0 var(--sp-xs); border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .nav-earlier > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-earlier:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg-strong); }
+.nav-earlier:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .nav-earlier:disabled { cursor: default; }
 .nav-item { display: flex; align-items: center; gap: var(--sp-s); width: 100%; height: var(--ctl-m); padding: 0 var(--sp-s); border: 0; background: none; border-radius: var(--r-s); text-align: left; cursor: pointer; }
 .nav-item > span { min-width: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }   /* 导航名字一行：放不下就省略（全文在提示里），从不在词中间折行 */

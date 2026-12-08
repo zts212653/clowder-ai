@@ -127,6 +127,12 @@ describe('Windows PDL primitives', () => {
     );
   });
 
+  it('shows an inset focus outline on the earlier conversations button', () => {
+    expect(library('css/shell.css')).toMatch(
+      /\.nav-earlier:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)[^}]*outline-offset:\s*-2px/,
+    );
+  });
+
   it('only enables standard scrollbar theming where WebKit scrollbars cannot be styled', () => {
     for (const content of [library('css/stream.css'), readFileSync('src/app/console-shell.css', 'utf8')]) {
       expect(content).toMatch(
