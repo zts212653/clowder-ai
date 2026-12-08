@@ -102,8 +102,11 @@ jobs:
         if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
       - run: pnpm --filter @cat-cafe/api build
         if: needs.changes.outputs.run_api_build == 'true'
-      - run: pnpm --filter @cat-cafe/shared build
+      - name: Build workspace dependencies for Web
         if: needs.changes.outputs.run_web_build == 'true' && needs.changes.outputs.run_api_build == 'false'
+        run: |
+          pnpm --filter @cat-cafe/shared build
+          pnpm --filter @clowder-ai/agent-contract build
       - name: Recoverable merged worktree retention and historical notices
         if: needs.changes.outputs.run_api_build == 'true'
         run: |
