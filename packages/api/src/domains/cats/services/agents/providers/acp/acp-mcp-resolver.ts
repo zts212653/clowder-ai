@@ -9,8 +9,7 @@
  * F145 Phase E: community users' own project MCP servers auto-merge into ACP sessions.
  */
 
-import { existsSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
@@ -37,6 +36,11 @@ import {
   RETIRED_HOST_MCP_SPLIT_ID,
 } from '../../../../../../config/capabilities/mcp-constants.js';
 import {
+  resolveMcpArgs,
+  resolveMcpCommand,
+  resolveMcpWorkingDir,
+} from '../../../../../../config/capabilities/mcp-launch-paths.js';
+import {
   isRetiredGithubMcpCapability,
   isRetiredGithubMcpConfigEntry,
 } from '../../../../../../config/capabilities/retired-github-mcp.js';
@@ -47,46 +51,6 @@ import type { AcpMcpServer, AcpMcpServerStdio } from './types.js';
 const log = createModuleLogger('acp-mcp-resolver');
 
 // ─── Built-in Clowder AI MCP auto-provision ────────────────────────
-
-const WINDOWS_ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
-
-function isAbsoluteMcpPath(value: string): boolean {
-  return isAbsolute(value) || WINDOWS_ABSOLUTE_PATH_PATTERN.test(value);
-}
-
-function resolveAcpMcpWorkingDir(workingDir: string | undefined, projectRoot: string): string | undefined {
-  const trimmed = workingDir?.trim();
-  if (!trimmed) return undefined;
-  if (isAbsolute(trimmed)) return resolve(trimmed);
-  if (WINDOWS_ABSOLUTE_PATH_PATTERN.test(trimmed)) return trimmed;
-  return resolve(projectRoot, trimmed);
-}
-
-function isPathLikeMcpCommand(command: string): boolean {
-  return isAbsoluteMcpPath(command) || command.startsWith('.') || command.includes('/') || command.includes('\\');
-}
-
-function resolveAcpMcpCommand(command: string, workingDir: string | undefined, projectRoot: string): string {
-  if (!isPathLikeMcpCommand(command) || isAbsoluteMcpPath(command)) return command;
-  if (workingDir) {
-    const fromWorkDir = resolve(workingDir, command);
-    if (existsSync(fromWorkDir)) return fromWorkDir;
-  }
-  const fromRoot = resolve(projectRoot, command);
-  if (existsSync(fromRoot)) return fromRoot;
-  return command;
-}
-
-function resolveAcpMcpArg(arg: string, workingDir: string | undefined, projectRoot: string): string {
-  if (isAbsoluteMcpPath(arg) || arg.startsWith('-')) return arg;
-  if (workingDir) {
-    const fromWorkDir = resolve(workingDir, arg);
-    if (existsSync(fromWorkDir)) return fromWorkDir;
-  }
-  const fromRoot = resolve(projectRoot, arg);
-  if (existsSync(fromRoot)) return fromRoot;
-  return arg;
-}
 
 /** Returns the dist entrypoint filename for a canonical builtin, or null. */
 function builtinEntrypoint(name: string): string | null {
@@ -122,11 +86,11 @@ function capabilityEntryToAcpMcpServer(
     };
   }
   if (mcpServer.command) {
-    const workingDir = resolveAcpMcpWorkingDir(mcpServer.workingDir, projectRoot);
+    const workingDir = resolveMcpWorkingDir(mcpServer.workingDir, projectRoot);
     return {
       name,
-      command: resolveAcpMcpCommand(mcpServer.command, workingDir, projectRoot),
-      args: (mcpServer.args ?? []).map((arg) => resolveAcpMcpArg(arg, workingDir, projectRoot)),
+      command: resolveMcpCommand(mcpServer.command, workingDir, projectRoot),
+      args: resolveMcpArgs(mcpServer.args, workingDir, projectRoot),
       env: mcpServer.env ? Object.entries(mcpServer.env).map(([k, v]) => ({ name: k, value: v })) : [],
     };
   }
