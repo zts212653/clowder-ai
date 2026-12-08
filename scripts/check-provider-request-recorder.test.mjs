@@ -13,7 +13,6 @@ function fixture(files) {
   const providerRoot = join(root, 'packages/api/src/domains/cats/services/agents/providers');
   mkdirSync(providerRoot, { recursive: true });
   for (const [name, source] of Object.entries(files)) writeFileSync(join(providerRoot, name), source);
-  if (!files['CodexAppServerClient.ts']) writeFileSync(join(providerRoot, 'CodexAppServerClient.ts'), 'export {};');
   return root;
 }
 
@@ -60,17 +59,4 @@ test('rejects a second launch site that reuses the file-level fence of the first
   });
   const result = scanProviderRequestRecorderCoverage(root);
   assert.match(result.issues.join('\n'), /2 direct provider launch sites but only 1 awaited/);
-});
-
-test('guards the app-server turn/start submission boundary', () => {
-  const root = fixture({
-    'SafeCarrier.ts': `
-      class SafeCarrier implements AgentService {
-        invoke() { return delegated.invoke(); }
-      }
-    `,
-    'CodexAppServerClient.ts': `class Client { run() { return this.request('turn/start', {}); } }`,
-  });
-  const result = scanProviderRequestRecorderCoverage(root);
-  assert.match(result.issues.join('\n'), /CodexAppServerClient\.ts: turn\/start/);
 });

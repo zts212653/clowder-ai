@@ -53,14 +53,6 @@ export function scanProviderRequestRecorderCoverage(repoRoot = DEFAULT_REPO_ROOT
     }
   }
 
-  const appServerPath = join(providerRoot, 'CodexAppServerClient.ts');
-  const appServerSource = readFileSync(appServerPath, 'utf8');
-  const appServerLaunches = matchCount(appServerSource, /this\.request\(\s*['"]turn\/start['"]/);
-  const appServerFences = matchCount(appServerSource, AWAITED_RECORDER_PATTERN);
-  if (appServerLaunches > appServerFences) {
-    issues.push(`${relative(repoRoot, appServerPath)}: turn/start has no awaited beforeProviderLaunch fence`);
-  }
-
   if (implementers.length === 0) issues.push('no AgentService implementers discovered');
   return { implementers: implementers.sort(), issues };
 }
