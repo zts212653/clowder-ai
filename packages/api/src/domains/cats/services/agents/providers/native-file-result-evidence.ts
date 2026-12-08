@@ -18,12 +18,3 @@ export function readNativeFileResultEvidence(value: unknown): NativeFileResultEv
     return undefined;
   return { kind: 'claude-post-tool-result', absolutePath: path };
 }
-
-export function claudePostToolFileEvidence(entry: Record<string, unknown>): NativeFileResultEvidence | undefined {
-  if (entry.hook_event_name !== 'PostToolUse' || (entry.tool_name !== 'Write' && entry.tool_name !== 'Edit'))
-    return undefined;
-  if (!entry.tool_response || typeof entry.tool_response !== 'object') return undefined;
-  const response = entry.tool_response as Record<string, unknown>;
-  if (response.success === false || response.is_error === true) return undefined;
-  return readNativeFileResultEvidence({ kind: 'claude-post-tool-result', absolutePath: response.filePath });
-}

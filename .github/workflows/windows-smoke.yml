@@ -75,8 +75,8 @@ jobs:
           test/native-agy-discovery.test.js
           test/acp/agy-acp-profile-job.test.js
           test/agy-account-list-acl.test.ts
-      - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
-        run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
+      - name: Anchor mode writer and hook temporary paths (#1912)
+        run: node --test packages/api/test/services/anchor-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
