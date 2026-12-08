@@ -17,7 +17,9 @@ const reservedBindings = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer
 export function windowsPluginAgentBindingFailure(
   enabled: boolean,
   member: Pick<CatConfig, 'clientId' | 'carrier' | 'agentProvider'>,
-  acp: Pick<AcpVariantConfig, 'agentProvider' | 'command' | 'startupArgs' | 'protocolAdapter'> | undefined,
+  acp:
+    | Pick<AcpVariantConfig, 'agentProvider' | 'command' | 'startupArgs' | 'protocolAdapter' | 'transport'>
+    | undefined,
   ref: SessionImplementationRef | undefined,
 ): AgentRegistrationFailure | undefined {
   const retired = retiredAgentExecutionFailure(member, acp);

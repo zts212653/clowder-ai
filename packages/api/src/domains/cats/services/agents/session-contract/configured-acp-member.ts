@@ -51,11 +51,6 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
   const profileId = config.id;
   const retired = retiredAgentExecutionFailure({ clientId: config.clientId, carrier: 'acp' }, acpConfig);
   if (retired) throw new AgentServiceUnavailableError(profileId, retired);
-  if (acpConfig.transport === 'httpstream')
-    throw new AgentServiceUnavailableError(profileId, {
-      code: 'ACP_TRANSPORT_RETIRED',
-      message: 'ACP httpstream has been retired. Configure an ACP stdio transport to run this member.',
-    });
   if (usesDelegatedAcpProfile(config)) throw new Error('Use the bound Agent adapter for the native profile.');
   const launch = resolveAcpBootstrap(projectRoot, profileId, acpConfig, model);
   const retiredLaunch = retiredAgentExecutionFailure(
