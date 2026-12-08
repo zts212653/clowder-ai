@@ -68,6 +68,7 @@ export * from './feature-demos.js';
 export * from './html-inline-event-handlers.js';
 export * from './ignored-item-preference.js';
 export * from './interactive-block-state.js';
+export { extractCandidatePhrases, normalizeCandidatePhrase } from './lexical-candidate-phrases.js';
 export * from './markdown-link-safety.js';
 // Export shared text helpers
 export * from './markdown-readable-text.js';
@@ -85,6 +86,7 @@ export type {
 } from './message-search.js';
 export { DEFAULT_MESSAGE_SEARCH_SORT } from './message-search.js';
 export * from './message-search-answer.js';
+export { boundMessageSearchResponse, MESSAGE_SEARCH_RESPONSE_BUDGET } from './message-search-budget.js';
 export * from './message-search-notice.js';
 export * from './message-search-selection.js';
 // First-party host-tool identities shared by onboarding discovery and catalog repair.
