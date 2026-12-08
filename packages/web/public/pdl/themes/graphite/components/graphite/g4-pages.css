@@ -20,3 +20,5 @@
 .g-shell .section:has([data-change="bgPick"]) { display: none; }
 /* 「固定到窄栏」同理（菜单画在 .app 外面） */
 :root[data-look="graphite"] [data-act="rail"] { display: none; }
+/* 主题列表里石墨那一行的色点：包没有地方声明自己的颜色，列表给的是默认配色的强调色；用着石墨时改成墨色 */
+.g-shell .lr-head[data-id="pkg:graphite"] .theme-dot { --u-background: var(--accent) !important; }
