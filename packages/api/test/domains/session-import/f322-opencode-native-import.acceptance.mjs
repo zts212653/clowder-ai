@@ -82,6 +82,7 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
     USERPROFILE: home,
     APPDATA: home,
     LOCALAPPDATA: home,
+    PROGRAMDATA: home,
     XDG_CONFIG_HOME: home,
     XDG_CACHE_HOME: home,
     XDG_STATE_HOME: home,
@@ -102,10 +103,14 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const marker = 'F322_CURRENT_CAT_NATIVE_SYSTEM_SLOT';
   const requests = [];
   const server = createServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+      response.writeHead(404).end();
+      return;
+    }
     const body = JSON.parse(await new Response(request).text());
     const hasHistory = JSON.stringify(body.messages).includes(original);
     const hasInstructions = JSON.stringify(body.messages).includes(marker);
-    requests.push({ hasHistory, hasInstructions });
+    requests.push({ model: body.model, hasHistory, hasInstructions });
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     const chunk = (delta, finish_reason) =>
       response.write(
@@ -130,11 +135,19 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
     join(cwd, 'opencode.json'),
     JSON.stringify({
       model,
+      small_model: model,
+      policies: [
+        { action: 'provider.use', resource: '*', effect: 'deny' },
+        { action: 'provider.use', resource: 'localproof', effect: 'allow' },
+      ],
       providers: {
         localproof: {
+          name: 'Synthetic fixture',
           package: '@opencode/ai/providers/openai-compatible',
           settings: { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'f322-fictional-only' },
-          models: { fixture: { name: 'Synthetic fixture', limit: { context: 16_000, output: 2_048 } } },
+          models: {
+            fixture: { name: 'Synthetic fixture', modelID: 'fixture', limit: { context: 16_000, output: 2_048 } },
+          },
         },
       },
     }),
@@ -150,6 +163,7 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
       executionPreferences: { clientId: 'opencode', model },
       callbackEnv,
       async beforeProviderLaunch(prepared) {
+        assert.equal(prepared.runtime.model, model);
         preparedPrompts.push(prepared.message.body);
         return { requestGenerationId: invocationId, generationOrdinal: 1, sessionId: invocationId };
       },
@@ -191,7 +205,7 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
         yield* result.events;
       }, job);
       const events = await Array.fromAsync({ [Symbol.asyncIterator]: () => iterator });
-      assert.equal(events.at(-1)?.outcome, 'completed', JSON.stringify(events));
+      assert.equal(events.at(-1)?.outcome, 'completed', JSON.stringify({ events, preparedPrompts, requests }));
       assert.deepEqual(preparedPrompts, [prompt]);
       return events;
     } finally {
@@ -204,6 +218,10 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const first = await invoke('f322-first', `Remember ${original}.`);
   const nativeId = first.find(({ type }) => type === 'native_bound')?.nativeSessionId;
   assert.match(nativeId, /^ses_/);
+  assert.ok(
+    requests.some(({ hasInstructions }) => hasInstructions),
+    'first turn must reach the isolated model',
+  );
   const scope = { cwd, timeoutMs: 8000, invocationId: 'f322-read' };
   assert.equal(typeof provider.listLocalSessions, 'function');
   assert.equal(typeof provider.inspectLocalSession, 'function');
@@ -215,5 +233,6 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const before = requests.length;
   const resumed = await invoke('f322-resume', 'What was the original code word?', nativeId);
   assert.ok(resumed.some((event) => event.type === 'output' && event.text === original));
+  assert.ok(requests.every((request) => request.model === 'fixture'));
   assert.ok(requests.slice(before).some(({ hasHistory, hasInstructions }) => hasHistory && hasInstructions));
 });
