@@ -20,6 +20,7 @@ import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js'
 import type { EntrustedWorkChangeReason } from '../growing/EntrustedWorkLifecycleService.js';
 import type { LimbRegistry } from '../limb/LimbRegistry.js';
 import type { IEmbeddingService } from '../memory/interfaces.js';
+import { resolveHouseholdTimeZone } from '../memory/SessionReflectionProducer.js';
 import { MessagingLedger } from '../messaging/ledger.js';
 import {
   buildDeliveryPresentation,
@@ -50,6 +51,11 @@ import {
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
 import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
+import {
+  currentPluginCallContext,
+  withoutPluginCallContext,
+  withPluginCallContext,
+} from './carrier/plugin-call-context.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
@@ -64,6 +70,7 @@ import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js'
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
 import type { DeclaredScheduleTaskRunner } from './declared/declared-runtime-contributions.js';
+import type { LifecycleHookRegistry } from './declared/lifecycle/declared-lifecycle-hooks.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { OwnerDesktop } from './desktop-window-runtime/owner-desktop.js';
 import { validateHostPluginManifest as validateManifest } from './desktop-window-runtime/presentation-manifest.js';
@@ -90,6 +97,27 @@ import { HostInventoryControlPlane } from './host-inventory/control-plane.js';
 import type { PackageAdmissionContractRuntime } from './host-inventory/manifest-verifier.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './host-inventory/plugin-host-layout.js';
 import type { PluginInstanceRecord, PluginInventorySnapshot } from './host-inventory/types.js';
+import { createMemoryApprovalSource } from './host-surface/memory/approvals/memory-approval-source.js';
+import { createMemoryEntityProposalCapture } from './host-surface/memory/approvals/memory-entity-proposal-capture.js';
+import { createMemoryEntityProposalPort } from './host-surface/memory/approvals/memory-entity-proposals.js';
+import { createMemoryEventCorrectionCapture } from './host-surface/memory/approvals/memory-event-correction-capture.js';
+import { createMemoryEventCorrectionProposalPort } from './host-surface/memory/approvals/memory-event-correction-proposals.js';
+import { createMemoryProfileProposalCapture } from './host-surface/memory/approvals/memory-profile-proposal-capture.js';
+import { createMemoryProfileProposalPort } from './host-surface/memory/approvals/memory-profile-proposals.js';
+import { createMemoryTasteBrowseSourcePort } from './host-surface/memory/approvals/memory-taste-browse-source.js';
+import { createMemoryTasteProposalCapture } from './host-surface/memory/approvals/memory-taste-proposal-capture.js';
+import { createMemoryTasteProposalPort } from './host-surface/memory/approvals/memory-taste-proposals.js';
+import { createMemoryCueInvocationPort } from './host-surface/memory/cue/memory-cue-invocation.js';
+import { createMemoryCueToolsPort } from './host-surface/memory/cue/memory-cue-tools.js';
+import { createMemoryRecallPageSource } from './host-surface/memory/cue/memory-recall-page-source.js';
+import { createMemoryThreadOverviewPort } from './host-surface/memory/cue/memory-thread-overview-source.js';
+import { createMemoryEventBrakeSource } from './host-surface/memory/events/memory-event-brake-source.js';
+import { createMemoryEventPageSource } from './host-surface/memory/events/memory-event-page-source.js';
+import { createMemoryPerspectiveSource } from './host-surface/memory/governance/memory-perspective-source.js';
+import { createQueryReplaySource } from './host-surface/memory/governance/memory-query-replay-source.js';
+import { createMemoryKnowledgeCollectionsPort } from './host-surface/memory/library/memory-knowledge-collections.js';
+import { createMemoryLibraryReadSource } from './host-surface/memory/library/memory-library-read-source.js';
+import { createMemoryPageDocumentSource } from './host-surface/memory/library/memory-page-documents.js';
 import { createMemoryEmbeddingHost } from './host-surface/memory/memory-embedding-host.js';
 import {
   isAdmittedMemoryPackage,
@@ -103,6 +131,28 @@ import {
   redisMemoryThreadKvBacking,
   transientMemoryThreadKvBacking,
 } from './host-surface/memory/memory-thread-kv.js';
+import { createMemoryDeferredPersonDailyPort } from './host-surface/memory/people/memory-deferred-person-daily.js';
+import {
+  DEFERRED_PERSON_DAILY_CONTRIBUTION_ID,
+  DEFERRED_PERSON_DAILY_TASK_ID,
+} from './host-surface/memory/people/memory-deferred-person-daily-clock.js';
+import { createMemoryPeopleBrowserOwnerActions } from './host-surface/memory/people/memory-people-browser-owner-actions.js';
+import { createMemoryPeopleDeferredActions } from './host-surface/memory/people/memory-people-deferred-actions.js';
+import { createMemoryPeopleDeferredCapture } from './host-surface/memory/people/memory-people-deferred-capture.js';
+import { createMemoryPeopleDeferredReadPort } from './host-surface/memory/people/memory-people-deferred-read.js';
+import { createMemoryPeopleOpportunity } from './host-surface/memory/people/memory-people-opportunity.js';
+import { createMemoryPeopleOwnerMutationPort } from './host-surface/memory/people/memory-people-owner-mutation.js';
+import { createMemoryPeoplePersonForgetStore } from './host-surface/memory/people/memory-people-person-forget.js';
+import { createMemoryAsrPersonMemoryPresentationPort } from './host-surface/memory/people/memory-people-presentation.js';
+import { createMemoryPeopleProposalForgetStore } from './host-surface/memory/people/memory-people-proposal-forget.js';
+import { createMemoryPeoplePublicationPorts } from './host-surface/memory/people/memory-people-publication.js';
+import { createMemoryPeopleReadPort } from './host-surface/memory/people/memory-people-read.js';
+import { createMemoryPeopleRedactionStore } from './host-surface/memory/people/memory-people-redaction.js';
+import { createMemoryPeopleSubjectPort } from './host-surface/memory/people/memory-people-subject.js';
+import { createMemoryPeopleWritePort } from './host-surface/memory/people/memory-people-write.js';
+import { createMemoryMessageNavigation } from './host-surface/memory/search/memory-message-navigation.js';
+import { createMemorySearchAnswerPublication } from './host-surface/memory/search/memory-search-answer-publication.js';
+import { createMemorySearchAnswerRead } from './host-surface/memory/search/memory-search-answer-read.js';
 import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.js';
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
@@ -239,19 +289,133 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Live Host registries consumed by package-declared runtime contributions. */
   readonly limbRegistry?: LimbRegistry;
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
+  readonly lifecycleHooks?: LifecycleHookRegistry;
   readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly memory?: {
     readonly provider: MemoryPluginHost;
+    readonly queryReplay?: Omit<Parameters<typeof createQueryReplaySource>[0], 'pluginInstanceId' | 'assertActivation'>;
+    readonly recallPage?: Omit<
+      Parameters<typeof createMemoryRecallPageSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly deferredPersonDaily?: Omit<
+      Parameters<typeof createMemoryDeferredPersonDailyPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly threadOverview?: Omit<
+      Parameters<typeof createMemoryThreadOverviewPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly searchAnswerPublication?: Omit<
+      Parameters<typeof createMemorySearchAnswerPublication>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly searchAnswerRead?: Omit<
+      Parameters<typeof createMemorySearchAnswerRead>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly approvalSource?: Omit<
+      Parameters<typeof createMemoryApprovalSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly profileProposalCapture?: Omit<
+      Parameters<typeof createMemoryProfileProposalCapture>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly profileProposals?: Omit<
+      Parameters<typeof createMemoryProfileProposalPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly tasteBrowse?: Omit<
+      Parameters<typeof createMemoryTasteBrowseSourcePort>[0],
+      'pluginInstanceId' | 'assertActivation' | 'readScope'
+    >;
+    readonly tasteCapture?: Omit<
+      Parameters<typeof createMemoryTasteProposalCapture>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly tasteProposals?: Omit<
+      Parameters<typeof createMemoryTasteProposalPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly entityProposalCapture?: Omit<
+      Parameters<typeof createMemoryEntityProposalCapture>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly entityProposals?: Omit<
+      Parameters<typeof createMemoryEntityProposalPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly eventCorrectionCapture?: Omit<
+      Parameters<typeof createMemoryEventCorrectionCapture>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly eventPage?: Omit<
+      Parameters<typeof createMemoryEventPageSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly eventCorrection?: Omit<
+      Parameters<typeof createMemoryEventCorrectionProposalPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly perspectives?: Omit<
+      Parameters<typeof createMemoryPerspectiveSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly knowledgeCollections?: Omit<
+      Parameters<typeof createMemoryKnowledgeCollectionsPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly brakeSource?: Omit<
+      Parameters<typeof createMemoryEventBrakeSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly cueTools?: Omit<Parameters<typeof createMemoryCueToolsPort>[0], 'pluginInstanceId' | 'assertActivation'>;
+    readonly cueInvocation?: Omit<
+      Parameters<typeof createMemoryCueInvocationPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly pageDocuments?: Omit<
+      Parameters<typeof createMemoryPageDocumentSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly libraryRead?: Omit<
+      Parameters<typeof createMemoryLibraryReadSource>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
     readonly evidenceDbPath: string;
     readonly getSearchEmbedding?: () => IEmbeddingService | undefined;
     readonly data?: MemoryDataLocations;
     readonly ephemeral?: boolean;
     readonly kvBacking?: import('./host-surface/memory/memory-thread-kv.js').MemoryThreadKvPort;
     readonly onMatterChanged?: (ownerUserId: string) => void;
+    readonly peopleApprovalIngress?: Parameters<typeof createMemoryPeoplePublicationPorts>[0]['ingress'];
+    readonly peopleDeferredReceipts?: Parameters<typeof createMemoryPeopleDeferredCapture>[0]['store'] &
+      NonNullable<Parameters<typeof createMemoryPeoplePublicationPorts>[0]['deferredReceipts']>;
+    readonly peopleOpportunity?: Pick<
+      Parameters<typeof createMemoryPeopleOpportunity>[0],
+      'personMemoryStore' | 'deferredReceipts' | 'deliveryStore' | 'terminalLedger'
+    >;
+    readonly asrPresentation?: Omit<
+      Parameters<typeof createMemoryAsrPersonMemoryPresentationPort>[0],
+      'pluginInstanceId' | 'assertActivation'
+    >;
+    readonly peopleSubjectEntities?: Parameters<typeof createMemoryPeopleSubjectPort>[0]['entities'];
+    readonly deferredActions?: Pick<
+      Parameters<typeof createMemoryPeopleDeferredActions>[0],
+      'terminalLedger' | 'deliveryStore'
+    >;
+    readonly curationSource?: (
+      pluginInstanceId: string,
+      assertActivation: () => void,
+    ) => import('@clowder-ai/plugin-memory-contract/curation').CurationSourcePort;
+    readonly readWorkPreparationScope?: Parameters<typeof createMemorySourceHost>[0]['readWorkPreparationScope'];
+    readonly invocationReaders?: Parameters<typeof createMemorySourceHost>[0]['invocationReaders'];
+    readonly resolveInvocationOwner?: Parameters<typeof createMemorySourceHost>[0]['resolveInvocationOwner'];
     readonly indexSources?: (
       assertActivation: () => void,
-    ) => ReturnType<typeof import('../cats/services/session/memory/memory-index-sources.js').createMemoryIndexSources>;
+    ) => ReturnType<typeof import('./host-surface/memory/library/memory-index-sources.js').createMemoryIndexSources>;
   };
   readonly agentSessionProviders?: (
     packages: VerifiedPluginPackageLocator,
@@ -314,6 +478,7 @@ export interface DormantPluginRuntimeComposition {
   readonly inventory: HostInventoryControlPlane;
   readonly broker: HostBrokerControlPlane;
   readonly supervisor: PluginRuntimeCarrierRouter;
+  canReadLifecycleTranscript(pluginInstanceId: string, ownerUserId: string, threadId: string): Promise<boolean>;
   readonly externalAccess: PluginExternalAccessService;
   readonly sharedExtension?: PluginSharedExtensionService;
   /** The child-process carrier itself. Exposed so the Host's one pre-active budget
@@ -597,7 +762,45 @@ export function createDormantPluginRuntimeComposition(
     memoryHost: (record, pluginInstanceId, assertActivation) => {
       if (!options.memory || !isAdmittedMemoryPackage(record)) return undefined;
       const data = options.memory.data;
+      const redis = options.redis;
+      const peopleApprovalIngress = options.memory.peopleApprovalIngress;
+      const peopleSubjectEntities = options.memory.peopleSubjectEntities;
+      const peopleOpportunity = options.memory.peopleOpportunity
+        ? createMemoryPeopleOpportunity({
+            ...options.memory.peopleOpportunity,
+            pluginInstanceId,
+            assertActivation,
+            readScope: (caller) => caller.memoryPeopleOpportunity,
+          })
+        : undefined;
+      const peoplePublication =
+        redis && peopleApprovalIngress
+          ? createMemoryPeoplePublicationPorts({
+              pluginInstanceId,
+              redis,
+              assertActivation,
+              ingress: peopleApprovalIngress,
+              deferredReceipts: options.memory.peopleDeferredReceipts,
+              ...(peopleOpportunity
+                ? {
+                    allowsLineage: peopleOpportunity.allowsLineage,
+                    allowsDeferredProposal: peopleOpportunity.allowsDeferredProposal,
+                  }
+                : {}),
+            })
+          : undefined;
       const sources = options.memory.indexSources?.(assertActivation);
+      const peopleProposalForget =
+        redis &&
+        createMemoryPeopleProposalForgetStore({
+          redis,
+          assertActivation,
+          async authorize() {
+            const caller = currentPluginCallContext(pluginInstanceId);
+            if (!caller?.memoryPeopleProposalForget) throw new Error('memory_people_proposal_forget_access_denied');
+            return { caller, ...caller.memoryPeopleProposalForget };
+          },
+        });
       return {
         memoryDatabase: { canonicalPath: options.memory.evidenceDbPath, storageFormat: 1 },
         memoryData: data?.projectIndex
@@ -624,16 +827,346 @@ export function createDormantPluginRuntimeComposition(
           : {}),
         ...(ownerChatSource
           ? {
-              memorySource: createMemorySourceHost({
+              memoryMessageNavigation: createMemoryMessageNavigation({
                 pluginInstanceId,
-                messageStore: options.messageStore,
+                assertActivation,
                 threadStore: ownerChatSource.threads,
-                onMatterChanged: options.memory.onMatterChanged,
+                messageStore: options.messageStore,
+                scopeFor: (caller) => caller.memoryMessageNavigation,
+              }),
+              memorySource: {
+                ...createMemorySourceHost({
+                  pluginInstanceId,
+                  messageStore: options.messageStore,
+                  threadStore: ownerChatSource.threads,
+                  onMatterChanged: options.memory.onMatterChanged,
+                  readWorkPreparationScope: options.memory.readWorkPreparationScope,
+                  invocationReaders: options.memory.invocationReaders,
+                  resolveInvocationOwner: options.memory.resolveInvocationOwner,
+                  assertActivation,
+                }),
+                ...(options.memory.queryReplay
+                  ? createQueryReplaySource({ ...options.memory.queryReplay, pluginInstanceId, assertActivation })
+                  : {}),
+              },
+            }
+          : {}),
+        ...(redis
+          ? {
+              memoryPeopleBrowserOwnerActions: createMemoryPeopleBrowserOwnerActions({
+                pluginInstanceId,
+                redis,
+                assertActivation,
+              }),
+              memoryPeopleOwnerMutations: createMemoryPeopleOwnerMutationPort({
+                pluginInstanceId,
+                redis,
+                assertActivation,
+              }),
+              ...(ownerChatSource
+                ? {
+                    memoryPeopleRedaction: createMemoryPeopleRedactionStore({
+                      pluginInstanceId,
+                      redis,
+                      assertActivation,
+                      ownerUserId: ownerChatSource.ownerUserId,
+                    }),
+                  }
+                : {}),
+              ...(ownerChatSource
+                ? {
+                    memoryPeopleDeferredRead: createMemoryPeopleDeferredReadPort({
+                      pluginInstanceId,
+                      redis,
+                      assertActivation,
+                      ownerUserId: ownerChatSource.ownerUserId,
+                    }),
+                    memoryPeopleDeferredActions: createMemoryPeopleDeferredActions({
+                      ...options.memory.deferredActions,
+                      pluginInstanceId,
+                      redis,
+                      assertActivation,
+                      ownerUserId: ownerChatSource.ownerUserId,
+                    }),
+                  }
+                : {}),
+              memoryPeopleWrite: {
+                ...createMemoryPeopleWritePort({ pluginInstanceId, redis, assertActivation }),
+                ...(peoplePublication ? { changePublication: peoplePublication.changePublication } : {}),
+              },
+              memoryPeopleRead: createMemoryPeopleReadPort({
+                pluginInstanceId,
+                ownerUserId: ownerChatSource?.ownerUserId,
+                ownerSourceReaders: ownerChatSource
+                  ? { threadStore: ownerChatSource.threads, messageStore: options.messageStore }
+                  : undefined,
+                redis,
                 assertActivation,
               }),
             }
           : {}),
+        ...(peoplePublication ? { memoryPeoplePublication: peoplePublication.publication } : {}),
+        ...(peopleOpportunity ? { memoryPeopleOpportunity: peopleOpportunity.port } : {}),
+        ...(options.memory.asrPresentation
+          ? {
+              memoryAsrPersonMemoryPresentation: createMemoryAsrPersonMemoryPresentationPort({
+                ...options.memory.asrPresentation,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(peopleOpportunity && options.memory.peopleDeferredReceipts
+          ? {
+              memoryPeopleDeferredCapture: createMemoryPeopleDeferredCapture({
+                pluginInstanceId,
+                assertActivation,
+                store: options.memory.peopleDeferredReceipts,
+                opportunity: peopleOpportunity,
+              }),
+            }
+          : {}),
+        ...(redis && peopleSubjectEntities
+          ? {
+              memoryPeopleSubject: createMemoryPeopleSubjectPort({
+                pluginInstanceId,
+                redis,
+                assertActivation,
+                entities: peopleSubjectEntities,
+              }),
+            }
+          : {}),
         memoryIndexSources: sources,
+        ...(redis
+          ? {
+              memoryPeoplePersonForget: createMemoryPeoplePersonForgetStore({
+                redis,
+                assertActivation,
+                async authorize() {
+                  const caller = currentPluginCallContext(pluginInstanceId);
+                  if (!caller?.memoryPeoplePersonForget) throw new Error('memory_people_person_forget_access_denied');
+                  return { caller, ...caller.memoryPeoplePersonForget };
+                },
+              }),
+            }
+          : {}),
+        ...(peopleProposalForget
+          ? {
+              memoryPeopleProposalForgetRead: peopleProposalForget,
+              memoryPeopleProposalForgetWrite: peopleProposalForget,
+            }
+          : {}),
+        ...(options.memory.deferredPersonDaily
+          ? {
+              memoryDeferredPersonDaily: createMemoryDeferredPersonDailyPort({
+                ...options.memory.deferredPersonDaily,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.threadOverview
+          ? {
+              memoryThreadOverview: createMemoryThreadOverviewPort({
+                ...options.memory.threadOverview,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.entityProposalCapture
+          ? {
+              memoryEntityProposalCapture: createMemoryEntityProposalCapture({
+                ...options.memory.entityProposalCapture,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.entityProposals
+          ? {
+              memoryEntityProposals: createMemoryEntityProposalPort({
+                ...options.memory.entityProposals,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.searchAnswerPublication
+          ? {
+              memorySearchAnswerPublication: createMemorySearchAnswerPublication({
+                ...options.memory.searchAnswerPublication,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.searchAnswerRead
+          ? {
+              memorySearchAnswerRead: createMemorySearchAnswerRead({
+                ...options.memory.searchAnswerRead,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.approvalSource
+          ? {
+              memoryApprovalSource: createMemoryApprovalSource({
+                ...options.memory.approvalSource,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.profileProposalCapture
+          ? {
+              memoryProfileProposalCapture: createMemoryProfileProposalCapture({
+                ...options.memory.profileProposalCapture,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.profileProposals
+          ? {
+              memoryProfileProposals: createMemoryProfileProposalPort({
+                ...options.memory.profileProposals,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.tasteBrowse
+          ? {
+              memoryTasteBrowse: createMemoryTasteBrowseSourcePort({
+                ...options.memory.tasteBrowse,
+                pluginInstanceId,
+                assertActivation,
+                readScope: (caller) => caller.memoryTasteBrowse,
+              }),
+            }
+          : {}),
+        ...(options.memory.tasteCapture
+          ? {
+              memoryTasteProposalCapture: createMemoryTasteProposalCapture({
+                ...options.memory.tasteCapture,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.tasteProposals
+          ? {
+              memoryTasteProposals: createMemoryTasteProposalPort({
+                ...options.memory.tasteProposals,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.eventCorrectionCapture
+          ? {
+              memoryEventCorrectionCapture: createMemoryEventCorrectionCapture({
+                ...options.memory.eventCorrectionCapture,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.eventPage
+          ? {
+              memoryEventPage: createMemoryEventPageSource({
+                ...options.memory.eventPage,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.eventCorrection
+          ? {
+              memoryEventCorrection: createMemoryEventCorrectionProposalPort({
+                ...options.memory.eventCorrection,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.recallPage
+          ? {
+              memoryRecallPage: createMemoryRecallPageSource({
+                ...options.memory.recallPage,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.perspectives
+          ? {
+              memoryPerspectiveSource: createMemoryPerspectiveSource({
+                ...options.memory.perspectives,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.knowledgeCollections
+          ? {
+              memoryKnowledgeCollections: createMemoryKnowledgeCollectionsPort({
+                ...options.memory.knowledgeCollections,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.brakeSource
+          ? {
+              memoryEventBrakeSource: createMemoryEventBrakeSource({
+                ...options.memory.brakeSource,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.cueTools
+          ? {
+              memoryCueTools: createMemoryCueToolsPort({
+                ...options.memory.cueTools,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.cueInvocation
+          ? {
+              memoryCueInvocation: createMemoryCueInvocationPort({
+                ...options.memory.cueInvocation,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.pageDocuments
+          ? {
+              memoryPageDocuments: createMemoryPageDocumentSource({
+                ...options.memory.pageDocuments,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.libraryRead
+          ? {
+              memoryLibraryRead: createMemoryLibraryReadSource({
+                ...options.memory.libraryRead,
+                pluginInstanceId,
+                assertActivation,
+              }),
+            }
+          : {}),
+        ...(options.memory.curationSource
+          ? { memoryCuration: options.memory.curationSource(pluginInstanceId, assertActivation) }
+          : {}),
         ...(memoryKvBacking && ownerChatSource
           ? {
               memoryThreadKv: createMemoryThreadKvPort({
@@ -815,11 +1348,33 @@ export function createDormantPluginRuntimeComposition(
         ? (admission) =>
             agentAdaptersV2.registerSession(admission, registry) ?? agentAdapters.registerSession(admission, registry)
         : undefined,
+      ...(options.lifecycleHooks ? { lifecycleHooks: options.lifecycleHooks } : {}),
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),
       ...(options.limbRegistry === undefined ? {} : { limbRegistry: options.limbRegistry }),
       ...(options.taskRunner === undefined ? {} : { taskRunner: options.taskRunner }),
+      resumeScheduleIdentity(admission, contribution, task) {
+        if (
+          !isAdmittedMemoryPackage(admission.packageRecord) ||
+          contribution.id !== DEFERRED_PERSON_DAILY_CONTRIBUTION_ID
+        )
+          return task;
+        const daily = options.memory?.deferredPersonDaily;
+        if (!daily) return null;
+        return {
+          ...task,
+          id: DEFERRED_PERSON_DAILY_TASK_ID,
+          profile: 'awareness',
+          trigger: {
+            type: 'cron',
+            expression: '30 4 * * *',
+            timezone: resolveHouseholdTimeZone(daily.householdTimeZone),
+          },
+          actor: { role: 'memory-curator', costTier: 'cheap' },
+          actorEligibility: daily.isActorEligible,
+        };
+      },
       ...(options.redis === undefined ? {} : { redis: options.redis }),
     },
     async (instanceId, reason) => {
@@ -844,6 +1399,46 @@ export function createDormantPluginRuntimeComposition(
       options.memory?.provider.markReady(instanceId);
     },
     (instanceId) => subscriptionDelivery.beginInstance(instanceId),
+    (instanceId, method, payload, signal, hook, permit) => {
+      const invoke = () => {
+        signal.throwIfAborted();
+        return moduleRuntime.invoke(instanceId, method, payload, signal);
+      };
+      if (hook === 'session.init') {
+        signal.throwIfAborted();
+        return withoutPluginCallContext(() =>
+          moduleRuntime.invoke(instanceId, method, payload, {
+            signal,
+            readOnlyCaller: {
+              userId: payload.ownerUserId,
+              catId: payload.catId,
+              threadId: payload.threadId,
+              invocationId: payload.threadId,
+            },
+          }),
+        );
+      }
+      return withPluginCallContext(
+        instanceId,
+        {
+          catId: payload.catId,
+          threadId: payload.threadId,
+          userId: payload.ownerUserId,
+          ...(permit ? { lifecyclePresentationPermit: permit } : {}),
+          publicReply: true,
+          invocationId: 'invocationId' in payload ? payload.invocationId : payload.threadId,
+          originTriggerMessageId:
+            'triggerMessage' in payload
+              ? payload.triggerMessage.id
+              : 'userMessageRef' in payload
+                ? payload.userMessageRef
+                : undefined,
+          assertCurrent: async () => signal.throwIfAborted(),
+          assertWriteCurrent: () => signal.throwIfAborted(),
+        },
+        invoke,
+      );
+    },
   );
   deliveryTarget.current = supervisor;
   supervisor.register(
@@ -891,6 +1486,14 @@ export function createDormantPluginRuntimeComposition(
     configuration,
     broker,
     supervisor,
+    async canReadLifecycleTranscript(pluginInstanceId, ownerUserId, threadId) {
+      if (moduleRuntime.hasConversationSourceAccess(pluginInstanceId)) return true;
+      const subscriptionId = subscriptionDelivery.activeSubscriptionForThread(pluginInstanceId, threadId);
+      return (
+        subscriptionId !== undefined &&
+        messaging.canReadThreadThroughSubscription(pluginInstanceId, subscriptionId, ownerUserId, threadId)
+      );
+    },
     externalAccess,
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,

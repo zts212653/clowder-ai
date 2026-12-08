@@ -1,5 +1,4 @@
-import type { MessageContent } from '@cat-cafe/shared';
-import { messageSourceParts } from './message-source-parts.js';
+import { type MessageContent, messageSourceParts } from '@cat-cafe/shared';
 
 /** Text as displayed by the existing content-block renderer. The transport serialization of
  * context attachments is not prose. Preserve each original text/quote/comment without paraphrase. */

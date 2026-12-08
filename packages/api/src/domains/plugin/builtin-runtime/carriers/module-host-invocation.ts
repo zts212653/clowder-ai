@@ -56,6 +56,7 @@ export type ModuleActionControl =
   | {
       readonly signal: AbortSignal;
       readonly nativeRuntime?: AgentAdapterNativeRuntime;
+      readonly readOnlyCaller?: Readonly<Pick<PluginCallContext, 'userId' | 'catId' | 'threadId' | 'invocationId'>>;
     };
 
 export interface ModuleHostInvocation extends Pick<HostPluginInvocationPort, 'invoke'> {
@@ -139,8 +140,9 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
     }
     // The boundary: from here the package's own code runs.
     const caller = currentPluginCallContext(targetId);
-    const context = projectNativeContext(caller);
-    const { signal, nativeRuntime } = control instanceof AbortSignal ? { signal: control } : (control ?? {});
+    const { signal, nativeRuntime, readOnlyCaller } =
+      control instanceof AbortSignal ? { signal: control } : (control ?? {});
+    const context = readOnlyCaller ?? projectNativeContext(caller);
     const openProcess =
       nativeRuntime?.openProcess && signal
         ? projectAgentAdapterProcess(

@@ -121,17 +121,41 @@ export interface ModulePluginHostShape {
   readonly usage?: PluginNeutralHost['usage'];
   readonly collectiveArtifactOwner?: PluginNeutralHost['collectiveArtifactOwner'];
   readonly collectiveMaterialSource?: PluginNeutralHost['collectiveMaterialSource'];
-  readonly memoryDatabase?: { readonly canonicalPath: string; readonly storageFormat: 1 };
+  readonly memoryDatabase?: {
+    readonly canonicalPath: string;
+    readonly storageFormat: 1;
+    readonly allowProvision?: boolean;
+  };
   readonly memoryEmbedding?: ReturnType<
     typeof import('../../host-surface/memory/memory-embedding-host.js').createMemoryEmbeddingHost
   >;
   readonly memoryData?: import('../../../../config/memory-data-locations.js').MemoryDataLocations;
   readonly memoryThreadKv?: import('../../host-surface/memory/memory-thread-kv.js').MemoryThreadKvPort;
+  readonly memoryPeopleRead?: ReturnType<
+    typeof import('../../host-surface/memory/people/memory-people-read.js').createMemoryPeopleReadPort
+  >;
+  readonly memoryPeoplePublication?: import('@clowder-ai/plugin-memory-contract/people').MemoryPeoplePublicationPort;
+  readonly memoryPeopleOpportunity?: import('@clowder-ai/plugin-memory-contract/people').MemoryPeopleOpportunityPort;
+  readonly memoryAsrPersonMemoryPresentation?: ReturnType<
+    typeof import('../../host-surface/memory/people/memory-people-presentation.js').createMemoryAsrPersonMemoryPresentationPort
+  >;
+  readonly memoryPeopleDeferredCapture?: import('@clowder-ai/plugin-memory-contract/people').MemoryPeopleDeferredCapturePort;
+  readonly memoryPageDocuments?: import('@clowder-ai/plugin-memory-contract/library').MemoryPageDocumentSourcePort;
+  readonly memoryCueInvocation?: import('@clowder-ai/plugin-memory-contract/cue').MemoryCueInvocationPort;
+  readonly memoryCueTools?: import('@clowder-ai/plugin-memory-contract/cue').MemoryCueToolSourcePort;
+  readonly memoryEventBrakeSource?: import('@clowder-ai/plugin-memory-contract/event').MemoryEventBrakeSourcePort;
+  readonly memoryProfileProposalCapture?: import('@clowder-ai/plugin-memory-contract/proposals').MemoryProfileProposalCapturePort;
+  readonly memoryEntityProposalCapture?: import('@clowder-ai/plugin-memory-contract/proposals').MemoryEntityProposalCapturePort;
+  readonly memoryEventPage?: import('@clowder-ai/plugin-memory-contract/proposals').MemoryEventPageSourcePort;
+  readonly memoryEventCorrectionCapture?: import('@clowder-ai/plugin-memory-contract/proposals').MemoryEventCorrectionCapturePort;
+  readonly memorySearchAnswerPublication?: import('@clowder-ai/plugin-memory-contract/search').MemorySearchAnswerPublicationPort;
+  readonly memoryPeopleWrite?: import('@clowder-ai/plugin-memory-contract/people').MemoryPeopleLegacyWritePort;
+  readonly memoryPeopleBrowserOwnerActions?: import('@clowder-ai/plugin-memory-contract/people').MemoryPeopleBrowserOwnerActionStore;
   readonly memorySource?: ReturnType<
     typeof import('../../host-surface/memory/memory-source-host.js').createMemorySourceHost
   >;
   readonly memoryIndexSources?: ReturnType<
-    typeof import('../../../cats/services/session/memory/memory-index-sources.js').createMemoryIndexSources
+    typeof import('../../host-surface/memory/library/memory-index-sources.js').createMemoryIndexSources
   >;
   readonly threads: PluginThreadHost;
   readonly messaging: PluginMessagingHost;
@@ -180,7 +204,27 @@ export interface ModulePluginRuntimeOptions {
   ) =>
     | Pick<
         ModulePluginHostShape,
-        'memoryDatabase' | 'memoryThreadKv' | 'memorySource' | 'memoryIndexSources' | 'memoryData' | 'memoryEmbedding'
+        | 'memoryDatabase'
+        | 'memoryThreadKv'
+        | 'memoryPeopleRead'
+        | 'memoryPeopleWrite'
+        | 'memoryPeoplePublication'
+        | 'memoryPeopleOpportunity'
+        | 'memoryAsrPersonMemoryPresentation'
+        | 'memoryPeopleDeferredCapture'
+        | 'memoryPageDocuments'
+        | 'memoryCueInvocation'
+        | 'memoryCueTools'
+        | 'memoryEventBrakeSource'
+        | 'memoryProfileProposalCapture'
+        | 'memoryEntityProposalCapture'
+        | 'memoryEventPage'
+        | 'memoryEventCorrectionCapture'
+        | 'memorySearchAnswerPublication'
+        | 'memorySource'
+        | 'memoryIndexSources'
+        | 'memoryData'
+        | 'memoryEmbedding'
       >
     | undefined;
   readonly taskStore?: ITaskStore;
@@ -229,6 +273,7 @@ interface LoadedModule {
   readonly manifest: PluginManifest;
   /** Hook shape is stable for this verified definition’s loaded generation. */
   readonly hasSettings: boolean;
+  readonly hasConversationSourceAccess: boolean;
   /** Exact definition whose start() produced this activation; settings may close over its state. */
   readonly definition: PluginModuleDefinitionShape;
   readonly located: VerifiedPluginPackage;
@@ -574,6 +619,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         activation,
         publicActions: actions,
         hasSettings,
+        hasConversationSourceAccess: host.memorySource !== undefined,
         subscriptions,
         execution,
         executionWorker,
@@ -847,6 +893,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const loaded = this.#loaded.get(pluginInstanceId);
     return loaded?.execution.exited ? undefined : loaded?.publicActions;
   }
+  hasConversationSourceAccess(pluginInstanceId: string): boolean {
+    return (
+      this.#operationActivations.get(pluginInstanceId)?.signal.aborted === false &&
+      this.#loaded.get(pluginInstanceId)?.hasConversationSourceAccess === true
+    );
+  }
+
   agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterDeclaration | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;

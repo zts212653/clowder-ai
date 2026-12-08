@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { CallbackPrincipal } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
+import {
+  type MemoryDirectReadAcknowledgement,
+  MemoryDirectReadConflict,
+  type MemoryReadItem,
+} from '../../plugin/host-surface/memory/library/memory-direct-read-acknowledgement.js';
 
-export interface MemoryReadItem {
-  family: 'person_entity' | 'event';
-  anchor: string;
-  sourceRevision: string;
-  memoryRevision: string;
-}
-export class MemoryDirectReadConflict extends Error {}
+export {
+  MemoryDirectReadConflict,
+  type MemoryReadItem,
+} from '../../plugin/host-surface/memory/library/memory-direct-read-acknowledgement.js';
+
 const stableJson = (value: unknown) =>
   JSON.stringify(value, (_key: string, part: unknown) =>
     part && typeof part === 'object' && !Array.isArray(part)
@@ -18,13 +21,40 @@ const stableJson = (value: unknown) =>
 const hash = (value: unknown) => createHash('sha256').update(stableJson(value)).digest('hex');
 
 /** One verified consumer turn: refreshes replay together; cats, owners and origins never share state. */
-export function memoryReadConsumerScope(principal: CallbackPrincipal): string {
+export type MemoryReadPrincipal =
+  | Extract<CallbackPrincipal, { kind: 'invocation' }>
+  | Pick<Extract<CallbackPrincipal, { kind: 'agent_key' }>, 'kind' | 'agentKeyId' | 'userId' | 'catId'>;
+
+export function memoryReadConsumerScope(principal: MemoryReadPrincipal): string {
   const consumer = [principal.userId, principal.catId, principal.kind];
   return JSON.stringify(
     principal.kind === 'invocation'
       ? [...consumer, principal.threadId, principal.parentInvocationId ?? principal.invocationId]
       : [...consumer, principal.agentKeyId],
   );
+}
+
+function orderedReadItems(items: readonly MemoryReadItem[]) {
+  return [...new Map(items.map((item) => [stableJson(item), item])).values()].sort((a, b) =>
+    stableJson(a).localeCompare(stableJson(b)),
+  );
+}
+
+export function memoryReadRequestDigest(
+  principal: MemoryReadPrincipal,
+  semantics: unknown,
+  items: readonly MemoryReadItem[],
+): string {
+  return hash([memoryReadConsumerScope(principal), semantics, orderedReadItems(items)]);
+}
+
+export function createLegacyMemoryDirectReadAcknowledgement(
+  db: Database.Database | undefined,
+): MemoryDirectReadAcknowledgement | undefined {
+  return db
+    ? (principal, requestId, items, requestSemantics) =>
+        recordMemoryDirectRead(db, principal, requestId, items, requestSemantics)
+    : undefined;
 }
 
 /** Retries retain the first observation; changing the returned set/version never rewrites it. */
@@ -35,9 +65,7 @@ export function recordMemoryDirectRead(
   items: readonly MemoryReadItem[],
   requestSemantics: unknown,
 ): void {
-  const ordered = [...new Map(items.map((item) => [stableJson(item), item])).values()].sort((a, b) =>
-    stableJson(a).localeCompare(stableJson(b)),
-  );
+  const ordered = orderedReadItems(items);
   const key = hash([principal.userId, principal.catId, requestId]);
   const digest = hash([memoryReadConsumerScope(principal), requestSemantics, ordered]);
   db.transaction(() => {

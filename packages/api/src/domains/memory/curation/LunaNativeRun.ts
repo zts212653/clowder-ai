@@ -1,7 +1,25 @@
+import type { CatConfig } from '@cat-cafe/shared';
 import { DEFAULT_PROFILE_USER_ID } from '@cat-cafe/shared/profile-contract';
-import { captureInvocationL0Input } from '../../cats/services/agents/providers/l0-input-capture.js';
-import type { AgentMessage, AgentServiceOptions, TokenUsage, ToolExecutionPolicy } from '../../cats/services/types.js';
-import type { CurationProvider } from '../LunaCurationClient.js';
+import {
+  captureInvocationL0Input,
+  type OpeningCapsuleReader,
+} from '../../cats/services/agents/providers/l0-input-capture.js';
+import type {
+  AgentMessage,
+  AgentService,
+  AgentServiceOptions,
+  TokenUsage,
+  ToolExecutionPolicy,
+} from '../../cats/services/types.js';
+export interface CurationProvider {
+  catConfig?: CatConfig;
+  catId: string;
+  model: string;
+  accountIdentity?: string;
+  service: Pick<AgentService, 'invoke'>;
+  options?: AgentServiceOptions;
+  readOpeningCapsule?: OpeningCapsuleReader;
+}
 
 export const lunaReadOnlyToolPolicy: ToolExecutionPolicy = { mode: 'read_only', replayDeniedToolNames: [] };
 

@@ -46,12 +46,17 @@ export interface BundledPluginRuntime {
   stop(pluginInstanceId: string, reason: string): Promise<void>;
   configRefresh?(pluginInstanceId: string): Promise<void>;
   uninstall?(pluginInstanceId: string, packageRecord: ExecutablePluginPackageRecord): Promise<void>;
-  invoke?(pluginInstanceId: string, method: string, params: unknown): Promise<unknown>;
+  invoke?(pluginInstanceId: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown>;
   /**
    * F202 W2-3 h3b: invoke, also saying whether the package's action was entered when it fails.
    * A runtime without it cannot tell, so its failures are `unknown`.
    */
-  attemptInvoke?(pluginInstanceId: string, method: string, params: unknown): Promise<PluginInvocationOutcome>;
+  attemptInvoke?(
+    pluginInstanceId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome>;
   /** F202 W2-3 h3b: whether the active package exposes `method`. */
   exposesAction?(pluginInstanceId: string, method: string): boolean;
 }
@@ -347,17 +352,24 @@ export class BundledPluginRuntimeCarrier implements PluginRuntimeCarrier {
     await Promise.all([...this.#active.keys()].map((pluginInstanceId) => this.stop(pluginInstanceId, reason)));
   }
 
-  async invoke(pluginInstanceId: string, method: string, params: unknown): Promise<unknown> {
-    return settlePluginInvocation(await this.attemptInvoke(pluginInstanceId, method, params));
+  async invoke(pluginInstanceId: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+    return settlePluginInvocation(await this.attemptInvoke(pluginInstanceId, method, params, signal));
   }
 
   /**
    * F202 W2-3 h3b: the carrier's own refusals come before any package code, so they are
    * `not_started`; past them, the runtime reports where its call failed.
    */
-  async attemptInvoke(pluginInstanceId: string, method: string, params: unknown): Promise<PluginInvocationOutcome> {
+  async attemptInvoke(
+    pluginInstanceId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome> {
     try {
+      signal?.throwIfAborted();
       await this.authority(pluginInstanceId);
+      signal?.throwIfAborted();
     } catch (error) {
       return invocationNotStarted(error);
     }
@@ -369,14 +381,14 @@ export class BundledPluginRuntimeCarrier implements PluginRuntimeCarrier {
     }
     const runtime = active.runtime;
     const attempt = runtime?.attemptInvoke?.bind(runtime);
-    if (attempt) return reportedPluginInvocation(() => attempt(pluginInstanceId, method, params));
+    if (attempt) return reportedPluginInvocation(() => attempt(pluginInstanceId, method, params, signal));
     const invoke = runtime?.invoke?.bind(runtime);
     if (!invoke) {
       return invocationNotStarted(
         new ExternalPluginRuntimeError('DELIVERY_REJECTED', `${pluginInstanceId} has no Host invocation surface`),
       );
     }
-    return attemptPluginAction(() => invoke(pluginInstanceId, method, params));
+    return attemptPluginAction(() => invoke(pluginInstanceId, method, params, signal));
   }
 
   /** F202 W2-3 h3b: false when no runtime is active for the instance or it cannot tell. */

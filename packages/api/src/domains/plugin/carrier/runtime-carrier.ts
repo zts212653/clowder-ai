@@ -6,6 +6,7 @@ import {
 } from '@clowder-ai/plugin-contract';
 import { createModuleLogger } from '../../../infrastructure/logger.js';
 import type { ToolExecutionPolicy } from '../../cats/services/types.js';
+import type { DeclaredActionSurface } from '../declared/declared-cloud-conversation-hosts.js';
 import { activateDeclaredMcp } from '../declared/declared-mcp-resources.js';
 import {
   type DeclaredPluginTool,
@@ -85,12 +86,17 @@ export interface PluginRuntimeCarrier {
   /** Carriers that survive a Host restart report how many sessions they recovered. */
   recoverAfterRestart?(): Promise<number>;
   /** Only carriers with a Host→package invocation surface implement this. */
-  invoke?(pluginInstanceId: string, method: string, params: unknown): Promise<unknown>;
+  invoke?(pluginInstanceId: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown>;
   /**
    * F202 W2-3 h3b: invoke, also saying whether the package's action was entered when it fails.
    * A carrier without it cannot tell, so its failures are `unknown`.
    */
-  attemptInvoke?(pluginInstanceId: string, method: string, params: unknown): Promise<PluginInvocationOutcome>;
+  attemptInvoke?(
+    pluginInstanceId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome>;
   /** F202 W2-3 h3b: whether the active package exposes `method`; a carrier without it never does. */
   exposesAction?(pluginInstanceId: string, method: string): boolean;
 }
@@ -113,6 +119,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     private readonly projectOutputs?: PluginProjectOutputs,
     private readonly afterStart?: (instanceId: string) => void,
     private readonly beforeStart?: (instanceId: string) => void,
+    private readonly invokeLifecycleHook?: DeclaredActionSurface['invokeLifecycleHook'],
   ) {
     this.#memoryProvider = runtimeContributions?.memoryProvider;
     this.nativeActions = new NativePluginActions((id) => this.#admission(id));
@@ -159,10 +166,13 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         );
         await this.#runtimeContributions.activate(
           admission,
-          (instanceId, method, params) => this.invoke(instanceId, method, params),
+          (instanceId, method, params, signal) => this.invoke(instanceId, method, params, signal),
           {
-            attempt: (instanceId, method, params) => this.attemptInvoke(instanceId, method, params),
+            attempt: (instanceId, method, params, signal) => this.attemptInvoke(instanceId, method, params, signal),
             exposes: (instanceId, method) => this.exposesAction(instanceId, method),
+            ...(admission.packageRecord.manifest.runtime?.transport === 'builtin' && this.invokeLifecycleHook
+              ? { invokeLifecycleHook: this.invokeLifecycleHook }
+              : {}),
           },
           (instanceId, contributionId, request) => this.handleWebhook(instanceId, contributionId, request),
         );
@@ -199,6 +209,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
   }
 
   async stop(pluginInstanceId: string, reason = 'host_stop'): Promise<void> {
+    this.#runtimeContributions.revokeActivationWork(pluginInstanceId);
     this.#nativeMcpLaunches.deactivate(pluginInstanceId);
     this.nativeActions.deactivate(pluginInstanceId);
     const authority = await this.inventory.readAuthority(pluginInstanceId);
@@ -254,6 +265,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
   }
 
   async stopAll(reason = 'host_shutdown'): Promise<void> {
+    this.#runtimeContributions.revokeAllActivationWork();
     this.#nativeMcpLaunches.deactivateAll();
     this.nativeActions.deactivateAll();
     const instances = this.beforeStop || this.#memoryProvider ? await this.inventory.read.instances.list() : [];
@@ -364,20 +376,27 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     return carrier.handleWebhook(pluginInstanceId, contributionId, request);
   }
 
-  async invoke(pluginInstanceId: string, method: string, params: unknown): Promise<unknown> {
-    return settlePluginInvocation(await this.attemptInvoke(pluginInstanceId, method, params));
+  async invoke(pluginInstanceId: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+    return settlePluginInvocation(await this.attemptInvoke(pluginInstanceId, method, params, signal));
   }
 
   /**
    * F202 W2-3 h3b: never rejects. A failure comes back with whether the package could have acted
    * on the call: `not_started` only where the Host refused before any package code ran.
    */
-  async attemptInvoke(pluginInstanceId: string, method: string, params: unknown): Promise<PluginInvocationOutcome> {
+  async attemptInvoke(
+    pluginInstanceId: string,
+    method: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<PluginInvocationOutcome> {
     let carrier: PluginRuntimeCarrier;
     let admission: PluginRuntimeAdmission;
     try {
+      signal?.throwIfAborted();
       admission = await this.#admission(pluginInstanceId);
       carrier = this.#selectAdmission(admission);
+      signal?.throwIfAborted();
     } catch (error) {
       return invocationNotStarted(error);
     }
@@ -393,22 +412,22 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
       if (!outputs) return invocationNotStarted(new Error('project_output_unsupported'));
       const invoke = carrier.invoke?.bind(carrier);
       const raw = async (target: string, input: unknown) => {
-        if (attempt) return settlePluginInvocation(await attempt(pluginInstanceId, target, input));
+        if (attempt) return settlePluginInvocation(await attempt(pluginInstanceId, target, input, signal));
         if (!invoke) throw new Error('output_producer_unavailable');
-        return invoke(pluginInstanceId, target, input);
+        return invoke(pluginInstanceId, target, input, signal);
       };
       return attemptPluginAction(() =>
         outputs.call(pluginInstanceId, method, params, () => this.#admission(pluginInstanceId), raw),
       );
     }
-    if (attempt) return reportedPluginInvocation(() => attempt(pluginInstanceId, method, params));
+    if (attempt) return reportedPluginInvocation(() => attempt(pluginInstanceId, method, params, signal));
     const invoke = carrier.invoke?.bind(carrier);
     if (!invoke) {
       return invocationNotStarted(
         new ExternalPluginRuntimeError('DELIVERY_REJECTED', `${pluginInstanceId} has no Host invocation surface`),
       );
     }
-    return attemptPluginAction(() => invoke(pluginInstanceId, method, params));
+    return attemptPluginAction(() => invoke(pluginInstanceId, method, params, signal));
   }
 
   /** F202 W2-3 h3b: whether the instance's active package exposes `method`. */

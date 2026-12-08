@@ -1,3 +1,8 @@
+import {
+  eventCorrectionDecideResultSchema,
+  type eventCorrectionDecisionInputSchema,
+  eventCorrectionGetResultSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -7,6 +12,7 @@ import {
 import type { EventMemoryCorrectionProposalStore } from '../domains/memory/event/EventMemoryCorrectionProposalStore.js';
 import type { EventMemoryLifecycleService } from '../domains/memory/event/EventMemoryLifecycleService.js';
 import { toEventMemoryCorrectionProposalView } from '../domains/memory/event/event-memory-correction-proposal-view.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { authorizeOwnerBrowserAction, ownerMemoryActionHttpStatus } from './owner-memory-browser-auth.js';
@@ -15,6 +21,7 @@ const paramsSchema = z.object({ proposalId: z.string().trim().min(1).max(200) })
 const rejectBodySchema = z.object({ rejectionReason: z.string().trim().min(1).max(500).optional() }).strict();
 
 export interface EventMemoryCorrectionDecisionDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   store: EventMemoryCorrectionProposalStore;
   lifecycle: Pick<EventMemoryLifecycleService, 'applyApprovedCorrection'>;
   socketManager: Pick<SocketManager, 'emitToUser'>;
@@ -24,15 +31,58 @@ export function registerEventMemoryCorrectionDecisionRoutes(
   app: FastifyInstance,
   deps: EventMemoryCorrectionDecisionDeps,
 ): void {
+  const provider = deps.provider;
+  const forward =
+    provider &&
+    (async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      owned: NonNullable<Awaited<ReturnType<typeof resolveOwnedProposal>>>,
+      decision?: z.infer<typeof eventCorrectionDecisionInputSchema>,
+    ) => {
+      const proposalId = owned.proposal.proposalId;
+      const assertOpen = () => {
+        if (request.raw.aborted || reply.raw.destroyed) throw new Error('Event correction request closed');
+      };
+      const result = await provider.attempt(
+        decision
+          ? { operation: 'event.correction.decide', input: decision }
+          : { operation: 'event.correction.get', input: { proposalId } },
+        {
+          catId: 'user',
+          userId: owned.userId,
+          threadId: owned.proposal.sourceThreadId,
+          invocationId: request.id,
+          memoryEventCorrection: {
+            proposalId,
+            ...(decision ? { action: decision.action, decidedAt: Date.now() } : {}),
+            ...(decision?.action === 'reject' ? { rejectionReason: decision.rejectionReason } : {}),
+          },
+          assertCurrent: async () => assertOpen(),
+          assertWriteCurrent: assertOpen,
+        },
+      );
+      const schema = decision ? eventCorrectionDecideResultSchema : eventCorrectionGetResultSchema;
+      const parsed = schema.safeParse(result.status === 'failed' ? undefined : result.value);
+      if (!parsed.success) return reply.status(503).send({ error: 'mutation_unavailable' });
+      if ('error' in parsed.data) {
+        const { status, proposalStatus, ...body } = parsed.data;
+        return reply.status(status).send({ ...body, ...(proposalStatus ? { status: proposalStatus } : {}) });
+      }
+      return parsed.data;
+    });
   app.get('/api/event-memory-corrections/:proposalId', async (request, reply) => {
     const resolved = await resolveOwnedProposal(request, reply, deps.store, false);
     if (!resolved) return;
+    if (forward) return forward(request, reply, resolved);
     return { proposal: toEventMemoryCorrectionProposalView(resolved.proposal) };
   });
 
   app.post('/api/event-memory-corrections/:proposalId/approve', async (request, reply) => {
     const resolved = await resolveOwnedProposal(request, reply, deps.store, true);
     if (!resolved) return;
+    if (forward)
+      return forward(request, reply, resolved, { action: 'approve', proposalId: resolved.proposal.proposalId });
     const claimed = await prepareApproval(resolved, deps.store, reply);
     if (!claimed) return;
     return applyAndFinalizeCorrection(claimed, resolved.userId, deps, reply);
@@ -43,6 +93,12 @@ export function registerEventMemoryCorrectionDecisionRoutes(
     if (!resolved) return;
     const body = rejectBodySchema.safeParse(request.body ?? {});
     if (!body.success) return reply.status(400).send({ error: 'Invalid request body', details: body.error.issues });
+    if (forward)
+      return forward(request, reply, resolved, {
+        action: 'reject',
+        proposalId: resolved.proposal.proposalId,
+        rejectionReason: body.data.rejectionReason ?? 'No reason provided',
+      });
     if (!(await requireAnchored(deps.store, resolved.proposal.proposalId, reply))) return;
     const rejected = await deps.store.markRejected(
       resolved.proposal.proposalId,

@@ -12,6 +12,11 @@
  */
 
 import type { ProfileUpdateProposal } from '@cat-cafe/shared';
+import {
+  profileProposalDecideResultSchema,
+  type profileProposalDispatchSchema,
+  profileProposalGetResultSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAnchoredPublication } from '../domains/approval-hub/requireAnchoredPublication.js';
@@ -27,6 +32,8 @@ import {
 } from '../domains/cats/services/profile/approveProfileUpdate.js';
 import type { FileProfileRepository } from '../domains/cats/services/profile/ProfileRepository.js';
 import type { IProfileUpdateProposalStore } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
+import { resolveProfileProposalApprovalTarget } from '../domains/plugin/host-surface/memory/approvals/memory-profile-proposals.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { profileUpdateApproved, profileUpdateRejected } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
@@ -35,6 +42,7 @@ const paramsSchema = z.object({ proposalId: z.string().min(1).max(200) });
 const rejectBodySchema = z.object({ rejectionReason: z.string().trim().min(1).max(500).optional() }).strict();
 
 export interface ProfileUpdateDecisionDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   store: IProfileUpdateProposalStore;
   lock: SessionMutex;
   repository: FileProfileRepository;
@@ -108,11 +116,109 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
     }
   };
 
+  const provider = deps.provider;
+  const forward =
+    provider &&
+    (async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      { proposal, userId }: OwnedProfileUpdate,
+      command: z.infer<typeof profileProposalDispatchSchema>,
+    ) => {
+      const deciding = command.operation === 'profile.proposal.decide';
+      const approving = deciding && command.input.action === 'approve';
+      let lockKey: string | undefined;
+      if (
+        approving &&
+        (proposal.status === 'pending' || proposal.status === 'approving') &&
+        proposal.publication?.state !== 'staged' &&
+        proposal.publication?.state !== 'tombstoned'
+      ) {
+        try {
+          lockKey = resolveProfileProposalApprovalTarget(repository, proposal).lockKey;
+        } catch (error) {
+          return reply.code(500).send({ error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      const release = lockKey ? await lock.acquire(lockKey) : undefined;
+      const assertOpen = () => {
+        if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile decision request closed');
+      };
+      const invalidateLocalCache = () => {
+        if (proposal.targetLayer === 'primer') clearL0Cache(proposal.sourceCatId, userId);
+        else clearL0CacheOwner(userId);
+      };
+      const outcome = await (async () => {
+        try {
+          assertOpen();
+          return await provider.attempt(command, {
+            catId: 'user',
+            userId,
+            threadId: proposal.sourceThreadId,
+            invocationId: request.id,
+            memoryProfileProposal: {
+              proposalId: proposal.proposalId,
+              ...(deciding ? { action: command.input.action } : {}),
+              ...(deciding && command.input.action === 'reject'
+                ? { rejectionReason: command.input.rejectionReason }
+                : {}),
+              ...(lockKey ? { lockKey } : {}),
+            },
+            assertCurrent: async () => assertOpen(),
+            assertWriteCurrent: assertOpen,
+          });
+        } finally {
+          release?.();
+        }
+      })();
+      const value = outcome.status === 'failed' ? undefined : outcome.value;
+      if (!deciding) {
+        const result = profileProposalGetResultSchema.safeParse(value);
+        if (!result.success) return reply.code(503).send({ error: 'profile_proposal_unavailable' });
+        if ('error' in result.data) {
+          const { statusCode, cacheInvalidation: _cacheInvalidation, ...body } = result.data;
+          return reply.code(statusCode).send(body);
+        }
+        return result.data;
+      }
+      const result = profileProposalDecideResultSchema.safeParse(value);
+      if (!result.success) {
+        if (approving && outcome.status === 'failed' && outcome.effect === 'unknown') invalidateLocalCache();
+        return reply.code(503).send({
+          error: approving ? proposal.targetLayer + '_approval_unavailable' : 'profile_proposal_unavailable',
+          ...(approving ? { recovery: 'retry_same_approval' } : {}),
+        });
+      }
+      if ('cacheInvalidation' in result.data && result.data.cacheInvalidation) invalidateLocalCache();
+      if ('error' in result.data) {
+        const { statusCode, cacheInvalidation: _cacheInvalidation, ...body } = result.data;
+        return reply.code(statusCode).send(body);
+      }
+      if (result.data.status === 'rejected' && result.data.deduped) return result.data;
+      const saved = await store.get(proposal.proposalId);
+      if (!saved || saved.createdBy !== userId || saved.status !== result.data.status)
+        return reply.code(503).send({ error: 'profile_proposal_unavailable' });
+      if (result.data.status === 'rejected') {
+        profileUpdateRejected.add(1, { 'agent.id': saved.sourceCatId, 'target.layer': saved.targetLayer });
+        socketManager.emitToUser(userId, 'proposal_updated', saved);
+        return result.data;
+      }
+      profileUpdateApproved.add(1, { 'agent.id': saved.sourceCatId, 'target.layer': saved.targetLayer });
+      const indexRefresh = await refreshProfileCollectionIndex?.(userId)?.catch((err: Error) => ({
+        status: 'error' as const,
+        error: err.message,
+      }));
+      socketManager.emitToUser(userId, 'proposal_updated', saved);
+      const { cacheInvalidation: _cacheInvalidation, ...body } = result.data;
+      return { ...body, ...(indexRefresh ? { indexRefreshStatus: indexRefresh.status } : {}) };
+    });
+
   app.get('/api/profile-updates/:proposalId', async (request, reply) => {
     const proposalId = resolveProfileUpdateId(request, reply);
     if (!proposalId) return;
     const owned = await resolveOwnedProfileUpdate(request, reply, store, proposalId);
     if (!owned) return;
+    if (forward) return forward(request, reply, owned, { operation: 'profile.proposal.get', input: { proposalId } });
     const { proposal } = owned;
     return { proposalId: proposal.proposalId, status: proposal.status };
   });
@@ -122,6 +228,11 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
     if (!proposalId) return;
     const owned = await resolveOwnedProfileUpdate(request, reply, store, proposalId);
     if (!owned) return;
+    if (forward)
+      return forward(request, reply, owned, {
+        operation: 'profile.proposal.decide',
+        input: { action: 'approve', proposalId },
+      });
     const { proposal, userId } = owned;
     await requireAnchoredPublication(store, proposal.proposalId);
 
@@ -189,6 +300,11 @@ export function registerProfileUpdateDecisionRoutes(app: FastifyInstance, deps: 
     }
     const owned = await resolveOwnedProfileUpdate(request, reply, store, proposalId);
     if (!owned) return;
+    if (forward)
+      return forward(request, reply, owned, {
+        operation: 'profile.proposal.decide',
+        input: { action: 'reject', proposalId, ...body.data },
+      });
     const { proposal, userId } = owned;
     if (proposal.status === 'approved') {
       reply.status(409);

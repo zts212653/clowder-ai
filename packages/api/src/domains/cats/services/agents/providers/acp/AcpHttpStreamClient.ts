@@ -39,7 +39,12 @@ import {
   buildAcpSpawnLogFields,
 } from './AcpClient.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
-import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import {
+  type AcpPromptInput,
+  type AcpPromptStreamOptions,
+  requireAcpPromptBody,
+  toAcpPromptContent,
+} from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
@@ -307,8 +312,14 @@ export class AcpHttpStreamClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+    options?: AcpPromptStreamOptions,
   ): AsyncGenerator<AcpSessionUpdate, AcpStopReason> {
+    if (this.sessionCancelCallbacks.has(sessionId))
+      throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
+    const baseUrl = this.baseUrl;
+    const child = this.child;
+    if (!baseUrl || !this.isAlive) throw new Error('ACP HTTP process is not ready');
+    options?.signal?.throwIfAborted();
     this.promptFinalResponses.delete(sessionId);
     const prompt = toAcpPromptContent(input, this.promptCapabilities);
     const timeoutMs = options?.timeoutMs ?? 900_000;
@@ -483,17 +494,18 @@ export class AcpHttpStreamClient {
     };
     this.sessionCancelCallbacks.set(sessionId, cancelCb);
 
-    // #1186: Initialize lastEventAt for zero-first-event idle watchdog
-    lastEventAt = Date.now();
-
-    resetBudget();
-
-    // #1186: Start idle watchdog at prompt start — covers zero-first-event
-    scheduleIdleCheck();
-
     const streamPromise = (async () => {
       try {
-        const resp = await fetch(this.baseUrl, {
+        if (options?.beforeSend) await options.beforeSend(requireAcpPromptBody(prompt));
+        options?.signal?.throwIfAborted();
+        controller.signal.throwIfAborted();
+        if (this.baseUrl !== baseUrl || this.child !== child || !this.isAlive)
+          throw new Error('ACP HTTP process is not ready');
+        lastEventAt = Date.now();
+        resetBudget();
+        scheduleIdleCheck();
+        options?.onSend?.();
+        const resp = await fetch(baseUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body,
@@ -623,6 +635,8 @@ export class AcpHttpStreamClient {
       while (queue.length > 0) yield queue.shift()!;
       await streamPromise; // Ensure cleanup
       if (promptError) throw promptError;
+      if (stopReason === 'end_turn' && finalResponseReceived && !options?.signal?.aborted)
+        await options?.onAccepted?.(id);
       return stopReason;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);

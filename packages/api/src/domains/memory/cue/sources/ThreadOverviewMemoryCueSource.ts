@@ -1,10 +1,10 @@
 import type { RecallOpportunityV1 } from '@cat-cafe/shared';
+import type { MemoryCueOpportunitySeed } from '../../../cats/services/session/context/recall-opportunity-seed.js';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import { isTimelinePublished } from '../../../cats/services/stores/visibility.js';
 import { prepareAbstractiveBatch, toAbstractiveMessages } from '../../abstractive-summary-input.js';
 import type { LunaThreadLibrarian } from '../../curation/LunaThreadLibrarian.js';
 import type { ThreadOverviewRepository } from '../../curation/ThreadOverviewRepository.js';
-import type { MemoryCueOpportunitySeed } from '../MemoryCueInvocationPromptService.js';
 import {
   buildCueEnvelope,
   type MemoryCueResolver,

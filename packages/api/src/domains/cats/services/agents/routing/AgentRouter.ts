@@ -448,9 +448,11 @@ function buildMentionData(configs: Record<string, import('@cat-cafe/shared').Cat
  */
 export interface AgentRouterOptions {
   scopedMemberRouting?: import('./scoped-member-routing.js').ScopedMemberRoutingPort;
-  messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
+  messageSearchAnswerService?: import('../../../../plugin/host-surface/memory/search/search-answer-publication-provider.js').SearchAnswerPublicationProvider;
   addressedPlugins?: import('../../../../plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
   resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
+  turnLifecycleHooks?: import('../invocation/lifecycle/turn-lifecycle-hooks.js').HostTurnLifecycleHooks;
+  searchConversationMessages?: import('../invocation/invoke-single-cat.js').InvocationDeps['searchConversationMessages'];
   resolveInvocationPluginMcpView?: import('../invocation/invoke-single-cat.js').InvocationDeps['resolveInvocationPluginMcpView'];
   agentRegistry: AgentRegistry;
   refreshServices?: () => Promise<void>;
@@ -484,10 +486,7 @@ export interface AgentRouterOptions {
   /** F337: machine-sleep interruption evidence and the after-wake continuation. */
   hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
   isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
-  /** F276: terminal disposition authority for person-memory write opportunities. */
-  writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
-  /** F276: reservation and delivery authority for person-memory write opportunities. */
-  writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
+  createAsrPersonMemoryPresentation?: import('../invocation/invoke-single-cat.js').InvocationDeps['createAsrPersonMemoryPresentation'];
   /** F211 Phase A2: runtime sidecar for provider runtime session metadata */
   runtimeSessionStore?: IRuntimeSessionStore;
   /** F24 Phase C: Transcript writer for event recording */
@@ -564,7 +563,7 @@ export interface AgentRouterOptions {
   matterOpeningPrompt?: import('../invocation/invoke-single-cat.js').InvocationDeps['matterOpeningPrompt'];
   contextSourceAdmission?: import('../../../../memory/cue/ContextSourceAdmission.js').ContextSourceAdmission;
   profileCueOpportunitySource?: import('../../../../memory/cue/sources/ProfileMemoryCueSource.js').ProfileMemoryCueSource;
-  threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
+  threadOverviewOpportunitySource?: import('../../../../plugin/host-surface/memory/cue/memory-thread-overview-provider.js').MemoryThreadOverviewCueSource;
   eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   /** F231 canonical profile owner for F299 source-lifecycle binding. */
   profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
@@ -583,8 +582,10 @@ export class AgentRouter {
   private readonly unavailableServices = new Map<string, AgentRegistrationFailure>();
   private registry: InvocationRegistry;
   private messageStore: IMessageStore;
-  private messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
+  private messageSearchAnswerService?: import('../../../../plugin/host-surface/memory/search/search-answer-publication-provider.js').SearchAnswerPublicationProvider;
   private resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
+  private readonly turnLifecycleHooks?: AgentRouterOptions['turnLifecycleHooks'];
+  private readonly searchConversationMessages?: AgentRouterOptions['searchConversationMessages'];
   private resolveInvocationPluginMcpView?: AgentRouterOptions['resolveInvocationPluginMcpView'];
   private sessionManager: SessionManager;
   private deliveryCursorStore: DeliveryCursorStore;
@@ -600,8 +601,7 @@ export class AgentRouter {
   private routingDispatchSignalObserver?: import('../../../../routing-context/RoutingDispatchSignalContract.js').RoutingDispatchTerminalObserver;
   private hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
   private isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
-  private writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
-  private writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
+  private createAsrPersonMemoryPresentation?: import('../invocation/invoke-single-cat.js').InvocationDeps['createAsrPersonMemoryPresentation'];
   private runtimeSessionStore: IRuntimeSessionStore | undefined;
   private transcriptWriter: TranscriptWriter | undefined;
   private transcriptReader: TranscriptReader | undefined;
@@ -666,7 +666,7 @@ export class AgentRouter {
   private matterOpeningPrompt?: import('../invocation/invoke-single-cat.js').InvocationDeps['matterOpeningPrompt'];
   private contextSourceAdmission?: import('../../../../memory/cue/ContextSourceAdmission.js').ContextSourceAdmission;
   private profileCueOpportunitySource?: import('../../../../memory/cue/sources/ProfileMemoryCueSource.js').ProfileMemoryCueSource;
-  private threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
+  private threadOverviewOpportunitySource?: import('../../../../plugin/host-surface/memory/cue/memory-thread-overview-provider.js').MemoryThreadOverviewCueSource;
   private eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   private profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
   private readonly readOpeningCapsule?: import('../providers/l0-input-capture.js').OpeningCapsuleReader;
@@ -697,6 +697,8 @@ export class AgentRouter {
     this.messageStore = options.messageStore;
     this.messageSearchAnswerService = options.messageSearchAnswerService;
     this.resolveTrustedImagePath = options.resolveTrustedImagePath;
+    this.turnLifecycleHooks = options.turnLifecycleHooks;
+    this.searchConversationMessages = options.searchConversationMessages;
     this.resolveInvocationPluginMcpView = options.resolveInvocationPluginMcpView;
     this.sessionManager = new SessionManager(options.sessionStore);
     // #1200 P2-3: wire cursor canonicalizer for v1→v2 async resolution
@@ -717,8 +719,7 @@ export class AgentRouter {
     this.routingDispatchSignalObserver = options.routingDispatchSignalObserver;
     this.hostSleep = options.hostSleep;
     this.isRuntimeShuttingDown = options.isRuntimeShuttingDown;
-    this.writeOpportunityTerminalLedger = options.writeOpportunityTerminalLedger;
-    this.writeOpportunityDeliveryStore = options.writeOpportunityDeliveryStore;
+    this.createAsrPersonMemoryPresentation = options.createAsrPersonMemoryPresentation;
     this.runtimeSessionStore = options.runtimeSessionStore;
     this.transcriptWriter = options.transcriptWriter;
     this.transcriptReader = options.transcriptReader;
@@ -1455,6 +1456,9 @@ export class AgentRouter {
       unavailableServices: this.unavailableServices,
       ...(this.routingDispatchPreflight ? { routingDispatchPreflight: this.routingDispatchPreflight } : {}),
       invocationDeps: {
+        ...(this.turnLifecycleHooks ? { turnLifecycleHooks: this.turnLifecycleHooks } : {}),
+        lifecycleDeliveryCursor: this.deliveryCursorStore.getCursor.bind(this.deliveryCursorStore),
+        searchConversationMessages: this.searchConversationMessages,
         ...(this.resolveTrustedImagePath ? { resolveTrustedImagePath: this.resolveTrustedImagePath } : {}),
         ...(this.resolveInvocationPluginMcpView
           ? { resolveInvocationPluginMcpView: this.resolveInvocationPluginMcpView }
@@ -1481,11 +1485,8 @@ export class AgentRouter {
           : {}),
         ...(this.hostSleep ? { hostSleep: this.hostSleep } : {}),
         ...(this.isRuntimeShuttingDown ? { isRuntimeShuttingDown: this.isRuntimeShuttingDown } : {}),
-        ...(this.writeOpportunityTerminalLedger
-          ? { writeOpportunityTerminalLedger: this.writeOpportunityTerminalLedger }
-          : {}),
-        ...(this.writeOpportunityDeliveryStore
-          ? { writeOpportunityDeliveryStore: this.writeOpportunityDeliveryStore }
+        ...(this.createAsrPersonMemoryPresentation
+          ? { createAsrPersonMemoryPresentation: this.createAsrPersonMemoryPresentation }
           : {}),
         ...(this.runtimeSessionStore ? { runtimeSessionStore: this.runtimeSessionStore } : {}),
         ...(this.transcriptWriter ? { transcriptWriter: this.transcriptWriter } : {}),

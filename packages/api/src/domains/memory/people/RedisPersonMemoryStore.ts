@@ -51,7 +51,7 @@ import { personMemoryProposalLineageMarker } from './person-memory-delta-lineage
 import { PersonMemoryDispositionAnchor } from './person-memory-disposition-anchor.js';
 import { PersonMemoryDispositionReject } from './person-memory-disposition-reject.js';
 import { hardForgetPerson } from './person-memory-forget.js';
-import { normalizePrivateAlias, PersonMemoryKeys } from './person-memory-keys.js';
+import { normalizePrivateAlias, PersonMemoryKeys, redisGlobLiteral } from './person-memory-keys.js';
 import {
   amendPersonInteraction,
   correctPersonClaim,
@@ -99,10 +99,6 @@ function candidatePersonId(candidate: StoredPersonMemoryCandidate): string | und
 function candidateForgetFence(candidate: StoredPersonMemoryCandidate): string {
   const personId = candidatePersonId(candidate);
   return personId ? PersonMemoryKeys.forgetFence(candidate.ownerUserId, personId) : '';
-}
-
-function redisGlobLiteral(value: string): string {
-  return value.replace(/[\\*?[\]]/gu, '\\$&');
 }
 
 export class RedisPersonMemoryStore implements PersonMemoryStore {

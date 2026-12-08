@@ -1,14 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { RECALL_DISPLAY_DOC_KINDS } from '@cat-cafe/shared';
+import { type MessageSearchInput, messageSearchResponseSchema, RECALL_DISPLAY_DOC_KINDS } from '@cat-cafe/shared';
 import type { DispatchInput, SearchInput } from '@clowder-ai/plugin-memory-contract';
 import {
   explainDescriptor,
   isCompatibleDescriptor,
   MEMORY_REQUIRED_OPERATIONS,
 } from '@clowder-ai/plugin-memory-contract';
+import type {
+  cueBatchReadDispatchSchema,
+  cueInvocationDispatchSchema,
+  cueMatterReadDispatchSchema,
+  cueRecallPageDispatchSchema,
+  cueRecallPageStatsDispatchSchema,
+  cueRecallThreadEventsDispatchSchema,
+  cueSourceSummaryDispatchSchema,
+  cueToolDispatchSchema,
+  memoryThreadOverviewDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/cue';
+import type { curationDispatchSchema } from '@clowder-ai/plugin-memory-contract/curation';
 import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
+import {
+  type DistillationDispatchInput,
+  type GovernanceDispatchInput,
+  type perspectiveRunSchema,
+  type queryReplayDispatchSchema,
+  type reflectDispatchSchema,
+  reflectResultSchema,
+  type tasteObservatoryDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/governance';
+import type {
+  DiaryProjection,
+  knowledgeDispatchSchema,
+  LibraryPageDocumentDispatch,
+  LibraryReadDispatch,
+  publishedEvidenceSourceDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/library';
 import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
@@ -34,6 +62,12 @@ import {
   memoryIndexSummaryCommitResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
+import type {
+  PeopleDispatchInput,
+  peoplePersonForgetDispatchSchema,
+  peopleProposalForgetDispatchSchema,
+  peopleProposalForgetInspectSchema,
+} from '@clowder-ai/plugin-memory-contract/people';
 import {
   CAPSULE_APPROVAL_OPERATION,
   type CapsuleApprovalRequest,
@@ -44,14 +78,30 @@ import {
   type ProfileDispatchInput,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
+import type {
+  entityProposalCaptureDispatchSchema,
+  entityProposalDecisionDispatchSchema,
+  eventCorrectionCaptureDispatchSchema,
+  eventCorrectionDispatchSchema,
+  eventOwnerActionDispatchSchema,
+  eventPageDispatchSchema,
+  memoryApprovalDispatchSchema,
+  profileProposalCaptureDispatchSchema,
+  profileProposalDispatchSchema,
+  tasteProposalCaptureDispatchSchema,
+  tasteProposalDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import {
   type MemoryCueInvocationRequest,
   type MemoryRecallAnchorRequest,
   type MemoryRecallCandidateRequest,
   type MemoryRecallEventRequest,
+  type MemoryRecallLifecycleRequest,
+  type MemoryRecallMetricsRequest,
   type MemoryRecallPersistRequest,
   type MemoryRecallStatsRequest,
   type MemoryRecallTimelineRequest,
+  type MemoryRecallTrajectoryRequest,
   memoryCueInvocationResult,
   memoryRecallAnchorResult,
   memoryRecallCandidateResult,
@@ -59,11 +109,22 @@ import {
   memoryRecallStatsResult,
   memoryRecallTimelineResult,
 } from '@clowder-ai/plugin-memory-contract/recall';
+import type {
+  memorySearchAnswerReadDispatchSchema,
+  messageNavigationSourceDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/search';
+import {
+  type CallbackEvidenceDispatch,
+  callbackEvidenceResultSchema,
+  type SearchAnswerPublicationDispatch,
+} from '@clowder-ai/plugin-memory-contract/search';
 import { SEARCH_ANSWER_WRITE, type SearchAnswerWrite } from '@clowder-ai/plugin-memory-contract/search-answer';
 import {
   type TasteBrowseDispatchInput,
+  type TasteViewDispatch,
   type TasteWriteDispatchInput,
   tasteBrowseOutputSchemas,
+  tasteViewOutputSchemas,
   tasteWriteOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/taste';
 import { z } from 'zod';
@@ -95,6 +156,7 @@ export const MEMORY_HOST_REQUIRED_OPERATIONS = [
   ...Object.keys(profileOutputSchemas),
   ...Object.keys(entityOutputSchemas),
   ...Object.keys(tasteBrowseOutputSchemas),
+  ...Object.keys(tasteViewOutputSchemas),
 ];
 
 const documentSearchResult = z.object({
@@ -141,15 +203,60 @@ type MemoryDispatch =
   | MemoryRecallAnchorRequest
   | MemoryRecallCandidateRequest
   | MemoryRecallEventRequest
+  | MemoryRecallMetricsRequest
+  | MemoryRecallLifecycleRequest
+  | MemoryRecallTrajectoryRequest
   | MemoryRecallPersistRequest
   | MemoryRecallStatsRequest
   | MemoryRecallTimelineRequest
   | SearchAnswerWrite
   | TasteBrowseDispatchInput
-  | TasteWriteDispatchInput;
+  | TasteViewDispatch
+  | TasteWriteDispatchInput
+  | DiaryProjection
+  | LibraryReadDispatch
+  | z.infer<typeof publishedEvidenceSourceDispatchSchema>
+  | z.infer<typeof messageNavigationSourceDispatchSchema>
+  | z.infer<typeof memorySearchAnswerReadDispatchSchema>
+  | z.infer<typeof knowledgeDispatchSchema>
+  | z.infer<typeof perspectiveRunSchema>
+  | PeopleDispatchInput
+  | z.infer<typeof peoplePersonForgetDispatchSchema>
+  | z.infer<typeof peopleProposalForgetDispatchSchema>
+  | z.infer<typeof peopleProposalForgetInspectSchema>
+  | z.infer<typeof entityProposalCaptureDispatchSchema>
+  | z.infer<typeof entityProposalDecisionDispatchSchema>
+  | z.infer<typeof eventCorrectionDispatchSchema>
+  | z.infer<typeof eventOwnerActionDispatchSchema>
+  | z.infer<typeof eventPageDispatchSchema>
+  | z.infer<typeof eventCorrectionCaptureDispatchSchema>
+  | z.infer<typeof profileProposalCaptureDispatchSchema>
+  | z.infer<typeof profileProposalDispatchSchema>
+  | z.infer<typeof memoryApprovalDispatchSchema>
+  | z.infer<typeof tasteProposalDispatchSchema>
+  | z.infer<typeof tasteProposalCaptureDispatchSchema>
+  | GovernanceDispatchInput
+  | z.infer<typeof queryReplayDispatchSchema>
+  | DistillationDispatchInput
+  | z.infer<typeof curationDispatchSchema>
+  | z.infer<typeof cueBatchReadDispatchSchema>
+  | z.infer<typeof cueInvocationDispatchSchema>
+  | z.infer<typeof cueSourceSummaryDispatchSchema>
+  | z.infer<typeof cueToolDispatchSchema>
+  | z.infer<typeof cueMatterReadDispatchSchema>
+  | z.infer<typeof cueRecallPageDispatchSchema>
+  | z.infer<typeof cueRecallPageStatsDispatchSchema>
+  | z.infer<typeof cueRecallThreadEventsDispatchSchema>
+  | LibraryPageDocumentDispatch
+  | SearchAnswerPublicationDispatch
+  | CallbackEvidenceDispatch
+  | z.infer<typeof memoryThreadOverviewDispatchSchema>
+  | z.infer<typeof reflectDispatchSchema>
+  | z.infer<typeof tasteObservatoryDispatchSchema>
+  | { operation: 'search.messages'; input: MessageSearchInput };
 
 export async function callMemoryOwner<T>(
-  provider: MemoryPluginHost,
+  provider: Pick<MemoryPluginHost, 'attempt'>,
   request: MemoryDispatch,
   schema: z.ZodType<T>,
   userId: string,
@@ -157,6 +264,8 @@ export async function callMemoryOwner<T>(
     threadId?: string;
     invocationId?: string;
     privateOwnerAccess?: boolean;
+    publicReply?: boolean;
+    originTriggerMessageId?: string;
     signal?: AbortSignal;
     assertCurrent?: () => void;
   } = {},
@@ -168,6 +277,8 @@ export async function callMemoryOwner<T>(
       userId,
       threadId: scope.threadId ?? 'default',
       memoryPrivateOwnerAccess: scope.privateOwnerAccess,
+      publicReply: scope.publicReply,
+      originTriggerMessageId: scope.originTriggerMessageId,
       invocationId: scope.invocationId ?? randomUUID(),
       assertCurrent: async () => {
         scope.signal?.throwIfAborted();
@@ -204,7 +315,8 @@ export class MemoryPluginHost {
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
   #hostMemoryReady?: () => void;
-  #searchAnswerWriterReady?: () => void;
+  #searchAnswerPublicationReady?: () => void;
+  #pluginReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
@@ -213,6 +325,7 @@ export class MemoryPluginHost {
     primerApproval: boolean;
     tasteWrite: boolean;
     searchAnswerWrite: boolean;
+    searchAnswerPublication: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
     threadRecall: boolean;
@@ -276,6 +389,7 @@ export class MemoryPluginHost {
       tasteWrite: Object.keys(tasteWriteOutputSchemas).every((operation) => offered.operations.includes(operation)),
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       searchAnswerWrite: offered.operations.includes(SEARCH_ANSWER_WRITE),
+      searchAnswerPublication: offered.operations.includes('search.answer.publication'),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
       threadRecall: offered.operations.includes(INDEX_THREADS_RECALL),
       summaryCommit: [INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN].every((op) => offered.operations.includes(op)),
@@ -294,7 +408,8 @@ export class MemoryPluginHost {
     this.#activeMemory = instanceId;
     this.logger?.info(binding.identity, 'Memory plugin activated');
     if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
-    if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
+    if (binding.searchAnswerPublication && !this.#rollbackDraining) this.#searchAnswerPublicationReady?.();
+    this.#pluginReady?.();
   }
 
   deactivate(instanceId: string) {
@@ -318,6 +433,10 @@ export class MemoryPluginHost {
     if (resumeHost && this.canUseHostMemory()) this.#hostMemoryReady?.();
   }
 
+  onPluginReady(listener: () => void): void {
+    this.#pluginReady = listener;
+  }
+
   onHostMemoryReady(listener: () => void): void {
     this.#hostMemoryReady = listener;
   }
@@ -326,8 +445,8 @@ export class MemoryPluginHost {
     this.#projectIndexReady = listener;
   }
 
-  onSearchAnswerWriterReady(listener: () => void): void {
-    this.#searchAnswerWriterReady = listener;
+  onSearchAnswerPublicationReady(listener: () => void): void {
+    this.#searchAnswerPublicationReady = listener;
   }
 
   canWriteSearchAnswers() {
@@ -384,6 +503,12 @@ export class MemoryPluginHost {
       this.#recallStopPending === undefined &&
       (this.#binding ? this.#binding.ready && !this.#binding.threadRecall : this.#activeMemory === undefined)
     );
+  }
+
+  async searchCallbackEvidence(input: CallbackEvidenceDispatch['input'], caller: PluginCallContext) {
+    const result = await this.attempt({ operation: 'search.callback_evidence', input }, caller);
+    if (result.status === 'failed') throw new MemoryProviderCallError(result.effect);
+    return callbackEvidenceResultSchema.parse(result.value);
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -505,9 +630,53 @@ export class MemoryPluginHost {
       this.#rollbackDraining = false;
       if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
         this.#projectIndexReady?.();
-      if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
+      if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.searchAnswerPublication)
+        this.#searchAnswerPublicationReady?.();
       if (previousBinding && this.canUseHostMemory()) this.#hostMemoryReady?.();
     }
+  }
+
+  async dispatchGovernance(request: GovernanceDispatchInput | DistillationDispatchInput, caller: PluginCallContext) {
+    const result = await this.attempt(request, caller);
+    if (result.status === 'failed') return { status: 503, error: 'Governance unavailable' };
+    return z.record(z.unknown()).parse(result.value);
+  }
+
+  async reflect(query: string, caller: { userId: string; catId?: string; threadId?: string; invocationId?: string }) {
+    const result = await this.attempt(
+      { operation: 'memory.reflect', input: { query } },
+      {
+        userId: caller.userId,
+        catId: caller.catId ?? 'user',
+        threadId: caller.threadId ?? 'default',
+        invocationId: caller.invocationId ?? randomUUID(),
+        assertCurrent: async () => {},
+      },
+    );
+    if (result.status === 'failed') {
+      return {
+        reflection: '',
+        degraded: true,
+        degradeReason: 'reflection_service_error',
+        dispositionMode: 'off' as const,
+      };
+    }
+    return reflectResultSchema.parse(result.value);
+  }
+
+  async searchMessages(
+    input: MessageSearchInput,
+    caller: Omit<PluginCallContext, 'assertCurrent'>,
+    signal?: AbortSignal,
+  ) {
+    const outcome = await this.attempt(
+      { operation: 'search.messages', input },
+      { ...caller, assertCurrent: async () => signal?.throwIfAborted() },
+      signal,
+    );
+    if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
+    signal?.throwIfAborted();
+    return messageSearchResponseSchema.parse(outcome.value);
   }
 
   attempt(
@@ -527,6 +696,7 @@ export class MemoryPluginHost {
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
       (request.operation === INDEX_THREADS_RECALL && !binding.threadRecall) ||
       (request.operation === SEARCH_ANSWER_WRITE && !binding.searchAnswerWrite) ||
+      (request.operation === 'search.answer.publication' && !binding.searchAnswerPublication) ||
       ((request.operation === INDEX_SUMMARY_COMMIT || request.operation === INDEX_SUMMARY_MAINTAIN) &&
         !binding.summaryCommit) ||
       (request.operation === INDEX_VECTORS_MAINTAIN && !binding.vectorMaintenance) ||
@@ -541,10 +711,25 @@ export class MemoryPluginHost {
     const assertActivation = () => {
       if (this.#binding !== binding) throw new Error('memory_activation_changed');
     };
+    const pageSearch =
+      request.operation === 'library.page_search_documents' &&
+      caller.memoryPageDocuments?.kind === 'search' &&
+      request.input.q === caller.memoryPageDocuments.query
+        ? { query: request.input.q, signal: searchSignal }
+        : undefined;
+    const preparationSearch =
+      request.operation === 'cue.prepare' &&
+      caller.memoryCueTools?.operation === 'cue.prepare' &&
+      request.input.activity === caller.memoryCueTools.input.activity &&
+      request.input.query === caller.memoryCueTools.input.query
+        ? { query: [request.input.activity, request.input.query].join(' '), signal: searchSignal }
+        : undefined;
     const scopedCaller: PluginCallContext = {
       ...caller,
       memorySearch:
-        request.operation === 'search.query' ? { query: request.input.query.trim(), signal: searchSignal } : undefined,
+        request.operation === 'search.query' || request.operation === 'search.messages'
+          ? { query: request.input.query.trim(), signal: searchSignal }
+          : (pageSearch ?? preparationSearch),
       assertCurrent: async () => {
         assertActivation();
         await caller.assertCurrent();
@@ -552,7 +737,13 @@ export class MemoryPluginHost {
       },
     };
     const invocation = withPluginCallContext(pluginInstanceId, scopedCaller, async () => {
-      const outcome = await binding.actions.attempt(pluginInstanceId, 'memory.dispatch', request);
+      const readSignal =
+        request.operation === 'recall.metrics' ||
+        request.operation === 'recall.metrics.cross_cat' ||
+        request.operation === 'taste.search'
+          ? searchSignal
+          : undefined;
+      const outcome = await binding.actions.attempt(pluginInstanceId, 'memory.dispatch', request, readSignal);
       this.logger?.debug(
         {
           ...binding.identity,

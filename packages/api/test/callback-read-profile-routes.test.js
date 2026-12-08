@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { createProfileReadTargetResolver } from '../dist/domains/plugin/host-surface/memory/profile-memory-provider.js';
 
 describe('callback read-profile route', () => {
   let app;
@@ -47,7 +48,7 @@ describe('callback read-profile route', () => {
       return snapshot ? { ...snapshot, id: memoryId } : null;
     };
     registerCallbackReadProfileRoutes(app, {
-      repository,
+      resolveTarget: createProfileReadTargetResolver(repository),
       profileMemory: { get: (...args) => readProfileMemory(...args) },
     });
     await app.ready();
@@ -154,7 +155,7 @@ describe('callback read-profile route', () => {
       assert.equal(response.json().content, undefined);
     });
 
-    it(`${layer}: a requested receipt fails without the evidence database, while an old client still reads`, async () => {
+    it(`${layer}: a requested receipt fails without the configured recorder, while an old client still reads`, async () => {
       const path =
         layer === 'capsule'
           ? repository.capsulePath('alice')

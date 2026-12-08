@@ -1,4 +1,11 @@
-import { renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
+import { randomUUID } from 'node:crypto';
+import type { CallbackPrincipal, ProfileUpdateTargetLayer } from '@cat-cafe/shared';
+import {
+  CURRENT_CAPSULE_PROFILE_URI,
+  CURRENT_CORPUS_PROFILE_URI,
+  CURRENT_RELATIONSHIP_PROFILE_URI,
+  renderUserCapsuleSection,
+} from '@cat-cafe/shared/profile-contract';
 import {
   CAPSULE_APPROVAL_OPERATION,
   type CapsuleApprovalRequest,
@@ -8,12 +15,47 @@ import {
   type ProfileMemoryOwnerAction,
   profileApprovalResult,
   profileOutputSchemas,
+  profileReadUsageResult,
 } from '@clowder-ai/plugin-memory-contract/profile';
+import type { FileProfileRepository } from '../../../cats/services/profile/ProfileRepository.js';
 import type { ProfileMemoryLifecycleStore } from '../../../memory/profile/ProfileMemoryLifecycleStore.js';
 import { readProfileUsage } from '../../../memory/profile/ProfileUsageReader.js';
 import { readProfileProvenance } from '../../../memory/profile/profile-provenance.js';
 import type { SqliteEvidenceStore } from '../../../memory/SqliteEvidenceStore.js';
 import { callMemoryOwner, type MemoryPluginHost, MemoryProviderCallError } from './memory-plugin-host.js';
+
+export interface ProfileReadEvidenceInput {
+  principal: CallbackPrincipal;
+  requestId: string;
+  memoryId: string;
+  revision: string;
+  assertCurrent?: () => void;
+}
+
+export type RecordProfileReadEvidence = (input: ProfileReadEvidenceInput) => Promise<'recorded' | 'conflict'>;
+
+export type ProfileReadTargetResolver = (
+  actor: Pick<CallbackPrincipal, 'userId' | 'catId'>,
+  layer: ProfileUpdateTargetLayer,
+) =>
+  | { status: 'resolved'; uri: string; memoryId: string; relationshipKey?: string }
+  | { status: 'missing_primer'; uri: string };
+
+export function createProfileReadTargetResolver(
+  repository: Pick<FileProfileRepository, 'scope'>,
+): ProfileReadTargetResolver {
+  return ({ userId, catId }, layer) => {
+    if (layer === 'capsule') return { status: 'resolved', uri: CURRENT_CAPSULE_PROFILE_URI, memoryId: layer };
+    if (layer === 'corpus') return { status: 'resolved', uri: CURRENT_CORPUS_PROFILE_URI, memoryId: layer };
+    const uri = CURRENT_RELATIONSHIP_PROFILE_URI;
+    try {
+      const { relationshipKey } = repository.scope(userId, catId);
+      return { status: 'resolved', uri, memoryId: `primer:${relationshipKey}`, relationshipKey };
+    } catch {
+      return { status: 'missing_primer', uri };
+    }
+  };
+}
 
 export function createProfileMemoryProvider(
   provider: MemoryPluginHost,
@@ -35,6 +77,22 @@ export function createProfileMemoryProvider(
     );
   return {
     get,
+    async recordReadEvidence({ principal, requestId, memoryId, revision, assertCurrent }: ProfileReadEvidenceInput) {
+      const scope =
+        principal.kind === 'invocation'
+          ? { threadId: principal.threadId, invocationId: principal.invocationId }
+          : { threadId: 'default', invocationId: randomUUID() };
+      const proof =
+        principal.kind === 'invocation'
+          ? { principalKind: principal.kind, parentInvocationId: principal.parentInvocationId }
+          : { principalKind: principal.kind };
+      const result = await provider.attempt(
+        { operation: 'profile.read_usage', input: { requestId, memoryId, revision, ...proof } },
+        { ...scope, userId: principal.userId, catId: principal.catId, assertCurrent: async () => assertCurrent?.() },
+      );
+      if (result.status === 'failed') throw new MemoryProviderCallError(result.effect);
+      return profileReadUsageResult.parse(result.value);
+    },
     async readOpeningCapsule(owner: string) {
       try {
         const entry = await get(owner, 'capsule');

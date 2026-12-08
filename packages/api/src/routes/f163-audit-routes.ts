@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deploymentDefaults } from '@cat-cafe/shared';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { ContradictionDetector } from '../domains/memory/f163-contradiction-detector.js';
 import { F163ExperimentLogger } from '../domains/memory/f163-experiment-logger.js';
@@ -35,6 +35,7 @@ const flagReviewSchema = z.object({
 });
 
 interface AuditRoutesOptions {
+  queryReplayOnly?: boolean;
   evidenceStore: {
     search(query: string, options?: SearchOptions): Promise<EvidenceItem[]>;
     getByAnchor(anchor: string): Promise<EvidenceItem | null>;
@@ -76,7 +77,7 @@ export function gatherDiskAnchors(docsRoot?: string): Set<string> | undefined {
   return anchors.size > 0 ? anchors : undefined;
 }
 
-export const f163AuditRoutes: FastifyPluginAsync<AuditRoutesOptions> = async (app, opts) => {
+function registerLegacyAuditRoutes(app: FastifyInstance, opts: AuditRoutesOptions): void {
   // ── POST /api/f163/contradictions/check (AC-C1) ────────────────────
 
   app.post('/api/f163/contradictions/check', async (request, reply) => {
@@ -261,6 +262,10 @@ export const f163AuditRoutes: FastifyPluginAsync<AuditRoutesOptions> = async (ap
 
     return result;
   });
+}
+
+export const f163AuditRoutes: FastifyPluginAsync<AuditRoutesOptions> = async (app, opts) => {
+  if (!opts.queryReplayOnly) registerLegacyAuditRoutes(app, opts);
 
   // ── POST /api/f163/query-replay (AC-E2) ───────────────────────────
 

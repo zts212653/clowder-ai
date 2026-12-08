@@ -1,7 +1,9 @@
 import { resolve } from 'node:path';
+import { publishedEvidenceSourceResultSchema } from '@clowder-ai/plugin-memory-contract/library';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { PublishedDocumentIndex } from '../domains/memory/PublishedDocumentIndex.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const querySchema = z
@@ -18,6 +20,7 @@ export function registerPublishedEvidenceSource(
   app: FastifyInstance,
   documents?: PublishedDocumentIndex,
   ownerUserId?: string,
+  provider?: Pick<MemoryPluginHost, 'attempt'>,
 ): void {
   app.get('/api/evidence/published-source', async (request, reply) => {
     const userId = resolveDirectLocalAuthorizationUserId(request);
@@ -25,9 +28,35 @@ export function registerPublishedEvidenceSource(
     if (!ownerUserId || userId !== ownerUserId) return reply.code(403).send({ error: 'Source is not accessible' });
     const parsed = querySchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid source coordinates' });
-    if (!documents) return reply.code(503).send({ error: 'Published source unavailable' });
+    if (!documents && !provider) return reply.code(503).send({ error: 'Published source unavailable' });
     const { anchor, sourceHash, startLine, endLine, charOffset } = parsed.data;
     try {
+      if (provider) {
+        const assertCurrent = async () => {
+          request.assertSessionCurrent?.();
+          if (request.raw.aborted || reply.raw.destroyed) throw new Error('Source request closed');
+        };
+        const outcome = await provider.attempt(
+          { operation: 'evidence.published_source', input: parsed.data },
+          {
+            catId: 'user',
+            userId,
+            threadId: 'evidence',
+            invocationId: request.id,
+            memoryPrivateOwnerAccess: true,
+            assertCurrent,
+          },
+        );
+        await assertCurrent();
+        if (outcome.status === 'failed') return reply.code(503).send({ error: 'Published source unavailable' });
+        const result = publishedEvidenceSourceResultSchema.parse(outcome.value);
+        if ('status' in result) {
+          const { status, ...body } = result;
+          return reply.code(status).send(body);
+        }
+        return result;
+      }
+      if (!documents) return reply.code(503).send({ error: 'Published source unavailable' });
       const result = await documents.read(anchor, sourceHash);
       if (result.status !== 'ready')
         return reply.code(result.status === 'source_changed' ? 409 : 404).send({

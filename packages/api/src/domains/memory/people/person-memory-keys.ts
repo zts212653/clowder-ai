@@ -10,6 +10,10 @@ export function normalizePrivateAlias(value: string): string {
   return value.trim().normalize('NFKC').toLocaleLowerCase('zh-CN');
 }
 
+export function redisGlobLiteral(value: string): string {
+  return value.replace(/[\\*?[\]]/gu, '\\$&');
+}
+
 export const PersonMemoryKeys = {
   candidate: (ownerUserId: string, candidateId: string) =>
     `person-memory:candidate:${encodePart(ownerUserId)}:${encodePart(candidateId)}`,

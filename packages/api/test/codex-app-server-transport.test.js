@@ -320,6 +320,41 @@ test('Agent Access revocation after thread admission prevents the first native t
   );
 });
 
+test('a contribution withdrawn during turn startup is not sent to Codex', async () => {
+  let sourceCurrent = true;
+  const wire = new ProtocolWire();
+  const client = new CodexAppServerClient({
+    wire,
+    onBeforeTurnStart() {
+      sourceCurrent = false;
+    },
+  });
+  await assert.rejects(
+    () =>
+      collect(
+        client.run({
+          prompt: frozenPrompt('prompt with a previously valid contribution'),
+          thread: { kind: 'start' },
+          prepareRequest: (body) => ({
+            v: 1,
+            message: { body },
+            nativeInstructions: [],
+            runtime: { provider: 'openai', carrier: 'app_server' },
+            tools: { finalSurface: 'unknown' },
+            providerNativeVisibility: 'unknown',
+          }),
+          beforeProviderLaunch: async () => {
+            if (!sourceCurrent) throw new Error('source_withdrawn');
+            return { requestGenerationId: 'generation-1', generationOrdinal: 1, sessionId: 'session-1' };
+          },
+        }),
+      ),
+    /source_withdrawn/,
+  );
+  assert.ok(wire.writes.some(({ method }) => method === 'thread/start'));
+  assert.ok(!wire.writes.some(({ method }) => method === 'turn/start'));
+});
+
 test('app-server rejects unpaired surrogates before sending any malformed request', async () => {
   for (const overrides of [
     { prompt: frozenPrompt('dispatch summary ends with \ud83d…') },

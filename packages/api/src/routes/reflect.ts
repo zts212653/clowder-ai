@@ -8,14 +8,15 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { IReflectionService } from '../domains/memory/interfaces.js';
+import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 
 const reflectSchema = z.object({
   query: z.string().trim().min(1),
 });
 
 export interface ReflectRoutesOptions {
-  /** F102: SQLite-backed reflection service — the only backend */
-  reflectionService: IReflectionService;
+  reflectionService?: IReflectionService;
+  reflectMemory?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['reflect'];
 }
 
 export interface ReflectResponse {
@@ -36,6 +37,12 @@ export const reflectRoutes: FastifyPluginAsync<ReflectRoutesOptions> = async (ap
     const { query } = parseResult.data;
 
     try {
+      if (opts.reflectMemory) {
+        const owner = requirePrivilegedRouteOwner(request, reply, { surface: 'Memory reflection' });
+        if (!owner.ok) return owner.response;
+        return await opts.reflectMemory(query, { userId: owner.userId });
+      }
+      if (!opts.reflectionService) throw new Error('Reflection unavailable');
       const reflection = await opts.reflectionService.reflect(query);
       return { reflection, degraded: false, dispositionMode: 'off' as const } satisfies ReflectResponse;
     } catch {

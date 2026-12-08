@@ -2,7 +2,12 @@ import { watch } from 'node:fs';
 import { createCatId } from '@cat-cafe/shared';
 import { readKimiNativeAccount } from '../../../../../../../config/native-accounts/kimi-account.js';
 import type { KimiNativeLaunch } from '../../../../../../../config/native-accounts/kimi-installation.js';
-import type { AgentMessage, AgentServiceOptions, MessageMetadata } from '../../../../types.js';
+import type {
+  AgentMessage,
+  AgentServiceOptions,
+  MessageMetadata,
+  ProviderRequestGenerationCommitV1,
+} from '../../../../types.js';
 import { providerProfileAccountSnapshot } from '../../../invocation/execution-account-binding.js';
 import { captureScopedMemberLaunch } from '../../../invocation/scoped-member-launch.js';
 import { compileL0ViaSubprocess } from '../../l0-compiler.js';
@@ -136,17 +141,31 @@ export async function* invokeKimiMember(input: {
       timestamp: Date.now(),
     };
     await assertSource();
-    await beforeProviderLaunch?.({
-      v: 1,
-      message: { body: input.prompt },
-      nativeInstructions: [{ body: identity, injectionDecision: 'kimi_scoped_native_system' }],
-      runtime: { provider: 'kimi', carrier: 'acp', model: account.model, protocol: 'acp' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
-    await assertSource();
     const state = createAcpSessionState();
-    const stream = client.promptStream(session.sessionId, input.prompt, { idleStallMs: 0, timeoutMs: 0 });
+    let submission: { request: ProviderRequestGenerationCommitV1; body: string } | undefined;
+    const stream = client.promptStream(session.sessionId, input.prompt, {
+      idleStallMs: 0,
+      timeoutMs: 0,
+      signal,
+      beforeSend: async (body) => {
+        await assertSource();
+        const request = await beforeProviderLaunch?.({
+          v: 1,
+          inputDeliveryEvidence: 'transport_ack',
+          message: { body },
+          nativeInstructions: [{ body: identity, injectionDecision: 'kimi_scoped_native_system' }],
+          runtime: { provider: 'kimi', carrier: 'acp', model: account.model, protocol: 'acp' },
+          tools: { finalSurface: 'unknown' },
+          providerNativeVisibility: 'unknown',
+        });
+        await assertSource();
+        if (request) submission = { request, body };
+      },
+      onAccepted: async (requestId) => {
+        if (submission)
+          await options.onProviderInputDelivered?.({ ...submission, deliveryId: `acp_prompt:${requestId}` });
+      },
+    });
     try {
       while (true) {
         const next = await stream.next();

@@ -19,17 +19,20 @@ interface CallbackMemoryRoutesDeps {
     import('../domains/cats/services/cloud-bridge/cloud-return-grant.js').CloudReturnGrantStore,
     'claim' | 'release'
   >;
-  messageSearchAnswerService?: import('../domains/memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
+  messageSearchAnswerService?: import('../domains/plugin/host-surface/memory/search/search-answer-publication-provider.js').SearchAnswerPublicationProvider;
   registry?: Pick<
     import('../domains/cats/services/agents/invocation/InvocationRegistry.js').InvocationRegistry,
     'isLatest'
   >;
   messageSearchService?: MessageSearchService;
+  messageSearchReader?: import('./message-search-handler.js').MessageSearchReader;
   messageStore?: Pick<IMessageStore, 'getById'>;
   threadStore?: Pick<IThreadStore, 'get' | 'list'>;
-  /** F102: DI — SQLite-backed services (required) */
+  searchCallbackEvidence?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['searchCallbackEvidence'];
+  /** Legacy setup for the transition and existing tests. */
   evidenceStore: IEvidenceStore;
-  reflectionService: IReflectionService;
+  reflectionService?: IReflectionService;
+  reflectMemory?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['reflect'];
 }
 
 const searchEvidenceQuerySchema = messageSearchQuerySchema;
@@ -51,6 +54,7 @@ export async function registerCallbackMemoryRoutes(
     cloudReturnGrantStore: deps.cloudReturnGrantStore,
   });
   const messageSearchService =
+    deps.messageSearchReader ??
     deps.messageSearchService ??
     (deps.messageStore && deps.threadStore
       ? new MessageSearchService({
@@ -95,6 +99,23 @@ export async function registerCallbackMemoryRoutes(
     }
 
     try {
+      if (deps.searchCallbackEvidence && record) {
+        const { userId, catId, threadId, invocationId, originTriggerMessageId, a2aTriggerMessageId } = record;
+        return await deps.searchCallbackEvidence(
+          { query: q, limit: limit ?? 5 },
+          {
+            userId,
+            catId,
+            threadId,
+            invocationId,
+            originTriggerMessageId,
+            a2aTriggerMessageId,
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Evidence callback closed');
+            },
+          },
+        );
+      }
       const items = await deps.evidenceStore.search(q, { limit: limit ?? 5, includePullOnly: true });
       const results = items.map((item, index) => ({
         title: item.title,
@@ -126,6 +147,8 @@ export async function registerCallbackMemoryRoutes(
     const { query } = parsed.data;
 
     try {
+      if (deps.reflectMemory) return await deps.reflectMemory(query, record);
+      if (!deps.reflectionService) throw new Error('Reflection unavailable');
       const reflection = await deps.reflectionService.reflect(query);
       return { reflection, degraded: false, dispositionMode: 'off' as const };
     } catch {

@@ -1,6 +1,8 @@
+import { messageNavigationSourceResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MessageSearchAccessError, type MessageSearchService } from '../domains/memory/MessageSearchService.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const sourceSchema = z
@@ -12,13 +14,17 @@ const sourceSchema = z
   })
   .refine((input) => (!input.contentRevision && input.contextCount === undefined) || !!input.messageId);
 
-export function registerMessageNavigationSourceRoute(app: FastifyInstance, service?: MessageSearchService) {
+export function registerMessageNavigationSourceRoute(
+  app: FastifyInstance,
+  service?: MessageSearchService,
+  provider?: Pick<MemoryPluginHost, 'attempt'>,
+) {
   app.get('/api/evidence/navigation-source', async (request, reply) => {
     const parsed = sourceSchema.safeParse(request.query);
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid source coordinates' });
     const userId = resolveDirectLocalAuthorizationUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Source identity required' });
-    if (!service) return reply.status(503).send({ error: 'Source verification unavailable' });
+    if (!service && !provider) return reply.status(503).send({ error: 'Source verification unavailable' });
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(new DOMException('Source read deadline exceeded', 'TimeoutError')),
@@ -30,7 +36,31 @@ export function registerMessageNavigationSourceRoute(app: FastifyInstance, servi
     request.raw.once('aborted', disconnect);
     reply.raw.once('close', disconnect);
     try {
-      const result = await service.resolveNavigationReference(
+      if (provider) {
+        const signal = controller.signal;
+        const requestCurrent = async () => {
+          signal.throwIfAborted();
+          request.assertSessionCurrent?.();
+        };
+        const outcome = await provider.attempt(
+          { operation: 'search.navigation_source', input: parsed.data },
+          {
+            catId: 'user',
+            userId,
+            threadId: parsed.data.threadId,
+            invocationId: request.id,
+            memoryMessageNavigation: { input: parsed.data, signal },
+            assertCurrent: requestCurrent,
+          },
+        );
+        await requestCurrent();
+        if (outcome.status === 'failed') return reply.status(503).send({ error: 'Source verification unavailable' });
+        const result = messageNavigationSourceResultSchema.parse(outcome.value);
+        if (result.status === 'forbidden') return reply.status(403).send({ error: 'Source is not accessible' });
+        if (result.status === 'missing') return reply.status(404).send({ error: 'Source unavailable' });
+        return result;
+      }
+      const result = await service?.resolveNavigationReference(
         parsed.data,
         { userId, viewer: { type: 'user' } },
         parsed.data.contextCount,

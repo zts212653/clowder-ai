@@ -1,7 +1,7 @@
 import type { CallbackPrincipal, MessageSearchAnswerAttachmentRequest } from '@cat-cafe/shared';
 import type { StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
-import type { MessageSearchAnswerPublicationService } from '../domains/memory/MessageSearchAnswerPublicationService.js';
 import type { AnswerProducer } from '../domains/memory/MessageSearchAnswerPublicationStore.js';
+import type { SearchAnswerPublicationProvider } from '../domains/plugin/host-surface/memory/search/search-answer-publication-provider.js';
 
 export const callbackAnswerProducer = (principal: CallbackPrincipal): AnswerProducer => ({
   kind: principal.kind,
@@ -9,7 +9,7 @@ export const callbackAnswerProducer = (principal: CallbackPrincipal): AnswerProd
   catId: principal.catId,
 });
 export async function prepareCallbackSearchAnswer(
-  service: MessageSearchAnswerPublicationService | undefined,
+  service: SearchAnswerPublicationProvider | undefined,
   request: MessageSearchAnswerAttachmentRequest | undefined,
   principal: CallbackPrincipal,
   threadId: string,
@@ -36,7 +36,7 @@ export async function prepareCallbackSearchAnswer(
     : { ok: false as const, status: 409, error: 'Answer reference does not match this accepted message use' };
 }
 export async function publishCallbackSearchAnswer(
-  service: MessageSearchAnswerPublicationService | undefined,
+  service: SearchAnswerPublicationProvider | undefined,
   request: MessageSearchAnswerAttachmentRequest | undefined,
   principal: CallbackPrincipal,
   message: StoredMessage,

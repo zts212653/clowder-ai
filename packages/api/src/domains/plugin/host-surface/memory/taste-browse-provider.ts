@@ -1,4 +1,4 @@
-import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import { type TasteSearchInput, tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import { readTasteMemoryById, visibleTasteMemories } from '../../../../routes/taste-browse-reader.js';
 import type { TasteMemoryLifecycleStore } from '../../../memory/taste/TasteMemoryLifecycleStore.js';
 import type { TasteRepository } from '../../../taste/services/TasteRepository.js';
@@ -9,6 +9,18 @@ export function createTasteBrowseProvider(
   legacy?: { repository: TasteRepository; lifecycle: TasteMemoryLifecycleStore },
 ) {
   return {
+    search: (input: TasteSearchInput, owner: string, privateOwnerAccess: boolean, signal?: AbortSignal) =>
+      callMemoryOwner(provider, { operation: 'taste.search', input }, tasteBrowseOutputSchemas['taste.search'], owner, {
+        privateOwnerAccess,
+        signal,
+      }),
+    publicationStatus: (owner: string) =>
+      callMemoryOwner(
+        provider,
+        { operation: 'taste.publication_status', input: {} },
+        tasteBrowseOutputSchemas['taste.publication_status'],
+        owner,
+      ),
     list: (owner: string, privateOwnerAccess: boolean) =>
       legacy && provider.canUseHostMemory()
         ? provider.runHostMemory(async () =>

@@ -14,6 +14,7 @@ import { MessageStore } from '../dist/domains/cats/services/stores/ports/Message
 import { InMemoryProfileUpdateProposalStore } from '../dist/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { ProfileMemoryLifecycleStore } from '../dist/domains/memory/profile/ProfileMemoryLifecycleStore.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
+import { createProfileReadTargetResolver } from '../dist/domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackMessageReadRoutes } from '../dist/routes/callback-message-read-routes.js';
 import { registerCallbackProposeProfileUpdateRoutes } from '../dist/routes/callback-propose-profile-update-routes.js';
@@ -43,7 +44,7 @@ test('F321 new agreement: propose → approve → fresh context → original dia
     socketManager: { emitToUser() {}, broadcastToRoom() {} },
   });
   registerCallbackReadProfileRoutes(app, {
-    repository,
+    resolveTarget: createProfileReadTargetResolver(repository),
     profileMemory,
   });
   registerCallbackMessageReadRoutes(app, { messageStore });

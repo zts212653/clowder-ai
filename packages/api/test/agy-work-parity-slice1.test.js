@@ -149,7 +149,9 @@ describe('F325 AGY Work Parity Slice 1', () => {
           offCapacity() {},
           clearRecentCapacitySignal() {},
           recentCapacitySignal: null,
-          async *promptStream(sid) {
+          async *promptStream(sid, input, options) {
+            await options?.beforeSend?.(input);
+            options?.onSend?.();
             // Trigger permission check during active prompt phase!
             if (capturedPermissionHandler) {
               const safeEditReq = {

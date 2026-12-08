@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
+import type { InvocationReaders } from '../domains/cats/services/stores/invocation-ownership.js';
 import { type CueInvocationReader, createInvocationCueReader } from '../domains/memory/cue/project-invocation-cues.js';
-import { type MemoryInvocationReaders, memoryInvocationAccess } from './memory-invocation-access.js';
+import { memoryInvocationAccess } from './memory-invocation-access.js';
 import {
   projectRecallPageEvent,
   type RecallEventReader,
@@ -23,7 +24,7 @@ import {
 import { recallCueViewReader } from './recall-cue-view.js';
 import { nextRecallReplyCursor, projectRecallReplies, type RecallReplyMessageStore } from './recall-reply-index.js';
 
-export interface RecallPageSourceReaders extends RecallSourceReaders, MemoryInvocationReaders {
+export interface RecallPageSourceReaders extends RecallSourceReaders, InvocationReaders {
   readInvocationCues?: CueInvocationReader;
   messageStore?: RecallReplyMessageStore;
 }

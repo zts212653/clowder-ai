@@ -35,9 +35,11 @@ import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator
 import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
+import type { createLibraryReadProxy } from './memory/library-read-proxy.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
 
 export interface LibraryRoutesOptions {
+  readThroughPlugin?: ReturnType<typeof createLibraryReadProxy>;
   catalog: LibraryCatalog;
   stores: Map<string, IEvidenceStore>;
   dataDir?: string;
@@ -123,6 +125,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
+    if (opts.readThroughPlugin)
+      return opts.readThroughPlugin({ operation: 'library.catalog', input: {} }, request, reply);
     const collections = opts.catalog.list();
     const items = collections.map((manifest) => {
       const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
@@ -145,6 +149,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       return { error: 'Forbidden: localhost only' };
     }
     const { collectionId } = request.params;
+    if (opts.readThroughPlugin)
+      return opts.readThroughPlugin({ operation: 'library.read', input: { collectionId } }, request, reply);
     const manifest = opts.catalog.get(collectionId);
     if (!manifest) {
       reply.status(404);
@@ -274,6 +280,12 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         return { error: 'Forbidden: localhost only' };
       }
       const { collectionId } = request.params;
+      if (opts.readThroughPlugin)
+        return opts.readThroughPlugin(
+          { operation: 'library.documents', input: { collectionId, offset: request.query.offset } },
+          request,
+          reply,
+        );
       const manifest = opts.catalog.get(collectionId);
       if (!manifest) {
         reply.status(404);

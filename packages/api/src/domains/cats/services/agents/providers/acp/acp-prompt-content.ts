@@ -1,6 +1,23 @@
 import type { AcpContentBlock, AcpPromptCapabilities } from './types.js';
 
 export type AcpPromptInput = string | readonly AcpContentBlock[];
+
+export interface AcpPromptStreamOptions {
+  timeoutMs?: number;
+  idleWarningMs?: number;
+  idleStallMs?: number;
+  signal?: AbortSignal;
+  beforeSend?: (body: string) => Promise<void>;
+  onSend?: () => void;
+  onAccepted?: (requestId: string) => void | Promise<void>;
+}
+
+/** ACP Host prompts have one text block followed by optional non-text attachments. */
+export function requireAcpPromptBody(prompt: readonly AcpContentBlock[]): string {
+  const text = prompt.filter((block) => block.type === 'text');
+  if (text.length !== 1 || !text[0]) throw new Error('ACP Host prompt exact text is unavailable');
+  return text[0].text;
+}
 export type AcpImageInputErrorCode =
   | 'image_input_unsupported'
   | 'image_input_unavailable'

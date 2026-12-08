@@ -1,9 +1,9 @@
 import type { RequestGenerationSegmentState, RequestGenerationSourceRef } from '@cat-cafe/shared';
 import { renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
-import type { MemoryCueSourceReader } from '../../../../memory/cue/MemoryCueSourceReader.js';
 import type { FileProfileRepository } from '../../profile/ProfileRepository.js';
 import type { IMessageStore } from '../../stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../stores/ports/ThreadStore.js';
+import type { MemoryCueSourceReader } from './memory-cue-source-reader.js';
 
 const KEYED_DIGEST = /^hmac-sha256:[a-f0-9]{64}$/;
 const MEMORY_CUE_PREFIX = 'memory-cue:v1:';

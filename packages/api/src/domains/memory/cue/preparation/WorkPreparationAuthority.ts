@@ -20,7 +20,20 @@ export class WorkPreparationAuthority {
     },
   ) {}
 
-  async bind(auth: InvocationRecord, lifetime: Pick<DiscoveryReadRequest, 'signal' | 'deadlineAt'> = {}) {
+  async bind(
+    auth: Pick<
+      InvocationRecord,
+      | 'ownerAuthProvenance'
+      | 'state'
+      | 'originTriggerMessageId'
+      | 'a2aTriggerMessageId'
+      | 'userId'
+      | 'catId'
+      | 'threadId'
+      | 'invocationId'
+    >,
+    lifetime: Pick<DiscoveryReadRequest, 'signal' | 'deadlineAt'> = {},
+  ) {
     checkDiscoveryLifetime(lifetime);
     if (auth.ownerAuthProvenance !== 'strict' || auth.state !== 'active') return null;
     const sourceMessageId = auth.originTriggerMessageId ?? auth.a2aTriggerMessageId;

@@ -310,6 +310,15 @@
       ]
     },
     {
+      "id": "exempt:domains/plugin/runtime-composition.ts",
+      "owner": "packages/api/src/domains/plugin/runtime-composition.ts",
+      "state": "exempt",
+      "reason": "Runs a declared daily judgment with its persisted scheduler identity and household timezone.",
+      "sites": [
+        "packages/api/src/domains/plugin/runtime-composition.ts#createDormantPluginRuntimeComposition.resumeScheduleIdentity.trigger:cron"
+      ]
+    },
+    {
       "id": "exempt:domains/runtime-interaction/runtime-interaction-composition.ts",
       "owner": "packages/api/src/domains/runtime-interaction/runtime-interaction-composition.ts",
       "state": "exempt",

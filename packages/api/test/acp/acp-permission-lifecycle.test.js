@@ -88,6 +88,7 @@ for (const end of ['cancel', 'budget']) {
   test(`HTTP ${end} releases a real pending interaction without a user answer`, async (t) => {
     const { store, service } = interactions();
     const client = new AcpHttpStreamClient({ command: 'unused', args: [], cwd: process.cwd() });
+    client.child = { killed: false };
     client.port = 1;
     client.baseUrl = 'http://fixture.invalid/';
     client.sendAgentResponse = async () => {};
@@ -142,7 +143,9 @@ test('replacement session cancels the old confirmation before accepting fresh wo
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
-    async *promptStream(sessionId) {
+    async *promptStream(sessionId, input, options) {
+      await options?.beforeSend?.(input);
+      options?.onSend?.();
       if (sessionId === 'resumed') {
         requests.push(handlers.get(sessionId)(permission(sessionId), (value) => replies.push(value)));
         await pending(store);

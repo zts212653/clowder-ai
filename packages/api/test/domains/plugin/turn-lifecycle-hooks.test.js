@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HostTurnLifecycleHooks } from '../../../dist/domains/cats/services/agents/invocation/turn-lifecycle-hooks.js';
+import { HostTurnLifecycleHooks } from '../../../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
+import { DeclaredRuntimeContributions } from '../../../dist/domains/plugin/declared/declared-runtime-contributions.js';
 import {
   admitLifecycleHooks,
   LifecycleHookRegistry,
-} from '../../../dist/domains/plugin/declared/declared-lifecycle-hooks.js';
-import { DeclaredRuntimeContributions } from '../../../dist/domains/plugin/declared/declared-runtime-contributions.js';
+} from '../../../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 
 const turn = {
   invocationId: 'invocation-1',
@@ -115,9 +115,10 @@ test('session init applies each fragment limit and drops invalid output', async 
     fragments: [{ id: 'a', section: 'identity_context', text: 'capsule', fingerprint: 'v1', maxChars: 3 }],
   }));
   const hooks = new HostTurnLifecycleHooks(registry, () => true);
-  assert.deepEqual(await hooks.collectSessionInit(session), [
-    { id: 'a', section: 'identity_context', text: 'cap', fingerprint: 'v1', maxChars: 3 },
-  ]);
+  assert.deepEqual(
+    (await hooks.collectSessionInit(session)).map(({ fragment }) => fragment),
+    [{ id: 'a', section: 'identity_context', text: 'cap', fingerprint: 'v1', maxChars: 3 }],
+  );
 });
 
 test('deadline, failure and activation revocation fail open; late results are ignored', async () => {
@@ -223,14 +224,14 @@ test('runtime contribution revocation aborts an admitted hook before runtime shu
   const hooks = new HostTurnLifecycleHooks(registry, () => true);
   const result = hooks.collectTurnInit(turn);
   const signal = await callStarted.promise;
-  runtime.revokeLifecycleHooks('first');
+  runtime.revokeActivationWork('first');
   assert.equal(signal.aborted, true);
   assert.deepEqual(await result, []);
   assert.deepEqual(registry.bindings('turn.init'), []);
   await runtime.deactivate('first');
   await start('first');
   await start('second');
-  runtime.revokeAllLifecycleHooks();
+  runtime.revokeAllActivationWork();
   assert.deepEqual(registry.bindings('turn.init'), []);
   await runtime.deactivateAll();
 });

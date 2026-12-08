@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TurnExecutionRecord } from '@cat-cafe/shared';
+import type { TurnInitPayload } from '@clowder-ai/plugin-contract';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
@@ -15,8 +16,14 @@ import {
   kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
+import type {
+  ProviderPresentationObservation,
+  ProviderPresentationScope,
+} from '../../../../plugin/declared/lifecycle/lifecycle-provider-presentation.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
+import { compareCursors, cursorFor } from '../../stores/cursor.js';
+import { messageFrom } from '../../stores/message-from.js';
 import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { captureInvocationL0Input, type OpeningCapsuleReader } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
@@ -30,6 +37,15 @@ import {
 } from './host-execution-boundary.js';
 import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
 import { InvocationServiceScope } from './invocation-service-scope.js';
+import {
+  type DeliveredLifecyclePresentation,
+  type HostTurnLifecycleHooks,
+  LIFECYCLE_HOOK_DEADLINES,
+  type PreparedLifecyclePresentation,
+  type PresentedLifecycleHookFragment,
+  type ProviderPreparation,
+} from './lifecycle/turn-lifecycle-hooks.js';
+import { LIFECYCLE_TRIGGER_CHAR_LIMIT } from './lifecycle/turn-lifecycle-source-authorization.js';
 import {
   isConfirmedNativeAuthFailure,
   NATIVE_AUTH_CONTINUATION_PROMPT,
@@ -136,11 +152,7 @@ import {
   waitForWindowsProviderFinalization,
 } from '../../../../../utils/windows-provider-host.js';
 import { resolveEntrustedWorkTaskRefFromSource } from '../../../../growing/EntrustedWorkRuntimeInteractionBinding.js';
-import {
-  type MemoryCueInvocationPromptResolver,
-  type MemoryCueOpportunitySeed,
-  memoryCueOpportunityId,
-} from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
+import type { MemoryCueInvocationPromptResolver } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
 import type { MemoryCuePresentationEnvelope } from '../../../../memory/cue/MemoryCuePlaneService.js';
 import type { NudgePayload } from '../../../../memory/EntityNudgeBuilder.js';
 import type {
@@ -148,11 +160,6 @@ import type {
   EntityNudgePromptPresentation,
   EntityNudgeService,
 } from '../../../../memory/EntityNudgeService.js';
-import {
-  AsrPersonMemoryOpportunityPromptService,
-  type AsrPersonMemoryPresentationEnvelope,
-  type AsrPersonMemoryPresentationReceipt,
-} from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
@@ -187,6 +194,10 @@ import {
   recordContextProjectionFinalGeneration,
   recordContextProjectionLedgerOutcome,
 } from '../../session/context/context-continuity-telemetry.js';
+import {
+  type MemoryCueOpportunitySeed,
+  memoryCueOpportunityId,
+} from '../../session/context/recall-opportunity-seed.js';
 import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
@@ -264,8 +275,33 @@ interface MemoryCueLegacyFallbackProjection {
 
 type InvocationPresentationReceipt =
   | { readonly domain: 'memory_cue'; readonly receipt: MemoryCuePresentationEnvelope['receipt'] }
-  | { readonly domain: 'write_opportunity'; readonly receipt: AsrPersonMemoryPresentationEnvelope['receipt'] };
+  | {
+      readonly domain: 'lifecycle_presentation';
+      readonly receipt: DeliveredLifecyclePresentation;
+      readonly audit?: Pick<RequestGenerationPresentationV1, 'kind' | 'sourceRefs'>;
+    };
 
+interface InvocationPresentationHold {
+  settle(confirmed: boolean): void;
+  release(): void;
+}
+
+interface InvocationLifecyclePresentation {
+  validateOffer?(receipt: DeliveredLifecyclePresentation): boolean;
+  sourceFacts(scope: ProviderPresentationScope, continuity: ContextContinuityHandshake): unknown;
+  describeOffer?(
+    receipt: DeliveredLifecyclePresentation,
+  ): Pick<RequestGenerationPresentationV1, 'kind' | 'sourceRefs'> | undefined;
+  holdDelivery?(
+    receipts: readonly DeliveredLifecyclePresentation[],
+    signal: AbortSignal,
+  ): InvocationPresentationHold | undefined;
+  onSettled?(input: {
+    readonly delivered: readonly DeliveredLifecyclePresentation[];
+    readonly omitted: readonly DeliveredLifecyclePresentation[];
+    readonly observation: ProviderPresentationObservation;
+  }): Promise<AgentMessage[]>;
+}
 type InvocationPresentationEnvelope = ProviderPromptPresentationEnvelope<InvocationPresentationReceipt>;
 
 export function requestGenerationPresentations(
@@ -276,30 +312,34 @@ export function requestGenerationPresentations(
     envelope: InvocationPresentationEnvelope,
     decision: 'admitted' | 'omitted',
   ): RequestGenerationPresentationV1 => {
-    const kind = envelope.receipt.domain === 'memory_cue' ? 'memory' : 'person_memory';
-    let sourceRefs: RequestGenerationSourceRef[];
-    if (envelope.receipt.domain === 'write_opportunity') {
-      const { source } = envelope.receipt.receipt;
-      sourceRefs = [{ owner: 'message', ref: `${source.threadId}:${source.sourceMessageId}` }];
-    } else {
-      const { event } = envelope.receipt.receipt;
-      const drillFamily = memoryCueDrillFamilyForResolver(event.resolverFamily);
-      sourceRefs = drillFamily
-        ? [
-            {
-              owner: 'memory',
-              ref: encodeMemoryCueSourceRef({
-                family: drillFamily,
-                anchor: event.sourceAnchor,
-                revision: event.sourceRevision,
-              }),
-            },
-          ]
-        : envelope.admission.sourceRefs.map((ref) => ({ owner: 'memory', ref }));
+    if (envelope.receipt.domain === 'lifecycle_presentation') {
+      const { audit, receipt } = envelope.receipt;
+      const owner = envelope.admission.producerOwner;
+      return {
+        owner,
+        kind: audit?.kind ?? 'runtime_context',
+        sourceRefs: audit?.sourceRefs ?? [{ owner: 'runtime_context', ref: receipt.opaqueRef }],
+        decision,
+        ...(decision === 'omitted' ? { reason: 'presentation_not_admitted' } : {}),
+      };
     }
+    const { event } = envelope.receipt.receipt;
+    const drillFamily = memoryCueDrillFamilyForResolver(event.resolverFamily);
+    const sourceRefs: RequestGenerationSourceRef[] = drillFamily
+      ? [
+          {
+            owner: 'memory',
+            ref: encodeMemoryCueSourceRef({
+              family: drillFamily,
+              anchor: event.sourceAnchor,
+              revision: event.sourceRevision,
+            }),
+          },
+        ]
+      : envelope.admission.sourceRefs.map((ref) => ({ owner: 'memory', ref }));
     return {
       owner: envelope.admission.producerOwner,
-      kind,
+      kind: 'memory',
       sourceRefs,
       decision,
       ...(decision === 'omitted' ? { reason: 'presentation_not_admitted' } : {}),
@@ -411,64 +451,6 @@ function isSubstantiveProviderOutput(message: AgentMessage): boolean {
   );
 }
 
-async function recordWriteOpportunityPresentation(input: {
-  readonly catId: CatId;
-  readonly invocationId: string;
-  readonly promptGenerationId: string;
-  readonly evidenceRef: string;
-  readonly service?: AsrPersonMemoryOpportunityPromptService;
-  readonly continuity?: ContextContinuityHandshake;
-  readonly delivered: readonly AsrPersonMemoryPresentationReceipt[];
-  readonly omitted: readonly AsrPersonMemoryPresentationReceipt[];
-}): Promise<AgentMessage[]> {
-  if (!input.service || !input.continuity) return [];
-  const occurredAt = Date.now();
-  const messages: AgentMessage[] = [];
-  for (const [outcome, receipts] of [
-    ['delivered', input.delivered],
-    ['omitted', input.omitted],
-  ] as const) {
-    if (receipts.length === 0) continue;
-    const confirmation = {
-      outcome,
-      continuity: input.continuity,
-      generationId: input.promptGenerationId,
-      evidenceRef: input.evidenceRef,
-      occurredAt,
-    } as const;
-    const accepted = input.service.recordPresentation(receipts, confirmation);
-    if (accepted.length === 0) continue;
-    // Persist delivery evidence only after the state machine accepted the transition, so a rejected
-    // presentation can never leave a dispositionable record behind.
-    await input.service.persistDeliveredRecords(accepted, {
-      ...confirmation,
-      invocationId: input.invocationId,
-    });
-    messages.push({
-      type: 'system_info',
-      catId: input.catId,
-      content: JSON.stringify({
-        type: 'write_opportunity_presentation_receipt',
-        v: 1,
-        outcome,
-        invocationId: input.invocationId,
-        generationId: input.promptGenerationId,
-        evidenceRef: input.evidenceRef,
-        continuityDispositionRef: input.continuity.disposition.evidenceRef,
-        // Full triples, not just ids: dedupeLineage cannot be derived from opportunityId, so a
-        // receipt carrying only ids would leave the cat unable to attribute its own disposition.
-        opportunities: accepted.map((receipt) => ({
-          opportunityId: receipt.opportunityId,
-          dedupeLineage: receipt.state.scene.opportunity.dedupeLineage,
-          generation: receipt.state.scene.opportunity.generation,
-        })),
-      }),
-      timestamp: occurredAt,
-    });
-  }
-  return messages;
-}
-
 function createPresentationDeliveryAttempt(input: {
   readonly catId: CatId;
   readonly invocationId: string;
@@ -476,22 +458,32 @@ function createPresentationDeliveryAttempt(input: {
   readonly providerAdapterId: string;
   readonly omittedOpportunityIds: readonly string[];
   readonly memoryCuePromptService?: MemoryCueInvocationPromptResolver;
-  readonly asrPersonMemoryPromptService?: AsrPersonMemoryOpportunityPromptService;
-  readonly asrPersonMemoryReceipts: readonly AsrPersonMemoryPresentationReceipt[];
+  readonly lifecyclePresentation?: {
+    readonly hooks: HostTurnLifecycleHooks;
+    readonly plans: readonly PreparedLifecyclePresentation[];
+    readonly carrier?: InvocationLifecyclePresentation;
+    readonly signal: AbortSignal;
+  };
   readonly contextContinuity?: ContextContinuityHandshake;
   readonly telemetry?: {
     readonly generationReadyAtMs: number;
     recordDeliveryLatency(latencyMs: number): void;
     recordLedgerOutcome(outcome: string): void;
   };
-}): { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } {
+}): {
+  confirm(nativeInputEvidence?: string): Promise<AgentMessage[]>;
+  release(reason: string): Promise<void>;
+  providerPresentationSettled(): boolean;
+} {
   const promptGenerationId = input.attempt.promptGenerationId;
-  const evidenceRef = `context-delivery:${input.invocationId}:${promptGenerationId}`;
   let terminal: 'open' | 'confirmed' | 'released' = 'open';
 
+  let providerPresentationSettled = true;
   return {
-    async confirm(): Promise<AgentMessage[]> {
+    providerPresentationSettled: () => providerPresentationSettled,
+    async confirm(nativeInputEvidence?: string): Promise<AgentMessage[]> {
       if (terminal !== 'open') return [];
+      const evidenceRef = `context-delivery:${input.invocationId}:${promptGenerationId}${nativeInputEvidence ? `:${nativeInputEvidence}` : ''}`;
       terminal = 'confirmed';
       const providerReceivedAt = Date.now();
       const providerReceipt = mintDeliveryReceipt({
@@ -533,19 +525,23 @@ function createPresentationDeliveryAttempt(input: {
           ...rejected.map((item) => item.opportunityId),
         ]),
       ].filter((id) => !presentedOpportunityIds.has(id));
-      const presentedWriteOpportunities = commits.flatMap(({ envelope, outcome }) =>
-        outcome.committed && envelope.receipt.domain === 'write_opportunity' ? [envelope.receipt.receipt] : [],
-      );
-      const presentedWriteOpportunityIds = new Set(presentedWriteOpportunities.map((receipt) => receipt.opportunityId));
-      const omittedWriteOpportunities = input.asrPersonMemoryReceipts.filter(
-        (receipt) => !presentedWriteOpportunityIds.has(receipt.opportunityId),
-      );
       const messages: AgentMessage[] = [];
-      if (presented.length > 0 && input.memoryCuePromptService?.recordPresented) {
-        await input.memoryCuePromptService.recordPresented(presented, {
-          generationId: promptGenerationId,
-          evidenceRef,
-        });
+      const recordedCueDelivery =
+        presented.length > 0 &&
+        input.memoryCuePromptService?.recordPresented &&
+        (await input.memoryCuePromptService
+          .recordPresented(presented, {
+            generationId: promptGenerationId,
+            evidenceRef,
+          })
+          .then(
+            (result) => result !== false,
+            () => {
+              input.telemetry?.recordLedgerOutcome('cue_journal_unavailable');
+              return false;
+            },
+          ));
+      if (recordedCueDelivery) {
         messages.push({
           type: 'system_info',
           catId: input.catId,
@@ -578,18 +574,34 @@ function createPresentationDeliveryAttempt(input: {
           timestamp: Date.now(),
         });
       }
-      messages.push(
-        ...(await recordWriteOpportunityPresentation({
-          catId: input.catId,
-          invocationId: input.invocationId,
-          promptGenerationId,
+      const lifecycle = input.lifecyclePresentation;
+      if (lifecycle && input.contextContinuity) {
+        const observed = commits.flatMap(({ envelope, outcome }) =>
+          outcome.committed && envelope.receipt.domain === 'lifecycle_presentation' ? [envelope.receipt.receipt] : [],
+        );
+        const observation = {
+          generationId: promptGenerationId,
           evidenceRef,
-          ...(input.asrPersonMemoryPromptService ? { service: input.asrPersonMemoryPromptService } : {}),
-          ...(input.contextContinuity ? { continuity: input.contextContinuity } : {}),
-          delivered: presentedWriteOpportunities,
-          omitted: omittedWriteOpportunities,
-        })),
-      );
+          continuityDispositionRef: input.contextContinuity.disposition.evidenceRef,
+          occurredAt: Date.now(),
+        };
+        const delivered = await lifecycle.hooks.settleProviderPresentations(observed, observation, lifecycle.signal);
+        providerPresentationSettled = delivered.length === observed.length;
+        const omitted = lifecycle.plans.flatMap((prepared) => {
+          const present = new Set(
+            observed.filter((receipt) => receipt.prepared === prepared).map(({ opaqueRef }) => opaqueRef),
+          );
+          return [...prepared.plan.omitted, ...prepared.plan.offers.filter(({ opaqueRef }) => !present.has(opaqueRef))]
+            .filter(
+              ({ validFrom, expiresAt }) => observation.occurredAt >= validFrom && observation.occurredAt < expiresAt,
+            )
+            .map(({ opaqueRef }) => ({ prepared, opaqueRef }));
+        });
+        if (!lifecycle.signal.aborted && (delivered.length || omitted.length)) {
+          const notices = await lifecycle.carrier?.onSettled?.({ delivered, omitted, observation }).catch(() => []);
+          messages.push(...(notices ?? []));
+        }
+      }
       return messages;
     },
     async release(reason: string): Promise<void> {
@@ -1181,6 +1193,13 @@ async function syncAntigravityRuntimeMetadata(input: {
  * Shared dependencies for all cat invocations within one AgentRouter
  */
 export interface InvocationDeps {
+  readonly turnLifecycleHooks?: HostTurnLifecycleHooks;
+  readonly lifecycleDeliveryCursor?: import('../../stores/ports/DeliveryCursorStore.js').DeliveryCursorStore['getCursor'];
+  readonly searchConversationMessages?: (
+    input: import('@cat-cafe/shared').MessageSearchInput,
+    caller: { userId: string; threadId: string; triggerMessageId?: string },
+  ) => Promise<import('@cat-cafe/shared').MessageSearchResponse | null>;
+
   /** F337: tells a mid-turn machine sleep apart from a provider failure and waits for the lid to open. */
   readonly hostSleep?: {
     readonly readEvidence: import('./host-sleep/HostSleepEvidence.js').HostSleepEvidenceReader;
@@ -1218,10 +1237,7 @@ export interface InvocationDeps {
   readonly claudeCompactionHooks?: ClaudeCompactionHooksFactory;
   /** F296 B3b-2: shared admission/delivery state machine for dynamic prompt projections. */
   readonly presentationLedger?: Pick<PresentationLedger, 'reserve' | 'commit' | 'release'>;
-  /** F276 Wave 2 bridge: cross-invocation terminal truth consulted at opportunity admission. */
-  readonly writeOpportunityTerminalLedger?: import('../../../../memory/people/WriteOpportunityTerminalLedger.js').WriteOpportunityTerminalLedger;
-  /** F276 Wave 2 bridge: delivery evidence a later F276 tool callback is bound against. */
-  readonly writeOpportunityDeliveryStore?: import('../../../../memory/people/WriteOpportunityDeliveryStore.js').WriteOpportunityDeliveryStore;
+  readonly createAsrPersonMemoryPresentation?: typeof import('../../../../plugin/host-surface/memory/people/memory-people-presentation.js').createMemoryAsrPersonMemoryPresentation;
   readonly registry: InvocationRegistry;
   readonly sessionManager: SessionManager;
   readonly threadStore: IThreadStore | null;
@@ -1288,7 +1304,7 @@ export interface InvocationDeps {
   /** F312: lane-owned standing predicate for an unconsumed canonical Profile revision. */
   readonly profileCueOpportunitySource?: import('../../../../memory/cue/sources/ProfileMemoryCueSource.js').ProfileMemoryCueSource;
   /** F312: lane-owned temporal/subject predicate for one unconsumed F227 Event revision. */
-  readonly threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
+  readonly threadOverviewOpportunitySource?: import('../../../../plugin/host-surface/memory/cue/memory-thread-overview-provider.js').MemoryThreadOverviewCueSource;
   readonly eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
   /** F231 canonical owner used only to bind embedded L0 profile bytes to their source lifecycle. */
   readonly profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
@@ -1440,8 +1456,9 @@ export interface InvocationParams {
   /** Scope-free seeds are bound only after this child invocation id exists. */
   readonly contextSourceIngress?: ContextSourceIngress;
   readonly memoryCueOpportunitySeeds?: readonly MemoryCueOpportunitySeed[];
+  readonly lifecycleProviderPresentation?: InvocationLifecyclePresentation;
   /** F276 trial: source-only ASR scenes bound to their exact owner trigger message. */
-  readonly asrPersonMemoryScenes?: readonly import('../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js').BoundAsrPersonMemoryScene[];
+  readonly asrPersonMemoryScenes?: readonly import('./lifecycle/turn-source-signals.js').BoundAsrPersonMemoryScene[];
   /** Existing F260 prompt fragments retained when the corresponding subject cue resolves to zero. */
   readonly memoryCueLegacyFallbacks?: readonly {
     seed: MemoryCueOpportunitySeed;
@@ -1472,7 +1489,13 @@ function resolveInvocationMcpServerPath() {
 export async function prepareInvocationExecutionBinding(
   deps: Pick<
     InvocationDeps,
-    'threadStore' | 'profileRepository' | 'readOpeningCapsule' | 'resolveInvocationPluginMcpView' | 'apiUrl'
+    | 'threadStore'
+    | 'profileRepository'
+    | 'readOpeningCapsule'
+    | 'resolveInvocationPluginMcpView'
+    | 'turnLifecycleHooks'
+    | 'sessionChainStore'
+    | 'apiUrl'
   >,
   input: {
     catId: CatId;
@@ -1654,8 +1677,34 @@ export async function prepareInvocationExecutionBinding(
     (input.service?.injectsL0Natively?.() ||
       catConfig.clientId === 'opencode' ||
       binding.registeredAcpLaunch?.agyProfile !== undefined);
+  const sessionDeadline = AbortSignal.timeout(LIFECYCLE_HOOK_DEADLINES['session.init'].totalMs);
+  const sessionSignal = input.signal ? AbortSignal.any([input.signal, sessionDeadline]) : sessionDeadline;
+  const activeSession =
+    deps.turnLifecycleHooks && !isScopedMember
+      ? await preflightRace(
+          Promise.resolve(deps.sessionChainStore?.getActive(input.catId, input.threadId, input.userId)),
+          'session-lifecycle-snapshot',
+          sessionSignal,
+        ).catch(() => undefined)
+      : undefined;
+  const sessionFragments = isScopedMember
+    ? []
+    : ((await deps.turnLifecycleHooks?.collectSessionInit(
+        {
+          ownerUserId: input.userId,
+          catId: input.catId,
+          threadId: input.threadId,
+          sessionEpoch: activeSession?.seq ?? 0,
+          scope: 'owner',
+          existingFingerprints: {},
+        },
+        sessionSignal,
+      )) ?? []);
+  const hasSessionIdentity = sessionFragments.some(({ fragment }) => fragment.section === 'identity_context');
   const openingCapsule =
-    captureL0 && !isScopedMember ? ((await deps.readOpeningCapsule?.(input.userId)) ?? null) : null;
+    !hasSessionIdentity && captureL0 && !isScopedMember
+      ? ((await deps.readOpeningCapsule?.(input.userId)) ?? null)
+      : null;
   input.signal?.throwIfAborted();
   const currentThread = await captureThread();
   const workspaceChanged = (
@@ -1726,6 +1775,7 @@ export async function prepareInvocationExecutionBinding(
     ...(implementation ? { implementation } : {}),
     threadPreferences,
     ...(frozenL0Input ? { frozenL0Input } : {}),
+    ...(sessionFragments.length ? { sessionFragments: Object.freeze(sessionFragments) } : {}),
   };
   return Object.freeze({
     ...prepared,
@@ -2139,6 +2189,25 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let contextSourceDecision: ContextSourceDecision | undefined;
   const contextSourceBudget = new ContextSourceWorkBudget();
   let sourceRefreshRequired = false;
+  let lifecycleCollection: Promise<readonly PresentedLifecycleHookFragment[]> | undefined;
+  let lifecycleProviderPlans: readonly PreparedLifecyclePresentation[] = [];
+  let preparedLifecycleAttemptRef: string | undefined;
+  let lifecyclePayload: TurnInitPayload | undefined;
+  let lifecycleDeadlineAt = 0;
+  let lifecycleAssistantMessageRef: string | undefined;
+  let lifecycleUsage: { inputTokens?: number; outputTokens?: number } | undefined;
+  let lifecycleFragments: readonly PresentedLifecycleHookFragment[] = [];
+  let sentLifecycleFragments: readonly PresentedLifecycleHookFragment[] = [];
+  let submittedLifecycle:
+    | {
+        readonly generationId: string;
+        readonly wireBody: string;
+        readonly needsTransportAck: boolean;
+        readonly fragments: readonly PresentedLifecycleHookFragment[];
+      }
+    | undefined;
+  let confirmedLifecycleFragments: readonly PresentedLifecycleHookFragment[] = [];
+  let lifecycleSourceWithdrawn = false;
   const invalidSourceKeys = new Set<string>();
   let memoryCuePresentationEnvelopes: readonly InvocationPresentationEnvelope[] = [];
   let omittedMemoryCueOpportunityIds: readonly string[] = [];
@@ -2327,6 +2396,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   .then(async (opening) => {
                     if (!opening || (item.validateCurrent && !(await item.validateCurrent()))) return false;
                     const source = await overview.read({
+                      scope: serverScope,
+                      signal,
                       ownerUserId: userId,
                       consumerCatId: catId,
                       anchor: event.sourceAnchor,
@@ -2413,37 +2484,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
     presentation.confirmAssembled([...confirmed]);
   };
-  const asrPersonMemoryPromptService = new AsrPersonMemoryOpportunityPromptService({
-    ...(deps.writeOpportunityTerminalLedger ? { terminalLedger: deps.writeOpportunityTerminalLedger } : {}),
-    ...(deps.writeOpportunityDeliveryStore ? { deliveryStore: deps.writeOpportunityDeliveryStore } : {}),
-  });
-  let asrPersonMemoryReceipts: readonly AsrPersonMemoryPresentationReceipt[] = [];
-  let asrPersonMemoryPresentationEnvelopes: readonly InvocationPresentationEnvelope[] = [];
-  const resolveAsrPersonMemoryOpportunities = async (
-    continuity: ContextContinuityHandshake | undefined,
-  ): Promise<void> => {
-    asrPersonMemoryReceipts = [];
-    asrPersonMemoryPresentationEnvelopes = [];
-    if (!continuity || !params.asrPersonMemoryScenes?.length) return;
-    // Ledger-aware: suppresses generations already judged in an earlier invocation and lineages
-    // killed by correct/forget/scope-revoke. With either authority store absent, the prompt is
-    // withheld so the cat is never shown a disposition ref that its callback cannot bind.
-    const resolution = await asrPersonMemoryPromptService.resolveForInvocation({
-      candidates: params.asrPersonMemoryScenes,
-      serverScope: { ownerUserId: userId, threadId, consumerCatId: catId },
-      continuity,
-      now: Date.now(),
-    });
-    asrPersonMemoryReceipts = resolution.presentationReceipts;
-    if (resolution.promptSegment && resolution.presentationEnvelopes.length === 0) {
-      throw new Error('write_opportunity_presentation_envelope_unavailable');
-    }
-    asrPersonMemoryPresentationEnvelopes = resolution.presentationEnvelopes.map((envelope) => ({
-      ...envelope,
-      receipt: { domain: 'write_opportunity' as const, receipt: envelope.receipt },
-    }));
-  };
-
+  const lifecycleProviderPresentation: InvocationLifecyclePresentation | undefined =
+    params.lifecycleProviderPresentation ??
+    deps.createAsrPersonMemoryPresentation?.({ candidates: params.asrPersonMemoryScenes ?? [] });
   const auditLog = getEventAuditLog();
   const promptDigest = createPromptDigest([prompt, ...invocationPromptAdditions].filter(Boolean).join('\n'));
   const startTime = executionStartedAt;
@@ -2722,21 +2765,38 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       });
     }
   }
-  let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
+  let presentationDelivery: ReturnType<typeof createPresentationDeliveryAttempt> | undefined;
+  let submittedPresentation:
+    | {
+        generationId: string;
+        wireBody: string;
+        delivery: ReturnType<typeof createPresentationDeliveryAttempt>;
+        hold?: InvocationPresentationHold;
+        confirmation?: Promise<AgentMessage[]>;
+        drained?: boolean;
+      }
+    | undefined;
+  const resetSubmittedPresentation = () => {
+    submittedPresentation?.hold?.release();
+    submittedPresentation = undefined;
+  };
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
   let requestGenerationRecorder: ReturnType<typeof createRequestGenerationRecorder> | undefined;
   let currentRequestGenerationCommit: ProviderRequestGenerationCommitV1 | undefined;
   let currentRequestGenerationSettled = false;
   let previousLiveGeneration: { commit: ProviderRequestGenerationCommitV1 | undefined; settled: boolean } | undefined;
-  const observeCurrentRequestGeneration = async (message: AgentMessage): Promise<void> => {
-    if (!requestGenerationRecorder || !currentRequestGenerationCommit || currentRequestGenerationSettled) return;
+  const observeCurrentRequestGeneration = async (message: AgentMessage): Promise<boolean> => {
+    const providerEvidence =
+      isProviderEvidenceMessage(message) && (message.type !== 'text' || Boolean(message.content));
+    if (!requestGenerationRecorder) return providerEvidence;
+    if (!currentRequestGenerationCommit || currentRequestGenerationSettled) return false;
     const metadata = message.metadata as Record<string, unknown> | undefined;
     const telemetryUsage = toToolSurfaceUsage(metadata?.usage);
     // Locally synthesized warnings/errors/end events are not evidence that the
     // request reached the provider; they must not mint an `invoked` stage.
-    if (!isProviderEvidenceMessage(message)) {
+    if (!providerEvidence) {
       if (telemetryUsage) requestGenerationRecorder.recordUsage(currentRequestGenerationCommit, telemetryUsage);
-      return;
+      return false;
     }
     try {
       await requestGenerationRecorder.recordObserved(currentRequestGenerationCommit, {
@@ -2745,11 +2805,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ...(typeof metadata?.model === 'string' ? { model: metadata.model } : {}),
         ...(telemetryUsage ? { usage: telemetryUsage } : {}),
       });
+      return true;
     } catch (error) {
       log.error(
         { invocationId, generationOrdinal: currentRequestGenerationCommit.generationOrdinal, error },
         'Failed to persist request-generation observation',
       );
+      return false;
     }
   };
   const terminateCurrentRequestGeneration = async (
@@ -2918,6 +2980,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           startedAt: executionStartedAt,
         })
       : undefined;
+    lifecycleAssistantMessageRef = lifecycleAdmission?.responseMessageId;
 
     // F22 R2 P1-1 + durable child truth: expose the exact child identity only
     // after its running record exists. Keeping this yield inside the outer try
@@ -4198,6 +4261,92 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
       }
     };
+    const collectTurnFragments = async (preparation?: ProviderPreparation) => {
+      const hooks = deps.turnLifecycleHooks;
+      if (!hooks || !originTriggerMessageId || !deps.messageStore || isScopedMember) return [];
+      const budget = LIFECYCLE_HOOK_DEADLINES['turn.init'].totalMs;
+      lifecycleDeadlineAt = preparation?.deadline ?? performance.now() + budget;
+      const remaining = Math.max(0, Math.ceil(lifecycleDeadlineAt - performance.now()));
+      const initiationSignal = AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
+      const [source, delivered] = await preflightRace(
+        Promise.all([
+          deps.messageStore.getById(originTriggerMessageId),
+          deps.lifecycleDeliveryCursor?.(userId, catId, threadId),
+        ]),
+        'turn-lifecycle-snapshot',
+        initiationSignal,
+      ).catch(() => [undefined, undefined] as const);
+      if (!source || messageFrom(source).kind !== 'user' || source.userId !== userId || source.threadId !== threadId) {
+        return [];
+      }
+      const dispatch = source.lifecycle?.dispatchRefs?.find(({ targetId }) => targetId === catId);
+      if (dispatch && (dispatch.phase === 'settled' || dispatch.statusMessageId !== lifecycleAssistantMessageRef)) {
+        return [];
+      }
+      if (!source.lifecycle && delivered) {
+        const currentCursor = await preflightRace(
+          Promise.resolve(deps.messageStore.canonicalizeCursor?.(source.id, threadId) ?? cursorFor(source)),
+          'turn-lifecycle-cursor',
+          initiationSignal,
+        ).catch(() => null);
+        if (!currentCursor || compareCursors(delivered, currentCursor) >= 0) return [];
+      }
+      lifecyclePayload = {
+        invocationId,
+        ownerUserId: userId,
+        catId,
+        threadId,
+        sessionEpoch: contextEpochDecision?.contextEpoch ?? 0,
+        triggerMessage: { id: source.id, text: source.content.slice(0, LIFECYCLE_TRIGGER_CHAR_LIMIT), origin: 'human' },
+        recentMessageRefs: [],
+        turnSignals: {
+          sourceScenes:
+            params.asrPersonMemoryScenes?.filter(
+              (entry) => entry.source.threadId === threadId && entry.source.sourceMessageId === source.id,
+            ) ?? [],
+        },
+        presentationBudget: { maxChars: 12_000, maxFragments: 6 },
+      };
+      if (!preparation) return hooks.collectTurnInit(lifecyclePayload, initiationSignal);
+      const collected = await hooks.collectTurnInitWithPresentation(lifecyclePayload, preparation, initiationSignal);
+      preparedLifecycleAttemptRef = preparation.attemptRef;
+      lifecycleProviderPlans = collected.presentations;
+      return collected.fragments;
+    };
+    const collectLifecycleForGeneration = async (): Promise<void> => {
+      lifecycleProviderPlans = [];
+      if (nativeAuthContinuation || params.liveCompanion || lifecycleSourceWithdrawn) return;
+      const lifecycle = lifecycleProviderPresentation;
+      const hooks = deps.turnLifecycleHooks;
+      const continuity = contextContinuityHandshake;
+      const scope = {
+        ownerUserId: userId,
+        threadId,
+        catId,
+        invocationId,
+        sessionEpoch: contextEpochDecision?.contextEpoch ?? 0,
+      };
+      const preparation =
+        hooks?.hasProviderPresentation() && continuity && !isScopedMember
+          ? {
+              attemptRef: randomUUID(),
+              deadline: performance.now() + LIFECYCLE_HOOK_DEADLINES['turn.init'].totalMs,
+              sourceFacts: lifecycle?.sourceFacts(scope, continuity),
+            }
+          : undefined;
+      lifecycleCollection ??= collectTurnFragments(preparation);
+      lifecycleFragments = await lifecycleCollection;
+      if (preparation && hooks && preparedLifecycleAttemptRef !== preparation.attemptRef) {
+        const left = Math.max(0, Math.ceil(preparation.deadline - performance.now()));
+        const prepareSignal = AbortSignal.any([signal, AbortSignal.timeout(left)]);
+        lifecycleProviderPlans = await hooks.prepareProviderPresentations(
+          scope,
+          { maxChars: 12_000, maxFragments: 6 },
+          preparation,
+          prepareSignal,
+        );
+      }
+    };
     const applyEpochScopedPrompt = async (): Promise<void> => {
       const promptBuiltForEpoch = await applyContextPromptFactory();
       await resolveRoutingContextProjection();
@@ -4214,7 +4363,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
       await resolveInvocationMemoryCues();
       resolveEntityNudgePresentation();
-      await resolveAsrPersonMemoryOpportunities(contextContinuityHandshake);
+      await collectLifecycleForGeneration();
     };
 
     // Reuse only a successfully delivered prefix with the same content and native coordinate.
@@ -4234,9 +4383,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const identityKey = sessionIdentityKey(userId, catId, threadId);
     if (forceReinjection) _staticIdentityDigest.delete(identityKey);
     const identityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : sessionId;
+    const frozenSessionFragments = frozenExecutionBinding.sessionFragments ?? [];
+    let sessionFragmentsForGeneration = frozenSessionFragments.filter(({ lifetime }) => !lifetime.aborted);
     let appliedIdentityCoordinate = identityCoordinate;
     const staticIdentityDigest = createHash('sha256')
       .update(params.systemPrompt ?? '')
+      .update(JSON.stringify(sessionFragmentsForGeneration.map(({ fragment }) => [fragment.id, fragment.fingerprint])))
       .digest('hex');
     const previousStaticIdentity = _staticIdentityDigest.get(identityKey);
     const staticIdentityChanged =
@@ -4296,6 +4448,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         prompt,
         firstReplyNamingInstruction,
         ...invocationPromptAdditions,
+        ...(includeSystemPrompt ? sessionFragmentsForGeneration.map(({ fragment }) => fragment.text) : []),
+        ...sentLifecycleFragments.map(({ fragment }) => fragment.text),
         ...presentationSegments,
       ]
         .filter(Boolean)
@@ -4336,9 +4490,32 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ? deps.transcriptWriter
         : undefined;
     const prepareCurrentPresentationDelivery = async (): Promise<void> => {
+      resetSubmittedPresentation();
+      sessionFragmentsForGeneration =
+        injectSystemPrompt && !nativeAuthContinuation
+          ? frozenSessionFragments.filter(({ lifetime }) => !lifetime.aborted)
+          : [];
+      sentLifecycleFragments = nativeAuthContinuation
+        ? []
+        : lifecycleFragments.filter(({ binding }) => !binding.lifetime.aborted);
       const envelopes = nativeAuthContinuation
         ? []
-        : [...memoryCuePresentationEnvelopes, ...asrPersonMemoryPresentationEnvelopes];
+        : [
+            ...memoryCuePresentationEnvelopes,
+            ...lifecycleProviderPlans.flatMap((prepared): InvocationPresentationEnvelope[] =>
+              prepared.plan.offers.map(({ opaqueRef, envelope }) => {
+                const receipt = { prepared, opaqueRef };
+                const audit = lifecycleProviderPresentation?.describeOffer?.(receipt);
+                return {
+                  ...envelope,
+                  receipt: { domain: 'lifecycle_presentation', receipt, audit },
+                  validateCurrent: async () =>
+                    !prepared.binding.lifetime.aborted &&
+                    (lifecycleProviderPresentation?.validateOffer?.(receipt) ?? true),
+                };
+              }),
+            ),
+          ];
       const attempt = await prepareProviderPresentationAttempt({
         envelopes,
         ...(deps.presentationLedger ? { ledger: deps.presentationLedger } : {}),
@@ -4391,8 +4568,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           : 'unknown:unknown',
         omittedOpportunityIds: nativeAuthContinuation ? [] : omittedMemoryCueOpportunityIds,
         ...(deps.memoryCuePromptService ? { memoryCuePromptService: deps.memoryCuePromptService } : {}),
-        asrPersonMemoryPromptService,
-        asrPersonMemoryReceipts: nativeAuthContinuation ? [] : asrPersonMemoryReceipts,
+        ...(lifecycleProviderPlans.length > 0 && deps.turnLifecycleHooks && !nativeAuthContinuation
+          ? {
+              lifecyclePresentation: {
+                hooks: deps.turnLifecycleHooks,
+                plans: lifecycleProviderPlans,
+                carrier: lifecycleProviderPresentation,
+                signal,
+              },
+            }
+          : {}),
         ...(contextContinuityHandshake ? { contextContinuity: contextContinuityHandshake } : {}),
         telemetry: {
           generationReadyAtMs,
@@ -4477,7 +4662,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 }
               : {}),
             snapshot: () => {
-              const presentations = requestGenerationPresentations(currentPresentationAttempt);
+              const presentations: RequestGenerationPresentationV1[] = [
+                ...requestGenerationPresentations(currentPresentationAttempt),
+                ...sentLifecycleFragments.map(({ binding }) => ({
+                  owner: binding.pluginId,
+                  kind: 'runtime_context' as const,
+                  sourceRefs: [
+                    { owner: 'runtime_context' as const, ref: `plugin:${binding.pluginId}/${binding.contributionId}` },
+                  ],
+                  decision: 'admitted' as const,
+                })),
+              ];
               const messageSourceRefs = requestGenerationMessageSourceRefs({
                 threadId,
                 invocationId,
@@ -4875,6 +5070,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           [GENAI_SYSTEM]: providerSystem,
           [GENAI_MODEL]: modelBucket,
           [OPERATION_NAME]: 'invoke',
+        };
+        lifecycleUsage = {
+          inputTokens: msg.metadata.usage.inputTokens,
+          outputTokens: msg.metadata.usage.outputTokens,
         };
         if (msg.metadata.usage.inputTokens) {
           tokenUsage.add(msg.metadata.usage.inputTokens, { ...tokenAttrs, [STATUS]: 'input' });
@@ -6287,6 +6486,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 throw new HostProviderLaunchRejected('session_identity_changed_before_provider_entry');
             }
           : undefined;
+      const confirmPresentationColdConsumed = async () => {
+        if (!contextEpochDecision || !deps.contextEpochOwner?.confirmColdConsumed) return;
+        await deps.contextEpochOwner
+          .confirmColdConsumed({
+            userId,
+            catId,
+            threadId,
+            contextEpoch: contextEpochDecision.contextEpoch,
+          })
+          .catch(() => undefined);
+      };
       const options: AgentServiceOptions = {
         hostSessionId: activeSessionRecordForResume?.id,
         ...(sessionId ? { sessionId } : {}),
@@ -6294,6 +6504,61 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ...(requiresStrictSavedResume && assertSessionBindingCurrent ? { assertSessionBindingCurrent } : {}),
         onRecallInputUpdate,
         onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
+        ...(deps.turnLifecycleHooks
+          ? {
+              onProviderInputDelivered: async ({ request, body, deliveryId }) => {
+                if (
+                  signal.aborted ||
+                  (requestGenerationRecorder &&
+                    currentRequestGenerationCommit?.requestGenerationId !== request.requestGenerationId)
+                )
+                  return;
+                const lifecycle = submittedLifecycle;
+                const presentation = submittedPresentation;
+                const hasLifecycle =
+                  lifecycle?.needsTransportAck &&
+                  lifecycle.wireBody === body &&
+                  lifecycle.generationId === request.requestGenerationId;
+                const hasPresentation =
+                  presentation?.wireBody === body &&
+                  presentation.delivery === presentationDelivery &&
+                  presentation.generationId === request.requestGenerationId;
+                if (!hasLifecycle && !hasPresentation) return;
+                const evidenceRef = `provider_input:${invocationId}:${request.generationOrdinal}:${deliveryId}`;
+                const generationCurrent = () =>
+                  !signal.aborted &&
+                  (!requestGenerationRecorder ||
+                    currentRequestGenerationCommit?.requestGenerationId === request.requestGenerationId);
+                try {
+                  await requestGenerationRecorder?.recordObserved(request, { evidenceRef });
+                  if (!generationCurrent()) return;
+                  if (hasLifecycle && submittedLifecycle === lifecycle)
+                    confirmedLifecycleFragments = lifecycle.fragments;
+                  if (hasPresentation && submittedPresentation === presentation) {
+                    presentation.confirmation ??= (async () => {
+                      await confirmPresentationColdConsumed();
+                      if (!generationCurrent() || submittedPresentation !== presentation) return [];
+                      const messages = await presentation.delivery.confirm(`provider_input:${deliveryId}`);
+                      presentation.hold?.settle(
+                        generationCurrent() &&
+                          submittedPresentation === presentation &&
+                          presentation.delivery.providerPresentationSettled(),
+                      );
+                      return messages;
+                    })().catch((error: unknown) => {
+                      presentation.hold?.settle(false);
+                      log.error({ invocationId, error }, 'Failed to persist provider-confirmed presentation');
+                      return [];
+                    });
+                    await presentation.confirmation;
+                  }
+                } catch (error) {
+                  if (hasPresentation) presentation.hold?.settle(false);
+                  log.error({ invocationId, error }, 'Failed to persist provider input observation');
+                }
+              },
+            }
+          : {}),
         ...(params.liveCompanion
           ? {
               onLiveInputOutcome: async (receipt: import('../../types.js').LiveProviderInputOutcome) => {
@@ -6318,11 +6583,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           : {}),
         ...(generationRecorder ||
         entityNudgePromptPresentation ||
+        deps.turnLifecycleHooks ||
         deps.memoryCuePromptService ||
         deferKimiPromptCoverage
           ? {
               beforeProviderLaunch: async (prepared) => {
                 signal?.throwIfAborted();
+                resetSubmittedPresentation();
                 if (
                   nativeAuthContinuation &&
                   (!('body' in prepared.message) || prepared.message.body !== NATIVE_AUTH_CONTINUATION_PROMPT)
@@ -6430,6 +6697,83 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   confirmEntityNudgePresentation('body' in prepared.message ? prepared.message.body : undefined);
                 }
                 if (deferKimiPromptCoverage) await bindCurrentPromptCoverage();
+                if (
+                  !liveFollowup &&
+                  !isContextContinuation &&
+                  !nativeAuthContinuation &&
+                  sessionFragmentsForGeneration.some(({ lifetime }) => lifetime.aborted)
+                ) {
+                  sourceRefreshRequired = true;
+                  throw new Error('session_contribution_withdrawn_before_provider');
+                }
+                if (
+                  !liveFollowup &&
+                  !isContextContinuation &&
+                  !nativeAuthContinuation &&
+                  lifecyclePayload &&
+                  deps.turnLifecycleHooks &&
+                  sentLifecycleFragments.length > 0
+                ) {
+                  const remaining = Math.ceil(lifecycleDeadlineAt - performance.now());
+                  const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, remaining))]);
+                  const current =
+                    remaining <= 0
+                      ? []
+                      : await preflightRace(
+                          deps.turnLifecycleHooks.revalidateTurnFragments(
+                            lifecyclePayload,
+                            sentLifecycleFragments,
+                            sourceSignal,
+                            lifecycleDeadlineAt,
+                          ),
+                          'turn-lifecycle-source-freshness',
+                          sourceSignal,
+                        ).catch(() => []);
+                  if (current.length !== sentLifecycleFragments.length) {
+                    lifecycleSourceWithdrawn = true;
+                    lifecycleFragments = current;
+                    sourceRefreshRequired = true;
+                    throw new Error('lifecycle_contribution_withdrawn_before_provider');
+                  }
+                }
+                const submittedMessage =
+                  !liveFollowup && !isContextContinuation && !nativeAuthContinuation && 'body' in prepared.message
+                    ? prepared.message
+                    : undefined;
+                const exactBody =
+                  submittedMessage && submittedMessage.body === (submittedMessage.carrierPrefix ?? '') + effectivePrompt
+                    ? submittedMessage.body
+                    : undefined;
+                submittedLifecycle =
+                  exactBody !== undefined && sentLifecycleFragments.length > 0
+                    ? {
+                        generationId: committed.requestGenerationId,
+                        wireBody: exactBody,
+                        needsTransportAck: prepared.inputDeliveryEvidence === 'transport_ack',
+                        fragments: sentLifecycleFragments,
+                      }
+                    : undefined;
+                if (
+                  !liveFollowup &&
+                  !isContextContinuation &&
+                  !nativeAuthContinuation &&
+                  prepared.inputDeliveryEvidence === 'transport_ack' &&
+                  lifecycleProviderPlans.length > 0 &&
+                  presentationDelivery
+                ) {
+                  const offered = (currentPresentationAttempt?.admitted ?? []).flatMap(({ envelope }) =>
+                    envelope.receipt.domain === 'lifecycle_presentation' ? [envelope.receipt.receipt] : [],
+                  );
+                  if (offered.length > 0) {
+                    if (exactBody === undefined) throw new Error('provider_presentation_prepared_prompt_not_exact');
+                    submittedPresentation = {
+                      generationId: committed.requestGenerationId,
+                      wireBody: exactBody,
+                      delivery: presentationDelivery,
+                      hold: lifecycleProviderPresentation?.holdDelivery?.(offered, signal),
+                    };
+                  }
+                }
                 return committed;
               },
             }
@@ -6635,7 +6979,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (!projected) continue;
           msg = projected;
         }
-        if (currentRequestGenerationCommit) await observeCurrentRequestGeneration(msg);
+        if (currentRequestGenerationCommit || submittedLifecycle) {
+          const observed = await observeCurrentRequestGeneration(msg);
+          if (
+            observed &&
+            submittedLifecycle &&
+            !submittedLifecycle.needsTransportAck &&
+            (!requestGenerationRecorder ||
+              submittedLifecycle.generationId === currentRequestGenerationCommit?.requestGenerationId)
+          ) {
+            confirmedLifecycleFragments = submittedLifecycle.fragments;
+          }
+        }
         if (awaitingKimiPromptExposure && isUserVisibleSessionOutput(msg)) {
           await exposeCurrentPromptMessages();
           await acknowledgeProjectedSeenCursor?.();
@@ -6942,6 +7297,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
 
+        const ackPresentation =
+          submittedPresentation?.delivery === presentationDelivery ? submittedPresentation : undefined;
+        if (ackPresentation?.confirmation && !ackPresentation.drained) {
+          ackPresentation.drained = true;
+          for (const receipt of await ackPresentation.confirmation) {
+            for await (const out of streamProcessedOutputs(receipt)) yield out;
+          }
+        }
         if (isSubstantiveProviderOutput(msg)) {
           // Substantive output means the provider accepted a generation, so one
           // must exist. If it does not, the fence was bypassed — fail rather
@@ -6953,24 +7316,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           // F296 B4 (Sol review): the cold is consumed here — after the provider
           // accepted the generation — not at resolve time. Failure and release
           // paths must leave it unconsumed so the next projection is cold again.
-          if (contextEpochDecision && deps.contextEpochOwner?.confirmColdConsumed) {
-            try {
-              await deps.contextEpochOwner.confirmColdConsumed({
-                userId,
-                catId,
-                threadId,
-                contextEpoch: contextEpochDecision.contextEpoch,
-              });
-            } catch {
-              // An extra cold rebuild is the safe failure direction; never fail a
-              // delivery that already reached the provider.
+          if (!ackPresentation) {
+            await confirmPresentationColdConsumed();
+            const confirmed = await presentationDelivery.confirm();
+            for (const receipt of confirmed) {
+              for await (const out of streamProcessedOutputs(receipt)) yield out;
             }
-          }
-          // Confirm only after substantive provider output. A retired epoch is a
-          // bounded commit outcome, not a reason to suppress the provider message.
-          const confirmed = await presentationDelivery.confirm();
-          for (const receipt of confirmed) {
-            for await (const out of streamProcessedOutputs(receipt)) yield out;
           }
         }
 
@@ -7273,7 +7624,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (!usesProviderContinuityPreflight) {
             await resolveContextEpoch();
             await applyContextPromptFactory();
-            await resolveAsrPersonMemoryOpportunities(contextContinuityHandshake);
+            await collectLifecycleForGeneration();
           }
         }
         if (!usesProviderContinuityPreflight) await prepareCurrentPresentationDelivery();
@@ -7383,6 +7734,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           yield out;
         }
       }
+      resetSubmittedPresentation();
       await presentationDelivery?.release('provider_attempt_ended_without_delivery');
       break;
     }
@@ -7536,6 +7888,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               : 'unknown',
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
+    resetSubmittedPresentation();
     await presentationDelivery?.release('invocation_finalized_without_delivery');
     if (providerTeardownUnconfirmed) void settleLateAcpCarrier();
     if (deps.turnExecutionStore && ownsTurnExecution && (!providerTeardownUnconfirmed || windowsHostScope)) {
@@ -7770,6 +8123,29 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F152: Record invocation duration and decrement active count
     const finalDurationMs = Date.now() - startTime;
+    if (!isScopedMember && originTriggerMessageId && !providerTeardownUnconfirmed) {
+      deps.turnLifecycleHooks?.emitTurnEnded(
+        {
+          invocationId,
+          ownerUserId: userId,
+          catId,
+          threadId,
+          status:
+            (callerSignal?.aborted || hadProviderCancellation) && !timedOut
+              ? 'cancelled'
+              : turnExecutionCompletedSuccessfully
+                ? 'completed'
+                : 'failed',
+          userMessageRef: originTriggerMessageId,
+          ...(turnExecutionCompletedSuccessfully && lifecycleAssistantMessageRef
+            ? { assistantMessageRef: lifecycleAssistantMessageRef }
+            : {}),
+          ...(lifecycleUsage ? { usage: lifecycleUsage } : {}),
+          durationMs: finalDurationMs,
+        },
+        confirmedLifecycleFragments,
+      );
+    }
     const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete;
     const otelStatus = hadError || wasAbortedWithoutError ? 'error' : 'ok';
     const otelAttrs = { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke', [STATUS]: otelStatus };

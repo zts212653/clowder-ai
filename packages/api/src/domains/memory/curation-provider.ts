@@ -21,9 +21,8 @@ import { sessionImplementationKey } from '../cats/services/agents/session-contra
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
 import type { AgentServiceOptions } from '../cats/services/types.js';
 import { resolveRuntimeMemberSessionRef } from '../plugin/declared/agent-adapter-official-clients.js';
-import { lunaReadOnlyToolPolicy } from './curation/LunaNativeRun.js';
+import { type CurationProvider, lunaReadOnlyToolPolicy } from './curation/LunaNativeRun.js';
 import { invokeLunaPlugin, type LunaPluginExecution } from './curation/LunaPluginExecution.js';
-import type { CurationProvider } from './LunaCurationClient.js';
 
 export function resolveRuntimeCurationProvider(
   projectRoot: string,

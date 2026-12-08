@@ -7,11 +7,14 @@ export interface MemoryDataLocations {
   readonly globalDbPath: string;
   readonly tasteProjectRoot?: string;
   readonly tasteOwnerUserId?: string;
+  readonly diaryOwnerUserId?: string;
   readonly tastePublisherName?: string;
   readonly projectIndex?: {
+    readonly homeProjectPath?: string;
     readonly docsRoot: string;
     readonly ownerUserId: string;
     readonly publishedRoot?: string;
+    readonly roadmapPath?: string;
     readonly transcriptDataDir?: string;
     readonly excludes?: string[];
     readonly onIndexed?: () => void;

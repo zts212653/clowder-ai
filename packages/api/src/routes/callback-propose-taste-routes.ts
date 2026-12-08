@@ -1,10 +1,12 @@
 /** Cat-authenticated F221 proposal admission; original owner approval remains the only writer. */
 import { generateProposalId, type TasteProposal } from '@cat-cafe/shared';
+import { tasteProposalCaptureResultSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { TasteMemoryLifecycleStore } from '../domains/memory/taste/TasteMemoryLifecycleStore.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { TasteRepository } from '../domains/taste/services/TasteRepository.js';
 import { eligibleTasteOrigin, readTasteProposalOrigin } from '../domains/taste/services/taste-proposal-source.js';
 import type { ITasteProposalStore } from '../domains/taste/stores/ports/TasteProposalStore.js';
@@ -21,6 +23,7 @@ import { publishTasteProposal } from './wave2-proposal-publication.js';
 type CallbackRecord = NonNullable<ReturnType<typeof requireCallbackAuth>>;
 
 export interface ProposeTasteDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   registry: InvocationRegistry;
   tasteProposalStore: ITasteProposalStore;
   socketManager: SocketManager;
@@ -41,6 +44,47 @@ export const callbackProposeTasteRoutes: FastifyPluginAsync<ProposeTasteDeps> = 
     if (!(await opts.registry.isLatest(record.invocationId))) return { status: 'stale_ignored' };
     const origin = await resolveInvocationOrigin(record, opts.messageStore);
     if (typeof origin !== 'string') return reply.status(origin.statusCode).send(origin.body);
+    if (opts.provider) {
+      const assertOpen = () => {
+        if (request.raw.aborted || reply.raw.destroyed) throw new Error('Taste callback request closed');
+      };
+      const assertCurrent = async () => {
+        assertOpen();
+        const current = await opts.registry.verify(record.invocationId, record.callbackToken);
+        if (
+          !current.ok ||
+          current.record.catId !== record.catId ||
+          current.record.userId !== record.userId ||
+          current.record.threadId !== record.threadId ||
+          (current.record.originTriggerMessageId ?? current.record.a2aTriggerMessageId) !== origin ||
+          !(await opts.registry.isLatest(record.invocationId))
+        )
+          throw new Error('Taste callback authorization changed');
+        assertOpen();
+      };
+      const outcome = await opts.provider.attempt(
+        { operation: 'taste.propose', input: parsed.data },
+        {
+          catId: record.catId,
+          userId: record.userId,
+          threadId: record.threadId,
+          invocationId: record.invocationId,
+          ownerAuthProvenance: record.ownerAuthProvenance,
+          originTriggerMessageId: origin,
+          memoryTasteCapture: { input: parsed.data, originMessageId: origin },
+          assertCurrent,
+          assertWriteCurrent: assertOpen,
+        },
+      );
+      if (outcome.status === 'failed') return reply.status(503).send({ error: 'Taste proposal unavailable' });
+      const result = tasteProposalCaptureResultSchema.parse(outcome.value);
+      if ('statusCode' in result) {
+        const { statusCode, retryAfter, ...body } = result;
+        if (retryAfter) reply.header('retry-after', retryAfter);
+        return reply.code(statusCode).send(body);
+      }
+      return result;
+    }
     return submitTasteProposal(record, parsed.data, origin, opts, reply);
   });
 };

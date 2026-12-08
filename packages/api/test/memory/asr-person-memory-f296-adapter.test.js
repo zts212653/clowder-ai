@@ -12,7 +12,9 @@ import {
 import { InMemoryContextEpochStore } from '../../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { MemoryContractTrialTraceBuffer } from '../../dist/domains/memory/people/AsrPersonMemoryContractTrial.js';
 import { AsrPersonMemoryOpportunityPromptService } from '../../dist/domains/memory/people/AsrPersonMemoryOpportunityPromptService.js';
+import { resolveWriteOpportunityDispositionBinding } from '../../dist/domains/memory/people/WriteOpportunityDispositionBinding.js';
 import { estimateTokens } from '../../dist/utils/token-counter.js';
+import { asrPersonMemoryPresentationFixture } from '../helpers/asr-person-memory-presentation-fixture.js';
 import { memorySceneFixture } from './asr-person-memory-contract-fixture.js';
 
 const CODEX_EXEC = {
@@ -253,7 +255,7 @@ describe('ASR → F276 F296 adapter', () => {
       },
     };
     const deps = {
-      ...dispositionAuthority(),
+      ...asrPersonMemoryPresentationFixture(dispositionAuthority()),
       registry: {
         create: async () => ({ invocationId: 'inv-asr-f276', callbackToken: 'token-asr-f276' }),
         verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
@@ -265,7 +267,7 @@ describe('ASR → F276 F296 adapter', () => {
         resolveWorkingDirectory: () => '/tmp/test',
       },
       threadStore: null,
-      apiUrl: 'http://127.0.0.1:3004',
+      apiUrl: 'file:///isolated-asr-fixture/',
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       presentationLedger: presentationLedger(),
     };
@@ -329,7 +331,7 @@ describe('ASR → F276 F296 adapter', () => {
       },
     };
     const deps = {
-      ...dispositionAuthority(),
+      ...asrPersonMemoryPresentationFixture(dispositionAuthority()),
       registry: {
         create: async () => ({ invocationId: 'inv-asr-app-server', callbackToken: 'token-asr-app-server' }),
         verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
@@ -341,7 +343,7 @@ describe('ASR → F276 F296 adapter', () => {
         resolveWorkingDirectory: () => '/tmp/test',
       },
       threadStore: null,
-      apiUrl: 'http://127.0.0.1:3004',
+      apiUrl: 'file:///isolated-asr-fixture/',
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       presentationLedger: presentationLedger(),
     };
@@ -369,6 +371,104 @@ describe('ASR → F276 F296 adapter', () => {
     assert.match(receipts[0].continuityDispositionRef, /codex:app_server:fresh:no_prior_session$/);
   });
 
+  for (const matched of [true, false]) {
+    it('binds same-turn F296 only after the exact App Server input receipt: ' + matched, async () => {
+      const now = Date.now();
+      const scene = await sceneAt(now);
+      const { opportunityId, dedupeLineage, generation } = scene.opportunity;
+      const ref = { opportunityId, dedupeLineage, generation };
+      const invocationId = 'inv-asr-native-read';
+      const ownerUserId = 'owner-1';
+      const authority = dispositionAuthority();
+      let delivered = null;
+      authority.writeOpportunityDeliveryStore.recordDelivered = async (record) => {
+        delivered = record;
+      };
+      authority.writeOpportunityDeliveryStore.get = async () => delivered;
+      authority.writeOpportunityDeliveryStore.listInvocationOpportunityIds = async () =>
+        delivered ? [opportunityId] : [];
+      let disposition;
+      const service = {
+        contextCapability: () => CODEX_APP_SERVER,
+        async *invokeWithContinuityPreflight(preflight, options) {
+          const { prompt: text } = await preflight.settle({
+            evidence: { kind: 'started', runtimeSessionId: 'native-codex' },
+            compactions: [],
+          });
+          assert.match(text, /person-memory-write-opportunity/);
+          const request = await options.beforeProviderLaunch({
+            v: 1,
+            inputDeliveryEvidence: 'transport_ack',
+            message: { body: text },
+            nativeInstructions: [],
+            runtime: { provider: 'openai', carrier: 'app_server' },
+            tools: { finalSurface: 'unknown' },
+            providerNativeVisibility: 'unknown',
+          });
+          disposition = resolveWriteOpportunityDispositionBinding({
+            store: authority.writeOpportunityDeliveryStore,
+            terminalLedger: authority.writeOpportunityTerminalLedger,
+            ownerUserId,
+            invocationId,
+            ref,
+            now,
+          });
+          await options.onProviderInputDelivered({ request, body: text + ' different', deliveryId: 'stale-proof' });
+          assert.equal(delivered, null);
+          if (matched) {
+            await options.onProviderInputDelivered({ request, body: text, deliveryId: 'native-proof' });
+            assert.equal((await disposition).status, 'resolved');
+            assert.match(delivered.evidenceRef, /native-proof$/);
+          }
+          yield { type: 'text', catId: 'codex', content: 'after native observation', timestamp: now + 1 };
+          if (!matched) assert.equal(delivered, null);
+          yield { type: 'done', catId: 'codex', timestamp: now + 2 };
+        },
+      };
+      const deps = {
+        ...asrPersonMemoryPresentationFixture(authority),
+        registry: {
+          create: async () => ({ invocationId, callbackToken: 'fixture-token' }),
+          verify: async () => ({ ok: false }),
+        },
+        sessionManager: {
+          get: async () => undefined,
+          store: async () => {},
+          delete: async () => {},
+          resolveWorkingDirectory: () => '/tmp/test',
+        },
+        threadStore: null,
+        apiUrl: 'file:///isolated-asr-fixture/',
+        contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
+        presentationLedger: presentationLedger(),
+      };
+      const messages = await Array.fromAsync(
+        invokeSingleCat(deps, {
+          catId: 'codex',
+          service,
+          prompt: 'meeting prompt',
+          userId: ownerUserId,
+          ownerAuthProvenance: 'unknown',
+          threadId: 'thread-1',
+          invocationOrigin: 'interactive',
+          routeTopology: 'serial',
+          asrPersonMemoryScenes: [boundScene(scene)],
+          isLastCat: true,
+        }),
+      );
+      assert.ok(
+        messages.some((message) => message.content === 'after native observation'),
+        JSON.stringify(messages.filter(({ type }) => type === 'error')),
+      );
+      const receipts = parseSystemInfo(messages, 'write_opportunity_presentation_receipt');
+      assert.deepEqual(
+        receipts.map(({ outcome }) => outcome),
+        matched ? ['delivered'] : [],
+      );
+      assert.equal((await disposition).status, matched ? 'resolved' : 'rejected');
+    });
+  }
+
   it('records authoritative omission when the carrier cannot present the opportunity', async () => {
     const now = Date.now();
     const scene = await sceneAt(now);
@@ -382,7 +482,7 @@ describe('ASR → F276 F296 adapter', () => {
       },
     };
     const deps = {
-      ...dispositionAuthority(),
+      ...asrPersonMemoryPresentationFixture(dispositionAuthority()),
       registry: {
         create: async () => ({ invocationId: 'inv-asr-omitted', callbackToken: 'token-asr-omitted' }),
         verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
@@ -394,7 +494,7 @@ describe('ASR → F276 F296 adapter', () => {
         resolveWorkingDirectory: () => '/tmp/test',
       },
       threadStore: null,
-      apiUrl: 'http://127.0.0.1:3004',
+      apiUrl: 'file:///isolated-asr-fixture/',
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       presentationLedger: presentationLedger(),
     };
@@ -447,7 +547,7 @@ describe('ASR → F276 F296 adapter', () => {
       },
     };
     const deps = {
-      ...dispositionAuthority(),
+      ...asrPersonMemoryPresentationFixture(dispositionAuthority()),
       registry: {
         create: async () => ({ invocationId: 'inv-asr-retry', callbackToken: 'token-asr-retry' }),
         verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
@@ -459,7 +559,7 @@ describe('ASR → F276 F296 adapter', () => {
         resolveWorkingDirectory: () => '/tmp/test',
       },
       threadStore: null,
-      apiUrl: 'http://127.0.0.1:3004',
+      apiUrl: 'file:///isolated-asr-fixture/',
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       presentationLedger: presentationLedger(),
     };
@@ -509,7 +609,7 @@ describe('ASR → F276 F296 adapter', () => {
       const messages = [];
       for await (const message of invokeSingleCat(
         {
-          ...authority,
+          ...asrPersonMemoryPresentationFixture(authority),
           registry: {
             create: async () => ({ invocationId: 'inv-asr-f276', callbackToken: 'token-asr-f276' }),
             verify: async () => ({ ok: false }),
@@ -521,7 +621,7 @@ describe('ASR → F276 F296 adapter', () => {
             resolveWorkingDirectory: () => '/tmp/test',
           },
           threadStore: null,
-          apiUrl: 'http://127.0.0.1:3004',
+          apiUrl: 'file:///isolated-asr-fixture/',
           contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
           presentationLedger: ledger,
         },

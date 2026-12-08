@@ -4,8 +4,8 @@ import { z } from 'zod';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { CloudReturnGrantStore } from '../domains/cats/services/cloud-bridge/cloud-return-grant.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import type { MessageSearchAnswerPublicationService } from '../domains/memory/MessageSearchAnswerPublicationService.js';
 import { MessageSearchAccessError } from '../domains/memory/MessageSearchService.js';
+import type { SearchAnswerPublicationProvider } from '../domains/plugin/host-surface/memory/search/search-answer-publication-provider.js';
 import { requireCallbackAuth, requireCallbackPrincipal } from './callback-auth-prehandler.js';
 import { getDeletedCallbackThreadGuard, resolvePrincipalThread } from './callback-scope-helpers.js';
 import {
@@ -27,7 +27,7 @@ const bodySchema = z
 export function registerCallbackMessageSearchAnswerRoutes(
   app: FastifyInstance,
   deps: {
-    service?: MessageSearchAnswerPublicationService;
+    service?: Pick<SearchAnswerPublicationProvider, 'prepare'>;
     threadStore?: Pick<IThreadStore, 'get' | 'list'>;
     registry?: Pick<InvocationRegistry, 'isLatest'>;
     cloudReturnGrantStore?: Pick<CloudReturnGrantStore, 'claim' | 'release'>;

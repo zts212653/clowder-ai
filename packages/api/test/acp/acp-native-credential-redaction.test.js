@@ -74,6 +74,7 @@ async function stdioClient(t, failure) {
 
 function httpClient(t, failure) {
   const client = new AcpHttpStreamClient(config());
+  client.child = { killed: false };
   client.port = 1;
   client.baseUrl = 'http://fixture.invalid/';
   client.newSession = async () => ({ sessionId });

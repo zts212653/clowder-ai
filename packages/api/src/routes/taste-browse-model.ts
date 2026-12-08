@@ -1,7 +1,7 @@
+import type { TasteObservatorySnapshot } from '@clowder-ai/plugin-memory-contract/governance';
 import { getExplicitApprovedTasteTriggerBySourcePath } from '../domains/memory/cue/ExplicitApprovedTasteTriggerCatalog.js';
 import { F315_WORKSPACE_READABILITY_TASTE_BUNDLE_V1 } from '../domains/memory/cue/TasteTaskBundleCatalog.js';
 import type { TasteMemoryReadResult } from '../domains/memory/taste/TasteMemoryReader.js';
-import type { TasteObservatorySnapshot } from '../domains/memory/taste/TasteObservatoryReader.js';
 import { tasteMemoryId } from '../domains/memory/taste/taste-memory-identity.js';
 
 type ObservatoryEntry = TasteObservatorySnapshot['entries'][number];

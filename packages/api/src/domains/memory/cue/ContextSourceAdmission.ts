@@ -8,6 +8,7 @@ import type {
   ContextEpochTransition,
 } from '../../cats/services/session/context/ContextEpochOwner.js';
 import { contextEpochScopeKey } from '../../cats/services/session/context/ContextEpochOwner.js';
+import type { MemoryCueOpportunitySeed } from '../../cats/services/session/context/recall-opportunity-seed.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../cats/services/stores/ports/TaskStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
@@ -16,7 +17,6 @@ import { resolveEntrustedWorkTaskRefFromSource } from '../../growing/EntrustedWo
 import { resolveTaskExecutionBinding } from '../../growing/EntrustedWorkTaskExecutionBinding.js';
 import { type ContextSourceOpportunityRecord, ContextSourceOpportunityStore } from './ContextSourceOpportunityStore.js';
 import type { ContextSourceOmission } from './context-source-omission.js';
-import type { MemoryCueOpportunitySeed } from './MemoryCueInvocationPromptService.js';
 
 /** Only Queue/first-party ingress builds this frame. No HTTP/MCP field accepts it. */
 export interface ContextSourceIngress {

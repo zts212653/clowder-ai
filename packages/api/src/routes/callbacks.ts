@@ -143,7 +143,6 @@ import {
   hasConciergeNavigationMarker,
   projectConciergeStoredContent,
 } from '../domains/concierge/concierge-reply-validator.js';
-import type { IEvidenceStore, IReflectionService } from '../domains/memory/interfaces.js';
 import {
   type EngagementPolicyReader,
   notificationDeliveryReceipt,
@@ -196,7 +195,10 @@ import { recordCallbackAuthFailure } from './callback-auth-telemetry.js';
 import { registerCallbackBootcampRoutes } from './callback-bootcamp-routes.js';
 import { type NamedCatContentHolder, registerCallbackContentEditorRoutes } from './callback-content-editor-routes.js';
 import { registerCallbackContinueApprovedTaskRoutes } from './callback-continue-approved-task-routes.js';
-import { registerCallbackDeferPersonMemoryRoutes } from './callback-defer-person-memory-routes.js';
+import {
+  type CallbackDeferPersonMemoryDeps,
+  registerCallbackDeferPersonMemoryRoutes,
+} from './callback-defer-person-memory-routes.js';
 import {
   type DeploymentObservationProvider,
   registerCallbackDeploymentWaitRoutes,
@@ -225,15 +227,24 @@ import {
   isPersistedActionSuccessorTransition,
   preflightNegativeAuthorizationFence,
 } from './callback-negative-authorization-fence.js';
-import { registerCallbackPersonMemoryRoutes } from './callback-person-memory-routes.js';
-import { registerCallbackProposePersonMemoryRoutes } from './callback-propose-person-memory-routes.js';
-import { registerCallbackProposeProfileUpdateRoutes } from './callback-propose-profile-update-routes.js';
+import { type CallbackPersonMemoryDeps, registerCallbackPersonMemoryRoutes } from './callback-person-memory-routes.js';
+import {
+  type ProposePersonMemoryDeps,
+  registerCallbackProposePersonMemoryRoutes,
+} from './callback-propose-person-memory-routes.js';
+import {
+  type ProposeProfileUpdateDeps,
+  registerCallbackProposeProfileUpdateRoutes,
+} from './callback-propose-profile-update-routes.js';
 import { registerCallbackProposeSessionHandoffRoutes } from './callback-propose-session-handoff-routes.js';
 import { registerCallbackProposeThreadRoutes } from './callback-propose-thread-routes.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
 import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
 import { type CallbackReadProfileDeps, registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
-import { registerCallbackRecordProactiveMemoryAbstentionRoutes } from './callback-record-proactive-memory-abstention-routes.js';
+import {
+  type CallbackRecordProactiveMemoryAbstentionDeps,
+  registerCallbackRecordProactiveMemoryAbstentionRoutes,
+} from './callback-record-proactive-memory-abstention-routes.js';
 import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
 import { registerCallbackRuntimeSessionRoutes } from './callback-runtime-session-routes.js';
 import {
@@ -265,6 +276,7 @@ import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordi
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';
 import { buildThreadIdsByFeatId, normalizeFeatId } from './feature-thread-resolver.js';
 import { guardLiveCarrierRead, isWatcherRead } from './live-carrier-read-guard.js';
+import { type PeopleReadRoutesOptions, registerPeoplePluginReadRoutes } from './memory/people-read-routes.js';
 import {
   decodeThreadContextCursor,
   hashThreadContextCursorScope,
@@ -847,6 +859,15 @@ export interface CallbackRoutesOptions {
   /** Continuous Live owns a D2 notice controller with exact per-call exposure; do not double-notify via B1. */
   isLiveCarrierInvocation?: (query: { invocationId: string; catId: string; threadId: string }) => Promise<boolean>;
   registry: InvocationRegistry;
+  dispatchPeopleRead?: PeopleReadRoutesOptions['dispatch'];
+  dispatchPeopleProposal?: ProposePersonMemoryDeps['dispatch'];
+  dispatchPeopleAbstention?: CallbackRecordProactiveMemoryAbstentionDeps['dispatch'];
+  dispatchPeopleDefer?: CallbackDeferPersonMemoryDeps['dispatch'];
+  dispatchPeopleDeferredDispose?: CallbackDeferPersonMemoryDeps['dispatchDispose'];
+  dispatchPeopleDeferredTerminal?: CallbackDeferPersonMemoryDeps['dispatchTerminal'];
+  dispatchPeopleOwnerMutation?: NonNullable<CallbackPersonMemoryDeps['ownerMutation']>['dispatch'];
+  dispatchPeopleRedaction?: NonNullable<CallbackPersonMemoryDeps['redaction']>['dispatch'];
+  dispatchPeopleForget?: NonNullable<CallbackPersonMemoryDeps['forgetProvider']>['dispatch'];
   agentKeyRegistry?: import('../domains/cats/services/agents/agent-key/AgentKeyRegistry.js').AgentKeyRegistry;
   /** F247: verifies opaque exact-source capabilities on cloud agent-key returns. */
   cloudReturnBindingSigner?: Pick<
@@ -886,17 +907,18 @@ export interface CallbackRoutesOptions {
   /** F225: cat-initiated session handoff proposals (propose endpoint) */
   handoffProposalStore?: import('../domains/cats/services/stores/ports/SessionHandoffProposalStore.js').ISessionHandoffProposalStore;
   /** F231 Phase C: cat-side profile-update proposals (propose endpoint) */
+  profileUpdateCaptureProvider?: ProposeProfileUpdateDeps['provider'];
   profileUpdateProposalStore?: import('../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js').IProfileUpdateProposalStore;
   /** F276: owner-private people and relationship memory proposals. */
-  personMemoryStore?: import('../domains/memory/people/PersonMemoryStore.js').PersonMemoryStore;
+  personMemoryStore?: ProposePersonMemoryDeps['store'];
   /** F276: content-free known-person delta receipts. */
-  deferredPersonMemoryReceiptStore?: import('../domains/memory/DeferredPersonMemoryReceiptStore.js').DeferredPersonMemoryReceiptStore;
-  writeOpportunityDeliveryStore?: import('../domains/memory/people/WriteOpportunityDeliveryStore.js').WriteOpportunityDeliveryStore;
-  writeOpportunityTerminalLedger?: import('../domains/memory/people/WriteOpportunityTerminalLedger.js').WriteOpportunityTerminalLedger;
+  deferredPersonMemoryReceiptStore?: CallbackDeferPersonMemoryDeps['receiptStore'];
+  writeOpportunityDeliveryStore?: ProposePersonMemoryDeps['writeOpportunityDeliveryStore'];
+  writeOpportunityTerminalLedger?: ProposePersonMemoryDeps['writeOpportunityTerminalLedger'];
   /** F276/F282: exact workspace/private person registry convergence. */
-  proactiveCandidateRegistryResolver?: import('../domains/memory/ProactiveCandidateRegistryResolver.js').ProactiveCandidateRegistryResolver;
+  proactiveCandidateRegistryResolver?: CallbackDeferPersonMemoryDeps['registryResolver'];
   /** F276 KD-12: read-only workspace person identity root resolver. */
-  workspacePersonResolver?: import('../domains/memory/people/WorkspacePersonResolver.js').WorkspacePersonResolver;
+  workspacePersonResolver?: ProposePersonMemoryDeps['workspacePersonResolver'];
   /** F202: late-bound named-cat content editor shared with the human surface. */
   namedCatContentHolder?: NamedCatContentHolder;
   /** F287 Phase C: owner-scoped opaque cue drill and content-free outcome callbacks. */
@@ -905,9 +927,10 @@ export interface CallbackRoutesOptions {
   skillConsumptionDeps?: CallbackSkillConsumptionDeps;
   /** F246 Phase I: canonical runtime ingress for all approval producers. */
   approvalIngress?: ApprovalIngress;
-  /** F231 KD-19: canonical user/persona profile repository. */
+  /** Canonical read evidence DB for the existing Person callback read path. */
   profileReadEvidenceDb?: import('better-sqlite3').Database;
   recordProfileReadEvidence?: CallbackReadProfileDeps['recordEvidence'];
+  resolveProfileReadTarget?: CallbackReadProfileDeps['resolveTarget'];
   profileMemory?: CallbackReadProfileDeps['profileMemory'];
   profileRepository?: import('../domains/cats/services/profile/ProfileRepository.js').FileProfileRepository;
   /** F155 B-4: Independent guide session store */
@@ -943,12 +966,15 @@ export interface CallbackRoutesOptions {
   /** #872 P2: keep evidence index in sync when set-thread-metadata changes title. */
   indexBuilder?: { markThreadDirty(threadId: string): void; flushDirtyThreads?(): number | Promise<number> };
   /** F102: DI memory services — SQLite-backed evidence store */
-  evidenceStore: IEvidenceStore;
+  evidenceStore: Parameters<typeof registerCallbackMemoryRoutes>[1]['evidenceStore'];
+  searchCallbackEvidence?: Parameters<typeof registerCallbackMemoryRoutes>[1]['searchCallbackEvidence'];
   /** Optional shared publisher; caller authentication remains in callback routes. */
-  messageSearchService?: import('../domains/memory/MessageSearchService.js').MessageSearchService;
+  messageSearchService?: Parameters<typeof registerCallbackMemoryRoutes>[1]['messageSearchService'];
+  messageSearchReader?: import('./message-search-handler.js').MessageSearchReader;
   matterRouteProvider?: import('./memory-matter-routes.js').MatterRouteProvider;
-  messageSearchAnswerService?: import('../domains/memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
-  reflectionService: IReflectionService;
+  messageSearchAnswerService?: Parameters<typeof registerCallbackMemoryRoutes>[1]['messageSearchAnswerService'];
+  reflectionService?: Parameters<typeof registerCallbackMemoryRoutes>[1]['reflectionService'];
+  reflectMemory?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['reflect'];
   /** F254 Phase B: Raw Redis client for freshness notice event log + state store */
   redis?: any;
   /** F167 Phase T: durable accepted A2A dispatch custody. */
@@ -6108,6 +6134,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
   // F231 Phase C: Cat-side profile-update proposal callback
   if (opts.profileUpdateProposalStore && opts.profileRepository) {
     registerCallbackProposeProfileUpdateRoutes(app, {
+      provider: opts.profileUpdateCaptureProvider,
       registry,
       proposalStore: opts.profileUpdateProposalStore,
       messageStore: opts.messageStore,
@@ -6124,6 +6151,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     }
     registerCallbackProposePersonMemoryRoutes(app, {
       registry,
+      dispatch: opts.dispatchPeopleProposal,
+      useOpportunityPort: Boolean(opts.dispatchPeopleAbstention),
       store: opts.personMemoryStore,
       workspacePersonResolver: opts.workspacePersonResolver,
       messageStore: opts.messageStore,
@@ -6137,23 +6166,38 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
         ? { writeOpportunityTerminalLedger: opts.writeOpportunityTerminalLedger }
         : {}),
     });
-    registerCallbackPersonMemoryRoutes(app, {
-      store: opts.personMemoryStore,
-      readEvidenceDb: opts.profileReadEvidenceDb,
-      workspacePersonResolver: opts.workspacePersonResolver,
-      ...(opts.writeOpportunityDeliveryStore
-        ? { writeOpportunityDeliveryStore: opts.writeOpportunityDeliveryStore }
-        : {}),
-      ...(opts.writeOpportunityTerminalLedger
-        ? { writeOpportunityTerminalLedger: opts.writeOpportunityTerminalLedger }
-        : {}),
-    });
+    registerCallbackPersonMemoryRoutes(
+      app,
+      {
+        store: opts.personMemoryStore,
+        ...(opts.dispatchPeopleRedaction ? { redaction: { registry, dispatch: opts.dispatchPeopleRedaction } } : {}),
+        ...(opts.dispatchPeopleForget ? { forgetProvider: { registry, dispatch: opts.dispatchPeopleForget } } : {}),
+        ...(opts.dispatchPeopleOwnerMutation
+          ? { ownerMutation: { registry, dispatch: opts.dispatchPeopleOwnerMutation } }
+          : {}),
+        readEvidenceDb: opts.profileReadEvidenceDb,
+        workspacePersonResolver: opts.workspacePersonResolver,
+        ...(opts.writeOpportunityDeliveryStore
+          ? { writeOpportunityDeliveryStore: opts.writeOpportunityDeliveryStore }
+          : {}),
+        ...(opts.writeOpportunityTerminalLedger
+          ? { writeOpportunityTerminalLedger: opts.writeOpportunityTerminalLedger }
+          : {}),
+      },
+      !opts.dispatchPeopleRead,
+    );
+    if (opts.dispatchPeopleRead) {
+      registerPeoplePluginReadRoutes(app, { registry, agentKeyRegistry, dispatch: opts.dispatchPeopleRead });
+    }
     if (opts.deferredPersonMemoryReceiptStore && opts.proactiveCandidateRegistryResolver) {
       registerCallbackDeferPersonMemoryRoutes(app, {
         registry,
         messageStore: opts.messageStore,
         receiptStore: opts.deferredPersonMemoryReceiptStore,
         registryResolver: opts.proactiveCandidateRegistryResolver,
+        dispatch: opts.dispatchPeopleDefer,
+        dispatchDispose: opts.dispatchPeopleDeferredDispose,
+        dispatchTerminal: opts.dispatchPeopleDeferredTerminal,
         ...(opts.writeOpportunityDeliveryStore
           ? { writeOpportunityDeliveryStore: opts.writeOpportunityDeliveryStore }
           : {}),
@@ -6166,6 +6210,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
 
   registerCallbackRecordProactiveMemoryAbstentionRoutes(app, {
     registry,
+    dispatch: opts.dispatchPeopleAbstention,
     ...(opts.writeOpportunityDeliveryStore
       ? { writeOpportunityDeliveryStore: opts.writeOpportunityDeliveryStore }
       : {}),
@@ -6191,10 +6236,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackSkillConsumptionRoutes(app, opts.skillConsumptionDeps);
   }
 
-  if (opts.profileRepository) {
+  if (opts.resolveProfileReadTarget) {
     registerCallbackReadProfileRoutes(app, {
-      repository: opts.profileRepository,
-      evidenceDb: opts.profileReadEvidenceDb,
+      resolveTarget: opts.resolveProfileReadTarget,
       recordEvidence: opts.recordProfileReadEvidence,
       profileMemory: opts.profileMemory,
     });
@@ -6217,11 +6261,14 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registry,
     messageSearchAnswerService: opts.messageSearchAnswerService,
     evidenceStore: opts.evidenceStore,
+    searchCallbackEvidence: opts.searchCallbackEvidence,
     messageSearchService: opts.messageSearchService,
+    messageSearchReader: opts.messageSearchReader,
     matterRouteProvider: opts.matterRouteProvider,
     messageStore: opts.messageStore,
     ...(opts.threadStore ? { threadStore: opts.threadStore } : {}),
     reflectionService: opts.reflectionService,
+    reflectMemory: opts.reflectMemory,
   });
 
   // F126: Limb node callback routes

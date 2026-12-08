@@ -1,19 +1,26 @@
 import { createHash } from 'node:crypto';
-import type { CallbackPrincipal } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
+import type {
+  ProfileReadEvidenceInput,
+  RecordProfileReadEvidence,
+} from '../../plugin/host-surface/memory/profile-memory-provider.js';
 
 export class ProfileReadConflict extends Error {}
 
+export function createProfileReadEvidenceRecorder(db: Database.Database): RecordProfileReadEvidence {
+  return async (input) => {
+    try {
+      recordProfileRead(db, input);
+      return 'recorded';
+    } catch (error) {
+      if (error instanceof ProfileReadConflict) return 'conflict';
+      throw error;
+    }
+  };
+}
+
 /** Success is committed before returning profile bytes. Retries keep the original observation. */
-export function recordProfileRead(
-  db: Database.Database,
-  input: {
-    principal: CallbackPrincipal;
-    requestId: string;
-    memoryId: string;
-    revision: string;
-  },
-) {
+export function recordProfileRead(db: Database.Database, input: ProfileReadEvidenceInput) {
   const { principal, requestId, memoryId, revision } = input;
   const eventId = `profile-read-${createHash('sha256')
     .update(JSON.stringify([principal.userId, principal.catId, requestId]))

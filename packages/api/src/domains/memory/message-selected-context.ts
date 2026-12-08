@@ -1,5 +1,4 @@
-import { type MarkdownHeadingAncestor, markdownHeadingPath } from '@cat-cafe/shared';
-import type { MessageSourceTextPart } from './message-source-parts.js';
+import { type MarkdownHeadingAncestor, type MessageSourceTextPart, markdownHeadingPath } from '@cat-cafe/shared';
 
 /** Preserve original UTF-16 context around the selected span, including adjacent conditions and negation. */
 export function selectedMessageContext(text: string, start: number, end: number) {

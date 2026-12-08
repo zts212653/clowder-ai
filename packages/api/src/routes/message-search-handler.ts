@@ -51,8 +51,10 @@ export function toMessageSearchInput(query: z.infer<typeof messageSearchQuerySch
   };
 }
 
+export type MessageSearchReader = Pick<MessageSearchService, 'search'>;
+
 export async function executeMessageSearch(
-  service: MessageSearchService | undefined,
+  service: MessageSearchReader | undefined,
   input: MessageSearchInput,
   principal: MessageSearchPrincipal,
   reply: FastifyReply,

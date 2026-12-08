@@ -43,11 +43,15 @@ describe('F255 production bootstrap wiring', () => {
     assert.ok(bootstrap < scheduleRoutes, 'Schedule must not snapshot the catalog before F255 registers its template');
 
     const wiring = source.slice(bootstrap, scheduleRoutes);
+    assert.match(
+      wiring,
+      /diary: \{\s*async project\(ownerUserId, diary\) \{\s*if \(ownerUserId !== privateUserId \|\| !memoryProvider\.isReady\(\)\) return false;\s*return callMemoryOwner\(\s*memoryProvider,\s*\{\s*operation: 'library\.diary\.project',/,
+      'F255 diary projections must use the ready Memory provider for the startup owner',
+    );
+    assert.match(wiring, /diaryProjectionResultSchema,\s*ownerUserId,\s*\{ privateOwnerAccess: true \}/);
     for (const requiredPort of [
-      'dataDir: memoryServices.dataDir',
+      'dataDir: memoryData.dataDir',
       'ownerUserId: privateUserId',
-      'catalog: memoryServices.catalog',
-      'collectionStores: memoryServices.collectionStores',
       'registry',
       'agentKeyRegistry',
       'templateRegistry',

@@ -16,12 +16,17 @@
  * (entity-seeds.ts) can skip these entities during seed reload.
  */
 
+import { createHash } from 'node:crypto';
 import {
   ENTITY_CONFLICT_RESOLUTION_ACTIONS,
   type EntityConflictContext,
   type EntityConflictResolutionRequest,
   type EntityProposal,
 } from '@cat-cafe/shared';
+import {
+  type entityProposalDecisionInputSchema,
+  entityProposalDecisionResultSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -29,12 +34,14 @@ import {
   requireAnchoredPublication,
 } from '../domains/approval-hub/requireAnchoredPublication.js';
 import type { IEntityProposalStore } from '../domains/approval-hub/stores/ports/IEntityProposalStore.js';
+import { SessionMutex } from '../domains/cats/services/agents/invocation/SessionMutex.js';
 import {
   EntityConflictInvalidResolutionError,
   EntityConflictStaleError,
   EntitySurfaceConflictError,
 } from '../domains/memory/EntityRegistry.js';
 import type { EntityMutationContext, EntityProvenance, EntityRecord } from '../domains/memory/interfaces.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 
@@ -49,6 +56,7 @@ const resolveBodySchema = z
   .strict();
 
 export interface EntityProposalDecisionDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   store: IEntityProposalStore;
   /** upsertEntities: typically SqliteEvidenceStore.upsertEntities (wraps EntityRegistry.upsert). */
   upsertEntities: (entities: EntityRecord[], context?: EntityMutationContext) => void | Promise<void>;
@@ -153,10 +161,80 @@ async function replyConflictResolutionFailure(
 export function registerEntityProposalDecisionRoutes(app: FastifyInstance, deps: EntityProposalDecisionDeps): void {
   const { store, upsertEntities, inspectEntityConflict, resolveEntityConflict, socketManager } = deps;
 
+  const provider = deps.provider;
+  const lock = new SessionMutex();
+  const forward =
+    provider &&
+    (async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      owned: NonNullable<Awaited<ReturnType<typeof validateProposalAccess>>>,
+      input: z.infer<typeof entityProposalDecisionInputSchema>,
+    ) => {
+      const { userId, proposal } = owned;
+      const assertOpen = () => {
+        if (request.raw.aborted || reply.raw.destroyed) throw new Error('Entity decision request closed');
+      };
+      const release = await lock.acquire(JSON.stringify([userId, proposal.proposalId]));
+      try {
+        assertOpen();
+        const prior = await store.getApprovalAttempt(proposal.proposalId);
+        const decidedAt = prior?.decidedAt ?? input.decidedAt;
+        const resolution = input.action === 'resolve' ? input.resolution : undefined;
+        const decisionFingerprint = createHash('sha256')
+          .update(
+            JSON.stringify([
+              input.action,
+              resolution?.action ?? '',
+              resolution?.fingerprint ?? '',
+              Object.entries(resolution?.replacementCanonicalNames ?? {}).sort(([left], [right]) =>
+                left.localeCompare(right),
+              ),
+            ]),
+          )
+          .digest('hex');
+        const outcome = await provider.attempt(
+          { operation: 'entity.proposal.decide', input: { ...input, decidedAt } },
+          {
+            catId: 'user',
+            userId,
+            threadId: proposal.sourceThreadId,
+            invocationId: request.id,
+            memoryEntityProposal: {
+              proposalId: proposal.proposalId,
+              action: input.action,
+              decidedAt,
+              decisionFingerprint,
+              ...(input.action === 'reject' ? { rejectionReason: input.rejectionReason } : {}),
+            },
+            assertCurrent: async () => assertOpen(),
+            assertWriteCurrent: assertOpen,
+          },
+        );
+        const result = entityProposalDecisionResultSchema.safeParse(
+          outcome.status === 'failed' ? undefined : outcome.value,
+        );
+        if (!result.success) return reply.code(503).send({ error: 'Entity decision unavailable' });
+        if ('error' in result.data) {
+          const { status, proposalStatus, ...body } = result.data;
+          return reply.code(status).send({ ...body, ...(proposalStatus ? { status: proposalStatus } : {}) });
+        }
+        return result.data;
+      } finally {
+        release();
+      }
+    });
+
   app.post('/api/entity-proposals/:proposalId/approve', async (request, reply) => {
     const access = await validateProposalAccess(request, reply, store);
     if (!access) return;
     const { userId, proposal } = access;
+    if (forward)
+      return forward(request, reply, access, {
+        action: 'approve',
+        proposalId: proposal.proposalId,
+        decidedAt: Date.now(),
+      });
 
     if (proposal.status !== 'pending') {
       reply.status(409);
@@ -223,7 +301,7 @@ export function registerEntityProposalDecisionRoutes(app: FastifyInstance, deps:
     const access = await validateProposalAccess(request, reply, store);
     if (!access) return;
     const { userId, proposal } = access;
-    if (proposal.status !== 'pending') {
+    if (proposal.status !== 'pending' && (!forward || !(await store.getApprovalAttempt(proposal.proposalId)))) {
       reply.status(409);
       return { error: `Proposal already ${proposal.status}`, status: proposal.status };
     }
@@ -233,6 +311,13 @@ export function registerEntityProposalDecisionRoutes(app: FastifyInstance, deps:
       reply.status(400);
       return { error: 'Invalid request body', details: body.error.issues };
     }
+    if (forward)
+      return forward(request, reply, access, {
+        action: 'resolve',
+        proposalId: proposal.proposalId,
+        decidedAt: Date.now(),
+        resolution: body.data,
+      });
 
     // F246 Phase I (INV-I5): anchored publication guard.
     try {
@@ -276,6 +361,13 @@ export function registerEntityProposalDecisionRoutes(app: FastifyInstance, deps:
       reply.status(400);
       return { error: 'Invalid request body', details: body.error.issues };
     }
+    if (forward)
+      return forward(request, reply, access, {
+        action: 'reject',
+        proposalId: proposal.proposalId,
+        decidedAt: Date.now(),
+        ...body.data,
+      });
     if (proposal.status === 'approved') {
       reply.status(409);
       return { error: 'Proposal already approved', status: 'approved' };

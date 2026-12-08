@@ -43,7 +43,10 @@ import {
   validateVectorGenerationTables,
   vectorGenerationTables,
 } from '../domains/memory/vector-generation-tables.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromEvidenceResult } from './cross-thread-affordance.js';
 import {
@@ -150,7 +153,9 @@ export interface EvidenceSearchResponse {
 export interface EvidenceRoutesOptions {
   publishedDocuments?: PublishedDocumentIndex;
   publishedOwnerUserId?: string;
+  sourceProvider?: Pick<MemoryPluginHost, 'attempt'>;
   messageSearchService?: MessageSearchService;
+  messageSearchReader?: import('./message-search-handler.js').MessageSearchReader;
   docsRoot?: string;
   /** F256 Phase C: repo root for L0 convention graph adapter (reads compiler file) */
   repoRoot?: string;
@@ -286,8 +291,8 @@ function readPersistedVectorCount(
 }
 
 export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (app, opts) => {
-  registerMessageNavigationSourceRoute(app, opts.messageSearchService);
-  registerPublishedEvidenceSource(app, opts.publishedDocuments, opts.publishedOwnerUserId);
+  registerMessageNavigationSourceRoute(app, opts.messageSearchService, opts.sourceProvider);
+  registerPublishedEvidenceSource(app, opts.publishedDocuments, opts.publishedOwnerUserId, opts.sourceProvider);
   app.get('/api/evidence/search', async (request, reply) => {
     const parseResult = searchSchema.safeParse(request.query);
     if (!parseResult.success) {
@@ -304,7 +309,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       const userId = resolveDirectLocalAuthorizationUserId(request);
       if (!userId) return reply.status(401).send({ error: 'Message search identity required' });
       return executeMessageSearch(
-        opts.messageSearchService,
+        opts.messageSearchReader ?? opts.messageSearchService,
         toMessageSearchInput(messageQuery.data),
         { userId, viewer: { type: 'user' } },
         reply,

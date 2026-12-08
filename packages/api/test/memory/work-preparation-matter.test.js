@@ -111,7 +111,7 @@ test('prepared and historical drills use the bound consumer and stop when the me
       caller.catId,
       caller.threadId,
       caller.invocationId,
-      caller.memoryPublicReply,
+      caller.publicReply,
     ]),
     Array(2).fill(['matter.read_receipt', f.auth.userId, f.auth.catId, f.auth.threadId, f.auth.invocationId, true]),
   );

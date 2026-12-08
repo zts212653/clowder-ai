@@ -10,7 +10,7 @@ import {
 } from '../src/domains/plugin/host-inventory/contract-policy.js';
 import { MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
 
-const currentContract = '0.4.0-candidate.2';
+const currentContract = '0.4.0-candidate.3';
 
 test('source policy matches the exact locked contract and rejects the next candidate', async () => {
   const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
@@ -18,18 +18,19 @@ test('source policy matches the exact locked contract and rejects the next candi
   };
   assert.equal(
     packageJson.dependencies['@clowder-ai/plugin-contract'],
-    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz',
+    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.3-ea5f3f2955b2.tgz',
   );
   const archive = await readFile(
-    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz', import.meta.url),
+    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.3-ea5f3f2955b2.tgz', import.meta.url),
   );
   assert.equal(
     createHash('sha256').update(archive).digest('hex'),
-    '4ace68c7a9f61594edf1ec1e08f8270f19356f8722eeb168584dde1b6d3589ff',
+    'ea5f3f2955b20c93c4c5d423cab0a9ad2eb599510a01121e1dc4e2ee4a681a26',
   );
   assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, currentContract);
   assert.equal(isManifestContractSupported(currentContract, PLUGIN_MANIFEST_CONTRACT_RANGE), true);
-  assert.equal(isManifestContractSupported('0.4.0-candidate.3', PLUGIN_MANIFEST_CONTRACT_RANGE), false);
+  assert.equal(isManifestContractSupported('0.4.0-candidate.2', PLUGIN_MANIFEST_CONTRACT_RANGE), true);
+  assert.equal(isManifestContractSupported('0.4.0-candidate.4', PLUGIN_MANIFEST_CONTRACT_RANGE), false);
 });
 
 test('snapshot recovery applies the same current contract policy', async () => {

@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
+import { type InvocationOwnership, resolveInvocationOwner } from '../../cats/services/stores/invocation-ownership.js';
 import type { IInvocationRecordStore } from '../../cats/services/stores/ports/InvocationRecordStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
@@ -53,8 +54,6 @@ export interface TasteObservatorySnapshot {
     sharedUnknownPolicy: 'excluded';
   };
 }
-
-type InvocationOwnership = { kind: 'owned'; threadId: string } | { kind: 'foreign' } | { kind: 'unverified' };
 
 const ZERO_COUNTS = (): Counts => ({ presented: 0, drilled: 0, applied: 0, dismissed: 0 });
 const ZERO_SEARCH = (): SearchStats => ({
@@ -277,7 +276,15 @@ export class TasteObservatoryReader {
     ownedThreads: Map<string, boolean>,
   ): Promise<InvocationOwnership | { kind: 'excluded' }> {
     if (!ownership.has(row.invocation_id)) {
-      ownership.set(row.invocation_id, await this.resolveInvocationOwner(ownerUserId, row.invocation_id));
+      ownership.set(
+        row.invocation_id,
+        await resolveInvocationOwner(
+          this.invocationRecordStore,
+          this.turnExecutionStore,
+          ownerUserId,
+          row.invocation_id,
+        ),
+      );
     }
     const principal = ownership.get(row.invocation_id);
     if (principal?.kind === 'foreign') return { kind: 'excluded' };
@@ -288,18 +295,5 @@ export class TasteObservatoryReader {
       ownedThreads.set(row.thread_id, thread?.createdBy === ownerUserId);
     }
     return ownedThreads.get(row.thread_id) ? { kind: 'unverified' } : { kind: 'excluded' };
-  }
-
-  private async resolveInvocationOwner(ownerUserId: string, invocationId: string): Promise<InvocationOwnership> {
-    const invocation = await this.invocationRecordStore.get(invocationId);
-    if (invocation)
-      return invocation.userId === ownerUserId ? { kind: 'owned', threadId: invocation.threadId } : { kind: 'foreign' };
-    const child = await this.turnExecutionStore.get(invocationId);
-    if (!child) return { kind: 'unverified' };
-    if (child.userId !== ownerUserId) return { kind: 'foreign' };
-    const parent = await this.invocationRecordStore.get(child.parentInvocationId);
-    return parent?.userId === ownerUserId && parent.threadId === child.threadId
-      ? { kind: 'owned', threadId: child.threadId }
-      : { kind: 'unverified' };
   }
 }

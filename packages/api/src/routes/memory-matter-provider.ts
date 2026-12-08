@@ -49,7 +49,7 @@ export function createMatterCueReadProvider(provider: MemoryPluginHost, legacy?:
     // invocation, and consumer. Keep the consumer's public source visibility.
     const outcome = await provider.attempt(
       { operation: 'matter.read_receipt', input: details },
-      { ...scope, memoryPublicReply: true, assertCurrent: async () => {} },
+      { ...scope, publicReply: true, assertCurrent: async () => {} },
     );
     if (outcome.status === 'failed') return undefined;
     const receipt = matterOutputSchemas['matter.read_receipt'].safeParse(outcome.value);

@@ -1,6 +1,6 @@
+import type { MemoryCueOpportunitySeed } from '../../cats/services/session/context/recall-opportunity-seed.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import type { MemoryCueOpportunitySeed } from './MemoryCueInvocationPromptService.js';
 import {
   catOwnedSeedSeedFromTrustedCarrier,
   deliveryDecisionSeedFromTrustedCarrier,

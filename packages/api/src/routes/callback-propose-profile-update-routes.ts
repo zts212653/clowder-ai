@@ -22,6 +22,7 @@ import {
   relationshipPrimerRelativePath,
   renderUserCapsuleSection,
 } from '@cat-cafe/shared/profile-contract';
+import { profileProposalCaptureResultSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyInstance } from 'fastify';
 import { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -30,10 +31,12 @@ import { hashContent } from '../domains/cats/services/profile/writeProfileUpdate
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IProfileUpdateProposalStore } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { ProfileUpdateReservationLostError } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { profileUpdateProposed } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 import type { CallbackReadProfileDeps } from './callback-read-profile-routes.js';
+import { withMemoryCallbackContext } from './memory/memory-callback-context.js';
 import { summarizeProfileProposalDiff } from './profile-update-card-block.js';
 import { isEligibleProfileOrigin, profileUpdateInputSchema } from './profile-update-proposal-input.js';
 import {
@@ -43,6 +46,7 @@ import {
 } from './profile-update-proposal-publication.js';
 
 export interface ProposeProfileUpdateDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   registry: InvocationRegistry;
   proposalStore: IProfileUpdateProposalStore;
   messageStore: IMessageStore;
@@ -70,6 +74,37 @@ export function registerCallbackProposeProfileUpdateRoutes(app: FastifyInstance,
       }
       reply.status(400);
       return { error: 'Invalid request body', details: parsed.error.issues };
+    }
+    const provider = deps.provider;
+    if (provider) {
+      const input = parsed.data;
+      const outcome = await withMemoryCallbackContext(
+        request,
+        reply,
+        record,
+        registry,
+        (caller, signal) =>
+          provider.attempt(
+            { operation: 'profile.propose', input },
+            {
+              ...caller,
+              memoryProfileCapture: { input, isLatest: () => registry.isLatest(record.invocationId) },
+            },
+            signal,
+          ),
+        { allowSuperseded: true },
+      );
+      if (outcome.status === 'failed') {
+        if (outcome.effect === 'unknown') throw outcome.error;
+        return reply.code(503).send({ error: 'Profile proposal unavailable' });
+      }
+      const result = profileProposalCaptureResultSchema.parse(outcome.value);
+      if ('statusCode' in result) {
+        const { statusCode, retryAfter, ...body } = result;
+        if (retryAfter) reply.header('retry-after', retryAfter);
+        return reply.code(statusCode).send(body);
+      }
+      return result;
     }
     const { afterContent, rationale, signalKind, sourceMessageId, clientRequestId, targetLayer, expectedRevision } =
       parsed.data;

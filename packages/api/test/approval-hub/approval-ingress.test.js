@@ -31,6 +31,26 @@ describe('ApprovalIngress', () => {
     assert.equal(harness.userEvents.length, 1);
   });
 
+  it('recovers a prepared card without notifying before producer anchoring', async () => {
+    const harness = makeHarness();
+    const draft = makeDraft();
+    const prepared = await harness.ingress.prepareApprovalWitness(draft);
+    assert.deepEqual(await harness.ingress.prepareApprovalWitness(draft), prepared);
+    assert.equal(await harness.ingress.verifyPreparedWitness(prepared.envelope), true);
+    assert.equal(harness.broadcasts.length, 0);
+    assert.equal(harness.userEvents.length, 0);
+    const forged = {
+      ...prepared.envelope,
+      approvalCardRef: { ...prepared.envelope.approvalCardRef, messageId: 'different' },
+    };
+    assert.equal(await harness.ingress.verifyPreparedWitness(forged), false);
+    await harness.ingress.notifyAnchoredWitness(prepared.envelope);
+    assert.equal(harness.broadcasts.length, 1);
+    assert.equal(harness.userEvents.length, 1);
+    harness.messageStore.softDelete(prepared.envelope.approvalCardRef.messageId, ownerUserId);
+    assert.equal(await harness.ingress.verifyPreparedWitness(prepared.envelope), false);
+  });
+
   it('aborts staged publication and emits nothing when card append fails', async () => {
     const harness = makeHarness();
     const store = new FakePublicationStore();

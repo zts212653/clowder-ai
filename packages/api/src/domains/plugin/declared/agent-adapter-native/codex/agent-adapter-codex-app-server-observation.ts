@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { MAX_IMAGE_FILE_SIZE } from '../../../../../utils/image-storage.js';
@@ -22,6 +23,11 @@ function parseLine(line: string) {
   }
 }
 
+interface InitialInputDelivery {
+  body: string;
+  observed(deliveryId: string): void | Promise<void>;
+}
+
 /** The observer belongs to one approved App Server process, never a profile or global registry. */
 export function createCodexAppServerObservation(codexHome?: string) {
   let active:
@@ -35,8 +41,17 @@ export function createCodexAppServerObservation(codexHome?: string) {
         observations: ReturnType<typeof createCodexHostServedModelRegistry>;
         imageEnvelopes: unknown[];
         inputImagePaths: readonly string[];
+        inputDelivery?: InitialInputDelivery & { id: string; receivedTurnId?: string; acknowledged?: Promise<void> };
       }
     | undefined;
+  function confirmInput() {
+    const delivery = active?.inputDelivery;
+    if (!active || !delivery || !active.turnId || delivery.receivedTurnId !== active.turnId || delivery.acknowledged)
+      return;
+    delivery.acknowledged = Promise.resolve()
+      .then(() => delivery.observed(delivery.id))
+      .catch(() => undefined);
+  }
   function observeResponse(line: string) {
     if (!active || active.requestId === undefined || active.invalid || active.signal.aborted) return;
     const record = parseLine(line);
@@ -45,9 +60,24 @@ export function createCodexAppServerObservation(codexHome?: string) {
       const turn = object(object(record.result)?.turn);
       if (typeof turn?.id === 'string' && turn.id && turn.status !== 'failed') {
         active.turnId = turn.id;
+        confirmInput();
         if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('inbound', record));
       } else active.invalid = true;
       return;
+    }
+    if (active.inputDelivery && active.completed === undefined && record.method === 'item/completed') {
+      const params = object(record.params);
+      const item = object(params?.item);
+      if (
+        params?.threadId === active.threadId &&
+        typeof params.turnId === 'string' &&
+        item?.type === 'userMessage' &&
+        item.clientId === active.inputDelivery.id &&
+        (!active.turnId || params.turnId === active.turnId)
+      ) {
+        active.inputDelivery.receivedTurnId = params.turnId;
+        confirmInput();
+      }
     }
     if (codexHome && active.turnId && active.completed === undefined && record.method === 'item/completed') {
       const params = object(record.params);
@@ -85,21 +115,33 @@ export function createCodexAppServerObservation(codexHome?: string) {
       active.invalid = true;
       return bytes;
     }
+    const delivery = active.inputDelivery;
+    if (delivery) {
+      const text = items?.filter((item) => object(item)?.type === 'text');
+      if (text?.length !== 1 || object(text[0])?.text !== delivery.body || params?.clientUserMessageId !== undefined)
+        throw new Error('Codex App Server message does not match the committed request');
+    }
     active.requestId = id;
     if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('outbound', record));
-    if (!active.inputImagePaths.length || !items) return bytes;
+    if (!delivery && !active.inputImagePaths.length) return bytes;
     return Buffer.from(
       JSON.stringify({
         ...record,
         params: {
           ...params,
-          input: [...items, ...active.inputImagePaths.map((path) => ({ type: 'localImage', path }))],
+          ...(delivery ? { clientUserMessageId: delivery.id } : {}),
+          input: [...(items ?? []), ...active.inputImagePaths.map((path) => ({ type: 'localImage', path }))],
         },
       }) + '\n',
     );
   }
   return {
-    begin(threadId: string, signal: AbortSignal, inputImagePaths: readonly string[] = []) {
+    begin(
+      threadId: string,
+      signal: AbortSignal,
+      inputImagePaths: readonly string[] = [],
+      inputDelivery?: InitialInputDelivery,
+    ) {
       if (active) {
         active.invalid = true;
         return;
@@ -110,6 +152,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
         inputImagePaths,
         observations: createCodexHostServedModelRegistry(),
         imageEnvelopes: [],
+        ...(inputDelivery ? { inputDelivery: { ...inputDelivery, id: randomUUID() } } : {}),
       };
     },
     observeStderr(line: string) {
@@ -155,6 +198,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
         stdout: (async function* () {
           for await (const bytes of process.stdout) {
             frames.append(decoder.write(Buffer.from(bytes)));
+            await active?.inputDelivery?.acknowledged;
             yield bytes;
           }
           frames.append(decoder.end());

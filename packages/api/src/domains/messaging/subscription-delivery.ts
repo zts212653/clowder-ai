@@ -405,6 +405,11 @@ export class SubscriptionDelivery {
     return (this.byThread.get(threadId) ?? []).map((entry) => entry.subscriberId);
   }
 
+  activeSubscriptionForThread(subscriberId: string, threadId: string): string | undefined {
+    if (this.starting.has(subscriberId) || this.stopped.has(subscriberId)) return undefined;
+    return this.byThread.get(threadId)?.find((entry) => entry.subscriberId === subscriberId)?.subscriptionId;
+  }
+
   lifecycleTargetsForThread(threadId: string): readonly LifecycleTarget[] {
     return (this.byThread.get(threadId) ?? []).map((entry) => ({
       subscriberId: entry.subscriberId,

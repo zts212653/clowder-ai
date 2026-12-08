@@ -46,7 +46,11 @@ export async function recoverEntityProposal(
   };
 }
 
-function entityRequestMatches(proposal: EntityProposal, input: ProposeEntityInput, actor: InvocationRecord): boolean {
+export function entityRequestMatches(
+  proposal: EntityProposal,
+  input: ProposeEntityInput,
+  actor: Pick<InvocationRecord, 'userId' | 'threadId'> & { catId: string },
+): boolean {
   return (
     proposal.ownerUserId === actor.userId &&
     proposal.sourceCatId === actor.catId &&

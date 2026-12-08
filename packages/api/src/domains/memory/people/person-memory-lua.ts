@@ -61,6 +61,9 @@ if #KEYS >= 3 and KEYS[3] ~= '' and redis.call('EXISTS', KEYS[3]) == 1 then
 end
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 'NOT_AVAILABLE' end
+if ARGV[4] and ARGV[4] ~= raw then return 'CONFLICT' end
+local pendingType = redis.call('TYPE', KEYS[2]).ok
+if pendingType ~= 'none' and pendingType ~= 'zset' then return 'CONFLICT' end
 local current = cjson.decode(raw)
 if current.state ~= 'staged' then return 'CONFLICT' end
 redis.call('SET', KEYS[1], ARGV[1])
@@ -159,6 +162,8 @@ if ARGV[4] == '1' and redis.call('EXISTS', KEYS[4]) == 1 then
 end
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
+if ARGV[5] and ARGV[5] ~= raw then return 0 end
+if ARGV[6] and redis.call('GET', KEYS[2]) ~= ARGV[6] then return 0 end
 local current = cjson.decode(raw)
 if current.state ~= 'staged' then return 0 end
 if ARGV[3] == '1' and redis.call('GET', KEYS[3]) == ARGV[2] then redis.call('DEL', KEYS[3]) end
@@ -291,6 +296,7 @@ if prior then return 'REPLAYED:' .. prior end
 
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 'NOT_AVAILABLE' end
+if ARGV[8] and ARGV[8] ~= raw then return 'CONFLICT' end
 local candidate = cjson.decode(raw)
 if candidate.state ~= 'pending_approval' and candidate.state ~= 'not_now' and candidate.state ~= 'partially_materialized' then
   return 'CONFLICT'
@@ -310,6 +316,12 @@ for _, draftId in ipairs(selected) do
 end
 
 local plan = cjson.decode(ARGV[6])
+local pendingType = redis.call('TYPE', KEYS[2]).ok
+if pendingType ~= 'none' and pendingType ~= 'zset' then return 'CONFLICT' end
+for _, expected in ipairs(plan.expectedTypes or {}) do
+  local actual = redis.call('TYPE', KEYS[expected.keyIndex]).ok
+  if actual ~= expected.type and (actual ~= 'none' or not expected.allowNone) then return 'CONFLICT' end
+end
 for _, keyIndex in ipairs(plan.fenceKeyIndexes or {}) do
   if redis.call('EXISTS', KEYS[keyIndex]) == 1 then return 'NOT_AVAILABLE' end
 end
@@ -361,8 +373,15 @@ if redis.call('EXISTS', KEYS[5]) == 1 then return 'NOT_AVAILABLE' end
 local candidate = redis.call('GET', KEYS[1])
 local decision = redis.call('GET', KEYS[2])
 if not candidate or not decision then return 'NOT_AVAILABLE' end
+if ARGV[6] and ARGV[6] ~= candidate then return 'CONFLICT' end
 
 local plan = cjson.decode(ARGV[3])
+local pendingType = redis.call('TYPE', KEYS[4]).ok
+if pendingType ~= 'none' and pendingType ~= 'zset' then return 'CONFLICT' end
+for _, expected in ipairs(plan.expectedTypes or {}) do
+  local actual = redis.call('TYPE', KEYS[expected.keyIndex]).ok
+  if actual ~= expected.type and (actual ~= 'none' or not expected.allowNone) then return 'CONFLICT' end
+end
 for _, keyIndex in ipairs(plan.fenceKeyIndexes or {}) do
   if redis.call('EXISTS', KEYS[keyIndex]) == 1 then return 'NOT_AVAILABLE' end
 end

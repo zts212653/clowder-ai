@@ -9,6 +9,7 @@ import {
 } from '@cat-cafe/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { PersonMemoryTelemetryOutcome } from '../domains/memory/people/person-memory-telemetry.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 
@@ -91,7 +92,11 @@ export function exactSource(
   request: FastifyRequest,
   reply: FastifyReply,
   suppliedSourceMessageId: string | undefined,
-): { ownerUserId: string; sourceMessageRef: { kind: 'message'; threadId: string; messageId: string } } | null {
+): {
+  auth: InvocationRecord;
+  ownerUserId: string;
+  sourceMessageRef: { kind: 'message'; threadId: string; messageId: string };
+} | null {
   const auth = requireCallbackAuth(request, reply);
   if (!auth) return null;
   const sourceMessageId = auth.originTriggerMessageId ?? auth.a2aTriggerMessageId;
@@ -104,6 +109,7 @@ export function exactSource(
     return null;
   }
   return {
+    auth,
     ownerUserId: auth.userId,
     sourceMessageRef: { kind: 'message', threadId: auth.threadId, messageId: sourceMessageId },
   };

@@ -45,7 +45,6 @@ import {
   retargetTurnCustodyWake,
 } from '../../../../ball-custody/turn-custody-wake-provenance.js';
 import { waitContinuationCarriersMatch } from '../../../../ball-custody/wait-continuation-carrier.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
 import { readTrustedConnectorMemoryCueSeeds } from '../../../../memory/cue/MemoryCueTrustedConnector.js';
 import {
   bindAsrPersonMemoryPresentationRetryFromSchedulerMessage,
@@ -56,7 +55,6 @@ import {
   type DeploymentWaitStartDecision,
   type DeploymentWaitStartGuard,
 } from '../../../../runtime-deployment/DeploymentWaitStartGuard.js';
-import { bindAsrPersonMemoryScenesFromQueueMessage } from '../../../../signal-intake/AsrPersonMemoryQueueCarrier.js';
 import {
   MessageBundlePromptUnavailableError,
   resolveMessageBundlePrompt,
@@ -65,6 +63,7 @@ import type { FreshnessAttentionEventLog } from '../../freshness/FreshnessAttent
 import { recordQueuedHandledTelemetry, recordQueuedSeenTelemetry } from '../../freshness/freshness-queue-telemetry.js';
 import { shouldMarkDecisionNotification } from '../../push/decision-notification-policy.js';
 import type { PushPayload } from '../../push/PushNotificationService.js';
+import type { MemoryCueOpportunitySeed } from '../../session/context/recall-opportunity-seed.js';
 import { messageFrom } from '../../stores/message-from.js';
 import type { DeliveryCursorStore } from '../../stores/ports/DeliveryCursorStore.js';
 import type { IDraftStore } from '../../stores/ports/DraftStore.js';
@@ -144,6 +143,7 @@ import {
   type ExecutionAdmissionGuard,
   type ExecutionOwnerMatch,
 } from './InvocationTracker.js';
+import { type BoundAsrPersonMemoryScene, bindOwnerSourceScenes } from './lifecycle/turn-source-signals.js';
 import { projectLifecycleAppendAction } from './lifecycle-append-projection.js';
 import { emitLifecycleMessageUpdated, emitStoredMessageUpdated } from './lifecycle-message-update.js';
 import {
@@ -6213,9 +6213,7 @@ export class QueueProcessor {
       const messageIds = [...new Set([messageId ?? '', ...batchedMessageIds].filter(Boolean))];
       const contentBlocks: MessageContent[] = [];
       const persistedPromptMessages: PersistedPromptMessage[] = [];
-      const asrPersonMemoryScenes: Array<
-        import('../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js').BoundAsrPersonMemoryScene
-      > = [];
+      const asrPersonMemoryScenes: BoundAsrPersonMemoryScene[] = [];
       for (const id of messageIds) {
         try {
           const stored = await messageStore.getById(id);
@@ -6246,9 +6244,7 @@ export class QueueProcessor {
               content: stored.content,
               ...(stored.contentBlocks?.length ? { contentBlocks: stored.contentBlocks } : {}),
             });
-            asrPersonMemoryScenes.push(
-              ...bindAsrPersonMemoryScenesFromQueueMessage(stored, { ownerUserId: userId, threadId }),
-            );
+            asrPersonMemoryScenes.push(...bindOwnerSourceScenes(stored, { ownerUserId: userId, threadId }));
             asrPersonMemoryScenes.push(
               ...(await bindAsrPersonMemoryReentryFromSchedulerMessage({
                 triggerMessage: stored,

@@ -4,9 +4,9 @@ import {
   writeOpportunityPresentationRetryCarrierV1Schema,
   writeOpportunityReentryCarrierV1Schema,
 } from '@cat-cafe/shared';
+import type { BoundAsrPersonMemoryScene } from '../../cats/services/agents/invocation/lifecycle/turn-source-signals.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
-import type { BoundAsrPersonMemoryScene } from './AsrPersonMemoryOpportunityPromptService.js';
 import { eligibleOwnerMessage } from './PersonMemorySourceBundleResolver.js';
 
 function sameOpportunityBody(original: Record<string, unknown>, reentered: Record<string, unknown>): boolean {

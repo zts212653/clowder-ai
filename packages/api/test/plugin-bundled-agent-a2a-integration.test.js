@@ -58,7 +58,7 @@ test('the bundled HTTP A2A Worker returns a reply through the registered session
     [reply],
   );
   assert.equal(messages.at(-1)?.type, 'done');
-  assert.deepEqual(byOrder, ['prepare', 'worker', 'dispatch', 'fetch']);
+  assert.deepEqual(byOrder, ['worker', 'prepare', 'dispatch', 'fetch']);
   assert.equal(observedRequests.length, 1);
   assert.deepEqual(observedDispatches, [{ kind: 'a2a_task', id: observedRequests[0].id }]);
 });

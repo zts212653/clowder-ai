@@ -69,7 +69,7 @@ export class OwnerMemoryActionCoordinator {
         if (raced) return raced;
       }
 
-      return this.runAndComplete(key, requestDigest, handlers.run);
+      return await this.runAndComplete(key, requestDigest, handlers.run);
     } finally {
       release();
     }

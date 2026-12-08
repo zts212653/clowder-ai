@@ -10,6 +10,12 @@
  */
 
 import type { TasteProposal } from '@cat-cafe/shared';
+import {
+  tasteProposalDecideResultSchema,
+  type tasteProposalDispatchSchema,
+  tasteProposalGetResultSchema,
+  tasteProposalPreviewResultSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -18,6 +24,7 @@ import {
 } from '../domains/approval-hub/requireAnchoredPublication.js';
 import { SessionMutex } from '../domains/cats/services/agents/invocation/SessionMutex.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import {
   approveTasteProposal as defaultApproveTasteProposal,
   type TasteApprovalCoordinator,
@@ -41,6 +48,7 @@ const approveBodySchema = z
   .strict();
 
 export interface TasteDecisionDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   getIndexProjection?: () => import('../domains/memory/PublishedDocumentIndex.js').PublishedIndexStatus | undefined;
   tasteProposalStore: ITasteProposalStore;
   messageStore?: Pick<IMessageStore, 'getById'>;
@@ -59,16 +67,92 @@ export function registerTasteProposalDecisionRoutes(app: FastifyInstance, deps: 
     approveTasteProposal = defaultApproveTasteProposal,
   } = deps;
 
+  const provider = deps.provider;
+  const forward =
+    provider &&
+    (async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      owned: NonNullable<Awaited<ReturnType<typeof resolveOwnedTasteProposal>>>,
+      operation: z.infer<typeof tasteProposalDispatchSchema>,
+    ) => {
+      const { proposal, userId } = owned;
+      const assertOpen = () => {
+        if (request.raw.aborted || reply.raw.destroyed) throw new Error('Taste decision request closed');
+      };
+      const decision = operation.operation === 'taste.proposal.decide' ? operation.input : undefined;
+      const lock =
+        decision?.action === 'approve'
+          ? await approvalCoordinator.lock.acquire(approvalCoordinator.lockKey())
+          : undefined;
+      try {
+        assertOpen();
+        const outcome = await provider.attempt(operation, {
+          catId: 'user',
+          userId,
+          threadId: proposal.threadId,
+          invocationId: request.id,
+          memoryTasteProposal: {
+            proposalId: proposal.id,
+            ...(decision ? { action: decision.action, decidedAt: decision.decidedAt } : {}),
+            ...(decision?.action === 'reject' ? { rejectionReason: decision.rejectionReason } : {}),
+            ...(decision?.action === 'approve' ? { decisionDigest: decision.decisionDigest } : {}),
+          },
+          assertCurrent: async () => assertOpen(),
+          assertWriteCurrent: assertOpen,
+        });
+        const schema =
+          operation.operation === 'taste.proposal.get'
+            ? tasteProposalGetResultSchema
+            : operation.operation === 'taste.proposal.preview'
+              ? tasteProposalPreviewResultSchema
+              : tasteProposalDecideResultSchema;
+        const result = schema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+        if (!result.success)
+          return reply.code(503).send({ error: 'Taste writer unavailable', code: 'taste_writer_unavailable' });
+        if ('error' in result.data) {
+          const { status, proposalStatus, detail, ...body } = result.data;
+          if (detail) request.log.warn({ proposalId: proposal.id, detail }, '[F221] Taste approval did not complete');
+          return reply.code(status).send({ ...body, ...(proposalStatus ? { status: proposalStatus } : {}) });
+        }
+        if (decision) {
+          const stored = await tasteProposalStore.get(proposal.id);
+          if (stored?.userId === userId) socketManager.emitToUser(userId, 'proposal_updated', stored);
+        }
+        if ('publicIndexProjection' in result.data) {
+          const { publicIndexProjection, ...response } = result.data;
+          return {
+            ...response,
+            ...(publicIndexProjection && deps.getIndexProjection ? { indexProjection: deps.getIndexProjection() } : {}),
+          };
+        }
+        return result.data;
+      } finally {
+        lock?.();
+      }
+    });
+
   // GET /api/taste-proposals/:id
   app.get('/api/taste-proposals/:id', async (request, reply) => {
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, false);
-    return resolved ? { proposalId: resolved.proposal.id, status: resolved.proposal.status } : undefined;
+    if (!resolved) return;
+    if (forward)
+      return forward(request, reply, resolved, {
+        operation: 'taste.proposal.get',
+        input: { proposalId: resolved.proposal.id },
+      });
+    return { proposalId: resolved.proposal.id, status: resolved.proposal.status };
   });
 
   // Read-only input to the F317 Host confirmation candidate. Never decides a proposal.
   app.get('/api/taste-proposals/:id/decision-preview', async (request, reply) => {
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, false);
     if (!resolved) return;
+    if (forward)
+      return forward(request, reply, resolved, {
+        operation: 'taste.proposal.preview',
+        input: { proposalId: resolved.proposal.id },
+      });
     let preview: ReturnType<typeof tasteDecisionSnapshot>;
     try {
       preview = tasteDecisionSnapshot(resolved.proposal);
@@ -89,6 +173,11 @@ export function registerTasteProposalDecisionRoutes(app: FastifyInstance, deps: 
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, true);
     if (!resolved) return;
     if (!(await requireAnchored(tasteProposalStore, resolved.proposal.id, reply))) return;
+    if (forward)
+      return forward(request, reply, resolved, {
+        operation: 'taste.proposal.decide',
+        input: { action: 'approve', proposalId: resolved.proposal.id, decidedAt: Date.now(), ...body.data },
+      });
     const result = await approveTasteProposal(resolved.proposal.id, resolved.userId, {
       store: tasteProposalStore,
       lock: approvalCoordinator.lock,
@@ -127,6 +216,16 @@ export function registerTasteProposalDecisionRoutes(app: FastifyInstance, deps: 
     const resolved = await resolveOwnedTasteProposal(request, reply, tasteProposalStore, true);
     if (!resolved) return;
     if (!(await requireAnchored(tasteProposalStore, resolved.proposal.id, reply))) return;
+    if (forward)
+      return forward(request, reply, resolved, {
+        operation: 'taste.proposal.decide',
+        input: {
+          action: 'reject',
+          proposalId: resolved.proposal.id,
+          decidedAt: Date.now(),
+          rejectionReason: body.data.rejectionReason ?? 'No reason provided',
+        },
+      });
     const rejected = await tasteProposalStore.markRejected(
       resolved.proposal.id,
       body.data.rejectionReason ?? 'No reason provided',

@@ -8,6 +8,7 @@ import type { QueueProcessor } from '../domains/cats/services/agents/invocation/
 import { extractImageUrls, extractTrustedImagePaths } from '../domains/cats/services/agents/providers/image-paths.js';
 import { getMessageSpeakerName } from '../domains/cats/services/context/ContextAssembler.js';
 import { readDurableLocalReviewFact } from '../domains/cats/services/local-review-artifact.js';
+import { matchesMatterSourceSelection } from '../domains/cats/services/session/source/message-selection-coordinate.js';
 import { readApprovalDecisionReceipt } from '../domains/cats/services/stores/host-message-policy.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
@@ -25,7 +26,6 @@ import {
   isTimelinePublished,
   type Viewer,
 } from '../domains/cats/services/stores/visibility.js';
-import { matchesMatterSourceSelection } from '../domains/memory/matters/matter-source.js';
 import { getDefaultUploadDir } from '../utils/upload-paths.js';
 import { recordAnchorDrillEvent, recordAnchorPreviewEvent } from './anchor-event-log.js';
 import { recordAnchorFullDrill } from './anchor-telemetry.js';

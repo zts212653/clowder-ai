@@ -1,80 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { normalizeLoopbackUrl } from '../services/loopback-url.js';
+import type { EmbeddingDeployment, EmbeddingRecipe } from '../../config/embedding/embedding-generation-config.js';
 import type { EmbedConfig } from './interfaces.js';
-import { type VectorGenerationId, vectorGenerationTables } from './vector-generation-tables.js';
+import { vectorGenerationTables } from './vector-generation-tables.js';
 
-export interface EmbeddingRecipe {
-  version: number;
-  modelId: string;
-  modelRevision: string;
-  modelConfigSha256: string;
-  weightsSha256: string;
-  quantization: string;
-  tokenizerSha256: string;
-  tokenizerConfigSha256: string;
-  backend: string;
-  backendVersion: string;
-  backendCodeSha256: string;
-  mlxVersion: string;
-  queryInstruction: string;
-  documentInstruction: string;
-  textCharacterLimit: number;
-  tokenLimit: number;
-  pooling: string;
-  nativeDim: number;
-  dim: number;
-  normalization: string;
-}
-export interface EmbeddingDeployment {
-  version: 1;
-  activeId: VectorGenerationId;
-  retainedIds: VectorGenerationId[];
-  buildTargetId: VectorGenerationId;
-  generations: Record<
-    VectorGenerationId,
-    {
-      recipe: EmbeddingRecipe | null;
-      runtime: { maxModelMemMb: number | null; cacheMb: 0; retainedEndpoint?: string | null };
-    }
-  >;
-}
-
-/** Versioned intent, not an active flag in each database or a build trigger. */
-export function readEmbeddingDeployment(): EmbeddingDeployment {
-  const value = JSON.parse(
-    readFileSync(new URL('../../../runtime/services/embedding-generations.json', import.meta.url), 'utf8'),
-  ) as EmbeddingDeployment;
-  if (value.version !== 1 || !Array.isArray(value.retainedIds)) throw new Error('Invalid embedding deployment');
-  for (const id of [value.activeId, value.buildTargetId, ...value.retainedIds]) vectorGenerationTables(id);
-  return value;
-}
-
-/** An explicit retained address is independent of the active generation endpoint. */
-export function resolveRetainedG0Endpoint(
-  deployment: EmbeddingDeployment,
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  const configured = env.EMBED_G0_URL ?? deployment.generations.g0.runtime.retainedEndpoint;
-  if (configured == null || configured === '') return;
-  if (typeof configured !== 'string') throw new Error('Invalid retained G0 endpoint');
-  return requireLoopbackEmbeddingEndpoint(configured);
-}
-
-export function requireLoopbackEmbeddingEndpoint(endpoint: string): string {
-  const url = new URL(endpoint);
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/' ||
-    url.search ||
-    url.hash
-  )
-    throw new Error('Embedding endpoint must be loopback');
-  return normalizeLoopbackUrl(url.toString().replace(/\/$/, ''));
-}
+export {
+  type EmbeddingDeployment,
+  type EmbeddingRecipe,
+  readEmbeddingDeployment,
+  requireLoopbackEmbeddingEndpoint,
+  resolveRetainedG0Endpoint,
+} from '../../config/embedding/embedding-generation-config.js';
 
 export function embeddingRecipeFingerprint(recipe: EmbeddingRecipe): string {
   return createHash('sha256')

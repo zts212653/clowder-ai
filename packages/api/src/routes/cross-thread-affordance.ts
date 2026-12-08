@@ -1,5 +1,5 @@
 import type { SuggestedCrossPostAction, SuggestedCrossPostActionSource } from '@cat-cafe/shared';
-import type { EvidenceDrillDown } from '../domains/memory/interfaces.js';
+import type { EvidenceDrillDown } from '../domains/plugin/host-surface/memory/library/memory-evidence-types.js';
 
 export function buildThreadCrossPostSuggestion(
   threadId: string | undefined,

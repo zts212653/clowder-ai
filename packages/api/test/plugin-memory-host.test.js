@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import Fastify from 'fastify';
-import { createMemoryIndexSources } from '../dist/domains/cats/services/session/memory/memory-index-sources.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { currentPluginCallContext, withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
 import { createEventMemoryProvider } from '../dist/domains/plugin/host-surface/memory/event-memory-provider.js';
+import { createMemoryIndexSources } from '../dist/domains/plugin/host-surface/memory/library/memory-index-sources.js';
 import {
   MEMORY_HOST_REQUIRED_OPERATIONS,
   MemoryPluginHost,
@@ -515,7 +515,7 @@ test('memory source coordinates and public reply policy are bound to the current
     metadata: { providerModel: 'private' },
   });
   const port = createMemorySourceHost({ pluginInstanceId, messageStore, threadStore, assertActivation() {} });
-  const read = (userId, memoryPublicReply = false) =>
+  const read = (userId, publicReply = false) =>
     withPluginCallContext(
       pluginInstanceId,
       {
@@ -525,7 +525,7 @@ test('memory source coordinates and public reply policy are bound to the current
         invocationId: 'call',
         assertCurrent: async () => {},
         originTriggerMessageId: message.id,
-        memoryPublicReply,
+        publicReply,
       },
       async () => ({
         message: await port.readMessage(thread.id, message.id),

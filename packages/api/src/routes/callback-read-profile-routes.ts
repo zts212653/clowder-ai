@@ -6,24 +6,21 @@
  */
 
 import { PROFILE_UPDATE_TARGET_LAYERS } from '@cat-cafe/shared';
-import { CURRENT_CAPSULE_PROFILE_URI } from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
-import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { FileProfileRepository } from '../domains/cats/services/profile/ProfileRepository.js';
-import { ProfileReadConflict, recordProfileRead } from '../domains/memory/profile/ProfileReadEvidence.js';
-import type { createProfileMemoryProvider } from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
+import type {
+  createProfileMemoryProvider,
+  ProfileReadTargetResolver,
+  RecordProfileReadEvidence,
+} from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { profilePointerMissing, profilePointerResolved } from '../infrastructure/telemetry/instruments.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 
-const READABLE_LAYERS = new Set<string>(PROFILE_UPDATE_TARGET_LAYERS);
-
 export interface CallbackReadProfileDeps {
-  repository: Pick<FileProfileRepository, 'scope' | 'currentCorpusUri' | 'currentRelationshipUri'>;
+  resolveTarget: ProfileReadTargetResolver;
   profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
-  evidenceDb?: Database.Database;
-  recordEvidence?: (input: Parameters<typeof recordProfileRead>[1]) => Promise<'recorded' | 'conflict'>;
+  recordEvidence?: RecordProfileReadEvidence;
 }
 
 export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: CallbackReadProfileDeps): void {
@@ -47,51 +44,44 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
     const finishRead = async <T extends { revision: string }>(memoryId: string, snapshot: T) => {
       const requestId = query.data.requestId;
       if (!requestId) return { ...snapshot, usageRecorded: false };
-      if (!deps.recordEvidence && !deps.evidenceDb)
+      if (!deps.recordEvidence)
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       try {
-        const input = { principal, requestId, memoryId, revision: snapshot.revision };
-        if (deps.recordEvidence) {
-          const result = await deps.recordEvidence(input);
-          if (result === 'conflict') throw new ProfileReadConflict('profile_read_request_changed');
-        } else if (deps.evidenceDb) recordProfileRead(deps.evidenceDb, input);
+        const result = await deps.recordEvidence({
+          principal,
+          requestId,
+          memoryId,
+          revision: snapshot.revision,
+          assertCurrent: () => {
+            if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile read callback closed');
+          },
+        });
+        if (result === 'conflict')
+          return reply.status(409).send({ error: 'profile_read_request_changed', readRequestId: requestId });
         return { ...snapshot, readRequestId: requestId, usageRecorded: true };
       } catch (error) {
-        if (error instanceof ProfileReadConflict)
-          return reply.status(409).send({ error: error.message, readRequestId: requestId });
         request.log.warn({ err: error }, 'Profile read evidence could not be persisted');
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       }
     };
 
     // Phase E: layer query param — auth resolved BEFORE layer dispatch (INV-6).
-    const layer = query.data.layer ?? 'primer';
-    if (!READABLE_LAYERS.has(layer)) {
+    const requestedLayer = query.data.layer ?? 'primer';
+    const layer = PROFILE_UPDATE_TARGET_LAYERS.find((candidate) => candidate === requestedLayer);
+    if (!layer) {
       reply.status(400);
       return {
         error: 'invalid_target_layer',
-        detail: `Unknown layer "${layer}"; valid: ${[...READABLE_LAYERS].join(', ')}`,
+        detail: `Unknown layer "${requestedLayer}"; valid: ${PROFILE_UPDATE_TARGET_LAYERS.join(', ')}`,
       };
     }
 
-    const uri =
-      layer === 'capsule'
-        ? CURRENT_CAPSULE_PROFILE_URI
-        : layer === 'corpus'
-          ? deps.repository.currentCorpusUri()
-          : deps.repository.currentRelationshipUri();
-    let memoryId = layer;
-    let relationshipKey: string | undefined;
-    if (layer === 'primer') {
-      // The Host binds the caller to the stable relationship key.
-      try {
-        ({ relationshipKey } = deps.repository.scope(principal.userId, principal.catId as string));
-      } catch {
-        profilePointerMissing.add(1, { 'profile.layer': layer });
-        return reply.status(404).send({ error: 'no_primer', uri });
-      }
-      memoryId = `primer:${relationshipKey}`;
+    const target = deps.resolveTarget({ userId: principal.userId, catId: principal.catId }, layer);
+    if (target.status === 'missing_primer') {
+      profilePointerMissing.add(1, { 'profile.layer': layer });
+      return reply.status(404).send({ error: 'no_primer', uri: target.uri });
     }
+    const { memoryId, uri, relationshipKey } = target;
 
     const { profileMemory } = deps;
     if (!profileMemory) return reply.status(503).send({ error: `${layer}_target_unavailable`, uri });

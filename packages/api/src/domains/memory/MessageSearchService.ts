@@ -6,21 +6,10 @@ import type {
   MessageSearchResult,
   SelectedMessageSource,
 } from '@cat-cafe/shared';
-import { isSelectableManagedHoldConnectorSource } from '@cat-cafe/shared';
 import { resolveThreadAccess } from '../cats/services/session/thread-access-policy.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
-import { isReadableSchedulerWork } from '../cats/services/stores/readable-scheduler-work.js';
-import {
-  canQuoteInPublicReply,
-  canViewMessage,
-  isAgentReadableManagedHoldMessage,
-  isEligibleReplyParent,
-  isInternalNonQuotableParent,
-  isSystemUserMessage,
-  passesManagedHoldViewerBoundary,
-  type Viewer,
-} from '../cats/services/stores/visibility.js';
+import {} from '../cats/services/stores/visibility.js';
 import type { IEvidenceStore } from './interfaces.js';
 import { runMessageAnswerSelection } from './message-answer-selection-run.js';
 import { GitMessageDecisionIndex, type MessageDecisionIndex } from './message-decision-index.js';
@@ -28,15 +17,15 @@ import type { CanonicalSearchCandidate } from './message-discovery-source.js';
 import { messageNativeDiscovery } from './message-native-discovery.js';
 import type { MessagePassageCandidate } from './message-passage-search-types.js';
 import { readMessageSearchAnswerSnapshot } from './message-search-answer-snapshot.js';
+import {
+  MessageSearchAccessError,
+  MessageSearchAuthority,
+  type MessageSearchPrincipal,
+} from './message-search-authority.js';
 import { type CanonicalWaveSources, readCanonicalSearchWave } from './message-search-canonical-wave.js';
 import { buildSearchableMessageContent } from './message-search-content.js';
 import type { MessageSearchDiagnostics } from './message-search-diagnostics.js';
-import {
-  checkSearchExecution,
-  type MessageReadObservation,
-  type MessageSearchExecutionContext,
-  readBeforeSearchCutoff,
-} from './message-search-lifetime.js';
+import { type MessageSearchExecutionContext, readBeforeSearchCutoff } from './message-search-lifetime.js';
 import { projectCanonicalSearchMessage } from './message-search-projection.js';
 import { runMessageSearch } from './message-search-run.js';
 import { readSelectedQuoteProof, type SelectedSourceReader } from './message-selected-quote.js';
@@ -48,14 +37,7 @@ import {
 } from './message-selected-source.js';
 import { readMessageSourceContext } from './message-source-context.js';
 
-export interface MessageSearchPrincipal {
-  userId: string;
-  viewer: Viewer;
-  /** Bound by authenticated invocation/ingress; never copied from model arguments. */
-  source?: { threadId: string; messageId: string };
-  /** Shared public reply/prefetch contexts cannot publish unrevealed whispers. */
-  publicReply?: boolean;
-}
+export { MessageSearchAccessError, type MessageSearchPrincipal } from './message-search-authority.js';
 
 interface MessageSearchServiceDeps {
   evidenceStore: Pick<IEvidenceStore, 'searchMessagePassages' | 'readMessagePassageState'>;
@@ -66,69 +48,13 @@ interface MessageSearchServiceDeps {
   selectedSourceReadFence?: SelectedSourceReadFence;
 }
 
-export class MessageSearchAccessError extends Error {
-  readonly statusCode = 403;
-}
-
 /** Only this projection may turn indexed message candidates into readable results. */
 export class MessageSearchService {
   private readonly decisionIndex: MessageDecisionIndex;
+  private readonly authority: MessageSearchAuthority;
   constructor(private readonly deps: MessageSearchServiceDeps) {
     this.decisionIndex = deps.decisionIndex ?? new GitMessageDecisionIndex();
-  }
-
-  private async readableThreads(
-    input: MessageSearchInput,
-    principal: MessageSearchPrincipal,
-    execution: MessageSearchExecutionContext = {},
-  ): Promise<Map<string, Thread>> {
-    const rows = input.threadId
-      ? [await this.deps.threadStore.get(input.threadId)]
-      : await this.deps.threadStore.list(principal.userId);
-    const allowed = new Map<string, Thread>();
-    // list(userId) is already the durable visibility index. Reuse this exact
-    // admission snapshot rather than re-reading it for every system thread.
-    const authority = input.threadId ? this.deps.threadStore : { list: async () => rows.filter((row) => row !== null) };
-    for (const thread of rows) {
-      checkSearchExecution(execution);
-      if (!thread || thread.deletedAt) continue;
-      const decision = await resolveThreadAccess({
-        threadStore: authority,
-        thread,
-        userId: principal.userId,
-        request: { resource: 'transcript', action: 'search' },
-      });
-      if (decision.status === 200) allowed.set(thread.id, thread);
-    }
-    if (input.threadId && !allowed.has(input.threadId)) throw new MessageSearchAccessError('Thread is not accessible');
-    return allowed;
-  }
-
-  private async readableMessage(
-    ref: { threadId: string; messageId: string },
-    principal: MessageSearchPrincipal,
-    messages?: CanonicalWaveSources['messages'],
-  ): Promise<StoredMessage | null> {
-    const message = messages ? messages.get(ref.messageId) : await this.deps.messageStore.getById(ref.messageId);
-    if (
-      !message ||
-      message.id !== ref.messageId ||
-      message.threadId !== ref.threadId ||
-      message.recall ||
-      message._tombstone ||
-      message.deletedAt
-    )
-      return null;
-    // Owner-bound delivered command wakes are readable system notices, as in
-    // callback History/drill. They do not grant access to other system rows.
-    const managedHold = isAgentReadableManagedHoldMessage(message) && message.userId === principal.userId;
-    if (!managedHold && !isEligibleReplyParent(message, { threadId: ref.threadId, viewer: principal.viewer }))
-      return null;
-    if (!canViewMessage(message, principal.viewer)) return null;
-    if (principal.publicReply && !canQuoteInPublicReply(message)) return null;
-    if (message.userId !== principal.userId && !isSystemUserMessage(message)) return null;
-    if (!passesManagedHoldViewerBoundary(message, principal.userId)) return null;
-    return message;
+    this.authority = new MessageSearchAuthority(deps);
   }
 
   private async project(
@@ -139,7 +65,7 @@ export class MessageSearchService {
     diagnostics?: MessageSearchDiagnostics,
     wave?: CanonicalWaveSources,
   ): Promise<CanonicalSearchCandidate | null> {
-    const source = () => this.readableMessage(candidate, principal, wave?.messages);
+    const source = () => this.authority.readableMessage(candidate, principal, wave?.messages);
     const message = await (diagnostics && !wave ? diagnostics.measure('source', source) : source());
     if (!message || !Number.isFinite(message.timestamp)) return null;
     // Recheck current thread authority after retrieval/embedding, as grants can change.
@@ -162,57 +88,6 @@ export class MessageSearchService {
     return diagnostics ? diagnostics.sync('projection', projectBody) : projectBody();
   }
 
-  private async requireSource(
-    input: MessageSearchInput,
-    principal: MessageSearchPrincipal,
-    execution: MessageSearchExecutionContext = {},
-    observation?: MessageReadObservation,
-  ): Promise<void> {
-    checkSearchExecution(execution);
-    const sourceRef = principal.source;
-    if (!sourceRef) return;
-    let sourceThread: Thread | undefined;
-    try {
-      const read = () =>
-        this.readableThreads({ query: input.query, threadId: sourceRef.threadId }, principal, execution);
-      sourceThread = (await (observation ? observation.run('source-thread', read) : read())).get(sourceRef.threadId);
-      checkSearchExecution(execution);
-    } catch (error) {
-      if (error instanceof MessageSearchAccessError)
-        throw new MessageSearchAccessError('Invocation source thread is not accessible');
-      throw error;
-    }
-    // The authenticated question may still be in flight. Source admission only
-    // validates its identity/owner; it does not grant publication of queued bodies.
-    const read = () => this.deps.messageStore.getById(sourceRef.messageId);
-    const source = await (observation ? observation.run('source-message', read) : read());
-    checkSearchExecution(execution);
-    if (
-      !source ||
-      source.id !== sourceRef.messageId ||
-      source.threadId !== sourceRef.threadId ||
-      source.deletedAt ||
-      source._tombstone ||
-      source.deliveryStatus === 'canceled' ||
-      (isInternalNonQuotableParent(source) &&
-        !(
-          source.origin !== 'briefing' &&
-          isAgentReadableManagedHoldMessage(source) &&
-          isSelectableManagedHoldConnectorSource(source.source)
-        ) &&
-        !isReadableSchedulerWork(
-          source,
-          principal.userId,
-          sourceThread,
-          principal.viewer.type === 'cat' ? principal.viewer.catId : undefined,
-        )) ||
-      !canViewMessage(source, principal.viewer) ||
-      (source.userId !== principal.userId && !isSystemUserMessage(source)) ||
-      !passesManagedHoldViewerBoundary(source, principal.userId)
-    )
-      throw new MessageSearchAccessError('Invocation source is not accessible');
-  }
-
   /** Re-admit exact coordinates at click time without reranking a saved result collection. */
   async resolveNavigationReference(
     ref: MessageNavigationReference,
@@ -227,13 +102,13 @@ export class MessageSearchService {
     )
       throw new Error('Invalid source context request');
     if (!principal.userId) throw new MessageSearchAccessError('Search identity is not accessible');
-    await this.readableThreads({ query: 'navigation', threadId: ref.threadId }, principal);
-    await this.requireSource({ query: 'navigation' }, principal);
+    await this.authority.readableThreads({ query: 'navigation', threadId: ref.threadId }, principal);
+    await this.authority.requireSource({ query: 'navigation' }, principal);
     // Returning to the original thread still works if its original message was deleted.
     if (!ref.messageId) return { status: 'available', target: { threadId: ref.threadId }, updated: false };
     if (principal.source?.threadId === ref.threadId && principal.source.messageId === ref.messageId) return null;
     const exactRef = { threadId: ref.threadId, messageId: ref.messageId };
-    const message = await this.readableMessage(exactRef, principal);
+    const message = await this.authority.readableMessage(exactRef, principal);
     if (!message) return null;
     const content = buildSearchableMessageContent({
       content: message.content,
@@ -267,7 +142,7 @@ export class MessageSearchService {
       signal,
       after: async (threadId, messageId, limit) =>
         after.call(this.deps.messageStore, threadId, messageId, limit, principal.userId),
-      readable: (coordinate) => this.readableMessage(coordinate, principal),
+      readable: (coordinate) => this.authority.readableMessage(coordinate, principal),
       revalidate: () => this.resolveNavigationReference(ref, principal, undefined, signal),
     });
   }
@@ -291,7 +166,7 @@ export class MessageSearchService {
       const result = await readMessageSearchAnswerSnapshot(response, {
         signal,
         deadlineAt: cutoff,
-        requireSource: () => this.requireSource({ query: response.query }, principal),
+        requireSource: () => this.authority.requireSource({ query: response.query }, principal),
         decisionIndex: this.decisionIndex,
         project: async (result) => {
           if (result.selection) return readSelectedQuoteProof(result, this.selectedSourceReader(principal, snapshot));
@@ -320,7 +195,8 @@ export class MessageSearchService {
           finalRead?.references,
         );
         // A failed witness never turns a revoked invocation source into partial success.
-        if (result === null && principal.source) await this.requireSource({ query: response.query }, principal);
+        if (result === null && principal.source)
+          await this.authority.requireSource({ query: response.query }, principal);
         return result;
       },
       cutoff - 250,
@@ -338,7 +214,7 @@ export class MessageSearchService {
     return createSelectedSourceReader(
       principal,
       {
-        readable: (ref, messages) => this.readableMessage(ref, principal, messages),
+        readable: (ref, messages) => this.authority.readableMessage(ref, principal, messages),
         thread: async (id) => this.deps.threadStore.get(id),
         project: (candidate, wave, authority) =>
           this.project(candidate, principal, '', authority ?? this.deps.threadStore, undefined, wave),
@@ -370,13 +246,13 @@ export class MessageSearchService {
               const row = await readSelectedQuoteProof(result, read);
               if (row) current.push(row);
             }
-            await this.requireSource({ query }, principal);
+            await this.authority.requireSource({ query }, principal);
             return current;
           },
           lifetime,
           this.deps.selectedSourceReadFence,
         )) ?? [],
-      requireSource: () => this.requireSource({ query }, principal),
+      requireSource: () => this.authority.requireSource({ query }, principal),
       decisionIndex: this.decisionIndex,
       context,
     });
@@ -391,8 +267,8 @@ export class MessageSearchService {
     if (!principal.userId) throw new MessageSearchAccessError('Search identity is not accessible');
     if (!input.query.trim() || input.query.length > 2000) throw new Error('Invalid message search query');
     return messageNativeDiscovery(input, principal, context, {
-      visible: (execution) => this.readableThreads(input, principal, execution),
-      requireSource: (execution, observation) => this.requireSource(input, principal, execution, observation),
+      visible: (execution) => this.authority.readableThreads(input, principal, execution),
+      requireSource: (execution, observation) => this.authority.requireSource(input, principal, execution, observation),
       project: (candidate) => this.project(candidate, principal, input.query),
       evidence: this.deps.evidenceStore,
     });
@@ -416,8 +292,8 @@ export class MessageSearchService {
       principal,
       { ...context, onTrace: context.onTrace ?? this.deps.onTrace },
       {
-        visible: (execution) => this.readableThreads(input, principal, execution),
-        requireSource: () => this.requireSource(input, principal),
+        visible: (execution) => this.authority.readableThreads(input, principal, execution),
+        requireSource: () => this.authority.requireSource(input, principal),
         retrieve: (query, options) => {
           const reader = this.deps.evidenceStore.searchMessagePassages;
           if (!reader || !this.deps.evidenceStore.readMessagePassageState)

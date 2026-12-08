@@ -1,4 +1,5 @@
 import type { ApprovalEnvelope } from '@cat-cafe/shared';
+import { type PeopleDispatchInput, peopleProposeResultSchema } from '@clowder-ai/plugin-memory-contract/people';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ApprovalCardCommittedError, ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -11,8 +12,11 @@ import { observePersonMemoryStage } from '../domains/memory/people/person-memory
 import type { WorkspacePersonResolver } from '../domains/memory/people/WorkspacePersonResolver.js';
 import type { WriteOpportunityDeliveryStore } from '../domains/memory/people/WriteOpportunityDeliveryStore.js';
 import type { WriteOpportunityTerminalLedger } from '../domains/memory/people/WriteOpportunityTerminalLedger.js';
+import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
+import { withMemoryCallbackContext } from './memory/memory-callback-context.js';
+import { candidateIdForProposal } from './person-memory-proposal-candidate.js';
 import {
   type PreparedPersonMemoryProposal,
   resolveProposalEvidence,
@@ -26,9 +30,15 @@ import {
   closeProposalOpportunity,
   prepareProposalOpportunityBinding,
 } from './person-memory-proposal-write-opportunity.js';
+import { recordWriteOpportunityRouteError } from './write-opportunity-route-telemetry.js';
 
 export interface ProposePersonMemoryDeps {
   registry: InvocationRegistry;
+  dispatch?: (
+    request: Extract<PeopleDispatchInput, { operation: 'people.propose' }>,
+    caller: PluginCallContext,
+  ) => Promise<unknown>;
+  useOpportunityPort?: boolean;
   store: PersonMemoryStore;
   workspacePersonResolver: WorkspacePersonResolver;
   messageStore: IMessageStore;
@@ -135,6 +145,20 @@ async function handleProposal(
   };
 }
 
+const proposalErrors: Readonly<Record<string, number>> = {
+  'Invalid request body': 400,
+  'Exact source message is required for an approval proposal': 400,
+  'Person memory unavailable': 503,
+  identity_resolution_unavailable: 503,
+  publication_unavailable: 503,
+  deferred_receipt_unavailable: 503,
+  write_opportunity_disposition_unavailable: 503,
+  write_opportunity_terminal_authority_unavailable: 503,
+  not_available: 404,
+  duplicate_source_coordinate: 422,
+  person_memory_preflight_failed: 422,
+};
+
 export function registerCallbackProposePersonMemoryRoutes(app: FastifyInstance, deps: ProposePersonMemoryDeps): void {
   const ingress =
     deps.approvalIngress ??
@@ -145,6 +169,50 @@ export function registerCallbackProposePersonMemoryRoutes(app: FastifyInstance, 
   app.post('/api/callbacks/propose-person-memory', async (request, reply) => {
     const prepared = prepareProposal(request, reply);
     if (!prepared) return;
-    return handleProposal(prepared, request, reply, deps, ingress);
+    const { dispatch } = deps;
+    if (!dispatch || (prepared.body.writeOpportunityRef && !deps.useOpportunityPort))
+      return handleProposal(prepared, request, reply, deps, ingress);
+    const { auth, originMessageId, body } = prepared;
+    if (!(await deps.registry.isLatest(auth.invocationId))) return { status: 'stale_ignored' };
+    if (!deps.useOpportunityPort && !(await prepareProposalOpportunityBinding(prepared, deps, reply))) return;
+    const result = await withMemoryCallbackContext(request, reply, auth, deps.registry, (caller, signal) =>
+      dispatch(
+        { operation: 'people.propose', input: body },
+        {
+          ...caller,
+          memoryPeopleProposal: true,
+          ...(deps.useOpportunityPort
+            ? {
+                memoryPeopleOpportunity: {
+                  kind: 'propose',
+                  ref: body.writeOpportunityRef,
+                  proposalId: candidateIdForProposal(body, auth),
+                  sourceMessageId: originMessageId,
+                  deferredReceipt: body.deferredReceipt,
+                  signal,
+                },
+              }
+            : {}),
+        },
+      ),
+    );
+    const parsed = peopleProposeResultSchema.safeParse(result);
+    if (!parsed.success) return reply.status(503).send({ error: 'Person memory unavailable' });
+    if ('error' in parsed.data) {
+      if (parsed.data.error === 'write_opportunity_generation_conflict')
+        recordWriteOpportunityRouteError('already_disposed');
+      if (parsed.data.error === 'write_opportunity_terminal_authority_unavailable')
+        recordWriteOpportunityRouteError('terminal_ledger_unavailable');
+      return reply.status(proposalErrors[parsed.data.error] ?? 409).send(parsed.data);
+    }
+    if ('replacesProposalId' in parsed.data && parsed.data.replacesProposalId) {
+      deps.socketManager.emitToUser(auth.userId, 'proposal_updated', {
+        proposalId: parsed.data.replacesProposalId,
+        sourceFeatureId: 'F276',
+        status: 'withdrawn',
+        replacedByProposalId: parsed.data.candidateId,
+      });
+    }
+    return parsed.data;
   });
 }

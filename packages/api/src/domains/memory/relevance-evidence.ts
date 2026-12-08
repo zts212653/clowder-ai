@@ -1,9 +1,7 @@
+import type { RelevanceEvidence } from '../plugin/host-surface/memory/library/memory-evidence-types.js';
 import type { EvidenceItem } from './interfaces.js';
 
-/** Observed textual support, not calibrated confidence or source authority. */
-export interface RelevanceEvidence {
-  state: 'exact_anchor' | 'exact_title' | 'phrase' | 'unknown';
-}
+export type { RelevanceEvidence } from '../plugin/host-surface/memory/library/memory-evidence-types.js';
 
 export function normalizeRecallText(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();

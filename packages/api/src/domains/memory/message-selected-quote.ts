@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import {
   type MessageSearchResult,
   type MessageSourceSelection,
+  type MessageSourceTextPart,
+  messageSourceParts,
   resolveSharedMarkdownSelection,
   type SelectedMessageSource,
 } from '@cat-cafe/shared';
@@ -9,7 +11,6 @@ import { storedMessageSource } from '../cats/services/stores/message-source.js';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { projectMessageSearchSpeaker } from './message-search-projection.js';
 import { selectedMessageContext, selectedMessageHeadings } from './message-selected-context.js';
-import { type MessageSourceTextPart, messageSourceParts } from './message-source-parts.js';
 
 export interface AdmittedSelectedSource {
   message: StoredMessage;

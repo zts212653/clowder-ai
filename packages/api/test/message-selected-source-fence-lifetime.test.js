@@ -12,6 +12,22 @@ const clients = async (redis) =>
       .map((line) => line.match(/^id=(\d+)/)?.[1]),
   );
 
+function captureWitnessSocket(redis) {
+  const duplicate = redis.duplicate.bind(redis);
+  let socket;
+  redis.duplicate = (...args) => {
+    const witness = duplicate(...args);
+    witness.once('ready', () => {
+      socket = witness.stream;
+    });
+    return witness;
+  };
+  return () => {
+    assert.ok(socket);
+    return socket;
+  };
+}
+
 for (const operation of ['read', 'prepare', 'fence'])
   for (const stop of ['deadline', 'abort'])
     test(`${operation} releases its witness on ${stop} before stalled downstream I/O returns`, async () => {
@@ -21,6 +37,7 @@ for (const operation of ['read', 'prepare', 'fence'])
       try {
         const response = f.store.response(f.store.get(f.prepared.publicationRef));
         const baseline = await clients(f.redis);
+        const witnessSocket = captureWitnessSocket(f.redis);
         let markStarted;
         const started = new Promise((resolve) => {
           markStarted = resolve;
@@ -79,6 +96,8 @@ for (const operation of ['read', 'prepare', 'fence'])
           1,
           'pause inside the owned witness',
         );
+        const socket = witnessSocket();
+        assert.equal(socket.destroyed, false);
         if (stop === 'abort') controller.abort(new DOMException('User cancelled', 'AbortError'));
         const outcome = await observed;
         if (operation === 'fence' && stop === 'deadline') {
@@ -86,11 +105,7 @@ for (const operation of ['read', 'prepare', 'fence'])
           // may report its own timeout first. Neither can return a safe value.
           assert.ok(outcome.value?.completed === false || outcome.error?.name === 'TimeoutError');
         } else assert.equal(outcome.error?.name, stop === 'deadline' ? 'TimeoutError' : 'AbortError');
-        assert.deepEqual(
-          [...(await clients(f.redis))].filter((id) => !baseline.has(id)),
-          [],
-          'dispose without waiting for downstream I/O',
-        );
+        assert.equal(socket.destroyed, true, 'dispose without waiting for downstream I/O');
         release();
         await finished;
         await new Promise((resolve) => setImmediate(resolve));
@@ -111,7 +126,7 @@ test('a witness that reaches its own deadline reports timeout rather than an aut
   let release = () => {};
   let pending;
   try {
-    const baseline = await clients(f.redis);
+    const witnessSocket = captureWitnessSocket(f.redis);
     let markStarted;
     const started = new Promise((resolve) => {
       markStarted = resolve;
@@ -135,12 +150,11 @@ test('a witness that reaches its own deadline reports timeout rather than an aut
       (error) => ({ error }),
     );
     await started;
+    const socket = witnessSocket();
+    assert.equal(socket.destroyed, false);
     const outcome = await observed;
     assert.equal(outcome.error?.name, 'TimeoutError');
-    assert.deepEqual(
-      [...(await clients(f.redis))].filter((id) => !baseline.has(id)),
-      [],
-    );
+    assert.equal(socket.destroyed, true);
   } finally {
     release();
     await pending?.catch(() => {});

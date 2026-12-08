@@ -7,7 +7,8 @@ import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { type CueInvocationReader, createInvocationCueReader } from '../domains/memory/cue/project-invocation-cues.js';
 import { resolveHeaderUserId, resolveSessionUserId } from '../utils/request-identity.js';
-import { parseCueInvocationBatch, readOwnerCueBatch } from './memory-cue-batch-read.js';
+import { parseCueInvocationBatch } from './memory/cue-query.js';
+import { readOwnerCueBatch } from './memory-cue-batch-read.js';
 import { cueThreadAccess, readOwnerCueInvocation } from './memory-cue-read-projection.js';
 import { memoryInvocationAccess } from './memory-invocation-access.js';
 import type { createMatterCueReadProvider } from './memory-matter-provider.js';

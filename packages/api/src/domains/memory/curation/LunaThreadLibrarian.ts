@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import type { TokenUsage } from '../../cats/services/types.js';
-import type { CurationProvider } from '../LunaCurationClient.js';
 import { curationSourceIdResolver } from './curation-source-ids.js';
-import { runLunaNative } from './LunaNativeRun.js';
+import { type CurationProvider, runLunaNative } from './LunaNativeRun.js';
 import { partitionCompleteOverviews } from './overview-capacity.js';
 import type { ThreadDirectory, ThreadOverview, ThreadOverviewRepository } from './ThreadOverviewRepository.js';
 

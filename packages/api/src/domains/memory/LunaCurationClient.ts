@@ -1,6 +1,5 @@
-import type { CatConfig } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
-import type { AgentService, AgentServiceOptions, TokenUsage } from '../cats/services/types.js';
+import type { TokenUsage } from '../cats/services/types.js';
 import { prepareAbstractiveBatch } from './abstractive-summary-input.js';
 import type { AbstractiveInput, AbstractiveResult, SummaryGenerationUsage } from './abstractive-summary-types.js';
 import { curationSourceIdResolver } from './curation/curation-source-ids.js';
@@ -10,18 +9,11 @@ import {
   overviewSourceIds,
   takeCurationSession,
 } from './curation/LunaCurationState.js';
-import { runLunaNative } from './curation/LunaNativeRun.js';
+import { type CurationProvider, runLunaNative } from './curation/LunaNativeRun.js';
 import { LUNA_CURATION_PROMPT, LUNA_CURATION_PROMPT_VERSION } from './luna-curation-prompt.js';
 
-export interface CurationProvider {
-  catConfig?: CatConfig;
-  catId: string;
-  model: string;
-  accountIdentity?: string;
-  service: Pick<AgentService, 'invoke'>;
-  options?: AgentServiceOptions;
-  readOpeningCapsule?: import('../cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader;
-}
+export type { CurationProvider } from './curation/LunaNativeRun.js';
+
 interface LunaClientDeps {
   resolveService: (threadId: string) => CurationProvider;
   workingDirectory: string;

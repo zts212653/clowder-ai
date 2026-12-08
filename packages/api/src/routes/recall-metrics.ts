@@ -1,18 +1,33 @@
+import { randomUUID } from 'node:crypto';
 import { isRecallResultStatus } from '@cat-cafe/shared';
-import type { MemoryRecallAnchorRequest, MemoryRecallAnchorRow } from '@clowder-ai/plugin-memory-contract/recall';
+import { cueRecallThreadEventsResponseSchema } from '@clowder-ai/plugin-memory-contract/cue';
+import {
+  MEMORY_RECALL_TRAJECTORY_SIGNALS,
+  type MemoryRecallAnchorRequest,
+  type MemoryRecallAnchorRow,
+  type MemoryRecallLifecycleRequest,
+  type MemoryRecallTrajectoryRequest,
+  memoryRecallCrossCatMetricsResult,
+  memoryRecallLedgerResult,
+  memoryRecallLifecycleThreeAxisResult,
+  memoryRecallLifecycleTracesResult,
+  memoryRecallLifecycleVerificationEventsResult,
+  memoryRecallMetricsResult,
+  memoryRecallTrajectoryListResult,
+  memoryRecallTrajectorySignalsResult,
+  memoryRecallTrajectoryVerifyPendingResult,
+} from '@clowder-ai/plugin-memory-contract/recall';
 import type Database from 'better-sqlite3';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { ZodType } from 'zod';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { CrossCatMetricsComputer } from '../domains/memory/CrossCatMetricsComputer.js';
 import { freezeF200Flags } from '../domains/memory/f200-types.js';
 import { LifecycleTraceStore } from '../domains/memory/LifecycleTraceStore.js';
-import { OutputVerifiedDetector } from '../domains/memory/output-verified-detector.js';
 import { RecallMetricsComputer } from '../domains/memory/RecallMetricsComputer.js';
 import { RecallMetricsReader } from '../domains/memory/RecallMetricsReader.js';
-import { SqliteSignalSources } from '../domains/memory/SqliteSignalSources.js';
-import { type SignalMessageStore, ThreadAwareSignalSources } from '../domains/memory/ThreadAwareSignalSources.js';
-import { TrajectoryQueryService } from '../domains/memory/TrajectoryQueryService.js';
+import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveHeaderUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import { type RecallSourceReaders, readRecallSourceViews } from './recall-candidate-view.js';
 import { withRecallMetricsSignal } from './recall-metrics-request.js';
@@ -30,8 +45,12 @@ export interface RecallMetricsRoutesOptions {
     userId: string,
   ) => Promise<MemoryRecallAnchorRow[]>;
   refreshAnchors?: (userId: string) => Promise<void>;
+  lifecycleProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  metricsProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  threadEventsProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  trajectoryProvider?: Pick<MemoryPluginHost, 'attempt'>;
   /** Optional: pass messageStore + taskStore to enable AC-D2.1/D2.2/D2.3 auto-detection. */
-  messageStore?: SignalMessageStore & RecallReplyMessageStore;
+  messageStore?: RecallReplyMessageStore;
   personMemoryStore?: RecallSourceReaders['personMemoryStore'];
   personDeliveryReader?: RecallSourceReaders['personDeliveryReader'];
   cueSourceReader?: RecallSourceReaders['cueSourceReader'];
@@ -60,7 +79,6 @@ async function isThreadIndexedForUser(
 export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions> = async (app, opts) => {
   const computer = new RecallMetricsComputer(opts.evidenceDb);
   const metricsReader = new RecallMetricsReader(opts.evidenceDb.name);
-  const trajectoryService = new TrajectoryQueryService(opts.evidenceDb);
   const crossCatComputer = new CrossCatMetricsComputer(opts.evidenceDb);
 
   app.get<{
@@ -75,7 +93,15 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const forceRefresh = request.query.refresh === '1';
     try {
       return await withRecallMetricsSignal(request, reply, (signal) =>
-        metricsReader.read({ days, catId, toolName }, signal, forceRefresh),
+        opts.metricsProvider
+          ? callMemoryOwner(
+              opts.metricsProvider,
+              { operation: 'recall.metrics', input: { days, catId, toolName, refresh: forceRefresh } },
+              memoryRecallMetricsResult,
+              userId,
+              { signal },
+            )
+          : metricsReader.read({ days, catId, toolName }, signal, forceRefresh),
       );
     } catch {
       // Failed/cancelled computations are never cached or retried on the API loop.
@@ -138,8 +164,57 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
     const days = Math.min(Math.max(1, parseInt(request.query.days ?? '30', 10) || 30), 90);
-    return crossCatComputer.compute(days);
+    const provider = opts.metricsProvider;
+    if (!provider) return crossCatComputer.compute(days);
+    try {
+      return await withRecallMetricsSignal(request, reply, (signal) =>
+        callMemoryOwner(
+          provider,
+          { operation: 'recall.metrics.cross_cat', input: { days } },
+          memoryRecallCrossCatMetricsResult,
+          userId,
+          { signal },
+        ),
+      );
+    } catch {
+      return reply.code(503).send({ error: 'Recall metrics unavailable' });
+    }
   });
+
+  async function attemptTrajectory<T>(
+    operation: MemoryRecallTrajectoryRequest,
+    schema: ZodType<T>,
+    userId: string,
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    const provider = opts.trajectoryProvider;
+    if (!provider) {
+      reply.status(503).send({ error: 'Recall trajectory unavailable' });
+      return;
+    }
+    if (!opts.threadStore) {
+      reply.status(503).send({ error: 'Thread store unavailable' });
+      return;
+    }
+    const outcome = await withRecallMetricsSignal(request, reply, (signal) =>
+      provider.attempt(
+        operation,
+        {
+          catId: 'user',
+          userId,
+          threadId: 'default',
+          invocationId: request.id,
+          memoryRecallTrajectory: operation,
+          assertCurrent: async () => signal.throwIfAborted(),
+        },
+        signal,
+      ),
+    );
+    const result = schema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+    if (result.success) return result.data;
+    reply.status(503).send({ error: 'Recall trajectory unavailable' });
+  }
 
   app.get<{
     Querystring: { days?: string; catId?: string; invocationId?: string; verified?: string; limit?: string };
@@ -153,7 +228,22 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const verified = request.query.verified === 'true' ? true : request.query.verified === 'false' ? false : undefined;
     const limit = Math.min(Math.max(1, parseInt(request.query.limit ?? '20', 10) || 20), 100);
 
-    return { trajectories: trajectoryService.listRecent({ days, catId, invocationId, verified, limit }) };
+    return attemptTrajectory(
+      {
+        operation: 'recall.trajectories.list',
+        input: {
+          days,
+          limit,
+          ...(catId ? { catId } : {}),
+          ...(invocationId ? { invocationId } : {}),
+          ...(verified === undefined ? {} : { verified }),
+        },
+      },
+      memoryRecallTrajectoryListResult,
+      userId,
+      request,
+      reply,
+    );
   });
 
   app.post<{
@@ -163,27 +253,17 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
     const days = Math.min(Math.max(1, parseInt(request.query.days ?? '30', 10) || 30), 90);
-    const unverified = trajectoryService.listRecent({ verified: false, days, limit: 100, oldestFirst: true });
-    // AC-D2: Use ThreadAwareSignalSources when messageStore + taskStore are available;
-    // fall back to SqliteSignalSources (v1 behavior) otherwise.
-    const sources = opts.messageStore
-      ? new ThreadAwareSignalSources(opts.evidenceDb, opts.messageStore)
-      : new SqliteSignalSources(opts.evidenceDb);
-    const detector = new OutputVerifiedDetector(sources);
-
-    let verifiedCount = 0;
-    for (const t of unverified) {
-      const result = await detector.detect(t.invocationId, t.threadId);
-      if (result.verified) {
-        trajectoryService.markVerified(t.trajectoryId, result.signals);
-        verifiedCount++;
-      }
-    }
-
-    return { checked: unverified.length, verified: verifiedCount };
+    return attemptTrajectory(
+      { operation: 'recall.trajectories.verify_pending', input: { days } },
+      memoryRecallTrajectoryVerifyPendingResult,
+      userId,
+      request,
+      reply,
+    );
   });
 
-  const VALID_SIGNALS = new Set(['pr_merged', 'cvo_accepted', 'reviewer_approved', 'ci_passed']);
+  type TrajectorySignal = (typeof MEMORY_RECALL_TRAJECTORY_SIGNALS)[number];
+  const validTrajectorySignals = new Set<string>(MEMORY_RECALL_TRAJECTORY_SIGNALS);
 
   app.post<{
     Params: { trajectoryId: string };
@@ -198,20 +278,25 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
       return reply.status(400).send({ error: 'signals must be a non-empty string array' });
     }
 
-    const invalid = signals.filter((s) => !VALID_SIGNALS.has(s));
-    if (invalid.length > 0) {
-      return reply
-        .status(400)
-        .send({ error: `Invalid signals: ${invalid.join(', ')}. Valid: ${[...VALID_SIGNALS].join(', ')}` });
+    if (!signals.every((signal): signal is TrajectorySignal => validTrajectorySignals.has(signal))) {
+      const invalid = signals.filter((signal) => !validTrajectorySignals.has(signal));
+      return reply.status(400).send({
+        error: `Invalid signals: ${invalid.join(', ')}. Valid: ${MEMORY_RECALL_TRAJECTORY_SIGNALS.join(', ')}`,
+      });
     }
 
-    const existing = trajectoryService.getById(trajectoryId);
-    if (!existing) {
-      return reply.status(404).send({ error: `Trajectory ${trajectoryId} not found` });
-    }
-
-    trajectoryService.markVerified(trajectoryId, signals);
-    return { status: 'ok', trajectoryId, signals };
+    const result = await attemptTrajectory(
+      {
+        operation: 'recall.trajectories.signals',
+        input: { trajectoryId, signals: [signals[0]!, ...signals.slice(1)] },
+      },
+      memoryRecallTrajectorySignalsResult,
+      userId,
+      request,
+      reply,
+    );
+    if (result?.status !== 'missing') return result;
+    return reply.status(404).send({ error: 'Trajectory ' + trajectoryId + ' not found' });
   });
 
   // F102 bugfix: RecallFeed history — query recall_events by threadId
@@ -240,6 +325,45 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
 
     const limit = Math.min(Math.max(1, parseInt(request.query.limit ?? '100', 10) || 100), 500);
 
+    // Bound the read; no message bodies or tool payloads cross this projection.
+    // Coordinates are read only after the existing thread access guard above.
+    const cursor = parseRecallReplyCursor(request.query.replyBeforeTs, request.query.replyBeforeId);
+    if (cursor === 'invalid') return reply.status(400).send({ error: 'Invalid reply cursor' });
+    if (cursor && !opts.messageStore?.getThreadReplyProjection && !opts.messageStore?.getByThreadBefore)
+      return reply.status(503).send({ error: 'Reply reader unavailable' });
+    const replyMessages = !opts.messageStore
+      ? []
+      : opts.messageStore.getThreadReplyProjection
+        ? await opts.messageStore.getThreadReplyProjection(threadId, userId, 500, cursor ?? undefined)
+        : cursor && opts.messageStore.getByThreadBefore
+          ? await opts.messageStore.getByThreadBefore(threadId, cursor.timestamp, 500, cursor.messageId, userId)
+          : await opts.messageStore.getByThread(threadId, 500, userId);
+    const replies = projectRecallReplies(replyMessages);
+    const includeMatter = resolveSessionUserId(request) !== null;
+    const threadEventsProvider = opts.threadEventsProvider;
+    if (threadEventsProvider) {
+      const result = await withRecallMetricsSignal(request, reply, (signal) =>
+        threadEventsProvider.attempt(
+          { operation: 'cue.recall_thread_events', input: { threadId, limit } },
+          {
+            catId: 'user',
+            userId,
+            threadId,
+            invocationId: randomUUID(),
+            memoryRecallThreadEvents: { threadId, includeMatter },
+            assertCurrent: async () => signal.throwIfAborted(),
+          },
+          signal,
+        ),
+      );
+      if (result.status === 'failed') {
+        return reply.code(503).send({ error: 'Recall reader unavailable' });
+      }
+      const parsed = cueRecallThreadEventsResponseSchema.safeParse(result.value);
+      if (!parsed.success) return reply.code(503).send({ error: 'Recall reader unavailable' });
+      if ('status' in parsed.data) return reply.code(parsed.data.status).send({ error: parsed.data.error });
+      return { ...parsed.data, replies, replyCursor: nextRecallReplyCursor(replyMessages) };
+    }
     const rows = opts.evidenceDb
       .prepare(
         `SELECT recall_id, cat_id, invocation_id, source_event_id, tool_name, query, mode, scope,
@@ -270,22 +394,6 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
       inspected: number;
       outcome: string | null;
     }>;
-
-    // Bound the read; no message bodies or tool payloads cross this projection.
-    // Coordinates are read only after the existing thread access guard above.
-    const cursor = parseRecallReplyCursor(request.query.replyBeforeTs, request.query.replyBeforeId);
-    if (cursor === 'invalid') return reply.status(400).send({ error: 'Invalid reply cursor' });
-    if (cursor && !opts.messageStore?.getThreadReplyProjection && !opts.messageStore?.getByThreadBefore)
-      return reply.status(503).send({ error: 'Reply reader unavailable' });
-    const replyMessages = !opts.messageStore
-      ? []
-      : opts.messageStore.getThreadReplyProjection
-        ? await opts.messageStore.getThreadReplyProjection(threadId, userId, 500, cursor ?? undefined)
-        : cursor && opts.messageStore.getByThreadBefore
-          ? await opts.messageStore.getByThreadBefore(threadId, cursor.timestamp, 500, cursor.messageId, userId)
-          : await opts.messageStore.getByThread(threadId, 500, userId);
-    const replies = projectRecallReplies(replyMessages);
-    const includeMatter = resolveSessionUserId(request) !== null;
     const cueInvocationIds = (
       opts.evidenceDb
         .prepare(
@@ -375,6 +483,33 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     return userThreads.map((t) => t.id);
   }
 
+  async function readScopedLifecycle<T>(
+    provider: Pick<MemoryPluginHost, 'attempt'>,
+    operation: MemoryRecallLifecycleRequest,
+    schema: ZodType<T>,
+    userId: string,
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    if (!opts.threadStore) return reply.status(503).send({ error: 'Thread store unavailable' });
+    const outcome = await withRecallMetricsSignal(request, reply, (signal) =>
+      provider.attempt(
+        operation,
+        {
+          catId: 'user',
+          userId,
+          threadId: 'default',
+          invocationId: request.id,
+          memoryRecallLifecycle: operation,
+          assertCurrent: async () => signal.throwIfAborted(),
+        },
+        signal,
+      ),
+    );
+    const result = schema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+    return result.success ? result.data : reply.status(503).send({ error: 'Recall reader unavailable' });
+  }
+
   // F263 Phase C: three-axis lifecycle snapshot
   app.get<{
     Querystring: { days?: string };
@@ -382,6 +517,17 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
+    if (opts.lifecycleProvider) {
+      const days = Math.min(Math.max(1, parseInt(request.query.days ?? '7', 10) || 7), 90);
+      return readScopedLifecycle(
+        opts.lifecycleProvider,
+        { operation: 'recall.lifecycle.three_axis', input: { days } },
+        memoryRecallLifecycleThreeAxisResult,
+        userId,
+        request,
+        reply,
+      );
+    }
     const threadIds = await resolveUserThreadIds(userId, reply);
     if (threadIds === null) return; // 503 already sent
 
@@ -422,6 +568,22 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
+    if (opts.lifecycleProvider) {
+      const days = Math.min(Math.max(1, parseInt(request.query.days ?? '30', 10) || 30), 90);
+      const limit = Math.min(Math.max(1, parseInt(request.query.limit ?? '50', 10) || 50), 500);
+      const targetAnchor = request.query.target;
+      return readScopedLifecycle(
+        opts.lifecycleProvider,
+        {
+          operation: 'recall.lifecycle.verification_events',
+          input: { days, limit, ...(targetAnchor ? { targetAnchor } : {}) },
+        },
+        memoryRecallLifecycleVerificationEventsResult,
+        userId,
+        request,
+        reply,
+      );
+    }
     const threadIds = await resolveUserThreadIds(userId, reply);
     if (threadIds === null) return;
 
@@ -455,6 +617,28 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
+    if (opts.lifecycleProvider) {
+      const days = Math.min(Math.max(1, parseInt(request.query.days ?? '30', 10) || 30), 90);
+      const limit = Math.min(Math.max(1, parseInt(request.query.limit ?? '50', 10) || 50), 500);
+      const { kind, category, sourceFamily } = request.query;
+      return readScopedLifecycle(
+        opts.lifecycleProvider,
+        {
+          operation: 'recall.lifecycle.traces',
+          input: {
+            days,
+            limit,
+            ...(kind === undefined ? {} : { kind }),
+            ...(category ? { category } : {}),
+            ...(sourceFamily === undefined ? {} : { sourceFamily }),
+          },
+        },
+        memoryRecallLifecycleTracesResult,
+        userId,
+        request,
+        reply,
+      );
+    }
     const threadIds = await resolveUserThreadIds(userId, reply);
     if (threadIds === null) return;
 
@@ -501,6 +685,17 @@ export const recallMetricsRoutes: FastifyPluginAsync<RecallMetricsRoutesOptions>
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Missing X-Cat-Cafe-User header' });
 
+    if (opts.lifecycleProvider) {
+      const days = Math.min(Math.max(1, parseInt(request.query.days ?? '7', 10) || 7), 90);
+      return readScopedLifecycle(
+        opts.lifecycleProvider,
+        { operation: 'recall.ledger', input: { days } },
+        memoryRecallLedgerResult,
+        userId,
+        request,
+        reply,
+      );
+    }
     const days = Math.min(Math.max(1, parseInt(request.query.days ?? '7', 10) || 7), 90);
     const now = Date.now();
     const from = now - days * 24 * 60 * 60 * 1000;

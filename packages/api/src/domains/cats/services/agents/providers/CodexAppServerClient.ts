@@ -582,11 +582,6 @@ export class CodexAppServerClient {
       const preparedRequest = isRecoveryTurn
         ? input.prepareRecoveryRequest?.(recoveryInstruction as string)
         : input.prepareRequest?.(promptBytes, (input.recoveryAttempt ?? 0) > 0 ? 'transient_cli_exit' : undefined);
-      if (input.beforeProviderLaunch) {
-        if (!preparedRequest) throw new Error('codex_app_server_request_evidence_unavailable');
-        await input.beforeProviderLaunch(preparedRequest);
-      }
-      assertLiveStartupActive();
       const submittedPrompt = preparedRequest ? requireExactPreparedProviderMessage(preparedRequest) : promptBytes;
 
       let resolveInitialInputRead!: (at: number) => void;
@@ -599,6 +594,11 @@ export class CodexAppServerClient {
         await notificationProjection.assertCurrent();
         assertLiveStartupActive();
       }
+      if (input.beforeProviderLaunch) {
+        if (!preparedRequest) throw new Error('codex_app_server_request_evidence_unavailable');
+        await input.beforeProviderLaunch(preparedRequest);
+      }
+      assertLiveStartupActive();
       this.lifecycle.patch({ turnStartSent: true });
       const turnResult = asCodexAppServerRecord(
         await this.request('turn/start', {

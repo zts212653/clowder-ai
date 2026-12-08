@@ -11,9 +11,11 @@ export interface MemorySearchQuery {
   limit: number;
 }
 export interface MemorySearchSources {
+  documentProvider?: Pick<MemoryPluginHost, 'attempt'>;
   searchProjectDocuments?: MemoryPluginHost['searchDocuments'];
   canSearchEmbeddedProjectDocuments?: () => boolean;
-  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'list'>;
+  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'list'> &
+    Partial<Pick<ReturnType<typeof createTasteBrowseProvider>, 'search'>>;
   messageSearchService?: Pick<MessageSearchService, 'search'>;
 }
 export interface MemorySearchOptions extends MemorySearchSources {
@@ -48,6 +50,3 @@ export function checkMemorySearchExecution(execution: SearchExecution) {
   if (execution.deadlineAt !== undefined && Date.now() >= execution.deadlineAt)
     throw new DOMException('Search deadline exceeded', 'TimeoutError');
 }
-
-export const isMemoryIndexPath = (path: string) =>
-  /(?:^|\/)(?:private\/taste|taste\/vignettes)(?:\/|$)/.test(path.replaceAll('\\', '/'));

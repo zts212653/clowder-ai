@@ -5,9 +5,19 @@ import type { EntityConflictContext, EntityConflictResolutionRequest, EntityProv
 
 export type { EntityProvenance } from '@cat-cafe/shared';
 
+import type {
+  EntityMatch,
+  EvidenceDrillDown,
+  EvidenceStatus,
+} from '../plugin/host-surface/memory/library/memory-evidence-types.js';
 import type { CollectionSensitivity, ReviewStatus, SearchDimension } from './collection-types.js';
 import type { F163Activation, F163Authority } from './f163-types.js';
 
+export type {
+  EntityMatch,
+  EvidenceDrillDown,
+  EvidenceStatus,
+} from '../plugin/host-surface/memory/library/memory-evidence-types.js';
 export * from './collection-types.js';
 
 // ── Runtime guard symbols (TypeScript interfaces erase at runtime) ────
@@ -50,18 +60,6 @@ export const EVIDENCE_KINDS = [
 
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
-export type EvidenceStatus =
-  | 'active'
-  | 'done'
-  | 'archived'
-  | 'review'
-  | 'invalidated'
-  | 'superseded'
-  | 'drifted'
-  | 'stale'
-  | 'historical'
-  | 'retired';
-
 // ── F152 Phase A: Provenance + Scanner types ────────────────────────
 
 export type ProvenanceTier = 'authoritative' | 'derived' | 'soft_clue';
@@ -85,12 +83,6 @@ export interface RepoScanner {
 export const IRepoScannerSymbol = Symbol.for('IRepoScanner');
 
 // ── Data types ───────────────────────────────────────────────────────
-
-export interface EvidenceDrillDown {
-  tool: string;
-  params: Record<string, string>;
-  hint: string;
-}
 
 export interface EvidenceItem {
   readRef?: import('@cat-cafe/shared').ReadRef;
@@ -205,19 +197,6 @@ export interface QueryEntityMatch {
   provenance: EntityProvenance[];
   /** Exact hash of the current Entity projection; changes on correction or retirement. */
   sourceRevision: string;
-}
-
-export interface EntityMatch {
-  entityId: string;
-  type: EntityType;
-  canonicalName: string;
-  matchedAlias: string;
-  surface: string;
-  source: 'doc' | 'passage';
-  docAnchor: string;
-  passageId?: string;
-  provenance: EntityProvenance[];
-  why: string;
 }
 
 export type EdgeRelation =

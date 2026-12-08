@@ -133,7 +133,7 @@ test('selects the remote port only for a verified catalog adapter with the decla
   assert.equal(typeof resolver(admission, adapter, next), 'function');
 });
 
-test('commits the frozen prompt before exposing a bound HTTP port for startTurn', async () => {
+test('verifies the frozen prompt at the bound HTTP port before dispatch', async () => {
   const calls = [];
   const signal = new AbortController().signal;
   const resolver = createAgentAdapterRemoteTransportResolver({
@@ -174,7 +174,7 @@ test('commits the frozen prompt before exposing a bound HTTP port for startTurn'
       calls.push('dispatch');
     },
   });
-  assert.deepEqual(calls, ['prepare', 'worker', 'dispatch', 'fetch']);
+  assert.deepEqual(calls, ['worker', 'prepare', 'dispatch', 'fetch']);
   assert.equal(result.status, 200);
 });
 
@@ -197,4 +197,30 @@ test('checks the current role binding before granting its remote endpoint', asyn
   binding = undefined;
   await assert.rejects(invoke('startTurn', request, signal, context), /role binding is unavailable/);
   assert.equal(calls, 1);
+});
+
+test('withdrawing a contribution while the worker prepares leaves no remote request', async () => {
+  const signal = new AbortController().signal;
+  let withdraw = false;
+  const resolver = createAgentAdapterRemoteTransportResolver({
+    resolveRoleBinding: () => ({ pluginId: 'official.agent-a2a', contributionId: 'a2a' }),
+    resolveRoleEndpoint: () => ({ url: endpoint }),
+    fetchFn: async () => assert.fail('withdrawn contribution reached the remote endpoint'),
+  });
+  const transport = resolver(admission, adapter, async (_action, _params, workerSignal, runtime) => {
+    await Promise.resolve();
+    withdraw = true;
+    return runtime.requestJson(input, workerSignal);
+  });
+  await assert.rejects(
+    transport('startTurn', { prompt: 'frozen prompt' }, signal, {
+      action: 'startTurn',
+      roleId,
+      beforeRemoteLaunch: async () => {
+        if (withdraw) throw new Error('contribution withdrawn before dispatch');
+      },
+      onRemoteExecutionDispatched: () => assert.fail('withdrawn contribution was recorded as dispatched'),
+    }),
+    /contribution withdrawn before dispatch/,
+  );
 });

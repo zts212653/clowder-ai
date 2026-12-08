@@ -41,7 +41,10 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
     cancelSession(sessionId) {
       client.cancelledSessions.push(sessionId);
     },
-    async *promptStream(sessionId, text) {
+    async *promptStream(sessionId, text, options) {
+      await options?.beforeSend?.(text);
+      options?.signal?.throwIfAborted();
+      options?.onSend?.();
       client.prompts.push({ sessionId, text });
       const isFresh = sessionId.startsWith('fresh-');
       if (isFresh) onFreshPrompt?.();

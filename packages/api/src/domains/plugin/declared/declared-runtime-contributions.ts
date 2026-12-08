@@ -30,10 +30,14 @@ import {
   directToolSchema,
   invokeDeclaredDirectTool,
 } from './declared-direct-tool-call.js';
-import { admitLifecycleHooks, isLifecycleHook, type LifecycleHookRegistry } from './declared-lifecycle-hooks.js';
 import { resolvePackageFile } from './declared-resource-paths.js';
 import { scheduleTask } from './declared-schedule-task.js';
 import { type DeclaredPluginWebhook, resolveDeclaredWebhook, validateDeclaredWebhooks } from './declared-webhooks.js';
+import {
+  admitLifecycleHooks,
+  isLifecycleHook,
+  type LifecycleHookRegistry,
+} from './lifecycle/declared-lifecycle-hooks.js';
 
 export type { DeclaredPluginTool, DeclaredPluginToolCall } from './declared-direct-tool-call.js';
 export type { DeclaredPluginWebhook } from './declared-webhooks.js';
@@ -50,6 +54,11 @@ export interface DeclaredRuntimeContributionHost {
   readonly packages: VerifiedPluginPackageLocator;
   readonly limbRegistry?: LimbRegistry;
   readonly taskRunner?: DeclaredScheduleTaskRunner;
+  readonly resumeScheduleIdentity?: (
+    admission: PluginRuntimeAdmission,
+    contribution: ScheduleContribution,
+    task: TaskSpec_P1,
+  ) => TaskSpec_P1 | null;
   readonly configuration: PluginRuntimeConfigurationPort;
   readonly redis?: RedisClient;
   /** F202 W2-3 h3b: without it, a package declaring `cloud-conversation-host` fails to activate. */
@@ -74,7 +83,12 @@ interface ActiveRuntimeContributions {
   readonly webhook: DeliverPluginWebhook;
 }
 
-type InvokePluginAction = (pluginInstanceId: string, method: string, params: unknown) => Promise<unknown>;
+type InvokePluginAction = (
+  pluginInstanceId: string,
+  method: string,
+  params: unknown,
+  signal?: AbortSignal,
+) => Promise<unknown>;
 type DeliverPluginWebhook = (
   pluginInstanceId: string,
   contributionId: string,
@@ -126,6 +140,7 @@ export class DeclaredRuntimeContributions {
     const cloudHostRegistry = this.host.cloudConversationHosts;
     let releaseAgentProvider: (() => Promise<void>) | undefined;
     let unregisterAgentAdapter: (() => void) | undefined;
+    const lifetime = new AbortController();
     try {
       await this.host.memoryProvider?.admit(admission, actions);
       if (schedules.length > 0 && !this.host.taskRunner) {
@@ -144,14 +159,17 @@ export class DeclaredRuntimeContributions {
         await this.#activateLimbs(admission, limbs, limbNodeIds, invoke);
       }
       for (const contribution of schedules) {
-        const task = scheduleTask(admission, contribution, invoke);
+        const declaredTask = scheduleTask(admission, contribution, invoke, lifetime.signal);
+        const task = this.host.resumeScheduleIdentity
+          ? this.host.resumeScheduleIdentity(admission, contribution, declaredTask)
+          : declaredTask;
+        if (!task) continue;
         this.host.taskRunner?.registerPostStart(task);
         scheduleTaskIds.push(task.id);
       }
       registerCloudConversationHosts(admission, cloudHosts, cloudHostRegistry, actions, cloudHostLeases);
       releaseAgentProvider = await this.host.agentSessionProviders?.activate(admission);
       unregisterAgentAdapter = this.host.registerAgentAdapter?.(admission);
-      const lifetime = new AbortController();
       const releaseLifecycleHooks = invokeLifecycleHook
         ? this.host.lifecycleHooks?.register(
             { pluginId: admission.packageRecord.pluginId, pluginInstanceId },
@@ -177,6 +195,7 @@ export class DeclaredRuntimeContributions {
         webhook,
       });
     } catch (error) {
+      lifetime.abort();
       this.host.memoryProvider?.deactivate(pluginInstanceId);
       unregisterAgentAdapter?.();
       await releaseAgentProvider?.();
@@ -197,12 +216,14 @@ export class DeclaredRuntimeContributions {
     await active.releaseAgentProvider?.();
   }
 
-  revokeLifecycleHooks(pluginInstanceId: string): void {
-    this.#active.get(pluginInstanceId)?.releaseLifecycleHooks?.();
+  revokeActivationWork(pluginInstanceId: string): void {
+    const active = this.#active.get(pluginInstanceId);
+    active?.releaseLifecycleHooks?.();
+    active?.lifetime.abort();
   }
 
-  revokeAllLifecycleHooks(): void {
-    for (const contribution of this.#active.values()) contribution.releaseLifecycleHooks?.();
+  revokeAllActivationWork(): void {
+    for (const pluginInstanceId of this.#active.keys()) this.revokeActivationWork(pluginInstanceId);
   }
 
   async refreshAgentSessionProviders(admission: PluginRuntimeAdmission): Promise<void> {

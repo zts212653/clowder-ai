@@ -8,6 +8,7 @@ import { ExecutionAdmissionConflict } from '../../../../cats/services/agents/reg
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
+import { observeFirstAdapterInputDelivery } from '../../agent-adapter/agent-adapter-input-delivery.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
@@ -82,6 +83,7 @@ function readScope(context: AgentAdapterV2HostContext | undefined, params: Recor
       unsupportedFeatures: false,
     } satisfies ClaudeV2ProcessScope,
     beforeProviderLaunch: launch.beforeProviderLaunch,
+    onProviderInputDelivered: launch.onProviderInputDelivered,
   };
 }
 
@@ -137,7 +139,8 @@ async function startTurn(
     Object.hasOwn(params, 'imageBlocks')
   )
     rejected('turn request is outside its invocation');
-  const { scope, beforeProviderLaunch } = readScope(context, params);
+  const { scope, beforeProviderLaunch, onProviderInputDelivered } = readScope(context, params);
+  const body = params.prompt;
   const { invocationId, model, effort } = scope;
   const prior = admitted.get(invocationId);
   if (!prior || prior.key !== scopeKey(scope) || params.invocationId !== invocationId)
@@ -154,9 +157,10 @@ async function startTurn(
     context.recordNativeExitDetail,
   );
   admitted.delete(invocationId);
-  await beforeProviderLaunch?.({
+  const request = await beforeProviderLaunch?.({
     v: 1,
-    message: { body: params.prompt },
+    inputDeliveryEvidence: 'transport_ack',
+    message: { body },
     nativeInstructions: [{ body: prior.instructions }],
     runtime: {
       provider: 'anthropic',
@@ -170,16 +174,24 @@ async function startTurn(
     providerNativeVisibility: 'unknown',
   });
   signal.throwIfAborted();
-  return invokeModule(
+  const stream = (await invokeModule(
     'startTurn',
     {
       ...params,
+      prompt: body,
       ...(nativeRead ? { nativeToolMode: 'native-read' } : {}),
       ...(imageBlocks?.length ? { imageBlocks } : {}),
     },
     signal,
     { openProcess },
-  );
+  )) as AsyncIterable<unknown>;
+  return observeFirstAdapterInputDelivery(stream, {
+    initialDeliveryId: params.initialDeliveryId,
+    body,
+    request,
+    onDelivered: onProviderInputDelivered,
+    signal,
+  });
 }
 
 function claudeNativeCompactFor(

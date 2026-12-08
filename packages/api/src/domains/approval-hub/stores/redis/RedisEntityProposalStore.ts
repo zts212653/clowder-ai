@@ -18,7 +18,11 @@ import {
 } from '../../../cats/services/stores/redis/RedisApprovalPublication.js';
 import { EntityProposalKeys } from '../../../cats/services/stores/redis-keys/proposals/entity-proposal-keys.js';
 import type { ApprovalPublicationStore } from '../../ports/ApprovalPublicationStore.js';
-import type { CreateEntityProposalInput, IEntityProposalStore } from '../ports/IEntityProposalStore.js';
+import type {
+  CreateEntityProposalInput,
+  EntityProposalApprovalAttempt,
+  IEntityProposalStore,
+} from '../ports/IEntityProposalStore.js';
 import { RedisEntityProposalPublicationStore } from './RedisEntityProposalPublicationStore.js';
 
 /** CAS transition: pending → approved. Atomic: check status + update fields + move index. */
@@ -31,6 +35,9 @@ const CAS_APPROVE_LUA = `
   redis.call('HSET', key, 'status', 'approved',
     'approvedBy', ARGV[1],
     'approvedAt', ARGV[2])
+  if ARGV[4] ~= '' then
+    redis.call('HSET', key, 'approvalAttemptFingerprint', ARGV[4], 'approvalAttemptAt', ARGV[2])
+  end
   redis.call('ZREM', pendingKey, ARGV[3])
   redis.call('ZADD', settledKey, ARGV[2], ARGV[3])
   return 1
@@ -46,11 +53,22 @@ const CAS_REVERT_PENDING_LUA = `
   local settledKey = KEYS[3]
   local status = redis.call('HGET', key, 'status')
   if status ~= 'approved' then return 0 end
+  if ARGV[2] ~= '' and (redis.call('HGET', key, 'approvalAttemptFingerprint') ~= ARGV[2]
+    or redis.call('HGET', key, 'approvalAttemptAt') ~= ARGV[3]) then return 0 end
   redis.call('HSET', key, 'status', 'pending')
-  redis.call('HDEL', key, 'approvedBy', 'approvedAt')
+  redis.call('HDEL', key, 'approvedBy', 'approvedAt', 'approvalAttemptFingerprint', 'approvalAttemptAt')
   local createdAt = redis.call('HGET', key, 'createdAt')
   redis.call('ZREM', settledKey, ARGV[1])
   redis.call('ZADD', pendingKey, createdAt, ARGV[1])
+  return 1
+`;
+
+const CAS_FINISH_APPROVAL_LUA = `
+  local key = KEYS[1]
+  if redis.call('HGET', key, 'status') ~= 'approved'
+    or redis.call('HGET', key, 'approvalAttemptFingerprint') ~= ARGV[1]
+    or redis.call('HGET', key, 'approvalAttemptAt') ~= ARGV[2] then return 0 end
+  redis.call('HDEL', key, 'approvalAttemptFingerprint', 'approvalAttemptAt')
   return 1
 `;
 
@@ -192,14 +210,29 @@ export class RedisEntityProposalStore implements IEntityProposalStore, ApprovalP
     return this.batchGet(ids);
   }
 
-  async markApproved(proposalId: string, approvedBy: string): Promise<EntityProposal | null> {
+  async getApprovalAttempt(proposalId: string): Promise<EntityProposalApprovalAttempt | null> {
+    const [fingerprint, storedAt] = await this.redis.hmget(
+      EntityProposalKeys.detail(proposalId),
+      'approvalAttemptFingerprint',
+      'approvalAttemptAt',
+    );
+    if (!fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint) || !storedAt) return null;
+    const decidedAt = Number(storedAt);
+    return Number.isSafeInteger(decidedAt) && decidedAt >= 0 ? { fingerprint, decidedAt } : null;
+  }
+
+  async markApproved(
+    proposalId: string,
+    approvedBy: string,
+    attempt?: EntityProposalApprovalAttempt,
+  ): Promise<EntityProposal | null> {
     const proposal = await this.get(proposalId);
     if (!proposal) return null;
 
     const key = EntityProposalKeys.detail(proposalId);
     const pendingKey = EntityProposalKeys.userPending(proposal.ownerUserId);
     const settledKey = EntityProposalKeys.userSettled(proposal.ownerUserId);
-    const now = Date.now();
+    const now = attempt?.decidedAt ?? Date.now();
 
     const result = await this.redis.eval(
       CAS_APPROVE_LUA,
@@ -210,10 +243,22 @@ export class RedisEntityProposalStore implements IEntityProposalStore, ApprovalP
       approvedBy,
       String(now),
       proposalId,
+      attempt?.fingerprint ?? '',
     );
     if (result === 0) return null;
 
     return { ...proposal, status: 'approved', approvedBy, approvedAt: now };
+  }
+
+  async finishApprovalAttempt(proposalId: string, expected: EntityProposalApprovalAttempt): Promise<boolean> {
+    const result = await this.redis.eval(
+      CAS_FINISH_APPROVAL_LUA,
+      1,
+      EntityProposalKeys.detail(proposalId),
+      expected.fingerprint,
+      String(expected.decidedAt),
+    );
+    return result === 1;
   }
 
   async markRejected(proposalId: string, rejectedBy: string, rejectionReason?: string): Promise<EntityProposal | null> {
@@ -247,7 +292,7 @@ export class RedisEntityProposalStore implements IEntityProposalStore, ApprovalP
     };
   }
 
-  async revertToPending(proposalId: string): Promise<boolean> {
+  async revertToPending(proposalId: string, expected?: EntityProposalApprovalAttempt): Promise<boolean> {
     const proposal = await this.get(proposalId);
     if (!proposal) return false;
 
@@ -255,7 +300,16 @@ export class RedisEntityProposalStore implements IEntityProposalStore, ApprovalP
     const pendingKey = EntityProposalKeys.userPending(proposal.ownerUserId);
     const settledKey = EntityProposalKeys.userSettled(proposal.ownerUserId);
 
-    const result = await this.redis.eval(CAS_REVERT_PENDING_LUA, 3, key, pendingKey, settledKey, proposalId);
+    const result = await this.redis.eval(
+      CAS_REVERT_PENDING_LUA,
+      3,
+      key,
+      pendingKey,
+      settledKey,
+      proposalId,
+      expected?.fingerprint ?? '',
+      expected ? String(expected.decidedAt) : '',
+    );
     return result === 1;
   }
 

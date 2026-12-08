@@ -1,5 +1,10 @@
 import type { ApprovalEnvelope, ApprovalOriginRef, ApprovalProducerId, CatId, RichBlock } from '@cat-cafe/shared';
-import { approvalProducerMeta, validateApprovalEnvelope, validateApprovalOriginRef } from '@cat-cafe/shared';
+import {
+  approvalProducerMeta,
+  createCatId,
+  validateApprovalEnvelope,
+  validateApprovalOriginRef,
+} from '@cat-cafe/shared';
 import type { SocketManager } from '../../infrastructure/websocket/index.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { isSystemUserMessage } from '../cats/services/stores/visibility.js';
@@ -48,6 +53,11 @@ export interface ApprovalPublishDraft {
   cardBlock: RichBlock;
   createdAt: number;
 }
+
+type ApprovalFanOutDraft = Pick<
+  ApprovalPublishDraft,
+  'producerId' | 'canonicalProposalId' | 'ownerUserId' | 'requesterCatId' | 'cardThreadId'
+>;
 
 export interface ApprovalIngressDeps {
   messageStore: ApprovalIngressMessageStore;
@@ -104,12 +114,29 @@ export class ApprovalIngress {
       throw new Error(`Approval publication ${draft.canonicalProposalId} is tombstoned: ${publication.reason}`);
     }
 
+    const { envelope, stored } = await this.prepareApprovalWitness(draft, (reason) =>
+      store.abortStaged(draft.canonicalProposalId, reason),
+    );
+    try {
+      await store.commitEnvelope(draft.canonicalProposalId, envelope);
+    } catch (error) {
+      throw new ApprovalCardCommittedError(error, stored.id);
+    }
+    this.fanOutAnchoredPublication(draft, stored);
+    return envelope;
+  }
+
+  /** Persist or recover a card without broadcasting before its producer anchors the envelope. */
+  async prepareApprovalWitness(
+    draft: ApprovalPublishDraft,
+    onPreCardFailure?: (reason: string) => void | Promise<void>,
+  ): Promise<{ envelope: ApprovalEnvelope; stored: StoredMessage }> {
     let cardBlock: RichBlock;
     try {
       await this.validateOrigin(draft);
       cardBlock = buildApprovalCardBlock(draft, draft.cardBlock);
     } catch (error) {
-      await store.abortStaged(draft.canonicalProposalId, errorMessage(error));
+      await onPreCardFailure?.(errorMessage(error));
       throw error;
     }
 
@@ -130,7 +157,7 @@ export class ApprovalIngress {
       } catch (error) {
         stored = await this.findPersistedCard(draft.ownerUserId, draft.cardThreadId, cardBlock.id, idempotencyKey);
         if (!stored) {
-          await store.abortStaged(draft.canonicalProposalId, errorMessage(error));
+          await onPreCardFailure?.(errorMessage(error));
           throw error;
         }
       }
@@ -139,15 +166,10 @@ export class ApprovalIngress {
     // Never anchor a proposal to a card that the user can no longer see.
     if (!isLiveApprovalCard(stored, draft.ownerUserId, draft.cardThreadId)) {
       const error = new Error('Approval card is deleted or no longer recoverable');
-      await store.abortStaged(draft.canonicalProposalId, error.message);
+      await onPreCardFailure?.(error.message);
       throw error;
     }
 
-    // ── Post-card commit boundary ──────────────────────────────────────
-    // Card is persisted at this point.  If commitEnvelope fails, the staged
-    // publication + persisted card are the idempotent recovery path.
-    // Wrap in ApprovalCardCommittedError so callers can distinguish this
-    // from pre-card failures (where staged is already aborted internally).
     let envelope: ApprovalEnvelope;
     try {
       envelope = {
@@ -160,21 +182,41 @@ export class ApprovalIngress {
         createdAt: draft.createdAt,
       };
       validateApprovalEnvelope(envelope);
-      await store.commitEnvelope(draft.canonicalProposalId, envelope);
     } catch (error) {
       throw new ApprovalCardCommittedError(error, stored.id);
     }
 
-    // ── Phase 4: fanout (best-effort) ──────────────────────────────────
-    // Envelope is committed — publication is durable.  Each channel is
-    // independently isolated inside fanOutAnchoredPublication (R4 P1-2),
-    // so no outer catch is needed — partial fanout is observable via logs
-    // and retried on next publish() call if needed.
-    this.fanOutAnchoredPublication(draft, stored);
-    return envelope;
+    return { envelope, stored };
   }
 
-  private async replayAnchoredFanOut(draft: ApprovalPublishDraft, envelope: ApprovalEnvelope): Promise<void> {
+  async verifyPreparedWitness(envelope: ApprovalEnvelope): Promise<boolean> {
+    validateApprovalEnvelope(envelope);
+    const { ownerUserId, approvalCardRef, canonicalProposalId, sourceFeatureId } = envelope;
+    const persisted = await this.deps.messageStore.getByIdempotencyKey(
+      ownerUserId,
+      approvalCardRef.threadId,
+      approvalCardIdempotencyKey({ producerId: sourceFeatureId, canonicalProposalId }),
+    );
+    return (
+      isLiveApprovalCard(persisted, ownerUserId, approvalCardRef.threadId) && persisted.id === approvalCardRef.messageId
+    );
+  }
+
+  async notifyAnchoredWitness(envelope: ApprovalEnvelope): Promise<void> {
+    validateApprovalEnvelope(envelope);
+    await this.replayAnchoredFanOut(
+      {
+        producerId: envelope.sourceFeatureId,
+        canonicalProposalId: envelope.canonicalProposalId,
+        ownerUserId: envelope.ownerUserId,
+        requesterCatId: createCatId(envelope.requesterCatId),
+        cardThreadId: envelope.approvalCardRef.threadId,
+      },
+      envelope,
+    );
+  }
+
+  private async replayAnchoredFanOut(draft: ApprovalFanOutDraft, envelope: ApprovalEnvelope): Promise<void> {
     const stored = await this.deps.messageStore.getById(envelope.approvalCardRef.messageId);
     const replayableCard = isLiveApprovalCard(stored, draft.ownerUserId, draft.cardThreadId) ? stored : null;
     // Each channel is independently isolated inside fanOutAnchoredPublication
@@ -182,7 +224,7 @@ export class ApprovalIngress {
     this.fanOutAnchoredPublication(draft, replayableCard);
   }
 
-  private fanOutAnchoredPublication(draft: ApprovalPublishDraft, stored: StoredMessage | null): void {
+  private fanOutAnchoredPublication(draft: ApprovalFanOutDraft, stored: StoredMessage | null): void {
     // R4 P1-2: Each fanout channel is independently isolated.  One failing
     // must NOT short-circuit the other — broadcastToRoom (chat projection)
     // and emitToUser (Hub sync trigger) serve different consumers.
@@ -295,7 +337,7 @@ export class ApprovalIngress {
     return messages.find((message) => message.extra?.rich?.blocks.some((block) => block.id === blockId)) ?? null;
   }
 
-  private broadcastCard(draft: ApprovalPublishDraft, stored: StoredMessage): void {
+  private broadcastCard(draft: ApprovalFanOutDraft, stored: StoredMessage): void {
     // A reconnecting socket joins its durable user room synchronously, while
     // desired thread rooms are reconciled asynchronously by the client. Fan
     // the same committed card to the UNION of both rooms so a proposal created

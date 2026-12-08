@@ -9,7 +9,7 @@ import { buildSearchableMessageContent } from './message-search-content.js';
 import { projectMessageSearchSpeaker } from './message-search-projection.js';
 import { messageSourceText } from './message-source-text.js';
 
-function sourceBody(message: StoredMessage): NonNullable<MessageNavigationAdmission['message']> {
+export function projectMessageSourceBody(message: StoredMessage): NonNullable<MessageNavigationAdmission['message']> {
   const canonical = buildSearchableMessageContent({
     content: message.content,
     contentBlocks: message.contentBlocks,
@@ -44,7 +44,7 @@ export async function readMessageSourceContext(input: {
     input.signal?.throwIfAborted();
     if (item.threadId !== input.message.threadId || item.id === input.message.id) continue;
     const current = await input.readable({ threadId: item.threadId, messageId: item.id });
-    if (current) following.push(sourceBody(current));
+    if (current) following.push(projectMessageSourceBody(current));
     if (following.length >= input.count) break;
   }
   const source = await input.readable({ threadId: input.message.threadId, messageId: input.message.id });
@@ -54,8 +54,8 @@ export async function readMessageSourceContext(input: {
     !fresh ||
     !source ||
     fresh.target.contentRevision !== input.admission.target.contentRevision ||
-    sourceBody(source).contentRevision !== fresh.target.contentRevision
+    projectMessageSourceBody(source).contentRevision !== fresh.target.contentRevision
   )
     return null;
-  return { ...fresh, message: sourceBody(source), following };
+  return { ...fresh, message: projectMessageSourceBody(source), following };
 }

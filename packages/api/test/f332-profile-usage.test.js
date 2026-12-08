@@ -12,7 +12,9 @@ import { FileProfileRepository } from '../dist/domains/cats/services/profile/Pro
 import { MemoryCueEpisodeStore } from '../dist/domains/memory/cue/MemoryCueEpisodeStore.js';
 import { recordNativeProfileOpening } from '../dist/domains/memory/profile/native-profile-opening.js';
 import { ProfileMemoryLifecycleStore } from '../dist/domains/memory/profile/ProfileMemoryLifecycleStore.js';
+import { createProfileReadEvidenceRecorder } from '../dist/domains/memory/profile/ProfileReadEvidence.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
+import { createProfileReadTargetResolver } from '../dist/domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackReadProfileRoutes } from '../dist/routes/callback-read-profile-routes.js';
@@ -63,8 +65,8 @@ beforeEach(async () => {
       },
     });
     const deps = {
-      repository,
-      evidenceDb: db,
+      resolveTarget: createProfileReadTargetResolver(repository),
+      recordEvidence: createProfileReadEvidenceRecorder(db),
       profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
     };
     registerCallbackReadProfileRoutes(scope, deps);
@@ -139,6 +141,15 @@ test('successful callback reads persist once per request; failed and foreign rea
     url: `/api/memory/profile/capsule/usage?revision=${encodeURIComponent(revision)}`,
   });
   assert.equal(unauthenticated.statusCode, 401);
+
+  writeFileSync(repository.capsulePath('alice'), 'Replacement portrait must stay private on conflict');
+  const conflict = await read('alice', 'read-1');
+  assert.equal(conflict.statusCode, 409);
+  assert.deepEqual(conflict.json(), { error: 'profile_read_request_changed', readRequestId: 'read-1' });
+  assert.equal(
+    db.prepare("SELECT source_revision FROM profile_read_events WHERE owner_user_id = 'alice'").get().source_revision,
+    revision,
+  );
 });
 test('opening evidence retains exact versions and retries; a correction does not rewrite history or authorize stale detail', async () => {
   const store = new MemoryCueEpisodeStore(db);

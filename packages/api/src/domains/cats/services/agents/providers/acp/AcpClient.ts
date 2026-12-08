@@ -27,7 +27,12 @@ import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-superv
 import { clearWindowsJobOwner, type WindowsJobOwnerRecord } from '../../../../../../utils/windows-job-owner.js';
 import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
-import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import {
+  type AcpPromptInput,
+  type AcpPromptStreamOptions,
+  requireAcpPromptBody,
+  toAcpPromptContent,
+} from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { describeDshResumeFailure } from './dsh/dsh-resume-failure.js';
 import {
@@ -926,10 +931,7 @@ export class AcpClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: {
-      timeoutMs?: number;
-      idleWarningMs?: number;
-      idleStallMs?: number;
+    options?: AcpPromptStreamOptions & {
       initialIdleStallMs?: number;
       onCancelQueued?: () => void;
       onTerminalUsage?: (usage: Readonly<Record<string, number>>) => void;
@@ -938,6 +940,9 @@ export class AcpClient {
     if (this.sessionPromptPendingIds.has(sessionId)) {
       throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
     }
+    const connection = this.connection;
+    if (!this.isAlive || !connection?.isWritable()) throw new Error('ACP process stdin not writable');
+    options?.signal?.throwIfAborted();
     this.promptFinalResponses.delete(sessionId);
     this.failedProviderSessions.delete(sessionId);
     const prompt = toAcpPromptContent(input, this.promptCapabilities);
@@ -1161,26 +1166,22 @@ export class AcpClient {
     };
     this.sessionCancelCallbacks.set(sessionId, cancelCb);
 
-    // #1186: Initialize lastEventAt so idle watchdog measures from prompt start for
-    // zero-first-event case. When real events arrive, lastEventAt is updated in the listener.
-    lastEventAt = Date.now();
-
-    // Start activity-based budget timer — resets on each event from listener
-    resetBudget();
-
-    // #1186: Start idle watchdog at prompt start — covers zero-first-event path.
-    // Previously only started from the listener (on first real event), leaving zero-event
-    // stalls uncovered until the budget timer fired at idleTtlMs + 60s.
-    scheduleIdleCheck();
-
-    // Fire prompt request — don't await, we'll drain the queue concurrently.
-    // The request timeout is a last-resort inactivity window that is wider than
-    // the activity budget and rearmed by the listener on every real event.
-    // #1186 P1: Pre-generate the request ID so cancelSession() can settle the pending
-    // entry. Without this, the sendRequest promise stays alive after generator exit,
-    // leaving a stale entry in `pending` that blocks safe non-multiplexed reuse.
+    // Reserve this session before awaiting the exact pre-send callback. The request ID also
+    // lets cancelSession settle the pending protocol request after it has been sent.
     this.sessionPromptPendingIds.set(sessionId, promptRequestId);
-    this.sendRequest(ACP_METHODS.sessionPrompt, { sessionId, prompt }, requestCeilingMs, promptRequestId)
+    const sendPrompt = async () => {
+      if (options?.beforeSend) await options.beforeSend(requireAcpPromptBody(prompt));
+      options?.signal?.throwIfAborted();
+      if (done) throw new AcpSessionCancelledError(sessionId);
+      if (this.connection !== connection || !this.isAlive || !connection.isWritable())
+        throw new Error('ACP process stdin not writable');
+      lastEventAt = Date.now();
+      resetBudget();
+      scheduleIdleCheck();
+      options?.onSend?.();
+      return this.sendRequest(ACP_METHODS.sessionPrompt, { sessionId, prompt }, requestCeilingMs, promptRequestId);
+    };
+    sendPrompt()
       .then((resp) => {
         const result = resp.result as unknown as AcpPromptResult & { usage?: Record<string, unknown> };
         stopReason = result.stopReason;
@@ -1254,6 +1255,8 @@ export class AcpClient {
         if (this.failedProviderSessions.has(sessionId))
           throw new AcpProtocolError(-32000, 'AGY ACP provider execution failed (session-scoped stderr diagnostic)');
       }
+      if (stopReason === 'end_turn' && this.hasPromptFinalResponse(sessionId) && !options?.signal?.aborted)
+        await options?.onAccepted?.(promptRequestId);
       return stopReason;
     } finally {
       finalUsage?.();

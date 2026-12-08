@@ -15,6 +15,7 @@ import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '
 import Redis from 'ioredis';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 import './helpers/setup-cat-registry.js';
+import { asrPersonMemoryPresentationFixture } from './helpers/asr-person-memory-presentation-fixture.js';
 import { memorySceneFixture } from './memory/asr-person-memory-contract-fixture.js';
 
 const TEST_PREFIX = `test:f296-b4a-epoch-retirement:${Date.now()}:`;
@@ -377,7 +378,7 @@ describe(
         },
       };
       const deps = {
-        ...dispositionAuthority(),
+        ...asrPersonMemoryPresentationFixture(dispositionAuthority()),
         registry: {
           create: async () => ({ invocationId: 'inv-f296-b4a', callbackToken: 'token-f296-b4a' }),
           verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
@@ -389,7 +390,7 @@ describe(
           resolveWorkingDirectory: () => '/tmp/test',
         },
         threadStore: null,
-        apiUrl: 'http://127.0.0.1:3004',
+        apiUrl: 'file:///isolated-epoch-fixture/',
         contextEpochOwner: {
           resolve: async ({ disposition }) => ({
             scopeKey,
@@ -433,16 +434,16 @@ describe(
         commitOutcomes.every((outcome) => !outcome.committed && outcome.reason === 'context_epoch_retired'),
         `unexpected commit outcomes: ${JSON.stringify(commitOutcomes)}`,
       );
-      assert.equal(presentedMemoryReceipts.length, 1, 'the existing presentation receipt destination remains active');
+      assert.equal(presentedMemoryReceipts.length, 0, 'a retired ledger entry must not write a presentation receipt');
       assert.deepEqual(
         parseSystemInfo(messages, 'context_presentation_receipt').map((receipt) => receipt.outcome),
-        ['presented'],
-        'a post-provider retirement is not an omitted presentation',
+        ['omitted'],
+        'the retired memory Cue is omitted',
       );
       assert.deepEqual(
         parseSystemInfo(messages, 'write_opportunity_presentation_receipt').map((receipt) => receipt.outcome),
-        ['delivered'],
-        'write-opportunity delivery evidence keeps its existing destination',
+        ['omitted'],
+        'the retired write opportunity cannot become durable delivery evidence',
       );
       const telemetryAttributes = Object.assign(
         {},

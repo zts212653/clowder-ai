@@ -3,7 +3,7 @@
  *
  * Conditional object spreads bypass TypeScript's excess-property check. Keep
  * the bootstrap constructor surface and AgentRouterOptions aligned, then prove
- * the two disposition authorities reach the invocation boundary unchanged.
+ * the provider presentation adapter reaches the invocation boundary unchanged.
  */
 
 import './helpers/setup-cat-registry.js';
@@ -96,20 +96,17 @@ function declaredOptionKeys(source) {
 }
 
 describe('F276/F292 AgentRouter authority wiring', () => {
-  it('forwards the exact write-opportunity disposition authorities into InvocationDeps', () => {
-    const writeOpportunityTerminalLedger = { sentinel: 'terminal-ledger' };
-    const writeOpportunityDeliveryStore = { sentinel: 'delivery-store' };
+  it('forwards the exact provider presentation adapter into InvocationDeps', () => {
+    const createAsrPersonMemoryPresentation = () => ({ sourceFacts: () => undefined });
     const router = new AgentRouter({
       agentRegistry: new AgentRegistry(),
       registry: createMockRegistry(),
       messageStore: createMockMessageStore(),
-      writeOpportunityTerminalLedger,
-      writeOpportunityDeliveryStore,
+      createAsrPersonMemoryPresentation,
     });
 
     const { invocationDeps } = router.getStrategyDeps();
-    assert.equal(invocationDeps.writeOpportunityTerminalLedger, writeOpportunityTerminalLedger);
-    assert.equal(invocationDeps.writeOpportunityDeliveryStore, writeOpportunityDeliveryStore);
+    assert.equal(invocationDeps.createAsrPersonMemoryPresentation, createAsrPersonMemoryPresentation);
   });
 
   it('declares every production bootstrap constructor key in AgentRouterOptions', () => {

@@ -1,4 +1,7 @@
 /** F321 S2a: owner-facing read projections. Admin/writer endpoints retain their authority. */
+import { cueRecallPageResponseSchema, cueRecallPageStatsResponseSchema } from '@clowder-ai/plugin-memory-contract/cue';
+import { eventBrakeSourceResultSchema } from '@clowder-ai/plugin-memory-contract/event';
+import { memoryMaintenanceResultSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import type Database from 'better-sqlite3';
 import type { FastifyPluginAsync } from 'fastify';
 import { CollectionReadModel } from '../domains/memory/CollectionReadModel.js';
@@ -6,7 +9,9 @@ import { generateHealthReport } from '../domains/memory/f163-health-report.js';
 import { computeLibraryHealth } from '../domains/memory/f188-library-health.js';
 import type { IEvidenceStore, IMarkerQueue } from '../domains/memory/interfaces.js';
 import type { LibraryCatalog } from '../domains/memory/LibraryCatalog.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
+import type { createLibraryReadProxy } from './memory/library-read-proxy.js';
 import { type BrakeSourceReaders, readBrakeSource } from './memory-brake-source.js';
 import { defaultMemoryLibraryTarget } from './memory-library-default.js';
 import { memoryLibraryFeed, visibleMemoryCollections } from './memory-library-read.js';
@@ -18,6 +23,9 @@ import { registerMemorySearchRoutes } from './memory-search.js';
 import type { MemorySearchSources } from './memory-search-types.js';
 
 export interface MemoryPageReadOptions {
+  readLibraryThroughPlugin?: ReturnType<typeof createLibraryReadProxy>;
+  recallPageProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  maintenanceProvider?: Pick<MemoryPluginHost, 'attempt'>;
   ownerUserId: string;
   catalog: Pick<LibraryCatalog, 'list'>;
   stores: ReadonlyMap<string, IEvidenceStore>;
@@ -26,6 +34,7 @@ export interface MemoryPageReadOptions {
   repoRoot?: string;
   docsRoot?: string;
   brakeSources?: BrakeSourceReaders;
+  brakeProvider?: Pick<MemoryPluginHost, 'attempt'>;
   recallSources?: RecallPageSourceReaders;
   canReadEmbeddedRecall?: () => boolean;
   readRecallStats?: RecallStatsReader;
@@ -56,6 +65,27 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     const cursor = cursors.decode(opts.ownerUserId, parsed.data);
     if (cursor === 'invalid') return reply.code(400).send({ error: 'Invalid recall cursor' });
     try {
+      if (opts.recallPageProvider) {
+        const { cursor: _signedCursor, ...query } = parsed.data;
+        const outcome = await opts.recallPageProvider.attempt(
+          { operation: 'cue.recall_page', input: { ...query, ...(cursor ? { cursor } : {}) } },
+          {
+            catId: 'user',
+            userId: opts.ownerUserId,
+            threadId: parsed.data.threadId ?? 'default',
+            invocationId: request.id,
+            memoryRecallPage: { threadId: parsed.data.threadId },
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Recall request closed');
+            },
+          },
+        );
+        const result = cueRecallPageResponseSchema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+        if (!result.success) return reply.code(503).send({ error: 'Recall reader unavailable' });
+        if ('status' in result.data) return reply.code(result.data.status).send({ error: result.data.error });
+        const { next, ...page } = result.data;
+        return { ...page, nextCursor: next ? cursors.encode(next, opts.ownerUserId, parsed.data) : null };
+      }
       const recall = opts.canReadEmbeddedRecall?.()
         ? { sources: { ...opts.recallSources, readDocumentCandidate: undefined, readInvocationCues: undefined } }
         : { sources: opts.recallSources, timeline: opts.readRecallTimeline, event: opts.readRecallEvent };
@@ -79,6 +109,27 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     if (!parsed.success || parsed.data.days === '0') return reply.code(400).send({ error: 'Invalid recall window' });
     if (!opts.recallSources?.threadStore) return reply.code(503).send({ error: 'Recall reader unavailable' });
     try {
+      if (opts.recallPageProvider) {
+        const outcome = await opts.recallPageProvider.attempt(
+          { operation: 'cue.recall_page_stats', input: { days: parsed.data.days } },
+          {
+            catId: 'user',
+            userId: opts.ownerUserId,
+            threadId: 'default',
+            invocationId: request.id,
+            memoryRecallPage: {},
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Recall stats request closed');
+            },
+          },
+        );
+        const result = cueRecallPageStatsResponseSchema.safeParse(
+          outcome.status === 'failed' ? undefined : outcome.value,
+        );
+        if (!result.success) return reply.code(503).send({ error: 'Recall reader unavailable' });
+        if ('status' in result.data) return reply.code(result.data.status).send({ error: result.data.error });
+        return result.data;
+      }
       return await readMemoryRecallStats(
         opts.evidenceDb,
         opts.ownerUserId,
@@ -91,7 +142,9 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     }
   });
 
-  app.get('/api/memory/catalog', async (request) => {
+  app.get('/api/memory/catalog', async (request, reply) => {
+    if (opts.readLibraryThroughPlugin)
+      return opts.readLibraryThroughPlugin({ operation: 'library.page_overview', input: {} }, request, reply);
     // Reuse the sensitive-read principal. A remote default-user session cannot grant private titles.
     const visible = visibleMemoryCollections(opts.catalog.list(), resolveDirectLocalAuthorizationUserId(request));
     const collections = visible.map((manifest) => {
@@ -123,17 +176,55 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     return { collections, defaultTargetCollectionId: defaultMemoryLibraryTarget(collections, visible, opts.docsRoot) };
   });
 
-  app.get('/api/memory/library-feed', async (request) => {
+  app.get('/api/memory/library-feed', async (request, reply) => {
+    if (opts.readLibraryThroughPlugin)
+      return opts.readLibraryThroughPlugin({ operation: 'library.feed', input: {} }, request, reply);
     const visible = visibleMemoryCollections(opts.catalog.list(), resolveDirectLocalAuthorizationUserId(request));
     return memoryLibraryFeed(await opts.markerQueue.list(), visible);
   });
 
   app.get<{ Params: { eventId: string } }>('/api/memory/brakes/:eventId/source', async (request, reply) => {
+    const { eventId } = request.params;
+    if (opts.brakeProvider) {
+      const outcome = await opts.brakeProvider.attempt(
+        { operation: 'event.brake_source', input: { eventId } },
+        {
+          catId: 'user',
+          userId: opts.ownerUserId,
+          threadId: 'default',
+          invocationId: request.id,
+          memoryBrakeSourceEventId: eventId,
+          assertCurrent: async () => {
+            if (request.raw.aborted || reply.raw.destroyed) throw new Error('Brake source request closed');
+          },
+        },
+      );
+      const result = eventBrakeSourceResultSchema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+      return result.success ? result.data : reply.code(503).send({ error: 'Source reader unavailable' });
+    }
     if (!opts.brakeSources) return reply.code(503).send({ error: 'Source reader unavailable' });
-    return readBrakeSource(request.params.eventId, opts.ownerUserId, opts.brakeSources);
+    return readBrakeSource(eventId, opts.ownerUserId, opts.brakeSources);
   });
 
-  app.get('/api/memory/maintenance', async () => {
+  app.get('/api/memory/maintenance', async (request, reply) => {
+    if (opts.maintenanceProvider) {
+      const outcome = await opts.maintenanceProvider.attempt(
+        { operation: 'f163.maintenance', input: {} },
+        {
+          catId: 'user',
+          userId: opts.ownerUserId,
+          threadId: 'default',
+          invocationId: request.id,
+          assertCurrent: async () => {
+            if (request.raw.aborted || reply.raw.destroyed) throw new Error('Maintenance request closed');
+          },
+        },
+      );
+      const result = memoryMaintenanceResultSchema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+      if (!result.success) return reply.code(503).send({ error: 'Maintenance reader unavailable' });
+      if ('status' in result.data) return reply.code(result.data.status).send({ error: result.data.error });
+      return result.data;
+    }
     const report = generateHealthReport(opts.evidenceDb);
     const health = computeLibraryHealth(opts.evidenceDb, {
       repoRoot: opts.repoRoot,

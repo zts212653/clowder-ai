@@ -7,12 +7,14 @@ import type {
 } from '../domains/memory/DeferredPersonMemoryReceiptStore.js';
 import { deferredPersonMemoryOwnerRevision } from '../domains/memory/deferred-person-memory-owner-read.js';
 import type { PersonMemoryStore } from '../domains/memory/people/PersonMemoryStore.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import {
   type DeferWriteOpportunityDeps,
   invalidateDeferredWriteOpportunity,
 } from './person-memory-defer-write-opportunity.js';
 
 export interface PersonMemoryOwnerDeferredDeps extends DeferWriteOpportunityDeps {
+  peopleProvider?: Pick<MemoryPluginHost, 'attempt'>;
   ownerUserId: string;
   store: PersonMemoryStore | null;
   deferredReceiptStore?: DeferredPersonMemoryReceiptStore;

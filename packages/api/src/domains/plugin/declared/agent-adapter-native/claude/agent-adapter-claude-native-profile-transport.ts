@@ -16,6 +16,7 @@ import { ExecutionAdmissionConflict } from '../../../../cats/services/agents/reg
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentService, ProviderCompactionObservation } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
+import { observeFirstAdapterInputDelivery } from '../../agent-adapter/agent-adapter-input-delivery.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import {
   agentAdapterEventSchema,
@@ -284,29 +285,40 @@ export function createClaudeNativeProfileTurnTransport(
         context.cwd !== entry.cwd
       )
         rejected('turn does not match the admitted native session');
+      const body = params.prompt;
       await entry.verify();
       const imageBlocks = await readClaudeSdkImageBlocks(context.nativeLaunch.messageImageInput, signal);
-      await context.nativeLaunch.beforeProviderLaunch?.({
+      const request = await context.nativeLaunch.beforeProviderLaunch?.({
         v: 1,
-        message: { body: params.prompt },
+        inputDeliveryEvidence: 'transport_ack',
+        message: { body },
         nativeInstructions: [{ body: entry.instructions, injectionDecision: 'native_l0_compiled' }],
         runtime: { provider: 'anthropic', carrier: 'agent_sdk', protocol: 'sdk-streaming-input', model: entry.model },
         tools: { finalSurface: 'declared_only', declaredServerNames: entry.mcpServerNames },
         providerNativeVisibility: 'unknown',
       });
       entry.lease.setOnFailure(context.recordNativeExitDetail);
+      signal.throwIfAborted();
       const stream = (await invoke(
         'startTurn',
         {
           ...params,
+          prompt: body,
           nativeProfileProof: entry.lease.workerLaunch.profileProof,
           ...(imageBlocks?.length ? { imageBlocks } : {}),
         },
         signal,
         { openProcess: entry.lease.openProcess },
       )) as AsyncIterable<unknown>;
+      const observed = observeFirstAdapterInputDelivery(stream, {
+        initialDeliveryId: params.initialDeliveryId,
+        body,
+        request,
+        onDelivered: context.nativeLaunch.onProviderInputDelivered,
+        signal,
+      });
       return (async function* () {
-        for await (const raw of stream) {
+        for await (const raw of observed) {
           const event = agentAdapterEventSchema.parse(raw);
           if (event.type === 'native_bound') await entry.lease.bindNative(event.nativeSessionId);
           yield event;

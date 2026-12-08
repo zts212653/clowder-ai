@@ -106,7 +106,6 @@ import {
   turnCustodyWakeSourceCategory,
 } from '../../../../ball-custody/turn-custody-wake-provenance.js';
 import { conciergeContextForCat, prepareConciergeContext } from '../../../../concierge/ConciergeRoutingInterceptor.js';
-import { createConciergeMessageSearch } from '../../../../concierge/concierge-message-search.js';
 import {
   buildConciergeActions,
   extractTriagePlanIdsFromActions,
@@ -122,7 +121,6 @@ import {
   guideContextForCat,
   prepareGuideContext,
 } from '../../../../guides/GuideRoutingInterceptor.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
 // F260 AC-B8: Entity nudge — scan human input for already-registered entity references.
 import { type EntityNudgeCandidateBatch, EntityNudgeService } from '../../../../memory/EntityNudgeService.js';
 import { sharedEventStore, sharedNudgeCooldown } from '../../../../memory/entity-nudge-state.js';
@@ -142,6 +140,7 @@ import {
 import { mayDeleteDraft } from '../../freshness/FreshnessDraftCustody.js';
 import { formatDegradationMessage } from '../../orchestration/DegradationPolicy.js';
 import { mergePresentationCounts, type PresentationCounts } from '../../session/context/context-surface-projection.js';
+import type { MemoryCueOpportunitySeed } from '../../session/context/recall-opportunity-seed.js';
 import { buildSessionBootstrap, MAX_SESSION_BOOTSTRAP_TOKENS } from '../../session/SessionBootstrap.js';
 import { createMessageDeliveryBoundary } from '../../stores/message-delivery-boundary.js';
 import {
@@ -637,14 +636,12 @@ export async function* routeSerial(
       const searchResult = await buildConciergeSearchContext({
         userMessage: message,
         threadId,
-        evidenceStore: deps.evidenceStore,
-        messageSearch: createConciergeMessageSearch({
-          evidenceStore: deps.evidenceStore,
-          threadStore: deps.invocationDeps.threadStore,
-          messageStore: deps.messageStore,
-          userId,
-          ...(currentUserMessageId ? { source: { threadId, messageId: currentUserMessageId } } : {}),
-        }),
+        messageSearch: async (input) =>
+          deps.invocationDeps.searchConversationMessages?.(input, {
+            userId,
+            threadId,
+            triggerMessageId: currentUserMessageId,
+          }) ?? null,
       });
       conciergeSearchContextString = searchResult.contextString;
       conciergeHandles = searchResult.handles;

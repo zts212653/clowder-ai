@@ -17,23 +17,24 @@
  */
 
 import {
-  type ApprovalOriginRef,
-  type CatId,
   ENTITY_STANCES,
   type EntityProposal,
   type EntityVisibilityScope,
   entityProvenanceSchema,
 } from '@cat-cafe/shared';
+import { entityProposalCaptureResultSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { IEntityProposalStore } from '../domains/approval-hub/stores/ports/IEntityProposalStore.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { registerCallbackAuthHook, requireCallbackAuth } from './callback-auth-prehandler.js';
 import { recoverEntityProposal } from './entity-proposal-retry.js';
-import { publishEntityProposal } from './wave2-proposal-publication.js';
+import { withMemoryCallbackContext } from './memory/memory-callback-context.js';
+import { callbackProposalApprovalOrigin, publishEntityProposal } from './wave2-proposal-publication.js';
 
 const ENTITY_TYPES = ['person', 'cat', 'feature', 'concept', 'external'] as const;
 
@@ -75,6 +76,7 @@ const proposeEntitySchema = z.object({
 export type ProposeEntityInput = z.infer<typeof proposeEntitySchema>;
 
 export interface ProposeEntityDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   registry: InvocationRegistry;
   entityProposalStore: IEntityProposalStore;
   socketManager: SocketManager;
@@ -102,6 +104,35 @@ export const callbackProposeEntityRoutes: FastifyPluginAsync<ProposeEntityDeps> 
       return { error: 'Invalid request body', details: parsed.error.issues };
     }
 
+    const provider = opts.provider;
+    if (provider) {
+      const input = parsed.data;
+      return withMemoryCallbackContext(
+        request,
+        reply,
+        record,
+        registry,
+        async (caller, signal) => {
+          const outcome = await provider.attempt(
+            { operation: 'entity.propose', input },
+            { ...caller, memoryEntityCapture: input },
+            signal,
+          );
+          if (outcome.status === 'failed') {
+            if (outcome.effect === 'unknown') throw outcome.error;
+            return reply.code(503).send({ error: 'Entity proposal unavailable' });
+          }
+          const result = entityProposalCaptureResultSchema.parse(outcome.value);
+          if ('statusCode' in result) {
+            const { statusCode, retryAfter, ...body } = result;
+            if (retryAfter) reply.header('retry-after', retryAfter);
+            return reply.code(statusCode).send(body);
+          }
+          return result;
+        },
+        { allowSuperseded: true },
+      );
+    }
     const { clientRequestId } = parsed.data;
 
     // Explicit retry identity avoids both false dedup by business fields and
@@ -127,7 +158,7 @@ export const callbackProposeEntityRoutes: FastifyPluginAsync<ProposeEntityDeps> 
       return { error: 'Proposal reservation in-flight by a concurrent request; retry shortly', status: 'retryable' };
     }
 
-    const originRef = deriveEntityOriginRef(record, record.threadId);
+    const originRef = callbackProposalApprovalOrigin(record, `Entity proposal from ${record.catId}`);
     let proposal: EntityProposal;
     try {
       proposal = await entityProposalStore.create({
@@ -166,19 +197,3 @@ export const callbackProposeEntityRoutes: FastifyPluginAsync<ProposeEntityDeps> 
     };
   });
 };
-
-function deriveEntityOriginRef(
-  record: { originTriggerMessageId?: string; a2aTriggerMessageId?: string; invocationId: string; catId: CatId },
-  threadId: string,
-): ApprovalOriginRef {
-  const messageId = record.originTriggerMessageId ?? record.a2aTriggerMessageId;
-  if (messageId) {
-    return { kind: 'message', threadId, messageId };
-  }
-  return {
-    kind: 'event',
-    anchor: `invocation:${record.invocationId}`,
-    summary: `Entity proposal from ${record.catId}`,
-    threadId,
-  };
-}

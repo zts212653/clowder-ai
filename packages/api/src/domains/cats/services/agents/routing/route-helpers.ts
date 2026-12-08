@@ -37,7 +37,6 @@ const PROMPT_MESSAGE_SAFETY_CHAR_LIMIT = 100_000;
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import { sliceUnicodeSafe } from '../../../../../utils/unicode-safe-slice.js';
 import { matchExplicitApprovedTasteTrigger } from '../../../../memory/cue/ExplicitApprovedTasteTriggerCatalog.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
 import type { NudgeProcessResult } from '../../../../memory/EntityNudgeService.js';
 import { personMemoryProposalCardPointer } from '../../../../memory/people/person-memory-proposal-card-pointer.js';
 import { formatRoadmapPointer, readNavigationRoadmap } from '../../../../workspace/thread-roadmap-source.js';
@@ -53,6 +52,7 @@ import {
   projectContextMode,
   withSurfaceShape,
 } from '../../session/context/context-surface-projection.js';
+import type { MemoryCueOpportunitySeed } from '../../session/context/recall-opportunity-seed.js';
 import { cursorFor } from '../../stores/cursor.js';
 import { isDisplayOnlySystemMessage } from '../../stores/host-message-policy.js';
 import { messageFrom } from '../../stores/message-from.js';
@@ -132,7 +132,7 @@ export interface RouteBroadcaster {
 
 /** Dependencies shared across route strategies */
 export interface RouteStrategyDeps {
-  messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
+  messageSearchAnswerService?: import('../../../../plugin/host-surface/memory/search/search-answer-publication-provider.js').SearchAnswerPublicationProvider;
   addressedPlugins?: import('../../../../plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
   routingDispatchPreflight?: import('../../../../routing-context/RoutingDispatchPreflightPort.js').RoutingDispatchPreflightPort;
   services: Record<string, AgentService>;
@@ -313,7 +313,7 @@ export interface RouteOptions {
   /** Trusted server-owned Cue seeds supplied by connector/workflow ingress. */
   memoryCueOpportunitySeeds?: readonly MemoryCueOpportunitySeed[] | undefined;
   /** F276 trial: source-only ASR scenes from exact persisted Queue messages. */
-  asrPersonMemoryScenes?: readonly import('../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js').BoundAsrPersonMemoryScene[];
+  asrPersonMemoryScenes?: readonly import('../invocation/lifecycle/turn-source-signals.js').BoundAsrPersonMemoryScene[];
   /** Pre-assembled context (deprecated: use history for per-cat budget) */
   contextHistory?: string | undefined;
   /** Raw thread history for per-cat context assembly */

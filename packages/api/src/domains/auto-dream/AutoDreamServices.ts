@@ -22,7 +22,7 @@ export interface AutoDreamServices {
   close(): void;
 }
 
-async function reconcileStartupBacklog(
+export async function reconcileDiaryBacklog(
   projector: DiaryEvidenceProjector,
   ownerUserId: string,
 ): Promise<DiaryProjectionResult> {
@@ -46,6 +46,6 @@ export async function createAutoDreamServices(options: CreateAutoDreamServicesOp
   const store = new AutoDreamStore(productDbPath, { awakenedLeaseMs: options.awakenedLeaseMs });
   await store.initialize();
   const projector = new DiaryEvidenceProjector(store, options.diary, privateUserId);
-  const startupReconciliation = await reconcileStartupBacklog(projector, privateUserId);
+  const startupReconciliation = await reconcileDiaryBacklog(projector, privateUserId);
   return { store, projector, startupReconciliation, close: () => store.close() };
 }

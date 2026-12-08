@@ -6,7 +6,7 @@ import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import { ThreadOverviewMemoryCueSource } from '../cue/sources/ThreadOverviewMemoryCueSource.js';
 import { resolveRuntimeCurationProvider } from '../curation-provider.js';
-import type { CurationProvider } from '../LunaCurationClient.js';
+import type { CurationProvider } from './LunaNativeRun.js';
 import { LunaThreadLibrarian } from './LunaThreadLibrarian.js';
 import { ThreadOverviewRepository } from './ThreadOverviewRepository.js';
 

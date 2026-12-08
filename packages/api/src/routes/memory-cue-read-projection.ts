@@ -1,38 +1,22 @@
 import type { CatId, MatterReadSummary } from '@cat-cafe/shared';
-import { canAccessThread } from '../domains/guides/guide-state-access.js';
+import {
+  admitInvocationThread,
+  admitOwnedInvocation,
+  type InvocationReadFailure,
+} from '../domains/cats/services/stores/invocation-ownership.js';
 import type {
   CueInvocationReader,
   MemoryCueInvocationCueEntry,
 } from '../domains/memory/cue/project-invocation-cues.js';
 import type { MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
-import { memoryInvocationAccess } from './memory-invocation-access.js';
 
-interface ReadFailure {
-  status: 403 | 404 | 409 | 503;
-  error: string;
-}
 interface OwnerCue extends Omit<MemoryCueInvocationCueEntry, 'readDetails'> {
   matterRead?: MatterReadSummary;
 }
-export type OwnerCueRead = ReadFailure | { status: 200; cues: OwnerCue[] };
+export type OwnerCueRead = InvocationReadFailure | { status: 200; cues: OwnerCue[] };
 
-export async function cueThreadAccess(
-  opts: MemoryCueInvocationReadOptions,
-  userId: string,
-  threadId: string,
-): Promise<ReadFailure | null> {
-  if (!opts.threadStore) return { status: 503, error: 'Thread store unavailable' };
-  const thread = await opts.threadStore.get(threadId);
-  if (!thread || thread.deletedAt) return { status: 404, error: 'Thread not found' };
-  const indexed =
-    thread.createdBy === 'system' && (await opts.threadStore.list(userId)).some((item) => item.id === threadId);
-  return canAccessThread(thread, userId) || indexed ? null : { status: 403, error: 'Forbidden' };
-}
-
-async function invocationCats(opts: MemoryCueInvocationReadOptions, invocationId: string) {
-  const parent = await opts.invocationRecordStore?.get(invocationId);
-  const child = parent ? null : await opts.turnExecutionStore?.get(invocationId);
-  return parent?.targetCats ?? (child ? [child.catId] : []);
+export function cueThreadAccess(opts: MemoryCueInvocationReadOptions, userId: string, threadId: string) {
+  return admitInvocationThread(opts.threadStore, userId, threadId);
 }
 
 /** The same owner projection backs the legacy single read and the bounded batch. */
@@ -44,9 +28,9 @@ export async function readOwnerCueInvocation(
   invocationId: string,
   includeMatter: boolean,
 ): Promise<OwnerCueRead> {
-  const access = await memoryInvocationAccess(opts, userId, threadId, invocationId);
+  const access = await admitOwnedInvocation(opts, userId, threadId, invocationId);
   if (access.status !== 200) return access;
-  const cats = await invocationCats(opts, invocationId);
+  const cats = access.consumerCatIds;
   let entries: Awaited<ReturnType<CueInvocationReader>>;
   try {
     entries = await readCues(userId, threadId, invocationId);
@@ -98,10 +82,10 @@ export async function finalizeOwnerCueRead(
   invocationId: string,
   result: OwnerCueRead,
 ): Promise<OwnerCueRead> {
-  const access = await memoryInvocationAccess(opts, userId, threadId, invocationId);
+  const access = await admitOwnedInvocation(opts, userId, threadId, invocationId);
   if (access.status !== 200) return access;
   if (result.status !== 200 || !result.cues.some((cue) => cue.resolverFamily === 'matter')) return result;
-  const cats = await invocationCats(opts, invocationId);
+  const cats = access.consumerCatIds;
   return {
     status: 200,
     cues: result.cues.filter((cue) => cue.resolverFamily !== 'matter' || cats.includes(cue.consumerCatId as CatId)),

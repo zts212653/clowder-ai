@@ -1,21 +1,8 @@
-import { createHash } from 'node:crypto';
-import type {
-  AcceptedDecisionRequiredOpportunityV1,
-  ApprovedTasteInvokedOpportunityV1,
-  AuthorizedTaskSourcesOpportunityV1,
-  DeliveryDecisionOpportunityV1,
-  FreshContextSourcesOpportunityV1,
-  JudgmentSurfaceEnteredOpportunityV1,
-  OwnedSeedAvailableOpportunityV1,
-  ProfileRevisionAvailableOpportunityV1,
-  ProjectSourceRequiredOpportunityV1,
-  RecallOpportunityV1,
-  RecallScopeV1,
-  RecentEventAvailableOpportunityV1,
-  SubjectSeenOpportunityV1,
-  ThreadOpenedOpportunityV1,
-} from '@cat-cafe/shared';
-import { contextEpochScopeKey } from '../../cats/services/session/context/ContextEpochOwner.js';
+import type { RecallOpportunityV1, RecallScopeV1 } from '@cat-cafe/shared';
+import {
+  type MemoryCueOpportunitySeed,
+  memoryCueOpportunityId,
+} from '../../cats/services/session/context/recall-opportunity-seed.js';
 import type { NativeProfileOpeningDelivery } from '../profile/native-profile-opening.js';
 import { ContextSourceWorkBudget } from './ContextSourceWorkBudget.js';
 import type { ContextSourceOmission } from './context-source-omission.js';
@@ -28,79 +15,10 @@ import type {
 import type { CreateMemoryCueDrillHandleInput } from './MemoryCueResolverRegistry.js';
 import type { MemoryCueSourceReader } from './MemoryCueSourceReader.js';
 
-export type MemoryCueOpportunitySeed =
-  | {
-      kind: 'fresh_context_sources';
-      producer: 'context_epoch';
-      occurredAt: number;
-      payload: FreshContextSourcesOpportunityV1['payload'];
-    }
-  | {
-      kind: 'authorized_task_sources';
-      producer: 'task_action_custody';
-      occurredAt: number;
-      payload: AuthorizedTaskSourcesOpportunityV1['payload'];
-    }
-  | {
-      kind: 'thread_opened';
-      producer: 'owner_message';
-      occurredAt: number;
-      payload: ThreadOpenedOpportunityV1['payload'];
-    }
-  | {
-      kind: 'subject_seen';
-      producer: 'entity_nudge';
-      occurredAt: number;
-      payload: SubjectSeenOpportunityV1['payload'];
-    }
-  | {
-      kind: 'delivery_decision';
-      producer: 'github_ci';
-      occurredAt: number;
-      payload: DeliveryDecisionOpportunityV1['payload'];
-    }
-  | {
-      kind: 'judgment_surface_entered';
-      producer: 'workflow_sop';
-      occurredAt: number;
-      payload: JudgmentSurfaceEnteredOpportunityV1['payload'];
-    }
-  | {
-      kind: 'approved_taste_invoked';
-      producer: 'owner_message';
-      occurredAt: number;
-      payload: ApprovedTasteInvokedOpportunityV1['payload'];
-    }
-  | {
-      kind: 'profile_revision_available';
-      producer: 'profile_repository';
-      occurredAt: number;
-      payload: ProfileRevisionAvailableOpportunityV1['payload'];
-    }
-  | {
-      kind: 'recent_event_available';
-      producer: 'event_memory';
-      occurredAt: number;
-      payload: RecentEventAvailableOpportunityV1['payload'];
-    }
-  | {
-      kind: 'accepted_decision_required';
-      producer: 'owner_message';
-      occurredAt: number;
-      payload: AcceptedDecisionRequiredOpportunityV1['payload'];
-    }
-  | {
-      kind: 'project_source_required';
-      producer: 'task_context';
-      occurredAt: number;
-      payload: ProjectSourceRequiredOpportunityV1['payload'];
-    }
-  | {
-      kind: 'owned_seed_available';
-      producer: 'present_loop';
-      occurredAt: number;
-      payload: OwnedSeedAvailableOpportunityV1['payload'];
-    };
+export {
+  type MemoryCueOpportunitySeed,
+  memoryCueOpportunityId,
+} from '../../cats/services/session/context/recall-opportunity-seed.js';
 
 export interface ResolveMemoryCueInvocationPromptInput {
   seeds: readonly MemoryCueOpportunitySeed[];
@@ -125,26 +43,7 @@ export interface MemoryCueInvocationPromptResolver {
   recordPresented?(
     receipts: readonly MemoryCueDeliveryReceipt[],
     confirmation: MemoryCueDeliveryConfirmation,
-  ): Promise<void>;
-}
-
-export function memoryCueOpportunityId(
-  seed: MemoryCueOpportunitySeed,
-  scope: RecallScopeV1,
-  consumerCatId?: string,
-): string {
-  const contextSource = seed.kind === 'fresh_context_sources' || seed.kind === 'authorized_task_sources';
-  const identity = contextSource
-    ? [
-        seed.kind,
-        contextEpochScopeKey({ userId: scope.ownerUserId, catId: consumerCatId ?? '', threadId: scope.threadId }),
-        seed.payload.contextEpoch,
-        JSON.stringify(seed.payload.evidence),
-        seed.payload.sourceMessageId,
-      ]
-    : [seed.kind, seed.producer, scope.threadId, JSON.stringify(seed.payload)];
-  const digest = createHash('sha256').update(identity.join('\0')).digest('hex').slice(0, 40);
-  return `memory-cue-opportunity-${digest}`;
+  ): Promise<void | boolean>;
 }
 
 function bindSeed(seed: MemoryCueOpportunitySeed, scope: RecallScopeV1, consumerCatId: string): RecallOpportunityV1 {

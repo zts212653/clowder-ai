@@ -282,6 +282,22 @@ function createMockDeps(services, appendCalls, threadStore = null, guideSessionS
   };
 }
 
+async function attachConciergeSearch(deps) {
+  const { MessageSearchService } = await import('../dist/domains/memory/MessageSearchService.js');
+  const reader = new MessageSearchService({
+    evidenceStore: deps.evidenceStore,
+    messageStore: deps.messageStore,
+    threadStore: deps.invocationDeps.threadStore,
+  });
+  deps.invocationDeps.searchConversationMessages = (input, caller) =>
+    reader.search(input, {
+      userId: caller.userId,
+      viewer: { type: 'user' },
+      source: { threadId: caller.threadId, messageId: caller.triggerMessageId },
+      publicReply: true,
+    });
+}
+
 function degradationSystemInfos(messages) {
   return messages.filter((m) => {
     if (m.type !== 'system_info') return false;
@@ -1413,6 +1429,7 @@ describe('incremental current-message fallback integration', () => {
       },
     };
     deps.messageStore.getById = async (id) => messages.get(id) ?? null;
+    await attachConciergeSearch(deps);
     deps.deliveryCursorStore = {
       getCursor: async () => undefined,
       ackCursor: async () => {},
@@ -1670,6 +1687,7 @@ describe('incremental current-message fallback integration', () => {
       },
     };
     deps.messageStore.getById = async (id) => (id === source.id ? source : id === candidate.id ? candidate : null);
+    await attachConciergeSearch(deps);
     deps.deliveryCursorStore = {
       getCursor: async () => undefined,
       ackCursor: async () => {},

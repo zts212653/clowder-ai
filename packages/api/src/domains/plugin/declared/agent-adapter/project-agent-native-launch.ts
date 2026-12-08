@@ -96,6 +96,7 @@ export function projectNativeLaunch(
       : {}),
     reasoningEffortOverride: options.reasoningEffortOverride,
     beforeProviderLaunch: options.beforeProviderLaunch,
+    ...(options.onProviderInputDelivered ? { onProviderInputDelivered: options.onProviderInputDelivered } : {}),
     ...(options.assertSessionBindingCurrent
       ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
       : {}),

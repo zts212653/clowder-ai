@@ -5,6 +5,7 @@ import {
   projectDeliveredWriteOpportunityRecord,
 } from '@cat-cafe/shared';
 import { supportsWriteOpportunityPresentationHandshake } from '../../cats/services/agents/invocation/context-continuity.js';
+import type { BoundAsrPersonMemoryScene } from '../../cats/services/agents/invocation/lifecycle/turn-source-signals.js';
 import type { ContextPresentationEnvelope } from '../../cats/services/session/context/context-presentation.js';
 import type { ContextContinuityHandshake } from '../../cats/services/types.js';
 import {
@@ -16,21 +17,6 @@ import {
 } from './AsrPersonMemoryContractTrial.js';
 import type { WriteOpportunityDeliveryStore } from './WriteOpportunityDeliveryStore.js';
 import { terminalGenerationKeysFrom, type WriteOpportunityTerminalLedger } from './WriteOpportunityTerminalLedger.js';
-
-export interface BoundAsrPersonMemoryScene {
-  readonly scene: unknown;
-  readonly source: {
-    readonly kind: 'message';
-    readonly threadId: string;
-    /** Transport/presentation scope when a system clerk processes an owner source from another thread. */
-    readonly presentationThreadId?: string;
-    readonly sourceMessageId: string;
-    readonly authorUserId: string;
-    readonly authorRole: 'owner';
-    /** Minted only after Queue re-reads a live, non-tombstoned message in the exact owner/thread scope. */
-    readonly visibility: 'verified_live_owner_message';
-  };
-}
 
 export interface AsrPersonMemoryPresentationReceipt {
   readonly opportunityId: string;

@@ -89,6 +89,7 @@ export * from './message-search-answer.js';
 export { boundMessageSearchResponse, MESSAGE_SEARCH_RESPONSE_BUDGET } from './message-search-budget.js';
 export * from './message-search-notice.js';
 export * from './message-search-selection.js';
+export { type MessageSourceTextPart, messageSourceParts } from './message-source-parts.js';
 // First-party host-tool identities shared by onboarding discovery and catalog repair.
 export * from './native-tool-identities.js';
 export * from './plugin-archive-replacement.js';

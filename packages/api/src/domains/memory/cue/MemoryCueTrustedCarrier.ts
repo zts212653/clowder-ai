@@ -4,7 +4,7 @@ import {
   type DeliveryDecisionCueCarrierV1,
   deliveryDecisionCueCarrierV1Schema,
 } from '@cat-cafe/shared';
-import type { MemoryCueOpportunitySeed } from './MemoryCueInvocationPromptService.js';
+import type { MemoryCueOpportunitySeed } from '../../cats/services/session/context/recall-opportunity-seed.js';
 
 export { catOwnedSeedCueCarrierV1Schema, deliveryDecisionCueCarrierV1Schema };
 export type { CatOwnedSeedCueCarrierV1, DeliveryDecisionCueCarrierV1 };

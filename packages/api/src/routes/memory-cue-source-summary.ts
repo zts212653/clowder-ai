@@ -1,12 +1,17 @@
 import { RECALL_RESOLVER_FAMILIES, type RecallResolverFamily } from '@cat-cafe/shared';
+import { cueSourceSummaryResultSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import type Database from 'better-sqlite3';
 import type { FastifyPluginAsync } from 'fastify';
 import { MemoryCueSourceSummaryReader } from '../domains/memory/cue/MemoryCueSourceSummaryReader.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 
 export interface MemoryCueSourceSummaryOptions {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   evidenceDb: Database.Database;
   projectMatter?: ReturnType<typeof createMatterCueReadProvider>['projectMatter'];
 }
@@ -26,6 +31,29 @@ export const memoryCueSourceSummaryRoutes: FastifyPluginAsync<MemoryCueSourceSum
       }
       if (typeof sourceAnchor !== 'string' || !sourceAnchor.trim() || sourceAnchor.length > 500) {
         return reply.status(400).send({ error: 'Invalid sourceAnchor' });
+      }
+      if (opts.provider) {
+        const outcome = await opts.provider.attempt(
+          {
+            operation: 'cue.source_summary',
+            input: { resolverFamily: resolverFamily as RecallResolverFamily, sourceAnchor },
+          },
+          {
+            catId: 'user',
+            userId: ownerUserId,
+            threadId: 'default',
+            invocationId: request.id,
+            memoryPrivateOwnerAccess: true,
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Cue source request closed');
+              request.assertSessionCurrent?.();
+            },
+          },
+        );
+        const parsed = cueSourceSummaryResultSchema.safeParse(outcome.status === 'failed' ? undefined : outcome.value);
+        if (!parsed.success) return reply.code(503).send({ error: 'Cue source unavailable' });
+        if ('status' in parsed.data) return reply.code(parsed.data.status).send({ error: parsed.data.error });
+        return parsed.data;
       }
       if (resolverFamily === 'matter') {
         const matterId = sourceAnchor.startsWith('matter:') ? sourceAnchor.slice('matter:'.length) : '';

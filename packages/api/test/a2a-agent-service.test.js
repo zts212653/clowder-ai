@@ -123,7 +123,7 @@ describe('official A2A terminal responses', () => {
     }
   });
 
-  it('honours pre-launch cancellation with no HTTP request or dispatch record', async (t) => {
+  it('cancels at native launch admission before an HTTP request or dispatch record', async (t) => {
     const controller = new AbortController();
     let requests = 0;
     let launchAdmissions = 0;
@@ -153,8 +153,43 @@ describe('official A2A terminal responses', () => {
     );
     assert.equal(launchAdmissions, 1);
     assert.equal(controller.signal.aborted, true);
-    assert.equal(workerStarts, 0);
+    assert.equal(workerStarts, 1);
     assert.equal(requests, 0);
+    assert.deepEqual(dispatched, []);
+    assert.ok(!messages.some(({ providerOutcome }) => providerOutcome === 'completed'));
+  });
+
+  it('does not enter the Worker or reach HTTP when the signal is already aborted', async (t) => {
+    const controller = new AbortController();
+    let requests = 0;
+    let launchAdmissions = 0;
+    const workerActions = [];
+    const dispatched = [];
+    const { service, projectRoot } = await setupBundledA2AMember(t, {
+      observeWorker(action) {
+        if (action === 'startTurn') workerActions.push(action);
+      },
+      async fetchFn() {
+        requests++;
+        return new Response(null, { status: 500 });
+      },
+    });
+    controller.abort('user_cancel');
+    const messages = await Array.fromAsync(
+      service.invoke('already canceled', {
+        hostSessionId: 'a2a-preaborted',
+        invocationId: 'a2a-preaborted',
+        workingDirectory: projectRoot,
+        signal: controller.signal,
+        async beforeProviderLaunch() {
+          launchAdmissions++;
+        },
+        onRemoteExecutionDispatched: (execution) => dispatched.push(execution),
+      }),
+    );
+    assert.equal(launchAdmissions, 0);
+    assert.equal(requests, 0);
+    assert.deepEqual(workerActions, []);
     assert.deepEqual(dispatched, []);
     assert.ok(!messages.some(({ providerOutcome }) => providerOutcome === 'completed'));
   });

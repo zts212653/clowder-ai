@@ -86,6 +86,7 @@ export interface FrozenExecutionBinding {
   }>;
   readonly executionPreferences?: MemberExecutionPreferences;
   readonly frozenL0Input?: FrozenL0Input;
+  readonly sessionFragments?: readonly import('./lifecycle/turn-lifecycle-hooks.js').PresentedSessionHookFragment[];
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
   readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];

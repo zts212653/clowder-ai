@@ -1,8 +1,10 @@
+import { libraryPageDocumentOutputSchemas } from '@clowder-ai/plugin-memory-contract/library';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { KnowledgeResolver } from '../domains/memory/KnowledgeResolver.js';
 import { readWorkspaceFilePreview } from '../domains/workspace/workspace-file-read.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
+import { dispatchPageDocumentWithPlugin } from './memory/page-document-proxy.js';
 import { visibleMemoryCollections } from './memory-library-read.js';
 import { memoryDocumentPath } from './memory-search-document-source.js';
 import { searchMemoryDocuments } from './memory-search-documents.js';
@@ -41,6 +43,10 @@ async function searchTaste(
 ): Promise<MemorySearchGroup> {
   const { tasteBrowse } = opts;
   if (!tasteBrowse) throw new Error('Taste reader unavailable');
+  if (tasteBrowse.search) {
+    const { q, depth, limit } = query;
+    return tasteBrowse.search({ query: q, depth, limit }, opts.ownerUserId, privateAccess, execution.signal);
+  }
   const terms = query.q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const found = await KnowledgeResolver.discover(query.q, {
     limit: query.limit + 1,
@@ -143,7 +149,24 @@ export function registerMemorySearchRoutes(app: FastifyInstance, opts: MemorySea
     try {
       const readers = [
         ['memory', () => searchTaste(opts, principal(request) !== null, query, execution)],
-        ['documents', () => searchMemoryDocuments(opts, principal(request), query, execution)],
+        [
+          'documents',
+          async () => {
+            if (!opts.documentProvider) return searchMemoryDocuments(opts, principal(request), query, execution);
+            const { q, depth, limit } = query;
+            const operation = 'library.page_search_documents';
+            const value = await dispatchPageDocumentWithPlugin(
+              opts.documentProvider,
+              opts.ownerUserId,
+              { operation, input: { q, depth, limit } },
+              request,
+              reply,
+              execution,
+            );
+            const output = libraryPageDocumentOutputSchemas[operation].safeParse(value);
+            return output.success ? output.data : absent('documents');
+          },
+        ],
         ['conversations', () => searchMessages(opts, query, execution)],
       ] as const;
       const groups = await Promise.all(
@@ -176,6 +199,19 @@ export function registerMemorySearchRoutes(app: FastifyInstance, opts: MemorySea
   app.get('/api/memory/search/document', async (request, reply) => {
     const parsed = documentSchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid document query' });
+    if (opts.documentProvider) {
+      const operation = 'library.search_document';
+      const value = await dispatchPageDocumentWithPlugin(
+        opts.documentProvider,
+        opts.ownerUserId,
+        { operation, input: parsed.data },
+        request,
+        reply,
+      ).catch(() => undefined);
+      const output = libraryPageDocumentOutputSchemas[operation].safeParse(value);
+      if (!output.success || 'status' in output.data) return reply.code(404).send({ error: 'Unavailable' });
+      return output.data;
+    }
     const manifests = opts.catalog.list();
     const manifest = visibleMemoryCollections(manifests, principal(request)).find(
       (m) => m.id === parsed.data.collection && m.status !== 'archived' && m.status !== 'blocked',

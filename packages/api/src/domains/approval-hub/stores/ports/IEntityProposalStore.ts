@@ -46,6 +46,11 @@ export interface CreateEntityProposalInput {
   approvalOriginRef?: ApprovalOriginRef;
 }
 
+export interface EntityProposalApprovalAttempt {
+  readonly decidedAt: number;
+  readonly fingerprint: string;
+}
+
 export interface IEntityProposalStore extends ApprovalPublicationStore {
   /** Create a pending entity proposal. Returns the stored proposal. */
   create(input: CreateEntityProposalInput): EntityProposal | Promise<EntityProposal>;
@@ -74,7 +79,15 @@ export interface IEntityProposalStore extends ApprovalPublicationStore {
   listSettledByUser(userId: string, limit?: number): EntityProposal[] | Promise<EntityProposal[]>;
 
   /** CAS pending → approved. Returns updated proposal, or null if not pending. */
-  markApproved(proposalId: string, approvedBy: string): EntityProposal | null | Promise<EntityProposal | null>;
+  markApproved(
+    proposalId: string,
+    approvedBy: string,
+    attempt?: EntityProposalApprovalAttempt,
+  ): EntityProposal | null | Promise<EntityProposal | null>;
+  getApprovalAttempt(
+    proposalId: string,
+  ): EntityProposalApprovalAttempt | null | Promise<EntityProposalApprovalAttempt | null>;
+  finishApprovalAttempt(proposalId: string, expected: EntityProposalApprovalAttempt): boolean | Promise<boolean>;
 
   /** CAS pending → rejected. Returns updated proposal, or null if not pending. */
   markRejected(
@@ -87,7 +100,7 @@ export interface IEntityProposalStore extends ApprovalPublicationStore {
    * Rollback: revert approved → pending (used when post-approve entity upsert fails).
    * Returns true if reverted, false if proposal not found or not in approved state.
    */
-  revertToPending(proposalId: string): boolean | Promise<boolean>;
+  revertToPending(proposalId: string, expected?: EntityProposalApprovalAttempt): boolean | Promise<boolean>;
 }
 
 const DEFAULT_LIST_LIMIT = 100;
@@ -95,6 +108,7 @@ const DEFAULT_LIST_LIMIT = 100;
 /** In-memory implementation for tests and single-process dev. */
 export class InMemoryEntityProposalStore implements IEntityProposalStore, ApprovalPublicationStore {
   private readonly historyIndex = new InMemorySettledIndex();
+  private readonly approvalAttempts = new Map<string, EntityProposalApprovalAttempt>();
 
   /** Keep only derived ordering refs; original snapshots and mutation semantics remain unchanged. */
   private indexedSnapshot(record: EntityProposal): EntityProposal {
@@ -169,13 +183,28 @@ export class InMemoryEntityProposalStore implements IEntityProposalStore, Approv
     );
   }
 
-  markApproved(proposalId: string, approvedBy: string): EntityProposal | null {
+  getApprovalAttempt(proposalId: string): EntityProposalApprovalAttempt | null {
+    const attempt = this.approvalAttempts.get(proposalId);
+    return attempt ? { ...attempt } : null;
+  }
+
+  markApproved(proposalId: string, approvedBy: string, attempt?: EntityProposalApprovalAttempt): EntityProposal | null {
     const proposal = this.proposals.get(proposalId);
     if (!proposal || proposal.status !== 'pending') return null;
     proposal.status = 'approved';
     proposal.approvedBy = approvedBy;
-    proposal.approvedAt = Date.now();
+    proposal.approvedAt = attempt?.decidedAt ?? Date.now();
+    if (attempt) this.approvalAttempts.set(proposalId, { ...attempt });
     return this.indexedSnapshot(proposal);
+  }
+
+  finishApprovalAttempt(proposalId: string, expected: EntityProposalApprovalAttempt): boolean {
+    const attempt = this.approvalAttempts.get(proposalId);
+    return (
+      attempt?.decidedAt === expected.decidedAt &&
+      attempt.fingerprint === expected.fingerprint &&
+      this.approvalAttempts.delete(proposalId)
+    );
   }
 
   markRejected(proposalId: string, rejectedBy: string, rejectionReason?: string): EntityProposal | null {
@@ -188,12 +217,17 @@ export class InMemoryEntityProposalStore implements IEntityProposalStore, Approv
     return this.indexedSnapshot(proposal);
   }
 
-  revertToPending(proposalId: string): boolean {
+  revertToPending(proposalId: string, expected?: EntityProposalApprovalAttempt): boolean {
     const proposal = this.proposals.get(proposalId);
     if (!proposal || proposal.status !== 'approved') return false;
+    const attempt = this.approvalAttempts.get(proposalId);
+    if (expected && (attempt?.decidedAt !== expected.decidedAt || attempt.fingerprint !== expected.fingerprint))
+      return false;
+    this.approvalAttempts.delete(proposalId);
     proposal.status = 'pending';
     delete proposal.approvedBy;
     delete proposal.approvedAt;
+    this.indexedSnapshot(proposal);
     return true;
   }
 

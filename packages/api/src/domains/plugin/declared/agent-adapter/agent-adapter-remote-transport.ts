@@ -13,6 +13,7 @@ type RemoteTransportOptions = {
   bearerToken?: string;
   signal: AbortSignal;
   expectedRequest(requestId: string): Record<string, unknown>;
+  beforeDispatch?(): Promise<void>;
   onDispatched?(requestId: string): void;
   fetchFn?: typeof fetch;
 };
@@ -23,6 +24,7 @@ export function createAgentAdapterRemoteTransport({
   bearerToken,
   signal: lifetime,
   expectedRequest,
+  beforeDispatch,
   onDispatched,
   fetchFn = globalThis.fetch,
 }: RemoteTransportOptions): NonNullable<AgentAdapterNativeRuntime['requestJson']> {
@@ -33,11 +35,11 @@ export function createAgentAdapterRemoteTransport({
   const headers = new Headers({ 'content-type': 'application/json' });
   if (bearerToken) headers.set('authorization', `Bearer ${bearerToken}`);
 
-  let dispatched = false;
+  let claimed = false;
   return async ({ requestId, body }, callerSignal) => {
     const signal = AbortSignal.any([lifetime, callerSignal]);
     signal.throwIfAborted();
-    if (dispatched) throw new Error('Agent adapter remote request was already dispatched');
+    if (claimed) throw new Error('Agent adapter remote request was already dispatched');
     if (typeof requestId !== 'string' || !/^[\w.:-]{1,128}$/.test(requestId)) {
       throw new TypeError('Agent adapter remote request ID is invalid');
     }
@@ -46,7 +48,9 @@ export function createAgentAdapterRemoteTransport({
       throw new Error('Agent adapter remote request does not match the admitted turn');
     }
     const payload = JSON.stringify(admitted);
-    dispatched = true;
+    claimed = true;
+    if (beforeDispatch) await beforeDispatch();
+    signal.throwIfAborted();
     onDispatched?.(requestId);
     const response = await fetchFn(url, {
       method: 'POST',
@@ -95,14 +99,6 @@ export function createAgentAdapterRemoteTransportResolver({
       }
       const config = resolveRoleEndpoint(context.roleId);
       if (!config) throw new HostProviderLaunchRejected('HTTP Agent role endpoint is unavailable');
-      const requestJson = createAgentAdapterRemoteTransport({
-        endpoint: config.url,
-        bearerToken: config.apiKey,
-        signal,
-        expectedRequest: (requestId) => buildAgentAccessA2ARequest({ taskId: requestId, prompt }),
-        onDispatched: (id) => context.onRemoteExecutionDispatched?.({ kind: 'a2a_task', id }),
-        fetchFn,
-      });
       const prepared = Object.freeze({
         v: 1 as const,
         message: Object.freeze({ body: prompt }),
@@ -111,8 +107,17 @@ export function createAgentAdapterRemoteTransportResolver({
         tools: Object.freeze({ finalSurface: 'unsupported' as const }),
         providerNativeVisibility: 'unsupported' as const,
       });
-      await context.beforeRemoteLaunch?.(prepared);
-      signal.throwIfAborted();
+      const requestJson = createAgentAdapterRemoteTransport({
+        endpoint: config.url,
+        bearerToken: config.apiKey,
+        signal,
+        expectedRequest: (requestId) => buildAgentAccessA2ARequest({ taskId: requestId, prompt }),
+        onDispatched: (id) => context.onRemoteExecutionDispatched?.({ kind: 'a2a_task', id }),
+        beforeDispatch: async () => {
+          await context.beforeRemoteLaunch?.(prepared);
+        },
+        fetchFn,
+      });
       return invokeModule(action, params, signal, { requestJson });
     };
   };

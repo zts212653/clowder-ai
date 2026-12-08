@@ -1,5 +1,7 @@
 import type { AutoDreamStore } from '../../auto-dream/AutoDreamStore.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
+import type { MemoryCueInvocationSources } from '../../plugin/host-surface/memory/cue/memory-cue-invocation.js';
+import type { MemoryThreadOverviewCueSource } from '../../plugin/host-surface/memory/cue/memory-thread-overview-provider.js';
 import type { TasteRepository } from '../../taste/services/TasteRepository.js';
 import type { EntityRegistryStore } from '../EntityRegistry.js';
 import type { EventMemoryPort } from '../event/event-memory-port.js';
@@ -42,16 +44,16 @@ import { OPENING_PRIMER_PREFIX, PrimerMemoryCueSource } from './sources/PrimerMe
 import { ProfileMemoryCueSource } from './sources/ProfileMemoryCueSource.js';
 import { ProjectKnowledgeMemoryCueSource } from './sources/ProjectKnowledgeMemoryCueSource.js';
 import { CanonicalTasteMemoryCueSource } from './sources/TasteMemoryCueSource.js';
-import type { ThreadOverviewMemoryCueSource } from './sources/ThreadOverviewMemoryCueSource.js';
 
 export interface MemoryCueRuntime {
   preparation?: WorkPreparationService;
   promptService: MemoryCueInvocationPromptService;
+  invocationSources: MemoryCueInvocationSources;
   contextSourceAdmission?: ContextSourceAdmission;
   sourceReader: MemoryCueSourceReader;
   profileOpportunitySource: ProfileMemoryCueSource;
   eventOpportunitySource: EventMemoryCueSource;
-  threadOverviewOpportunitySource?: ThreadOverviewMemoryCueSource;
+  threadOverviewOpportunitySource?: MemoryThreadOverviewCueSource;
 }
 
 /** Composition root for the source-backed read-only canonical lanes. */
@@ -64,7 +66,7 @@ export function createMemoryCueRuntime(input: {
   };
   matterDiscovery?: Pick<MatterMemoryService, 'discoverySource'>;
   readMatterDrill?: ReadMatterDrill;
-  threadOverviewSource?: ThreadOverviewMemoryCueSource;
+  threadOverviewSource?: MemoryThreadOverviewCueSource;
   contextProjectDiscovery?: ConstructorParameters<typeof ContextProjectCueSource>[0];
   contextSourceOpportunityStore?: ContextSourceOpportunityStore;
   contextSourceAuthorization?: Omit<ConstructorParameters<typeof ContextSourceAdmission>[0], 'store' | 'messages'>;
@@ -155,24 +157,31 @@ export function createMemoryCueRuntime(input: {
         }),
       })
     : undefined;
+  const invocationSources: MemoryCueInvocationSources = {
+    resolvers: registry,
+    readSource: (request) => runtime.sourceReader.read(request),
+    validateContextSource: (id, scope, cat, now) =>
+      contextSourceAdmission?.validate(id, scope, cat, now) ?? Promise.resolve(false),
+    recordOmission: (id, reason) => input.contextSourceOpportunityStore?.recordOmission(id, reason),
+    markProviderCommitted: (id, generation) =>
+      input.contextSourceOpportunityStore?.markProviderCommitted(id, generation),
+    createDrillHandle: (coordinate) => input.handles.issue(coordinate),
+  };
   const runtime: MemoryCueRuntime = {
+    invocationSources,
     ...(preparation ? { preparation } : {}),
     ...(contextSourceAdmission ? { contextSourceAdmission } : {}),
     promptService: new MemoryCueInvocationPromptService({
       plane,
       recordProfileOpeningObserved: (delivery) => recordNativeProfileOpening(input.episodeStore, delivery),
-      sourceReader: { read: (request) => runtime.sourceReader.read(request) },
-      validateContextSource: (id, scope, cat, now) =>
-        contextSourceAdmission?.validate(id, scope, cat, now) ?? Promise.resolve(false),
-      recordOmission: (id, reason) => input.contextSourceOpportunityStore?.recordOmission(id, reason),
+      sourceReader: { read: invocationSources.readSource },
+      validateContextSource: invocationSources.validateContextSource,
+      recordOmission: invocationSources.recordOmission,
       onProviderCommitted: (receipts, confirmation) => {
         for (const receipt of receipts)
-          input.contextSourceOpportunityStore?.markProviderCommitted(
-            receipt.event.opportunityId,
-            confirmation.generationId,
-          );
+          invocationSources.markProviderCommitted(receipt.event.opportunityId, confirmation.generationId);
       },
-      createDrillHandle: (coordinate) => input.handles.issue(coordinate),
+      createDrillHandle: invocationSources.createDrillHandle,
     }),
     profileOpportunitySource: profileSource,
     eventOpportunitySource: eventSource,
@@ -222,6 +231,7 @@ export function createMemoryCueRuntime(input: {
         if (request.family === 'thread_overview') {
           return input.threadOverviewSource
             ? input.threadOverviewSource.read({
+                scope: request.scope,
                 ownerUserId: request.scope.ownerUserId,
                 consumerCatId: request.consumerCatId,
                 anchor: request.anchor,

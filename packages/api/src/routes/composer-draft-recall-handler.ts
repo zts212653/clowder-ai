@@ -6,8 +6,11 @@ import type {
   RecallMessageToComposerDraftResult,
   StoredMessage,
 } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type {
+  MessageRecallSuppressionLease,
+  MessageRecallSuppressionPort,
+} from '../domains/cats/services/stores/ports/recall/MessageRecallSuppressionPort.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import type { IIndexBuilder, MessageRecallSuppressionLease } from '../domains/memory/interfaces.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { enrichQueueEntries } from '../utils/queue-enrichment.js';
 import { projectComposerDraft, projectRecallMessage, recallBodySchema } from './composer-draft-recall-helpers.js';
@@ -26,10 +29,7 @@ export interface RecallMessageRouteOptions {
   socketManager: SocketManager;
   invocationQueue: InvocationQueue;
   queueProcessor?: Pick<QueueProcessor, 'unregisterEntryCompleteHook' | 'registerCallerDispatchQueueWithdrawal'>;
-  indexBuilder: Pick<
-    IIndexBuilder,
-    'suppressMessagePassage' | 'releaseMessagePassageSuppression' | 'finalizeMessagePassageSuppression'
-  >;
+  indexBuilder: MessageRecallSuppressionPort;
 }
 
 interface RecallContext {

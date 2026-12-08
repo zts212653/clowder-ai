@@ -226,7 +226,11 @@ export class EventStreamService {
   }
 
   /** Common gate: existence (instance-scoped lookup) → liveness. */
-  private async requireLiveSubscription(ctx: PluginCallContext, subscriptionId: string): Promise<SubscriptionRecord> {
+  private async requireLiveSubscription(
+    ctx: PluginCallContext,
+    subscriptionId: string,
+    scope?: { ownerUserId: string; threadId: string },
+  ): Promise<SubscriptionRecord> {
     const sub = await this.deps.cursors.get(ctx.pluginInstanceId, subscriptionId);
     if (!sub) throw new MessagingError('NOT_FOUND', `unknown subscription ${subscriptionId}`);
     if (sub.revokedAt !== undefined) {
@@ -235,8 +239,29 @@ export class EventStreamService {
     // The cascade is an optimization, not the authority. Re-checking the
     // handle closes crash/race windows between HandleStore.revoke and cursor
     // fan-out, so a dead handle can never retain a readable subscription.
-    await this.deps.handles.resolveForSubscribe(ctx.pluginInstanceId, sub.handleId);
+    const handle = await this.deps.handles.resolveForSubscribe(ctx.pluginInstanceId, sub.handleId);
+    if (
+      scope &&
+      (sub.threadId !== scope.threadId || handle.threadId !== scope.threadId || handle.userId !== scope.ownerUserId)
+    ) {
+      throw new MessagingError('PERMISSION', 'subscription cannot read this owner and thread');
+    }
     return sub;
+  }
+
+  async canReadThreadThroughSubscription(
+    ctx: PluginCallContext,
+    subscriptionId: string,
+    ownerUserId: string,
+    threadId: string,
+  ): Promise<boolean> {
+    try {
+      await this.requireLiveSubscription(ctx, subscriptionId, { ownerUserId, threadId });
+      return true;
+    } catch (error) {
+      if (error instanceof MessagingError && ['NOT_FOUND', 'PERMISSION'].includes(error.code)) return false;
+      throw error;
+    }
   }
 
   private async requireCurrentPageLease(

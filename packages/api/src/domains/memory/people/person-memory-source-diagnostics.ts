@@ -3,7 +3,7 @@ import { isDelivered, type StoredMessage } from '../../cats/services/stores/port
 import { canViewMessage } from '../../cats/services/stores/visibility.js';
 
 /** Diagnose an already rejected message; never grant eligibility or export source material. */
-export function ownerMessageRejectionReason(message: StoredMessage | null | undefined, owner: string): string {
+export function ownerMessageRejectionReason(message: StoredMessage | null | undefined, owner: string) {
   if (!message) return 'message_missing';
   if (message.userId !== owner) return 'message_owner_mismatch';
   if (messageFrom(message).kind !== 'user') return 'message_not_owner_authored';

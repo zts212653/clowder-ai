@@ -157,6 +157,15 @@ export class MessagingService {
 
   // ── Output event subscription surface ──
 
+  canReadThreadThroughSubscription(
+    pluginInstanceId: string,
+    subscriptionId: string,
+    ownerUserId: string,
+    threadId: string,
+  ): Promise<boolean> {
+    return this.stream.canReadThreadThroughSubscription({ pluginInstanceId }, subscriptionId, ownerUserId, threadId);
+  }
+
   subscribe(ctx: PluginCallContext, handleId: string): Promise<SubscribeResult> {
     return this.stream.subscribe(ctx, handleId);
   }

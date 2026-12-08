@@ -558,9 +558,14 @@ async function startTurn(
     declaredServerNames: prior.serverNames ?? [],
     ...(curation || !ordinary ? { catCafeSchemas: [] } : {}),
   } satisfies PreparedProviderRequestV1['tools'];
+  const observeInitialInput =
+    !background && !live && prior.observation && prior.nativeId
+      ? context?.nativeLaunch?.onProviderInputDelivered
+      : undefined;
   const prepareTurn = () =>
     beforeProviderLaunch?.({
       v: 1,
+      ...(observeInitialInput ? { inputDeliveryEvidence: 'transport_ack' as const } : {}),
       message: { body: prompt },
       nativeInstructions: prior.instructions ? [{ body: prior.instructions }] : [],
       runtime,
@@ -597,7 +602,7 @@ async function startTurn(
       ),
     });
   }
-  await prepareTurn();
+  const committedInput = await prepareTurn();
   if (usesOAuth) await context?.nativeLaunch?.assertSessionBindingCurrent?.();
   else if (
     !sameCodexAccountProxyEnvironment(prior.gatewayProxyEnv, resolveCodexV2Gateway(context, params.model).proxyEnv)
@@ -635,7 +640,19 @@ async function startTurn(
       context?.action === 'startTurn' &&
       (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)
         ?.servedModelObservation !== 'off';
-    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal, paths);
+    if (observation && prior.nativeId) {
+      observation.begin(
+        prior.nativeId,
+        signal,
+        paths,
+        observeInitialInput && committedInput
+          ? {
+              body: prompt,
+              observed: (deliveryId) => observeInitialInput({ request: committedInput, body: prompt, deliveryId }),
+            }
+          : undefined,
+      );
+    }
     if (!question && !observation) return invokeModule('startTurn', params, signal);
     const stream = (await invokeModule(
       'startTurn',

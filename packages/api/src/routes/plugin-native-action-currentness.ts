@@ -35,6 +35,7 @@ export function captureNativeCallbackCurrentness(
     threadId: captured.threadId,
     invocationId: captured.invocationId,
     originTriggerMessageId: captured.originTriggerMessageId,
+    a2aTriggerMessageId: captured.a2aTriggerMessageId,
     ownerAuthProvenance: ownerAuthProvenance ?? 'unknown',
     ...(toolExecutionPolicy === undefined ? {} : { toolExecutionPolicy }),
   });
@@ -54,7 +55,14 @@ export function captureNativeCallbackCurrentness(
     lifetime.abort();
   };
   const assertIdentityCurrent = (latest: InvocationRecord) => {
-    const keys = ['userId', 'threadId', 'catId', 'invocationId', 'originTriggerMessageId'] as const;
+    const keys = [
+      'userId',
+      'threadId',
+      'catId',
+      'invocationId',
+      'originTriggerMessageId',
+      'a2aTriggerMessageId',
+    ] as const;
     if (keys.some((key) => latest[key] !== identity[key])) throw expired();
     if (
       latest.ownerAuthProvenance !== ownerAuthProvenance ||

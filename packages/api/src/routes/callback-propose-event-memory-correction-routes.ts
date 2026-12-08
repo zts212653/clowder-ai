@@ -1,25 +1,30 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  type ApprovalOriginRef,
   type EventMemoryCorrectionProposal,
   type EventMemoryCorrectionProposalInput,
   eventMemoryCorrectionProposalInputSchema,
   generateProposalId,
 } from '@cat-cafe/shared';
+import { eventCorrectionCaptureResultSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { ApprovalIngress } from '../domains/approval-hub/ApprovalIngress.js';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { eventMemoryRevision, type StoredEventMemoryLifecycle } from '../domains/memory/EventMemoryStore.js';
 import type { EventMemoryCorrectionProposalStore } from '../domains/memory/event/EventMemoryCorrectionProposalStore.js';
 import type { EventMemoryPort } from '../domains/memory/event/event-memory-port.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { registerCallbackAuthHook, requireCallbackAuth } from './callback-auth-prehandler.js';
 import type { EventMemorySourceReaders } from './event-memory-source.js';
 import { readEventMemorySource } from './event-memory-source.js';
+import { withMemoryCallbackContext } from './memory/memory-callback-context.js';
 import { readMemoryProposalRetryOrigin } from './memory-proposal-retry-origin.js';
-import { publishEventMemoryCorrectionProposal } from './wave2-proposal-publication.js';
+import { callbackProposalApprovalOrigin, publishEventMemoryCorrectionProposal } from './wave2-proposal-publication.js';
 
 export interface ProposeEventMemoryCorrectionDeps {
+  provider?: Pick<MemoryPluginHost, 'attempt'>;
   registry: InvocationRegistry;
   eventMemoryStore: Pick<EventMemoryPort, 'getEvent'>;
   proposalStore: EventMemoryCorrectionProposalStore;
@@ -48,6 +53,37 @@ export const callbackProposeEventMemoryCorrectionRoutes: FastifyPluginAsync<Prop
       return reply.status(400).send({ error: 'Invalid request body', details: parsed.error.issues });
     }
     const input = parsed.data;
+    if (opts.provider) {
+      const provider = opts.provider;
+      return withMemoryCallbackContext(
+        request,
+        reply,
+        actor,
+        opts.registry,
+        async (caller, signal) => {
+          const outcome = await provider.attempt(
+            { operation: 'event.correction.propose', input },
+            {
+              ...caller,
+              memoryEventCorrectionCapture: { input, isLatest: () => opts.registry.isLatest(actor.invocationId) },
+            },
+            signal,
+          );
+          if (outcome.status === 'failed') {
+            if (outcome.effect === 'unknown') throw outcome.error;
+            return reply.code(503).send({ error: 'memory_unavailable', effect: outcome.effect });
+          }
+          const result = eventCorrectionCaptureResultSchema.parse(outcome.value);
+          if ('statusCode' in result) {
+            const { statusCode, retryAfter, ...body } = result;
+            if (retryAfter) reply.header('retry-after', retryAfter);
+            return reply.code(statusCode).send(body);
+          }
+          return result;
+        },
+        { allowSuperseded: true },
+      );
+    }
     const deduped = await recoverDeduplicated(actor, input, opts, reply);
     if (deduped) return deduped;
     if (!(await opts.registry.isLatest(actor.invocationId))) return { status: 'stale_ignored' };
@@ -120,7 +156,7 @@ async function createAndPublishProposal(
   event: StoredEventMemoryLifecycle,
   opts: ProposeEventMemoryCorrectionDeps,
 ) {
-  const originRef = approvalOriginOf(actor);
+  const originRef = callbackProposalApprovalOrigin(actor, `Event memory correction from ${actor.catId}`);
   try {
     const proposal = await opts.proposalStore.create({
       proposalId,
@@ -182,22 +218,4 @@ async function recoverExisting(
     return { proposalId: proposal.proposalId, status: proposal.status, recovered: true };
   }
   return { proposalId: proposal.proposalId, status: proposal.status, deduped: true };
-}
-
-function approvalOriginOf(actor: {
-  invocationId: string;
-  threadId: string;
-  catId: string;
-  originTriggerMessageId?: string;
-  a2aTriggerMessageId?: string;
-}): ApprovalOriginRef {
-  const messageId = actor.originTriggerMessageId ?? actor.a2aTriggerMessageId;
-  return messageId
-    ? { kind: 'message', threadId: actor.threadId, messageId }
-    : {
-        kind: 'event',
-        anchor: `invocation:${actor.invocationId}`,
-        summary: `Event memory correction from ${actor.catId}`,
-        threadId: actor.threadId,
-      };
 }

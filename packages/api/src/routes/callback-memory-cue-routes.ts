@@ -6,6 +6,7 @@ import {
   ownerTruthRefV1Schema,
   type RecallScopeV1,
 } from '@cat-cafe/shared';
+import { cueDrillResultSchema, cueOutcomeResultSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -32,7 +33,12 @@ import { catOwnedSeedDrillPayloadSchema } from '../domains/memory/cue/sources/Ca
 import { TASTE_TASK_BUNDLE_SOURCE_ANCHOR_PREFIX } from '../domains/memory/cue/TasteTaskBundleCatalog.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 import { memoryCueOutcomeReadyOrReply } from './callback-memory-cue-outcome-response.js';
-import { registerCallbackWorkPreparation, type WorkPreparationCallback } from './callback-work-preparation.js';
+import {
+  type CueCallbackDispatcher,
+  dispatchMemoryCueCallback,
+  registerCallbackWorkPreparation,
+  type WorkPreparationCallback,
+} from './callback-work-preparation.js';
 
 const drillBodySchema = z
   .object({
@@ -53,6 +59,7 @@ const outcomeBodySchema = z
 
 export interface CallbackMemoryCueDeps {
   preparation?: WorkPreparationCallback;
+  plugin?: CueCallbackDispatcher;
   episodeStore: MemoryCueEpisodeStore;
   handles: MemoryCueDrillHandleService;
   sourceReader: MemoryCueSourceReader;
@@ -289,13 +296,28 @@ async function verifyApplicationEvidence(input: {
 }
 
 export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: CallbackMemoryCueDeps): void {
-  registerCallbackWorkPreparation(app, deps.preparation, deps.now);
+  registerCallbackWorkPreparation(app, deps.preparation, deps.now, deps.plugin);
   app.post('/api/callbacks/memory-cues/drill', async (request, reply) => {
     const auth = requireCallbackAuth(request, reply);
     if (!auth) return;
     const body = drillBodySchema.safeParse(request.body);
     if (!body.success) return invalid(reply, body.error);
     const now = deps.now();
+    if (deps.plugin) {
+      const raw = await dispatchMemoryCueCallback(
+        deps.plugin,
+        request,
+        reply,
+        auth,
+        { operation: 'cue.drill', input: body.data },
+        now,
+      );
+      const result = cueDrillResultSchema.safeParse(raw);
+      if (!result.success) return reply.code(503).send({ error: 'source_read_failed', retryable: true });
+      if (result.data.status === 'ok') return result.data;
+      const { status, ...failure } = result.data;
+      return reply.code(status).send(failure);
+    }
     const coordinate = await verifyCoordinate(
       deps,
       body.data.handle,
@@ -344,6 +366,21 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
     const body = outcomeBodySchema.safeParse(request.body);
     if (!body.success) return invalid(reply, body.error);
     const now = deps.now();
+    if (deps.plugin) {
+      const raw = await dispatchMemoryCueCallback(
+        deps.plugin,
+        request,
+        reply,
+        auth,
+        { operation: 'cue.outcome', input: body.data },
+        now,
+      );
+      const result = cueOutcomeResultSchema.safeParse(raw);
+      if (!result.success) return reply.code(503).send({ error: 'outcome_commit_failed', retryable: true });
+      if (result.data.status === 'recorded') return result.data;
+      const { status, ...failure } = result.data;
+      return reply.code(status).send(failure);
+    }
     const resolution = await resolveMemoryCueOutcomeSettlement({
       handles: deps.handles,
       episodeStore: deps.episodeStore,

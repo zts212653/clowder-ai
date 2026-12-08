@@ -1,9 +1,9 @@
 import { CURRENT_CORPUS_PROFILE_URI, CURRENT_RELATIONSHIP_PROFILE_URI } from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import type { FileProfileRepository } from '../../../cats/services/profile/ProfileRepository.js';
+import type { MemoryCueOpportunitySeed } from '../../../cats/services/session/context/recall-opportunity-seed.js';
 import { NATIVE_CAPSULE_ANCHOR } from '../../profile/native-profile-opening.js';
 import type { MemoryCueEpisodeStore } from '../MemoryCueEpisodeStore.js';
-import type { MemoryCueOpportunitySeed } from '../MemoryCueInvocationPromptService.js';
 import type { MemoryCueSourceProjection } from '../MemoryCueResolverRegistry.js';
 import type { ProfileCueSource } from '../resolvers/ProfileCueResolver.js';
 

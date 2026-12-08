@@ -459,6 +459,7 @@ export function createRequestGenerationRecorder(input: {
       const observedSession = await lifecycleSession(state);
       // Lifecycle evidence stays durable and authoritative; telemetry is additive.
       await input.transcriptWriter.appendDurableEvent(observedSession, event, input.invocationId);
+      state.observed = true;
       if (state.providerSentTelemetry) {
         await appendTelemetry(observedSession, {
           requestGenerationId: commit.requestGenerationId,
@@ -476,7 +477,6 @@ export function createRequestGenerationRecorder(input: {
           observedAt: event.observedAt,
         });
       }
-      state.observed = true;
     },
     recordUsage(commit, usage) {
       const state = resolveState(commit);

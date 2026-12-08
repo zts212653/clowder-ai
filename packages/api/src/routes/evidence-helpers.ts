@@ -6,7 +6,8 @@ import type {
   EntityMatch,
   EvidenceDrillDown,
   EvidenceStatus as MemoryEvidenceStatus,
-} from '../domains/memory/interfaces.js';
+  RelevanceEvidence,
+} from '../domains/plugin/host-surface/memory/library/memory-evidence-types.js';
 
 export interface EvidenceFreshness {
   status: 'fresh' | 'stale' | 'unknown';
@@ -44,7 +45,7 @@ export interface EvidenceResult {
   matchRank: EvidenceMatchRank;
   rank?: number;
   sourceHash?: string;
-  relevance?: import('../domains/memory/relevance-evidence.js').RelevanceEvidence;
+  relevance?: RelevanceEvidence;
   /** F263 AC-A2: retrieval score from the store, never used as direct-hit identity. */
   retrievalScore?: number;
   sourceType: EvidenceSourceType;

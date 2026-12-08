@@ -103,3 +103,14 @@ export function publishEventMemoryCorrectionProposal(
     store,
   );
 }
+
+export function callbackProposalApprovalOrigin(
+  actor: { invocationId: string; threadId: string; originTriggerMessageId?: string; a2aTriggerMessageId?: string },
+  summary: string,
+): ApprovalOriginRef {
+  const { invocationId, threadId } = actor;
+  const messageId = actor.originTriggerMessageId ?? actor.a2aTriggerMessageId;
+  return messageId
+    ? { kind: 'message', threadId, messageId }
+    : { kind: 'event', anchor: `invocation:${invocationId}`, summary, threadId };
+}
