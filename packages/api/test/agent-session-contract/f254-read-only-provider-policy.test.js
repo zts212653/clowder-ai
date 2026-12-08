@@ -1,4 +1,4 @@
-import './helpers/setup-cat-registry.js';
+import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,16 +6,16 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveByAccountRef } from '../dist/config/account-resolver.js';
-import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
-import { CLAUDE_TOKEN_AUTH_KEYS, claudeExecutionAccountSnapshot } from '../dist/config/claude-token-account.js';
-import { claudeSettingSources } from '../dist/config/claude-token-settings.js';
-import { writeCredential } from '../dist/config/credentials.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { resolveByAccountRef } from '../../dist/config/account-resolver.js';
+import { writeCatalogAccount } from '../../dist/config/catalog-accounts.js';
+import { CLAUDE_TOKEN_AUTH_KEYS, claudeExecutionAccountSnapshot } from '../../dist/config/claude-token-account.js';
+import { claudeSettingSources } from '../../dist/config/claude-token-settings.js';
+import { writeCredential } from '../../dist/config/credentials.js';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createAgentLaunchHome } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
 const policy = {
   mode: 'read_only',
