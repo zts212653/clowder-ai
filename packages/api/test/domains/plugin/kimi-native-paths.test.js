@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { readKimiModelMetadata } from '../../../dist/utils/kimi-model-metadata.js';
 import { captureKimiMcpFixture, prepareKimiMcpFixture } from '../../helpers/kimi-native-fixture.js';
 import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { nativeKimiLoginCommand } from '../../../dist/routes/native-kimi-login.js';
@@ -47,12 +46,11 @@ test('the Kimi catalog honors explicit KIMI_CODE_HOME instead of an old config f
   assert.doesNotMatch(JSON.stringify(catalog), /api_key|refresh_token|synthetic-secret-not-returned/);
 });
 
-test('host paths and model observation use the modern home before legacy overrides', (t) => {
+test('host paths use the modern home before legacy overrides', (t) => {
   const { modern, legacy } = fixture(t);
   const env = { KIMI_CODE_HOME: modern, KIMI_SHARE_DIR: legacy, KIMI_CONFIG_FILE: join(legacy, 'config.toml') };
   const paths = resolveKimiRuntimePaths(env);
   assert.deepEqual(paths, { shareDir: modern, configPath: join(modern, 'config.toml') });
-  assert.equal(readKimiModelMetadata(paths.configPath)?.defaultModel, 'fixture-v2');
 });
 
 test('retired share/config variables do not redirect Kimi Code paths', (t) => {
@@ -104,7 +102,7 @@ test('account HOME overrides callback HOME for prepared Kimi model observation a
   const lease = await prepareKimiMcpFixture({ callbackEnv, workingDirectory: root, frozenNativeMcpConfig });
   try {
     assert.equal(lease.env.KIMI_CODE_HOME, modern);
-    assert.equal(readKimiModelMetadata(resolveKimiRuntimePaths(lease.env).configPath)?.defaultModel, 'fixture-v2');
+    assert.equal(resolveKimiRuntimePaths(lease.env).configPath, join(modern, 'config.toml'));
   } finally {
     await lease.dispose();
   }

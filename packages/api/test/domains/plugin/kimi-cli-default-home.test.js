@@ -3,7 +3,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readKimiModelMetadata } from '../../../dist/utils/kimi-model-metadata.js';
 import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
@@ -98,8 +97,9 @@ test('account-specific OS home affects the native default without inventing an a
   assert.deepEqual(env, { HOME: accountHome, USERPROFILE: accountHome });
 });
 
-test('native model observation stays on the modern HOME with an obsolete shim present', (t) => {
+test('the declared catalog stays on the modern home with an obsolete shim present', async (t) => {
   const { root } = fixture(t, { legacy: true });
-  const paths = resolveKimiRuntimePaths({ KIMI_SHARE_DIR: join(root, '.kimi') });
-  assert.equal(readKimiModelMetadata(paths.configPath)?.defaultModel, 'modern-alias');
+  process.env.KIMI_SHARE_DIR = join(root, '.kimi');
+  const catalog = await readKimiCatalogConfig(t.signal)(t.signal);
+  assert.equal(catalog.config.default_model, 'modern-alias');
 });
