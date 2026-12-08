@@ -8,10 +8,9 @@ import { catRegistry, humanSessionFirstLine, isLocalSessionId } from '@cat-cafe/
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { resolveCodexApiExecutionHome } from '../../../../../config/codex-account-launch.js';
-import { openScopedCodexAppServerWire } from '../../../../../routes/local-session-readers.js';
+import { withScopedCodexControlProcess } from '../../../../../routes/local-session-readers.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
-import { runCodexAppServerControl } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
@@ -297,15 +296,15 @@ export async function prepareCodexV2CustomImport(input: {
   }
 }
 
-export function grantCodexLocalSessions(catId: string, scope: LocalSessionReadInput): AgentAdapterNativeRuntime {
+export function grantCodexLocalSessions(
+  catId: string,
+  scope: LocalSessionReadInput,
+  declared: Parameters<typeof withScopedCodexControlProcess>[2],
+): AgentAdapterNativeRuntime {
   const config = catRegistry.tryGet(catId)?.config;
   if (config?.clientId !== 'openai' || (config.carrier !== 'cli' && config.carrier !== 'app_server'))
     throw new Error('Codex local history is outside the selected member');
   return {
-    async withControlConnection(signal, run) {
-      signal.throwIfAborted();
-      const wire = await openScopedCodexAppServerWire(config, scope, signal);
-      return runCodexAppServerControl({ wire, signal, timeoutMs: scope.timeoutMs }, run);
-    },
+    withControlProcess: (signal, run) => withScopedCodexControlProcess(config, scope, declared, signal, run),
   };
 }

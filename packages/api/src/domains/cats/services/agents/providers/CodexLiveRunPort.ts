@@ -1,6 +1,6 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
+import type { AgentAdapterControlConnection } from '@clowder-ai/agent-contract';
 import type { JsonRecord } from '../../../../../utils/json-record.js';
-import type { CodexAppServerNativeRpcClient } from './CodexAppServerNativeRpc.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
 export class CodexLiveStartupCancelledError extends Error {
@@ -19,7 +19,7 @@ export type CodexLiveContextKind =
   | 'owner_voice_context'
   | 'late_result_notice';
 
-export interface CodexLiveNativeClient extends CodexAppServerNativeRpcClient {
+export interface CodexLiveNativeClient extends Pick<AgentAdapterControlConnection, 'request'> {
   submitText(text: string, sourceMessageId: string): Promise<string>;
   /** Only callable while the native notification loop owns a verified safe boundary. */
   submitContextAtBoundary?(

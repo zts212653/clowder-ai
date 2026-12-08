@@ -50,6 +50,7 @@ export {
 export type {
   AgentAdapterControlConnection,
   AgentAdapterControlObserver,
+  AgentAdapterControlProcess,
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,
   AgentAdapterOriginalPreferences,

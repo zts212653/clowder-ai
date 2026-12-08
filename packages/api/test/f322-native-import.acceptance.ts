@@ -3,7 +3,7 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runCodexAppServerInitializedRpc } from '../src/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 import { createDirectAgentCarrierSession } from '../src/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 import type { LocalSessionMetadata } from '../src/domains/cats/services/types.js';
 import { setupCodexNativeControls } from './helpers/codex-native-control-fixture.js';

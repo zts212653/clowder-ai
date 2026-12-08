@@ -5,9 +5,9 @@ import {
   type WatcherUsage,
   watcherCheckpointSchema,
 } from '@cat-cafe/shared';
-import { estimateTokens } from '../../../utils/token-counter.js';
+import type { AgentAdapterControlConnection } from '@clowder-ai/agent-contract';
 import { asJsonRecord } from '../../../utils/json-record.js';
-import type { CodexAppServerNativeRpcClient } from '../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { estimateTokens } from '../../../utils/token-counter.js';
 import type { TranscriptWriter } from '../../cats/services/session/TranscriptWriter.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
@@ -19,6 +19,8 @@ import {
   watcherBudgetRecovery,
 } from './context/watcher-budget-progress.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
+
+type NativeConnection = Pick<AgentAdapterControlConnection, 'request'>;
 
 export interface WatcherCheckpointOwners {
   sessions: ISessionChainStore;
@@ -132,10 +134,8 @@ export async function failWatcherAttempt(
   return cause;
 }
 
-export async function nativeWatcherTurn(client: CodexAppServerNativeRpcClient, nativeThreadId: string, turnId: string) {
-  const read = asJsonRecord(
-    await client.request('thread/read', { threadId: nativeThreadId, includeTurns: true }),
-  );
+export async function nativeWatcherTurn(client: NativeConnection, nativeThreadId: string, turnId: string) {
+  const read = asJsonRecord(await client.request('thread/read', { threadId: nativeThreadId, includeTurns: true }));
   const thread = asJsonRecord(read?.thread);
   if (thread?.id !== nativeThreadId || !Array.isArray(thread.turns))
     throw new Error('watcher_native_history_unavailable');
@@ -157,7 +157,7 @@ export async function finishWatcherPrune(
   owners: WatcherCheckpointOwners,
   session: SessionRecord,
   state: WatcherSessionState,
-  client: CodexAppServerNativeRpcClient,
+  client: NativeConnection,
 ): Promise<WatcherSessionState> {
   if (state.attempt?.phase !== 'prune_pending' || !state.attempt.nativeTurnId || !session.cliSessionId)
     throw new Error('watcher_prune_binding_missing');
@@ -183,7 +183,7 @@ export async function commitWatcherCheckpoint(
   owners: WatcherCheckpointOwners,
   session: SessionRecord,
   state: WatcherSessionState,
-  client: CodexAppServerNativeRpcClient,
+  client: NativeConnection,
   usage: WatcherUsage,
 ): Promise<WatcherSessionState> {
   const attempt = state.attempt;
@@ -233,7 +233,7 @@ export async function recoverWatcherAttempt(
   owners: WatcherCheckpointOwners,
   session: SessionRecord,
   state: WatcherSessionState,
-  client: CodexAppServerNativeRpcClient,
+  client: NativeConnection,
   allowRetry = true,
   retryWindow?: WatcherWindow,
   terminalReason = 'watcher_checkpoint_retry_exhausted',
@@ -260,9 +260,7 @@ export async function recoverWatcherAttempt(
     const thread = asJsonRecord(read?.thread);
     if (thread?.id !== session.cliSessionId || !Array.isArray(thread.turns))
       throw new Error('watcher_native_history_unavailable');
-    const turns = thread.turns
-      .map(asJsonRecord)
-      .filter((turn): turn is Record<string, unknown> => turn !== null);
+    const turns = thread.turns.map(asJsonRecord).filter((turn): turn is Record<string, unknown> => turn !== null);
     const matched = turns.filter((turn) =>
       JSON.stringify(turn.items).includes(`watcherAttemptId=${attempt.invocationId}`),
     );

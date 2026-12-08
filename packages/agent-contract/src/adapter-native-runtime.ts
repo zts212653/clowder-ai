@@ -9,7 +9,10 @@ import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from '
 
 export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
 export const agentAdapterPreparedInputSchema = z.strictObject({
-  nativeInstructions: z.string().max(256 * 1024).optional(),
+  nativeInstructions: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
   promptSuffix: z
     .string()
     .max(64 * 1024)
@@ -177,6 +180,12 @@ export interface AgentAdapterControlConnection {
   publishReview?(update: AgentAdapterReviewSnapshot): Promise<void>;
 }
 
+export interface AgentAdapterControlProcess {
+  readonly process: AgentAdapterProcess;
+  verifyAccount(request: AgentAdapterControlConnection['request']): Promise<void>;
+  publishReview?: AgentAdapterControlConnection['publishReview'];
+}
+
 export const agentAdapterContinuationRequestSchema = z.strictObject({
   boundaryReason: z.literal('provider_capacity_recovery'),
   nativeInstruction: z
@@ -233,6 +242,11 @@ export interface AgentAdapterNativeRuntime {
     signal: AbortSignal,
     run: (connection: AgentAdapterControlConnection) => Promise<Result>,
     onNotification?: (event: Record<string, unknown>) => void,
+  ): Promise<Result>;
+  /** Run a single declared process on the current action's admitted native account. */
+  withControlProcess?<Result>(
+    signal: AbortSignal,
+    run: (control: AgentAdapterControlProcess) => Promise<Result>,
   ): Promise<Result>;
   /** Read-only operations bound to the admitted member's local account. */
   localSessions?: {

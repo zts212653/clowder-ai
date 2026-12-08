@@ -130,11 +130,13 @@ export function createUnifiedSessionGrant({
   admission,
   entry,
   packageRoot,
+  packageAdapters,
   grant = grantAgentAdapterNativeRuntime,
 }: {
   admission: PluginRuntimeAdmission;
   entry: AgentAdapterEntry;
   packageRoot?: string;
+  packageAdapters?: readonly AgentAdapterEntry[];
   grant?: AgentAdapterRuntimeGrant;
 }) {
   const { instance, packageRecord } = admission;
@@ -152,6 +154,7 @@ export function createUnifiedSessionGrant({
     packageProvenance: packageRecord.provenance,
     officialNativeSessionProof,
     packageRoot,
+    packageAdapters,
   };
   const options = sessionPolicies[client.command];
 

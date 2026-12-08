@@ -65,7 +65,7 @@ export function openDeclaredAgentConnection(
     cwd: string;
     home?: string;
     args: readonly string[];
-    env: NodeJS.ProcessEnv;
+    env: Readonly<Record<string, string | null | undefined>>;
     signal: AbortSignal;
     assertCurrent: () => Promise<void>;
     onFailure?: (detail: { code?: string; message: string }) => void;
@@ -89,7 +89,7 @@ export function openDeclaredAgentConnection(
       const credentialSlots: Record<string, string> = {};
       const credentialNames: Record<string, string> = {};
       for (const [name, value] of Object.entries(env)) {
-        if (value === undefined) continue;
+        if (value === undefined || value === null) continue;
         if (value && /(?:TOKEN|SECRET|PASSWORD|(?:API|GATEWAY)_KEY|AUTHORIZATION|_PROXY)/i.test(name)) {
           const slot = 'AGENT_ADAPTER_SLOT_' + String(Object.keys(credentialSlots).length);
           credentialSlots[slot] = value;

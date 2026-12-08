@@ -293,7 +293,11 @@ export function createAgentAdapterV2Access(
         const ref = { pluginId: instance.pluginId, contributionId: entry.id };
         const key = sessionImplementationKey(ref);
         const invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2] = (action, params, signal, nativeRuntime) => {
-          if (nativeRuntime?.executeControl || nativeRuntime?.withControlConnection) {
+          if (
+            nativeRuntime?.executeControl ||
+            nativeRuntime?.withControlConnection ||
+            nativeRuntime?.withControlProcess
+          ) {
             if (
               runtime.operationActivationSignal(instance.pluginInstanceId) !== lifetime ||
               !runtime.agentAdapterV2(instance.pluginInstanceId, instance.packageDigest)
@@ -359,7 +363,7 @@ export function createAgentAdapterV2Access(
         const nativeSession =
           nativeTransport || !(hasNativeCarrier || hasLegacyHistory)
             ? undefined
-            : createNativeSession?.({ admission, entry, packageRoot });
+            : createNativeSession?.({ admission, entry, packageRoot, packageAdapters: entries });
         return {
           entry,
           ref,

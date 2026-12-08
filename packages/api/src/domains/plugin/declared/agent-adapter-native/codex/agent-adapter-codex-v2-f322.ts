@@ -1,25 +1,30 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
-import { type AgentAdapterReviewSnapshot, agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterControlProcess,
+  type AgentAdapterReviewSnapshot,
+  agentAdapterReviewSnapshot,
+} from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
-import { openScopedCodexAppServerWire } from '../../../../../routes/local-session-readers.js';
+import { withScopedCodexControlProcess } from '../../../../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
-import { createWindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
+import {
+  createWindowsProviderHostScope,
+  withWindowsProviderHostScope,
+} from '../../../../../utils/windows-provider-host.js';
 import { captureExecutionEnvironment } from '../../../../cats/services/agents/invocation/execution-environment.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { runCodexAppServerControl } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import type {
-  AgentCarrierSession,
   AgentService,
   LocalSessionMetadata,
   ProviderNativeControlScope,
@@ -203,12 +208,15 @@ type NativeControlInput = {
   timeoutMs: number;
   scope?: ProviderNativeControlScope;
 };
+type DeclaredProcess = Parameters<typeof withScopedCodexControlProcess>[2];
 
 async function runCodexNativeControl<T>(
   catId: string,
   { sessionId, invocationId, timeoutMs, scope }: NativeControlInput,
-  run: (wire: AgentCarrierSession) => Promise<T>,
-  signal = AbortSignal.timeout(timeoutMs),
+  declared: DeclaredProcess,
+  signal: AbortSignal,
+  run: (control: AgentAdapterControlProcess) => Promise<T>,
+  publishReview?: AgentAdapterControlProcess['publishReview'],
 ): Promise<T> {
   const config = catRegistry.tryGet(catId)?.config;
   const cwd = scope?.source.workingDirectory;
@@ -264,17 +272,16 @@ async function runCodexNativeControl<T>(
   let result: T;
   let retired: boolean;
   try {
-    const wire = await openScopedCodexAppServerWire(
-      config,
-      { cwd, account, invocationId, timeoutMs },
-      signal,
-      job && { windowsHost: await job.take() },
+    result = await withWindowsProviderHostScope(job, () =>
+      withScopedCodexControlProcess(
+        config,
+        { cwd, account, invocationId, timeoutMs },
+        declared,
+        signal,
+        run,
+        publishReview,
+      ),
     );
-    try {
-      result = await run(wire);
-    } finally {
-      await wire.close().catch(async () => wire.terminate?.());
-    }
   } finally {
     retired = !job || (await job.close());
     if (retired) job?.clearEvidence();
@@ -327,6 +334,7 @@ const goalReceipt = z.object({
 export function codexNativeControlsFor(
   catId: string,
   invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2],
+  declared: DeclaredProcess,
 ): Pick<
   AgentService,
   | 'requestNativeStatus'
@@ -343,7 +351,8 @@ export function codexNativeControlsFor(
     receipt: z.ZodType<Result>,
     ownConnection: <Value>(
       signal: AbortSignal,
-      use: (wire: AgentCarrierSession) => Promise<Value>,
+      use: (control: AgentAdapterControlProcess) => Promise<Value>,
+      publishReview?: AgentAdapterControlProcess['publishReview'],
     ) => Promise<Value>,
     publishReview?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>,
   ): Promise<Result> => {
@@ -353,18 +362,17 @@ export function codexNativeControlsFor(
     try {
       const result = receipt.parse(
         await invokeModule(operation, params, lifetime, {
-          async withControlConnection(requested, run, onNotification) {
+          async withControlProcess(requested, run) {
             if (control) throw new Error('authoritative_native_control_already_dispatched');
             const signal = AbortSignal.any([requested, lifetime]);
-            const operationResult = ownConnection(signal, (wire) =>
-              runCodexAppServerControl({
-                wire,
-                signal,
-                timeoutMs,
-                ...(operation === 'fork' ? { experimentalApi: true } : {}),
-                publishReview,
-                onNotification,
-              }, run),
+            const operationResult = ownConnection(
+              signal,
+              run,
+              publishReview &&
+                (async (update) => {
+                  signal.throwIfAborted();
+                  await publishReview(agentAdapterReviewSnapshot.parse(update));
+                }),
             );
             control = operationResult;
             return operationResult;
@@ -381,9 +389,14 @@ export function codexNativeControlsFor(
     }
   };
 
-  const own = (input: NativeControlInput) =>
-    <Value>(signal: AbortSignal, use: (wire: AgentCarrierSession) => Promise<Value>) =>
-      runCodexNativeControl(catId, input, use, signal);
+  const own =
+    (input: NativeControlInput) =>
+    <Value>(
+      signal: AbortSignal,
+      use: (control: AgentAdapterControlProcess) => Promise<Value>,
+      publishReview?: AgentAdapterControlProcess['publishReview'],
+    ) =>
+      runCodexNativeControl(catId, input, declared, signal, use, publishReview);
   return {
     requestNativeStatus:
       catRegistry.tryGet(catId)?.config.carrier === 'app_server'
@@ -405,15 +418,15 @@ export function codexNativeControlsFor(
                 : !usesNativeToolConfiguration(config)
             )
               throw new Error('Codex status account is unavailable');
-            return dispatch('status', timeoutMs, { sessionId, cwd }, statusReceipt, async (signal, use) => {
-              signal.throwIfAborted();
-              const wire = await openScopedCodexAppServerWire(
+            return dispatch('status', timeoutMs, { sessionId, cwd }, statusReceipt, (signal, use) =>
+              withScopedCodexControlProcess(
                 config,
                 { cwd, invocationId, timeoutMs, ...(account ? { account } : {}) },
+                declared,
                 signal,
-              );
-              return use(wire);
-            });
+                use,
+              ),
+            );
           }
         : undefined,
     requestNativeCapabilitySource: async (input) => {
@@ -427,7 +440,11 @@ export function codexNativeControlsFor(
       };
       const workspace = scope?.source.workingDirectory;
       if (!workspace || !sessionId || !pathsEqual(cwd, workspace)) return unavailable;
-      return dispatch('capabilitySource', timeoutMs, { sessionId, cwd: workspace }, capabilityReceipt,
+      return dispatch(
+        'capabilitySource',
+        timeoutMs,
+        { sessionId, cwd: workspace },
+        capabilityReceipt,
         own({ ...input, sessionId }),
       ).catch(() => unavailable);
     },

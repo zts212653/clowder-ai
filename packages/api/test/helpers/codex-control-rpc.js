@@ -1,32 +1,10 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
-import { type AgentAdapterControlConnection, type AgentAdapterReviewSnapshot, agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
-import { asJsonRecord, type JsonRecord } from '../../../../../utils/json-record.js';
-import type { AgentCarrierSession } from '../../types.js';
-import { validateCodexAccountConfiguration } from './codex-app-server-account-configuration.js';
-import { CodexAppServerRpcError } from './codex-app-server-rpc-error.js';
-
-interface PendingRequest {
-  readonly method: string;
-  readonly resolve: (value: unknown) => void;
-  readonly reject: (error: Error) => void;
-}
-
-export interface CodexAppServerNativeRpcClient {
-  request(method: string, params: JsonRecord): Promise<unknown>;
-}
-
+import { agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
+import { CodexAppServerRpcError } from '../../dist/domains/cats/services/agents/providers/codex-app-server-rpc-error.js';
+import { asJsonRecord } from '../../dist/utils/json-record.js';
+import { validateCodexAccountConfiguration } from './codex-control-account.js';
 /** Hold one admitted connection while a trusted Worker runs the native control protocol. */
-export function runCodexAppServerControl<Result>(
-  input: {
-    wire: AgentCarrierSession;
-    timeoutMs: number;
-    signal: AbortSignal;
-    experimentalApi?: true;
-    publishReview?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>;
-    onNotification?: (event: JsonRecord) => void;
-  },
-  run: (connection: AgentAdapterControlConnection) => Promise<Result>,
-): Promise<Result> {
+export function runCodexAppServerControl(input, run) {
   const { wire, signal, timeoutMs, experimentalApi, publishReview, onNotification } = input;
   return runCodexAppServerInitializedRpc({
     wire,
@@ -47,37 +25,27 @@ export function runCodexAppServerControl<Result>(
       }),
   });
 }
-
 /**
  * Bounded initialize-only RPC seam for provider-owned read surfaces.
  *
  * This deliberately has no thread id: callers cannot mutate or infer Clowder AI
  * thread state while discovering provider capabilities.
  */
-export async function runCodexAppServerInitializedRpc<T>(input: {
-  readonly wire: AgentCarrierSession;
-  readonly timeoutMs: number;
-  readonly capabilities?: JsonRecord;
-  readonly signal?: AbortSignal;
-  readonly run: (client: CodexAppServerNativeRpcClient, initialized: unknown) => Promise<T>;
-  readonly onNotification?: (message: JsonRecord) => void | Promise<void>;
-}): Promise<T> {
-  const pending = new Map<number, PendingRequest>();
+export async function runCodexAppServerInitializedRpc(input) {
+  const pending = new Map();
   let nextRequestId = 1;
-  let rejectStream!: (error: Error) => void;
-  const streamFailure = new Promise<never>((_, reject) => {
+  let rejectStream;
+  const streamFailure = new Promise((_, reject) => {
     rejectStream = reject;
   });
   void streamFailure.catch(() => {});
-
-  const write = (message: JsonRecord): Promise<void> => input.wire.write(message);
-  const request = (method: string, params: JsonRecord): Promise<unknown> => {
+  const write = (message) => input.wire.write(message);
+  const request = (method, params) => {
     const id = nextRequestId++;
-    const response = new Promise<unknown>((resolve, reject) => pending.set(id, { method, resolve, reject }));
+    const response = new Promise((resolve, reject) => pending.set(id, { method, resolve, reject }));
     void response.catch(() => {});
     return write({ id, method, params }).then(() => response);
   };
-
   const pump = pumpNativeRpcMessages({
     wire: input.wire,
     pending,
@@ -89,22 +57,20 @@ export async function runCodexAppServerInitializedRpc<T>(input: {
     rejectStream(failure);
     rejectPending(pending, failure);
   });
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
+  let timer;
+  const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('authoritative_native_rpc_timeout')), Math.max(1, input.timeoutMs));
     timer.unref?.();
   });
-  let rejectAbort!: (error: Error) => void;
-  const aborted = new Promise<never>((_, reject) => {
+  let rejectAbort;
+  const aborted = new Promise((_, reject) => {
     rejectAbort = reject;
   });
   void aborted.catch(() => {});
-  const onAbort = (): void => rejectAbort(abortSignalError(input.signal));
+  const onAbort = () => rejectAbort(abortSignalError(input.signal));
   if (input.signal?.aborted) onAbort();
   else input.signal?.addEventListener('abort', onAbort, { once: true });
-  const bounded = <V>(operation: Promise<V>): Promise<V> => Promise.race([operation, deadline, streamFailure, aborted]);
-
+  const bounded = (operation) => Promise.race([operation, deadline, streamFailure, aborted]);
   try {
     const initialized = await bounded(
       request('initialize', {
@@ -127,19 +93,11 @@ export async function runCodexAppServerInitializedRpc<T>(input: {
     rejectPending(pending, new Error('authoritative_native_rpc_closed'));
   }
 }
-
-function abortSignalError(signal: AbortSignal | undefined): Error {
+function abortSignalError(signal) {
   const reason = signal?.reason;
   return reason instanceof Error ? reason : new Error(typeof reason === 'string' ? reason : 'native_rpc_aborted');
 }
-
-async function pumpNativeRpcMessages(input: {
-  readonly wire: AgentCarrierSession;
-  readonly pending: Map<number, PendingRequest>;
-  readonly write: (message: JsonRecord) => Promise<void>;
-  readonly rejectStream: (error: Error) => void;
-  readonly onNotification?: (message: JsonRecord) => void | Promise<void>;
-}): Promise<void> {
+async function pumpNativeRpcMessages(input) {
   for await (const value of input.wire.read()) {
     const message = asJsonRecord(value);
     if (!message) continue;
@@ -151,8 +109,7 @@ async function pumpNativeRpcMessages(input: {
   input.rejectStream(closed);
   rejectPending(input.pending, closed);
 }
-
-function settlePending(message: JsonRecord, pending: Map<number, PendingRequest>): boolean {
+function settlePending(message, pending) {
   if (typeof message.id !== 'number' || !(Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) {
     return false;
   }
@@ -173,11 +130,7 @@ function settlePending(message: JsonRecord, pending: Map<number, PendingRequest>
   );
   return true;
 }
-
-async function respondToServerRequest(
-  message: JsonRecord,
-  write: (message: JsonRecord) => Promise<void>,
-): Promise<boolean> {
+async function respondToServerRequest(message, write) {
   const { id, method } = message;
   if (typeof id !== 'number' || typeof method !== 'string') return false;
   if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
@@ -194,9 +147,7 @@ async function respondToServerRequest(
     const ids = questions.map((question) => asJsonRecord(question)?.id);
     if (
       ids.length > 0 &&
-      ids.every((questionId): questionId is string =>
-        typeof questionId === 'string' && questionId.startsWith('mcp_tool_call_approval_'),
-      )
+      ids.every((questionId) => typeof questionId === 'string' && questionId.startsWith('mcp_tool_call_approval_'))
     ) {
       const answers = Object.fromEntries(ids.map((questionId) => [questionId, { answers: ['__codex_mcp_decline__'] }]));
       await write({ id, result: { answers } });
@@ -206,8 +157,7 @@ async function respondToServerRequest(
   await write({ id, error: { code: -32601, message: `Unsupported app-server request: ${method}` } });
   return true;
 }
-
-function rejectPending(pending: Map<number, PendingRequest>, error: Error): void {
+function rejectPending(pending, error) {
   for (const waiter of pending.values()) waiter.reject(error);
   pending.clear();
 }

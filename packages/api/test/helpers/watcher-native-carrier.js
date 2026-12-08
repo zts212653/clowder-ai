@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../dist/config/codex-account-launch.js';
-import { bindCodexAccountConfiguration } from '../../dist/domains/cats/services/agents/providers/codex-app-server-account-configuration.js';
+import { bindCodexAccountConfiguration } from './codex-control-account.js';
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../dist/domains/cats/services/agents/providers/codex-live-policy.js';
 import { createDirectAgentCarrierSession } from '../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';

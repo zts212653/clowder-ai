@@ -13,6 +13,7 @@ import {
   retainAgentDiagnosticLine,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
+import { withScopedCodexControlProcess } from '../../../dist/routes/local-session-readers.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 
 test(
@@ -23,17 +24,21 @@ test(
     const commandHome = await createAgentLaunchHome();
     const previousPath = process.env.PATH;
     const previousData = process.env.CAT_CAFE_DATA_DIR;
+    const previousNativeHome = process.env.CODEX_HOME;
     const windows = process.platform === 'win32';
     t.after(async () => {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
       if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
       else process.env.CAT_CAFE_DATA_DIR = previousData;
+      if (previousNativeHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousNativeHome;
       await rm(commandHome, { recursive: true, force: true });
     });
     process.env.PATH = [commandHome, dirname(process.execPath), previousPath].join(delimiter);
     process.env.CAT_CAFE_DATA_DIR = commandHome;
     const nativeHome = await createAgentLaunchHome(commandHome);
+    process.env.CODEX_HOME = nativeHome;
     const fixture = join(commandHome, windows ? 'app-server.js' : 'codex');
     const thread = 'fac18ec8-8bb0-4145-a80a-441ace6774c0';
     await writeFile(
@@ -46,7 +51,8 @@ test(
         'const nativeHome = process.env.CODEX_HOME;',
         "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')) };",
         "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
-        "const thread = '" + thread + "';",
+        `const thread = '${thread}';`,
+        'let accountVerified = false;',
         'const send = (event) => console.log(JSON.stringify(event));',
         'for await (const line of createInterface({input: process.stdin})) {',
         '  const {id, method, params} = JSON.parse(line);',
@@ -54,7 +60,11 @@ test(
         '  const respond = (result) => send({id, result});',
         "  if (method === 'initialize') respond({userAgent:'codex/0.173.0'});",
         "  else if (method === 'config/read') respond({config:{model_provider:'custom',mcp_servers:{}}});",
+        "  else if (method === 'configRequirements/read') respond({requirements:null});",
+        "  else if (method === 'account/read') { accountVerified = true; respond({account:null}); }",
         "  else if (method === 'thread/start') respond({thread:{id:thread}});",
+        "  else if (method === 'thread/resume' && params.threadId === thread) respond({thread:{id:thread}});",
+        "  else if (method === 'thread/goal/get' && accountVerified && params.threadId === thread) respond({goal:null});",
         "  else if (method === 'turn/start') {",
         "    if (params.threadId !== thread || params.input[0].text !== 'frozen App Server prompt') process.exit(24);",
         "    respond({turn:{id:'turn',status:'inProgress',items:[]}});",
@@ -134,5 +144,25 @@ test(
       },
     ]);
     assert.throws(() => process.kill(observed.pid, 0), /ESRCH/);
+
+    const control = await worker.actions['codex-app-server.goal'](
+      { sessionId: thread, request: { action: 'get' } },
+      {
+        signal: t.signal,
+        nativeRuntime: {
+          withControlProcess: (signal, run) =>
+            withScopedCodexControlProcess(
+              { clientId: 'openai', carrier: 'app_server' },
+              { invocationId: 'fixture-control', cwd: commandHome, timeoutMs: 20_000 },
+              { plan, packageRoot },
+              signal,
+              run,
+            ),
+        },
+      },
+    );
+    assert.deepEqual(control, { action: 'get', runtimeSessionId: thread, goal: null });
+    const controlNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
+    assert.throws(() => process.kill(controlNative.pid, 0), /ESRCH/);
   },
 );

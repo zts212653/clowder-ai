@@ -8,7 +8,7 @@ import { scopeOpenCodeHistory } from '../../../cats/services/session/import/Open
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
-import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
+import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-import.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
 export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request) => {
@@ -23,7 +23,15 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   const { action, catId, localSession } = request;
   if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
     const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime | undefined>> = {
-      codex: () => grantCodexLocalSessions(catId, localSession),
+      codex: () => {
+        const entry = request.packageAdapters?.find(({ id }) => id === 'codex-app-server');
+        const plan = entry && 'launchPlan' in entry && entry.launchPlan?.find(({ action }) => action === 'openSession');
+        return grantCodexLocalSessions(
+          catId,
+          localSession,
+          plan && request.packageRoot ? { plan, packageRoot: request.packageRoot } : undefined,
+        );
+      },
       opencode: () => ({ localSessions: scopeOpenCodeHistory(localSession) }),
     };
     return histories[grant.command]?.();

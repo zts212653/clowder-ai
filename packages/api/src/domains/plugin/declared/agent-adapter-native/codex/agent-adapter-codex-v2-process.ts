@@ -11,8 +11,6 @@ import {
   probeCliVersion,
 } from '../../agent-adapter/agent-adapter-platform-process.js';
 
-export const codexV2AppServerArgs = ['app-server'] as const;
-
 export interface CodexV2GatewayLaunch {
   readonly catId: string;
   readonly durableSessionId: string;
@@ -63,10 +61,6 @@ async function inspectCodexBinary(signal: AbortSignal) {
   const version = await probeCliVersion(executable, signal, parseCompatibleCodexVersion, { isolatedEnv: true });
   if (!version) codexV2LaunchRejected('native executable requires Codex 0.173.0 or newer');
   return { executable, version };
-}
-
-export async function resolveCodexExecutable(signal: AbortSignal) {
-  return (await inspectCodexBinary(signal))?.executable;
 }
 
 export async function inspectCodexExecutable(signal: AbortSignal) {

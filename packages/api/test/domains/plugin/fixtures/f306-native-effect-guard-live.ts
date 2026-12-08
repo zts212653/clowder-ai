@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCodexAppServerInitializedRpc } from '../../../../dist/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { runCodexAppServerInitializedRpc } from '../../../helpers/codex-control-rpc.js';
 import {
   buildCodexNativeEffectGuardArgs,
   CODEX_NATIVE_GUARD_HOOK_KEY,

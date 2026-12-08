@@ -23,7 +23,7 @@ import { writeCredential } from '../src/config/credentials.js';
 import {
   bindCodexAccountConfiguration,
   validateCodexAccountConfiguration,
-} from '../src/domains/cats/services/agents/providers/codex-app-server-account-configuration.js';
+} from './helpers/codex-control-account.js';
 import type { AgentCarrierSession, AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import { createAgentLaunchHome } from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';

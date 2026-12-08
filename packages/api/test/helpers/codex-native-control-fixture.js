@@ -1,4 +1,4 @@
-import { runCodexAppServerControl } from '../../dist/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { runCodexAppServerControl } from './codex-control-rpc.js';
 import { createCodexAppServerTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import { setupBundledOfficialAgentRuntime } from './bundled-official-agent-runtime.js';
 

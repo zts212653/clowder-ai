@@ -1,6 +1,7 @@
 import { addAbortListener } from 'node:events';
 import {
   AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS,
+  type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
   agentAccessModelCatalogSchema,
   parseAgentAdapterDescription,
@@ -64,6 +65,7 @@ export type AgentAdapterRuntimeGrant = (request: {
   readonly packageProvenance?: PluginPackageProvenance;
   readonly officialNativeSessionProof?: OfficialNativeSessionProof;
   readonly packageRoot?: string;
+  readonly packageAdapters?: readonly AgentAdapterEntry[];
   readonly action: AdapterAction;
   readonly catId?: string;
   readonly account?: AgentAdapterAccountScope;

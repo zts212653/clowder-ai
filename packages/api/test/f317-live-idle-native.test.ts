@@ -5,7 +5,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runCodexAppServerInitializedRpc } from '../dist/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 import { CODEX_LIVE_POLICY_ARGS } from '../src/domains/cats/services/agents/providers/codex-live-policy.js';
 

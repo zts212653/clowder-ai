@@ -27,6 +27,9 @@ export function projectAgentAdapterPorts(
   }
 
   const withConnection = native.withControlConnection?.bind(native);
+  const withProcess = native.withControlProcess?.bind(native);
+  if (withProcess && (action === 'listLocalSessions' || action === 'inspectLocalSession'))
+    return { withControlProcess: (requested, run) => withProcess(scopedSignal(requested), run) };
   if (withConnection && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
     return { withControlConnection: (requested, run) => withConnection(scopedSignal(requested), run) };
   }
@@ -71,6 +74,7 @@ export function projectAgentAdapterPorts(
         }),
       };
     }
+    if (withProcess) return { withControlProcess: (requested, run) => withProcess(scopedSignal(requested), run) };
     if (withConnection)
       return {
         withControlConnection: (requested, run, listener) => withConnection(scopedSignal(requested), run, listener),
