@@ -4,6 +4,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { createWin32PrivateDirectory } from '../dist/config/win32-fs-security.js';
 import {
   applyActiveSessionCapacityPin,
   resolveInvocationCapacitySnapshot,
@@ -49,7 +50,9 @@ async function runWindowFixture(t, ambientCarrier) {
   assert.equal(registry.has(ref), true);
   const home = join(projectRoot, 'codex-home');
   const sessions = join(home, 'sessions');
-  await mkdir(sessions, { recursive: true });
+  if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  else await mkdir(home, { mode: 0o700 });
+  await mkdir(sessions, { mode: 0o700 });
   const cmd = join(projectRoot, process.platform === 'win32' ? 'codex.cmd' : 'codex');
   const fixture = process.platform === 'win32' ? join(projectRoot, 'fixture-codex.js') : cmd;
   const planPath = join(projectRoot, 'rollout-plan.json');

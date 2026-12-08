@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { createWin32PrivateDirectory } from '../dist/config/win32-fs-security.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveRuntimeMemberSessionRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
@@ -26,6 +27,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
   assert.deepEqual(ref, { pluginId: 'official.agent-codex', contributionId: 'codex' });
   const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const home = join(projectRoot, 'codex-home');
+  const windows = process.platform === 'win32';
   const receipt = join(projectRoot, 'launch.json');
   const nativeId = '11111111-1111-4111-8111-111111111111';
   const localSettings = [
@@ -37,9 +39,9 @@ test('registered native Codex CLI keeps local provider and effort without admitt
     'apps = true',
     '',
   ].join('\n');
-  await mkdir(home);
+  if (windows) createWin32PrivateDirectory(home);
+  else await mkdir(home, { mode: 0o700 });
   await writeFile(join(home, 'config.toml'), localSettings);
-  const windows = process.platform === 'win32';
   const command = join(projectRoot, windows ? 'codex.cmd' : 'codex');
   const executable = windows ? join(projectRoot, 'fixture-codex.js') : command;
   if (windows) await writeFile(command, '@node "%~dp0\\fixture-codex.js" %*\r\n');
@@ -91,6 +93,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
         signal: t.signal,
         workingDirectory: projectRoot,
         executionAccountProjectRoot: projectRoot,
+        nativeAccountHome: { path: home },
         executionPreferences: {
           clientId: 'openai',
           carrier: 'cli',

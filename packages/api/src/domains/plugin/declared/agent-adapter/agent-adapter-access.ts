@@ -480,6 +480,12 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, { scope: string | undefined; provider: HostSessionImplementation }>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
+        const client =
+          'clientId' in entry ? agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId) : undefined;
+        const declaredContext =
+          shipped && client?.success && 'contextCarrier' in entry && entry.contextCarrier
+            ? { provider: client.data, carrier: entry.contextCarrier }
+            : undefined;
         const originalPreferenceDirectory =
           shipped && 'legacyAcpPreferenceDirectory' in entry ? entry.legacyAcpPreferenceDirectory : undefined;
         const unregister = registry.register(
@@ -616,8 +622,7 @@ export function createAgentAdapterV2Access(
                 );
               let historyTransport = sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
-                const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
-                const localSessions = client.success
+                const localSessions = client?.success
                   ? createDeclaredLocalSessionHistory(
                       entry.localSessionHistory,
                       entry.sessionIdPattern,
@@ -745,9 +750,7 @@ export function createAgentAdapterV2Access(
               ),
               get contextIdentity() {
                 if (lifetime.aborted) return undefined;
-                if (shipped && 'contextCarrier' in entry && entry.contextCarrier)
-                  return { provider: entry.clientId, carrier: entry.contextCarrier };
-                return contextIdentity;
+                return declaredContext ?? contextIdentity;
               },
               ...(memberPlans?.some(
                 ({ action, executable }) =>
