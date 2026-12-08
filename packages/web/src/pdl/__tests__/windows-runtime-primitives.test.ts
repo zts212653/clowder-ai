@@ -117,6 +117,16 @@ describe('Windows PDL primitives', () => {
     expect(draw("rtStripe('panel')")).toContain('class="rt-stripe"');
   });
 
+  it('keeps the app-wide toggles above both fixed-width and narrow drawer layouts', () => {
+    const shell = library('css/shell.css');
+    const responsive = library('css/responsive.css');
+    expect(shell).toMatch(/\.app:has\(> \.app-topbar\)\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
+    expect(shell).toMatch(/\.app-topbar\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
+    expect(responsive).toMatch(
+      /\.app:has\(> \.app-topbar\)[^{}]*\.nav[^{}]*\.panel[^{}]*\{[^{}]*top:\s*var\(--app-topbar-h\)/s,
+    );
+  });
+
   it('only enables standard scrollbar theming where WebKit scrollbars cannot be styled', () => {
     for (const content of [library('css/stream.css'), readFileSync('src/app/console-shell.css', 'utf8')]) {
       expect(content).toMatch(

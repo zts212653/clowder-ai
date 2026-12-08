@@ -3,6 +3,13 @@
 /* ── Shell ─────────────────────────────── */
 /* 列的顺序和宽度来自布局数据（render 里算出 --app-cols） */
 .app { display: grid; grid-template-columns: var(--app-cols, var(--rail-w) var(--nav-w, var(--nav-w0)) minmax(0, 1fr)); height: 100%; overflow: clip; }
+.app:has(> .app-topbar) {
+  --app-topbar-h: calc(var(--ctl-m) + 2 * var(--sp-hair) + env(safe-area-inset-top, 0px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.app-topbar { grid-column: 1 / -1; display: grid; align-items: center; block-size: var(--app-topbar-h); padding: env(safe-area-inset-top, 0px) var(--sp-s) 0; background: var(--bg-page); border-block-end: 1px solid var(--line); }
+.app-topbar .toolbar { flex-wrap: nowrap; }
+.app-topbar .toolbar::before { display: none; }
 .rail { background: var(--bg-rail); display: flex; flex-direction: column; align-items: center; gap: var(--sp-xs); padding-block: var(--sp-m); min-height: 0; }
 .rail-btn { width: var(--ctl-l); height: var(--ctl-l); border-radius: var(--r-m); display: grid; place-items: center; color: var(--fg-muted); border: 0; background: none; cursor: pointer; position: relative; --badge-in: var(--sp-xs); --badge-in-count: calc(var(--sp-xs) * -.5); }   /* 窄栏按钮只给徽标的摆放 token（徽标用自己的 corner 选项） */
 .rail-btn:hover { background: var(--bg-hover); color: var(--fg-strong); }
