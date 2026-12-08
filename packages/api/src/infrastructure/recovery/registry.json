@@ -266,6 +266,15 @@
       ]
     },
     {
+      "id": "exempt:domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "owner": "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "state": "exempt",
+      "reason": "The liveness timer drains warnings for the admitted process and ends with that process. Its scope is the current invocation.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts#launchPlatformAgentAdapterProcess.warnings"
+      ]
+    },
+    {
       "id": "exempt:domains/plugin/declared/declared-schedule-task.ts",
       "owner": "packages/api/src/domains/plugin/declared/declared-schedule-task.ts",
       "state": "exempt",

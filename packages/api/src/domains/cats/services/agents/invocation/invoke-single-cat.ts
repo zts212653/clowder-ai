@@ -232,7 +232,6 @@ import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
 import { prepareSharedMcpLaunch } from './shared-mcp-launch.js';
 import { isProviderEvidenceMessage, toToolSurfaceUsage } from './tool-surface-telemetry.js';
-import { appendTranscriptPathHints } from './transcript-path-hints.js';
 
 const log = createModuleLogger('invoke');
 const tracer = trace.getTracer('cat-cafe-api', '0.1.0');
