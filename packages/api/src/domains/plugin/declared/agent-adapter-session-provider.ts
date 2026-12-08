@@ -130,6 +130,8 @@ export type AgentAdapterV2HostContext = Pick<
   instructions?: string;
   nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig'>;
   nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride'>;
+  nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
+  hasNonTextContent?: boolean;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
   profileProjectRoot?: string;
   roleId?: string;
@@ -425,7 +427,10 @@ export function createAgentAdapterSessionProvider(
           sessionId,
           turn: { ...turn, nativeTurnId },
           seq: ++seq,
-          ...(options.nativeOutputSignatureRole && message.complete && message.textMode === 'replace' && removedSignatureSuffix
+          ...(options.nativeOutputSignatureRole &&
+          message.complete &&
+          message.textMode === 'replace' &&
+          removedSignatureSuffix
             ? { nativeSignatureSuffix: removedSignatureSuffix }
             : {}),
         };
@@ -577,6 +582,11 @@ export function createAgentAdapterSessionProvider(
                   executionPreferences: hostOptions?.executionPreferences,
                   reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
                 },
+                nativeInteraction: {
+                  runtimeInteractionPort: hostOptions?.runtimeInteractionPort,
+                  auditContext: hostOptions?.auditContext,
+                },
+                hasNonTextContent: hostOptions?.contentBlocks?.some((block) => block.type !== 'text'),
                 toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
                 ...(nativeLaunch ? { nativeLaunch } : {}),
               },
@@ -837,6 +847,11 @@ export function createAgentAdapterSessionProvider(
                 executionPreferences: hostOptions?.executionPreferences,
                 reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
               },
+              nativeInteraction: {
+                runtimeInteractionPort: hostOptions?.runtimeInteractionPort,
+                auditContext: hostOptions?.auditContext,
+              },
+              hasNonTextContent: hostOptions?.contentBlocks?.some((block) => block.type !== 'text'),
               toolExecutionPolicy: input.invocation.toolExecutionPolicy,
               recordNativeServedModel(facts) {
                 nativeServedModel = facts;

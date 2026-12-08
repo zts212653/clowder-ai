@@ -53,7 +53,23 @@ export const agentAdapterLaunchPlanSchema = z
             mcpConfiguration: z.literal(true).optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
             runDirectory: packagePath.optional(),
+            profileLease: z
+              .strictObject({
+                runMarker: z.strictObject({
+                  prefix: z.string().regex(/^--[a-zA-Z][\w-]{0,61}=$/),
+                  path: packagePath,
+                }),
+                orphanCredentialDirectory: packagePath,
+              })
+              .optional(),
             effectGuard: z.literal(true).optional(),
+            approvalBridge: z
+              .strictObject({
+                providerId: planId,
+                method: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_./-]{0,63}$/),
+                titlePrefix: z.string().trim().min(1).max(96),
+              })
+              .optional(),
             skillMount: z
               .string()
               .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
@@ -137,6 +153,13 @@ export const agentAdapterLaunchPlanSchema = z
       !executable.nativeInput?.recordPreparedInput ||
       (action === 'startTurn' && frozenStdin?.input === 'prompt'),
     'Recording native input requires a frozen turn prompt',
+  )
+  .refine(
+    ({ action, executable }) =>
+      executable.source !== 'packageNode' ||
+      !executable.nativeInput?.profileLease ||
+      (action === 'startTurn' && Boolean(executable.nativeInput.runDirectory)),
+    'A native profile lease requires a private turn directory',
   );
 
 export type AgentAdapterLaunchPlan = z.infer<typeof agentAdapterLaunchPlanSchema>;

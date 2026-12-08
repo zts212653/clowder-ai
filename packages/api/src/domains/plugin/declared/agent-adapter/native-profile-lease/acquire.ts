@@ -180,3 +180,68 @@ export async function waitForNativeProfileLease(
     }
   }
 }
+
+export async function acquireNativeProcessLease({
+  home,
+  runHome,
+  accountHome,
+  conversationId,
+  invocationId,
+  layout,
+  signal,
+}: {
+  home: string;
+  runHome: string;
+  accountHome?: string;
+  conversationId?: string;
+  invocationId?: string;
+  layout: NativeProfileLeaseLayout;
+  signal: AbortSignal;
+}) {
+  const trackWindowsCarrierJobs = process.platform === 'win32';
+  const scope = { layout, signal, invocationId, trackWindowsCarrierJobs };
+  const startup: NativeTurnRelease[] = [];
+  let conversation: NativeTurnRelease | undefined;
+  let job: WindowsJobOwnerRecord | undefined;
+  let bound = false;
+  async function close() {
+    await Promise.all([...startup.map((release) => release()), conversation?.()]);
+  }
+  try {
+    if (conversationId) conversation = await waitForNativeProfileLease(home, { ...scope, conversationId, runHome });
+    startup.push(await waitForNativeProfileLease(home, { ...scope, runHome }));
+    if (accountHome && accountHome !== home) startup.push(await waitForNativeProfileLease(accountHome, scope));
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return {
+    bindWindowsJob(record: WindowsJobOwnerRecord) {
+      job = record;
+      for (const release of startup) release.bindWindowsCarrierJob?.(record);
+      conversation?.bindWindowsCarrierJob?.(record);
+    },
+    async bindConversation(id: string) {
+      signal.throwIfAborted();
+      if (bound) return;
+      if (!conversation) {
+        conversation = await acquireNativeProfileTurnAsync(
+          home,
+          layout,
+          invocationId,
+          {
+            conversationId: id,
+            runHome,
+            trackWindowsCarrierJobs,
+            requireUnowned: true,
+          },
+          signal,
+        );
+        if (job) conversation.bindWindowsCarrierJob?.(job);
+      }
+      await Promise.all(startup.map((release) => release()));
+      bound = true;
+    },
+    close,
+  };
+}

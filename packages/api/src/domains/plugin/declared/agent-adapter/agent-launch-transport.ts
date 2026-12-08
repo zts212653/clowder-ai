@@ -10,7 +10,7 @@ import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
@@ -21,10 +21,12 @@ import {
   materializeProviderMcpConfig,
   resolveProviderMcpConfig,
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
+import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
+import { startAgentApprovalBridge } from './agent-approval-bridge.js';
 import { createAgentFilePorts } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
@@ -33,6 +35,7 @@ import {
   readAgentAssetPaths,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
+import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
@@ -133,6 +136,11 @@ export function createAgentLaunchTransport({
     const scopedPlans = actionPlans.filter((plan) => (plan.mode ?? 'normal') === mode);
     if (actionPlans.length && scopedPlans.length === 0)
       throw new HostProviderLaunchRejected('Agent launch policy has no admitted plan');
+    if (
+      context?.hasNonTextContent &&
+      scopedPlans.some(({ executable }) => executable.source === 'packageNode' && executable.nativeInput)
+    )
+      throw new HostProviderLaunchRejected('The admitted native input format accepts only text');
     const canLaunch = scopedPlans.length > 0;
     if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
@@ -246,6 +254,7 @@ export function createAgentLaunchTransport({
       packageRoot,
       workspace,
       sessionId,
+      invocationId: context.invocationId,
       resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
       model: context.model ?? (typeof params.model === 'string' ? params.model : undefined),
       role: context.roleId,
@@ -253,8 +262,23 @@ export function createAgentLaunchTransport({
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
       accountEnv: managedProfile ? context.accountEnv : undefined,
+      callbackToken: managedProfile ? context.nativeMcp?.callbackEnv?.CAT_CAFE_CALLBACK_TOKEN : undefined,
       prepareHelperInput: managedProfile
-        ? async ({ fileAccount, mcpConfiguration, profileFields, effectGuard, skillMount }) => {
+        ? async (
+            {
+              fileAccount,
+              mcpConfiguration,
+              profileFields,
+              effectGuard,
+              skillMount,
+              approvalBridge,
+              profileLease,
+              runDirectory,
+            },
+            runHome,
+            profileHome,
+            processSignal,
+          ) => {
             const directory = fileAccount ? context.nativeFileAccount?.credentialHome : undefined;
             if (
               directory &&
@@ -265,15 +289,27 @@ export function createAgentLaunchTransport({
               throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
             const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
             let servers: Readonly<Record<string, unknown>> | undefined;
+            let credentialFile: string | undefined;
             if (mcpConfiguration && callbackEnv) {
+              credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
+              if (!credentialFile) {
+                credentialFile = join(runHome, 'credential.json');
+                if (!(await writeSessionCredentialFile(callbackEnv, credentialFile)))
+                  throw new HostProviderLaunchRejected('Agent MCP credential is unavailable');
+              }
+              const { CAT_CAFE_CALLBACK_TOKEN: _token, ...fileBackedCallback } = callbackEnv;
               if (frozenNativeMcpConfig) {
-                ({ servers } = await materializeProviderMcpConfig(frozenNativeMcpConfig, { callbackEnv }));
+                ({ servers } = await materializeProviderMcpConfig(frozenNativeMcpConfig, {
+                  callbackEnv: fileBackedCallback,
+                  credentialFile,
+                }));
               } else {
                 const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath();
                 if (!mcpServerPath) throw new HostProviderLaunchRejected('Agent MCP runtime is unavailable');
                 servers = await resolveProviderMcpConfig({
                   mcpServerPath,
-                  callbackEnv,
+                  callbackEnv: fileBackedCallback,
+                  credentialFile,
                   workingDirectory: workspace,
                   projectMcpRoot: context.profileProjectRoot,
                 });
@@ -284,7 +320,7 @@ export function createAgentLaunchTransport({
             const mountRules = skillMount
               ? await readEffectiveMountRules(workspace, await resolveInvokeCapabilityRoot(hostRuntimeRoot))
               : undefined;
-            return {
+            const metadata = {
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
               ...context.nativePreferences,
@@ -321,8 +357,52 @@ export function createAgentLaunchTransport({
                   credentialVersion: context.executionAccount?.credentialVersion,
                 },
               }),
-              ...(servers && { mcpConfiguration: { mcpServers: servers } }),
+              ...(servers && { mcpConfiguration: { mcpServers: servers }, credentialFile }),
             };
+            const lease =
+              profileLease && runDirectory
+                ? await acquireNativeProcessLease({
+                    home: profileHome,
+                    runHome,
+                    accountHome: directory,
+                    conversationId: context.action === 'startTurn' ? context.nativeSessionId : undefined,
+                    invocationId: context.invocationId,
+                    signal: processSignal,
+                    layout: {
+                      runDirectory,
+                      runMarker: profileLease.runMarker,
+                      orphanCredentialDirectory: profileLease.orphanCredentialDirectory.split('/'),
+                    },
+                  })
+                : undefined;
+            const { auditContext, runtimeInteractionPort } = context.nativeInteraction ?? {};
+            try {
+              const approval =
+                approvalBridge && mode === 'normal' && auditContext && runtimeInteractionPort
+                  ? await startAgentApprovalBridge({
+                      ...approvalBridge,
+                      bridgeFile: join(runHome, 'approval.json'),
+                      auditContext,
+                      runtimeInteractionPort,
+                      signal: processSignal,
+                    })
+                  : undefined;
+              if (lease && context.action === 'startTurn') context.onNativeBound?.(lease.bindConversation);
+              return {
+                metadata: { ...metadata, ...(approval && { approvalBridgeFile: approval.bridgeFile }) },
+                bindWindowsJob: lease?.bindWindowsJob,
+                async dispose() {
+                  try {
+                    await approval?.dispose();
+                  } finally {
+                    await lease?.close();
+                  }
+                },
+              };
+            } catch (error) {
+              await lease?.close();
+              throw error;
+            }
           }
         : undefined,
       activation,

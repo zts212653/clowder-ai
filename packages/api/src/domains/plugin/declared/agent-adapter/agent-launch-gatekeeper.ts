@@ -13,7 +13,12 @@ import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
-import { prepareWindowsProviderHost, windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
+import type { WindowsJobOwnerRecord } from '../../../../utils/windows-job-owner.js';
+import {
+  prepareWindowsProviderHost,
+  windowsProviderHostScopeFor,
+  windowsWorkingDirectory,
+} from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
@@ -68,6 +73,7 @@ type LaunchScope = {
   packageRoot?: string;
   workspace: string;
   sessionId: string;
+  invocationId?: string;
   resumeSessionId?: string;
   model?: string;
   role?: string;
@@ -75,9 +81,17 @@ type LaunchScope = {
   instructions?: string;
   sessionHome?: string;
   accountEnv?: Readonly<Record<string, string>>;
+  callbackToken?: string;
   prepareHelperInput?: (
     input: NonNullable<Extract<AgentAdapterLaunchPlan['executable'], { source: 'packageNode' }>['nativeInput']>,
-  ) => Promise<Readonly<Record<string, unknown>>>;
+    runHome: string,
+    profileHome: string,
+    signal: AbortSignal,
+  ) => Promise<{
+    metadata: Readonly<Record<string, unknown>>;
+    bindWindowsJob?: (job: WindowsJobOwnerRecord) => void;
+    dispose?: () => Promise<void>;
+  }>;
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
@@ -366,10 +380,12 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
     let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
     let helperHome: string | undefined;
     let helperBase: string | undefined;
+    let preparedHelper: Awaited<ReturnType<NonNullable<LaunchScope['prepareHelperInput']>>> | undefined;
     let retired: Promise<void> | undefined;
     const retire = () =>
       (retired ??= (async () => {
         if (host) await confirmProviderRetired(host, 'Agent launch');
+        await preparedHelper?.dispose?.();
         if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
         scope.onRetired?.();
@@ -417,11 +433,11 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           : undefined;
         helperHome = await createAgentLaunchHome(helperBase);
         inputFile = resolve(helperHome, 'input.json');
-        const metadata = await scope.prepareHelperInput(nativeInput);
+        preparedHelper = await scope.prepareHelperInput(nativeInput, helperHome, home, signal);
         await writeFile(
           inputFile,
           JSON.stringify({
-            ...metadata,
+            ...preparedHelper.metadata,
             command: frozen.helperCommand.executable.path,
             args: frozen.helperCommand.script ? [frozen.helperCommand.script.path] : [],
             model: scope.model,
@@ -436,7 +452,13 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           { flag: 'wx', mode: 0o600 },
         );
       } else if (nativeInput) refuse('Agent helper input is unavailable');
-      host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
+      const hostScope = windowsProviderHostScopeFor(scope.invocationId);
+      host = hostScope
+        ? await hostScope.take()
+        : windows
+          ? await prepareWindowsProviderHost()
+          : createUnixProviderHost();
+      if (windows) preparedHelper?.bindWindowsJob?.(host.job);
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)
         refuse('Agent launch input changed during preparation');
@@ -451,7 +473,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           return value ? [[name, value]] : [];
         }),
       );
-      const secrets = Object.values(accountEnv);
+      const secrets = scope.callbackToken
+        ? [...Object.values(accountEnv), scope.callbackToken]
+        : Object.values(accountEnv);
       const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
       const env = buildChildEnv(
         {

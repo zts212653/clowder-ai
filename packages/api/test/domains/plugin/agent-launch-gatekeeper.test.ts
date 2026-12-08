@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -402,7 +402,9 @@ test(
         '    && process.argv[2] === "--profile=" + join(process.env.HOME, "settings")',
         '    && launch.prompt === JSON.parse(input).text && launch.workspace === process.argv[3]',
         '    && launch.command === process.execPath && launch.args.length === 0 && launch.role === "member"',
-        '    && Object.keys(launch.mcpConfiguration.mcpServers).length === 0;',
+        '    && Object.keys(launch.mcpConfiguration.mcpServers).length === 0',
+        '    && !JSON.stringify(launch).includes("fixture-callback-only")',
+        '    && JSON.parse(readFileSync(launch.credentialFile, "utf8")).callbackToken === "fixture-callback-only";',
         '  process.exitCode = pass ? 0 : 1;',
         '  process.stdin.destroy();',
         '});',
@@ -414,7 +416,16 @@ test(
       executable: {
         source: 'packageNode',
         command: 'agent.mjs',
-        nativeInput: { command: basename(process.execPath), mcpConfiguration: true, recordPreparedInput: true },
+        nativeInput: {
+          command: basename(process.execPath),
+          mcpConfiguration: true,
+          recordPreparedInput: true,
+          runDirectory: '.launches',
+          profileLease: {
+            runMarker: { prefix: '--profile=', path: 'settings' },
+            orphanCredentialDirectory: 'legacy-auth',
+          },
+        },
       },
       requiresNativeProfile: true,
       cwd: 'privateHome',
@@ -427,6 +438,7 @@ test(
     const lifetime = new AbortController().signal;
     const instance = { packageDigest: 'admitted', lifecycleRevision: 1 };
     const homes: string[] = [];
+    let bindConversation: ((id: string) => Promise<void>) | undefined;
     const transport = createAgentLaunchTransport({
       activation: lifetime,
       packageDigest: instance.packageDigest,
@@ -480,6 +492,8 @@ test(
         assert.deepEqual(prepared.nativeAssets, { 'effect-hook': hookPath });
         const child = await ports?.openProcess?.({ hostSessionId: sessionId, planId: plan.id }, signal);
         assert.ok(child?.writeFrozenInput);
+        assert.ok(bindConversation);
+        await bindConversation('fixture-conversation');
         t.after(() => child.terminate());
         await assert.rejects(child.write(Buffer.from('unchecked')), /only its frozen input/);
         await assert.rejects(child.writeFrozenInput(), /prepared native input is not recorded/);
@@ -515,9 +529,17 @@ test(
       roleId: 'member',
       profileProjectRoot: root,
       profileOwner: { userId: 'owner', threadId: 'thread' },
+      onNativeBound(listener: (id: string) => Promise<void>) {
+        bindConversation = listener;
+      },
       accountEnv: { FIXTURE_CREDENTIAL: 'exact-fixture-secret', FIXTURE_UNUSED: 'unused' },
       nativeMcp: {
-        callbackEnv: {},
+        callbackEnv: {
+          CAT_CAFE_THREAD_ID: 'thread',
+          CAT_CAFE_CAT_ID: 'member',
+          CAT_CAFE_INVOCATION_ID: 'one',
+          CAT_CAFE_CALLBACK_TOKEN: 'fixture-callback-only',
+        },
         frozenNativeMcpConfig: {
           servers: {},
           source: 'fallback',
@@ -539,6 +561,8 @@ test(
     for (const sessionId of ['first', 'second']) {
       await transport('startTurn', { sessionId, prompt: 'quoted "input"\n猫' }, lifetime, context);
       await transport('release', { sessionId }, lifetime);
+      assert.deepEqual(await readdir(join(homes.at(-1)!, '.launches')), []);
+      bindConversation = undefined;
     }
     assert.equal(homes.length, 2);
     assert.equal(homes[0], homes[1]);

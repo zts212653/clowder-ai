@@ -478,6 +478,10 @@ export function createAgentAdapterV2Access(
               });
             };
             const legacyCarrier = plannedTransport ? undefined : nativeSession;
+            const leasedTurn = memberPlans?.some(
+              ({ executable }) =>
+                executable.source === 'packageNode' && executable.nativeInput?.profileLease !== undefined,
+            );
             const provider: HostSessionImplementation = legacyCarrier?.createProvider(
               catId,
               lifetime,
@@ -562,13 +566,15 @@ export function createAgentAdapterV2Access(
               get contextIdentity() {
                 return lifetime.aborted ? undefined : contextIdentity;
               },
-              ...(sessionLifetime ? { sessionLifetime } : {}),
+              ...(leasedTurn ? { sessionLifetime: 'turn' as const } : sessionLifetime ? { sessionLifetime } : {}),
               ...(supportsToolExecutionPolicy
                 ? { supportsToolExecutionPolicy }
                 : managed?.readOnly
                   ? { supportsToolExecutionPolicy: ({ mode }) => !lifetime.aborted && mode === 'read_only' }
                   : {}),
-              ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
+              ...(leasedTurn || (sessionLifetime === 'turn' && windowsProviderHosts === true)
+                ? { windowsProviderHosts: true as const }
+                : {}),
               get codexWatcherModes() {
                 return codexWatcherModesFor?.(catId);
               },
