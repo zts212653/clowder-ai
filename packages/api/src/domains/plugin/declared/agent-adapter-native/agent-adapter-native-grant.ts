@@ -34,15 +34,14 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (!grant) return;
   const { action, catId, localSession } = request;
   if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
-    const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime['localSessions']>> = {
-      claude: () => grantClaudeLocalSessions(catId, localSession),
+    const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime | undefined>> = {
+      claude: () => ({ localSessions: grantClaudeLocalSessions(catId, localSession) }),
       codex: () => grantCodexLocalSessions(catId, localSession),
-      opencode: () => grantOpenCodeLocalSessions(catId, localSession),
-      dsh: () => grantDshLocalSessions(request),
-      agy: () => grantSavedAgyLocalSessions(request)?.localSessions,
+      opencode: () => ({ localSessions: grantOpenCodeLocalSessions(catId, localSession) }),
+      dsh: () => ({ localSessions: grantDshLocalSessions(request) }),
+      agy: () => grantSavedAgyLocalSessions(request),
     };
-    const localSessions = histories[grant.command]?.();
-    return localSessions ? { localSessions } : undefined;
+    return histories[grant.command]?.();
   }
   if (grant.command === 'dsh') return grantAgentAdapterDshCli(request) ?? grantAgentAdapterDshDesktopStdio(request);
 

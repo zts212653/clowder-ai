@@ -13,10 +13,6 @@ import {
 import { codexManagedLaunchArgs } from '../config/codex-managed-launch.js';
 import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
-import {
-  type CodexAppServerNativeRpcClient,
-  runCodexAppServerInitializedRpc,
-} from '../domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import { bindCodexAccountConfiguration } from '../domains/cats/services/agents/providers/codex-app-server-account-configuration.js';
 import {
   createDirectAgentCarrierSession,
@@ -37,17 +33,6 @@ export function resolveClaudeLocalHistoryRoot(
   const root = env.CLAUDE_CONFIG_DIR ?? (native ? (process.env.CLAUDE_CONFIG_DIR ?? join(home, '.claude')) : undefined);
   if (root !== undefined && !isAbsolute(root)) throw new Error('Claude Code config directory must be absolute');
   return root;
-}
-
-/** Compatibility for installed official Codex adapters without the optional local history operations. */
-export async function readCodexLocalHistory<T>(
-  config: CatConfig,
-  input: LocalSessionReadInput,
-  run: (client: CodexAppServerNativeRpcClient) => Promise<T>,
-): Promise<T> {
-  const signal = AbortSignal.timeout(input.timeoutMs);
-  const wire = await openScopedCodexAppServerWire(config, input, signal);
-  return runCodexAppServerInitializedRpc({ wire, signal, timeoutMs: input.timeoutMs, run });
 }
 
 /** Open the caller's already-admitted member account and working directory. */

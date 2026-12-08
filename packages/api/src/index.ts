@@ -7841,17 +7841,6 @@ async function initializeApi(
     account?.authType === 'api_key' &&
     Boolean(account.baseUrl) &&
     !codexApiSharesConversationState(account.authType, account.baseUrl);
-  const resolveCodexHistoryFallback = async (config: CatConfig) => {
-    const implementation = agentRegistry.get(config.id).implementationSnapshot?.();
-    const ref = parsePluginAgentRef(implementation?.key ?? '');
-    if (
-      ref &&
-      ref.pluginId !== codexAdapter.pluginId &&
-      !matchesRuntimeOfficialAgentProvider(implementation?.key, codexV2F322RoleRef)
-    )
-      throw new Error('The selected adapter does not support local session history');
-    return import('./routes/local-session-readers.js');
-  };
   const captureLocalImportBinding = async (input: { catId: CatId; threadId: string; userId: string }) => {
     const { captureImportedSessionBinding } = await import(
       './domains/cats/services/agents/invocation/import-execution-boundary.js'
@@ -7928,16 +7917,7 @@ async function initializeApi(
       const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
       return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
     }
-    if (!service || !scope) throw new Error('Session tool unavailable');
-    const [{ readCodexLocalHistory }, { inspectCodexImportSession }] = await Promise.all([
-      resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
-    ]);
-    const metadata = await readCodexLocalHistory(catConfig, scope, (client) =>
-      inspectCodexImportSession(client, sessionId),
-    );
-    const { realpath } = await import('node:fs/promises');
-    return { ...metadata, projectPath: await realpath(metadata.projectPath) };
+    throw new Error('Session tool unavailable');
   };
 
   const listLocalSessions = async (catId: string, limit: number) => {
@@ -7961,7 +7941,7 @@ async function initializeApi(
       const root = resolveClaudeLocalHistoryRoot(catConfig, resolveLocalSessionScope(catConfig).account);
       return root === undefined ? { sessions: [], limited: false } : readClaudeRecentSessionIndex(limit, root);
     }
-    if (!list && (!service || catConfig.clientId !== 'openai')) throw new Error('Session tool unavailable');
+    if (!list) throw new Error('Session tool unavailable');
     const scope = resolveLocalSessionScope(catConfig);
     if (usesLegacyCodexGateway(catConfig, scope.account)) {
       const { resolveDefaultThreadWorkspace } = await import(
@@ -7971,12 +7951,7 @@ async function initializeApi(
       if (!workspace.ok) throw new Error('Default workspace unavailable');
       scope.cwd = workspace.path;
     }
-    if (list) return list({ ...scope, limit });
-    const [{ readCodexLocalHistory }, { listCodexImportSessions }] = await Promise.all([
-      resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
-    ]);
-    return readCodexLocalHistory(catConfig, scope, (client) => listCodexImportSessions(client, limit));
+    return list({ ...scope, limit });
   };
 
   // Session chain (F24)

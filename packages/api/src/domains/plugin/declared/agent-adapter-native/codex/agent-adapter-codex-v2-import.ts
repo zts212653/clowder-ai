@@ -5,15 +5,13 @@ import { link, lstat, mkdir, open, opendir, realpath, unlink } from 'node:fs/pro
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { catRegistry, humanSessionFirstLine, isLocalSessionId } from '@cat-cafe/shared';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { resolveCodexApiExecutionHome } from '../../../../../config/codex-account-launch.js';
-import { readCodexLocalHistory } from '../../../../../routes/local-session-readers.js';
+import { openScopedCodexAppServerWire } from '../../../../../routes/local-session-readers.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
-import {
-  inspectCodexImportSession,
-  listCodexImportSessions,
-} from '../../../../cats/services/session/import/CodexLocalSessionSource.js';
+import { runCodexAppServerControl } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
@@ -299,25 +297,15 @@ export async function prepareCodexV2CustomImport(input: {
   }
 }
 
-export function grantCodexLocalSessions(catId: string, scope: LocalSessionReadInput) {
+export function grantCodexLocalSessions(catId: string, scope: LocalSessionReadInput): AgentAdapterNativeRuntime {
   const config = catRegistry.tryGet(catId)?.config;
   if (config?.clientId !== 'openai' || (config.carrier !== 'cli' && config.carrier !== 'app_server'))
     throw new Error('Codex local history is outside the selected member');
   return {
-    async list(limit: number, signal: AbortSignal) {
+    async withControlConnection(signal, run) {
       signal.throwIfAborted();
-      const result = await readCodexLocalHistory(config, scope, (client) => listCodexImportSessions(client, limit));
-      signal.throwIfAborted();
-      return result;
-    },
-    async inspect(sessionId: string, signal: AbortSignal) {
-      signal.throwIfAborted();
-      if (!isLocalSessionId('openai', sessionId)) throw new Error('Invalid Codex session ID');
-      const result = await readCodexLocalHistory(config, scope, (client) =>
-        inspectCodexImportSession(client, sessionId),
-      );
-      signal.throwIfAborted();
-      return result;
+      const wire = await openScopedCodexAppServerWire(config, scope, signal);
+      return runCodexAppServerControl({ wire, signal, timeoutMs: scope.timeoutMs }, run);
     },
   };
 }

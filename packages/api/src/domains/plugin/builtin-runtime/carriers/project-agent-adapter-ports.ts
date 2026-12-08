@@ -21,6 +21,10 @@ export function projectAgentAdapterPorts(
   const inspect = native.inspect?.bind(native);
   if (action === 'detect') return inspect ? { inspect: (requested) => inspect(scopedSignal(requested)) } : undefined;
 
+  const withConnection = native.withControlConnection?.bind(native);
+  if (withConnection && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
+    return { withControlConnection: (requested, run) => withConnection(scopedSignal(requested), run) };
+  }
   if (action === 'listLocalSessions') {
     const list = native.localSessions?.list?.bind(native.localSessions);
     return list ? { localSessions: { list: (limit, requested) => list(limit, scopedSignal(requested)) } } : undefined;
@@ -42,7 +46,6 @@ export function projectAgentAdapterPorts(
     'clientId' in entry &&
     entry.operations.includes(action)
   ) {
-    const withConnection = native.withControlConnection?.bind(native);
     if (withConnection)
       return {
         withControlConnection: (requested, run, listener) => withConnection(scopedSignal(requested), run, listener),

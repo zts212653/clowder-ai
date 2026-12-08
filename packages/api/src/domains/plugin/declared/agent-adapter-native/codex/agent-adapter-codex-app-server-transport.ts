@@ -827,9 +827,7 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
         case 'listLocalSessions':
         case 'inspectLocalSession':
           if (context?.action !== action || !context.roleId) rejected('local history is outside the selected member');
-          return invokeModule(action, params, signal, {
-            localSessions: grantCodexLocalSessions(context.roleId, context.localSession),
-          });
+          return invokeModule(action, params, signal, grantCodexLocalSessions(context.roleId, context.localSession));
       }
       return invokeModule(action, params, signal);
     };
