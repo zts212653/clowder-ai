@@ -8,8 +8,8 @@ import {
 } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { openCodeDataAuthority } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
-import { resolveOpenCodeDbCandidates } from '../../agents/providers/opencode-recovery.js';
 import type { LocalSessionMetadata } from '../../types.js';
+import { resolveOpenCodeDbCandidates } from './OpenCodeDbCandidates.js';
 
 export interface OpenCodeLocalSessionList {
   sessions: (LocalSessionMetadata & { recentPrompt?: string })[];

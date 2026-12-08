@@ -61,7 +61,7 @@ export const agentAdapterLaunchPlanSchema = z
             workspaceInstructions: packagePath.optional(),
             secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-plugin\.mjs$/.test(path)).optional(),
             nativePathEnvironment: z
-              .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$/))
+              .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))
               .max(8)
               .optional(),
             configuredProfile: z
