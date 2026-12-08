@@ -1,21 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
-import { settleResponseFromDraft } from '../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
+import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
+import { settleResponseFromDraft } from '../../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
 import {
   finalizeCodexStream,
   transformCodexEvent,
-} from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
-import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
-import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
-import { projectSessionEvent } from '../dist/domains/cats/services/agents/session-contract/event-projection.js';
-import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
-import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { RedisDraftStore } from '../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
-import { commitCompletedResponseAndEnqueueA2ATargets } from '../dist/routes/callback-a2a-trigger.js';
-import { HashRedis } from './helpers/f322-draft-redis.mjs';
-import { subexecutionReadbackFrames } from './helpers/f322-subexecution-readback.mjs';
-import { appendTestLifecycleResponseSource } from './helpers/message-from-fixtures.js';
+} from '../../dist/domains/cats/services/agents/providers/codex-event-transform.js';
+import { routeParallel } from '../../dist/domains/cats/services/agents/routing/route-parallel.js';
+import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
+import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';
+import { InMemoryTurnExecutionStore } from '../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { RedisDraftStore } from '../../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
+import { commitCompletedResponseAndEnqueueA2ATargets } from '../../dist/routes/callback-a2a-trigger.js';
+import { HashRedis } from '../helpers/f322-draft-redis.mjs';
+import { subexecutionReadbackFrames } from '../helpers/f322-subexecution-readback.mjs';
+import { appendTestLifecycleResponseSource } from '../helpers/message-from-fixtures.js';
 
 function fixture(realProducer = false, childFrames = [], childBeforeText = false, legacyFrames = [], cat = 'codex') {
   const records = [],

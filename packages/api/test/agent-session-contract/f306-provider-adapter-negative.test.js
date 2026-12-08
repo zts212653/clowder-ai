@@ -3,8 +3,8 @@ import { test } from 'node:test';
 
 const [{ isProviderSemanticEvent }, { parseAgyStreamJsonLine }, acp] = await Promise.all([
   import('@cat-cafe/shared'),
-  import('../dist/domains/cats/services/agents/providers/agy-stream-json-parser.js'),
-  import('../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'),
+  import('../../dist/domains/cats/services/agents/providers/agy-stream-json-parser.js'),
+  import('../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'),
 ]);
 
 const catId = 'codex';

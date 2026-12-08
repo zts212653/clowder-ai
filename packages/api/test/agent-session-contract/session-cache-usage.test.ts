@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentAdapterV2EventSchema } from '@clowder-ai/agent-contract';
-import { mergeTokenUsage } from '../src/domains/cats/services/types.js';
+import { mergeTokenUsage } from '../../src/domains/cats/services/types.js';
 
 test('declared Worker cache tiers survive turn usage validation and Host merge', () => {
   const first = agentAdapterV2EventSchema.parse({

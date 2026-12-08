@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CodexAppServerClient } from '../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
+import { CodexAppServerClient } from '../../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
 import {
   classifyCodexProtocolItem,
   classifyCodexSafeBoundary,
-} from '../dist/domains/cats/services/agents/providers/codex-app-server-boundary.js';
-import { FreshnessAttentionEventLog } from '../dist/domains/cats/services/freshness/FreshnessAttentionEventLog.js';
-import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { buildTmuxAgentCarrierPaneCommand } from '../dist/domains/terminal/tmux-agent-carrier-session.js';
-import { buildProviderNativeFreshnessCoverage } from '../dist/infrastructure/harness-eval/freshness/provider-native-freshness-coverage.js';
+} from '../../dist/domains/cats/services/agents/providers/codex-app-server-boundary.js';
+import { FreshnessAttentionEventLog } from '../../dist/domains/cats/services/freshness/FreshnessAttentionEventLog.js';
+import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { buildTmuxAgentCarrierPaneCommand } from '../../dist/domains/terminal/tmux-agent-carrier-session.js';
+import { buildProviderNativeFreshnessCoverage } from '../../dist/infrastructure/harness-eval/freshness/provider-native-freshness-coverage.js';
 
 class AsyncInbox {
   #values = [];

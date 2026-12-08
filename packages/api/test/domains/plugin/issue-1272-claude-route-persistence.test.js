@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const CAT = 'opus';
 
@@ -96,7 +96,7 @@ function createMockDeps(service, appendCalls) {
 }
 
 test('#1272: Claude live final text and refreshed persisted message contain one streamed body', async (t) => {
-  const { routeSerial } = await import('../dist/domains/cats/services/agents/routing/route-serial.js');
+  const { routeSerial } = await import('../../../dist/domains/cats/services/agents/routing/route-serial.js');
   const appendCalls = [];
   const deps = createMockDeps(await createClaudeEventService(t), appendCalls);
 
