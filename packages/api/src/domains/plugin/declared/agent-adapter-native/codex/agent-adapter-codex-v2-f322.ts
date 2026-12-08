@@ -1,6 +1,11 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
+import {
+  type AgentAdapterControlObserver,
+  type AgentAdapterReviewSnapshot,
+  agentAdapterReviewSnapshot,
+} from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
@@ -21,7 +26,6 @@ import {
   runCodexAppServerInitializedRpc,
   runCodexAppServerNativeRpc,
 } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
-import { requestCodexAppServerReview } from '../../../../cats/services/agents/providers/CodexAppServerReviewControl.js';
 import type {
   AgentCarrierSession,
   AgentService,
@@ -32,6 +36,7 @@ import type {
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
+import { requestAuthorizedCodexReview } from './agent-adapter-codex-review-grant.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
 
 export { grantCodexLocalSessions } from './agent-adapter-codex-v2-import.js';
@@ -399,14 +404,12 @@ async function runCodexNativeControl<T>(
   return result;
 }
 
-type ControlObserver = (event: unknown) => boolean | Promise<boolean>;
-
 export function requestAuthorizedCodexCompaction(
   wire: AgentCarrierSession,
   sessionId: string,
   timeoutMs: number,
   signal: AbortSignal,
-  observe: ControlObserver,
+  observe: AgentAdapterControlObserver,
 ): Promise<void> {
   let startRequested = false;
   let resolveTerminal!: () => void;
@@ -420,7 +423,8 @@ export function requestAuthorizedCodexCompaction(
     void Promise.resolve()
       .then(() => observe(event))
       .then((done) => {
-        if (done === true) resolveTerminal();
+        if (typeof done !== 'boolean') rejectTerminal(new Error('authoritative_compaction_response_invalid'));
+        else if (done) resolveTerminal();
       }, rejectTerminal);
   };
   return runCodexAppServerNativeRpc({
@@ -627,11 +631,11 @@ export function codexNativeControlsFor(
   | 'requestNativeCapabilitySource'
 > {
   const dispatch = async <Result>(
-    operation: 'goal' | 'compact' | 'capabilitySource' | 'status' | 'fork',
+    operation: 'goal' | 'compact' | 'capabilitySource' | 'status' | 'fork' | 'review',
     timeoutMs: number,
     params: { sessionId: string; action?: ProviderNativeGoalRequest['action'] },
     receipt: z.ZodType<Result>,
-    execute: (signal: AbortSignal, observe?: ControlObserver) => Promise<unknown>,
+    execute: (signal: AbortSignal, observe?: AgentAdapterControlObserver) => Promise<unknown>,
   ): Promise<Result> => {
     const finished = new AbortController();
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), finished.signal]);
@@ -745,16 +749,45 @@ export function codexNativeControlsFor(
         throw new Error('authoritative_native_fork_response_invalid');
       return result;
     },
-    requestNativeReview: (input) =>
-      runCodexNativeControl(catId, input, (wire) =>
-        requestCodexAppServerReview({
-          wire,
-          threadId: input.sessionId,
-          timeoutMs: input.timeoutMs,
-          request: input.request,
-          onUpdate: input.onUpdate,
-        }),
-      ),
+    async requestNativeReview(input) {
+      const { sessionId, timeoutMs, request, onUpdate } = input;
+      let authorized: AgentAdapterReviewSnapshot | undefined;
+      const result = await dispatch(
+        'review',
+        timeoutMs,
+        { sessionId },
+        agentAdapterReviewSnapshot,
+        (signal, observe) => {
+          if (!observe) throw new Error('authoritative_native_review_scope_unavailable');
+          return runCodexNativeControl(
+            catId,
+            input,
+            async (wire) => {
+              authorized = await requestAuthorizedCodexReview({
+                wire,
+                sessionId,
+                timeoutMs,
+                request,
+                signal,
+                observe,
+                onUpdate,
+              });
+              return authorized;
+            },
+            signal,
+          );
+        },
+      );
+      if (
+        !authorized ||
+        result.runtimeSessionId !== sessionId ||
+        result.reviewThreadId !== authorized.reviewThreadId ||
+        result.turnId !== authorized.turnId ||
+        result.status !== authorized.status
+      )
+        throw new Error('authoritative_native_review_response_invalid');
+      return authorized;
+    },
     async requestNativeGoal(input) {
       const { sessionId, request, timeoutMs } = input;
       const result = await dispatch('goal', timeoutMs, { sessionId, action: request.action }, goalReceipt, (signal) =>
