@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   CODEX_CAPACITY_RECOVERY_CONTEXT,
   createCodexAppServerObservation,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
+} from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
 
 const threadId = 'owned-thread';
 const originalPrompt = 'Original prompt is delivered once.';

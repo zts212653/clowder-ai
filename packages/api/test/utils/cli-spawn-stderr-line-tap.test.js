@@ -10,8 +10,8 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 
-const { spawnCli, isCliError, STDERR_BUFFER_MAX_CHARS } = await import('../dist/utils/cli-spawn.js');
-const { createStderrTail } = await import('../dist/utils/stderr-tail.js');
+const { spawnCli, isCliError, STDERR_BUFFER_MAX_CHARS } = await import('../../dist/utils/cli-spawn.js');
+const { createStderrTail } = await import('../../dist/utils/stderr-tail.js');
 
 function createMockProcess() {
   const stdout = new PassThrough();
