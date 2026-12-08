@@ -3,63 +3,66 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterFileResource } from '@clowder-ai/agent-contract';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
-import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
-import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
-import { codexGatewayProfileIdentity } from '../../../../../config/codex-execution-account.js';
-import { codexV2OAuthBindings } from '../../../../../config/native-accounts/codex-app-server-history-owner.js';
-import {
-  openCodexGatewaySession,
-  resolveCodexV2Gateway,
-} from '../../../../../config/native-accounts/codex-gateway-session.js';
-import { readCodexV2OAuthScope } from '../../../../../config/native-accounts/codex-managed-app-server-scope.js';
-import {
-  captureOrdinaryCodexOptions,
-  ordinaryCodexRole,
-  planOrdinaryCodexProcess,
-  readOrdinaryCodexScope,
-} from '../../../../../config/native-accounts/codex-ordinary-launch.js';
-import {
-  planCodexV2LiveProcess,
-  planCodexV2WatcherProcess,
-  readCodexV2LiveScope,
-  readCodexV2WatcherScope,
-} from '../../../../../config/native-accounts/codex-restricted-app-server-profile.js';
-import {
-  grantCodexLocalSessions,
-  withSelectedCodexControlAccount,
-} from '../../../../../routes/local-session-readers.js';
-import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
-import { sameCodexAccountProxyEnvironment } from '../../../../../utils/codex-network-environment.js';
-import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
-import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/invocation/github-write-routing.js';
-import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
-import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
-import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
+import { appendCatCafeGithubWriteRouting } from '../../domains/cats/services/agents/invocation/github-write-routing.js';
+import type { PreparedProviderRequestV1 } from '../../domains/cats/services/types.js';
+import { createLiveCompanionWorkerPort } from '../../domains/concierge/live/companion/live-companion-worker-port.js';
+import type { LiveRunPort } from '../../domains/concierge/live/live-native-port.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
   watcherPanelTurnPort,
   watcherTurnPort,
-} from '../../../../concierge/watcher/watcher-adapter-ports.js';
-import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import type { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
-import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
-import { agentProfileKey, refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
+} from '../../domains/concierge/watcher/watcher-adapter-ports.js';
+import type { ResolveAgentAdapterV2Transport } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import type { createAgentGeneratedImagePort } from '../../domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
+import { createAgentInteractionPort } from '../../domains/plugin/declared/agent-adapter/agent-interaction-port.js';
+import {
+  agentProfileKey,
+  refuseAgentLaunch as rejected,
+} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import {
   createAgentOpeningProcess,
   createRetainedAgentTransport,
   finishAgentOpening,
   openDeclaredAgentConnection,
   type RetainedAgentSessions,
-} from '../../agent-adapter/agent-opening-process.js';
-import { invokeRetainedAgentTurn } from '../../agent-adapter/agent-turn-resources.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
-import { createProcessNativeControls } from '../../agent-adapter/declared-native-controls.js';
-import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
-import { codexAdapter, codexV2OAuthRoleRef, hasCodexAppServerBinding } from '../../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-
+} from '../../domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { invokeRetainedAgentTurn } from '../../domains/plugin/declared/agent-adapter/agent-turn-resources.js';
+import {
+  boundCatalogProbe,
+  createDeclaredCatalogReader,
+} from '../../domains/plugin/declared/agent-adapter/declared-catalog-reader.js';
+import { createProcessNativeControls } from '../../domains/plugin/declared/agent-adapter/declared-native-controls.js';
+import { isVerifiedAgentArchive } from '../../domains/plugin/declared/agent-adapter/verified-agent-archive.js';
+import {
+  codexAdapter,
+  codexV2OAuthRoleRef,
+  hasCodexAppServerBinding,
+} from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
+import { grantCodexLocalSessions, withSelectedCodexControlAccount } from '../../routes/local-session-readers.js';
+import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
+import { sameCodexAccountProxyEnvironment } from '../../utils/codex-network-environment.js';
+import { windowsProviderHostScopeFor } from '../../utils/windows-provider-host.js';
+import { resolveByAccountRef, validateRuntimeProviderBinding } from '../account-resolver.js';
+import { AccountStoreVerdictError } from '../account-store-format.js';
+import { isCatAvailable } from '../cat-config-loader.js';
+import { codexGatewayProfileIdentity } from '../codex-execution-account.js';
+import { codexV2OAuthBindings } from './codex-app-server-history-owner.js';
+import { openCodexGatewaySession, resolveCodexV2Gateway } from './codex-gateway-session.js';
+import { readCodexV2OAuthScope } from './codex-managed-app-server-scope.js';
+import {
+  captureOrdinaryCodexOptions,
+  ordinaryCodexRole,
+  planOrdinaryCodexProcess,
+  readOrdinaryCodexScope,
+} from './codex-ordinary-launch.js';
+import {
+  planCodexV2LiveProcess,
+  planCodexV2WatcherProcess,
+  readCodexV2LiveScope,
+  readCodexV2WatcherScope,
+} from './codex-restricted-app-server-profile.js';
 
 const memberRef = codexV2OAuthRoleRef;
 
@@ -82,8 +85,6 @@ function codexWatcherModesFor(catId: string) {
   if (
     !role ||
     !hasCodexAppServerBinding(role) ||
-    role.clientId !== 'openai' ||
-    role.carrier !== 'app_server' ||
     role.configurationSource !== 'managed_account' ||
     !role.accountRef ||
     role.mcpSupport !== false ||

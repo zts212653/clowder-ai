@@ -11,7 +11,7 @@ import {
   readCodexV2LiveScope,
 } from '../../../src/config/native-accounts/codex-restricted-app-server-profile.js';
 import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 

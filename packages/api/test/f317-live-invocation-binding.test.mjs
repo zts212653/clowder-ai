@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { invokeSingleCat } from '../src/domains/cats/services/agents/invocation/invoke-single-cat.ts';
-import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.ts';
+import { createCodexAppServerTransport } from '../src/config/native-accounts/codex-app-server-session.ts';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 let directory;

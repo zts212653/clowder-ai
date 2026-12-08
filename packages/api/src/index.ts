@@ -5802,7 +5802,7 @@ async function initializeApi(
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
   const [codexV2, { createAgentAdapterRemoteTransportResolver }] = await Promise.all([
-    import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'),
+    import('./config/native-accounts/codex-app-server-session.js'),
     import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
   ]);
   const resolveCodexV2Transport = codexV2.createCodexAppServerTransport();

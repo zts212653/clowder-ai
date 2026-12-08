@@ -10,7 +10,7 @@ import {
   readCodexV2WatcherScope,
 } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
 import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 

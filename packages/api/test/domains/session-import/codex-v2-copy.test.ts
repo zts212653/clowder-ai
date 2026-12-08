@@ -28,7 +28,7 @@ import {
   inspectLegacyHistory,
   prepareLegacyHistoryImport,
 } from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
-import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,

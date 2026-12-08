@@ -9,7 +9,7 @@ import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 for (const followup of [false, true]) {

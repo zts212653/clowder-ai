@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseAgentAdapterDeclaration } from '@clowder-ai/agent-contract';
-import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
 import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 test('verified packaged catalog inputs follow each tool home and the exact Claude workspace', async (t) => {

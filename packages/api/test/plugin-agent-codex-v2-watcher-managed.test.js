@@ -23,7 +23,7 @@ const digest = (value) => createHash('sha256').update(JSON.stringify(value)).dig
 const fixture = Symbol.for('clowder.test.watcher-managed-oauth');
 const windows = { skip: process.platform !== 'win32' };
 const canaryUrl = new URL(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
+  '../dist/config/native-accounts/codex-app-server-session.js',
   import.meta.url,
 );
 

@@ -1,5 +1,5 @@
 import { runCodexAppServerControl } from './codex-control-rpc.js';
-import { createCodexAppServerTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../dist/config/native-accounts/codex-app-server-session.js';
 import { setupBundledOfficialAgentRuntime } from './bundled-official-agent-runtime.js';
 
 export async function setupCodexNativeControls(t) {

@@ -9,7 +9,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../dist/config/codex-cli.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../dist/config/native-accounts/codex-ordinary-native-profile.js';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,

@@ -5,37 +5,6 @@ import ts from 'typescript';
 
 const apiSource = 'packages/api/src';
 const nativeSource = `${apiSource}/domains/plugin/declared/agent-adapter-native/`;
-// Carry the existing launch compatibility code through the cutover. New agent ports belong in
-// the protocol-neutral adapter layer. Remove entries as the compatibility code moves out.
-const existingNativeLaunchModules = new Set([
-  'agent-adapter-acp-runtime.ts',
-  'agent-adapter-agy-acp-grant.ts',
-  'agent-adapter-agy-native-grant.ts',
-  'agent-adapter-agy-saved-recovery.ts',
-  'agent-adapter-kimi-acp-grant.ts',
-  'agent-adapter-kimi-native-grant.ts',
-  'agent-adapter-kimi-standard-acp-grant.ts',
-  'agent-adapter-native-process.ts',
-  'agent-adapter-opencode-acp-grant.ts',
-  'agent-adapter-opencode-run-json-transport.ts',
-  'agent-adapter-platform-process.ts',
-  'claude/agent-adapter-claude-catalog-settings.ts',
-  'claude/agent-adapter-claude-executable.ts',
-  'claude/agent-adapter-claude-native-profile-transport.ts',
-  'claude/agent-adapter-claude-sdk-transport.ts',
-  'codex/agent-adapter-codex-app-server-transport.ts',
-  'codex/agent-adapter-codex-cli-context.ts',
-  'codex/agent-adapter-codex-v2-f322.ts',
-  'declared-catalog-reader.ts',
-  'dsh/agent-adapter-dsh-acp-client.ts',
-  'dsh/agent-adapter-dsh-cli-grant.ts',
-  'dsh/agent-adapter-dsh-native-grant.ts',
-  'kimi-adapter-account.ts',
-  'kimi-workspace-mcp.ts',
-  'kimi-workspace-write.ts',
-  'kimi/kimi-effort.ts',
-  'opencode-run-json-execution.ts',
-]);
 const retiredWorker = 'domains/plugin/agent-access';
 const retiredModule = new RegExp(
   String.raw`(?:^|/)(?:${[
@@ -68,10 +37,7 @@ export function findLegacyProviderImports(repoRoot) {
   for (const entry of files) {
     const path = join(entry.parentPath, entry.name);
     const repoPath = relative(repoRoot, path).split(sep).join('/');
-    if (
-      repoPath.toLowerCase().startsWith(nativeSource) &&
-      !existingNativeLaunchModules.has(repoPath.slice(nativeSource.length))
-    ) {
+    if (repoPath.toLowerCase().startsWith(nativeSource)) {
       violations.push(`${repoPath} adds native launch compatibility code`);
     }
     if (!/\.[cm]?[jt]sx?$/.test(entry.name)) continue;

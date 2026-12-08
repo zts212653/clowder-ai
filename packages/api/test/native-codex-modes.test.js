@@ -10,7 +10,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { environmentFixture, nativeId, readReceipts } from './helpers/issue-1666-codex-environment-fixture.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';

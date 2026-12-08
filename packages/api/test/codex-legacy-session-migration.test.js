@@ -246,8 +246,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
   t.mock.method(catRegistry, 'tryGet', () => ({
     config: { clientId: 'openai', carrier: 'app_server', configurationSource: 'native_tool', agentProvider: roleRef },
   }));
-  const nativeDir = '../dist/domains/plugin/declared/agent-adapter-native/codex/';
-  const { createCodexAppServerTransport } = await import(nativeDir + 'agent-adapter-codex-app-server-transport.js');
+  const { createCodexAppServerTransport } = await import('../dist/config/native-accounts/codex-app-server-session.js');
   const { canRecoverOrdinaryCodexHistory, readOrdinaryCodexScope } = await import(
     '../dist/config/native-accounts/codex-ordinary-launch.js'
   );

@@ -9,7 +9,7 @@ import {
   watcherPanelTurnPort,
   watcherTurnPort,
 } from '../dist/domains/concierge/watcher/watcher-adapter-ports.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
