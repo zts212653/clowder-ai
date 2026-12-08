@@ -62,7 +62,6 @@ export interface FrozenExecutionBinding {
   readonly hostExecutionBoundary?: Readonly<NonNullable<SessionRecord['hostExecutionBoundary']>>;
   readonly implementation?: ReturnType<NonNullable<AgentService['implementationSnapshot']>>;
   readonly sharedMcpLaunch?: Readonly<{ transport: string; context?: SharedInvocationContext }>;
-  readonly openCodeMcpConfig?: import('../providers/opencode-config-writer.js').OpenCodeMcpConfigPlan;
   readonly accountEnv?: Record<string, string>;
   readonly providerOptions?: Readonly<
     Pick<

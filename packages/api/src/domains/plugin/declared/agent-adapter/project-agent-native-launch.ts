@@ -72,9 +72,6 @@ export function projectNativeLaunch(
     ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
     workingDirectory: options.workingDirectory,
     executionPreferences: options.executionPreferences,
-    ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
-      ? { openCodeInstructionsConfig: options.callbackEnv.OPENCODE_CONFIG }
-      : {}),
     ...(images?.length
       ? {
           messageImageInput: {
