@@ -17,10 +17,8 @@
 @media (max-width: 640px) {
   .g-shell.app, .g-shell.app.no-nav { grid-template-columns: minmax(0, 1fr); }
   .g-shell .split.has-panel .panel, .g-shell .split.wide .panel { width: 100vw; }
-  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像，在跑的那只头像外面加一圈信号色（不然这一屏看不出有猫在跑）；
-     中间那段弹性空白让给标题 */
+  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像（谁在跑看头像外面那一圈，见 g4-pages.css）；中间那段弹性空白让给标题 */
   .g-shell .chat-head .cafe-people > .cafe-ellip { display: none; }
-  .g-shell .chat-head .cafe-people .avatar[data-live] { outline: 1.5px solid var(--info); outline-offset: 1px; }
   .g-shell .chat-head > .cells-flex { flex-grow: 0; }
 }
 

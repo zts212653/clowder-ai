@@ -23,6 +23,10 @@
    头顶到耳尖有余量，不伤耳朵。只管主题自带的照片，自己上传的头像不动 */
 :root[data-look="graphite"] .avatar[data-img][style*="/assets/portrait."]::before { background-size: 110%; background-position: 50% 20%; }
 
+/* 正在跑的头像外面有一圈（.avatar.run，默认主题画的），颜色取这只猫的名字色——石墨里名字色是灰的，那一圈就看不出来。
+   在跑是状态，用信号色。（所有成员头像都带 data-live，那是「这是谁」；在跑的才有 .run） */
+:root[data-look="graphite"] .avatar.run { --name-1: var(--info); --name-2: var(--info); --name-3: var(--info); --name-4: var(--info); --name-5: var(--info); --name-6: var(--info); }
+
 /* ── 身份色 ── */
 /* 名字不上色：色板里六个名字色是同一种灰。消息刻度和回放时间线是靠颜色分辨「这一条是谁说的」，在那里改用六个色调 */
 :root[data-look="graphite"] :is(.cafe-mini, .rp-scrub) { --name-1: var(--tint-1); --name-2: var(--tint-2); --name-3: var(--tint-3); --name-4: var(--tint-4); --name-5: var(--tint-5); --name-6: var(--tint-6); }

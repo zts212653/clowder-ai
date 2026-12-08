@@ -66,6 +66,8 @@
   .g-shell .yn-empty-item .yn-empty-desc { position: absolute; z-index: var(--z-raised); top: calc(100% + 4px); left: 0; box-sizing: border-box; max-width: 100%; padding: 4px 8px; border-radius: var(--r-s);
     background: var(--bg-raised); box-shadow: var(--yn-shadow-pill); color: var(--fg-muted); white-space: normal; text-align: left; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast); }
   .g-shell .yn-empty-item:is(:hover, :focus-visible) .yn-empty-desc { opacity: 1; }
+  /* 指着的那张卡片整个抬一层：默认主题让它悬停时上移 1px，这会把说明圈在卡片自己的层里，被下一行的卡片盖住 */
+  .g-shell .yn-empty-item:is(:hover, :focus-visible) { z-index: var(--z-raised); }
 
   /* 可排序的行：拖动手柄 */
   .g-shell .lr .lr-grip { opacity: 0; transition: opacity var(--dur-fast); }

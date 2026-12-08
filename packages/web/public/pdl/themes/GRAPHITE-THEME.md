@@ -31,7 +31,7 @@
 | 选中的筛选项、菜单项 | 蓝色 | 墨色；筛选胶囊选中的那个是实心的 |
 | 悬停和键盘焦点 | 图标按钮悬停变强调色；没有焦点框 | 图标按钮悬停有底色；键盘走到的东西有一圈焦点环 |
 | 终端 | 暖棕的深底 | 冷灰的深底（浅色模式下也是深底） |
-| 头像 | 卡通头像 | 八个品种各一张照片，一圈细线收边；自己上传的头像不动 |
+| 头像 | 卡通头像；在跑时外面一圈是这只猫的名字色 | 八个品种各一张照片，一圈细线收边；自己上传的头像不动；在跑时那一圈是信号色 |
 | 字体 | Inter + 思源黑体 | Geist + 系统中文字体 |
 | 额度 | 「额度」 | 「猫粮」（只改中文） |
 
@@ -86,7 +86,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 
 脚本管不到的这几样要自己过一遍：
 
-- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-pin` `.lr-sub` `.yn-run-phrase` `.yn-trow-pending` `.badge.count` `.msg-meta-start` `.vw-meta` `.mention` `.cafe-latest` `.cnote` `.cafe-mini` `.rp-scrub` `.cafe-people` `.cells-flex` `.picker-value` `.avatar` `.group` `.group.bars` `.chip` `.btn-icon` `.yn-empty-item` `.yn-empty-desc` `.theme-dot` `.inbox`，以及 `#st-layout`、`#yn-sec-top-tools`、`#yn-sec-monitored`、`#yn-sec-standby`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-act="searchOpen"]`、`[data-act="pdlThemeUse"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
+- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-pin` `.lr-sub` `.yn-run-phrase` `.yn-trow-pending` `.badge.count` `.msg-meta-start` `.vw-meta` `.mention` `.cafe-latest` `.cnote` `.cafe-mini` `.rp-scrub` `.cafe-people` `.cells-flex` `.picker-value` `.avatar` `.avatar.run` `.group` `.group.bars` `.chip` `.btn-icon` `.yn-empty-item` `.yn-empty-desc` `.theme-dot` `.inbox`，以及 `#st-layout`、`#yn-sec-top-tools`、`#yn-sec-monitored`、`#yn-sec-standby`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-act="searchOpen"]`、`[data-act="pdlThemeUse"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
 - 文案的键（`i18n/zh/graphite.json` 里那些）。
 - `g1-catfood.js` 接的两个视图模型：`VM.ynOpsQuota`、`VM.ynTeamLedger`，和它认的三个说法（实时额度、额度池、额度探测）。默认主题的脚本换了说法，这里要跟着加。
 - `g1-base.js` 接的两处状态：壁纸的地址函数 `bgUrl`（`.app` 上的 `bg-shell` 只从它来）和 `S.layout`（`layout-two` 只从它来）。默认主题换了取法的话，旧偏好会重新漏进来：在本机存一个两栏加壁纸的偏好再进石墨看一眼。
