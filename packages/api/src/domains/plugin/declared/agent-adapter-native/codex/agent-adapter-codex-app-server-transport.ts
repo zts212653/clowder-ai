@@ -26,6 +26,12 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
+import {
+  watcherOpenPort,
+  watcherPanelOpenPort,
+  watcherPanelTurnPort,
+  watcherTurnPort,
+} from '../../../../concierge/watcher/watcher-adapter-ports.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
@@ -57,12 +63,6 @@ import {
   codexV2LaunchRejected as rejected,
 } from './agent-adapter-codex-v2-process.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
-import {
-  watcherOpenPort,
-  watcherPanelOpenPort,
-  watcherPanelTurnPort,
-  watcherTurnPort,
-} from './agent-adapter-codex-v2-watcher-port.js';
 
 const memberRef = codexV2OAuthRoleRef;
 

@@ -3,14 +3,14 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
   watcherPanelTurnPort,
   watcherTurnPort,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-port.js';
+} from '../dist/domains/concierge/watcher/watcher-adapter-ports.js';
+import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 test('App Server consumes the same implicit role binding and rejects null or different carriers', () => {
@@ -224,7 +224,7 @@ test('the panel port binds tools and completion to its admitted native turn', as
   const plan = await prepare.prepare();
   assert.equal(plan.mode, 'panel');
   assert.equal(plan.tools, tools);
-  assert.deepEqual(plan.config, { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } });
+  assert.deepEqual(plan.config, { mcp_servers: { ambient: { enabled: false } } });
   await assert.rejects(prepare.prepare(), /unavailable/);
   const checks = [];
   const port = watcherPanelTurnPort(
@@ -238,17 +238,17 @@ test('the panel port binds tools and completion to its admitted native turn', as
   );
   const identity = { threadId: 'native-one', turnId: 'turn-one' };
   const request = { ...identity, tool: tools[0].name, callId: 'call-one', arguments: {} };
-  await assert.rejects(port.callTool(request), /outside the authorized turn/);
+  await assert.rejects(port.callTool(request), /no longer active/);
   assert.equal(
     await port.beforeTurn({ threadId: 'native-one', history: { read: assert.fail, revert: assert.fail } }),
     true,
   );
   await port.accepted(identity);
   await assert.rejects(port.callTool({ ...request, tool: 'cat_cafe_post_message' }), /outside the authorized turn/);
-  await assert.rejects(port.callTool({ ...request, turnId: 'another' }), /outside the authorized turn/);
+  await assert.rejects(port.callTool({ ...request, turnId: 'another' }), /another turn/);
   assert.deepEqual(await port.callTool(request), { success: true });
   assert.deepEqual(calls, [[request.tool, {}, request.callId, signal]]);
   assert.deepEqual(checks, ['admitted']);
   await port.completed(identity);
-  await assert.rejects(port.callTool(request), /native thread is unavailable/);
+  await assert.rejects(port.callTool(request), /no longer active/);
 });
