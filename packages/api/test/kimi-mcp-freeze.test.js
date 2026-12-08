@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { kimiNativeMemberPreparation } from '../dist/config/native-accounts/kimi-member-preparation.js';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { freezeKimiMcpFixture, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
 for (const scenario of [

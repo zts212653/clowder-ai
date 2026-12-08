@@ -21,9 +21,7 @@ const account = { profile, home, model: 'native-model', accountEnv: {} };
 mock.module(new URL('../../dist/config/native-accounts/kimi-account.js', import.meta.url).href, {
   namedExports: { readKimiNativeAccount: async () => account },
 });
-const { kimiScopedAcpMemberPreparation } = await import(
-  '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js'
-);
+const { kimiScopedAcpMemberPreparation } = await import('../../dist/config/native-accounts/kimi-member-preparation.js');
 const catId = 'programmatic-native-frozen-member';
 const member = { displayName: 'Frozen native', roleDescription: 'captured-native-role', personality: 'precise' };
 const frozen = captureFrozenL0Input({

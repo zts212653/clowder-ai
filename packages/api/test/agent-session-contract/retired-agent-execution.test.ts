@@ -78,3 +78,23 @@ test('the ACP factory rejects a retired identity after resolving the launch argu
     /原有的执行入口已退役/,
   );
 });
+
+test('a generic ACP launcher cannot take over a saved packaged profile', () => {
+  const id = createCatId('delegated-profile-fixture');
+  assert.throws(
+    () =>
+      createConfiguredAcpMember({
+        projectRoot: process.cwd(),
+        config: {
+          ...catRegistry.getOrThrow(createCatId('codex')).config,
+          id,
+          clientId: 'acp',
+          carrier: 'acp',
+          agyProfile: { enabled: true, carrier: 'acp' },
+        },
+        model: 'fixture-model',
+        acpConfig: { command: 'fixture', startupArgs: [] },
+      }),
+    /Use the bound Agent adapter for the native profile/,
+  );
+});

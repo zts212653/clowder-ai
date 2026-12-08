@@ -4,8 +4,8 @@ import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../../dist/config/cat-config-loader.js';
 import { getCatModel } from '../../dist/config/cat-models.js';
 import { createCodexAppServerTransport } from '../../dist/config/native-accounts/codex-app-server-session.js';
+import { kimiNativeMemberPreparation } from '../../dist/config/native-accounts/kimi-member-preparation.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { kimiNativeMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import {

@@ -1,12 +1,9 @@
 import type { CatId, ExecutionAccountSnapshot } from '@cat-cafe/shared';
-import { readKimiNativeAccount } from '../../../../../config/native-accounts/kimi-account.js';
-import {
-  inspectKimiNativeLaunch,
-  type KimiNativeLaunch,
-} from '../../../../../config/native-accounts/kimi-installation.js';
-import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
-import type { AgentService, AgentServiceOptions } from '../../types.js';
-import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
+import { compileL0ViaSubprocess } from '../../domains/cats/services/agents/providers/l0-compiler.js';
+import type { AgentService, AgentServiceOptions } from '../../domains/cats/services/types.js';
+import { resolveCliCommand } from '../../utils/cli-resolve.js';
+import { readKimiNativeAccount } from './kimi-account.js';
+import { inspectKimiNativeLaunch, type KimiNativeLaunch } from './kimi-installation.js';
 
 const isKimiNativeL0ChannelAvailable = () => resolveCliCommand('kimi') !== null;
 

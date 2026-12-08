@@ -12,6 +12,7 @@ import { AccountStoreVerdictError } from '../../../../../config/account-store-fo
 import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import {
   resolveBoundAccountRefForCat,
+  usesDelegatedAcpProfile,
   usesNativeToolConfiguration,
 } from '../../../../../config/cat-account-binding.js';
 import type { AcpVariantConfig } from '../../../../../config/cat-config-loader.js';
@@ -55,7 +56,7 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
       code: 'ACP_TRANSPORT_RETIRED',
       message: 'ACP httpstream has been retired. Configure an ACP stdio transport to run this member.',
     });
-  if (config.agyProfile?.carrier === 'acp') throw new Error('Use the bound Agent adapter for the native profile.');
+  if (usesDelegatedAcpProfile(config)) throw new Error('Use the bound Agent adapter for the native profile.');
   const launch = resolveAcpBootstrap(projectRoot, profileId, acpConfig, model);
   const retiredLaunch = retiredAgentExecutionFailure(
     { clientId: config.clientId, carrier: 'acp' },

@@ -2,7 +2,7 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type CatCarrier, catRegistry } from '@cat-cafe/shared';
-import { kimiNativeMemberPreparation } from '../src/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
+import { kimiNativeMemberPreparation } from '../src/config/native-accounts/kimi-member-preparation.js';
 import { sessionCacheRuntimeKey } from '../src/domains/cats/services/session/cache/session-cache-runtime.js';
 import { resolveRuntimeMemberSessionRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
