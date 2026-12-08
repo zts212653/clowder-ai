@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { applyCodexAccountRequirements, validateCodexOAuthRequirements } from './codex-account-environment.js';
-import { resolveCodexAccountLaunch } from './codex-account-launch.js';
-import { readCodexLaunchProjection } from './codex-launch-config.js';
+import { applyCodexAccountRequirements, validateCodexOAuthRequirements } from '../codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../codex-account-launch.js';
+import { readCodexLaunchProjection } from '../codex-launch-config.js';
 
 /** Native-tool roles have no application account. Use the same CLI profile selected by the Host. */
 export function captureCodexOrdinaryNativeProfile(cwd: string, env: NodeJS.ProcessEnv) {

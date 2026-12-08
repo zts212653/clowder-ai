@@ -4,11 +4,11 @@ import { open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { z } from 'zod';
-import { resolveCatCafeDataRoot } from '../utils/cli-process-ownership.js';
-import { isPathUnderRoots } from '../utils/project-path.js';
-import type { RuntimeProviderProfile } from './account-resolver.js';
-import { resolveAccountWriteRoot } from './account-store-topology.js';
-import { hardenWin32PrivateDirectoryAcl } from './win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../utils/cli-process-ownership.js';
+import { isPathUnderRoots } from '../../utils/project-path.js';
+import type { RuntimeProviderProfile } from '../account-resolver.js';
+import { resolveAccountWriteRoot } from '../account-store-topology.js';
+import { hardenWin32PrivateDirectoryAcl } from '../win32-fs-security.js';
 
 const managedBaseUrl = 'https://api.kimi.com/coding/v1';
 const managedProvider = 'kimi-code';

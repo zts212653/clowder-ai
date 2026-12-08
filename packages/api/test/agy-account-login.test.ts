@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { prepareAgyAccount } from '../src/config/agy-account.js';
-import { nativeAccountLoginCommand } from '../src/config/native-account-login-command.js';
+import { nativeAccountLoginCommand } from '../src/config/native-accounts/native-account-login-command.js';
 import { prepareAgyAccountLogin } from '../src/scripts/agy-account-login.js';
 
 test('official account login uses the selected file store and cannot inherit another billing identity', () => {

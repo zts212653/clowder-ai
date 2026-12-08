@@ -100,7 +100,7 @@ test('Claude quota passes only a verified native or managed login to the bounded
     await Promise.all([
       import('../dist/config/account-resolver.js'),
       import('../dist/config/claude-token-account.js'),
-      import('../dist/config/claude-quota-terminal.js'),
+      import('../dist/config/native-accounts/claude-quota-terminal.js'),
     ]);
   const create = (accountRef, model) => {
     const current = claudeExecutionAccountSnapshot(resolveByAccountRef(root, accountRef));

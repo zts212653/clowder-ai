@@ -1154,7 +1154,7 @@ export interface AgentServiceOptions {
   frozenKimiMcpConfig?: import('./agents/providers/kimi-mcp-surface.js').KimiMcpConfigPlan;
   frozenCodexMcpInput?: import('./agents/providers/codex-mcp-input.js').CodexMcpInputPlan;
   codexOrdinaryNativeProfile?: ReturnType<
-    typeof import('../../../config/codex-ordinary-native-profile.js').captureCodexOrdinaryNativeProfile
+    typeof import('../../../config/native-accounts/codex-ordinary-native-profile.js').captureCodexOrdinaryNativeProfile
   >;
   codexLaunchPolicy?: import('../../../config/codex-cli.js').CodexLaunchPolicy;
   /** Frozen requested preferences; actual adopted model/effort remain provider observations. */

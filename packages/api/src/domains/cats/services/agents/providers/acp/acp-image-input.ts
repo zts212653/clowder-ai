@@ -1,8 +1,5 @@
 import type { MessageContent } from '@cat-cafe/shared';
-import {
-  readVerifiedMessageImages,
-  VerifiedMessageImageError,
-} from '../../../../../../utils/verified-message-image-input.js';
+import { readVerifiedMessageImages, VerifiedMessageImageError } from '../../verified-message-image-input.js';
 import { AcpImageInputError, requireAcpImageCapability } from './acp-prompt-content.js';
 import type { AcpContentBlock, AcpPromptCapabilities } from './types.js';
 

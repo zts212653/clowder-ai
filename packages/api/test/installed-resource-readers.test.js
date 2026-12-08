@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { createAgyAcpPermissionHandler } from '../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { buildLiveMcpConfig } from '../dist/domains/concierge/live/live-mcp-config.js';
 import { LiveNativeCredentials } from '../dist/domains/concierge/live/live-native-credentials.js';
-import { resolveDefaultMcpServerPath } from '../dist/utils/mcp-server-path.js';
+import { resolveDefaultMcpServerPath } from '../dist/mcp/mcp-server-path.js';
 
 test('Claude falls back to the declared installation when the project has no readable MCP entry', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-installed-mcp-'));

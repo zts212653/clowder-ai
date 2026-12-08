@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { kimiManagedOAuthHome, prepareKimiManagedOAuthHome } from '../src/config/kimi-managed-oauth.js';
+import { kimiManagedOAuthHome, prepareKimiManagedOAuthHome } from '../src/config/native-accounts/kimi-managed-oauth.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
 import { loginKimiAccount } from '../src/scripts/kimi-account-login.js';
 

@@ -119,11 +119,11 @@ import {
   recordToolUseSpan,
 } from '../../../../../infrastructure/telemetry/span-helpers.js';
 import { ToolSpanTracker } from '../../../../../infrastructure/telemetry/tool-span-tracker.js';
+import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCliTimeoutMs } from '../../../../../utils/cli-timeout.js';
 import { withEnvironmentReferenceOverrides } from '../../../../../utils/env-references.js';
-import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { findMonorepoRoot, isSameProject } from '../../../../../utils/monorepo-root.js';
 import { readProcessActivity } from '../../../../../utils/process-activity-registry.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';

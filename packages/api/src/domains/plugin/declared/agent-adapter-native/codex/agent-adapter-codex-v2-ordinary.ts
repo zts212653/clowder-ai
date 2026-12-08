@@ -7,7 +7,7 @@ import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-acc
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
-import { captureCodexOrdinaryNativeProfile } from '../../../../../config/codex-ordinary-native-profile.js';
+import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-accounts/codex-ordinary-native-profile.js';
 import { loadMcpClient, loadMcpHttp } from '../../../../../utils/lazy-mcp-sdk.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';

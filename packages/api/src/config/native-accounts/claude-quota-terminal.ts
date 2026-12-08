@@ -2,12 +2,12 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import type { AgentAdapterAccountScope } from '../domains/plugin/declared/agent-adapter-access.js';
-import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { resolveByAccountRef } from './account-resolver.js';
-import { hasClaudeQuotaEndpointOverride } from './claude-quota-identity.js';
+import type { AgentAdapterAccountScope } from '../../domains/plugin/declared/agent-adapter-access.js';
+import { resolveCliCommand } from '../../utils/cli-resolve.js';
+import { resolveByAccountRef } from '../account-resolver.js';
+import { hasClaudeQuotaEndpointOverride } from '../claude-quota-identity.js';
+import { claudeQuotaAccountProof } from '../claude-token-account.js';
 import { projectClaudeQuotaOutput } from './claude-quota-output.js';
-import { claudeQuotaAccountProof } from './claude-token-account.js';
 
 const runFile = promisify(execFile);
 

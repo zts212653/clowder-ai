@@ -20,7 +20,7 @@ import {
 } from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
-import { resolveDefaultMcpServerPath } from '../utils/mcp-server-path.js';
+import { resolveDefaultMcpServerPath } from '../mcp/mcp-server-path.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 

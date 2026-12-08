@@ -21,7 +21,7 @@ import {
   conciergeVerifiedToolActions,
   conciergeVerifiedToolTargetsPerReply,
 } from '../../../../../infrastructure/telemetry/instruments.js';
-import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
+import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import { conciergeContextForCat, prepareConciergeContext } from '../../../../concierge/ConciergeRoutingInterceptor.js';
 import { createConciergeMessageSearch } from '../../../../concierge/concierge-message-search.js';

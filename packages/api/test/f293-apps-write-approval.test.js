@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
 import { codexCliConfig } from '../dist/config/codex-launch-config.js';
-import { captureCodexOrdinaryNativeProfile } from '../dist/config/codex-ordinary-native-profile.js';
+import { captureCodexOrdinaryNativeProfile } from '../dist/config/native-accounts/codex-ordinary-native-profile.js';
 import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import {
   planOrdinaryCodexProcess,

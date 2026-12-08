@@ -4,17 +4,17 @@ import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
 import { resolveMemberAgentProvider } from '../domains/plugin/declared/member-agent-provider-choice.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
-import type { registerAgentAccessRoutes } from './agent-access-routes.js';
-import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
-import { registerDshSetupRoutes } from './dsh-setup-route.js';
-import { registerMemberCanonResponse } from './member-canon-response.js';
-import { type ResolveDshMemberConnectionClient, registerDshMemberConnectionChecks } from './member-connection-check.js';
+import type { registerAgentAccessRoutes } from './agent-adapters/agent-access-routes.js';
 import {
   AgentProviderUnavailable,
   type AgentRoleRead,
   type AgentRoleWrite,
   memberRoleAccessError,
-} from './member-role-routes.js';
+} from './agent-adapters/member-role-routes.js';
+import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
+import { registerDshSetupRoutes } from './dsh-setup-route.js';
+import { registerMemberCanonResponse } from './member-canon-response.js';
+import { type ResolveDshMemberConnectionClient, registerDshMemberConnectionChecks } from './member-connection-check.js';
 import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
 import { discoverNativeRuntimesWithReadiness } from './native-runtimes.js';
 import { registerRuntimeCatalogRoute } from './runtime-catalog-route.js';

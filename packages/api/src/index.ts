@@ -6326,8 +6326,8 @@ async function initializeApi(
   const { readAcpModelCatalog } = await import('./routes/runtime-catalog-probe.js');
   const { createRuntimeModelCatalog } = await import('./domains/plugin/declared/agent-adapter/agent-model-catalog.js');
   const runtimeModelCatalog = createRuntimeModelCatalog(pluginRuntime.agentAdaptersV2);
-  const { registerAgentAccessRoutes } = await import('./routes/agent-access-routes.js');
-  const { createAgentRoleRead, createAgentRoleWrite } = await import('./routes/member-role-routes.js');
+  const { registerAgentAccessRoutes } = await import('./routes/agent-adapters/agent-access-routes.js');
+  const { createAgentRoleRead, createAgentRoleWrite } = await import('./routes/agent-adapters/member-role-routes.js');
   const agentRoleRead = createAgentRoleRead();
   const agentRoleWrite = createAgentRoleWrite(
     pluginRuntime.inventoryStore,

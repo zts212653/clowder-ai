@@ -17,7 +17,7 @@ import {
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
-import type { AgentRoleWrite } from './member-role-routes.js';
+import type { AgentRoleWrite } from './agent-adapters/member-role-routes.js';
 
 const schema = z
   .object({

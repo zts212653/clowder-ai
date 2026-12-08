@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-access-routes.js';
 
 test('only the current registered V2 activation gives discovery an inspect-only grant', async () => {
   const ref = { pluginId: 'local.fixture', contributionId: 'fixture' };

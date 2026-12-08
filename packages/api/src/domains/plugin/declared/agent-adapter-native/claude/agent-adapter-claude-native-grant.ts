@@ -10,12 +10,8 @@ import {
   resolveClaudeModelSelection,
 } from '../../../../../config/claude-cli-launch.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
+import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
-import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
-import {
-  launchWithVerifiedMessageImages,
-  type StageMessageImages,
-} from '../../../../../utils/verified-message-image-input.js';
 import {
   bindWindowsProviderHostScope,
   windowsProviderHostScopeFor,
@@ -23,6 +19,10 @@ import {
 import { resolveClaudeMcpConfig } from '../../../../cats/services/agents/providers/claude-mcp-config.js';
 import { appendLocalImagePathHints } from '../../../../cats/services/agents/providers/image-cli-bridge.js';
 import { writeInvocationMcpConfigFile } from '../../../../cats/services/agents/providers/session-credential-file.js';
+import {
+  launchWithVerifiedMessageImages,
+  type StageMessageImages,
+} from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
 import {

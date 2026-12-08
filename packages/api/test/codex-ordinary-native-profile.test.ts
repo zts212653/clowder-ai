@@ -12,7 +12,7 @@ import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js
 import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
 import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
-import { captureCodexOrdinaryNativeProfile } from '../src/config/codex-ordinary-native-profile.js';
+import { captureCodexOrdinaryNativeProfile } from '../src/config/native-accounts/codex-ordinary-native-profile.js';
 import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2OAuthReceipt,

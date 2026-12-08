@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { resolveKimiQuotaExecutionOwner } from '../config/kimi-quota-identity.js';
+import { readKimiQuota, recordKimiQuota } from '../config/kimi-quota-store.js';
 import {
   acquireKimiOAuthRefreshLease,
   isKimiManagedOAuthDirectory,
   kimiManagedOAuthHome,
-} from '../config/kimi-managed-oauth.js';
-import { resolveKimiQuotaExecutionOwner } from '../config/kimi-quota-identity.js';
-import { readKimiQuota, recordKimiQuota } from '../config/kimi-quota-store.js';
+} from '../config/native-accounts/kimi-managed-oauth.js';
 import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';

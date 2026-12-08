@@ -8,7 +8,7 @@ import './helpers/setup-cat-registry.js';
 import { bootstrapCatCatalog } from '../dist/config/cat-catalog-store.js';
 import { toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { createRuntimeCat } from '../dist/config/runtime-cat-catalog.js';
-import { readRegisteredAcpCandidates } from '../dist/routes/registered-acp-discovery.js';
+import { readRegisteredAcpCandidates } from '../dist/routes/agent-adapters/registered-acp-discovery.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'registered-acp-discovery-'));

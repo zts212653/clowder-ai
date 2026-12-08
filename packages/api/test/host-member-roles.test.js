@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
 import { bootstrapCatCatalog } from '../dist/config/cat-catalog-store.js';
+import { createAgentRoleRead, createAgentRoleWrite } from '../dist/routes/agent-adapters/member-role-routes.js';
 import { catsRoutes } from '../dist/routes/cats.js';
-import { createAgentRoleRead, createAgentRoleWrite } from '../dist/routes/member-role-routes.js';
 
 test('Host member operations use the project catalog without an Agent Access installation', async (t) => {
   const projectRoot = mkdtempSync(join(tmpdir(), 'host-member-roles-'));

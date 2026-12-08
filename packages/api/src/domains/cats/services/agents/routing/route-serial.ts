@@ -86,8 +86,8 @@ import {
   turnCustodyProjectionReason,
   turnCustodySourceSemantic,
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
+import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
-import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {

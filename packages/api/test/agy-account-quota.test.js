@@ -9,8 +9,8 @@ import { Worker } from 'node:worker_threads';
 import Fastify from 'fastify';
 import { agyOAuthFile, prepareAgyAccount } from '../dist/config/agy-account.js';
 import { resolveAgyQuotaExecutionOwner } from '../dist/config/agy-quota-identity.js';
-import { buildAgyUsageProcessEnv } from '../dist/config/agy-quota-terminal.js';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
+import { buildAgyUsageProcessEnv } from '../dist/config/native-accounts/agy-quota-terminal.js';
 import { accountsRoutes } from '../dist/routes/accounts.js';
 
 function encodeGoKeyringOAuth({ acc, ref, expiryIso, email }) {

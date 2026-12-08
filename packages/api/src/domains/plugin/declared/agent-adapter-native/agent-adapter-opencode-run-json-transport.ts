@@ -7,10 +7,6 @@ import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import {
-  launchWithVerifiedMessageImages,
-  type StageMessageImages,
-} from '../../../../utils/verified-message-image-input.js';
 import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import {
   OPENCODE_AUTO_APPROVE_FLAG,
@@ -18,6 +14,10 @@ import {
 } from '../../../cats/services/agents/providers/opencode-auto-approval.js';
 import { hasOpenCodeManagedConfig } from '../../../cats/services/agents/providers/opencode-recovery.js';
 import { HostProviderLaunchRejected, SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
+import {
+  launchWithVerifiedMessageImages,
+  type StageMessageImages,
+} from '../../../cats/services/agents/verified-message-image-input.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';

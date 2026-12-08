@@ -1,4 +1,4 @@
-import type { AgentRoleWrite } from './member-role-routes.js';
+import type { AgentRoleWrite } from './agent-adapters/member-role-routes.js';
 /**
  * Accounts API Routes — F136 Phase 4d → clowder-ai#340 renamed
  *
@@ -22,7 +22,10 @@ import { CodexLoginManager } from '../config/codex-login-manager.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../config/codex-managed-layout.js';
 import { configEventBus, createChangeSetId } from '../config/config-event-bus.js';
 import { deleteCredential, hasCredential, writeCredential } from '../config/credentials.js';
-import { configuredKimiManagedOAuthHome, prepareKimiManagedOAuthHome } from '../config/kimi-managed-oauth.js';
+import {
+  configuredKimiManagedOAuthHome,
+  prepareKimiManagedOAuthHome,
+} from '../config/native-accounts/kimi-managed-oauth.js';
 import type { AgentQuotaAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';

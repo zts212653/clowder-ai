@@ -5,7 +5,7 @@
 
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
-import { resolveDefaultMcpServerPath } from '../../../../utils/mcp-server-path.js';
+import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 
 const execAsync = promisify(exec);
 

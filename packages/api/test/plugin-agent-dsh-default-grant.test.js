@@ -17,10 +17,10 @@ import {
 import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createPluginManagerRuntimeComposition } from '../dist/domains/plugin/index.js';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-access-routes.js';
+import { createAgentRoleWrite } from '../dist/routes/agent-adapters/member-role-routes.js';
 import { catsRoutes } from '../dist/routes/cats.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../dist/routes/dsh-desktop-setup.js';
-import { createAgentRoleWrite } from '../dist/routes/member-role-routes.js';
 import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
 import { setup } from './helpers/agent-adapter-archive.js';

@@ -13,9 +13,9 @@ import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
 } from '../../dist/domains/plugin/index.js';
-import { registerAgentAccessRoutes } from '../../dist/routes/agent-access-routes.js';
+import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
+import { createAgentRoleRead, createAgentRoleWrite } from '../../dist/routes/agent-adapters/member-role-routes.js';
 import { catsRoutes } from '../../dist/routes/cats.js';
-import { createAgentRoleRead, createAgentRoleWrite } from '../../dist/routes/member-role-routes.js';
 import { tarArchive } from '../../scripts/bundled-plugin-artifacts.mjs';
 import { canonicalGzip } from '../../scripts/canonical-gzip.mjs';
 import { declaration } from './agent-adapter-archive.js';

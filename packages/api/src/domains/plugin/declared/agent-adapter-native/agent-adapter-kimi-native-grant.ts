@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuredCredentialValues } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import type { CatId } from '@cat-cafe/shared';
-import { acquireKimiOAuthRefreshLease } from '../../../../config/kimi-managed-oauth.js';
+import { acquireKimiOAuthRefreshLease } from '../../../../config/native-accounts/kimi-managed-oauth.js';
 import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';

@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { findMonorepoRootOrNull } from '../utils/monorepo-root.js';
-import { escapePowerShellSingleQuotedLiteral } from './win32-fs-security.js';
+import { resolveCliCommand } from '../../utils/cli-resolve.js';
+import { findMonorepoRootOrNull } from '../../utils/monorepo-root.js';
+import { escapePowerShellSingleQuotedLiteral } from '../win32-fs-security.js';
 
 function quote(value: string): string {
   return process.platform === 'win32'

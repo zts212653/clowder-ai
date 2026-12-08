@@ -3,7 +3,10 @@ import { lstat, mkdir, mkdtemp, realpath, stat, symlink } from 'node:fs/promises
 import { join } from 'node:path';
 import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
-import { findKimiManagedOAuthHome, readKimiManagedOAuthLaunch } from '../../../../config/kimi-managed-oauth.js';
+import {
+  findKimiManagedOAuthHome,
+  readKimiManagedOAuthLaunch,
+} from '../../../../config/native-accounts/kimi-managed-oauth.js';
 import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';

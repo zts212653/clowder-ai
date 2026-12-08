@@ -15,7 +15,6 @@ import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-tok
 import { PROVIDER_BASE_URLS } from '../../../../../config/provider-endpoint.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { isPathUnderRoots, pathsEqual } from '../../../../../utils/project-path.js';
-import { readVerifiedMessageImages } from '../../../../../utils/verified-message-image-input.js';
 import {
   prepareWindowsProviderHost,
   type WindowsProviderHost,
@@ -24,6 +23,7 @@ import {
 } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import { readVerifiedMessageImages } from '../../../../cats/services/agents/verified-message-image-input.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import {

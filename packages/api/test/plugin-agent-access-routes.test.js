@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-access-routes.js';
 import { catsRoutes } from '../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../dist/routes/dsh-setup-route.js';
 

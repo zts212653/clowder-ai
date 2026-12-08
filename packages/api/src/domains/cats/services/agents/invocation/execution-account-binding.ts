@@ -31,7 +31,7 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
-import { isKimiManagedOAuthDirectory } from '../../../../../config/kimi-managed-oauth.js';
+import { isKimiManagedOAuthDirectory } from '../../../../../config/native-accounts/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import {
   agyAdapterRef,

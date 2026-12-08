@@ -23,7 +23,7 @@ import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
 } from '../../dist/domains/plugin/runtime-composition.js';
-import { resolveDefaultMcpServerPath } from '../../dist/utils/mcp-server-path.js';
+import { resolveDefaultMcpServerPath } from '../../dist/mcp/mcp-server-path.js';
 
 /** Open only the official archives shipped with this checkout. The caller owns the isolated project root. */
 export async function openBundledAgentRuntime({

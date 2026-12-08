@@ -2,14 +2,14 @@ import type { AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
 import {
   type CodexLiveRunPort,
   CodexLiveStartupCancelledError,
-} from '../../cats/services/agents/providers/CodexLiveRunPort.js';
-import { LIVE_CONTEXT_TRIGGER } from '../../cats/services/agents/providers/CodexLiveTurnInput.js';
+} from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import { LIVE_CONTEXT_TRIGGER } from '../../../cats/services/agents/providers/CodexLiveTurnInput.js';
 import type {
   LiveProviderInputOutcome,
   PreparedProviderRequestV1,
   ProviderRequestGenerationCommitV1,
-} from '../../cats/services/types.js';
-import { deferred } from './live-call-async.js';
+} from '../../../cats/services/types.js';
+import { deferred } from '../live-call-async.js';
 
 type Scope = { hostSessionId: string; nativeSessionId: string };
 type Evidence = Pick<PreparedProviderRequestV1, 'runtime' | 'tools'> & {

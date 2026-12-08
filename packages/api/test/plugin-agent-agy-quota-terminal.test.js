@@ -68,7 +68,7 @@ test('AGY account terminal runs a fixed bounded query and keeps OAuth changes, f
     if (oldPath === undefined) delete process.env.PATH;
     else process.env.PATH = oldPath;
   });
-  const { createAgyQuotaTerminal } = await import('../dist/config/agy-quota-terminal.js');
+  const { createAgyQuotaTerminal } = await import('../dist/config/native-accounts/agy-quota-terminal.js');
   const { snapshot } = await resolveAgyQuotaExecutionOwner(configRoot, accountRef);
   const caller = new AbortController();
   const terminal = createAgyQuotaTerminal({

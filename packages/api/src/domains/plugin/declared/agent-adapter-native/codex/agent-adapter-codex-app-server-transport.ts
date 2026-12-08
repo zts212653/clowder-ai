@@ -16,10 +16,6 @@ import {
   codexAccountProxyEnvironment,
   sameCodexAccountProxyEnvironment,
 } from '../../../../../utils/codex-network-environment.js';
-import {
-  launchWithVerifiedMessageImages,
-  VerifiedMessageImageError,
-} from '../../../../../utils/verified-message-image-input.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
@@ -27,8 +23,12 @@ import {
   mergeRustLogDirective,
   retainCodexDiagnosticLine,
 } from '../../../../cats/services/agents/providers/codex-served-model.js';
+import {
+  launchWithVerifiedMessageImages,
+  VerifiedMessageImageError,
+} from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
-import { createLiveCompanionWorkerPort } from '../../../../concierge/live/live-companion-worker-port.js';
+import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';

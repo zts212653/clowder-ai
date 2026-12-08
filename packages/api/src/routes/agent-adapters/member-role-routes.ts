@@ -6,31 +6,31 @@ import type {
   AgentAccessRoleMutationResult,
 } from '@clowder-ai/agent-contract';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { MemberConfigurationConflict } from '../config/member-config-revision.js';
-import { MemberCreateConflict } from '../config/member-create-receipt.js';
-import { readRoles } from '../domains/cats/roles/role-card.js';
-import type { RuntimeCatInput } from '../domains/cats/roles/role-mutations.js';
+import { MemberConfigurationConflict } from '../../config/member-config-revision.js';
+import { MemberCreateConflict } from '../../config/member-create-receipt.js';
+import { readRoles } from '../../domains/cats/roles/role-card.js';
+import type { RuntimeCatInput } from '../../domains/cats/roles/role-mutations.js';
 import {
   AGENT_PROVIDER_UNAVAILABLE,
   createMemberRoleStore,
   type DeclaredAgentProviderAvailability,
   DSH_DESKTOP_ADAPTER_REQUIRED,
-} from '../domains/cats/roles/role-store.js';
-import { writeRole } from '../domains/cats/roles/write-role.js';
-import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
-import { BUNDLED_AGENT_DEFINITIONS } from '../domains/plugin/bundled-plugin-definitions.js';
-import type { AgentAdapterEntry } from '../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+} from '../../domains/cats/roles/role-store.js';
+import { writeRole } from '../../domains/cats/roles/write-role.js';
+import { sessionImplementationKey } from '../../domains/cats/services/agents/session-contract/implementation-registry.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
+import type { AgentAdapterEntry } from '../../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   officialFirstPartyPluginMetadata,
   resolveCanonicalFirstPartyPluginRef,
   resolveRuntimeMemberSessionRef,
-} from '../domains/plugin/declared/agent-adapter-official-clients.js';
-import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
-import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { resolveOwnerGate } from '../utils/owner-gate.js';
-import { resolveUserId } from '../utils/request-identity.js';
-import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
-import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
+} from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import type { PluginInventoryStore } from '../../domains/plugin/host-inventory/ports.js';
+import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
+import { resolveOwnerGate } from '../../utils/owner-gate.js';
+import { resolveUserId } from '../../utils/request-identity.js';
+import { dshLauncherProfileState, InvalidDshProfile } from '../native-dsh-profile.js';
+import { requestLifetime } from '../plugin/plugin-webhook-forwarding-routes.js';
 
 const bundlePresentations = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
   producer.adapterDeclaration.adapters.map((adapter) => ({

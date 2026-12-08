@@ -3,7 +3,10 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { acquireKimiOAuthRefreshLease, assertKimiManagedOAuthHome } from '../config/kimi-managed-oauth.js';
+import {
+  acquireKimiOAuthRefreshLease,
+  assertKimiManagedOAuthHome,
+} from '../config/native-accounts/kimi-managed-oauth.js';
 import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
 import { resolveKimiCliRuntime } from '../utils/kimi-cli-runtime.js';
 

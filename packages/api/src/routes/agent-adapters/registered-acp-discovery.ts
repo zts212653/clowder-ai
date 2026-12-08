@@ -4,12 +4,12 @@ import { catRegistry } from '@cat-cafe/shared';
 import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
 import { type AgentAccessDetection, agentAccessDetectionSchema } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
-import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
-import { retiredAgentExecutionFailure } from '../domains/cats/services/agents/registry/retired-agent-execution.js';
-import { resolveRuntimeMemberSessionRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
-import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { resolveDshSetupLaunch } from './dsh-setup-launch.js';
-import { dshLauncherProfileState } from './native-dsh-profile.js';
+import { getRegisteredAcpConfig } from '../../config/cat-config-loader.js';
+import { retiredAgentExecutionFailure } from '../../domains/cats/services/agents/registry/retired-agent-execution.js';
+import { resolveRuntimeMemberSessionRef } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import { resolveCliCommand } from '../../utils/cli-resolve.js';
+import { resolveDshSetupLaunch } from '../dsh-setup-launch.js';
+import { dshLauncherProfileState } from '../native-dsh-profile.js';
 
 const publicEnvironment = agentAccessDetectionSchema.shape.candidates.element.shape.env;
 const registeredLaunchSchema = z.object({

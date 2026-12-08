@@ -292,7 +292,7 @@ test('realtime companion bounds a hanging stop RPC before releasing its native w
 
 test('the current Live Worker only attaches to the exact Host and native session', async () => {
   const { createLiveCompanionWorkerPort } = await import(
-    '../dist/domains/concierge/live/live-companion-worker-port.js'
+    '../dist/domains/concierge/live/companion/live-companion-worker-port.js'
   );
   const binding = { hostSessionId: 'host-one', nativeSessionId: 'native-one' };
   const controller = new AbortController();

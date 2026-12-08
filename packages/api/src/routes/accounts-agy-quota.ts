@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AgyKeychainIdentityInspector, resolveAgyQuotaExecutionOwner } from '../config/agy-quota-identity.js';
 import { readAgyQuota, recordAgyQuota } from '../config/agy-quota-store.js';
-import { createAgyQuotaTerminal } from '../config/agy-quota-terminal.js';
+import { createAgyQuotaTerminal } from '../config/native-accounts/agy-quota-terminal.js';
 import type { AgentQuotaAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agyAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveUserId } from '../utils/request-identity.js';

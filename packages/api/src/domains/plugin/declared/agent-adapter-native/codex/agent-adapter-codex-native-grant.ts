@@ -26,10 +26,6 @@ import {
 } from '../../../../../utils/codex-network-environment.js';
 import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
 import {
-  launchWithVerifiedMessageImages,
-  VerifiedMessageImageError,
-} from '../../../../../utils/verified-message-image-input.js';
-import {
   bindWindowsProviderHostScope,
   windowsProviderHostScopeFor,
 } from '../../../../../utils/windows-provider-host.js';
@@ -47,6 +43,10 @@ import {
   retainCodexDiagnosticLine,
 } from '../../../../cats/services/agents/providers/codex-served-model.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import {
+  launchWithVerifiedMessageImages,
+  VerifiedMessageImageError,
+} from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
