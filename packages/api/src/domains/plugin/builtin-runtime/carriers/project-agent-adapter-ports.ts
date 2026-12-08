@@ -27,6 +27,11 @@ export function projectAgentAdapterPorts(
       : undefined;
   }
 
+  if (action === 'goal' && 'clientId' in entry && entry.operations.includes(action)) {
+    const execute = native.executeControl?.bind(native);
+    return execute ? { executeControl: (requested) => execute(scopedSignal(requested)) } : undefined;
+  }
+
   const sessionAction = action === 'openSession' || action === 'startTurn';
   const capability = 'clientId' in entry ? entry.capabilities : undefined;
   const legacy = !('clientId' in entry);
