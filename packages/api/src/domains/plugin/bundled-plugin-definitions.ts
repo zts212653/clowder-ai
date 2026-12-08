@@ -23,6 +23,7 @@ interface BundledAgentArchiveInput {
       readonly carriers: readonly string[];
       readonly legacyRefs?: readonly string[];
       readonly implicitBinding?: boolean;
+      readonly legacyAcp?: unknown;
       readonly catalogProbe?: unknown;
       readonly capabilities?: Readonly<Record<string, unknown>>;
     }[];

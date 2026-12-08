@@ -1,19 +1,17 @@
 import { win32 } from 'node:path';
 import type { CatConfig } from '@cat-cafe/shared';
-import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
-import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
+import { type AcpVariantConfig, agentAdapterLegacyAcpSchema } from '@clowder-ai/agent-contract';
 import type { AgentRegistrationFailure } from '../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { retiredAgentExecutionFailure } from '../../cats/services/agents/registry/retired-agent-execution.js';
 import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../bundled-plugin-definitions.js';
 
-const firstPartyAgentNames = new Map([
-  ['anthropic', 'Claude Code'],
-  ['openai', 'Codex'],
-  ['google', 'AGY'],
-  ['kimi', 'Kimi'],
-  ['opencode', 'OpenCode'],
-  ['a2a', 'HTTP A2A'],
-]);
+const reservedBindings = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
+  producer.adapterDeclaration.adapters.map(({ clientId, implicitBinding, legacyAcp }) => {
+    const migration = agentAdapterLegacyAcpSchema.optional().parse(legacyAcp);
+    return { clientId, implicitBinding, label: migration?.label ?? manifest.name, launchers: migration?.launchers };
+  }),
+);
 
 /** Retired clients stay unavailable, and first-party members require a plugin binding. */
 export function windowsPluginAgentBindingFailure(
@@ -28,43 +26,36 @@ export function windowsPluginAgentBindingFailure(
   const choice = member.agentProvider === undefined ? acp?.agentProvider : member.agentProvider;
   if (ref && 'pluginId' in ref && choice !== null) return;
 
-  let name = firstPartyAgentNames.get(member.clientId ?? '');
+  let name = reservedBindings.find(
+    ({ clientId, implicitBinding }) => clientId === member.clientId && implicitBinding !== false,
+  )?.label;
   if (member.carrier === 'acp' && acp) {
     const executable = win32
       .basename(acp.command)
       .toLowerCase()
       .replace(/\.(?:exe|cmd|bat)$/, '');
-    const [first, second, third, fourth] = acp.startupArgs;
-    if (
-      isDshLauncher(acp.command, acp.startupArgs) ||
-      (executable === 'deepseek harness' &&
-        first === '--expose-internals' &&
-        win32.normalize(second ?? '').toLowerCase() ===
-          win32
-            .join(
-              win32.dirname(acp.command),
-              'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js',
-            )
-            .toLowerCase() &&
-        third === '--profile' &&
-        fourth === 'acp')
-    ) {
-      name = 'DeepSeek Harness';
-    } else if (
-      (executable === 'agy' && first === 'acp') ||
-      executable === 'agy_acp_server.par' ||
-      (executable === 'gemini' && acp.startupArgs.includes('--acp'))
-    ) {
-      name = 'AGY';
-    } else if (first === 'acp' && (executable === 'kimi' || executable === 'opencode')) {
-      name = firstPartyAgentNames.get(executable);
-    } else if (
-      executable === 'node' &&
-      second === 'acp' &&
-      /(?:^|\/)node_modules\/@moonshot-ai\/kimi-code\/dist\/main\.mjs$/i.test(first?.replaceAll('\\', '/') ?? '')
-    ) {
-      name = 'Kimi';
-    }
+    const legacy = reservedBindings.find(({ launchers }) =>
+      launchers?.some(
+        (launcher) =>
+          launcher.executable === executable &&
+          (launcher.args ?? []).every((rule) => {
+            const arg = rule.index === undefined ? undefined : acp.startupArgs[rule.index];
+            if ('equals' in rule)
+              return rule.index === undefined ? acp.startupArgs.includes(rule.equals) : arg === rule.equals;
+            if (!arg) return false;
+            if ('pathSuffix' in rule) {
+              const path = arg.replaceAll('\\', '/').toLowerCase();
+              const suffix = rule.pathSuffix.toLowerCase();
+              return path === suffix || path.endsWith('/' + suffix);
+            }
+            return (
+              win32.normalize(arg).toLowerCase() ===
+              win32.join(win32.dirname(acp.command), rule.besideExecutable).toLowerCase()
+            );
+          }),
+      ),
+    );
+    name = legacy?.label ?? name;
   }
   if (!name) return;
   return {

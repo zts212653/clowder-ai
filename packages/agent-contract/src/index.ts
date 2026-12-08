@@ -32,6 +32,7 @@ export {
   agentAdapterLaunchPlanSchema,
   agentAdapterPlannedProcessRequestSchema,
 } from './adapter-launch-plan.js';
+export { agentAdapterLegacyAcpSchema } from './adapter-legacy-acp.js';
 export {
   type AgentAdapterLocalSession,
   type AgentAdapterLocalSessionList,

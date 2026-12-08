@@ -2,6 +2,7 @@ import { CAT_CARRIERS } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { AGENT_ADAPTER_OPTIONAL_OPERATIONS, agentAdapterMcpSchema } from './adapter-declaration.js';
 import { agentAdapterLaunchPlanSchema } from './adapter-launch-plan.js';
+import { agentAdapterLegacyAcpSchema } from './adapter-legacy-acp.js';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
 const required = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
@@ -81,6 +82,7 @@ const adapterEntry = z
     applies: agentAdapterAppliesSchema.optional(),
     catalogProbe: catalogProbe.optional(),
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
+    legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     launchPlan: z
       .array(agentAdapterLaunchPlanSchema)
       .min(1)
