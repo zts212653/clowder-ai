@@ -65,6 +65,10 @@ function fixture(t, beforeWrite, authorized = true) {
       stdout.destroy(new Error('fixture stdout read failure'));
       return reading;
     },
+    finishOutput() {
+      stdout.end();
+      return reader.next();
+    },
     write: (frame) => wire.write(toBytes(frame)),
     async receive(frame) {
       stdout.write(toBytes(frame));
@@ -96,6 +100,19 @@ test('the owned wire records the single empty-input continuation before sending 
   await pending;
   assert.deepEqual(f.writes, [first, next]);
   await assert.rejects(f.write({ ...next, id: 3 }), /does not match its owned turn/);
+});
+
+test('the second accepted capacity turn starts a fresh upstream diagnostic episode', async (t) => {
+  const f = fixture(t, async () => {});
+  await f.write(first);
+  await f.receive(ack);
+  await f.receive(terminal);
+  assert.equal(f.observation.snapshotFailure('fixture').reasonCode, 'server_overloaded');
+  await f.write(next);
+  await f.receive({ id: 2, result: { turn: { id: 'turn-2', status: 'inProgress', items: [] } } });
+  await f.receive({ method: 'error', params: { threadId, turnId: 'turn-1', error: overload, willRetry: false } });
+  await f.finishOutput();
+  assert.equal(f.observation.snapshotFailure('fixture').reasonCode, 'stream_disconnected');
 });
 
 test('scope, exact ACK, terminal and pre-tool evidence gate the retry before F299', async (t) => {

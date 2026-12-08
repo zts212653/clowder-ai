@@ -1,5 +1,5 @@
 /** Internal / unstable session contract (#1647). */
-import type { ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
+import type { CliDiagnostics, ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
 import type { AgentAdapterExtendedEvent } from '@clowder-ai/agent-contract';
 import type * as Service from '../../types.js';
 import type { CodexServedModelFacts } from '../providers/codex-served-model.js';
@@ -218,7 +218,13 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
   | { type: 'input_read'; deliveryId: string }
   | { type: 'input_completion'; deliveryId: string; completed: boolean }
   | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' | 'agent_loop' }>
-  | { type: 'error'; code: string; message: string; disposition: 'transient' | 'terminal' }
+  | {
+      type: 'error';
+      code: string;
+      message: string;
+      disposition: 'transient' | 'terminal';
+      cliDiagnostics?: CliDiagnostics;
+    }
   | {
       type: 'done';
       outcome: 'completed' | 'cancelled' | 'failed';

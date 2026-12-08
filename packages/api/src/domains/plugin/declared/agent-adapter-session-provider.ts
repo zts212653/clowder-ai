@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type NativeSessionBinding, type RichMediaGalleryBlock, resolveCliEffortOverride } from '@cat-cafe/shared';
+import {
+  type CliDiagnostics,
+  type NativeSessionBinding,
+  type RichMediaGalleryBlock,
+  resolveCliEffortOverride,
+} from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
@@ -40,6 +45,7 @@ type SessionAction =
   | 'cancel'
   | 'release';
 type NativeContextUsage = { contextWindowSize: number; contextUsedTokens: number };
+type NativeExitDetail = { code?: string; message: string; cliDiagnostics?: CliDiagnostics };
 type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
 /** Host-only launch facts. This scope, including hostOptions, must never be serialized to the Worker. */
 export type AgentAdapterSessionScope = Readonly<
@@ -51,7 +57,7 @@ export type AgentAdapterSessionScope = Readonly<
     recordNativeCompaction?(observation: ProviderCompactionObservation, carrier: NativeCompactionCarrier): void;
     recordNativeLaunchRejected?(reason: string): void;
     recordNativeExitDiagnostic?(code: NativeExitDiagnostic): void;
-    recordNativeExitDetail?(detail: { code?: string; message: string }): void;
+    recordNativeExitDetail?(detail: NativeExitDetail): void;
     recordNativeUsage?(usage: NativeContextUsage): void;
     recordNativeServedModel?(facts: NativeServedModel): void;
     recordNativeLivenessWarning?(warning: LivenessWarningEvent): void;
@@ -87,7 +93,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         prepareWorkerTurn?: () => Promise<unknown>;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
-        recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
+        recordNativeExitDetail?: (detail: NativeExitDetail) => void;
         recordNativeServedModel?: (facts: NativeServedModel) => void;
         recordNativeGeneratedImage?: (block: RichMediaGalleryBlock) => void;
         generatedImageUploadDir?: string;
@@ -175,7 +181,7 @@ export function createAgentAdapterSessionProvider(
     turn: TurnRef,
     readVerifiedBinding: () => NativeSessionBinding | undefined,
     readNativeExitDiagnostic: () => NativeExitDiagnostic | undefined,
-    readNativeExitDetail: () => { code?: string; message: string } | undefined,
+    readNativeExitDetail: () => NativeExitDetail | undefined,
     terminal: {
       readNativeUsage?: () => NativeContextUsage | undefined;
       readNativeServedModel?: () => NativeServedModel | undefined;
@@ -297,6 +303,7 @@ export function createAgentAdapterSessionProvider(
             code: detail.code ?? event.errorCode ?? 'cli_failed',
             disposition: 'terminal',
             message: detail.message,
+            ...(detail.cliDiagnostics ? { cliDiagnostics: detail.cliDiagnostics } : {}),
           };
           if (!event.errorCode && detail.code) event = { ...event, errorCode: detail.code };
         }
@@ -506,7 +513,7 @@ export function createAgentAdapterSessionProvider(
         { observation: ProviderCompactionObservation; carrier: NativeCompactionCarrier } | undefined
       >();
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
-      let nativeExitDetail: { code?: string; message: string } | undefined;
+      let nativeExitDetail: NativeExitDetail | undefined;
       let nativeUsage: NativeContextUsage | undefined;
       let nativeServedModel: NativeServedModel | undefined;
       const launch: { rejection?: HostProviderLaunchRejected } = {};
@@ -603,7 +610,7 @@ export function createAgentAdapterSessionProvider(
               },
               generatedImageUploadDir: hostOptions?.uploadDir,
               recordNativeExitDetail(detail) {
-                nativeExitDetail = detail;
+                if (!nativeExitDetail?.cliDiagnostics || detail.cliDiagnostics) nativeExitDetail = detail;
               },
               ...(nativeLaunch ? { nativeLaunch } : {}),
             },

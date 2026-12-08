@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mapCodexAppServerNotification } from '../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
 import { CodexErrorEvidence } from '../dist/domains/cats/services/agents/providers/codex-error-evidence.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { createCodexAppServerObservation } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-observation.js';
 import { buildCliDiagnostics, classifyCliError } from '../dist/utils/cli-diagnostics.js';
 
 // Error-only witnesses from archive 5f771d02... (2026-10-11), never session bodies.
@@ -178,4 +179,93 @@ test('an unrelated unknown terminal does not inherit a prior upstream diagnosis'
 test('request correlation cannot bypass a caller-restricted public excerpt source', () => {
   const diag = buildCliDiagnostics({ rawText: PROCESSING_ERROR, safeExcerptRawText: '', debugRef: ref });
   assert.equal(diag.debugRef.upstreamRequestId, undefined);
+});
+
+const ack = { id: 1, result: { turn: { id: 'root-turn', status: 'inProgress', items: [] } } };
+const terminalFrame = (message, additionalDetails = null) => ({
+  method: 'turn/completed',
+  params: {
+    threadId: 'root-thread',
+    turn: { id: 'root-turn', status: 'failed', error: { message, additionalDetails }, items: [] },
+  },
+});
+
+async function diagnoseOwnedWire(frames, dispose = false) {
+  const observation = createCodexAppServerObservation();
+  const write = Buffer.from(
+    JSON.stringify({ id: 1, method: 'turn/start', params: { threadId: 'root-thread', input: [] } }) + '\n',
+  );
+  observation.begin('root-thread', new AbortController().signal);
+  // Pass the original raw envelopes through the same wrapper used by the signed Worker.
+  const raw = observation.wrap({
+    stdout: (async function* () {
+      for (const frame of frames) yield Buffer.from(JSON.stringify(frame) + '\n');
+    })(),
+    async write() {},
+  });
+  await raw.write(write);
+  if (dispose) {
+    const iterator = raw.stdout[Symbol.asyncIterator]();
+    for (const _ of frames) await iterator.next();
+    await iterator.return();
+  } else await Array.fromAsync(raw.stdout);
+  return observation.snapshotFailure('fixture-invocation');
+}
+
+test('the owned wire keeps only the current upstream episode and sanitized correlation', async () => {
+  const diag = await diagnoseOwnedWire([
+    ack,
+    retry(HIGH_DEMAND),
+    recoveredTool,
+    retry(PROCESSING_ERROR + '\nAuthorization: Bearer upstream-fixture-secret'),
+    retry(null, 5),
+    retry(HIGH_DEMAND, 1, 'foreign-thread'),
+    retry(HIGH_DEMAND, 2, 'root-thread', 'previous-turn'),
+    terminalFrame(BARE_STREAM_ERROR),
+    retry(HIGH_DEMAND),
+  ]);
+  assert.equal(diag.reasonCode, 'upstream_service_error');
+  assert.equal(diag.debugRef.upstreamRequestId, REQUEST_ID);
+  assert.equal(diag.debugRef.invocationId, 'fixture-invocation');
+  assert.doesNotMatch(JSON.stringify(diag), /high demand|Bearer|upstream-fixture-secret|foreign-thread/);
+});
+
+test('the actual wire attributes EOF only after ACK and successful progress removes an earlier cause', async () => {
+  const beforeAck = retry(HIGH_DEMAND);
+  const first = await diagnoseOwnedWire([beforeAck]);
+  assert.equal(first, undefined);
+  const afterAck = await diagnoseOwnedWire([ack, retry(PROCESSING_ERROR)]);
+  assert.equal(afterAck.reasonCode, 'upstream_service_error');
+  assert.equal(afterAck.debugRef.upstreamRequestId, REQUEST_ID);
+  const recovered = await diagnoseOwnedWire([beforeAck, ack, retry(PROCESSING_ERROR), recoveredTool]);
+  assert.equal(recovered.reasonCode, 'stream_disconnected');
+  assert.equal(recovered.debugRef.upstreamRequestId, undefined);
+});
+
+test('the owned wire refuses sparse or mixed acceptance and does not report disposal as EOF', async () => {
+  const mixedAck = { ...ack, error: { code: -32603, message: 'request rejected' } };
+  const sparseAck = { id: 1, result: { turn: { id: 'root-turn' } } };
+  for (const invalid of [mixedAck, sparseAck]) {
+    assert.equal(
+      await diagnoseOwnedWire([invalid, retry(PROCESSING_ERROR), terminalFrame(BARE_STREAM_ERROR)]),
+      undefined,
+    );
+  }
+  assert.equal(await diagnoseOwnedWire([ack, retry(PROCESSING_ERROR)], true), undefined);
+});
+
+test('an explicit terminal cause takes precedence over an earlier upstream retry', async () => {
+  const diag = await diagnoseOwnedWire([ack, retry(PROCESSING_ERROR), terminalFrame('connect ETIMEDOUT')]);
+  assert.equal(diag.reasonCode, 'network_error');
+  assert.equal(diag.debugRef.upstreamRequestId, undefined);
+});
+
+test('the live diagnostic projection does not expose an unrecognized provider response', async () => {
+  const diag = await diagnoseOwnedWire([
+    ack,
+    terminalFrame('unrecognized protocol failure', 'token=private-fixture-evidence'),
+  ]);
+  assert.equal(diag.reasonCode, undefined);
+  assert.equal(diag.safeExcerpt, undefined);
+  assert.doesNotMatch(JSON.stringify(diag), /private-fixture-evidence/);
 });

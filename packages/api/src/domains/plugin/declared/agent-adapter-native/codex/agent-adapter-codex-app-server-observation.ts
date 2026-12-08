@@ -1,8 +1,10 @@
 import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
+import type { CliDiagnostics } from '@cat-cafe/shared';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { MAX_IMAGE_FILE_SIZE } from '../../../../../utils/image-storage.js';
 import { createStderrTail } from '../../../../../utils/stderr-tail.js';
+import { CodexErrorEvidence } from '../../../../cats/services/agents/providers/codex-error-evidence.js';
 import { scanAndPublishCodexImages } from '../../../../cats/services/agents/providers/codex-image-scanner.js';
 import { codexImageOriginEnvelope } from '../../../../cats/services/agents/providers/codex-native-image-origin.js';
 import {
@@ -25,6 +27,7 @@ function parseLine(line: string) {
 
 const CAPACITY_CONTEXT_KEY = 'cat-cafe.capacity-recovery';
 const CAPACITY_ERROR = 'Selected model is at capacity. Please try a different model.';
+const diagnosticRef = { command: 'codex app-server', signal: null };
 export const CODEX_CAPACITY_RECOVERY_CONTEXT =
   'Continue only the interrupted turn. Do not select other work. Verify current state before repeating any external side effect. Do not mention this recovery.';
 
@@ -104,6 +107,10 @@ export function createCodexAppServerObservation(codexHome?: string) {
         imageEnvelopes: unknown[];
         inputImagePaths: readonly string[];
         capacity?: CapacityState;
+        evidence: CodexErrorEvidence;
+        upstreamAccepted?: boolean;
+        terminalFailure?: CliDiagnostics;
+        stdoutClosed?: boolean;
       }
     | undefined;
   function observeResponse(line: string) {
@@ -112,6 +119,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
     const capacity = active.capacity;
     if (!record) {
       if (capacity && !capacity.restarted) capacity.blocked = true;
+      active.evidence.reset();
       return;
     }
     if (record.id === active.requestId && record.method === undefined) {
@@ -130,34 +138,52 @@ export function createCodexAppServerObservation(codexHome?: string) {
         else capacity.acceptedTurnId = turn.id;
       }
       if (
-        typeof turn?.id === 'string' &&
-        turn.id &&
+        nativeId(turn?.id) &&
+        record.error === undefined &&
         turn.status !== 'failed' &&
+        active.turnId === undefined &&
         (!capacity?.restarted ||
           (record.error === undefined &&
-            active.turnId === undefined &&
             nativeId(turn.id) &&
             turn.status === 'inProgress' &&
             turn.id !== capacity.acceptedTurnId))
       ) {
         active.turnId = turn.id;
+        active.upstreamAccepted = turn.status === 'inProgress' && Array.isArray(turn.items);
         if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('inbound', record));
       } else active.invalid = true;
       return;
     }
     if (capacity && !capacity.restarted) observeCapacity(capacity, record, active.threadId);
-    if (codexHome && active.turnId && active.completed === undefined && record.method === 'item/completed') {
-      const params = object(record.params);
-      if (params?.threadId === active.threadId && params.turnId === active.turnId) {
-        const evidence = codexImageOriginEnvelope('inbound', record);
-        if (evidence) active.imageEnvelopes.push(evidence);
+    if (!active.turnId || active.completed !== undefined) return;
+    const params = object(record.params);
+    if (params?.threadId !== active.threadId) return;
+    if (active.upstreamAccepted && params.turnId === active.turnId && record.method === 'error')
+      active.evidence.observeError(params.error);
+    if (params.turnId === active.turnId && record.method === 'item/completed') {
+      const item = object(params.item);
+      if (
+        active.upstreamAccepted &&
+        nativeId(item?.id) &&
+        (item.status === 'completed' || item.type === 'agentMessage')
+      )
+        active.evidence.reset();
+      if (codexHome) {
+        const envelope = codexImageOriginEnvelope('inbound', record);
+        if (envelope) active.imageEnvelopes.push(envelope);
       }
     }
-    if (!active.turnId || record.method !== 'turn/completed') return;
-    const params = object(record.params);
+    if (record.method !== 'turn/completed') return;
     const turn = object(params?.turn);
-    if (params?.threadId !== active.threadId || turn?.id !== active.turnId) return;
-    active.completed ??= turn.status === 'completed';
+    if (turn?.id !== active.turnId) return;
+    active.completed = turn.status === 'completed';
+    if (active.upstreamAccepted && turn.status === 'failed') {
+      active.terminalFailure = active.evidence.diagnostics(
+        object(turn.error) ?? 'Codex app-server request failed',
+        diagnosticRef,
+        'classify-only',
+      );
+    }
   }
   function prepareRequest(bytes: Uint8Array): Uint8Array | Promise<() => Uint8Array> {
     // The signed Worker sends one JSON-RPC frame per write. Only Host may attach images.
@@ -206,6 +232,9 @@ export function createCodexAppServerObservation(codexHome?: string) {
         turn.requestId = id;
         turn.turnId = undefined;
         turn.completed = undefined;
+        turn.terminalFailure = undefined;
+        turn.upstreamAccepted = false;
+        turn.evidence.reset();
         turn.observations = createCodexHostServedModelRegistry();
         turn.imageEnvelopes = codexHome ? [codexImageOriginEnvelope('outbound', record)] : [];
         return bytes;
@@ -265,10 +294,21 @@ export function createCodexAppServerObservation(codexHome?: string) {
         inputImagePaths,
         observations: createCodexHostServedModelRegistry(),
         imageEnvelopes: [],
+        evidence: new CodexErrorEvidence(),
         ...(capacityGrant ? { capacity: { ...capacityGrant } } : {}),
       };
     },
     cancelCapacity: blockCapacity,
+    snapshotFailure(invocationId: string) {
+      if (!active?.upstreamAccepted || active.invalid || active.signal.aborted) return;
+      const diagnostics =
+        active.terminalFailure ??
+        (active.stdoutClosed && active.completed === undefined
+          ? active.evidence.diagnostics('stream disconnected before completion', diagnosticRef, 'classify-only')
+          : undefined);
+      if (!diagnostics) return;
+      return { ...diagnostics, debugRef: { ...diagnostics.debugRef, invocationId } };
+    },
     observeStderr(line: string) {
       if (active?.requestId === undefined || active.invalid || active.completed !== undefined || active.signal.aborted)
         return;
@@ -303,7 +343,10 @@ export function createCodexAppServerObservation(codexHome?: string) {
         // Native image bytes are base64 inside an NDJSON envelope.
         ...(codexHome ? { maxLineChars: Math.ceil(MAX_IMAGE_FILE_SIZE / 3) * 4 + 16_384 } : {}),
         onLine: observeResponse,
-        onDroppedLine: blockCapacity,
+        onDroppedLine() {
+          blockCapacity();
+          active?.evidence.reset();
+        },
       });
       return {
         ...process,
@@ -328,6 +371,10 @@ export function createCodexAppServerObservation(codexHome?: string) {
             }
             frames.append(decoder.end());
             frames.flush();
+            if (active) active.stdoutClosed = true;
+          } catch (error) {
+            if (active) active.stdoutClosed = true;
+            throw error;
           } finally {
             blockCapacity();
           }

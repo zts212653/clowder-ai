@@ -729,6 +729,11 @@ async function startTurn(
               for (const image of images) context.recordNativeGeneratedImage(image.richBlock);
             }
           }
+          if (candidate?.type === 'done' && candidate.outcome === 'failed' && context?.action === 'startTurn') {
+            const cliDiagnostics = observation?.snapshotFailure(context.invocationId);
+            if (cliDiagnostics)
+              context.recordNativeExitDetail?.({ message: cliDiagnostics.publicSummary, cliDiagnostics });
+          }
           yield event;
         }
       } finally {

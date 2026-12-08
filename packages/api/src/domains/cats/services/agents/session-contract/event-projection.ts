@@ -135,6 +135,7 @@ export function projectSessionEvent(
   const timestamp = Date.now();
   const projectedMetadata = {
     ...metadata,
+    ...(event.type === 'error' && event.cliDiagnostics ? { cliDiagnostics: event.cliDiagnostics } : {}),
     ...(Object.hasOwn(event, 'messageUsage') ? { usage: event.messageUsage } : {}),
   };
   const servedModel = event.type === 'done' && event.outcome === 'completed' ? event.nativeServedModel : undefined;
