@@ -1,9 +1,7 @@
 /* 石墨 · 外壳：侧栏、对话行、主区顶栏（常态隐藏、悬停才出的那些在 g9-reveal.css） */
 
-/* 窄栏和侧栏是同一张纸：中间不留缝，也不各自描边 */
-.g-shell > .rail { background: var(--bg-rail); }
-.g-shell > .nav { background: var(--bg-nav); box-shadow: 1px 0 0 var(--line); }
-.g-shell .rail-mark img { filter: grayscale(1) contrast(1.1); opacity: .9; }
+/* 侧栏和主区之间只隔一条细线 */
+.g-shell .nav { background: var(--bg-nav); box-shadow: 1px 0 0 var(--line); }
 
 /* 侧栏标题行 */
 .g-shell .nav-head .nav-title { font-size: var(--fs-s); font-weight: 600; letter-spacing: 0; }
