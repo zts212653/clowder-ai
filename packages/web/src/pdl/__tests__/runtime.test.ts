@@ -10609,7 +10609,7 @@ it('keeps display-math delimiters literal inside a streamed code fence', async (
   const { dom, w, data, push } = await boot();
   try {
     const open = '```text\nintro\n$$\nx + y\n$$\n';
-    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const body = (): Element | null => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
     data.messages[1] = { ...data.messages[1], content: open, isStreaming: true };
     push();
     await w.__settled();
