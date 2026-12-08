@@ -64,7 +64,7 @@ test(
       if (!transport) continue;
       for (const watcher of [{ mode: 'watcher_panel' }, { mode: 'watcher' }])
         await assert.rejects(
-          transport('openSession', {}, AbortSignal.timeout(1000), { nativeLaunch: { watcher } }),
+          async () => transport('openSession', {}, AbortSignal.timeout(1000), { nativeLaunch: { watcher } }),
           /invocation mismatch/,
         );
     }

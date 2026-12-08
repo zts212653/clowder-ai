@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
+import { codexV2OAuthBindings } from '../dist/config/native-accounts/codex-app-server-history-owner.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { MemoryConciergeConfigStore } from '../dist/domains/concierge/ConciergeConfigStore.js';
@@ -20,7 +21,6 @@ const contributionId = 'codex-app-server';
 const ref = 'plugin:' + pluginId + '/' + contributionId;
 const identity = { userId: 'watched-user', workspaceId: 'watched-workspace' };
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const fixture = Symbol.for('clowder.test.watcher-managed-oauth');
 const windows = { skip: process.platform !== 'win32' };
 const canaryUrl = new URL('../dist/config/native-accounts/codex-app-server-session.js', import.meta.url);
 
@@ -54,8 +54,6 @@ function resolveTransport(canary, invoke) {
 // The product transport receives an isolated fake process and account/workspace inputs.
 // Its callback and the Worker-facing prepare gate stay real; it starts no process and opens no socket.
 async function withSyntheticProcess(run) {
-  const receipts = [];
-  globalThis[fixture] = receipts;
   const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
       const resolved = nextResolve(specifier, context);
@@ -66,17 +64,12 @@ async function withSyntheticProcess(run) {
       switch (port) {
         case 'agent-opening-process.js':
           return portSource(remote + 'export const openDeclaredAgentConnection = async () => ({});');
-        case 'codex-app-server-history-owner.js':
-          return portSource(
-            remote +
-              'export const codexV2OAuthBindings = { record: async (key,id,account) => { globalThis[Symbol.for("clowder.test.watcher-managed-oauth")].push({key,id,account}); return true; } };',
-          );
         case 'codex-restricted-app-server-profile.js':
           return portSource(
             remote +
               [
                 'export const readCodexV2WatcherScope = async context => ({',
-                ' cwd:context.cwd, key:"durable-watcher-scope", account:{mode:context.nativeLaunch.descriptor?"managed":"native"},',
+                ' cwd:context.cwd, key:context.nativeLaunch.durableSessionId, account:{mode:context.nativeLaunch.descriptor?"managed":"native"},',
                 ' assertCurrent:async()=>{} });',
                 'export const planCodexV2WatcherProcess = async scope => ({',
                 ' cwd:scope.cwd, args:[], env:{}, nativePolicy:{sandbox:"read-only",approvalPolicy:"never"},',
@@ -90,10 +83,9 @@ async function withSyntheticProcess(run) {
   });
   try {
     const transport = await import(canaryUrl.href + '?managed-watcher-proof');
-    return await run(transport, receipts);
+    return await run(transport);
   } finally {
     hook.deregister();
-    delete globalThis[fixture];
   }
 }
 
@@ -101,14 +93,24 @@ function portSource(code) {
   return { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true };
 }
 
-test('managed first open accepts only the frozen account and workspace proof', windows, async () => {
-  await withSyntheticProcess(async (canary, receipts) => {
-    for (const [userId, workspaceId, managed, expected] of [
+test('managed first open accepts only the frozen account and workspace proof', windows, async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'watcher-ownership-proof-'));
+  const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = dataRoot;
+  t.after(async () => {
+    if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  await withSyntheticProcess(async (canary) => {
+    const cases = [
       [identity.userId, identity.workspaceId, true, true],
       ['different-user', identity.workspaceId, true, false],
       [identity.userId, 'different-workspace', true, false],
       ['platform-native-user', 'platform-native-workspace', false, true],
-    ]) {
+    ];
+    for (const [index, [userId, workspaceId, managed, expected]] of cases.entries()) {
+      const scope = `durable-watcher-scope-${index}`;
       let preparations = 0;
       const owner = {
         executionId: 'parent',
@@ -133,12 +135,12 @@ test('managed first open accepts only the frozen account and workspace proof', w
         await port.watcher.prepare({ config: {}, account: { type: 'chatgpt' } });
         return { ok: true, binding: { state: 'bound', nativeSessionId: nativeId } };
       });
-      const before = receipts.length;
       const context = {
         action: 'openSession',
         invocationId: owner.invocationId,
         cwd,
         nativeLaunch: {
+          durableSessionId: scope,
           ...(managed ? { descriptor: { identity } } : {}),
           watcher: {
             mode: 'watcher',
@@ -170,7 +172,9 @@ test('managed first open accepts only the frozen account and workspace proof', w
       const result = (await iteration.next()).value;
       assert.equal(result.ok, expected, 'only a matching managed proof can prepare a first turn');
       assert.equal(preparations, expected ? 1 : 0);
-      assert.equal(receipts.length - before, expected ? 1 : 0);
+      const saved = await codexV2OAuthBindings.inspect(scope, nativeId);
+      assert.equal(Boolean(saved), expected);
+      if (saved) assert.equal(await saved.matchesAccount(digest([scope, proof])), true);
       if (expected) assert.equal(result.binding.nativeSessionId, nativeId);
     }
   });
