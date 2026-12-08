@@ -646,6 +646,11 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import {
+  buildSessionRolloverLifecycleMessage,
+  type SessionRolloverFailureStage,
+  type SessionRolloverReason,
+} from '../session-contract/session-rollover-lifecycle.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
   completeCapsuleForRuntimeReplacement,
@@ -891,8 +896,6 @@ function matchingCodexSessionReplacement(
   return replacement.previousNativeThreadId === previousNativeThreadId ? replacement : undefined;
 }
 
-type SessionRolloverFailureStage = 'seal_request' | 'seal_finalize' | 'replacement_create' | 'replacement_bind';
-
 class SessionRolloverCommitError extends Error {
   constructor(
     message: string,
@@ -903,32 +906,8 @@ class SessionRolloverCommitError extends Error {
   }
 }
 
-function nativeResumeRolloverReason(
-  replacement: CodexNativeResumeReplacementProvenance,
-): 'oversized_retire' | 'resume_rejected' {
+function nativeResumeRolloverReason(replacement: CodexNativeResumeReplacementProvenance): SessionRolloverReason {
   return replacement.rejection === 'max_payload_size_exceeded' ? 'oversized_retire' : 'resume_rejected';
-}
-
-function buildSessionRolloverLifecycleMessage(input: {
-  catId: CatId;
-  rolloverId: string;
-  status: 'pending' | 'succeeded' | 'failed';
-  reason: 'oversized_retire' | 'resume_rejected';
-  failureStage?: SessionRolloverFailureStage;
-}): AgentMessage {
-  return {
-    type: 'system_info',
-    catId: input.catId,
-    content: JSON.stringify({
-      type: 'session_rollover_lifecycle',
-      v: 1,
-      rolloverId: input.rolloverId,
-      status: input.status,
-      reason: input.reason,
-      ...(input.failureStage ? { failureStage: input.failureStage } : {}),
-    }),
-    timestamp: Date.now(),
-  };
 }
 
 function buildUnexpectedRuntimeSessionSwitch(input: {

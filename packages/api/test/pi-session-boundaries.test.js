@@ -103,3 +103,16 @@ test('Pi diagnostics suppress multiline PEM across chunks, oversized lines and i
     }
   }
 });
+test('a changed MCP set names the real escape hatch instead of a nonexistent action', () => {
+  const { root, store } = fixture();
+  const slot = store.create(root, []);
+  writeFileSync(
+    join(slot.directory, 'history.jsonl'),
+    JSON.stringify({ type: 'session', version: 3, id: slot.id, cwd: root }) + '\n',
+  );
+  assert.throws(
+    () => store.load(slot.id, root, [{ name: 'late-server', command: process.execPath, args: [], env: [] }]),
+    /封存当前会话/,
+  );
+  assert.equal(readFileSync(join(slot.directory, 'history.jsonl'), 'utf8').includes('"type":"session"'), true);
+});

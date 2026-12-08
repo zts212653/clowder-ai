@@ -37,6 +37,7 @@ import type {
   MessageMetadata,
   PreparedProviderRequestV1,
 } from '../../../types.js';
+import { buildSessionRolloverLifecycleMessage } from '../../session-contract/session-rollover-lifecycle.js';
 import {
   type AcpCapacitySignal,
   type AcpPermissionHandler,
@@ -124,7 +125,15 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-type ResumeDisposition = 'fresh_without_resume' | 'resume_requested' | 'resumed' | 'load_failed_fresh' | 'sealed_fresh';
+type ResumeDisposition =
+  | 'fresh_without_resume'
+  | 'resume_requested'
+  | 'resumed'
+  | 'load_failed_fresh'
+  /** The carrier refused the persisted native binding (cwd / MCP set / capability drift).
+   *  Recoverable: the Host seals the old session and binds the replacement we create below. */
+  | 'load_failed_binding_mismatch'
+  | 'sealed_fresh';
 
 type PromptPhase =
   | 'not_started'
@@ -737,12 +746,25 @@ export class AcpAgentService implements AgentService {
             }
           }
         } catch (err) {
-          if (agy || err instanceof AcpSessionBindingError) throw err;
-          resumeDisposition = 'load_failed_fresh';
+          if (agy) throw err;
+          // A rejected native binding is not a dead end. #1704 assumed an explicit
+          // "new session" entry point that no API/UI ever shipped, so treating this as
+          // terminal welded the thread: every turn retried the same dead session id.
+          // The error is raised inside load/resume for `resumeSessionId`, so it can only
+          // describe this resume attempt — never some other pooled session.
+          // Recovery reuses the existing fresh-session branch below, which runs BEFORE
+          // the first `session_init` yield: the dead id is never handed to the Host.
+          // A carrier that declares no resume capability at all is a different fault —
+          // going fresh every turn would lose memory silently, so keep that terminal.
+          if (err instanceof AcpSessionBindingError && err.rejection === 'resume_unsupported') throw err;
+          const bindingMismatch = err instanceof AcpSessionBindingError;
+          resumeDisposition = bindingMismatch ? 'load_failed_binding_mismatch' : 'load_failed_fresh';
           const errorMsg = err instanceof Error ? err.message : String(err);
           log.warn(
-            { ...ctx, sessionId: resumeSessionId, cwd, err: errorMsg },
-            'ACP session resume failed; creating a fresh session',
+            { ...ctx, sessionId: resumeSessionId, cwd, err: errorMsg, bindingMismatch },
+            bindingMismatch
+              ? 'ACP native session binding changed; creating a replacement session (old history preserved)'
+              : 'ACP session resume failed; creating a fresh session',
           );
         }
       }
@@ -856,6 +878,39 @@ export class AcpAgentService implements AgentService {
         return;
       }
 
+      // The rejected binding must be told apart from a plain load failure: the user kept
+      // a conversation that no longer resumes, so silence here is the "静默换 session"
+      // #1704 forbids. Emit before `session_init` so the notice precedes the new id.
+      // Status stays 'pending': the seal + rebind commit happens Host-side *after* this
+      // yield, and the provider cannot claim 'succeeded' for work it does not own.
+      if (resumeDisposition === 'load_failed_binding_mismatch') {
+        const occurrenceId = `${invocationId ?? 'acp'}:binding-rollover`;
+        yield {
+          ...buildSessionRolloverLifecycleMessage({
+            catId: this.catId,
+            rolloverId: occurrenceId,
+            status: 'pending',
+            reason: 'resume_rejected',
+          }),
+          metadata,
+          semanticEvent: {
+            v: 1,
+            id: occurrenceId,
+            kind: 'warning',
+            occurredAt: Date.now(),
+            provenance: {
+              provider: this.providerName,
+              carrier: 'unknown',
+              nativeType: 'acp_session_binding_rejected',
+            },
+            category: 'warning',
+            severity: 'info',
+            message:
+              '上一轮会话的原生绑定已变化（工作目录或 MCP 配置），旧历史已保留；本轮已自动接上新会话并带上历史继续。',
+          },
+        } satisfies AgentMessage;
+      }
+
       yield {
         type: 'session_init',
         catId: this.catId,
@@ -875,7 +930,10 @@ export class AcpAgentService implements AgentService {
       // Prepend system prompt (ACP agents have no system prompt flag).
       // Any resumed turn that had to create a fresh session lost the identity it
       // expected session memory to carry, so restore the fallback exactly once.
-      const restoresResumeIdentity = resumeDisposition === 'load_failed_fresh' || resumeDisposition === 'sealed_fresh';
+      const restoresResumeIdentity =
+        resumeDisposition === 'load_failed_fresh' ||
+        resumeDisposition === 'load_failed_binding_mismatch' ||
+        resumeDisposition === 'sealed_fresh';
       const fallbackSystemPrompt =
         restoresResumeIdentity && options?.resumeFallbackSystemPrompt ? options.resumeFallbackSystemPrompt : undefined;
       const effectivePrompt = agy

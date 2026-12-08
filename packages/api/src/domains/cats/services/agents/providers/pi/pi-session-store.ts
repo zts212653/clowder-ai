@@ -111,11 +111,15 @@ export class PiSessionStore {
       slot.binding !== binding(slot.cwd, servers) ||
       (slot.runtimeBinding && slot.runtimeBinding !== runtimeBinding(slot.cwd, servers))
     )
-      throw new Error('Pi 会话的工作目录或 MCP 绑定已改变；请显式开启新会话，原历史已保留。');
+      throw new Error(
+        'Pi 会话的原生绑定已改变（工作目录或 MCP 配置）；原历史已保留。可在会话面板封存当前会话，下一轮会自动新建并继续。',
+      );
   }
   load(id: unknown, cwd: unknown, servers: unknown): PiSessionSlot {
     if (typeof id !== 'string' || !ID.test(id))
-      throw new Error('旧版 Pi 内置桥未保存可恢复的原生会话；请显式开启新会话，原聊天记录已保留。');
+      throw new Error(
+        '旧版 Pi 内置桥未保存可恢复的原生会话；原聊天记录已保留。可在会话面板封存当前会话，下一轮会自动新建并继续。',
+      );
     const path = join(this.scopeDirectory(), id);
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) throw new Error('Pi 原生会话文件缺失或不属于当前成员/profile；原历史已保留。');

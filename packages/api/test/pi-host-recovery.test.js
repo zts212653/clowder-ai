@@ -32,11 +32,12 @@ const collect = async (service, prompt, options) => {
   for await (const message of service.invoke(prompt, options)) messages.push(message);
   return messages;
 };
-const serviceFor = (client, root) =>
+const serviceFor = (client, root, extra = {}) =>
   new AcpAgentService({
     catId: 'pi-recovery-test',
     projectRoot: root,
     mcpSupport: false,
+    ...extra,
     providerName: 'Pi',
     poolKey: {},
     pool: {
@@ -46,7 +47,7 @@ const serviceFor = (client, root) =>
     },
   });
 
-test('real ACP Host preserves a Pi load failure instead of silently starting a replacement', () =>
+test('real ACP Host replaces a rejected Pi native binding instead of welding the thread', () =>
   fixture(async ({ root, make }) => {
     const client = make();
     await client.initialize();
@@ -55,12 +56,33 @@ test('real ACP Host preserves a Pi load failure instead of silently starting a r
       workingDirectory: root,
       sessionId: 'old-native-id',
     });
-    assert.equal(messages.find((m) => m.type === 'error')?.errorCode, 'prompt_failure');
+    // A stale native binding is recoverable: no terminal error, and the replacement
+    // session id is published BEFORE any prompt, so the Host reseals and rebinds.
     assert.equal(
-      messages.some((m) => m.type === 'session_init'),
-      false,
+      messages.find((m) => m.type === 'error'),
+      undefined,
     );
-    assert.equal(existsSync(join(root, 'seen-history.json')), false, 'no replacement prompt reaches native Pi');
+    const init = messages.find((m) => m.type === 'session_init');
+    assert.ok(init, 'the replacement session is announced');
+    assert.notEqual(init.sessionId, 'old-native-id');
+    assert.match(init.sessionId, /^clowder-pi-v1-[0-9a-f-]{36}$/);
+    // The replacement is announced as a rollover, not as a silent fresh start.
+    const rollover = messages.find(
+      (m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle'),
+    );
+    assert.ok(rollover, 'a rollover lifecycle notice is emitted');
+    assert.deepEqual(
+      { v: JSON.parse(rollover.content).v, reason: JSON.parse(rollover.content).reason },
+      { v: 1, reason: 'resume_rejected' },
+    );
+    assert.equal(rollover.semanticEvent?.category, 'warning');
+    assert.match(rollover.semanticEvent.message, /旧历史已保留/);
+    // The notice must precede the new id so no reader sees a dead id as current.
+    assert.ok(
+      messages.indexOf(rollover) < messages.indexOf(init),
+      'rollover notice precedes the replacement session_init',
+    );
+    assert.equal(existsSync(join(root, 'seen-history.json')), true, 'the replacement prompt reaches native Pi');
   }));
 
 test('real ACP Host classifies empty turns, recovers final text, accepts tool-only and keeps RPC errors', () =>
@@ -144,4 +166,51 @@ test('a native writer without bridge state blocks recovery until the actual writ
     } finally {
       await native.close();
     }
+  }));
+
+test('a changed MCP set reseals the old Pi session and next turn resumes the replacement', () =>
+  fixture(async ({ root, make }) => {
+    const client = make();
+    await client.initialize();
+    const service = serviceFor(client, root);
+    const first = await collect(service, 'remember CEDAR1704', { workingDirectory: root });
+    const firstId = first.find((m) => m.type === 'session_init')?.sessionId;
+    assert.ok(firstId, 'first turn creates a native session');
+    const firstHistory = join(root, 'seen-history.json');
+    assert.equal(existsSync(firstHistory), true);
+    const slot = new PiSessionStore({ root, scope: 'd'.repeat(64) }).load(firstId, root, []);
+    const before = readFileSync(slot.file, 'utf8');
+
+    // The MCP set changed since the session was created: the persisted binding no
+    // longer matches. Recovering must not rewrite the old history file.
+    const changedServers = [{ name: 'fixture-server', command: process.execPath, args: ['-e', ''], env: [] }];
+    const changedService = serviceFor(client, root, { mcpSupport: true, mcpServers: changedServers });
+    const second = await collect(changedService, 'recall', {
+      workingDirectory: root,
+      sessionId: firstId,
+    });
+    assert.equal(
+      second.find((m) => m.type === 'error'),
+      undefined,
+    );
+    const replacementId = second.find((m) => m.type === 'session_init')?.sessionId;
+    assert.ok(replacementId);
+    assert.notEqual(replacementId, firstId);
+    assert.ok(
+      second.some((m) => m.type === 'system_info' && m.content?.includes('"reason":"resume_rejected"')),
+      'the rollover is announced',
+    );
+    assert.equal(readFileSync(slot.file, 'utf8'), before, 'the replaced native history is byte-identical');
+
+    // The Host now owns the replacement id: resuming it with the same MCP set succeeds.
+    const third = await collect(changedService, 'third', {
+      workingDirectory: root,
+      sessionId: replacementId,
+    });
+    assert.equal(
+      third.some((m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle')),
+      false,
+      'no further rollover once the binding matches',
+    );
+    assert.equal(third.find((m) => m.type === 'session_init')?.sessionId, replacementId);
   }));

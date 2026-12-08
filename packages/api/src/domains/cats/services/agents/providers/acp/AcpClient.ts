@@ -485,7 +485,7 @@ export class AcpClient {
       );
       if (active) return active;
       if (this.initResult && !this.initResult.agentCapabilities?.sessionCapabilities?.resume)
-        throw new AcpSessionBindingError('ACP 工具未声明会话恢复能力，原历史已保留。');
+        throw new AcpSessionBindingError('ACP 工具未声明会话恢复能力，原历史已保留。', 'resume_unsupported');
     }
     const resp = await this.sendRequest(method, {
       sessionId,

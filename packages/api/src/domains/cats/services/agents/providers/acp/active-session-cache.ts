@@ -1,6 +1,17 @@
 import type { AcpMcpServer, AcpNewSessionResult } from './types.js';
 
-export class AcpSessionBindingError extends Error {}
+/** The persisted native binding no longer matches: cwd, MCP set or liveness changed. */
+export type AcpSessionBindingRejection = 'binding_mismatch' | 'resume_unsupported';
+
+export class AcpSessionBindingError extends Error {
+  constructor(
+    message: string,
+    readonly rejection: AcpSessionBindingRejection = 'binding_mismatch',
+  ) {
+    super(message);
+    this.name = 'AcpSessionBindingError';
+  }
+}
 
 export function acpSessionBindingSignature(cwd: string, servers: AcpMcpServer[]) {
   const normalized = servers.map((server) => {
@@ -38,7 +49,8 @@ export class ActiveSessionCache {
     if (!entry) return undefined;
     if (!available || entry.signature !== acpSessionBindingSignature(cwd, servers)) {
       throw new AcpSessionBindingError(
-        'ACP 活跃会话的工作目录、MCP 或运行状态已改变；请显式开启新会话。原历史已保留。',
+        'ACP 活跃会话的工作目录、MCP 或运行状态已改变；原历史已保留。可在会话面板封存当前会话后继续。',
+        'binding_mismatch',
       );
     }
     return entry.result;
