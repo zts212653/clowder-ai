@@ -127,6 +127,7 @@ test('declared native controls bind an exact workspace, source and target', asyn
   observed = owned;
   assert.deepEqual(await controls?.requestNativeCompaction?.({ ...input, scope }), owned);
 
+  const processInput = { ...input, timeoutMs: 30_000 };
   let authorized = 0;
   const processControls = createProcessNativeControls({
     catId: role.id,
@@ -171,14 +172,14 @@ test('declared native controls bind an exact workspace, source and target', asyn
   assert.ok(processControls?.requestNativeFork && processControls.requestNativeStatus);
   await assert.rejects(
     processControls.requestNativeFork({
-      ...input,
+      ...processInput,
       scope: { ...scope, target: { ...target, workingDirectory: other } },
     }),
     /outside its admitted scope/,
   );
   await assert.rejects(
     processControls.requestNativeFork({
-      ...input,
+      ...processInput,
       scope: {
         ...scope,
         source: { ...scope.source, hostExecutionBoundary: { ...boundary, implementationKey: 'foreign' } },
@@ -189,10 +190,13 @@ test('declared native controls bind an exact workspace, source and target', asyn
   );
   assert.equal(authorized, 0);
   assert.equal(
-    (await processControls.requestNativeFork({ ...input, scope: { ...scope, target } })).forkedRuntimeSessionId,
+    (await processControls.requestNativeFork({ ...processInput, scope: { ...scope, target } })).forkedRuntimeSessionId,
     'forked',
   );
-  assert.equal((await processControls.requestNativeStatus({ ...input, cwd: workspace })).runtimeSessionId, sessionId);
+  assert.equal(
+    (await processControls.requestNativeStatus({ ...processInput, cwd: workspace })).runtimeSessionId,
+    sessionId,
+  );
   assert.equal(authorized, 2);
 });
 
