@@ -48,7 +48,9 @@ for (const [result, expected] of rows)
   });
 
 test('deliveryId reaches input, inspect and read receipt unchanged; unknown is not retried', async () => {
-  const f = await liveFixture();
+  const f = await liveFixture({}, {}, (provider) => {
+    provider.support.inspectInput = 'supported';
+  });
   f.provider.inputResult = { status: 'unknown' };
   let reads = 0;
   await f.dispatcher.dispatch(

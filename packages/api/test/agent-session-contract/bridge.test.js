@@ -214,6 +214,7 @@ test('EOF without done supplies a terminal errorCode', async () => {
 
 test('allowlisted DTOs, resume once, default fields, credentials are not logged', async () => {
   const { bridge, provider, logs, warnings } = fixture({ resolveMcpServers: () => [{ name: 'tools', opaque: true }] });
+  provider.binding = { state: 'bound', nativeSessionId: 'old' };
   const callbackEnv = { CAT_CAFE_CALLBACK_TOKEN: 'secret' };
   const toolExecutionPolicy = { mode: 'read_only', replayDeniedToolNames: ['write'] };
   const requiredTools = ['tools::read'];
@@ -237,7 +238,7 @@ test('allowlisted DTOs, resume once, default fields, credentials are not logged'
     sessionId: 'host',
     instructions: 'instructions',
     cwd: '/project',
-    resume: { nativeSessionId: 'old', onUnavailable: 'start_new' },
+    resume: { nativeSessionId: 'old', onUnavailable: 'fail' },
   });
   const input = provider.calls.start[0].input;
   assert.deepEqual(Object.keys(input).sort(), ['invocation', 'prompt']);
@@ -283,6 +284,18 @@ test('pending native binding projects session_init, preserves frozen prompt, and
   const second = await collect(bridge.invoke('next', options()));
   assert.equal(second[0].metadata.sessionId, 'late-native');
   assert.equal(provider.calls.open.length, 1);
+});
+
+test('abort before dispatch opens no provider session', async () => {
+  const { bridge, provider } = fixture();
+  const controller = new AbortController();
+  const run = collect(bridge.invoke('stop', options({ signal: controller.signal })));
+  controller.abort();
+  assert.deepEqual(
+    (await run).map(({ type, errorCode }) => [type, errorCode]),
+    [['done', 'cancelled']],
+  );
+  assert.equal(provider.calls.open.length, 0);
 });
 
 test('simultaneous first calls share open; active turn is busy without second start', async () => {

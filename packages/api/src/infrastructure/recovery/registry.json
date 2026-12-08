@@ -136,15 +136,6 @@
       ]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/pty/pty-utils.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/pty/pty-utils.ts",
-      "state": "exempt",
-      "reason": "Polls a single current provider transcript file, not historical sessions.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/pty/pty-utils.ts#watchForTranscriptFile.pollInterval"
-      ]
-    },
-    {
       "id": "exempt:domains/cats/services/tts/tts-cache-cleaner.ts",
       "owner": "packages/api/src/domains/cats/services/tts/tts-cache-cleaner.ts",
       "state": "exempt",

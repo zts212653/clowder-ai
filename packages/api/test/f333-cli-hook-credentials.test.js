@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { resolveModeFilePath } from '../../../.claude/hooks/f236-anchor-posttool.mjs';
 import { originFromEnvironment } from '../../../scripts/lib/worktree-origin.mjs';
-import { buildClaudeEnvOverrides } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
+import { buildClaudeEnvOverrides } from '../dist/config/claude-cli-launch.js';
 import { buildChildEnv } from '../dist/utils/cli-spawn.js';
 
 const hook = resolve('../../.claude/hooks/f24-compaction.mjs');

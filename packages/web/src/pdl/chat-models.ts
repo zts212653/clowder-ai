@@ -956,6 +956,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           (id) => members().find((m) => m.id === id)?.name ?? id,
           data.me.name,
           related.generations?.[message.id],
+          ui.lang,
         ),
         tip: tipOnly ? slot!.tipText : null,
         meta: frame

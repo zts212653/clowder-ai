@@ -3,8 +3,10 @@ import { readCurationPreference } from '../../../config/user-preferences-curatio
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
+import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import { ThreadOverviewMemoryCueSource } from '../cue/sources/ThreadOverviewMemoryCueSource.js';
 import { resolveRuntimeCurationProvider } from '../curation-provider.js';
+import type { CurationProvider } from '../LunaCurationClient.js';
 import { LunaThreadLibrarian } from './LunaThreadLibrarian.js';
 import { ThreadOverviewRepository } from './ThreadOverviewRepository.js';
 
@@ -13,21 +15,28 @@ export function createThreadRecallSource(input: {
   projectRoot: string;
   ownerUserId: string;
   agentRegistry: AgentRegistry;
+  turnExecutionStore?: ITurnExecutionStore;
   threadStore: IThreadStore;
   messageStore: IMessageStore;
   logger: { info: (fields: object, message: string) => void };
-  readOpeningCapsule?: import('../LunaCurationClient.js').CurationProvider['readOpeningCapsule'];
+  readOpeningCapsule?: CurationProvider['readOpeningCapsule'];
 }) {
   const repository = new ThreadOverviewRepository(input);
   const preference = () => readCurationPreference(input.projectRoot);
   const librarian = new LunaThreadLibrarian({
     repository,
     workingDirectory: input.projectRoot,
-    resolveProvider: () =>
+    resolveProvider: (sourceThreadId) =>
       resolveRuntimeCurationProvider(
         input.projectRoot,
         preference().curatorCatId,
         input.agentRegistry,
+        input.turnExecutionStore && {
+          ownerUserId: input.ownerUserId,
+          sourceThreadId,
+          purpose: 'recall',
+          executions: input.turnExecutionStore,
+        },
         input.readOpeningCapsule,
       ),
     onDirectory: (directory) =>

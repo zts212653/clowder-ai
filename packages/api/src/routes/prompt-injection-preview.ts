@@ -12,7 +12,6 @@ import { type CatId, resolveMemberIdentity } from '@cat-cafe/shared';
 import { loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import type { FastifyPluginAsync } from 'fastify';
 import { loadCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
-import { resolveDefaultClaudeMcpServerPath } from '../domains/cats/services/agents/providers/ClaudeAgentService.js';
 import { isKimiNativeL0ChannelAvailable } from '../domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { compileL0ViaSubprocess } from '../domains/cats/services/agents/providers/l0-compiler.js';
 import {
@@ -21,6 +20,7 @@ import {
 } from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
+import { resolveDefaultMcpServerPath } from '../mcp/mcp-server-path.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -57,7 +57,7 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
     try {
       const allCats = toAllCatConfigs(loadCatConfig());
       const catConfig = allCats[catId];
-      const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+      const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
       const mcpAvailable = (catConfig?.mcpSupport ?? false) && !!mcpServerPath;
 
       const compiled = buildStaticIdentity(catId as CatId, { mcpAvailable, annotateSegments: true });

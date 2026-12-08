@@ -10,6 +10,7 @@ import {
   WATCHER_DIRECTORY_TOOL,
   watcherDirectoryReader,
 } from './context/watcher-directory-read.js';
+import { assertWatcherSessionBinding } from './watcher-authority.js';
 import { commitWatcherCheckpoint, recoverWatcherAttempt, saveWatcherState } from './watcher-checkpoint.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherProviderOverrides } from './watcher-provider-config.js';
@@ -190,6 +191,15 @@ export function watcherNativePort(input: {
       },
       required: ['v', 'notes', 'consumedThrough', 'outcome'],
       additionalProperties: false,
+    },
+    bindNative: async (threadId) => {
+      const current = await assertWatcherSessionBinding(owners.sessions, run.session, 'watcher', signal);
+      if (current.cliSessionId && current.cliSessionId !== threadId) throw new Error('watcher_native_binding_mismatch');
+      const bound = current.cliSessionId
+        ? current
+        : await owners.sessions.bindCliSessionIdIfUnbound(current.id, threadId);
+      if (!bound || bound.cliSessionId !== threadId) throw new Error('watcher_native_binding_mismatch');
+      run.session = await assertWatcherSessionBinding(owners.sessions, bound, 'watcher', signal);
     },
     beforeTurn: async ({ threadId, client }) => {
       run.session = (await owners.sessions.get(run.session.id))!;

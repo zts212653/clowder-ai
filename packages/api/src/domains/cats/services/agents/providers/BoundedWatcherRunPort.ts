@@ -17,6 +17,8 @@ export interface BoundedWatcherRunPort {
   readonly outputSchema: CodexAppServerJsonObject;
   readonly tools: readonly { name: string; description?: string; inputSchema: unknown }[];
   callTool(input: CodexAppServerJsonObject): Promise<CodexAppServerJsonObject>;
+  /** Bind a first native ID durably, or verify the same saved ID, before admitting a turn. */
+  bindNative?(threadId: string): Promise<void>;
   beforeTurn(input: { threadId: string; client: BoundedWatcherNativeClient }): Promise<boolean>;
   accepted(input: { threadId: string; turnId: string }): Promise<void>;
   completed(input: {

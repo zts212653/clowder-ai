@@ -6,25 +6,32 @@ interface ProfileCarriers {
   count: number;
   acquisition: ReturnType<typeof acquireAgyNativeProfileTurnAsync>;
   trackWindowsCarrierJobs: boolean;
+  exclusiveRead: boolean;
   closing?: Promise<void>;
 }
 
 const carriersByProfile = new Map<string, ProfileCarriers>();
 
 /** Pooled carriers in one Host share the same profile slot used by explicit recovery. */
-export async function retainAgyAcpProfileCarrier(home: string, trackWindowsCarrierJobs = false) {
+export async function retainAgyAcpProfileCarrier(home: string, trackWindowsCarrierJobs = false, exclusiveRead = false) {
   const profileHome = realpathSync(home);
   let carriers = carriersByProfile.get(profileHome);
+  if (exclusiveRead && carriers) throw new Error('AGY ACP profile already has a carrier');
   while (carriers?.closing) {
     await carriers.closing;
     carriers = carriersByProfile.get(profileHome);
   }
+  if (carriers?.exclusiveRead) throw new Error('AGY ACP profile already has a carrier');
   if (!carriers) {
     // Use the same slot as preparation, with live-carrier retirement proof after a Host crash.
     carriers = {
       count: 0,
-      acquisition: acquireAgyNativeProfileTurnAsync(profileHome, undefined, { trackWindowsCarrierJobs }),
+      acquisition: acquireAgyNativeProfileTurnAsync(profileHome, undefined, {
+        trackWindowsCarrierJobs,
+        requireUnowned: exclusiveRead,
+      }),
       trackWindowsCarrierJobs,
+      exclusiveRead,
     };
     carriersByProfile.set(profileHome, carriers);
   }

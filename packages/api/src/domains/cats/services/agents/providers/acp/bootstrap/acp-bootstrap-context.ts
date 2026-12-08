@@ -41,10 +41,9 @@ export function resolveAcpBootstrap(
 }
 
 function readDefaultModel(command: string, args: readonly string[], cwd: string) {
-  // The saved member route precedes the optional Host credential and model override.
+  // The saved member route precedes optional Host-only overlays such as credentials and L0.
   const start = args[0] === '--expose-internals' ? 2 : 0;
   const profile = args.slice(start, start + 4);
-  // The audited rc.5 ASAR ships this literal in dsh-acp-app/cordis.patch.yml.
   if (profile.length === 2 && profile[0] === '--profile' && profile[1] === 'acp')
     return JSON.stringify(['deepseek-official', 'deepseek-v4-flash']);
   if (profile[2] !== '--patch') return undefined;
@@ -63,7 +62,7 @@ export function verifyAcpBootstrap(
   bootstrapRoot?: string,
   env?: Record<string, string>,
   strictRoot = false,
-  launch: { readonly command: string; readonly args: readonly string[] } = base,
+  launch: { readonly command: string; readonly args: readonly string[]; readonly env?: NodeJS.ProcessEnv } = base,
 ): VerifiedAcpBootstrapContext {
   const isWindowsDsh = process.platform === 'win32' && isDshLauncher(base.command, base.args);
   const isolatedDshRoot = isWindowsDsh ? process.env.CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT || undefined : undefined;
@@ -79,20 +78,20 @@ export function verifyAcpBootstrap(
     bootstrapRoot = isolatedDshRoot;
     strictRoot = true;
   }
-  const startupEnv = buildChildEnv(env, { workingDirectory: base.projectRoot });
+  const startupEnv = launch.env ?? buildChildEnv(env, { workingDirectory: base.projectRoot });
   const isolation = auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, isolatedDshRoot);
-  if (isolatedDshRoot && isolation !== 'dsh-desktop-0.2.2-rc.5')
+  if (isolatedDshRoot && !isolation?.startsWith('dsh-desktop-'))
     throw new Error('dsh_setup_bootstrap_startup_unverified');
   const proofRoot = isolatedDshRoot ?? base.projectRoot;
-  // This second use of the audit only reads launch facts. Directory admission still uses isolation above.
+  // Discover defaults without changing directory admission or L0 startup checks.
+  const defaultModelIsolation =
+    isWindowsDsh && (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot));
   const dshDefaultModel =
-    isWindowsDsh &&
-    (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot)) ===
-      'dsh-desktop-0.2.2-rc.5'
+    defaultModelIsolation && defaultModelIsolation.startsWith('dsh-desktop-')
       ? readDefaultModel(launch.command, launch.args, base.projectRoot)
       : undefined;
   const options = {
-    allowVolumeRootDelete: isolation === 'dsh-desktop-0.2.2-rc.5' || (!strictRoot && isolation !== undefined),
+    allowVolumeRootDelete: isolation?.startsWith('dsh-desktop-') || (!strictRoot && isolation !== undefined),
     preserveExistingPermissions: strictRoot,
   };
   const resolveCwd = (root: string | undefined, allowFallback: false | undefined) => {
@@ -108,9 +107,9 @@ export function verifyAcpBootstrap(
   const verifyCwd = (
     command = launch.command,
     args = [...launch.args],
-    childEnv = buildChildEnv(env, { workingDirectory: cwd }),
+    childEnv = launch.env ?? buildChildEnv(env, { workingDirectory: cwd }),
   ) => {
-    const expected = isolation ?? (dshDefaultModel ? 'dsh-desktop-0.2.2-rc.5' : undefined);
+    const expected = isolation ?? (dshDefaultModel ? defaultModelIsolation : undefined);
     if (
       expected &&
       auditedWindowsAcpStartup(command, args, childEnv, dshDefaultModel ? proofRoot : isolatedDshRoot) !== expected

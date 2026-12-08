@@ -203,8 +203,7 @@ describe('F156 D-1: GET /api/session — session establishment', () => {
     const configuredApp = Fastify();
     await configuredApp.register(cookie);
     await configuredApp.register(sessionAuthPlugin);
-    const capabilities = { memberRuntimeDiscovery: 'native' };
-    await configuredApp.register(sessionRoute, { ownerUserId: 'private-owner', capabilities });
+    await configuredApp.register(sessionRoute, { ownerUserId: 'private-owner' });
     configuredApp.get('/api/test-owner', async (request) => ({
       sessionUserId: request.sessionUserId ?? null,
     }));
@@ -214,7 +213,6 @@ describe('F156 D-1: GET /api/session — session establishment', () => {
       const pair = await configuredApp.inject({ method: 'GET', url: '/api/session' });
       assert.equal(pair.statusCode, 200);
       assert.equal(pair.json().userId, 'private-owner');
-      assert.deepEqual(pair.json().capabilities, capabilities);
       const token = pair.headers['set-cookie'].match(/cat_cafe_session=([^;]+)/)?.[1];
       assert.ok(token);
 
@@ -224,12 +222,6 @@ describe('F156 D-1: GET /api/session — session establishment', () => {
         headers: { cookie: `cat_cafe_session=${token}` },
       });
       assert.equal(authenticated.json().sessionUserId, 'private-owner');
-      const resumed = await configuredApp.inject({
-        method: 'GET',
-        url: '/api/session',
-        headers: { cookie: `cat_cafe_session=${token}` },
-      });
-      assert.deepEqual(resumed.json().capabilities, capabilities);
     } finally {
       await configuredApp.close();
     }

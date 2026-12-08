@@ -1,9 +1,9 @@
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import { resolveWindowsSpawnPlan } from '../../dist/utils/cli-spawn-win.js';
@@ -13,30 +13,28 @@ for (const transport of ['stdio', 'httpstream'])
     `new ${transport} factory audits its selected shim rather than the previous cached entry`,
     { skip: process.platform !== 'win32' },
     async (t) => {
-      const parent = fileURLToPath(new URL('../../artifacts/role-agent-refactor/command-audit/', import.meta.url));
-      await mkdir(parent, { recursive: true });
-      const root = await mkdtemp(join(parent, 'owned-'));
+      const root = await mkdtemp(join(tmpdir(), 'acp-command-audit-'));
       const shim = join(root, 'client.cmd'),
+        originalEntry = join(root, 'original.js'),
         alternate = join(root, 'alternate.js');
-      const bridge = fileURLToPath(
-        new URL('../../dist/domains/cats/services/agents/providers/pi/pi-acp-bridge.js', import.meta.url),
-      );
-      const keys = ['ROLE_AGENT_REVIEW_BRIDGE_DIR', 'NODE_OPTIONS', 'NODE_PATH'];
+      const keys = ['NODE_OPTIONS', 'NODE_PATH', 'CAT_CAFE_TRUSTED_HOST_COMPATIBILITY'];
       const previous = keys.map((key) => [key, process.env[key]]);
-      process.env.ROLE_AGENT_REVIEW_BRIDGE_DIR = dirname(bridge);
       process.env.NODE_OPTIONS = '';
       process.env.NODE_PATH = '';
+      process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = '1';
       const pools = new Map(),
         services = [];
       t.after(async () => {
         await Promise.allSettled(services.map((service) => service.disposeHostService()));
         await Promise.allSettled([...pools.values()].map((pool) => pool.closeAll()));
+        await rm(root, { recursive: true, force: true });
         for (const [key, value] of previous) {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
         }
       });
-      await writeFile(shim, '@"%ROLE_AGENT_REVIEW_BRIDGE_DIR%\\pi-acp-bridge.js" %*\n');
+      await writeFile(shim, '@"%dp0%\\original.js" %*\n');
+      await writeFile(originalEntry, '// owned placeholder, never executed\n');
       await writeFile(alternate, '// owned placeholder, never executed\n');
       const profileId = `audited-shim-${transport}`;
       const config = {
@@ -56,7 +54,7 @@ for (const transport of ['stdio', 'httpstream'])
         poolRegistry: pools,
         acpConfig: {
           command: shim,
-          startupArgs: ['--pi-command', process.execPath],
+          startupArgs: [],
           ...(transport === 'httpstream' ? { transport, experimental: true } : {}),
         },
         log: { info() {}, warn() {} },
@@ -68,12 +66,12 @@ for (const transport of ['stdio', 'httpstream'])
         return pools.get(profileId);
       };
       const original = await create();
-      original.clientFactory();
+      assert.equal(original.clientFactory().config.preparedSpawn.args[0], originalEntry);
       await writeFile(shim, '@"%dp0%\\alternate.js" %*\n');
       const changed = await create();
       let changedError;
       try {
-        changed.clientFactory();
+        assert.equal(changed.clientFactory().config.preparedSpawn.args[0], alternate);
       } catch (error) {
         changedError = error;
       }

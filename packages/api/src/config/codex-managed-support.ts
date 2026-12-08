@@ -15,6 +15,27 @@ const POLICY_PROBE =
 /** A busy machine must not turn a policy read into an outage; unknown policy still fails closed. */
 const POLICY_PROBE_TIMEOUT_MS = 10_000;
 
+export function assertNoWindowsCodexManagedPolicies(home: string): void {
+  // Native legacy policy lives under CODEX_HOME on Windows; private homes must not bypass
+  // the original home's policy. System requirements remain administrator-owned.
+  const policies = [
+    codexNativeConfigPaths(home).requirementsPath,
+    ...[home, process.env.CODEX_HOME, join(homedir(), '.codex')]
+      .filter((root): root is string => !!root)
+      .map((root) => codexNativeConfigPaths(root).managedPath),
+  ];
+  const present = policies.some((path) => {
+    try {
+      statSync(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw new Error('codex_managed_policy_unavailable');
+    }
+  });
+  if (present) throw new Error('codex_managed_policy_unsupported');
+}
+
 /**
  * Explicit admission for the measured platform, operator policy and carrier. Never disable an
  * operator's native policy. The version is admitted by a recorded credential-free measurement of
@@ -24,26 +45,7 @@ const POLICY_PROBE_TIMEOUT_MS = 10_000;
 export async function assertCodexManagedPlatformSupport(home: string, command = 'codex'): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32')
     throw new Error('codex_managed_platform_unsupported');
-  if (process.platform === 'win32') {
-    // Native legacy policy lives under CODEX_HOME on Windows; private homes must not bypass
-    // the original home's policy. System requirements remain administrator-owned.
-    const policies = [
-      codexNativeConfigPaths(home).requirementsPath,
-      ...[home, process.env.CODEX_HOME, join(homedir(), '.codex')]
-        .filter((root): root is string => !!root)
-        .map((root) => codexNativeConfigPaths(root).managedPath),
-    ];
-    const present = policies.some((path) => {
-      try {
-        statSync(path);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw new Error('codex_managed_policy_unavailable');
-      }
-    });
-    if (present) throw new Error('codex_managed_policy_unsupported');
-  }
+  if (process.platform === 'win32') assertNoWindowsCodexManagedPolicies(home);
   if (process.platform === 'darwin') {
     if (['/etc/codex/managed_config.toml', '/etc/codex/requirements.toml'].some(existsSync))
       throw new Error('codex_managed_policy_unsupported');

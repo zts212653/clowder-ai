@@ -1,7 +1,10 @@
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
+import { loadCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
+import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
+import { openRegisteredNativeMemberRuntime } from './helpers/registered-native-member.mjs';
 
 const [label, carrier, l0Path, outputDirectory] = process.argv.slice(2);
 if (
@@ -18,12 +21,24 @@ const prompt = '这是启动 token 对照实验。不要调用任何工具，也
 const l0 = readFileSync(l0Path, 'utf8');
 const controller = new AbortController();
 const timeout = setTimeout(() => controller.abort(), 120_000);
-const service = new CodexAgentService({
-  catId: 'codex61-sol',
-  model: 'gpt-6.1-sol',
-  carrierMode: carrier,
-  l0CompilerFn: async () => l0,
+const catId = 'codex61-sol';
+const selected = toAllCatConfigs(loadCatConfig())[catId];
+assert.equal(selected?.clientId, 'openai', 'Configured Codex probe member required');
+const config = {
+  ...selected,
+  carrier: carrier === 'exec_json' ? 'cli' : 'app_server',
+  agentProvider:
+    carrier === 'exec_json' ? 'plugin:official.agent-codex/codex' : 'plugin:official.agent-codex/codex-app-server',
+  defaultModel: 'gpt-6.1-sol',
+};
+const workspace = process.cwd();
+const account = freezeExecutionAccountBinding({
+  catId,
+  catConfig: config,
+  workspace: { workingDirectory: workspace, workingProjectRoot: workspace, usesDefaultWorkspace: true },
 });
+mkdirSync(outputDirectory, { recursive: true });
+let registered;
 const result = {
   label,
   carrier,
@@ -38,8 +53,19 @@ const result = {
   errors: [],
 };
 try {
+  registered = await openRegisteredNativeMemberRuntime({
+    projectRoot: resolve(outputDirectory),
+    configRoot: process.env.CAT_CAFE_CONFIG_ROOT ?? workspace,
+    configs: { [catId]: config },
+    signal: controller.signal,
+    resolveInstructions: async () => l0,
+  });
+  const service = await registered.tryGetService(catId);
+  assert.ok(service, 'Bundled Codex role is unavailable');
   for await (const event of service.invoke(prompt, {
-    workingDirectory: process.cwd(),
+    workingDirectory: workspace,
+    executionAccount: account.executionAccount,
+    codexAccountLaunch: account.codexAccountLaunch,
     signal: controller.signal,
     callbackEnv: { CODEX_AUTH_MODE: 'oauth' },
   })) {
@@ -50,8 +76,8 @@ try {
   }
 } finally {
   clearTimeout(timeout);
+  await registered?.close();
 }
-mkdirSync(outputDirectory, { recursive: true });
 writeFileSync(resolve(outputDirectory, `${label}-${carrier}.json`), `${JSON.stringify(result, null, 2)}\n`);
 console.log(JSON.stringify(result));
 if (!result.usage?.inputTokens || result.errors.length) process.exitCode = 1;

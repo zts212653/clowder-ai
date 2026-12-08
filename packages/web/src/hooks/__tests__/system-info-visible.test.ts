@@ -10,6 +10,24 @@ describe('session_seal_requested visibility and invocation sealing', () => {
     ).toBeNull();
   });
 
+  it('displays a role change and explains how the conversation continues', () => {
+    expect(
+      formatVisibleSystemInfo(
+        {
+          type: 'session_seal_requested',
+          catId: 'opus',
+          sessionSeq: 2,
+          reason: 'native_binding_changed',
+          identityChanged: true,
+        },
+        () => '缅因猫',
+      ),
+    ).toEqual({
+      content: '缅因猫 的角色身份已更新，会话 #2 已封存；正在带上历史继续',
+      variant: 'info',
+    });
+  });
+
   it('surfaces native_binding_changed in chat AND marks the invocation sealed', () => {
     const payload = {
       type: 'session_seal_requested',

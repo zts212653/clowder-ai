@@ -14,13 +14,15 @@ export async function copyBundledBuildDependencies(root, fromSource = false) {
   const mode = fromSource ? 'src' : 'dist';
   const extension = fromSource ? 'ts' : 'js';
   await mkdir(join(root, mode, 'domains/plugin'), { recursive: true });
+  // These fixtures exercise Dot's closure without selecting external Agent producer inputs.
+  await writeFile(join(root, mode, 'domains/plugin/bundled-agent-archive-inputs.json'), '{"packages":[]}\n');
   for (const name of ['bundled-plugin-definitions', 'package-capability-admission']) {
     await cp(
       join(api, mode, 'domains/plugin', `${name}.${extension}`),
       join(root, mode, 'domains/plugin', `${name}.${extension}`),
     );
   }
-  const declaration = join('domains/plugin/declared', `agent-adapter-contract.${extension}`);
+  const declaration = join('domains/plugin/declared/agent-adapter', `agent-adapter-contract.${extension}`);
   await mkdir(dirname(join(root, mode, declaration)), { recursive: true });
   await cp(join(api, mode, declaration), join(root, mode, declaration));
   await symlink(

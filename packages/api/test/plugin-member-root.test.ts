@@ -10,6 +10,7 @@ import { FileProfileRepository } from '../src/domains/cats/services/profile/Prof
 import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { codexAdapter } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import { NativePluginActions } from '../src/domains/plugin/declared/native-plugin-actions.js';
 import { pluginSentMessageStorageKey } from '../src/domains/plugin/host-surface/plugin-sent-message-read.js';
 import { createRootMemberSessions } from '../src/domains/plugin/member-sessions/root.js';
@@ -18,23 +19,23 @@ import type { DormantPluginRuntimeComposition } from '../src/domains/plugin/runt
 import { migrateStoredProjectPath } from '../src/utils/persistent-project-path.js';
 import { FakeStorageRedis } from './helpers/fake-plugin-storage-redis.js';
 import { memberSessionFixture } from './helpers/plugin-member-session-fixture.js';
+import { createRootCodexMemberFixture } from './helpers/root-codex-member-fixture.js';
 
 test('production Root creates a protected thread using canonical profiles and existing account metadata, without models or login copies', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'member-root-'));
   const workspace = await mkdtemp(join(tmpdir(), 'member-persistent-'));
-  const oldRuntime = process.env.CAT_CAFE_RUNTIME_ROOT,
-    oldWorkspace = process.env.CAT_CAFE_WORKSPACE_ROOT;
-  process.env.CAT_CAFE_RUNTIME_ROOT = root;
-  process.env.CAT_CAFE_WORKSPACE_ROOT = workspace;
-  const previous = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
-  process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+  const fixtureEnv = {
+    CAT_CAFE_RUNTIME_ROOT: root,
+    CAT_CAFE_WORKSPACE_ROOT: workspace,
+    CAT_CAFE_GLOBAL_CONFIG_ROOT: root,
+  };
+  const previous = Object.keys(fixtureEnv).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, fixtureEnv);
   t.after(async () => {
-    if (previous === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
-    else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previous;
-    if (oldRuntime === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
-    else process.env.CAT_CAFE_RUNTIME_ROOT = oldRuntime;
-    if (oldWorkspace === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
-    else process.env.CAT_CAFE_WORKSPACE_ROOT = oldWorkspace;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await rm(workspace, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });
@@ -66,21 +67,27 @@ test('production Root creates a protected thread using canonical profiles and ex
     packageState: 'installed',
     manifest: { contributions: [{ type: 'mcp', id: 'player-tools' }] },
   };
+  const authority = {
+    instance: {
+      pluginInstanceId: 'installed',
+      packageDigest: 'package-v1',
+      activationState: 'enabled',
+      lifecycleState: 'installed',
+      configReadiness: 'ready',
+    },
+    packageRecord: pkg,
+  };
+  const codex = createRootCodexMemberFixture();
+  const { bundled, officialSource, sessionImplementations, state } = codex;
   const runtime = {
+    agentAdaptersV2: {
+      declaration: () => ({ protocolVersion: 2, adapters: [codex.declaration] }),
+    },
     inventoryStore: {
+      readCurrentAuthority: codex.readCurrentAuthority,
       readAuthority: async (pluginInstanceId: string) => {
-        assert.equal(pluginInstanceId, 'installed');
-        return {
-          instance: {
-            pluginInstanceId,
-            pluginId: 'fixture.member',
-            packageDigest: pkg.packageDigest,
-            lifecycleState: 'installed',
-            activationState: 'enabled',
-            configReadiness: 'ready',
-          },
-          packageRecord: pkg,
-        };
+        assert.equal(pluginInstanceId, authority.instance.pluginInstanceId);
+        return authority;
       },
     },
     supervisor: {
@@ -108,6 +115,7 @@ test('production Root creates a protected thread using canonical profiles and ex
       ownerUserId: 'owner',
       projectRoot: root,
       agents,
+      sessionImplementations,
       threads,
       messages,
       readMessageTargets: async () => {
@@ -133,12 +141,38 @@ test('production Root creates a protected thread using canonical profiles and ex
     accountSelection: { accountRef: 'subscription', authType: 'oauth' as const },
   };
   const f = memberSessionFixture();
-  const resources = await f.owner(
-    () => host.forInstance(scope).describe({ catId: 'codex' }),
-    'owner-resource-read',
-    false,
-  );
+  const readResources = (key: string) =>
+    f.owner(() => host.forInstance(scope).describe({ catId: 'codex' }), key, false);
+  for (const [digest, source, job] of [
+    [undefined, officialSource, true],
+    [
+      'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==',
+      { kind: 'local-archive', packageName: codexAdapter.packageName },
+      true,
+    ],
+    [bundled.packageDigest, { kind: 'local-archive', packageName: codexAdapter.packageName }, true],
+    [bundled.packageDigest, officialSource, undefined],
+  ] as const) {
+    state.digest = digest;
+    state.provenance = source;
+    state.windowsProviderHosts = job;
+    const unavailable = await readResources('owner-unavailable');
+    assert.equal(unavailable.available, false);
+    assert.equal(unavailable.reason, 'member_native_carrier_unavailable');
+  }
+  state.digest = bundled.packageDigest;
+  state.provenance = officialSource;
+  state.windowsProviderHosts = true;
+  const resources = await readResources('owner-resource-read');
   assert.equal(resources.available, true);
+  assert.equal(resources.runtime?.carrier, 'codex_exec_json');
+  state.version = '0.2.1';
+  state.digest = 'sha512-' + Buffer.alloc(64, 19).toString('base64');
+  const updated = await readResources('owner-upgrade');
+  assert.equal(updated.available, true);
+  assert.equal(updated.runtime?.carrier, 'codex_exec_json');
+  state.version = bundled.version;
+  state.digest = bundled.packageDigest;
   const option = resources.accounts.find((account) => account.accountRef === 'subscription');
   assert.ok(option?.available && option.selection);
   assert.deepEqual(resources.memory, [{ ...refs[0], bytes: Buffer.byteLength('APPROVED_OWNER_HISTORY') }]);
@@ -152,16 +186,6 @@ test('production Root creates a protected thread using canonical profiles and ex
     content: 'Please prepare a cheap game round.',
     timestamp: Date.now(),
   });
-  const authority = {
-    instance: {
-      pluginInstanceId: 'installed',
-      packageDigest: 'package-v1',
-      activationState: 'enabled',
-      lifecycleState: 'installed',
-      configReadiness: 'ready',
-    },
-    packageRecord: pkg,
-  };
   const native = new NativePluginActions(async () => authority as never);
   native.activate(authority as never, 0, () => host.forInstance(scope).describe({ catId: 'codex' }));
   const token = native.environment('installed', 'player-tools').CLOWDER_PLUGIN_ACTION_TOKEN;
@@ -297,4 +321,8 @@ test('production Root creates a protected thread using canonical profiles and ex
   assert.equal(await readFile(accounts, 'utf8'), before);
   assert.equal(modelStarts, 0);
   assert.ok(!JSON.stringify(session).includes('APPROVED_OWNER_HISTORY'));
+  codex.lifetime.abort();
+  const expired = await readResources('expired-official-source');
+  assert.equal(expired.available, false);
+  assert.equal(expired.reason, 'member_native_carrier_unavailable');
 });

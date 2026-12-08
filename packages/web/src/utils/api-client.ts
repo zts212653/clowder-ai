@@ -36,7 +36,6 @@ let sessionGate: Promise<void> | null = null;
 let sessionRefresh: Promise<void> | null = null;
 let sessionConfirmation: Promise<void> | null = null;
 let sessionCsrfToken: string | null = null;
-let sessionCapabilities: Record<string, unknown> | undefined;
 let interruptedHttpSession: ApiSessionIdentity | null = null;
 let lastSessionFailureToastAt = 0;
 configureConnectionDiagnostics(API_URL, () => sessionCsrfToken);
@@ -165,7 +164,6 @@ export function ensureApiSession(): Promise<void> {
     .then((body) => {
       if (sessionGate !== gate) return;
       sessionCsrfToken = typeof body?.csrfToken === 'string' && body.csrfToken ? body.csrfToken : null;
-      sessionCapabilities = body?.capabilities;
       observeApiSessionOwner(body?.userId);
       scheduleConnectionDiagnosticDelivery();
     })
@@ -173,7 +171,6 @@ export function ensureApiSession(): Promise<void> {
       if (sessionGate === gate) {
         sessionGate = null;
         sessionCsrfToken = null;
-        sessionCapabilities = undefined;
         observeApiSessionOwner(null);
       }
       throw err;
@@ -182,23 +179,12 @@ export function ensureApiSession(): Promise<void> {
   return gate;
 }
 
-export async function readApiSessionCapability(name: string): Promise<string | undefined> {
-  let gate: Promise<void>;
-  do {
-    gate = ensureApiSession();
-    await gate;
-  } while (gate !== sessionGate);
-  const value = sessionCapabilities?.[name];
-  return typeof value === 'string' ? value : undefined;
-}
-
 async function readApiSession() {
   const response = await apiTransport('/api/session', { credentials: 'include' }, SESSION_BOOTSTRAP_TIMEOUT_MS);
   if (!response.ok) throw new Error(`session bootstrap failed (${response.status})`);
   return (typeof response.json === 'function' ? await response.json().catch(() => null) : null) as {
     csrfToken?: unknown;
     userId?: unknown;
-    capabilities?: Record<string, unknown>;
   } | null;
 }
 
@@ -217,7 +203,6 @@ function confirmHttpRecovery(owner: ApiSessionIdentity) {
       if (typeof body?.userId !== 'string' || !body.userId.trim()) return;
       if (typeof body.csrfToken === 'string' && body.csrfToken) sessionCsrfToken = body.csrfToken;
       else if (body.userId !== owner.ownerUserId) sessionCsrfToken = null;
-      sessionCapabilities = body.capabilities;
       observeApiSessionOwner(body.userId);
       notifyHttpRecovery(owner);
     })
@@ -243,7 +228,6 @@ export function refreshApiSession(): Promise<void> {
       const body = await readApiSession();
       if (sessionGate !== gate) return;
       sessionCsrfToken = typeof body?.csrfToken === 'string' && body.csrfToken ? body.csrfToken : null;
-      sessionCapabilities = body?.capabilities;
       observeApiSessionOwner(body?.userId);
       scheduleConnectionDiagnosticDelivery();
       notifyHttpRecovery(previousIdentity);
@@ -252,7 +236,6 @@ export function refreshApiSession(): Promise<void> {
       if (sessionGate === gate) {
         sessionGate = null;
         sessionCsrfToken = null;
-        sessionCapabilities = undefined;
         observeApiSessionOwner(null);
       }
       throw err;
@@ -269,7 +252,6 @@ function invalidateSession(observedGate: Promise<void>) {
   if (sessionGate === observedGate) {
     sessionGate = null;
     sessionCsrfToken = null;
-    sessionCapabilities = undefined;
     observeApiSessionOwner(null);
   }
 }

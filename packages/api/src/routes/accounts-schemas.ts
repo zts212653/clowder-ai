@@ -63,6 +63,7 @@ export const createBodySchema = z
     apiKey: z.string().optional(),
     claudeToken: claudeTokenSchema,
     agyOAuth: z.boolean().optional(),
+    kimiOAuth: z.boolean().optional(),
     agy: z.never().optional(),
     /** F317: a Google Cloud (Vertex AI) account that uses this machine's Google Cloud login for one project. */
     googleCloudProjectId: z.string().trim().regex(GOOGLE_CLOUD_PROJECT_ID, 'google_cloud_project_invalid').optional(),
@@ -93,6 +94,13 @@ export const createBodySchema = z
         value.googleCloudProjectId !== undefined)
     )
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'agy_account_fields_owned' });
+    if (
+      value.kimiOAuth &&
+      (value.authType !== 'oauth' ||
+        value.clientId !== 'kimi' ||
+        ['apiKey', 'baseUrl', 'envVars', 'claudeToken', 'googleCloudProjectId'].some((key) => key in value))
+    )
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'kimi_managed_account_fields_owned' });
     if (value.authType === 'oauth' && value.clientId === 'openai') {
       for (const field of ['apiKey', 'baseUrl', 'envVars'] as const) {
         if (value[field] !== undefined)

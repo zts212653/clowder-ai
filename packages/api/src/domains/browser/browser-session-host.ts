@@ -13,7 +13,7 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { type JsonRpc, LoopbackTransport } from './browser-loopback-transport.js';
 import { type PoolContext, type ThreadView, WorkspaceBrowser } from './shared-browser-pool.js';
 
@@ -99,7 +99,7 @@ export class BrowserSessionHost {
       workspace: single(req.headers[BROWSER_WORKSPACE_HEADER]) ?? '',
       binding: single(req.headers[BROWSER_BINDING_HEADER]) ?? '',
     };
-    if (!THREAD_PATTERN.test(identity.thread) || !identity.workspace.startsWith('/') || !identity.binding)
+    if (!THREAD_PATTERN.test(identity.thread) || !isAbsolute(identity.workspace) || !identity.binding)
       return reply(res, 400, { error: 'browser_identity_missing' });
     if (req.method !== 'POST') return reply(res, 405, { error: 'method_not_allowed' });
     const messages = (Array.isArray(body) ? body : [body]) as JsonRpc[];

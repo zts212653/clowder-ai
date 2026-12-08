@@ -8,6 +8,83 @@ import { readOpenCodeLocalSessions } from '../src/domains/cats/services/session/
 import { inspectOpenCodeLocalSession } from '../src/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
 import { readOpenCodeImport } from '../src/domains/cats/services/session/import/OpenCodeLocalSessionReader.js';
 
+test('the OpenCode v2 index lists external parent sessions and reads exact metadata without changing the database', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-modern-'));
+  const path = join(root, 'opencode.db');
+  const db = new Database(path);
+  db.exec(`
+    CREATE TABLE session_v2(
+      id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER, time_archived INTEGER, parent_id TEXT
+    );
+    CREATE TABLE session_message(
+      id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT
+    );
+    CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+  `);
+  const session = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?)');
+  session.run('ses_modernnative', root, 12, null, null);
+  session.run('ses_moderncafe', root, 13, null, null);
+  session.run('ses_modernchild', root, 14, null, 'ses_modernnative');
+  session.run('ses_modernarchived', root, 15, 15, null);
+  const message = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)');
+  message.run('a', 'ses_modernnative', 'assistant', 1, 1, 1, '{"text":"Not a user prompt"}');
+  message.run('first', 'ses_modernnative', 'user', 2, 2, 2, JSON.stringify({ text: '原生第一句'.repeat(120) }));
+  message.run('later', 'ses_modernnative', 'user', 3, 3, 3, '{"text":"Do not substitute another prompt"}');
+  message.run('cafe', 'ses_moderncafe', 'user', 1, 4, 4, '{"text":"Identity: Cafe input"}');
+  try {
+    const listing = await readOpenCodeImport({ path, limit: 20 });
+    assert.deepEqual(
+      listing.sessions.map(({ sessionId }) => sessionId),
+      ['ses_modernnative'],
+    );
+    assert.equal(listing.sessions[0].firstPrompt, '原生第一句'.repeat(120).slice(0, 500));
+    const [exact] = readOpenCodeLocalSessions(path, { sessionId: 'ses_modernnative' }).sessions;
+    assert.equal(exact.projectPath, root);
+    assert.equal(exact.firstPrompt, '');
+    assert.throws(() => readOpenCodeLocalSessions(path, { sessionId: 'ses_absent' }), /unavailable/);
+    assert.throws(
+      () => readOpenCodeLocalSessions(path, { sessionId: 'ses_modernchild' }),
+      (error: { code?: string }) => error.code === 'SESSION_NOT_TOP_LEVEL',
+    );
+    assert.deepEqual(db.prepare('SELECT COUNT(*) AS count FROM session_message').get(), { count: 4 });
+  } finally {
+    db.close();
+    await rm(root, { recursive: true });
+  }
+});
+
+test('OpenCode v2 native busy and idle timestamps distinguish active writers from finished or stale turns', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-modern-writer-'));
+  const path = join(root, 'opencode.db');
+  const db = new Database(path);
+  db.exec(`
+    CREATE TABLE session_v2(
+      id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER, time_archived INTEGER, parent_id TEXT,
+      time_busy INTEGER, time_idle INTEGER
+    );
+  `);
+  const now = Date.now();
+  const old = now - 24 * 60 * 60 * 1000;
+  const id = 'ses_modernwriter';
+  db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, NULL, NULL, ?, ?)').run(id, root, now, now, old);
+  try {
+    await assert.rejects(inspectOpenCodeLocalSession(path, id), (error: { code?: string }) => {
+      return error.code === 'SESSION_ACTIVE_WRITER';
+    });
+    db.prepare('UPDATE session_v2 SET time_idle = ? WHERE id = ?').run(now + 1, id);
+    assert.equal((await inspectOpenCodeLocalSession(path, id)).sessionId, id);
+    db.prepare('UPDATE session_v2 SET time_busy = ?, time_updated = ?, time_idle = NULL WHERE id = ?').run(
+      old,
+      old,
+      id,
+    );
+    assert.equal((await inspectOpenCodeLocalSession(path, id)).sessionId, id);
+  } finally {
+    db.close();
+    await rm(root, { recursive: true });
+  }
+});
+
 test('OpenCode reads only capped session index metadata, accepts native ses IDs and refuses unknown IDs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'f322-opencode-'));
   const path = join(root, 'opencode.db');

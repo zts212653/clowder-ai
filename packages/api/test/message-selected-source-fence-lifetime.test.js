@@ -17,10 +17,7 @@ for (const operation of ['read', 'prepare', 'fence'])
     test(`${operation} releases its witness on ${stop} before stalled downstream I/O returns`, async () => {
       const f = await selectedSourceRedisFixture();
       let release = () => {};
-      let markFinished;
-      const finished = new Promise((resolve) => {
-        markFinished = resolve;
-      });
+      let finished = Promise.resolve();
       try {
         const response = f.store.response(f.store.get(f.prepared.publicationRef));
         const baseline = await clients(f.redis);
@@ -31,16 +28,22 @@ for (const operation of ['read', 'prepare', 'fence'])
         const stalled = new Promise((resolve) => {
           release = resolve;
         });
+        const stall = (read) => {
+          markStarted();
+          const pending = stalled.then(read);
+          finished = pending.then(
+            () => undefined,
+            () => undefined,
+          );
+          return pending;
+        };
         const list = f.threads.list.bind(f.threads);
         let calls = 0;
-        f.threads.list = async (...args) => {
+        f.threads.list = (...args) => {
           // A new selection's first publisher/origin admissions have no owned
           // witness; pause the list call inside its final shared witness.
           if (operation === 'prepare' && ++calls < 3) return list(...args);
-          markStarted();
-          await stalled;
-          markFinished();
-          return list(...args);
+          return stall(() => list(...args));
         };
         const controller = new AbortController();
         const deadlineAt = Date.now() + 1600;
@@ -57,12 +60,10 @@ for (const operation of ['read', 'prepare', 'fence'])
               redisSelectedSourceReadFence(f.redis)(
                 [{ threadId: f.sourceThread.id, messageId: f.source.id }],
                 'owner',
-                async () => {
-                  markStarted();
-                  await stalled;
-                  markFinished();
-                  throw new Error('late downstream rejection');
-                },
+                () =>
+                  stall(() => {
+                    throw new Error('late downstream rejection');
+                  }),
                 lifetime,
               ),
             deadlineAt - 250,
@@ -100,7 +101,7 @@ for (const operation of ['read', 'prepare', 'fence'])
         );
       } finally {
         release();
-        await new Promise((resolve) => setImmediate(resolve));
+        await finished;
         await f.close();
       }
     });

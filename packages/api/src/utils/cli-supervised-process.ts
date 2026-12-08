@@ -3,28 +3,13 @@ import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveCliProcessOwnerDirectory } from './cli-process-ownership.js';
 
-const CLI_SUPERVISOR_ENV_FILE_FLAGS = new Set(['--env-file', '--env-file-if-exists']);
-
-function sanitizeCliSupervisorExecArgv(execArgv: string[]): string[] {
-  const safeArgs: string[] = [];
-  for (let index = 0; index < execArgv.length; index += 1) {
-    const arg = execArgv[index];
-    if (CLI_SUPERVISOR_ENV_FILE_FLAGS.has(arg)) {
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith('--env-file=') || arg.startsWith('--env-file-if-exists=')) continue;
-    safeArgs.push(arg);
-  }
-  return safeArgs;
-}
-
-export function resolveCliSupervisorNodeArgs(moduleUrl = import.meta.url, execArgv = process.execArgv): string[] {
+export function resolveCliSupervisorNodeArgs(moduleUrl = import.meta.url): string[] {
   const jsPath = fileURLToPath(new URL('./cli-supervisor.js', moduleUrl));
   if (existsSync(jsPath)) return [jsPath];
 
   const tsPath = fileURLToPath(new URL('./cli-supervisor.ts', moduleUrl));
-  if (existsSync(tsPath)) return [...sanitizeCliSupervisorExecArgv(execArgv), tsPath];
+  // The source supervisor needs the TypeScript loader only. API preloads belong to the parent.
+  if (existsSync(tsPath)) return ['--import', import.meta.resolve('tsx'), tsPath];
 
   return [jsPath];
 }

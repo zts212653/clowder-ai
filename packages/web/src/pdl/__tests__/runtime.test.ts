@@ -15,6 +15,7 @@ import { initial as artworkReviewFixture } from '@/components/content-review/__t
 import { artifactRoundRequestSource } from '@/components/content-review/artifact-modification-source';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
+import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { parseThemeManifest } from '../../../../api/src/domains/console-themes/packages';
@@ -22,8 +23,10 @@ import { readZip } from '../../../../api/src/domains/console-themes/zip';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
+import { detectNativeMembers } from '../member-actions';
 import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
+import type { useChatOwnerBindings } from '../useChatOwnerBindings';
 import { opinionComparison } from '../useFilmBindings';
 import { recallSourceRecords } from '../useRecallBindings';
 import type { SidebarOwner, SidebarSource } from '../useSidebarBindings';
@@ -54,7 +57,6 @@ function declaredMenu(w: any, action: string, scope = '') {
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
 vi.mock('@/utils/api-client', () => ({
   apiFetch: vi.fn(),
-  readApiSessionCapability: vi.fn(async () => undefined),
   API_URL: 'https://api.test',
 }));
 type EngineData = Window['clowderChat'];
@@ -2258,10 +2260,14 @@ describe('unmodified runtime and project chat bindings', () => {
       };
     });
     try {
+      const deliveryRead: ReturnType<typeof useChatOwnerBindings>['data']['delivery'][string][string] = {
+        load: '',
+        value: { status: 'failed' },
+      };
       port.data.project = {
         chatOwners: {
           ...chatPlacementData(),
-          delivery: { '["pdl-test","user-1"]': { codex: { load: '', value: { status: 'failed' } } } },
+          delivery: { '["pdl-test","user-1"]': { codex: deliveryRead } },
         },
       };
       w.clowderChat.update(port);
@@ -2282,10 +2288,7 @@ describe('unmodified runtime and project chat bindings', () => {
         { threadId: 'pdl-test', sourceMessageId: 'user-1', targets: '["codex"]' },
         undefined,
       );
-      const owners = port.data.project as {
-        chatOwners: { delivery: Record<string, Record<string, { value: unknown }>> };
-      };
-      owners.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
+      deliveryRead.value = {
         status: 'unavailable',
         remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
       };
@@ -7547,8 +7550,145 @@ function advancedMemberMetadata() {
     strategies: [] as unknown[],
     runtimes: [] as unknown[],
     libraries: [] as unknown[],
+    implicitBindings: [] as { clientId: string; carrier: string; ref: string }[],
   };
 }
+
+it.each([
+  { clientId: 'acp', theme: 'sys:1', binding: 'unbound' },
+  { clientId: 'acp', theme: 'pkg:v2', binding: 'unbound' },
+  { clientId: 'acp', theme: 'sys:1', binding: 'legacy' },
+  { clientId: 'acp', theme: 'pkg:v2', binding: 'legacy' },
+  { clientId: 'google', theme: 'sys:1', binding: 'implicit' },
+  { clientId: 'google', theme: 'pkg:v2', binding: 'implicit' },
+  { clientId: 'google', theme: 'pkg:v2', binding: 'unavailable' },
+])('shows the eligible AGY accounts for $clientId ($binding) in $theme', async ({ clientId, theme, binding }) => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const defaults = advancedMemberMetadata();
+  const accounts = [
+    {
+      id: 'agy-ready',
+      displayName: 'Fixture ready',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'ready',
+    },
+    {
+      id: 'agy-refresh',
+      displayName: 'Fixture refreshable',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'refreshable',
+    },
+    {
+      id: 'agy-unlogged',
+      displayName: 'Fixture offline',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'not_logged_in',
+    },
+    { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
+    { id: 'agy-personal', displayName: 'Fixture personal OAuth', authType: 'oauth' },
+  ];
+  const runtime = {
+    id: ref,
+    label: 'Official AGY',
+    installed: binding !== 'unavailable',
+    clientId: 'google',
+    memberCarriers: ['cli', 'acp'],
+    isFirstParty: true,
+    pluginProtocolVersion: 2,
+    models: [],
+    acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
+  } satisfies RuntimeChoice;
+  const meta = {
+    ...defaults,
+    accounts,
+    implicitBindings: [{ clientId: 'google', carrier: 'acp', ref }],
+    runtimes: [{ ...runtime, form: runtimeDefaults(runtime) }],
+    clients: defaults.clients.map((client) =>
+      client.id === clientId
+        ? {
+            ...client,
+            accounts: ['ordinary'],
+            accountsByAgentProvider: {
+              [ref]: clientId === 'google' ? ['agy-personal'] : ['agy-ready', 'agy-refresh', 'agy-unlogged'],
+            },
+          }
+        : client,
+    ),
+  };
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        clientId,
+        carrier: 'acp',
+        configurationSource: clientId === 'acp' ? 'managed_account' : 'native_tool',
+        accountRef: binding === 'legacy' ? 'agy-refresh' : clientId === 'acp' ? 'ordinary' : undefined,
+        agentProvider: undefined,
+        defaultModel: 'fixture-model',
+        roleDescription: 'Existing role description',
+        executionApproval: 'ask_user',
+        cli: { effort: 'high' },
+        acp: { command: 'fixture-acp', startupArgs: ['acp'], ...(binding === 'legacy' && { agentProvider: ref }) },
+        ...(clientId === 'google' ? { agyProfile: { enabled: true, carrier: 'acp', profileId: 'fixture' } } : {}),
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const { action, get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: theme, customs: [] } } : get(path);
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    expect(w.eval('PACK_LOADED')).toBeNull();
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const option = (id: string) => w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
+    expect(w.document.getElementById('f-runtime')).toBeNull();
+    if (binding === 'implicit' || binding === 'legacy') {
+      expect(w.eval('VM.member().form.runtimeChoice')).toBe(ref);
+      expect(w.eval('VM.member().form.d')).toMatchObject({
+        client: clientId,
+        via: 'acp',
+        acpCmd: 'fixture-acp',
+        acpArgs: 'acp',
+        model: 'fixture-model',
+        role: 'Existing role description',
+        effort: 'high',
+        executionApproval: 'ask_user',
+      });
+      const selected = binding === 'implicit' ? 'agy-personal' : 'agy-ready';
+      expect(option(selected)?.disabled).toBe(false);
+      if (binding === 'implicit') {
+        expect(option('agy-ready')).toBeNull();
+      } else {
+        expect(w.eval('VM.member().form.d.acc')).toBe('agy-refresh');
+        expect(option('agy-refresh')?.disabled).toBe(false);
+        expect(option('agy-unlogged')?.disabled).toBe(true);
+        expect(option('agy-personal')).toBeNull();
+      }
+      expect(option('ordinary')).toBeNull();
+      const field = w.document.getElementById('f-acc');
+      field.value = selected;
+      field.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('VM.member().form.d.acc')).toBe(selected);
+      expect(w.eval('VM.member().form.configurationSource')).toBe('managed_account');
+    } else {
+      expect(w.eval('VM.member().form.runtimeChoice')).toBe('');
+      expect(option('agy-ready')).toBeNull();
+      expect(option('agy-personal')).toBeNull();
+      expect(option('ordinary')?.disabled).toBe(false);
+    }
+  } finally {
+    dom.window.close();
+  }
+});
 
 it('keeps the member save error and uncertain write in the declared save bar and checks before retrying', async () => {
   const meta = advancedMemberMetadata(),
@@ -9267,6 +9407,352 @@ it('labels the declared queue continue control from copy and sends the actual en
   }
 });
 
+describe('Agent Access detection readiness', () => {
+  async function detectBoot(
+    nativeDetect: (args: { journeyId: string; refresh: string }) => unknown,
+    theme = 'sys:1',
+    emptyRoster = false,
+  ) {
+    return boot(
+      undefined,
+      emptyRoster
+        ? (data) => {
+            data.cats = [];
+          }
+        : undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+        const action = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return advancedMemberMetadata();
+          if (name === 'nativeDetect') return nativeDetect(args as { journeyId: string; refresh: string });
+          return action(name, args, element);
+        };
+      },
+    );
+  }
+
+  it.each(['sys:1', 'pkg:v2'])('keeps legacy DSH when the Kimi adapter is disabled in %s', async (theme) => {
+    const kimi = 'plugin:official.agent-kimi/kimi';
+    const second = 'plugin:test.second/second';
+    const splitCandidate = (ref: string, label: string) => ({
+      id: ref,
+      label,
+      clientId: 'acp',
+      installed: true,
+      models: [],
+      acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
+    });
+    const desktop = {
+      id: 'dsh-desktop',
+      label: 'DSH Desktop',
+      clientId: 'acp',
+      installed: true,
+      models: [],
+      dshDesktop: true,
+      acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
+    };
+    let enabled = true;
+    const payloads: unknown[] = [];
+    const fetchMock = vi.mocked(apiFetch);
+    const previous = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (path, init) => {
+      if (path === '/api/agent-access/v1/detect') {
+        payloads.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          readiness: { state: 'ready' },
+          candidates: [
+            desktop,
+            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            splitCandidate(second, 'Other split client'),
+          ],
+        });
+      }
+      if (path === '/api/cats') return Response.json({ cats: [] });
+      if (path === '/api/accounts') return Response.json({ providers: [] });
+      if (path === '/api/cat-templates') return Response.json({ templates: [] });
+      throw new Error(String(path));
+    });
+    const { dom, w } = await detectBoot(
+      ({ journeyId, refresh }) => detectNativeMembers(journeyId, refresh === 'true'),
+      theme,
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      const entry = w.document.querySelector('[data-entry="members.detect"]') as HTMLElement;
+      expect(entry).not.toBeNull();
+      entry.click();
+      await w.__settled();
+      expect(payloads).toEqual([{ refresh: false }]);
+      expect(w.document.body.textContent).toContain('Kimi Code');
+      expect(w.document.body.textContent).toContain('Other split client');
+      expect(w.document.body.textContent).toContain('DSH Desktop');
+      expect(w.eval('S.nativeSetup.partners.map(p=>p.form.acpAgentProvider)')).toEqual([null, kimi, second]);
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+
+      enabled = false;
+      const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
+      expect(refresh).not.toBeNull();
+      refresh.click();
+      await w.__settled();
+      expect(payloads).toEqual([{ refresh: false }, { refresh: true }]);
+      expect(w.document.body.textContent).not.toContain('Kimi Code');
+      expect(w.document.body.textContent).toContain('Other split client');
+      expect(w.document.body.textContent).toContain('DSH Desktop');
+      expect(w.eval('S.nativeSetup.partners[0].form.acpCommand')).toBe(desktop.acp.command);
+    } finally {
+      if (previous) fetchMock.mockImplementation(previous);
+      else fetchMock.mockReset();
+      dom.window.close();
+    }
+  });
+
+  it('finishes from the member page without writing the first-run receipt', async () => {
+    const { dom, w, action } = await detectBoot(() => []);
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      expect(done).not.toBeNull();
+      done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(false);
+      expect(w.eval('S.popOn.nativeSetup')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('finishes from the member page on the default theme without writing the receipt', async () => {
+    const { dom, w, action } = await detectBoot(() => [], 'sys:1');
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      expect(done).not.toBeNull();
+      done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('writes the dismissed receipt only when the first-run popup closes', async () => {
+    const { dom, w, action } = await detectBoot(() => []);
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval(
+        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",partners:[],busy:false,submitError:"",failedPartner:null};render(true)',
+      );
+      await w.__settled();
+      w.eval('popClose("nativeSetup")');
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(true);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('renders the agent-access readiness state and its install action', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'missing', action: 'install' },
+      candidates: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('还没有安装接入插件');
+      const install = w.document.querySelector('[data-act="nativeReadinessAction"]');
+      expect(install).not.toBeNull();
+      install!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('S.route')).toBe('ext');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('uses the host readiness action for a failed plugin state', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'failed', action: 'repair' },
+      candidates: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const action = w.document.querySelector('[data-act="nativeReadinessAction"]');
+      expect(action?.textContent).toContain('修复');
+      expect(w.document.body.textContent).not.toContain('重试');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('does not render a readiness warning when the plugin is ready', async () => {
+    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, candidates: [] }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows partial candidate failures without hiding the ready state', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      candidates: [],
+      partialFailures: [{ id: 'broken' }],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('部分候选探测失败（1）');
+      expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the detect entry on the default theme for an empty and an existing roster', async () => {
+    for (const empty of [true, false]) {
+      const { dom, w } = await detectBoot(() => [], 'sys:1', empty);
+      try {
+        w.eval('go("members")');
+        await w.__settled();
+        expect(w.eval('PACK_LOADED')).toBeNull();
+        expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
+        expect(w.document.body.textContent).toContain('探测可用 Client');
+      } finally {
+        dom.window.close();
+      }
+    }
+  });
+
+  it('keeps the detect entry on the simplified theme for an empty roster too', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+        const action = port.action;
+        port.action = (name, args, element) =>
+          name === 'membersRead'
+            ? advancedMemberMetadata()
+            : name === 'nativeDetect'
+              ? []
+              : action(name, args, element);
+      },
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('renders the readiness action in the simplified theme too', async () => {
+    const { dom, w } = await detectBoot(
+      () => ({ readiness: { state: 'missing', action: 'install' }, candidates: [], partialFailures: [] }),
+      'pkg:v2',
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('还没有安装接入插件');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
+    const base = initialState();
+    const partner = (id: string, extra: Record<string, unknown>) => ({
+      id,
+      selected: false,
+      selectable: false,
+      form: { ...base, displayName: id },
+      runtime: {
+        id,
+        label: id,
+        clientId: 'openai',
+        installed: true,
+        models: [],
+        readiness: { status: 'login_required', loginCommand: 'codex login' },
+      },
+      ...extra,
+    });
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      candidates: [partner('codex', {}), partner('broken', { state: 'failed' })],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('需登录');
+      expect(w.document.body.textContent).toContain('探测失败');
+      w.eval('copyText = function (text) { window.copiedLoginCommand = text; }');
+      const login = w.document.querySelector(
+        '[data-act="nativeCopyLogin"][data-id="codex"]',
+      ) as HTMLButtonElement | null;
+      expect(login).not.toBeNull();
+      login?.click();
+      expect(w.eval('window.copiedLoginCommand')).toBe('codex login');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
 describe('W2 handler coverage', () => {
   it('registers wsMore with the prototype tab conditions and runs the existing focus, split and close actions', async () => {
     const { dom, w, buildModels, errors } = await boot();
@@ -10310,6 +10796,820 @@ describe('console sidebar thread drops', () => {
   });
 });
 
+describe('member detect entry', () => {
+  it('keeps the built-in members.detect entry visible in the simplified theme', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+        if (path === '/api/accounts') return { providers: [] };
+        if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+        return get(path, params);
+      };
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') return [];
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
+      expect(w.document.body.textContent).toContain('探测可用 Client');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  async function detectBoot(
+    nativeDetect: (args: { journeyId: string; refresh: string }) => unknown,
+    theme = 'sys:1',
+    emptyRoster = false,
+  ) {
+    return boot(
+      undefined,
+      emptyRoster
+        ? (data) => {
+            data.cats = [];
+          }
+        : undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+        const action = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return advancedMemberMetadata();
+          if (name === 'nativeDetect') return nativeDetect(args as { journeyId: string; refresh: string });
+          return action(name, args, element);
+        };
+      },
+    );
+  }
+
+  it.each(['sys:1', 'pkg:v2'])('keeps legacy DSH when the Kimi adapter is disabled in %s', async (theme) => {
+    const kimi = 'plugin:official.agent-kimi/kimi';
+    const second = 'plugin:test.second/second';
+    const splitCandidate = (ref: string, label: string) => ({
+      id: ref,
+      label,
+      clientId: 'acp',
+      installed: true,
+      models: [],
+      acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
+    });
+    const desktop = {
+      id: 'dsh-desktop',
+      label: 'DSH Desktop',
+      clientId: 'acp',
+      installed: true,
+      models: [],
+      dshDesktop: true,
+      acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
+    };
+    let enabled = true;
+    const payloads: unknown[] = [];
+    const fetchMock = vi.mocked(apiFetch);
+    const previous = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (path, init) => {
+      if (path === '/api/agent-access/v1/detect') {
+        payloads.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          readiness: { state: 'ready' },
+          candidates: [
+            desktop,
+            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            splitCandidate(second, 'Other split client'),
+          ],
+        });
+      }
+      if (path === '/api/cats') return Response.json({ cats: [] });
+      if (path === '/api/accounts') return Response.json({ providers: [] });
+      if (path === '/api/cat-templates') return Response.json({ templates: [] });
+      throw new Error(String(path));
+    });
+    const { dom, w } = await detectBoot(
+      ({ journeyId, refresh }) => detectNativeMembers(journeyId, refresh === 'true'),
+      theme,
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      const entry = w.document.querySelector('[data-entry="members.detect"]') as HTMLElement;
+      expect(entry).not.toBeNull();
+      entry.click();
+      await w.__settled();
+      expect(payloads).toEqual([{ refresh: false }]);
+      expect(w.document.body.textContent).toContain('Kimi Code');
+      expect(w.document.body.textContent).toContain('Other split client');
+      expect(w.document.body.textContent).toContain('DSH Desktop');
+      expect(w.eval('S.nativeSetup.partners.map(p=>p.form.acpAgentProvider)')).toEqual([null, kimi, second]);
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+
+      enabled = false;
+      const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
+      expect(refresh).not.toBeNull();
+      refresh.click();
+      await w.__settled();
+      expect(payloads).toEqual([{ refresh: false }, { refresh: true }]);
+      expect(w.document.body.textContent).not.toContain('Kimi Code');
+      expect(w.document.body.textContent).toContain('Other split client');
+      expect(w.document.body.textContent).toContain('DSH Desktop');
+      expect(w.eval('S.nativeSetup.partners[0].form.acpCommand')).toBe(desktop.acp.command);
+    } finally {
+      if (previous) fetchMock.mockImplementation(previous);
+      else fetchMock.mockReset();
+      dom.window.close();
+    }
+  });
+
+  it('finishes from the member page without writing the first-run receipt', async () => {
+    const { dom, w, action } = await detectBoot(() => []);
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      expect(done).not.toBeNull();
+      done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(false);
+      expect(w.eval('S.popOn.nativeSetup')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('finishes from the member page on the default theme without writing the receipt', async () => {
+    const { dom, w, action } = await detectBoot(() => [], 'sys:1');
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      expect(done).not.toBeNull();
+      done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('writes the dismissed receipt only when the first-run popup closes', async () => {
+    const { dom, w, action } = await detectBoot(() => []);
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval(
+        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",partners:[],busy:false,submitError:"",failedPartner:null};render(true)',
+      );
+      await w.__settled();
+      w.eval('popClose("nativeSetup")');
+      await w.__settled();
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(true);
+      expect(action.mock.calls.some(([name]) => name === 'guideEntryComplete')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('renders the agent-access readiness state and its install action', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'missing', action: 'install' },
+      candidates: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('还没有安装接入插件');
+      const install = w.document.querySelector('[data-act="nativeReadinessAction"]');
+      expect(install).not.toBeNull();
+      install!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('S.route')).toBe('ext');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('uses the host readiness action for a failed plugin state', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'failed', action: 'repair' },
+      candidates: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const action = w.document.querySelector('[data-act="nativeReadinessAction"]');
+      expect(action?.textContent).toContain('修复');
+      expect(w.document.body.textContent).not.toContain('重试');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('does not render a readiness warning when the plugin is ready', async () => {
+    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, candidates: [] }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows partial candidate failures without hiding the ready state', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      candidates: [],
+      partialFailures: [{ id: 'broken' }],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('部分候选探测失败（1）');
+      expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the detect entry on the default theme for an empty and an existing roster', async () => {
+    for (const empty of [true, false]) {
+      const { dom, w } = await detectBoot(() => [], 'sys:1', empty);
+      try {
+        w.eval('go("members")');
+        await w.__settled();
+        expect(w.eval('PACK_LOADED')).toBeNull();
+        expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
+        expect(w.document.body.textContent).toContain('探测可用 Client');
+      } finally {
+        dom.window.close();
+      }
+    }
+  });
+
+  it('keeps the detect entry on the simplified theme for an empty roster too', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+        const action = port.action;
+        port.action = (name, args, element) =>
+          name === 'membersRead'
+            ? advancedMemberMetadata()
+            : name === 'nativeDetect'
+              ? []
+              : action(name, args, element);
+      },
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('renders the readiness action in the simplified theme too', async () => {
+    const { dom, w } = await detectBoot(
+      () => ({ readiness: { state: 'missing', action: 'install' }, candidates: [], partialFailures: [] }),
+      'pkg:v2',
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('还没有安装接入插件');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
+    const base = initialState();
+    const partner = (id: string, extra: Record<string, unknown>) => ({
+      id,
+      selected: false,
+      selectable: false,
+      form: { ...base, displayName: id },
+      runtime: {
+        id,
+        label: id,
+        clientId: 'openai',
+        installed: true,
+        models: [],
+        readiness: { status: 'login_required', loginCommand: 'codex login' },
+      },
+      ...extra,
+    });
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      candidates: [partner('codex', {}), partner('broken', { state: 'failed' })],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('需登录');
+      expect(w.document.body.textContent).toContain('探测失败');
+      w.eval('copyText = function (text) { window.copiedLoginCommand = text; }');
+      const login = w.document.querySelector(
+        '[data-act="nativeCopyLogin"][data-id="codex"]',
+      ) as HTMLButtonElement | null;
+      expect(login).not.toBeNull();
+      login?.click();
+      expect(w.eval('window.copiedLoginCommand')).toBe('codex login');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
+describe('declared plugin ACP runtime picker', () => {
+  const pluginRuntime = (ref: string, installed = true) => ({
+    id: ref,
+    label: ref.includes('old') ? 'Old Agent' : 'Acme Agent',
+    clientId: 'acp',
+    installed,
+    models: [],
+    acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
+  });
+  const withForm = (runtime: ReturnType<typeof pluginRuntime>) => ({
+    ...runtime,
+    form: runtimeDefaults(runtime as never),
+  });
+
+  it('does not show the picker when no declared ACP runtime exists', async () => {
+    const meta = advancedMemberMetadata();
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const previous = port.action;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      expect(w.document.getElementById('f-runtime')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows the managed AGY account only for the selected official adapter and enables a ready login', async () => {
+    const ref = 'plugin:official.agent-agy/agy';
+    const other = 'plugin:acme/agent';
+    const defaults = advancedMemberMetadata();
+    const meta = {
+      ...defaults,
+      runtimes: [
+        { ...withForm(pluginRuntime(ref)), clientId: 'google', memberCarriers: ['cli', 'acp'], isFirstParty: true },
+        withForm(pluginRuntime(other)),
+      ],
+      accounts: [
+        {
+          id: 'agy-ready',
+          displayName: 'Fixture AGY',
+          authType: 'oauth',
+          agy: { storage: 'cli_file' },
+          agyLoginStatus: 'ready',
+        },
+        {
+          id: 'agy-unlogged',
+          displayName: 'Fixture offline',
+          authType: 'oauth',
+          agy: { storage: 'cli_file' },
+          agyLoginStatus: 'not_logged_in',
+        },
+        { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
+      ],
+      clients: defaults.clients.map((client) =>
+        client.id === 'acp'
+          ? { ...client, accounts: ['ordinary'], accountsByAgentProvider: { [ref]: ['agy-ready', 'agy-unlogged'] } }
+          : client,
+      ),
+    };
+    const { dom, w } = await boot(
+      undefined,
+      (data) =>
+        Object.assign(data.cats[0], {
+          clientId: 'acp',
+          carrier: 'acp',
+          agentProvider: ref,
+          acp: { command: 'plugin-agent', startupArgs: [] },
+        }),
+      undefined,
+      {},
+      (port) => {
+        const previous = port.action;
+        port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+      },
+    );
+    try {
+      w.eval('go("member-codex")');
+      await w.__settled();
+      const select = async (id: string, value: string) => {
+        const field = w.document.getElementById(id) as HTMLSelectElement | null;
+        if (!field) throw new Error('Missing field ' + id);
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      };
+      const option = (id: string) =>
+        w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
+      expect(option('agy-ready')?.disabled).toBe(false);
+      expect(option('agy-unlogged')?.disabled).toBe(true);
+      expect(option('ordinary')).toBeNull();
+      await select('f-acc', 'agy-ready');
+      expect(w.eval('VM.member().form.d.acc')).toBe('agy-ready');
+      expect(w.eval('VM.member().form.configurationSource')).toBe('managed_account');
+      await select('f-runtime', other);
+      expect(option('agy-ready')).toBeNull();
+      expect(option('ordinary')?.disabled).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('does not offer an unavailable declared ACP runtime for a new member', async () => {
+    const meta = advancedMemberMetadata();
+    Object.assign(meta.blank, { clientId: 'acp', carrier: 'acp' });
+    meta.runtimes = [withForm(pluginRuntime('plugin:new/agent')), withForm(pluginRuntime('plugin:off/agent', false))];
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const previous = port.action;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement | null;
+      expect(picker).not.toBeNull();
+      expect(Array.from(picker!.options).map((option) => option.value)).toEqual(['', 'plugin:new/agent']);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the current unavailable binding visible so it can be switched out', async () => {
+    const meta = advancedMemberMetadata();
+    meta.runtimes = [withForm(pluginRuntime('plugin:old/agent', false)), withForm(pluginRuntime('plugin:new/agent'))];
+    const { dom, w } = await boot(
+      undefined,
+      (data) =>
+        Object.assign(data.cats[0], {
+          clientId: 'acp',
+          carrier: 'acp',
+          agentProvider: 'plugin:old/agent',
+          acp: { agentProvider: 'plugin:old/agent', command: 'plugin-agent', startupArgs: [] },
+          configurationRevision: 'rev-old',
+        }),
+      undefined,
+      {},
+      (port) => {
+        const previous = port.action;
+        port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+      },
+    );
+    try {
+      w.eval('go("member-codex")');
+      await w.__settled();
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement | null;
+      expect(picker).not.toBeNull();
+      expect(picker!.value).toBe('plugin:old/agent');
+      expect(Array.from(picker!.options).map((option) => option.value)).toEqual([
+        '',
+        'plugin:old/agent',
+        'plugin:new/agent',
+      ]);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('reads the old declared ACP binding and rebinds it through the same picker', async () => {
+    const meta = advancedMemberMetadata();
+    meta.runtimes = [withForm(pluginRuntime('plugin:old/agent')), withForm(pluginRuntime('plugin:new/agent'))];
+    const saves: Record<string, string>[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) =>
+        Object.assign(data.cats[0], {
+          clientId: 'acp',
+          carrier: 'acp',
+          agentProvider: 'plugin:old/agent',
+          acp: { agentProvider: 'plugin:old/agent', command: 'plugin-agent', startupArgs: [] },
+          configurationRevision: 'rev-old',
+        }),
+      undefined,
+      {},
+      (port) => {
+        const previous = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return meta;
+          if (name === 'memberSave') {
+            saves.push(args);
+            return { ...fixtureData().cats[0], configurationRevision: 'rev-new' };
+          }
+          return previous(name, args, element);
+        };
+      },
+    );
+    try {
+      w.eval('go("member-codex")');
+      await w.__settled();
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement | null;
+      expect(picker).not.toBeNull();
+      expect(picker!.value).toBe('plugin:old/agent');
+      picker!.value = 'plugin:new/agent';
+      picker!.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('VM.member().form.fromPlugin')).toBe('plugin:new/agent');
+      const save = w.document.querySelector('#savebar button[type="submit"]') as HTMLButtonElement | null;
+      expect(save).not.toBeNull();
+      save!.click();
+      await w.__settled();
+      const payload = JSON.parse(saves.at(-1)!.value);
+      expect(payload.acpAgentProvider).toBe('plugin:new/agent');
+      expect(saves.at(-1)!.expectedRevision).toBe('rev-old');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('offers the same declared ACP runtime picker in the simplified theme', async () => {
+    const meta = advancedMemberMetadata();
+    Object.assign(meta.blank, { clientId: 'acp', carrier: 'acp' });
+    meta.runtimes = [withForm(pluginRuntime('plugin:acme/agent'))];
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+        if (path === '/api/accounts') return { providers: [] };
+        if (path.startsWith('/api/accounts/') && path.endsWith('/members')) return { selection: { members: [] } };
+        return get(path, params);
+      };
+      const previous = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return meta;
+        if (name === 'memberSave') return { id: 'acme', configurationRevision: 'rev-1' };
+        return previous(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement | null;
+      expect(picker?.closest('#ms-advanced')).not.toBeNull();
+      expect(picker!.value).toBe('');
+      picker!.value = 'plugin:acme/agent';
+      picker!.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('VM.memberNew().form.fromPlugin')).toBe('plugin:acme/agent');
+      const handleInput = w.document.querySelector('#mc-aliases-in') as HTMLInputElement;
+      handleInput.value = 'declared-agent';
+      const addHandle = w.document.querySelector('[data-for="mc-aliases"] [data-act="fieldGo"]') as HTMLButtonElement;
+      addHandle.click();
+      await w.__settled();
+      expect(w.eval('VM.memberNew().form.d.aliases')).toContain('@declared-agent');
+      expect(w.document.querySelector('#ms-handles')?.textContent).toContain('@declared-agent');
+      const save = w.document.querySelector('#mform #savebar button[type="submit"]') as HTMLButtonElement | null;
+      expect(save).not.toBeNull();
+      expect(Boolean(save!.closest('[hidden]'))).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each([
+    'sys:1',
+    'pkg:v2',
+  ])('shows official runtimes implicitly and lets owners choose an extension in %s', async (theme) => {
+    const meta = advancedMemberMetadata();
+    const official = 'plugin:official.agent-kimi/kimi';
+    const extension = 'plugin:dev.kimi/cli';
+    Object.assign(meta.blank, { clientId: 'kimi', carrier: 'cli' });
+    meta.implicitBindings = [{ clientId: 'kimi', carrier: 'cli', ref: official }];
+    meta.runtimes = [official, extension].map((id) => ({
+      ...withForm(pluginRuntime(id)),
+      label: id,
+      clientId: 'kimi',
+      memberCarriers: ['cli'],
+      pluginProtocolVersion: 2,
+      isFirstParty: id === official,
+    }));
+    const saved: Record<string, unknown>[] = [];
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const { get, action } = port;
+      port.get = (path, params) =>
+        path === '/api/config/console-themes'
+          ? Promise.resolve({ themes: { active: theme, customs: [] } })
+          : get(path, params);
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return meta;
+        if (name === 'memberSave') {
+          saved.push(JSON.parse(args.value));
+          return { id: 'acme', configurationRevision: 'rev-1' };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      expect(w.eval('VM.memberNew().form.runtimeChoice')).toBe(official);
+      expect(Boolean(w.document.getElementById('f-runtime'))).toBe(false);
+      const customize = w.document.querySelector('[data-act="memberRuntimeChoose"]') as HTMLButtonElement | null;
+      expect(Boolean(customize)).toBe(true);
+      customize!.click();
+      await w.__settled();
+      let picker = w.document.getElementById('f-runtime') as HTMLSelectElement;
+      expect(picker.value).toBe(official);
+      picker.value = extension;
+      picker.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      picker = w.document.getElementById('f-runtime') as HTMLSelectElement;
+      expect(picker.value).toBe(extension);
+      const save = w.document.querySelector('#mform #savebar button[type="submit"]') as HTMLButtonElement | null;
+      save!.click();
+      await w.__settled();
+      expect(saved.at(-1)?.acpAgentProvider).toBe(extension);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('offers a declared ACP runtime and saves its agentProvider', async () => {
+    const meta = advancedMemberMetadata();
+    Object.assign(meta.blank, { clientId: 'acp', carrier: 'acp' });
+    meta.runtimes = [withForm(pluginRuntime('plugin:acme/agent'))];
+    const saves: Record<string, string>[] = [];
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const previous = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return meta;
+        if (name === 'memberSave') {
+          saves.push(args);
+          return { id: 'acme', configurationRevision: 'rev-1' };
+        }
+        return previous(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("memberNew")');
+      await w.__settled();
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement | null;
+      expect(picker?.closest('#ms-advanced')).not.toBeNull();
+      expect(picker!.value).toBe('');
+      picker!.value = 'plugin:acme/agent';
+      picker!.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('VM.memberNew().form.fromPlugin')).toBe('plugin:acme/agent');
+      const save = w.document.querySelector('#savebar button[type="submit"]') as HTMLButtonElement | null;
+      expect(save).not.toBeNull();
+      save!.click();
+      await w.__settled();
+      const payload = JSON.parse(saves.at(-1)!.value);
+      expect(payload.acpAgentProvider).toBe('plugin:acme/agent');
+      expect(payload.clientId).toBe('acp');
+      expect(payload.carrier).toBe('acp');
+      expect(payload.acpCommand).toBe('plugin-agent');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
+it.each([
+  'sys:1',
+  'pkg:v2',
+])('opens and resumes official AGY and Kimi account login from settings in %s', async (theme) => {
+  const profiles: Record<string, unknown>[] = [];
+  const commandFor = (agent: string) =>
+    `& 'G:/fake app/node/node.exe' 'G:/fake app/scripts/${agent}-account-login.js' --home 'G:/fake data/${agent} owner'`;
+  const posts: unknown[] = [];
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const { get, post } = port;
+    port.get = async (path, params) => {
+      if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+      if (path === '/api/accounts') return { providers: profiles.slice() };
+      if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+      return get(path, params);
+    };
+    port.post = async (path, params, body) => {
+      if (path !== '/api/accounts') return post(path, params, body);
+      posts.push(body);
+      const fields = body as { kimiOAuth?: boolean; displayName: string; clientId: string };
+      const kimi = fields.kimiOAuth === true;
+      const command = commandFor(kimi ? 'kimi' : 'agy');
+      const profile = {
+        id: kimi ? 'kimi-fixture' : 'agy-fixture',
+        displayName: fields.displayName,
+        clientId: fields.clientId,
+        authType: 'oauth',
+        models: [],
+        ...(kimi
+          ? { kimiManagedOAuth: true, kimiLoginReady: false, kimiLoginCommand: command }
+          : { agy: { storage: 'cli_file' }, agyLoginStatus: 'not_logged_in', agyLoginCommand: command }),
+      };
+      profiles.push(profile);
+      return { profile };
+    };
+  });
+  try {
+    const browserDocument: Document = w.document;
+    const click = (selector: string) => {
+      const target = browserDocument.querySelector<HTMLButtonElement>(selector);
+      expect(target, selector).not.toBeNull();
+      target?.click();
+    };
+    const openMenu = () => {
+      if (theme === 'pkg:v2') {
+        const menu = browserDocument.querySelector<HTMLDetailsElement>('.account-add');
+        expect(menu).not.toBeNull();
+        if (menu && !menu.open) click('.account-add summary');
+      } else {
+        const label = w.eval("tc('accounts.add')");
+        click('button[aria-label="' + label + '"]');
+      }
+    };
+    w.eval('go("accounts")');
+    await w.__settled();
+    await vi.waitFor(() => expect(w.eval('PACK_LOADED')).toBeNull());
+    for (const agent of ['agy', 'kimi']) {
+      openMenu();
+      click('[data-act="' + agent + 'Open"]');
+      expect(w.document.getElementById(agent + '-note')).not.toBeNull();
+      w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.__settled();
+      expect(posts).toHaveLength(agent === 'agy' ? 0 : 1);
+      openMenu();
+      click('[data-act="' + agent + 'Open"]');
+      const input = w.document.getElementById(agent + '-note') as HTMLInputElement;
+      input.value = agent + ' QA';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      click('form[data-form="dialog"] button[type="submit"]');
+      await w.__settled();
+      await vi.waitFor(() =>
+        expect(posts.at(-1)).toEqual({
+          displayName: agent + ' QA',
+          clientId: agent === 'agy' ? 'google' : 'kimi',
+          authType: 'oauth',
+          [agent + 'OAuth']: true,
+        }),
+      );
+      await vi.waitFor(() => expect(w.document.body.textContent).toContain(commandFor(agent)));
+      click('[data-act="nativeLoginRefresh"]');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain(commandFor(agent));
+    }
+    expect(posts).toHaveLength(2);
+  } finally {
+    dom.window.close();
+  }
+}, 60_000);
 it.each([
   null,
   { active: 'sys:1', customs: [] },

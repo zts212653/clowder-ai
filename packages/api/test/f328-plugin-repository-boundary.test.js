@@ -43,8 +43,18 @@ test('catalog absence cannot manufacture a bundled release for a plugin the Host
       id,
     );
   }
-  assert.equal(
-    snapshot.entries.some((candidate) => candidate.distribution === 'bundled'),
-    false,
+  assert.deepEqual(snapshot.entries.map(({ pluginId }) => pluginId).sort(), [
+    'official.agent-a2a',
+    'official.agent-agy',
+    'official.agent-claude-code',
+    'official.agent-codex',
+    'official.agent-dsh',
+    'official.agent-kimi',
+    'official.agent-opencode',
+  ]);
+  assert.ok(
+    snapshot.entries.every(
+      ({ distribution, bundledFormat }) => distribution === 'bundled' && bundledFormat === 'archive',
+    ),
   );
 });

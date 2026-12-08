@@ -8,12 +8,10 @@ import Fastify from 'fastify';
 import { parseRawCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { EventAuditLog } from '../dist/domains/cats/services/orchestration/EventAuditLog.js';
-import { CliRawArchive } from '../dist/domains/cats/services/session/CliRawArchive.js';
 import { currentPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
 import { pluginNativeActionRoutes } from '../dist/routes/plugin-native-action-routes.js';
+import { openRegisteredNativeMemberRuntime } from './helpers/registered-native-member.mjs';
 
 // Engineering probe: real member/model/account and real game tools, isolated
 // fixture terrain. Not a six-seat, Hub, frozen-Xicun or complete-product verdict.
@@ -34,8 +32,9 @@ const { createPlayerToolSurface } = await imported(consumerSource, 'brain/playgr
 const catId = createCatId('codex61-sol'),
   userId = process.env.CAT_CAFE_USER_ID ?? 'default-user';
 const catalogPath = join(process.env.CAT_CAFE_RUNTIME_ROOT, '.cat-cafe/cat-catalog.json');
-const config = toAllCatConfigs(parseRawCatConfig(readFileSync(catalogPath, 'utf8')))[catId];
-assert.ok(config?.defaultModel, 'actual configured member/model required');
+const selected = toAllCatConfigs(parseRawCatConfig(readFileSync(catalogPath, 'utf8')))[catId];
+assert.ok(selected?.defaultModel && selected.clientId === 'openai', 'actual configured Codex member/model required');
+const config = { ...selected, carrier: 'cli', agentProvider: 'plugin:official.agent-codex/codex' };
 catRegistry.register(catId, config);
 process.env.CAT_TEMPLATE_PATH = catalogPath;
 process.env.CAT_CAFE_CONFIG_ROOT = process.env.CAT_CAFE_WORKSPACE_ROOT;
@@ -140,13 +139,8 @@ await api.register(pluginNativeActionRoutes, {
 await api.listen({ host: '127.0.0.1', port: 0 });
 const address = api.server.address();
 const apiUrl = `http://127.0.0.1:${address.port}`;
-const service = new CodexAgentService({
-  catId,
-  model: config.defaultModel,
-  carrierMode: 'exec_json',
-  rawArchive: new CliRawArchive({ archiveDir: join(output, 'raw') }),
-  auditLog: new EventAuditLog({ auditDir: join(output, 'audit') }),
-});
+let registered;
+let service;
 const server = {
   name: 'playground_member',
   transport: 'stdio',
@@ -245,7 +239,10 @@ const host = {
         if (event.type === 'error') failed = true;
         if (event.type === 'done') done = true;
       }
-      assert.ok(done && !failed, 'native member execution failed; inspect bounded native-events and raw archive');
+      assert.ok(
+        done && !failed,
+        'native member execution failed; inspect bounded native-events and admitted launch summaries',
+      );
       return {
         status: 'completed',
         execution: { model: config.defaultModel, carrier: 'codex_exec_json', account: execution.executionAccount },
@@ -265,6 +262,15 @@ const host = {
 };
 
 try {
+  registered = await openRegisteredNativeMemberRuntime({
+    projectRoot: output,
+    configRoot: process.env.CAT_CAFE_CONFIG_ROOT,
+    owner: userId,
+    configs: { [catId]: config },
+    signal: AbortSignal.timeout(120_000),
+  });
+  service = await registered.tryGetService(catId);
+  assert.ok(service, 'Bundled Codex CLI role is unavailable');
   world = await createWorldServer({
     root: worldRoot,
     webRoot: worldRoot,
@@ -328,6 +334,7 @@ try {
 } finally {
   session?.close();
   actions.deactivateAll();
+  await registered?.close();
   await api.close();
   if (world) await world.close();
   report.endedAt = new Date().toISOString();

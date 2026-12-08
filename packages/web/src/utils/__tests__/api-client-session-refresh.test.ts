@@ -15,27 +15,6 @@ describe('HTTP authority before a physical Socket handshake', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shares the existing session capability read and clears it when a reconnected Host omits it', async () => {
-    let sessionCalls = 0;
-    const fetch = vi.fn(async (url: string) =>
-      url.endsWith('/api/session') && ++sessionCalls === 1
-        ? Response.json({ capabilities: { memberRuntimeDiscovery: 'native' } })
-        : Response.json({}),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const { apiFetch, readApiSessionCapability, refreshApiSession } = await import('../api-client');
-    const [, discovery] = await Promise.all([
-      apiFetch('/api/agent-providers'),
-      readApiSessionCapability('memberRuntimeDiscovery'),
-    ]);
-    expect(discovery).toBe('native');
-    expect(sessionCalls).toBe(1);
-
-    await refreshApiSession();
-    expect(await readApiSessionCapability('memberRuntimeDiscovery')).toBeUndefined();
-    expect(sessionCalls).toBe(2);
-  });
-
   it('coalesces concurrent reconnects and holds API reads behind the fresh cookie', async () => {
     const fresh = deferred<Response>();
     let sessionCalls = 0;
@@ -60,26 +39,20 @@ describe('HTTP authority before a physical Socket handshake', () => {
 
   it('finishes an older bootstrap before issuing the post-disconnect refresh', async () => {
     const old = deferred<Response>();
-    const fresh = deferred<Response>();
     let sessionCalls = 0;
     const fetch = vi.fn((url: string) => {
-      if (url.endsWith('/api/session')) return ++sessionCalls === 1 ? old.promise : fresh.promise;
+      if (url.endsWith('/api/session')) return ++sessionCalls === 1 ? old.promise : Promise.resolve(new Response('{}'));
       return Promise.resolve(new Response('{}'));
     });
     vi.stubGlobal('fetch', fetch);
-    const { apiFetch, readApiSessionCapability, refreshApiSession } = await import('../api-client');
+    const { apiFetch, refreshApiSession } = await import('../api-client');
     const initial = apiFetch('/api/first');
-    const observed = vi.fn();
-    const capability = readApiSessionCapability('memberRuntimeDiscovery').then(observed);
     const reconnect = refreshApiSession();
     await Promise.resolve();
     expect(sessionCalls).toBe(1);
     old.resolve(new Response('{}'));
-    await vi.waitFor(() => expect(sessionCalls).toBe(2));
-    expect(observed).not.toHaveBeenCalled();
-    fresh.resolve(Response.json({ capabilities: { memberRuntimeDiscovery: 'native' } }));
-    await Promise.all([initial, reconnect, capability]);
-    expect(observed).toHaveBeenCalledWith('native');
+    await Promise.all([initial, reconnect]);
+    expect(sessionCalls).toBe(2);
   });
 
   it('does not authorize a failed refresh and allows a later bounded retry', async () => {

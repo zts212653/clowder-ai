@@ -39,7 +39,7 @@ function verifyLink(path: string, target: string): void {
   }
 }
 
-function readPublishedSnapshot(path: string, parents: readonly string[]): void {
+function readPublishedSnapshot(path: string, parents: readonly string[]): string {
   const target = resolve(dirname(path), readlinkSync(path));
   if (
     !parents.includes(dirname(target)) ||
@@ -56,6 +56,28 @@ function readPublishedSnapshot(path: string, parents: readonly string[]): void {
   const links = JSON.parse(body) as Record<string, string>;
   for (const [name, source] of Object.entries(links)) verifyLink(join(target, name), source);
   if (readdirSync(target).length !== Object.keys(links).length + 1) throw new Error('Unexpected native skill entry');
+  return target;
+}
+
+function publishSkillPointer(target: string, destination: string, previous: string | undefined, empty: boolean): void {
+  if (previous === target) return;
+  const temporary = join(dirname(destination), `.cat-cafe-skills-pointer-${randomUUID()}`);
+  symlinkSync(target, temporary, process.platform === 'win32' ? 'junction' : 'dir');
+  if (empty) rmdirSync(destination);
+  if (process.platform === 'win32' && previous) {
+    // Windows cannot rename a junction over an existing directory junction.
+    const backup = `${temporary}-previous`;
+    renameSync(destination, backup);
+    try {
+      renameSync(temporary, destination);
+    } catch (error) {
+      renameSync(backup, destination);
+      throw error;
+    }
+    rmSync(backup);
+  } else {
+    renameSync(temporary, destination);
+  }
 }
 
 /** Project/global mounted skills remain the authority; this is only AGY's profile-local view. */
@@ -116,27 +138,29 @@ export async function materializeAgyNativeSkills(input: {
   const legacy = join(legacyParent, 'skills');
   const allowedParents = [parent, legacyParent];
   let emptyBootstrap = false;
-  if (existsSync(destination)) {
-    const entry = lstatSync(destination);
-    if (entry.isSymbolicLink()) readPublishedSnapshot(destination, allowedParents);
+  let published: string | undefined;
+  const entry = lstatSync(destination, { throwIfNoEntry: false });
+  if (entry) {
+    if (entry.isSymbolicLink()) published = readPublishedSnapshot(destination, allowedParents);
     else if (entry.isDirectory() && readdirSync(destination).length === 0) emptyBootstrap = true;
     else throw new Error('Native skills conflict with an existing profile entry');
   }
   let emptyLegacy = false;
+  let publishedAlias: string | undefined;
   if (!input.canonicalOnly) {
     try {
       const entry = lstatSync(legacy);
       if (entry.isSymbolicLink()) {
-        if (resolve(legacyParent, readlinkSync(legacy)) !== destination) readPublishedSnapshot(legacy, allowedParents);
+        const target = resolve(legacyParent, readlinkSync(legacy));
+        publishedAlias = target === destination ? target : readPublishedSnapshot(legacy, allowedParents);
       } else if (entry.isDirectory() && readdirSync(legacy).length === 0) emptyLegacy = true;
       else throw new Error('Native skills conflict with an existing legacy profile entry');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  // Build an immutable view and publish one pointer. An API crash before this
-  // rename leaves the old complete view visible; its partial successor can be
-  // finished from the same canonical mounts without trusting an orphan receipt.
+  // Build the immutable view before changing the profile pointer. After an
+  // interrupted publication, the next pass can finish from the canonical mounts.
   const body = JSON.stringify(Object.fromEntries(Object.entries(links).sort(([a], [b]) => a.localeCompare(b))));
   const snapshot = join(parent, `${SNAPSHOT_PREFIX}${hash(body)}`);
   directory(snapshot);
@@ -157,15 +181,8 @@ export async function materializeAgyNativeSkills(input: {
     if (!lstatSync(receiptPath).isFile() || readFileSync(receiptPath, 'utf8') !== body)
       throw new Error('Native skills receipt changed outside the host');
   } else writeFileSync(receiptPath, body, { mode: 0o600, flag: 'wx' });
-  const temporary = join(parent, `.cat-cafe-skills-pointer-${randomUUID()}`);
-  symlinkSync(snapshot, temporary, process.platform === 'win32' ? 'junction' : 'dir');
-  if (emptyBootstrap) rmdirSync(destination);
-  renameSync(temporary, destination);
-  if (input.canonicalOnly) return [...new Set(readableRoots)];
-  const alias = join(legacyParent, `.cat-cafe-skills-pointer-${randomUUID()}`);
-  symlinkSync(destination, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  if (emptyLegacy) rmdirSync(legacy);
-  renameSync(alias, legacy);
+  publishSkillPointer(snapshot, destination, published, emptyBootstrap);
+  if (!input.canonicalOnly) publishSkillPointer(destination, legacy, publishedAlias, emptyLegacy);
   return [...new Set(readableRoots)];
 }
 

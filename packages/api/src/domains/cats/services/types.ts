@@ -24,6 +24,7 @@ import type {
 } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import type { RuntimeProviderProfile } from '../../../config/account-resolver.js';
+import type { AcpVariantConfig } from '../../../config/cat-config-loader.js';
 import type { CodexAccountLaunchDescriptor } from '../../../config/codex-account-launch.js';
 import type { CliDiagnostics } from '../../../utils/cli-diagnostics.js';
 import type { CliSpawnOptions } from '../../../utils/cli-types.js';
@@ -316,6 +317,8 @@ export type AgentMessageType =
  * A message yielded from an agent during invocation
  */
 export interface AgentMessage {
+  /** Structured terminal outcome from a session adapter, independent of its diagnostic code. */
+  providerOutcome?: 'completed' | 'cancelled' | 'failed';
   /** Negative teardown fact: Host completion cannot attest that this provider stopped. */
   providerTeardown?: 'unconfirmed';
   /** The type of this message */
@@ -852,8 +855,20 @@ export interface ProviderNativeCapabilitySource {
 export interface ProviderNativeThreadFork {
   readonly sourceRuntimeSessionId: string;
   readonly forkedRuntimeSessionId: string;
-  readonly source: 'codex_app_server';
+  readonly source: 'codex_app_server' | 'claude_sdk' | 'opencode_acp' | 'kimi_acp' | 'agy_cli';
   readonly observedAt: number;
+}
+
+/** Host-owned coordinates captured after checking access to the conversation and active session. */
+export interface ProviderNativeControlScope {
+  readonly userId: string;
+  readonly source: {
+    readonly threadId: string;
+    readonly durableSessionId: string;
+    readonly workingDirectory?: string;
+    readonly nativeSessionBinding?: import('@cat-cafe/shared').SessionRecord['nativeSessionBinding'];
+    readonly hostExecutionBoundary?: import('@cat-cafe/shared').SessionRecord['hostExecutionBoundary'];
+  };
 }
 
 /** The only product journeys admitted to the experimental Codex realtime seam. */
@@ -1086,7 +1101,7 @@ export type ClaudeCompactionHooksFactory = (identity: {
 
 export interface LocalSessionMetadata {
   sessionId: string;
-  clientId: import('@cat-cafe/shared').LocalSessionClientId;
+  clientId: import('@clowder-ai/agent-contract').AgentAdapterLocalSession['clientId'];
   firstPrompt: string;
   projectPath: string;
   lastActivityAt: number;
@@ -1094,7 +1109,7 @@ export interface LocalSessionMetadata {
 }
 
 export interface LocalSessionList {
-  sessions: (LocalSessionMetadata & { recentPrompt?: string })[];
+  sessions: import('@clowder-ai/agent-contract').AgentAdapterLocalSessionList['sessions'];
   limited: boolean;
 }
 
@@ -1107,12 +1122,24 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
+  /** Host-only snapshot of the selected saved ACP startup. Never a Worker parameter. */
+  registeredAcpLaunch?: {
+    readonly projectRoot: string;
+    readonly config: AcpVariantConfig;
+    readonly environment?: Record<string, string>;
+    readonly agyProfile?: import('@cat-cafe/shared').AgyProfileConfig;
+    readonly executionApproval?: 'auto' | 'ask_user';
+  };
   /** Host-local, exact lease retirement that can outlive the ACP iterator. */
   onAcpCarrierLateExit?: (exit: Promise<Omit<AcpProviderTeardownEvidence, 'execution'>>) => void;
   /** Host-only observer for recall arguments received before the tool result. */
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
   boundedWatcher?: import('./agents/providers/BoundedWatcherRunPort.js').BoundedWatcherRunPort;
+  /** Invocation-bound panel tools only. Transport credentials stay in the Host. */
+  panelWatcher?: import('../../concierge/watcher/panel/watcher-panel-tools.js').PanelWatcherRunPort;
+  /** Host-only purpose for the fixed Codex memory plugin. No callback tools are issued. */
+  memoryCuration?: 'summarize' | 'recall';
   /** Host-selected external Claude program; never fall back to the SDK's bundled engine. */
   claudeSdkRuntime?: import('./agents/providers/claude-sdk-runtime.js').ClaudeSdkRuntime;
   /** Admission-owned MCP descriptors; callback credentials are materialized for the current turn. */
@@ -1126,6 +1153,9 @@ export interface AgentServiceOptions {
   frozenNativeMcpConfig?: import('./agents/providers/provider-mcp-config.js').ProviderMcpConfigPlan;
   frozenKimiMcpConfig?: import('./agents/providers/kimi-mcp-surface.js').KimiMcpConfigPlan;
   frozenCodexMcpInput?: import('./agents/providers/codex-mcp-input.js').CodexMcpInputPlan;
+  codexOrdinaryNativeProfile?: ReturnType<
+    typeof import('../../../config/native-accounts/codex-ordinary-native-profile.js').captureCodexOrdinaryNativeProfile
+  >;
   codexLaunchPolicy?: import('../../../config/codex-cli.js').CodexLaunchPolicy;
   /** Frozen requested preferences; actual adopted model/effort remain provider observations. */
   executionPreferences?: import('./agents/providers/member-execution-preferences.js').MemberExecutionPreferences;
@@ -1199,6 +1229,12 @@ export interface AgentServiceOptions {
   agyAccount?: { readonly credentialHome: string; readonly storage: 'cli_file' };
   /** F320: immutable selected account launch snapshot; independent of displayName/token refresh. */
   codexAccountLaunch?: CodexAccountLaunchDescriptor;
+  /** Host-local currentness checks for the admitted account and project. */
+  codexGatewayCredentialVersion?: string;
+  /** A legacy import can resume through V2 only after a copy was published under this Host boundary. */
+  codexImportedHistory?: { nativeSessionId: string; published: boolean };
+  /** Host-side catalog root used to revalidate the selected account before a native launch. */
+  executionAccountProjectRoot?: string;
   /** Rich content blocks (e.g. images) to pass to the CLI agent */
   contentBlocks?: readonly MessageContent[];
   /** Upload directory for resolving image paths */
@@ -1251,6 +1287,8 @@ export interface AgentServiceOptions {
    * those same values cross the provider boundary.
    */
   beforeProviderLaunch?: (request: PreparedProviderRequestV1) => Promise<ProviderRequestGenerationCommitV1>;
+  /** Recheck the Host's bound native ID just before a delayed provider handoff. */
+  assertSessionBindingCurrent?: () => Promise<void>;
   onLiveInputOutcome?: (receipt: LiveProviderInputOutcome) => Promise<void>;
 }
 
@@ -1317,6 +1355,14 @@ export interface ProviderRequestGenerationCommitV1 {
  * Interface that all agent services must implement
  */
 export interface AgentService {
+  readonly mcpSchemaDelivery?: import('@clowder-ai/agent-contract').AgentAdapterMcpSchemaDelivery;
+  /** This implementation receives Host instructions separately from the user prompt. */
+  readonly usesSessionInstructions?: boolean;
+  /** Present only for an approved Codex plugin transport. */
+  readonly codexWatcherModes?: { readonly bounded?: true; readonly panel?: true };
+  readonly watcherPanel?: true;
+  readonly liveCompanion?: true;
+  readonly memoryCuration?: true;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
@@ -1328,6 +1374,21 @@ export interface AgentService {
    * that link claim a stop it cannot prove.
    */
   readonly windowsProviderHosts?: boolean;
+  /** The native transport starts its own subprocess and cannot use a tmux launch override. */
+  readonly usesOwnProcessTransport?: true;
+  readonly retryPolicy?: {
+    readonly allowNativeAuthContinuation?: true;
+    readonly nativeResumeMismatchCode?: string;
+    readonly canRetryStartupFailure?: (message: AgentMessage) => boolean;
+  };
+  /** A saved transport may require a linked Windows Job for this turn only. */
+  windowsProviderHostForTurn?(options: AgentServiceOptions): boolean;
+  /** The pinned Host provider requires a history rebuild after a changed identity. */
+  readonly restoresHistoryOnIdentityChange?: boolean;
+  /** The pinned Host provider's policy for the selected saved launch. */
+  requiresExactSavedResume?(
+    options: Pick<AgentServiceOptions, 'registeredAcpLaunch' | 'executionPreferences'>,
+  ): boolean;
   /** Host-owned implementation identity; a pinned registered view rejects a replaced generation. */
   implementationSnapshot?(): Readonly<{
     key: string;
@@ -1339,8 +1400,10 @@ export interface AgentService {
   }>;
   /** Read configuration before any provider lease. Returns owned descriptors, never starts a model turn. */
   captureInvocationOptions?(input: {
+    memoryCuration?: AgentServiceOptions['memoryCuration'];
     signal?: AbortSignal;
     workingDirectory?: string;
+    usesDefaultWorkspace?: true;
     toolExecutionPolicy?: ToolExecutionPolicy;
     accountEnv?: Record<string, string>;
     /** Resolved runtime account identity, including implicit defaults; present undefined means native/unbound. */
@@ -1358,6 +1421,7 @@ export interface AgentService {
       | 'frozenNativeMcpConfig'
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
+      | 'codexOrdinaryNativeProfile'
       | 'claudeSdkRuntime'
     >
   >;
@@ -1402,6 +1466,7 @@ export interface AgentService {
     readonly sessionId: string;
     readonly invocationId: string;
     readonly timeoutMs: number;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderCompactionObservation>;
 
   /** F306: read or mutate the native goal for one exactly-bound runtime. */
@@ -1410,6 +1475,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly request: ProviderNativeGoalRequest;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderNativeGoal>;
 
   /** F306: run one structured native review against an exactly-bound runtime. */
@@ -1418,6 +1484,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly request: ProviderNativeReviewRequest;
+    readonly scope?: ProviderNativeControlScope;
     readonly onUpdate?: (review: ProviderNativeReview) => void | Promise<void>;
   }): Promise<ProviderNativeReview>;
 
@@ -1427,6 +1494,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly cwd?: string;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderNativeStatus>;
 
   inspectLocalSession?(input: LocalSessionReadInput & { sessionId: string }): Promise<LocalSessionMetadata>;
@@ -1437,6 +1505,8 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly cwd: string;
+    readonly sessionId?: string;
+    readonly scope?: ProviderNativeControlScope;
     readonly account?: RuntimeProviderProfile;
     readonly cliConfigArgs?: readonly string[];
   }): Promise<ProviderNativeCapabilitySource>;
@@ -1446,6 +1516,13 @@ export interface AgentService {
     readonly sessionId: string;
     readonly invocationId: string;
     readonly timeoutMs: number;
+    readonly scope?: ProviderNativeControlScope & {
+      readonly target: {
+        readonly threadId: string;
+        readonly durableSessionId: string;
+        readonly workingDirectory?: string;
+      };
+    };
   }): Promise<ProviderNativeThreadFork>;
 
   /** F306 experimental companion: text-only bridge into one exact native Codex thread. */
@@ -1455,6 +1532,7 @@ export interface AgentService {
     readonly consumer: ProviderNativeRealtimeConsumer;
     readonly startupTimeoutMs: number;
     readonly maxDurationMs: number;
+    readonly scope?: ProviderNativeControlScope;
     readonly onEvent?: (event: ProviderNativeRealtimeEvent) => void | Promise<void>;
   }): Promise<ProviderNativeRealtimeSession>;
 

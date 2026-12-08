@@ -3,12 +3,12 @@ import { once } from 'node:events';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildCodexAppServerArgs } from '../../domains/cats/services/agents/providers/CodexAgentService.js';
 import { CodexAppServerClient } from '../../domains/cats/services/agents/providers/CodexAppServerClient.js';
 import {
   buildCodexNativeEffectGuardArgs,
   CODEX_NATIVE_GUARD_HOOK_KEY,
 } from '../../domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
+import { buildCodexAppServerArgs } from '../../domains/cats/services/agents/providers/codex-app-server-args.js';
 import { createDirectAgentCarrierSession } from '../../domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 
 type JsonRecord = Record<string, unknown>;

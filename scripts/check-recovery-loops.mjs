@@ -12,7 +12,11 @@ function readSources(directory) {
   });
 }
 const registry = JSON.parse(readFileSync(join(root, 'packages/api/src/infrastructure/recovery/registry.json'), 'utf8'));
-const result = inspectRecoveryLoops(new Map(readSources(join(root, 'packages/api/src'))), registry.loops);
+const sourceRoots = ['packages/api/src'];
+const result = inspectRecoveryLoops(
+  new Map(sourceRoots.flatMap((directory) => readSources(join(root, directory)))),
+  registry.loops,
+);
 if (result.pending.length) result.findings.push({ code: 'unfinished-migration', ids: result.pending });
 for (const finding of result.findings) console.error(JSON.stringify(finding));
 console.log(

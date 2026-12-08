@@ -14,7 +14,10 @@ import { companionDecisionRoutes } from '../dist/routes/companion-decision-route
 import { conciergeLiveRoutes } from '../dist/routes/concierge-live.js';
 import { messagesRoutes } from '../dist/routes/messages.js';
 import './helpers/setup-cat-registry.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 import { createPersistedQueueFixture } from './helpers/persisted-queue-fixture.ts';
 
 test('Live surface enters ordinary messages with a real owner session and cannot replace or borrow a call', async (t) => {
@@ -50,6 +53,7 @@ test('Live surface enters ordinary messages with a real owner session and cannot
       targetCats: ['codex'],
       intent: { intent: 'execute', explicit: false },
       hasMentions: true,
+      routing_warnings: [],
     }),
     ackCollectedCursors: async () => {},
     prepareNativeLive: async (userId, threadId, messageId, targets, options) => {
@@ -119,6 +123,7 @@ test('Live surface enters ordinary messages with a real owner session and cannot
   });
   await app.register(companionDecisionRoutes, { ownerUserId: 'default-user' });
   await app.register(conciergeLiveRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ownerUserId: 'default-user',
     companionSettings: companion.read,
     sessions,

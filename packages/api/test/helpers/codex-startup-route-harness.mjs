@@ -1,12 +1,13 @@
 import { resolveCodexAccountLaunch } from '../../src/config/codex-account-launch.js';
-import { CodexAgentService } from '../../src/domains/cats/services/agents/providers/CodexAgentService.js';
+import { validateCodexNativeAccount } from '../../src/config/codex-account-native-validation.js';
+import { runCodexAppServerWithRecovery } from '../../src/domains/cats/services/agents/providers/CodexAppServerRunner.js';
+import { transformCodexEvent } from '../../src/domains/cats/services/agents/providers/codex-event-transform.js';
 import { routeParallel } from '../../src/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../../src/domains/cats/services/agents/routing/route-serial.js';
 import { MessageStore } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { CodexStartupWire } from './codex-startup-wire.js';
-import { fakeL0Compiler } from './fake-l0-compiler.js';
 
-/** Real invocation → service → Runner → route writer; only the native protocol peer is fake. */
+/** Runs the native recovery runner against the real routing and response ledger. */
 export function createCodexStartupRouteHarness({
   root,
   threadId = 'startup-chat',
@@ -46,34 +47,65 @@ export function createCodexStartupRouteHarness({
         { id: 'codex', authType: 'oauth', envVars: { CODEX_HOME: root } },
         { cwd: root },
       );
-      const realService = new CodexAgentService({
-        catId,
-        carrierMode: 'app_server',
-        cliCommand: process.execPath,
-        l0CompilerFn: fakeL0Compiler,
-        appServerStartupRecovery: {
-          retryDelaysMs,
-          budgetMs: Math.max(10_000, retryDelaysMs.reduce((a, b) => a + b, 0) + 5_000),
-        },
-        rawArchive: { append: async () => {} },
-      });
       const service = {
         async *invoke(prompt, options) {
-          yield* realService.invoke(prompt, {
-            ...options,
-            codexAccountLaunch: descriptor,
-            workingDirectory: root,
-            agentCarrierSessionFactory: async (launch) => {
-              run.launchSnapshots.push(launch);
-              const fail = scenario !== 'recover' || run.wires.length < 2;
-              const wire = new CodexStartupWire(
-                fail ? { code: -32603, message: 'workspace routing discovery timed out' } : undefined,
-                { model_provider: 'openai', sqlite_home: descriptor.sqliteHome },
-              );
-              run.wires.push(wire);
-              return wire;
-            },
-          });
+          let startupRecovery;
+          try {
+            for await (const event of runCodexAppServerWithRecovery({
+              sessionFactory: async (launch) => {
+                run.launchSnapshots.push(launch);
+                const fail = scenario !== 'recover' || run.wires.length < 2;
+                const wire = new CodexStartupWire(
+                  fail ? { code: -32603, message: 'workspace routing discovery timed out' } : undefined,
+                  { model_provider: 'openai', sqlite_home: descriptor.sqliteHome },
+                );
+                run.wires.push(wire);
+                return wire;
+              },
+              sessionOptions: {
+                command: process.execPath,
+                args: [],
+                cwd: root,
+                invocationId: options.invocationId,
+                executionAccount: options.executionAccount,
+              },
+              runInput: {
+                thread: { kind: 'start' },
+                prompt: { kind: 'frozen', prompt },
+                signal: options.signal,
+                validateConfiguration: (request) =>
+                  validateCodexNativeAccount(request, {
+                    cwd: root,
+                    authMode: 'oauth',
+                    sqliteHome: descriptor.sqliteHome,
+                  }),
+              },
+              startupRecovery: {
+                retryDelaysMs,
+                budgetMs: Math.max(10_000, retryDelaysMs.reduce((a, b) => a + b, 0) + 5_000),
+              },
+            })) {
+              if (event.type === 'app_server.startup_recovery') {
+                startupRecovery = event.startupRecovery;
+                yield { type: 'system_info', catId, timestamp: startupRecovery.updatedAt, extra: { startupRecovery } };
+              } else {
+                const mapped = transformCodexEvent(event, catId);
+                if (mapped) yield* Array.isArray(mapped) ? mapped : [mapped];
+              }
+            }
+          } catch (error) {
+            if (startupRecovery?.stage !== 'cancelled') {
+              const cliDiagnostics = startupRecovery?.diagnostics;
+              yield {
+                type: 'error',
+                catId,
+                timestamp: Date.now(),
+                error: cliDiagnostics?.publicSummary ?? String(error),
+                metadata: { cliDiagnostics },
+              };
+            }
+          }
+          yield { type: 'done', catId, timestamp: Date.now() };
         },
       };
       const deps = {

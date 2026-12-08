@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -51,8 +51,16 @@ async function fixture() {
     },
     onFailure: (id, error) => errors.push([id, String(error)]),
   };
-  return { options, inventory, installed, activated, errors, entries };
+  return { options, inventory, control, installed, activated, errors, entries };
 }
+
+const memoryRelease = {
+  catalogId: 'official.memory',
+  pluginId: 'official.memory',
+  packageName: '@clowder-ai/memory-plugin',
+  version: '0.1.0-alpha.1',
+  packageDigest: `sha512-${Buffer.alloc(64, 7).toString('base64')}`,
+};
 
 test('first start installs the explicit selection at exact releases, activation waits until Host is listening', async () => {
   const f = await fixture();
@@ -149,13 +157,7 @@ for (const legacyJournal of [false, true]) {
     await (await prepareInitialPluginInstallation(f.options)).activate();
     assert.ok(!f.installed.includes('official.memory'));
 
-    f.entries.push({
-      catalogId: 'official.memory',
-      pluginId: 'official.memory',
-      packageName: '@clowder-ai/memory-plugin',
-      version: release.version,
-      packageDigest: `sha512-${Buffer.alloc(64, 7).toString('base64')}`,
-    });
+    f.entries.push(memoryRelease);
     const prepared = await prepareInitialPluginInstallation(f.options);
     assert.deepEqual(f.errors, []);
     assert.ok(f.installed.includes('official.memory'));
@@ -345,4 +347,229 @@ test('a configuration failure after admission retries setup without reinstalling
   await (await prepareInitialPluginInstallation(f.options)).activate();
   assert.deepEqual(f.installed, ['first', 'second']);
   assert.equal(f.activated.length, 2);
+});
+
+test('bundled defaults activate before remote selection and downloads start', async () => {
+  const f = await fixture();
+  const online = await f.options.catalog.snapshot();
+  f.options.bundledDefaults = [{ ...online.entries[0], distribution: 'bundled' }];
+  const load = f.options.loadSelection;
+  f.options.loadSelection = async () => {
+    assert.deepEqual(
+      f.activated.map(([id]) => id),
+      ['test.first'],
+    );
+    assert.equal(JSON.parse(await readFile(f.options.statePath, 'utf8')).remoteSelectionPending, true);
+    return load();
+  };
+  const ready = await prepareInitialPluginInstallation(f.options);
+  assert.deepEqual(f.installed, ['first']);
+  assert.equal(f.activated.length, 0);
+  await ready.activate();
+  await ready.activate();
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.installed, ['first', 'second']);
+  assert.deepEqual(
+    f.activated.map(([id]) => id),
+    ['test.first', 'test.second'],
+  );
+});
+
+for (const legacyJournal of [false, true]) {
+  test(`bundled activation precedes Memory compatibility discovery (journal=${legacyJournal})`, async () => {
+    const f = await fixture();
+    f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+    if (legacyJournal) await (await prepareInitialPluginInstallation(f.options)).activate();
+    f.options.bundledDefaults = [{ ...f.entries[0], distribution: 'bundled' }];
+    f.options.includeMemoryProvider = true;
+    f.entries.push(memoryRelease);
+    const snapshot = f.options.catalog.snapshot;
+    let reads = 0;
+    f.options.catalog.snapshot = async () => {
+      reads += 1;
+      assert.deepEqual(
+        f.activated.map(([id]) => id),
+        ['test.first'],
+      );
+      return snapshot();
+    };
+
+    const ready = await prepareInitialPluginInstallation(f.options);
+    assert.deepEqual(f.installed, ['first']);
+    assert.equal(reads, 0);
+    await ready.activate();
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(f.installed, ['first', 'official.memory']);
+    assert.deepEqual(
+      f.activated.map(([id]) => id),
+      ['test.first', 'official.memory'],
+    );
+    assert.equal(reads, 1);
+  });
+}
+
+test('distribution defaults activate offline and an offline startup leaves remote selection retryable', async () => {
+  const f = await fixture();
+  const online = await f.options.catalog.snapshot();
+  f.options.bundledDefaults = [{ ...online.entries[0], distribution: 'bundled' }];
+  const load = f.options.loadSelection;
+  f.options.loadSelection = async () => {
+    throw new Error('offline');
+  };
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.installed, ['first']);
+  assert.deepEqual(
+    f.activated.map(([id]) => id),
+    ['test.first'],
+  );
+  assert.equal(JSON.parse(await readFile(f.options.statePath, 'utf8')).remoteSelectionPending, true);
+  f.options.loadSelection = load;
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.installed, ['first', 'second']);
+  assert.deepEqual(
+    f.activated.map(([id]) => id),
+    ['test.first', 'test.second'],
+  );
+});
+
+test('distribution defaults are appended to an old journal and an uninstall still wins', async () => {
+  const f = await fixture();
+  const online = await f.options.catalog.snapshot();
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  f.options.bundledDefaults = [{ ...online.entries[0], distribution: 'bundled' }];
+  f.options.catalog.snapshot = async () => {
+    throw new Error('offline');
+  };
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.installed, ['first']);
+  await f.inventory.transaction((tx) => {
+    for (const instance of tx.instances.list())
+      tx.instances.put({ ...instance, lifecycleState: 'retired', retiredAt: 100 });
+  });
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.installed, ['first']);
+  assert.equal(f.activated.length, 1);
+});
+
+const promotedPackageName = '@clowder-ai/first';
+const matchingCatalog = { kind: 'catalog', catalogId: 'first', packageName: promotedPackageName };
+for (const scenario of [
+  { title: 'older local archive', source: { kind: 'local-archive', packageName: promotedPackageName }, promote: true },
+  { title: 'older catalog archive (disabled)', source: matchingCatalog, promote: true },
+  { title: 'older catalog archive (enabled)', source: matchingCatalog, enabled: true, promote: true },
+  { title: 'other catalog', source: { ...matchingCatalog, catalogId: 'other' } },
+  { title: 'other package', source: { ...matchingCatalog, packageName: '@other/first' } },
+  { title: 'same version', source: matchingCatalog, version: '0.2.0-alpha.1' },
+  { title: 'newer version', source: matchingCatalog, version: '0.2.0-alpha.2' },
+  {
+    title: 'Git install',
+    source: { kind: 'git', url: 'https://example.invalid/first', packageName: promotedPackageName },
+  },
+]) {
+  test(`bundled promotion preserves owner intent for ${scenario.title}`, async () => {
+    const f = await fixture();
+    const prior = f.entries[0];
+    const older = await f.control.installPackage({
+      manifest: manifest({ pluginId: prior.pluginId, version: scenario.version ?? prior.version, signals: undefined }),
+      computedPackageDigest: prior.packageDigest,
+      expectedPackageDigest: prior.packageDigest,
+      packagePluginId: prior.pluginId,
+      provenance: scenario.source,
+    });
+    if (scenario.enabled) {
+      const instance = await f.inventory.read.instances.get(older.pluginInstanceId);
+      await f.inventory.transaction((tx) => tx.instances.put({ ...instance, activationState: 'enabled' }));
+    }
+    const bundled = {
+      ...prior,
+      packageName: promotedPackageName,
+      distribution: 'bundled',
+      bundledFormat: 'archive',
+      version: '0.2.0-alpha.1',
+      packageDigest: `sha512-${Buffer.alloc(64, 19).toString('base64')}`,
+    };
+    f.options.bundledDefaults = [bundled];
+    f.options.bundledLocalArchiveMigrations = new Set([bundled.pluginId]);
+    let replacements = 0;
+    f.options.replaceBundledLocalArchive = async (release, snapshot) => {
+      assert.deepEqual(release, bundled);
+      const [instance] = snapshot.instances;
+      assert.equal(instance.pluginInstanceId, older.pluginInstanceId);
+      replacements += 1;
+      await f.control.upgradePackage({
+        manifest: manifest({ pluginId: release.pluginId, version: release.version, signals: undefined }),
+        packagePluginId: release.pluginId,
+        computedPackageDigest: release.packageDigest,
+        expectedPackageDigest: release.packageDigest,
+        pluginInstanceId: instance.pluginInstanceId,
+        expectedLifecycleRevision: instance.lifecycleRevision,
+        provenance: matchingCatalog,
+      });
+    };
+
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+
+    assert.deepEqual(f.errors, []);
+    assert.equal(replacements, scenario.promote ? 1 : 0);
+    assert.deepEqual(f.installed, []);
+    assert.deepEqual(f.activated, []);
+    const updated = await f.inventory.read.instances.get(older.pluginInstanceId);
+    assert.equal(updated.packageDigest, scenario.promote ? bundled.packageDigest : prior.packageDigest);
+    assert.equal(updated.activationState, scenario.enabled ? 'enabled' : 'disabled');
+  });
+}
+
+test('a prepared retired Agent Access receipt is acknowledged without another activation', async () => {
+  const f = await fixture();
+  const pluginId = 'official.agent-access';
+  const { packageDigest } = f.entries[0];
+  const imported = await f.control.installPackage({
+    manifest: manifest({ pluginId, signals: undefined }),
+    computedPackageDigest: packageDigest,
+    expectedPackageDigest: packageDigest,
+    packagePluginId: pluginId,
+  });
+  const previous = await f.inventory.read.instances.get(imported.pluginInstanceId);
+  await writeFile(
+    f.options.statePath,
+    JSON.stringify({
+      schemaVersion: 1,
+      plugins: [
+        {
+          pluginId,
+          catalogId: 'agent-access',
+          version: '0.1.0-alpha.1',
+          packageDigest,
+          instanceId: previous.pluginInstanceId,
+          revision: previous.lifecycleRevision,
+          enabled: true,
+          prepared: true,
+          done: false,
+        },
+      ],
+    }),
+  );
+  f.options.bundledDefaults = [{ ...f.entries[1], distribution: 'bundled' }];
+  const activate = f.options.activate;
+  f.options.activate = async (id, instanceId) => {
+    if (id === pluginId) throw new Error('Legacy Agent Access runtime is retired');
+    await activate(id, instanceId);
+  };
+
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(
+    f.activated.map(([id]) => id),
+    ['test.second'],
+  );
+  const [record] = JSON.parse(await readFile(f.options.statePath, 'utf8')).plugins;
+  assert.equal(record.done, true);
+  assert.equal(record.instanceId, previous.pluginInstanceId);
+  assert.deepEqual(await f.inventory.read.instances.get(previous.pluginInstanceId), previous);
 });

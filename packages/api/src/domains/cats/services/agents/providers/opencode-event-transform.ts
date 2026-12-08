@@ -86,6 +86,7 @@ export function transformOpenCodeEvent(event: unknown, catId: CatId | string): A
 
   switch (event.type) {
     case 'step_start':
+      if (!event.sessionID) return null;
       return {
         type: 'session_init',
         catId: catId as CatId,

@@ -175,6 +175,8 @@ test('native fork returns binding evidence only and cannot select an ambient pro
     observedAt: 123_456,
     source: 'codex_app_server',
   });
+  const initialize = fixture.writes.find((message) => message.method === 'initialize');
+  assert.equal(initialize.params.capabilities.experimentalApi, true);
   const fork = fixture.writes.find((message) => message.method === 'thread/fork');
   assert.deepEqual(fork.params, {
     threadId: 'native-source',

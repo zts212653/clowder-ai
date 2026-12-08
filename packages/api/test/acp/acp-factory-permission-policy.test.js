@@ -47,9 +47,9 @@ for (const transport of ['stdio', 'httpstream']) {
       const client = pools.get(id).clientFactory();
       const responses = [];
       if (transport === 'stdio') {
-        client.child = { stdin: { write: (line) => responses.push(JSON.parse(line)) } };
+        client.connection = { isWritable: () => true, write: (line) => responses.push(JSON.parse(line)) };
         t.after(() => {
-          client.child = null;
+          client.connection = undefined;
         });
       } else
         client.sendAgentResponse = async (response) => {

@@ -17,7 +17,6 @@ import {
 } from '../../../../../../config/cat-account-binding.js';
 import type { AcpVariantConfig } from '../../../../../../config/cat-config-loader.js';
 import { resolveContextCapacity } from '../../../../../../config/context-capacity.js';
-import { inspectDshNativeLaunch } from '../../../../../../config/native-accounts/dsh-installation.js';
 import { inspectKimiNativeLaunch } from '../../../../../../config/native-accounts/kimi-installation.js';
 import { resolveEffectiveOpenCodeModel } from '../../../../../../config/opencode-model.js';
 import { invalidateCliCommand, resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
@@ -26,11 +25,10 @@ import { saveSpan } from '../../../../../../utils/member-save-diagnostics.js';
 import { prepareWindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import type { AgentRegistrationFailure } from '../../registry/AgentServiceUnavailableError.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../../registry/AgentServiceUnavailableError.js';
-import { prepareDshSecretPatch, verifyDshSecretPatch } from '../dsh-secret-patch.js';
+import { retiredAgentExecutionFailure } from '../../registry/retired-agent-execution.js';
 import { ensureKimiSecretHooks } from '../kimi-secret-hooks.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../opencode-acp-spawn-config.js';
-import { piBridgeStorageArgs } from '../pi/pi-bridge-launch.js';
-import { AcpAgentService } from './AcpAgentService.js';
+import { AcpAgentService, type AcpAgentServiceConfig } from './AcpAgentService.js';
 import { AcpClient, type AcpClientConfig } from './AcpClient.js';
 import { AcpHttpStreamClient } from './AcpHttpStreamClient.js';
 import { AcpProcessPool, DEFAULT_ACP_IDLE_TTL_MS } from './AcpProcessPool.js';
@@ -54,15 +52,9 @@ import {
   acpConstructionJson,
   acpLaunchConstructionSource,
 } from './configuration/acp-construction-source.js';
-import { prepareDshTurnPatch, verifyDshTurnPatch } from './dsh/dsh-turn-patch.js';
 import { skipAcpProfile } from './lifecycle/acp-registration-failure.js';
 import { pendingAcpPoolRetirement, trackAcpPoolRetirement } from './pool/acp-pool-retirement-registry.js';
-import {
-  type AcpServicePoolLease,
-  bindAcpServicePoolLease,
-  retainAcpServicePool,
-  retireAcpServicePool,
-} from './pool/acp-service-pool-lease.js';
+import { bindAcpServicePoolLease, retainAcpServicePool, retireAcpServicePool } from './pool/acp-service-pool-lease.js';
 
 export type AcpPoolRegistry = Map<string, AcpProcessPool>;
 
@@ -75,6 +67,7 @@ export interface CreateAcpServiceForConfigInput {
   acpConfig: AcpVariantConfig;
   /** Catalog construction uses its existing accessor; plugin sources retain their registration fence. */
   resolveCurrentAcpConfig?(): AcpVariantConfig | undefined;
+  selectSessionModel?: AcpAgentServiceConfig['selectSessionModel'];
   poolRegistry: AcpPoolRegistry;
   log: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   /** Tests supply an owned throwaway root; production uses the platform default. */
@@ -254,7 +247,7 @@ async function ensureAcpPool(
   preparedEnv: Readonly<Record<string, string>>,
   preparedSpawn: NonNullable<AcpClientConfig['preparedSpawn']>,
   construction: unknown,
-): Promise<{ pool: AcpProcessPool; lease: AcpServicePoolLease }> {
+) {
   const { profileId, acpConfig, poolRegistry } = input;
   const agyProfileHome = spawn.antigravity?.profileHome;
   const maxLiveProcesses = acpConfig.pool?.maxLiveProcesses ?? defaultAcpPoolMaxProcesses(input.config.clientId);
@@ -273,7 +266,6 @@ async function ensureAcpPool(
     idleTtlMs: acpConfig.pool?.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS,
     transport: acpConfig.transport ?? 'stdio',
     supportsMultiplexing: acpConfig.supportsMultiplexing,
-    protocolAdapter: acpConfig.protocolAdapter,
     permissionPolicy: acpConfig.permissionPolicy,
     ...(spawn.antigravity ? { sessionPolicy: { provider: 'antigravity', profile: spawn.antigravity.profile } } : {}),
   });
@@ -285,6 +277,33 @@ async function ensureAcpPool(
     poolRegistry.delete(profileId);
   }
 
+  const createClient = () => {
+    const clientCfg = {
+      command: bootstrap.command,
+      args: bootstrap.args,
+      // Cold starts re-create and revalidate the cwd.
+      cwd: bootstrap.verifyCwd(preparedSpawn.command, [...preparedSpawn.args], preparedEnv),
+      preparedEnv,
+      preparedSpawn,
+      ...(process.platform === 'win32' ? { verifyBootstrapCwd: bootstrap.verifyCwd } : {}),
+      ...(process.platform === 'win32' && acpConfig.transport !== 'httpstream'
+        ? { prepareProviderHost: prepareWindowsProviderHost }
+        : {}),
+      ...(spawn.env ? { env: spawn.env } : {}),
+      // Flagged native effects must never be auto-approved.
+      defaultPermissionDecision: acpConfig.permissionPolicy === 'deny' ? ('reject' as const) : ('allow' as const),
+      ...(agyProfileHome
+        ? {
+            inheritParentEnv: false,
+            permissionHandler: denyAgyAcpPermission,
+            antigravityDiagnostics: true,
+            acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, process.platform === 'win32'),
+          }
+        : {}),
+    };
+    return acpConfig.transport === 'httpstream' ? new AcpHttpStreamClient(clientCfg) : new AcpClient(clientCfg);
+  };
+
   const activePool = poolRegistry.get(profileId);
   if (activePool) return { pool: activePool, lease: retainAcpServicePool(poolRegistry, profileId, activePool, false) };
 
@@ -295,35 +314,7 @@ async function ensureAcpPool(
       healthCheckIntervalMs: 30_000,
     },
     spawn.antigravity ? { ...acpConfig, supportsMultiplexing: false, rejectActiveSessionLease: true } : acpConfig,
-    () => {
-      const clientCfg = {
-        command: bootstrap.command,
-        args: bootstrap.args,
-        // Cold starts must recreate a lost cwd and revalidate its permissions.
-        // Existing live processes keep their cwd and drain under pool policy.
-        cwd: bootstrap.verifyCwd(preparedSpawn.command, [...preparedSpawn.args], preparedEnv),
-        preparedEnv,
-        preparedSpawn,
-        ...(process.platform === 'win32' ? { verifyBootstrapCwd: bootstrap.verifyCwd } : {}),
-        ...(spawn.env ? { env: spawn.env } : {}),
-        // iCode fail-closed policy: flagged native effects must never be
-        // auto-approved by the generic default (allow) path.
-        defaultPermissionDecision:
-          acpConfig.protocolAdapter === 'icode' || acpConfig.permissionPolicy === 'deny'
-            ? ('reject' as const)
-            : ('allow' as const),
-        ...(agyProfileHome
-          ? {
-              inheritParentEnv: false,
-              permissionHandler: denyAgyAcpPermission,
-              antigravityDiagnostics: true,
-              acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, process.platform === 'win32'),
-              ...(process.platform === 'win32' ? { prepareProviderHost: prepareWindowsProviderHost } : {}),
-            }
-          : {}),
-      };
-      return acpConfig.transport === 'httpstream' ? new AcpHttpStreamClient(clientCfg) : new AcpClient(clientCfg);
-    },
+    createClient,
     spawnSignature,
     pendingAcpPoolRetirement(poolRegistry, profileId),
   );
@@ -345,6 +336,9 @@ export async function createAcpServiceForConfig(
       : input.effectiveModel;
   const effectiveInput = { ...input, config, acpConfig, effectiveModel };
 
+  const retired = retiredAgentExecutionFailure({ clientId, carrier: 'acp' }, acpConfig);
+  if (retired) return skipAcpProfile(input, retired.code, { catId, profileId }, retired.message);
+
   if (acpConfig.transport === 'httpstream' && acpConfig.experimental !== true) {
     return skipAcpProfile(
       input,
@@ -354,29 +348,13 @@ export async function createAcpServiceForConfig(
     );
   }
 
-  if (acpConfig.protocolAdapter === 'icode' && acpConfig.transport === 'httpstream') {
-    return skipAcpProfile(
-      input,
-      'icode-requires-stdio',
-      { catId, profileId, transport: acpConfig.transport },
-      'ACP registry sync skipped iCode member because the icode adapter requires stdio transport',
-    );
-  }
-
-  const icodeModelProfileId = acpConfig.protocolAdapter === 'icode' ? acpConfig.modelProfileId?.trim() : undefined;
-  if (acpConfig.protocolAdapter === 'icode' && !icodeModelProfileId) {
-    // Display model (defaultModel/effectiveModel) is not an iCode model profile
-    // id. Falling back to it would either fail on session/set_model or leave the
-    // provider on its own default while the thread shows a different model.
-    return skipAcpProfile(
-      input,
-      'icode-missing-model-profile',
-      { catId, profileId },
-      'ACP registry sync skipped iCode member because modelProfileId is required',
-    );
-  }
-
   const bootstrap = resolveAcpBootstrap(projectRoot, profileId, acpConfig, effectiveModel);
+  const retiredBootstrap = retiredAgentExecutionFailure(
+    { clientId, carrier: 'acp' },
+    { command: bootstrap.command, startupArgs: bootstrap.args },
+  );
+  if (retiredBootstrap)
+    return skipAcpProfile(input, retiredBootstrap.code, { catId, profileId }, retiredBootstrap.message);
   let accountContext: AcpAccountContext;
   try {
     accountContext = resolveAcpAccount(bootstrap.projectRoot, config);
@@ -413,34 +391,11 @@ export async function createAcpServiceForConfig(
   const accountConstruction = acpAccountConstructionSource(config, bootstrap.model, accountSource);
   const spawn = await saveSpan('acp.prepare', () => prepareAcpSpawnContext(effectiveInput, bootstrap, accountContext));
   if (!spawn) return null;
-  bootstrap.args = piBridgeStorageArgs(
-    bootstrap.command,
-    bootstrap.args,
-    [bootstrap.projectRoot, catId, profileId, accountContext.accountRef ?? 'native-profile'],
-    { ...process.env, ...spawn.env },
-  );
-  const originalArgs = bootstrap.args;
-  const dshDefaultsLaunch = {
-    command: bootstrap.command,
-    args: originalArgs,
-    projectRoot: bootstrap.projectRoot,
-  };
-  const nativeDsh = inspectDshNativeLaunch({ ...dshDefaultsLaunch, env: spawn.env ?? {} });
-  bootstrap.args = await prepareDshSecretPatch(
-    bootstrap.command,
-    originalArgs,
-    bootstrap.projectRoot,
-    spawn.sessionModel,
-  );
-  const secretPatch = bootstrap.args !== originalArgs ? bootstrap.args.at(-1) : undefined;
-  const secretArgs = bootstrap.args;
-  bootstrap.args = await prepareDshTurnPatch(bootstrap.command, secretArgs, bootstrap.projectRoot, spawn.sessionModel);
-  const turnPatch = bootstrap.args !== secretArgs ? bootstrap.args.at(-1) : undefined;
   const nativeKimi =
     config.clientId === 'kimi' && accountContext.account?.id && acpConfig.transport !== 'httpstream'
       ? inspectKimiNativeLaunch({
           command: bootstrap.command,
-          args: originalArgs,
+          args: bootstrap.args,
           env: {},
           projectRoot: bootstrap.projectRoot,
           accountRef: accountContext.account.id,
@@ -473,18 +428,6 @@ export async function createAcpServiceForConfig(
     acpConfig.bootstrapRoot !== undefined,
     preparedSpawn,
   );
-  if (secretPatch || turnPatch) {
-    const verifyCwd = verified.verifyCwd;
-    verified.verifyCwd = (...args) => {
-      if (secretPatch && !verifyDshSecretPatch(secretPatch)) throw new Error('secret_dsh_patch_changed');
-      if (turnPatch && !verifyDshTurnPatch(turnPatch, bootstrap.command, secretArgs)) {
-        throw new Error(
-          'dsh_turn_admission_changed: DSH Desktop version, launch binding or managed bridge patch changed; refresh this member before retrying.',
-        );
-      }
-      return verifyCwd(...args);
-    };
-  }
   const environment = captureAcpConstructionEnvironment({
     clientId,
     workingDirectory: verified.cwd,
@@ -521,7 +464,6 @@ export async function createAcpServiceForConfig(
   const construction = {
     account: accountConstruction,
     environment: environment.projection,
-    dshDefaultModel: verified.dshDefaultModel,
   };
   const assertConstructionCurrent = () => {
     if (
@@ -545,10 +487,6 @@ export async function createAcpServiceForConfig(
   // #712 P1-1: pass whitelist — MCP resolution happens at invoke time in
   // AcpAgentService so capability toggles take effect without registry rebuild.
   const service = new AcpAgentService({
-    ...(turnPatch ? { dshTurnInput: true } : {}),
-    ...(nativeDsh ? { nativeDsh } : {}),
-    ...(verified.dshDefaultModel ? { dshDefaultModel: verified.dshDefaultModel } : {}),
-    dshDefaultsLaunch,
     ...(nativeKimi ? { nativeKimi } : {}),
     ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
     catId,
@@ -559,17 +497,13 @@ export async function createAcpServiceForConfig(
     mcpWhitelist: acpConfig.mcpWhitelist ?? [],
     providerName: config.clientId === 'acp' ? 'acp' : config.clientId,
     modelName: spawn.sessionModel ?? config.defaultModel ?? 'acp',
-    // iCode: modelProfileId is the session/set_model target (iCode model
-    // configuration id), distinct from defaultModel (display/audit model name).
-    // The factory rejects iCode members without it, so this is always defined.
-    sessionModel: acpConfig.protocolAdapter === 'icode' ? icodeModelProfileId : spawn.sessionModel,
-    protocolAdapter: acpConfig.protocolAdapter,
+    sessionModel: spawn.sessionModel,
+    selectSessionModel: input.selectSessionModel,
     executionApproval:
       spawn.antigravity && spawn.antigravity.profile.autoApprove !== true
         ? 'ask_user'
         : (config.executionApproval ?? 'auto'),
-    defaultPermissionDecision:
-      acpConfig.protocolAdapter === 'icode' || acpConfig.permissionPolicy === 'deny' ? 'reject' : 'allow',
+    defaultPermissionDecision: acpConfig.permissionPolicy === 'deny' ? 'reject' : 'allow',
     contextBinding: {
       model: effectiveModel,
       ...((config.clientId === 'opencode' || config.clientId === 'kimi') && spawn.contextPolicy?.windowTokens

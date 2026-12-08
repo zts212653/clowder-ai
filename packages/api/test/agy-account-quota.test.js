@@ -10,9 +10,8 @@ import Fastify from 'fastify';
 import { agyOAuthFile, prepareAgyAccount } from '../dist/config/agy-account.js';
 import { resolveAgyQuotaExecutionOwner } from '../dist/config/agy-quota-identity.js';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
+import { buildAgyUsageProcessEnv } from '../dist/config/native-accounts/agy-quota-terminal.js';
 import { accountsRoutes } from '../dist/routes/accounts.js';
-import { buildAgyUsageProcessEnv } from '../dist/routes/accounts-agy-quota.js';
-import { parseAgyCliUsageOutput } from '../dist/routes/agy-cli-usage-parser.js';
 
 function encodeGoKeyringOAuth({ acc, ref, expiryIso, email }) {
   const payload = {
@@ -129,94 +128,32 @@ function writeCatCatalogWithAgyProfiles(projectRoot, profiles) {
   writeFileSync(join(projectRoot, 'cat-template.json'), JSON.stringify(catalog, null, 2));
 }
 
-describe('Official AGY CLI /usage JSON parser (parseAgyCliUsageOutput)', () => {
-  it('separates Gemini Models and Claude/GPT Models into distinct poolIds and never fabricates missing or zero reset_time', () => {
-    const rawJson = JSON.stringify({
-      conversation_id: '',
-      status: 'SUCCESS',
-      command: {
-        name: 'usage',
-        data: {
-          groups: [
-            {
-              name: 'Gemini Models',
-              buckets: [
-                {
-                  id: 'gemini-weekly',
-                  name: 'Weekly Limit Remaining',
-                  window: 'weekly',
-                  remaining_fraction: 0.4866,
-                  reset_time: '2026-11-20T23:28:16Z',
-                },
-                {
-                  id: 'gemini-5h',
-                  name: 'Five Hour Limit Remaining',
-                  window: '5h',
-                  remaining_fraction: 0.8298,
-                  reset_time: '2026-11-17T08:52:21Z',
-                },
-              ],
-            },
-            {
-              name: 'Claude and GPT models',
-              buckets: [
-                {
-                  id: '3p-weekly',
-                  name: 'Weekly Limit Remaining',
-                  window: 'weekly',
-                  remaining_fraction: 0.9797,
-                  reset_time: '2026-11-20T03:25:36Z',
-                },
-                {
-                  id: '3p-5h',
-                  name: 'Five Hour Limit Remaining',
-                  window: '5h',
-                  remaining_fraction: 1,
-                  // Unstarted window / Go zero time must NOT become a fake timestamp
-                  reset_time: '0001-01-01T00:00:00Z',
-                },
-              ],
-            },
-          ],
+function fixtureQuotaAccess(sample) {
+  const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
+  const catalog = { catalogId: 'official.agent-agy', packageName: '@clowder-ai/agent-agy' };
+  return {
+    async quotaAdapter(requestedRef) {
+      assert.deepEqual(requestedRef, ref);
+      return { ref, catalog, lifecycleRevision: 1 };
+    },
+    async quota(_ref, { account }) {
+      const { observedAt, items } = await sample(account);
+      return {
+        observation: {
+          source: 'native-command',
+          observedAt,
+          windows: items.map(({ label, poolId, usedPercent, resetsAt }) => ({
+            id: poolId,
+            label,
+            unit: 'ratio',
+            used: (100 - usedPercent) / 100,
+            ...(resetsAt ? { resetsAt } : {}),
+          })),
         },
-      },
-    });
-
-    const items = parseAgyCliUsageOutput(rawJson);
-    assert.equal(items.length, 4);
-
-    assert.deepEqual(items[0], {
-      label: 'Gemini · 每周使用限额',
-      usedPercent: 48.66,
-      percentKind: 'remaining',
-      poolId: 'agy-gemini',
-      resetsAt: '2026-11-20T23:28:16Z',
-    });
-    assert.deepEqual(items[1], {
-      label: 'Gemini · 5小时使用限额',
-      usedPercent: 82.98,
-      percentKind: 'remaining',
-      poolId: 'agy-gemini',
-      resetsAt: '2026-11-17T08:52:21Z',
-    });
-    assert.deepEqual(items[2], {
-      label: 'Claude / GPT · 每周使用限额',
-      usedPercent: 97.97,
-      percentKind: 'remaining',
-      poolId: 'agy-claude-gpt',
-      resetsAt: '2026-11-20T03:25:36Z',
-    });
-    assert.deepEqual(items[3], {
-      label: 'Claude / GPT · 5小时使用限额',
-      usedPercent: 100,
-      percentKind: 'remaining',
-      poolId: 'agy-claude-gpt',
-    });
-
-    assert.deepEqual(parseAgyCliUsageOutput('{"status":"ERROR"}'), []);
-    assert.deepEqual(parseAgyCliUsageOutput('not-json'), []);
-  });
-});
+      };
+    },
+  };
+}
 
 describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', () => {
   it('isolates managed account.agy observations, preserves credentialVersion across access_token auto-refresh, and rejects OAuth grant swaps in flight with 409', async (t) => {
@@ -290,37 +227,53 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
       agy: layoutUnlogged,
     });
 
-    const seenTargets = [];
+    const seenScopes = [];
     let onSampleHook = null;
+    let available = true;
     const app = Fastify();
     t.after(async () => {
       await app.close();
     });
 
+    const adapter = { pluginId: 'official.agent-agy', contributionId: 'agy' };
+    const catalog = { catalogId: 'official.agent-agy', packageName: '@clowder-ai/agent-agy' };
     await app.register(accountsRoutes, {
-      agyQuotaSampler: async (target) => {
-        seenTargets.push(target);
-        if (onSampleHook) await onSampleHook(target);
-        const observedAt = Date.UTC(2026, 10, 17, 8, 0, 0);
-        return {
-          observedAt,
-          items: [
-            {
-              label: 'Gemini · 每周使用限额',
-              usedPercent: 49,
-              percentKind: 'remaining',
-              poolId: 'agy-gemini',
-              resetsAt: '2026-11-20T23:28:16Z',
+      agentQuotaAccess: {
+        async quotaAdapter(requestedRef) {
+          assert.deepEqual(requestedRef, adapter);
+          return available ? { ref: adapter, catalog, lifecycleRevision: 1 } : undefined;
+        },
+        async quota(ref, { account, catalog: selected, signal }) {
+          assert.deepEqual(ref, adapter);
+          assert.deepEqual(selected, catalog);
+          assert.ok(signal instanceof AbortSignal);
+          const { quotaTerminal, ...scope } = account;
+          assert.equal(typeof quotaTerminal?.capture, 'function');
+          seenScopes.push(scope);
+          if (onSampleHook) await onSampleHook();
+          return {
+            observation: {
+              source: 'native-command',
+              observedAt: Date.UTC(2026, 10, 17, 8, 0, 0),
+              windows: [
+                {
+                  id: 'agy-gemini',
+                  label: 'Gemini · 每周使用限额',
+                  unit: 'ratio',
+                  used: 0.5134,
+                  resetsAt: '2026-11-20T23:28:16Z',
+                },
+                {
+                  id: 'agy-claude-gpt',
+                  label: 'Claude / GPT · 每周使用限额',
+                  unit: 'ratio',
+                  used: 0.02,
+                  resetsAt: '2026-11-20T03:25:36Z',
+                },
+              ],
             },
-            {
-              label: 'Claude / GPT · 每周使用限额',
-              usedPercent: 98,
-              percentKind: 'remaining',
-              poolId: 'agy-claude-gpt',
-              resetsAt: '2026-11-20T03:25:36Z',
-            },
-          ],
-        };
+          };
+        },
       },
     });
 
@@ -332,7 +285,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
       payload: { projectPath: configRoot },
     });
     assert.equal(unloggedRes.statusCode, 503);
-    assert.equal(seenTargets.length, 0);
+    assert.equal(seenScopes.length, 0);
 
     // 2. Refreshing agyRefB while 'refreshable' simulates official agy renewing access_token in-place (same refresh_token) -> must succeed!
     onSampleHook = async () => {
@@ -350,9 +303,29 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
     });
     onSampleHook = null;
     assert.equal(refreshB.statusCode, 200, refreshB.body);
-    assert.equal(seenTargets.length, 1);
-    assert.equal(seenTargets[0].kind, 'cli_file');
-    assert.equal(seenTargets[0].homePath, layoutB.credentialHome);
+    assert.equal(seenScopes.length, 1);
+    const bound = await resolveAgyQuotaExecutionOwner(configRoot, agyRefB);
+    assert.deepEqual(seenScopes[0], {
+      projectRoot: configRoot,
+      accountRef: agyRefB,
+      accountRevision: bound.snapshot.accountRevision,
+      credentialVersion: bound.snapshot.credentialVersion,
+    });
+    assert.equal(refreshB.json().agyQuota.items[0].usedPercent, 48.66);
+    assert.equal(refreshB.json().agyQuota.items[0].percentKind, 'remaining');
+    assert.equal(refreshB.json().agyQuota.items[0].resetsAt, '2026-11-20T23:28:16Z');
+
+    available = false;
+    const disabled = await app.inject({
+      method: 'POST',
+      url: `/api/accounts/${agyRefB}/agy/quota`,
+      headers: { 'x-cat-cafe-user': 'dev' },
+      payload: { projectPath: configRoot },
+    });
+    assert.equal(disabled.statusCode, 503);
+    assert.equal(disabled.json().error, 'agy_quota_adapter_unavailable');
+    assert.equal(seenScopes.length, 1);
+    available = true;
 
     const listRes = await app.inject({
       method: 'GET',
@@ -490,7 +463,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
     });
     await app.register(accountsRoutes, {
       agyKeychainIdentityInspector: (profileHome) => keychainIdentityByHome.get(profileHome),
-      agyQuotaSampler: async () => ({
+      agentQuotaAccess: fixtureQuotaAccess(async () => ({
         observedAt: Date.UTC(2026, 10, 17, 8, 5, 0),
         items: [
           {
@@ -508,7 +481,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
             resetsAt: '2026-11-20T03:25:36Z',
           },
         ],
-      }),
+      })),
     });
 
     const refreshRes = await app.inject({
@@ -841,14 +814,18 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
         }),
       );
       let onSample = null;
-      const seenTargets = [];
+      const seenScopes = [];
+      const ownerBeforeSwap = await resolveAgyQuotaExecutionOwner(configRoot, 'gemini');
+      assert.equal(ownerBeforeSwap?.target.usesKeychain, true);
       const app = Fastify();
       t.after(async () => {
         await app.close();
       });
       await app.register(accountsRoutes, {
-        agyQuotaSampler: async (target) => {
-          seenTargets.push(target);
+        agentQuotaAccess: fixtureQuotaAccess(async (account) => {
+          const { quotaTerminal, ...scope } = account;
+          assert.equal(typeof quotaTerminal?.capture, 'function');
+          seenScopes.push(scope);
           if (onSample) await onSample();
           return {
             observedAt: Date.UTC(2026, 10, 17, 9, 0, 0),
@@ -862,7 +839,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
               },
             ],
           };
-        },
+        }),
       });
 
       onSample = async () => {
@@ -885,7 +862,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
       onSample = null;
       assert.equal(swapRes.statusCode, 409, swapRes.body);
       assert.equal(swapRes.json().error, 'agy_quota_credential_changed');
-      assert.equal(seenTargets[0]?.usesKeychain, true);
+      assert.equal(seenScopes[0]?.credentialVersion, ownerBeforeSwap.snapshot.credentialVersion);
 
       // And normal access_token renewal in Keychain (same refresh_token & email) succeeds with 200!
       onSample = async () => {
@@ -1251,7 +1228,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
 
       const app = Fastify();
       await app.register(accountsRoutes, {
-        agyQuotaSampler: async () => {
+        agentQuotaAccess: fixtureQuotaAccess(async () => {
           if (onEnteredSampler) onEnteredSampler();
           await samplerGate;
           return {
@@ -1266,7 +1243,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
               },
             ],
           };
-        },
+        }),
       });
 
       t.after(async () => {
@@ -1499,7 +1476,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
         }
         return captured;
       },
-      agyQuotaSampler: async () => {
+      agentQuotaAccess: fixtureQuotaAccess(async () => {
         samplerCalls += 1;
         const isFirst = samplerCalls === 1;
         return {
@@ -1514,7 +1491,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
             },
           ],
         };
-      },
+      }),
     });
 
     t.after(async () => {
@@ -1602,7 +1579,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
         sameLoginInspections += 1;
         return 'acct-post-login-b';
       },
-      agyQuotaSampler: async () => {
+      agentQuotaAccess: fixtureQuotaAccess(async () => {
         if (returnInvalidObservedAt) {
           return {
             observedAt: Number.NaN,
@@ -1646,7 +1623,7 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
             },
           ],
         };
-      },
+      }),
     });
 
     const olderPostPromise = appSameLogin.inject({

@@ -294,11 +294,16 @@ describe('acp bootstrap cwd', () => {
   it('REGRESSION: ACP registry sync detects config from the active project root', () => {
     const indexSource = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf-8');
 
-    assert.ok(
-      indexSource.includes('resolveActiveProjectRoot'),
-      'REGRESSION: index.ts must be able to resolve the active runtime project root during registry sync.',
+    const registrySync = indexSource.match(
+      /\bconst syncAgentRegistry = [\s\S]*?(?=\n {2}await syncAgentRegistry\()/,
+    )?.[0];
+    assert.ok(registrySync, 'must locate the production registry sync');
+    assert.match(
+      registrySync,
+      /\bconst projectRoot\s*=\s*resolveActiveProjectRoot\(\s*\);/,
+      'REGRESSION: registry sync must resolve the active runtime project root.',
     );
-    const registeredCalls = [...indexSource.matchAll(/\bgetRegisteredAcpConfig\(([^)]*)\)/g)];
+    const registeredCalls = [...registrySync.matchAll(/\bgetRegisteredAcpConfig\(([^)]*)\)/g)];
     assert.ok(registeredCalls.length > 0, 'registry sync must read ACP config through the registered source');
     for (const call of registeredCalls) {
       assert.equal(

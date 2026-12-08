@@ -7,8 +7,12 @@ export interface CurationPreference {
   curatorCatId: string;
 }
 
-export function readCurationPreference(projectRoot: string, env: NodeJS.ProcessEnv = process.env): CurationPreference {
-  const stored = readUserPreferences(projectRoot).memoryCuration;
+export function readCurationPreference(
+  projectRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+  readPreferences = readUserPreferences,
+): CurationPreference {
+  const stored = readPreferences(projectRoot).memoryCuration;
   return {
     enabled: stored?.enabled ?? env.F102_ABSTRACTIVE === 'on',
     startedAt: typeof stored?.startedAt === 'number' && stored.startedAt > 0 ? stored.startedAt : null,

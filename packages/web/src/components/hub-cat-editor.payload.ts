@@ -2,14 +2,17 @@ import { isDshLauncher } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { buildAgyProfilePatch, usesAgyAcp, usesAgyNative } from './hub-cat-editor.agy';
 import {
+  agyAdapterRef,
   type ClientId,
   DEFAULT_ANTIGRAVITY_COMMAND_ARGS,
   defaultAcpCommandForClient,
   defaultAcpStartupArgsForClient,
   type HubCatEditorFormState,
   initialState,
-  isStandaloneClaudeSdkRole,
+  isManagedStandaloneClaudeSdkRole,
+  matchesOfficialFirstPartyPlugin,
   normalizeMentionPattern,
+  officialFirstPartyPluginMeta,
   splitCommandArgs,
   splitMentionPatterns,
   splitStrengthTags,
@@ -97,18 +100,25 @@ function preserveHiddenAcpFields(cat?: CatData | null): Record<string, unknown> 
 }
 
 function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | null) {
+  const officialAgy = usesAgyAcp(form);
+  const usesSavedAgyAdapter = officialAgy && form.acpAgentProvider === agyAdapterRef;
   const usesDshDesktopAdapter =
     form.acpAgentProvider === 'plugin:official.agent-dsh/dsh' &&
     form.configurationSource === 'native_tool' &&
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
-  if (form.acpAgentProvider && !usesDshDesktopAdapter) return { command: 'plugin-agent', startupArgs: [] };
+  const official = matchesOfficialFirstPartyPlugin(form.acpAgentProvider, form.clientId, form.carrier);
+  const entered = trimText(form.acpCommand);
+  const workerOwnedOpenCode = official && form.clientId === 'opencode' && entered === 'plugin-agent';
+  if (workerOwnedOpenCode || (form.acpAgentProvider && !official && !usesSavedAgyAdapter && !usesDshDesktopAdapter))
+    return { command: 'plugin-agent', startupArgs: [] };
   const transport = form.acpTransport ?? 'stdio';
-  const officialAgy = usesAgyAcp(form);
   const command =
-    trimText(form.acpCommand) || (officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
+    (official && entered === 'plugin-agent' ? '' : entered) ||
+    (usesSavedAgyAdapter ? 'agy' : officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');
   const startupArgs = splitCommandArgs(
-    trimText(form.acpStartupArgs) || (officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
+    trimText(form.acpStartupArgs) ||
+      (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
   );
   const maxLiveProcesses = optionalPositiveInteger(form.acpMaxLiveProcesses, 'ACP Max Processes');
   const idleTtlMinutes = optionalPositiveInteger(form.acpIdleTtlMinutes, 'ACP Idle TTL');
@@ -172,6 +182,17 @@ export interface CatPayloadContext {
   forceServiceTier?: boolean;
 }
 
+function switchingClaudeSdkToNative(form: HubCatEditorFormState, cat?: CatData | null): boolean {
+  return (
+    isManagedStandaloneClaudeSdkRole(cat) &&
+    form.clientId === 'anthropic' &&
+    form.carrier === 'sdk' &&
+    standaloneMemberRuntime(form.acpAgentProvider)?.carrier === 'sdk' &&
+    form.configurationSource === 'native_tool' &&
+    !resolveFormAccountRef(form)
+  );
+}
+
 export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | null, context: CatPayloadContext = {}) {
   const savedStandalone = standaloneMemberRuntime(cat?.agentProvider);
   const leavingSavedStandalone =
@@ -180,7 +201,11 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     cat?.clientId === savedStandalone.clientId &&
     cat.carrier === savedStandalone.carrier &&
     (form.clientId !== savedStandalone.clientId || form.carrier !== savedStandalone.carrier);
-  const draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
+  let draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
+  if (switchingClaudeSdkToNative(draft, cat)) {
+    if (draft.nativeClaudeSdkApproval !== 'auto') throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
+    draft = { ...draft, executionApproval: draft.nativeClaudeSdkApproval };
+  }
   validateStandaloneMemberRuntime(draft, context.accountAuthType);
   return projectCatPayload(draft, cat, context);
 }
@@ -204,19 +229,25 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
         (form.acpCommand.trim() !== cat.acp.command ||
           JSON.stringify(splitCommandArgs(form.acpStartupArgs)) !== JSON.stringify(cat.acp.startupArgs) ||
           form.acpTransport !== (cat.acp.transport ?? 'stdio'))));
-  const savedClaudeSdk = isStandaloneClaudeSdkRole(cat);
-  const keepClaudeSdk = savedClaudeSdk && form.clientId === 'anthropic' && form.carrier === 'sdk';
+  const savedClaudeSdk = isManagedStandaloneClaudeSdkRole(cat);
+  const keepClaudeSdk = savedClaudeSdk && !nativeTool && form.clientId === 'anthropic' && form.carrier === 'sdk';
   const standalone = standaloneMemberRuntime(form.acpAgentProvider);
   const matchesStandalone = standalone?.clientId === form.clientId && standalone.carrier === form.carrier;
+  const matchesOfficial = matchesOfficialFirstPartyPlugin(form.acpAgentProvider, form.clientId, form.carrier);
   const agentProvider =
-    matchesStandalone && cat?.agentProvider === form.acpAgentProvider
+    matchesOfficial && cat?.agentProvider === form.acpAgentProvider
       ? undefined
       : form.acpAgentProvider !== undefined
         ? form.acpAgentProvider
         : changedRuntime
           ? null
           : undefined;
-  const firstClaudeSdk = matchesStandalone && standalone.carrier === 'sdk' && !savedClaudeSdk;
+  const allowProviderRef =
+    form.carrier === 'acp' ||
+    matchesStandalone ||
+    matchesOfficial ||
+    (agentProvider?.startsWith('plugin:') && !officialFirstPartyPluginMeta(agentProvider));
+  const firstClaudeSdk = matchesStandalone && standalone.carrier === 'sdk' && !nativeTool && !savedClaudeSdk;
   const executionApproval = firstClaudeSdk
     ? (form.standaloneClaudeReadApproval ?? (cat?.executionApproval === 'auto' ? 'ask_user' : undefined))
     : savedClaudeSdk
@@ -225,8 +256,9 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const previousApproval =
     savedClaudeSdk || firstClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
   const changedApproval =
-    (!savedClaudeSdk || keepClaudeSdk) &&
-    (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto'));
+    switchingClaudeSdkToNative(form, cat) ||
+    ((!savedClaudeSdk || keepClaudeSdk) &&
+      (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto')));
   const trimmedAccountRef = resolveFormAccountRef(form);
   const accountRefPatch =
     trimmedAccountRef.length > 0
@@ -238,9 +270,11 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const mcpSupportPatch = { mcpSupport: form.mcpSupport };
   const cliCarrier = usesCliCarrier(form);
   const agyNativeCarrier = usesAgyNative(form);
+  const officialAgyAdapter =
+    form.carrier === 'acp' && form.acpAgentProvider === agyAdapterRef && (form.clientId === 'acp' || usesAgyAcp(form));
   const trimmedCliEffort = trimText(form.cliEffort);
   const cliFields: Record<string, unknown> = {};
-  if ((cliCarrier || agyNativeCarrier || nativeTool) && trimmedCliEffort.length > 0) {
+  if ((cliCarrier || agyNativeCarrier || officialAgyAdapter || nativeTool) && trimmedCliEffort.length > 0) {
     cliFields.effort = trimmedCliEffort;
   } else if (cat?.cli?.effort) {
     cliFields.effort = null as null;
@@ -264,9 +298,7 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const common = {
     ...(form.env && JSON.stringify(form.env) !== JSON.stringify(cat?.env) ? { env: form.env } : {}),
     ...(changedApproval && executionApproval ? { executionApproval } : {}),
-    ...(agentProvider !== undefined
-      ? { agentProvider: form.carrier === 'acp' || matchesStandalone ? agentProvider || null : null }
-      : {}),
+    ...(agentProvider !== undefined ? { agentProvider: allowProviderRef ? agentProvider || null : null } : {}),
     ...(form.configurationSource && !cat?.identityProtection ? { configurationSource: form.configurationSource } : {}),
     displayName,
     variantLabel: trimText(form.variantLabel),

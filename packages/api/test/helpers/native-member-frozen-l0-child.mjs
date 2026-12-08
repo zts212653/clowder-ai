@@ -8,21 +8,19 @@ import { captureFrozenL0Input } from '@cat-cafe/shared/l0-input-capture';
 import { providerProfileAccountSnapshot } from '../../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
 import { compileL0ViaSubprocess } from '../../dist/domains/cats/services/agents/providers/l0-compiler.js';
 
-const [carrier, scenario] = process.argv.slice(2);
-assert.ok(['dsh', 'kimi'].includes(carrier));
+const scenario = process.argv[2];
 assert.ok(['frozen', 'missing'].includes(scenario));
 const home = await mkdtemp(join(tmpdir(), 'member-frozen-l0-'));
-const profile = { id: 'native-fixture', authType: carrier === 'kimi' ? 'oauth' : 'api_key' };
+const profile = { id: 'native-fixture', authType: 'oauth' };
 const account = { profile, home, model: 'native-model', accountEnv: {} };
 // Native account discovery has separate qualification tests. Keep this boundary
 // deterministic while exercising the actual carrier and real L0 compiler child.
-mock.module(new URL(`../../dist/config/native-accounts/${carrier}-account.js`, import.meta.url).href, {
-  namedExports: { [carrier === 'kimi' ? 'readKimiNativeAccount' : 'readDshNativeAccount']: async () => account },
+mock.module(new URL('../../dist/config/native-accounts/kimi-account.js', import.meta.url).href, {
+  namedExports: { readKimiNativeAccount: async () => account },
 });
-const invokerModule = await import(
-  `../../dist/domains/cats/services/agents/providers/acp/${carrier}/${carrier}-member-invocation.js`
+const { invokeKimiMember } = await import(
+  '../../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-invocation.js'
 );
-const invoke = carrier === 'kimi' ? invokerModule.invokeKimiMember : invokerModule.invokeDshMember;
 const catId = 'programmatic-native-frozen-member';
 const member = { displayName: 'Frozen native', roleDescription: 'captured-native-role', personality: 'precise' };
 const frozen = captureFrozenL0Input({
@@ -36,7 +34,7 @@ member.roleDescription = 'mutated-live-native-role';
 let captured, rendered, compileError;
 try {
   const messages = await Array.fromAsync(
-    invoke({
+    invokeKimiMember({
       catId,
       modelSelection: account.model,
       native: {},
@@ -54,7 +52,7 @@ try {
         ...(scenario === 'frozen' ? { frozenL0Input: frozen } : {}),
         workingDirectory: home,
         signal: new AbortController().signal,
-        executionAccount: providerProfileAccountSnapshot(carrier === 'kimi' ? 'kimi' : 'acp', profile),
+        executionAccount: providerProfileAccountSnapshot('kimi', profile),
         toolExecutionPolicy: {
           mode: 'plugin_native',
           pluginInstanceId: 'fixture',

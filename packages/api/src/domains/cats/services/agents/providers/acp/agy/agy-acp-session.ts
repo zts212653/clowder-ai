@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import type { AgyProfileConfig, NativeSessionBinding } from '@cat-cafe/shared';
 import type { AgentServiceOptions } from '../../../../types.js';
+import { compileAgyAcpRoleInstructions } from '../../../session-contract/agy-acp-role-instructions.js';
 import { preflightAgyNativeWorkspace } from '../../agy-native/agy-native-policy.js';
 import { assertSafeAgyAccountEnv } from '../../agy-native/launch/agy-native-launch-env.js';
 import {
@@ -99,13 +100,7 @@ export async function prepareAgyAcpSession(input: {
   const home = realpathSync(profileHome);
   const agentName = `cat-cafe-${input.catId}`;
   assertAgyAcpWorkspaceAdmission({ profile, workspaceRoot, profileHome: home, agentName, readOnly });
-  const body = await l0CompilerFn({
-    frozenInput: options?.frozenL0Input,
-    requireFrozenInput: true,
-    catId: input.catId,
-    userId: options?.callbackEnv?.CAT_CAFE_USER_ID ?? options?.auditContext?.userId,
-    projection: 'owner',
-  });
+  const body = await compileAgyAcpRoleInstructions(input.catId, options, l0CompilerFn);
   if (!body.trim()) throw new Error('AGY ACP canonical L0 is empty');
   const binding: Omit<NativeSessionBinding, 'cliSessionId'> = {
     v: 1,

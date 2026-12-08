@@ -119,13 +119,11 @@ export const sessionAuthPlugin = fp(sessionAuth, {
 
 export interface SessionRouteOptions {
   ownerUserId?: string;
-  capabilities?: Readonly<Record<string, string>>;
 }
 
 function sessionRoutePlugin(app: FastifyInstance, opts: SessionRouteOptions, done: () => void) {
   const ownerUserId = (opts.ownerUserId ?? DEFAULT_USER_ID).trim();
   if (!ownerUserId) throw new Error('[session-auth] ownerUserId must not be blank');
-  const capabilities = opts.capabilities ? { capabilities: opts.capabilities } : {};
 
   app.get('/api/session', async (request, reply) => {
     reply.header('cache-control', 'no-store');
@@ -133,7 +131,6 @@ function sessionRoutePlugin(app: FastifyInstance, opts: SessionRouteOptions, don
       return {
         userId: request.sessionUserId,
         ...(request.sessionCsrfToken ? { csrfToken: request.sessionCsrfToken } : {}),
-        ...capabilities,
       };
     }
 
@@ -155,7 +152,7 @@ function sessionRoutePlugin(app: FastifyInstance, opts: SessionRouteOptions, don
       path: '/',
       ...(isSecure ? { secure: true } : {}),
     });
-    return { userId: bootstrapUserId, csrfToken: session.csrfToken, ...capabilities };
+    return { userId: bootstrapUserId, csrfToken: session.csrfToken };
   });
 
   done();

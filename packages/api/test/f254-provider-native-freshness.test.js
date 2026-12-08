@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ClaudeAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { ClaudeSdkAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { CodexAppServerClient } from '../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
 import { ClaudeNativeToolBoundaryClassifier } from '../dist/domains/cats/services/agents/providers/claude-native-tool-boundary.js';
 import {
   classifyCodexProtocolItem,
   classifyCodexSafeBoundary,
 } from '../dist/domains/cats/services/agents/providers/codex-app-server-boundary.js';
-import { KimiAgentService } from '../dist/domains/cats/services/agents/providers/KimiAgentService.js';
 import { FreshnessAttentionEventLog } from '../dist/domains/cats/services/freshness/FreshnessAttentionEventLog.js';
+import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { buildTmuxAgentCarrierPaneCommand } from '../dist/domains/terminal/tmux-agent-carrier-session.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 
 class AsyncInbox {
   #values = [];
@@ -377,52 +373,13 @@ describe('F254 D2 provider-native freshness truth', () => {
     );
   });
 
-  it('reports carrier capability without extrapolating MCP coverage', () => {
-    assert.deepEqual(
-      new CodexAgentService({ carrierMode: 'exec_json', model: 'gpt-test' }).freshnessCarrierCapability(),
-      {
-        provider: 'openai_codex',
-        carrier: 'codex_exec_json',
-        activeInvocationGuidance: 'unsupported',
-        deliverySemantics: 'unsupported',
-      },
-    );
-    assert.deepEqual(
-      new CodexAgentService({ carrierMode: 'app_server', model: 'gpt-test' }).freshnessCarrierCapability(),
-      {
-        provider: 'openai_codex',
-        carrier: 'codex_app_server',
-        activeInvocationGuidance: 'supported',
-        deliverySemantics: 'exact_active_turn',
-      },
-    );
-    assert.deepEqual(new ClaudeAgentService({ model: 'claude-test' }).freshnessCarrierCapability(), {
-      provider: 'anthropic',
-      carrier: 'claude_print_sdk',
-      activeInvocationGuidance: 'unsupported',
-      deliverySemantics: 'unsupported',
-    });
-    assert.deepEqual(new ClaudeSdkAgentService({ model: 'claude-test' }).freshnessCarrierCapability(), {
-      provider: 'anthropic',
-      carrier: 'claude_agent_sdk',
-      activeInvocationGuidance: 'supported',
-      deliverySemantics: 'queued_internal_turn',
-    });
-    assert.deepEqual(new KimiAgentService({ model: 'kimi-test' }).freshnessCarrierCapability(), {
+  it('reports Kimi CLI capability without extrapolating MCP coverage', () => {
+    assert.deepEqual(kimiNativeMemberPreparation('kimi').nativePreparation.freshnessCarrierCapability(), {
       provider: 'kimi',
       carrier: 'kimi_stream_json',
       activeInvocationGuidance: 'unsupported',
       deliverySemantics: 'unsupported',
     });
-    const policy = { mode: 'read_only', allowedToolNames: [], deniedToolNames: [], replayDeniedToolNames: [] };
-    assert.equal(
-      new CodexAgentService({ carrierMode: 'exec_json', model: 'gpt-test' }).supportsToolExecutionPolicy(policy),
-      true,
-    );
-    assert.equal(
-      new CodexAgentService({ carrierMode: 'app_server', model: 'gpt-test' }).supportsToolExecutionPolicy(policy),
-      false,
-    );
   });
 
   it('classifies Claude native tool completion without treating replay echo as delivery proof', () => {
@@ -450,429 +407,44 @@ describe('F254 D2 provider-native freshness truth', () => {
     );
   });
 
-  it('keeps tmux protocol input on a FIFO and never embeds JSON payloads in the pane command', () => {
-    const command = buildTmuxAgentCarrierPaneCommand(
-      { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-1' },
-      '/tmp/in.fifo',
-      '/tmp/out.fifo',
-      '/tmp/stderr.log',
-      '/tmp/exit-code',
-    );
-    assert.match(command, /< '\/tmp\/in\.fifo'/);
-    assert.match(command, /\/tee' '\/tmp\/out\.fifo'/);
-    assert.doesNotMatch(command, /turn\/steer|expectedTurnId|freshness notice/);
-  });
+  it(
+    'keeps tmux protocol input on a FIFO and never embeds JSON payloads in the pane command',
+    { skip: process.platform === 'win32' },
+    () => {
+      const command = buildTmuxAgentCarrierPaneCommand(
+        { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-1' },
+        '/tmp/in.fifo',
+        '/tmp/out.fifo',
+        '/tmp/stderr.log',
+        '/tmp/exit-code',
+      );
+      assert.match(command, /< '\/tmp\/in\.fifo'/);
+      assert.match(command, /\/tee' '\/tmp\/out\.fifo'/);
+      assert.doesNotMatch(command, /turn\/steer|expectedTurnId|freshness notice/);
+    },
+  );
 
-  it('routes CodexAgentService through the duplex app-server session without exec replay', async () => {
+  it('records both directions at the App Server envelope boundary', async () => {
     const wire = new FakeAppServerWire();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/start') {
-        setImmediate(() => {
-          wire.inbox.push({
-            method: 'item/completed',
-            params: {
-              threadId: 'thread-1',
-              turnId: 'turn-1',
-              completedAtMs: 1,
-              item: {
-                id: 'github-write-1',
-                type: 'mcpToolCall',
-                server: 'codex_apps',
-                tool: 'github.create_pull_request',
-                status: 'failed',
-                arguments: {},
-                result: null,
-                error: { message: 'user rejected MCP tool call' },
-              },
-            },
-          });
-          wire.inbox.push({
-            method: 'item/completed',
-            params: {
-              threadId: 'thread-1',
-              turnId: 'turn-1',
-              completedAtMs: 1,
-              item: { id: 'answer-1', type: 'agentMessage', text: 'app-server answer' },
-            },
-          });
-          wire.inbox.push({
-            method: 'thread/tokenUsage/updated',
-            params: {
-              threadId: 'thread-1',
-              turnId: 'turn-1',
-              tokenUsage: {
-                last: {
-                  inputTokens: 10,
-                  outputTokens: 4,
-                  cachedInputTokens: 3,
-                  reasoningOutputTokens: 1,
-                  totalTokens: 14,
-                },
-                total: {
-                  inputTokens: 10,
-                  outputTokens: 4,
-                  cachedInputTokens: 3,
-                  reasoningOutputTokens: 1,
-                  totalTokens: 14,
-                },
-                modelContextWindow: 128000,
-              },
-            },
-          });
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [] } },
-          });
-        });
-      }
-    };
-    let factoryInput;
-    let preparedRequest;
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-      spawnFn: () => assert.fail('app-server mode must not invoke exec spawnFn'),
+    const envelopes = [];
+    const { promise: accepted, resolve: onTurnAccepted } = Promise.withResolvers();
+    const client = new CodexAppServerClient({
+      wire,
+      onEnvelope: (direction, envelope) => envelopes.push({ direction, envelope }),
+      onTurnAccepted,
     });
-    const messages = [];
-    for await (const message of service.invoke('work', {
-      invocationId: 'inv-app-server',
-      requestedServiceTier: 'standard',
-      cliConfigArgs: ['--config=service_tier="fast"', '-c=service_tier="fast"', '-cservice_tier="fast"'],
-      beforeProviderLaunch: async (request) => {
-        preparedRequest = request;
-        return {
-          requestGenerationId: '76f0ef6f-6bc2-4cc8-a25d-36c0ff065a98',
-          generationOrdinal: 1,
-          sessionId: 'session-app-server',
-        };
-      },
-      agentCarrierSessionFactory: async (input) => {
-        factoryInput = input;
-        return wire;
-      },
-    })) {
-      messages.push(message);
-    }
-
-    assert.deepEqual(factoryInput.args.slice(0, 2), ['app-server', '--stdio']);
-    assert.equal(factoryInput.args.includes('exec'), false);
-    assert.equal(preparedRequest.runtime.carrier, 'app_server');
-    assert.equal(preparedRequest.tools.schemaDelivery.profileClass, 'full');
-    assert.equal(preparedRequest.tools.schemaDelivery.profileId, 'full');
-    assert.equal(preparedRequest.tools.schemaDelivery.requestedMode, 'unknown');
-    assert.equal(preparedRequest.tools.schemaDelivery.fallbackReason, 'host_version_unavailable');
-    assert.equal(preparedRequest.tools.schemaDelivery.hostVersion, undefined);
-    assert.equal(
-      factoryInput.args.some((arg) => arg.includes('service_tier=')),
-      false,
-      'app-server process args must not retain raw service_tier overrides',
-    );
-    assert.ok(factoryInput.args.includes('apps._default.default_tools_approval_mode="writes"'));
-    const threadStart = wire.writes.find((message) => message.method === 'thread/start');
-    assert.equal(threadStart.params.serviceTier, null, 'typed Standard must reach the app-server request');
-    assert.match(threadStart.params.developerInstructions, /GitHub routing/);
-    assert.match(threadStart.params.developerInstructions, /GitHub MCP.*retired/i);
-    assert.match(threadStart.params.developerInstructions, /canonical.*gh/i);
-    assert.match(threadStart.params.developerInstructions, /merge-gate/i);
-    assert.match(threadStart.params.developerInstructions, /confirmation_unavailable/);
-    assert.equal(messages.find((message) => message.type === 'session_init').sessionId, 'thread-1');
-    const githubWriteFailure = messages.find(
-      (message) => message.toolName === 'mcp:codex_apps/github.create_pull_request',
-    );
-    assert.equal(githubWriteFailure.toolResultStatus, 'error');
-    assert.equal(githubWriteFailure.toolResultErrorCode, 'confirmation_unavailable');
-    assert.match(githubWriteFailure.content, /\[confirmation_unavailable\]/);
-    assert.match(githubWriteFailure.content, /gh.*merge-gate/i);
-    assert.equal(messages.find((message) => message.type === 'text').content, 'app-server answer');
-    assert.equal(messages.at(-1).metadata.usage.inputTokens, 10);
-    assert.equal(messages.at(-1).metadata.usage.outputTokens, 4);
-    assert.equal(messages.at(-1).metadata.usage.cacheReadTokens, 3);
-    assert.equal(messages.at(-1).metadata.usage.lastTurnInputTokens, 10);
-    assert.equal(messages.at(-1).type, 'done');
-  });
-
-  it('archives app-server envelopes with direction and transport provenance', async () => {
-    const wire = new FakeAppServerWire();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/start') {
-        setImmediate(() =>
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [] } },
-          }),
-        );
-      }
-    };
-    const archived = [];
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-      rawArchive: { append: async (invocationId, payload) => archived.push({ invocationId, payload }) },
+    const run = Array.fromAsync(client.run({ prompt: { kind: 'frozen', prompt: 'work' }, thread: { kind: 'start' } }));
+    await accepted;
+    wire.inbox.push({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
     });
-    for await (const _message of service.invoke('work', {
-      invocationId: 'inv-archive',
-      auditContext: { invocationId: 'inv-archive', threadId: 'thread-1', userId: 'user-1', catId: 'codex-sol' },
-      agentCarrierSessionFactory: async () => wire,
-    })) {
-      /* drain */
-    }
-    assert.equal(archived.length > 0, true);
-    assert.equal(
-      archived.every((entry) => entry.invocationId === 'inv-archive'),
-      true,
-    );
-    assert.equal(
-      archived.every((entry) => entry.payload.transport === 'codex_app_server'),
-      true,
-    );
-    assert.equal(
-      archived.some((entry) => entry.payload.direction === 'outbound'),
-      true,
-    );
-    assert.equal(
-      archived.some((entry) => entry.payload.direction === 'inbound'),
-      true,
-    );
-  });
-
-  it('projects pre-turn recovery on the internal status channel', async () => {
-    const wire = new FakeAppServerWire();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/start') {
-        setImmediate(() =>
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [] } },
-          }),
-        );
-      }
-    };
-    let attempts = 0;
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-    });
-    const messages = [];
-    for await (const message of service.invoke('work', {
-      invocationId: 'inv-pre-turn-recovery',
-      agentCarrierSessionFactory: async () => {
-        attempts++;
-        if (attempts === 1) throw new Error('startup transport unavailable');
-        return wire;
-      },
-    })) {
-      messages.push(message);
-    }
-
-    assert.equal(attempts, 2);
-    assert.equal(
-      messages.filter((message) => message.type === 'status' && message.metadata?.diagnostics?.appServerRecovery)
-        .length,
-      1,
-    );
-    assert.equal(
-      messages.some(
-        (message) =>
-          message.type === 'system_info' &&
-          typeof message.content === 'string' &&
-          message.content.includes('app_server_recovery'),
-      ),
-      false,
-    );
-  });
-
-  it('projects app-server lifecycle and routes user cancel through turn/interrupt', async () => {
-    const wire = new FakeAppServerWire();
-    const { promise: turnStarted, resolve: onTurnStarted } = Promise.withResolvers();
-    const controller = new AbortController();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/interrupt') {
-        wire.inbox.push({ id: message.id, result: {} });
-        setImmediate(() =>
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted', items: [] } },
-          }),
-        );
-      }
-    };
-    let factoryInput;
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-    });
-    const messages = [];
-    const run = (async () => {
-      for await (const message of service.invoke('work', {
-        invocationId: 'inv-protocol-cancel',
-        signal: controller.signal,
-        agentCarrierSessionFactory: async (input) => {
-          factoryInput = input;
-          return wire;
-        },
-      })) {
-        messages.push(message);
-        if (message.metadata?.diagnostics?.appServerLifecycle?.stage === 'turn_accepted') onTurnStarted();
-      }
-    })();
-
-    await Promise.race([turnStarted, run.then(() => assert.fail('invocation ended before turn/start'))]);
-    controller.abort('user_cancel');
     await run;
-
-    assert.equal(factoryInput.signal, undefined, 'raw carrier must not race protocol cancellation with SIGINT');
-    assert.deepEqual(wire.writes.find((message) => message.method === 'turn/interrupt').params, {
-      threadId: 'thread-1',
-      turnId: 'turn-1',
-    });
-    const lifecycle = messages
-      .filter((message) => message.type === 'status')
-      .map((message) => message.metadata?.diagnostics?.appServerLifecycle)
-      .filter(Boolean);
-    assert.equal(
-      messages.some(
-        (message) =>
-          message.type === 'system_info' &&
-          typeof message.content === 'string' &&
-          message.content.includes('app_server_lifecycle'),
-      ),
-      false,
-      'internal lifecycle telemetry must not use the user-visible system_info channel',
+    assert.ok(
+      envelopes.some(({ direction, envelope }) => direction === 'outbound' && envelope.method === 'turn/start'),
     );
-    assert.equal(
-      lifecycle.some((event) => event.stage === 'child_spawned'),
-      true,
+    assert.ok(
+      envelopes.some(({ direction, envelope }) => direction === 'inbound' && envelope.method === 'turn/completed'),
     );
-    assert.equal(
-      lifecycle.some((event) => event.stage === 'turn_accepted'),
-      true,
-    );
-    assert.equal(
-      lifecycle.some((event) => event.stage === 'interrupted'),
-      true,
-    );
-    assert.equal(
-      messages.some((message) => message.type === 'error'),
-      false,
-    );
-    assert.equal(messages.at(-1).type, 'done');
-  });
-
-  it('arms no app-server idle interrupt from CLI_TIMEOUT_MS; only a stop interrupts the turn (F117 KD-22)', async () => {
-    const previousTimeout = process.env.CLI_TIMEOUT_MS;
-    process.env.CLI_TIMEOUT_MS = '20';
-    const wire = new FakeAppServerWire();
-    const failsafe = new AbortController();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/interrupt') {
-        wire.inbox.push({ id: message.id, result: {} });
-        setImmediate(() =>
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted', items: [] } },
-          }),
-        );
-      }
-    };
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-    });
-    const messages = [];
-    const failsafeTimer = setTimeout(() => failsafe.abort('test_failsafe'), 250);
-    try {
-      for await (const message of service.invoke('work', {
-        invocationId: 'inv-protocol-timeout',
-        signal: failsafe.signal,
-        agentCarrierSessionFactory: async () => wire,
-      })) {
-        messages.push(message);
-      }
-    } finally {
-      clearTimeout(failsafeTimer);
-      if (previousTimeout === undefined) delete process.env.CLI_TIMEOUT_MS;
-      else process.env.CLI_TIMEOUT_MS = previousTimeout;
-    }
-
-    const lifecycle = messages
-      .filter((message) => message.type === 'status')
-      .map((message) => message.metadata?.diagnostics?.appServerLifecycle)
-      .filter(Boolean);
-    assert.equal(
-      lifecycle.some((event) => event.interruptReason === 'timeout'),
-      false,
-      "the member's one timeout is its invocation's, not an app-server idle interrupt",
-    );
-    assert.equal(
-      lifecycle.some((event) => event.interruptReason === 'user_cancel'),
-      true,
-      'the turn ran until its signal stopped it',
-    );
-  });
-
-  it('attributes failed app-server turns without Claude Code branding', async () => {
-    const wire = new FakeAppServerWire();
-    const originalWrite = wire.write.bind(wire);
-    wire.write = async (message) => {
-      await originalWrite(message);
-      if (message.method === 'turn/start') {
-        setImmediate(() =>
-          wire.inbox.push({
-            method: 'turn/completed',
-            params: {
-              threadId: 'thread-1',
-              turn: {
-                id: 'turn-1',
-                status: 'failed',
-                error: { message: 'future unclassified Codex app-server failure' },
-                items: [],
-              },
-            },
-          }),
-        );
-      }
-    };
-    const service = new CodexAgentService({
-      carrierMode: 'app_server',
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      model: 'gpt-5.3-codex',
-      spawnFn: () => assert.fail('failed app-server turn must not replay through exec'),
-    });
-    const messages = [];
-    for await (const message of service.invoke('work', {
-      invocationId: 'inv-failed-app-server',
-      agentCarrierSessionFactory: async () => wire,
-    }))
-      messages.push(message);
-    const error = messages.find((message) => message.type === 'error');
-    assert.equal(error.error, 'future unclassified Codex app-server failure');
-    assert.ok(error.metadata.cliDiagnostics);
-    assert.equal(error.metadata.cliDiagnostics.reasonCode, undefined);
-    assert.equal(error.metadata.cliDiagnostics.publicSummary, '未识别的 CLI 错误');
-    assert.equal(error.metadata.cliDiagnostics.excerptSource, 'unknown_raw');
-    assert.doesNotMatch(error.metadata.cliDiagnostics.publicSummary, /Claude Code/);
-    assert.equal(error.metadata.cliDiagnostics.debugRef.command, 'codex app-server');
-    assert.equal(messages.at(-1).type, 'done');
   });
 });

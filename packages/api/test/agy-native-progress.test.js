@@ -4,12 +4,6 @@ import { describe, test } from 'node:test';
 const { AgyNativeProgress } = await import(
   '../dist/domains/cats/services/agents/providers/agy-native/agy-native-progress.js'
 );
-const { projectAgyNativeTurn } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-turn.js'
-);
-const { summarizeAgyStreamJsonTurn } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-stream-json-parser.js'
-);
 
 function makeStepEvent(overrides = {}) {
   return {
@@ -395,97 +389,7 @@ describe('F325 agy-native-progress', () => {
     });
   });
 
-  describe('pipeline combination: parser -> projectAgyNativeTurn -> AgyNativeProgress.final', () => {
-    test('retains complete final response and normal done when tool is left in ACTIVE state, marking unconfirmed tool result', () => {
-      // 现场还原：工具 wait 启动处于 ACTIVE，后续无 DONE 事件，但 CLI 汇报 SUCCESS 并带完整最终回复
-      const ndjsonLines = [
-        JSON.stringify({
-          event: 'init',
-          conversation_id: 'session-f325',
-          init: {
-            cwd: '/workspace',
-            agent: 'gemini38',
-            model: 'gemini-3.8-flash-high',
-            permission_mode: 'request-review',
-            tools: ['wait', 'run_command'],
-          },
-        }),
-        JSON.stringify({
-          event: 'step_update',
-          step_update: {
-            conversation_id: 'session-f325',
-            step_index: 82,
-            step_type: 'tool',
-            tool_name: 'wait',
-            state: 'ACTIVE',
-            tool_info: { parameters: { DurationSeconds: 10 } },
-          },
-        }),
-        JSON.stringify({
-          event: 'result',
-          result: {
-            conversation_id: 'session-f325',
-            status: 'SUCCESS',
-            response: 'Task completed successfully after wait.',
-            num_turns: 1,
-          },
-        }),
-      ];
-
-      const turn = summarizeAgyStreamJsonTurn(ndjsonLines);
-      const observed = {
-        sessionId: 'session-f325',
-        turn,
-        transportError: null,
-        cancelledBeforeTerminal: false,
-      };
-
-      const progress = new AgyNativeProgress(catId, metadata);
-      // 流式阶段收到 step 82 的 ACTIVE 事件
-      const streamedStep = progress.step(
-        makeStepEvent({
-          stepIndex: 82,
-          state: 'ACTIVE',
-          stepType: 'tool',
-          toolName: 'wait',
-          toolParameters: { DurationSeconds: 10 },
-        }),
-      );
-      assert.equal(streamedStep.length, 1);
-      assert.equal(streamedStep[0]?.type, 'tool_use');
-
-      // 投影整个回合
-      const projectedMessages = projectAgyNativeTurn(catId, metadata, observed, false, ['wait', 'run_command']);
-
-      // 1. 未完成的工具必须以“结果未确认”的失败观察收口，不可伪造成功，也不能留空无凭证
-      const toolResult = projectedMessages.find((m) => m.type === 'tool_result' && m.toolName === 'wait');
-      assert.ok(toolResult, 'incomplete tool must have a tool_result observation');
-      assert.equal(toolResult.toolResultStatus, 'error');
-      assert.match(toolResult.content, /unconfirmed|incomplete|未确认|timeout/i);
-
-      // 2. 终态消费：final 不得包含整轮失败错误消息
-      const finalMessages = progress.final(projectedMessages);
-      assert.ok(
-        finalMessages.some((message) => message.type === 'tool_result' && message.toolResultStatus === 'error'),
-        'the previously ACTIVE tool must visibly settle in the actual streamed pipeline',
-      );
-      assert.equal(
-        finalMessages.some((m) => m.type === 'error'),
-        false,
-        'an incomplete tool observation must not fail the entire turn invocation',
-      );
-
-      // 3. 正文必须完好保留，不可被吞掉
-      const textMsg = finalMessages.find((m) => m.type === 'text');
-      assert.ok(textMsg, 'final response text must be retained in final messages');
-      assert.equal(textMsg.content, 'Task completed successfully after wait.');
-
-      // 4. 最终只有一次正常 done，不带错误码
-      const doneMessages = finalMessages.filter((m) => m.type === 'done');
-      assert.equal(doneMessages.length, 1, 'must emit exactly one terminal done');
-      assert.equal(doneMessages[0]?.errorCode, undefined, 'terminal done must be normal without errorCode');
-    });
-
+  describe('historical display', () => {
     test('accurately transitions text -> tool ACTIVE -> tool DONE -> text -> final done in interleaved turn', () => {
       const progress = new AgyNativeProgress(catId, metadata);
 

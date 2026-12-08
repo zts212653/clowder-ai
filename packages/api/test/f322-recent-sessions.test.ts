@@ -27,6 +27,40 @@ const metadata = (n: number) => ({
   turnCount: null,
 });
 
+test('declared local history can be read without enabling the legacy import operation', async (t) => {
+  const catId = 'plugin-readonly-history-fixture';
+  const codex = catRegistry.tryGet('codex');
+  assert.ok(codex);
+  catRegistry.register(catId, { ...codex.config, id: catId, clientId: 'openai', cli: undefined });
+  const threads = new ThreadStore();
+  const thread = threads.create('owner', undefined, process.cwd());
+  const row = { ...metadata(4), projectPath: process.cwd() };
+  const app = Fastify();
+  t.after(() => app.close());
+  const headers = { 'x-cat-cafe-user': 'owner' };
+  await app.register(sessionChainRoutes, {
+    threadStore: threads,
+    sessionChainStore: new SessionChainStore(),
+    supportsLocalSessionRead: (id) => id === catId,
+    listLocalSessions: async () => ({ sessions: [{ ...row, lastActivityAt: undefined }], limited: false }),
+    inspectLocalSession: async () => row,
+  });
+  const list = await app.inject({ url: `/api/local-sessions/${catId}`, headers });
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.json().sessions[0].sessionId, row.sessionId);
+  assert.equal(list.json().sessions[0].lastActivityAt, undefined);
+  const inspect = await app.inject({ url: `/api/local-sessions/${catId}/${row.sessionId}`, headers });
+  assert.equal(inspect.statusCode, 200);
+  assert.equal(inspect.json().session.lastActivityAt, row.lastActivityAt);
+  const bind = await app.inject({
+    method: 'PATCH',
+    url: `/api/threads/${thread.id}/sessions/${catId}/bind`,
+    headers,
+    payload: { cliSessionId: row.sessionId, externalImport: true },
+  });
+  assert.equal(bind.statusCode, 400);
+});
+
 test('recent metadata is lazy, capped, and duplicates use one bulk index lookup with access-safe links', async () => {
   const threads = new ThreadStore();
   const sessions = new SessionChainStore();
@@ -103,6 +137,37 @@ test('recent metadata is lazy, capped, and duplicates use one bulk index lookup 
     await app.close();
   }
 });
+
+test(
+  'Windows recent sessions include drive-rooted projects and exclude relative projects',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const app = Fastify();
+    const projectPath = 'G:\\Fixture\\Project';
+    await app.register(sessionChainRoutes, {
+      threadStore: new ThreadStore(),
+      sessionChainStore: new SessionChainStore(),
+      listLocalSessions: async () => ({
+        sessions: [
+          { ...metadata(1), projectPath },
+          { ...metadata(2), projectPath: 'G:Fixture\\Project' },
+          { ...metadata(3), projectPath: 'Fixture\\Project' },
+        ],
+        limited: false,
+      }),
+    });
+    try {
+      const response = await app.inject({ url: '/api/local-sessions/codex', headers: { 'x-cat-cafe-user': 'owner' } });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(
+        response.json().sessions.map((row: { projectPath: string }) => row.projectPath),
+        [projectPath],
+      );
+    } finally {
+      await app.close();
+    }
+  },
+);
 
 test('listing rejects cloud members and invalid limits before calling a provider; failure preserves ID admission', async () => {
   let listings = 0;

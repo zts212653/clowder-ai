@@ -9,7 +9,10 @@ export async function readOpenCodeLocalSessionOperation(
     const path = input.path ?? resolveOpenCodeLocalIndex();
     const listing =
       'sessionId' in input
-        ? { sessions: [await inspectOpenCodeLocalSession(path, input.sessionId)], limited: false }
+        ? {
+            sessions: [await inspectOpenCodeLocalSession(path, input.sessionId, input.expectedProjectPath)],
+            limited: false,
+          }
         : readOpenCodeLocalSessions(path, { limit: input.limit });
     return { ok: true, listing };
   } catch (error) {

@@ -5,12 +5,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
 
-const { projectAgyNativeTurn } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-turn.js'
-);
-const { summarizeAgyStreamJsonTurn } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-stream-json-parser.js'
-);
 const { extractUnrecognizedInitTools, verifiedInitSessionId } = await import(
   '../dist/domains/cats/services/agents/providers/agy-native/agy-native-stream-validation.js'
 );
@@ -47,45 +41,6 @@ for (const tools of [
 function guard(name, args, extra = {}) {
   return decideAgyNativeHookPayload({ toolCall: { name, args }, workspacePaths: ['/tmp'] }, { ...options, ...extra });
 }
-function project(name, parameters = { Path: '/tmp/ordinary.txt' }, declared, error) {
-  const session = 'files15-session';
-  const events = [
-    { event: 'init', conversation_id: session, init: { agent: 'fixture' } },
-    {
-      event: 'step_update',
-      step_update: { conversation_id: session, step_index: 0, state: 'DONE', step_type: 'user_input' },
-    },
-    {
-      event: 'step_update',
-      step_update: {
-        conversation_id: session,
-        step_index: 1,
-        state: error ? 'ERROR' : 'DONE',
-        step_type: 'tool',
-        tool_name: name,
-        tool_info: { parameters, ...(error ? { error: { message: error } } : { output: 'fixture tool output' }) },
-      },
-    },
-    {
-      event: 'step_update',
-      step_update: {
-        conversation_id: session,
-        step_index: 2,
-        state: 'DONE',
-        step_type: 'agent_response',
-        text: 'Complete fixture answer.',
-      },
-    },
-    { event: 'result', result: { conversation_id: session, status: 'SUCCESS', response: 'Complete fixture answer.' } },
-  ];
-  return projectAgyNativeTurn(
-    'gemini38',
-    { provider: 'google', model: 'gemini-4-argon-high' },
-    { sessionId: session, turn: summarizeAgyStreamJsonTurn(events.map(JSON.stringify)), transportError: null },
-    false,
-    declared,
-  );
-}
 
 for (const [name, args] of [
   ['read_file', { Path: '/tmp/ordinary.txt' }],
@@ -94,14 +49,6 @@ for (const [name, args] of [
 ]) {
   test(`AGY 1.5 ${name} accepts ordinary local operations`, () => {
     assert.equal(guard(name, args).decision, 'allow');
-  });
-  test(`AGY 1.5 ${name} remains the observed tool in a successful carrier turn`, () => {
-    const messages = project(name, args);
-    assert.equal(messages.at(-1).errorCode, undefined);
-    const use = messages.find((m) => m.type === 'tool_use');
-    assert.equal(use.toolName, name);
-    assert.deepEqual(use.toolInput, args);
-    assert.equal(messages.find((m) => m.type === 'tool_result').toolResultStatus, 'ok');
   });
 }
 
@@ -143,25 +90,6 @@ for (const name of ['write_file', 'edit_file']) {
   });
 }
 
-test('a file capability alias does not grant an undeclared writer or an arbitrary tool', () => {
-  assert.equal(project('read_file', undefined, ['view_file']).at(-1).errorCode, undefined);
-  for (const [name, declared] of [
-    ['write_file', ['view_file']],
-    ['read_file', []],
-    ['read_file', ['call_mcp_tool']],
-    ['future_native_tool', ['view_file']],
-  ])
-    assert.equal(project(name, undefined, declared).at(-1).errorCode, 'AGY_UNEXPECTED_TOOL');
-});
-
-test('explicit modern declarations accept only their matching legacy spelling', () => {
-  assert.equal(project('view_file', { AbsolutePath: '/tmp/file' }, ['read_file']).at(-1).errorCode, undefined);
-  assert.equal(
-    project('write_to_file', { TargetFile: '/tmp/file' }, ['read_file']).at(-1).errorCode,
-    'AGY_UNEXPECTED_TOOL',
-  );
-});
-
 test('modern init vocabulary is qualified, records new CLI tool names without crashing init, and rejects malformed tool lists', () => {
   const expected = { agentName: 'fixture', spawnCwd: '/tmp', model: 'gemini-4-argon-high' };
   const envelope = {
@@ -190,18 +118,6 @@ test('modern init vocabulary is qualified, records new CLI tool names without cr
   );
 });
 
-for (const error of ['File not found', 'file does not exist']) {
-  test(`a missing modern file preserves its error and read-observation metadata: ${error}`, () => {
-    const messages = project('read_file', { Path: '/tmp/not-there' }, undefined, error);
-    assert.equal(messages.at(-1).errorCode, undefined);
-    assert.equal(messages.find((m) => m.type === 'tool_result').toolResultStatus, 'error');
-    assert.equal(messages.find((m) => m.type === 'tool_result').content, error);
-    assert.deepEqual(messages.at(-1).metadata.diagnostics.agyNative.readObservations, [
-      { stepIndex: 1, toolName: 'read_file', outcome: 'not_found' },
-    ]);
-  });
-}
-
 test('legacy file names keep their existing behavior', () => {
   for (const [name, args] of [
     ['view_file', { AbsolutePath: '/tmp/ordinary.txt' }],
@@ -209,6 +125,5 @@ test('legacy file names keep their existing behavior', () => {
     ['replace_file_content', { TargetFile: '/tmp/ordinary.txt', TargetContent: 'x', ReplacementContent: 'y' }],
   ]) {
     assert.equal(guard(name, args).decision, 'allow');
-    assert.equal(project(name, args).at(-1).errorCode, undefined);
   }
 });

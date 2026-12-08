@@ -8,8 +8,10 @@ import { dirname, join } from 'node:path';
 import { mock, type TestContext, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { KimiAgentService } from '../src/domains/cats/services/agents/providers/KimiAgentService.js';
-import { prepareKimiMcpConfig } from '../src/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import {
+  captureKimiMcpConfig,
+  prepareKimiMcpConfig,
+} from '../src/domains/cats/services/agents/providers/kimi-mcp-config.js';
 import { buildChildEnv } from '../src/utils/cli-spawn.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 
@@ -47,33 +49,32 @@ async function fixture(t: TestContext) {
       ],
     }),
   );
-  const service = new KimiAgentService({
-    model: '',
-    mcpServerPath: join(dist, 'index.js'),
-    l0CompilerFn: async () => 'TEST IDENTITY',
-  });
   const file = join(workspace, '.kimi-code/mcp.json');
   const invoke = async (inspect: (options: { env?: Record<string, string | null> }) => Promise<void>) => {
-    const messages = [];
-    for await (const message of service.invoke('hello', {
+    const callbackEnv = {
+      KIMI_CODE_HOME: join(root, 'native'),
+      CAT_CAFE_CAT_ID: 'kimi',
+      CAT_CAFE_THREAD_ID: 'thread-kimi-mcp',
+      CAT_CAFE_MCP_TRANSPORT: 'stdio',
+      CAT_CAFE_INVOCATION_ID: 'inv-kimi-mcp',
+      CAT_CAFE_API_URL: 'http://127.0.0.1:1',
+      CAT_CAFE_CALLBACK_TOKEN: 'test-secret',
+    };
+    const active = await prepareKimiMcpConfig({
       workingDirectory: workspace,
-      callbackEnv: {
-        KIMI_CODE_HOME: join(root, 'native'),
-        CAT_CAFE_CAT_ID: 'kimi',
-        CAT_CAFE_THREAD_ID: 'thread-kimi-mcp',
-        CAT_CAFE_MCP_TRANSPORT: 'stdio',
-        CAT_CAFE_INVOCATION_ID: 'inv-kimi-mcp',
-        CAT_CAFE_API_URL: 'http://127.0.0.1:1',
-        CAT_CAFE_CALLBACK_TOKEN: 'test-secret',
-      },
-      spawnCliOverride: async function* (options) {
-        await inspect(options);
-        yield { role: 'meta', type: 'session.resume_hint', session_id: 'test-kimi-mcp' };
-        yield { role: 'assistant', content: 'ok' };
-      },
-    }))
-      messages.push(message);
-    return messages;
+      callbackEnv,
+      mcpServerPath: join(dist, 'index.js'),
+      frozenKimiMcpConfig: await captureKimiMcpConfig({
+        workingDirectory: workspace,
+        mcpServerPath: join(dist, 'index.js'),
+        callbackEnv: { CAT_CAFE_CAT_ID: callbackEnv.CAT_CAFE_CAT_ID, KIMI_CODE_HOME: callbackEnv.KIMI_CODE_HOME },
+      }),
+    });
+    try {
+      await inspect({ env: { ...callbackEnv, ...active.env } });
+    } finally {
+      await active.dispose();
+    }
   };
   const lease = () =>
     prepareKimiMcpConfig({
@@ -106,14 +107,14 @@ await server.connect(new StdioServerTransport());`,
   await writeFile(file, original);
   let inspected = false;
   let credentialFile = '';
-  const messages = await invoke(async (launch) => {
+  await invoke(async (launch) => {
     inspected = true;
     const raw = await readFile(file, 'utf8');
     const config = JSON.parse(raw);
     assert.ok(config.mcpServers['cat-cafe-collab'], 'managed MCP must be materialized for native Kimi');
     assert.ok(!raw.includes('test-secret'), 'callback secrets must stay in the child environment');
-    assert.ok(!raw.includes('inv-kimi-mcp'), 'project config must not freeze an invocation identity');
     const { upstream, launchEnv } = directMcpContract(config.mcpServers['cat-cafe-collab']);
+    assert.equal(upstream.env.CAT_CAFE_INVOCATION_ID, 'inv-kimi-mcp');
     credentialFile = upstream.env.CAT_CAFE_CREDENTIAL_FILE;
     assert.equal(credentialFile, launch.env?.CAT_CAFE_CREDENTIAL_FILE);
     assert.equal(launchEnv.CAT_CAFE_CREDENTIAL_FILE, credentialFile);
@@ -131,8 +132,8 @@ await server.connect(new StdioServerTransport());`,
     const client = new Client({ name: 'kimi-auth-consumer', version: '1' });
     const env = buildChildEnv(launch.env, { workingDirectory: workspace });
     const transport = new StdioClientTransport({
-      command: relay.command,
-      args: relay.args,
+      command: process.execPath,
+      args: [join(root, 'binary/packages/mcp-server/dist/collab.js')],
       env: { ...(env as Record<string, string>), ...relay.env },
       stderr: 'pipe',
     });
@@ -156,7 +157,6 @@ await server.connect(new StdioServerTransport());`,
     }
   });
   assert.ok(inspected);
-  assert.ok(!messages.some((m) => m.type === 'error'), JSON.stringify(messages));
   assert.equal(await readFile(file, 'utf8'), original);
   await assert.rejects(readFile(credentialFile), { code: 'ENOENT' });
 });
@@ -199,26 +199,24 @@ test('Kimi removes its private credentials when MCP installation fails and resto
     return actualWrite(...args);
   });
   syncBuiltinESMExports();
-  let messages: Awaited<ReturnType<typeof invoke>>;
   try {
-    messages = await invoke(async () => assert.fail('the CLI must not start after an installation failure'));
+    await assert.rejects(
+      invoke(async () => assert.fail('the CLI must not start after an installation failure')),
+      /injected MCP installation failure/,
+    );
   } finally {
     writeMock.mock.restore();
     syncBuiltinESMExports();
   }
-  assert.ok(
-    messages.some((message) => message.type === 'error' && /injected MCP installation failure/.test(message.error)),
-  );
   assert.equal(await readFile(file, 'utf8'), original);
   await assert.rejects(readFile(credentialFile), { code: 'ENOENT' });
 });
 
 test('Kimi removes only its temporary MCP file when the project had none', async (t) => {
   const { file, invoke } = await fixture(t);
-  const messages = await invoke(async () => {
+  await invoke(async () => {
     assert.ok(existsSync(file), 'native MCP file must exist while the client runs');
   });
-  assert.ok(!messages.some((m) => m.type === 'error'), JSON.stringify(messages));
   assert.equal(existsSync(file), false);
 });
 
@@ -226,11 +224,13 @@ test('Kimi restores the original MCP configuration when the client fails', async
   const { file, invoke } = await fixture(t);
   const original = '{"mcpServers":{},"preserved":true}\n';
   await writeFile(file, original);
-  const messages = await invoke(async () => {
-    assert.ok(JSON.parse(await readFile(file, 'utf8')).mcpServers['cat-cafe-collab']);
-    throw new Error('simulated client failure');
-  });
-  assert.ok(messages.some((m) => m.type === 'error' && m.error?.includes('simulated client failure')));
+  await assert.rejects(
+    invoke(async () => {
+      assert.ok(JSON.parse(await readFile(file, 'utf8')).mcpServers['cat-cafe-collab']);
+      throw new Error('simulated client failure');
+    }),
+    /simulated client failure/,
+  );
   assert.equal(await readFile(file, 'utf8'), original);
 });
 
@@ -251,13 +251,12 @@ test('native-only MCP entries are blocked in the temporary surface without editi
   await mkdir(join(root, 'native'));
   const original = '{"mcpServers":{"native-only":{"command":"never-run"}}}';
   await writeFile(native, original);
-  const messages = await invoke(async () => {
+  await invoke(async () => {
     const config = JSON.parse(await readFile(file, 'utf8'));
     assert.equal(config.mcpServers['native-only'].enabled, false);
     assert.equal(config.mcpServers['native-only'].command, 'never-run');
     assert.ok(config.mcpServers['cat-cafe-collab']);
   });
-  assert.ok(!messages.some((m) => m.type === 'error'), JSON.stringify(messages));
   assert.equal(await readFile(native, 'utf8'), original);
 });
 

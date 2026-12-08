@@ -17,7 +17,10 @@ import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHost
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
 import { requirePluginOwnerLocalAccess } from '../src/routes/plugin-access-guards.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 const OWNER = 'ns-reg-owner';
 const SDP = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
@@ -39,6 +42,7 @@ async function fixture(history: unknown[] = [], hasMore = false, open: 'ok' | 'r
   const companion = companionConfigurationFixture({ dutyCatProfileId: 'opus', displayName: 'ns-reg companion' });
   const threads = new ConciergeThreadService({ threadStore: new ThreadStore(), companionSettings: companion.read });
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: config,
     companionSettings: companion.read,
     conciergeThreadService: threads,
@@ -90,6 +94,7 @@ async function fixture(history: unknown[] = [], hasMore = false, open: 'ok' | 'r
   });
   const opened: string[] = [];
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: OWNER,
     origin: 'http://localhost:3011',

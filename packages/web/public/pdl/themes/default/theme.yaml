@@ -122,7 +122,6 @@ pdl:
             - esc
           drag: true
           focus: true
-          close: guideEntryDismiss
       views:
         members.setup.window:
           bare: true
@@ -144,10 +143,61 @@ pdl:
                   act: nativeCreate
                   disabled: $.createDisabled
                 - type: button
+                  label: t:nativeSetup.readiness.install
+                  act: nativeReadinessAction
+                  args:
+                    action: install
+                  when: $.readiness.canInstall
+                - type: button
+                  label: t:nativeSetup.readiness.enable
+                  act: nativeReadinessAction
+                  args:
+                    action: enable
+                  when: $.readiness.canEnable
+                - type: button
+                  label: t:nativeSetup.readiness.retry
+                  act: nativeReadinessAction
+                  args:
+                    action: retry
+                  when: $.readiness.canRetry
+                - type: button
+                  label: t:nativeSetup.readiness.repair
+                  act: nativeReadinessAction
+                  args:
+                    action: repair
+                  when: $.readiness.canRepair
+                - type: button
                   label: t:common.done
-                  act: guideEntryComplete
+                  act: nativeSetupDone
                   when: $.hasMembers
               blocks:
+                - type: notice
+                  tone: warn
+                  parts:
+                    - text:
+                        of: $.readiness.state
+                        map:
+                          missing: t:nativeSetup.readiness.missing
+                          disabled: t:nativeSetup.readiness.disabled
+                          starting: t:nativeSetup.readiness.starting
+                          failed: t:nativeSetup.readiness.failed
+                          incompatible: t:nativeSetup.readiness.incompatible
+                  when: $.readiness
+                - type: notice
+                  tone: danger
+                  parts:
+                    - text:
+                        t: nativeSetup.partialFailureCount
+                        args:
+                          - $.partialFailureCount
+                  when: $.partialFailureCount
+                - type: notice
+                  tone: danger
+                  parts:
+                    - text: $.readiness.reason
+                  when:
+                    - $.readiness
+                    - $.readiness.reason
                 - type: list
                   id: native-partners
                   from: $.items
@@ -176,8 +226,20 @@ pdl:
                               dshAuto: t:nativeSetup.dshAuto
                               unavailable: t:common.status.notInstalled
                               conflict: t:nativeSetup.conflict
+                              loginRequired: t:nativeSetup.loginRequired
+                              unsupported: t:nativeSetup.unsupported
+                              needsConfig: t:nativeSetup.needsConfig
+                              partialFailure: t:nativeSetup.partialFailure
                               _: "@state"
                         w: auto
+                      - w: ctl
+                        control:
+                          type: button
+                          label: t:nativeSetup.copyLogin
+                          act: nativeCopyLogin
+                          args:
+                            id: "@id"
+                          when: "@loginCommand"
                       - w: ctl
                         control:
                           type: button
@@ -4848,6 +4910,8 @@ pdl:
           kind: token
       - label: t:accounts.agy.title
         act: agyOpen
+      - label: t:accounts.kimi.title
+        act: kimiOpen
       - label: t:accounts.create.enterApiKey
         act: accOpen
         args:
@@ -5802,27 +5866,6 @@ pdl:
                       label: t:memberForm.fields.addOrLoginAccount
                       items:
                         $frag: ADD_ACCOUNT_ITEMS
-              - kind: field
-                label: t:memberForm.fields.pluginClient
-                id: f-runtime
-                control:
-                  type: select
-                  id: f-runtime
-                  value: $.form.runtimeChoice
-                  change: memberRuntime
-                  options:
-                    - from: $.form.pluginRuntimes
-                      item:
-                        v: "@id"
-                        label: "@label"
-                when: $.form.hasPluginRuntimes
-              - kind: field
-                label: t:common.source
-                control:
-                  type: text
-                  variant: value
-                  text: $.form.fromPlugin
-                when: $.form.fromPlugin
               - kind: field
                 label: t:memberForm.fields.providerName
                 id: f-provider
@@ -6954,6 +6997,35 @@ pdl:
                     tone: info
           - type: settings
             rows:
+              - kind: field
+                label: t:memberForm.fields.pluginClient
+                id: f-runtime
+                control:
+                  type: select
+                  id: f-runtime
+                  value: $.form.runtimeChoice
+                  change: memberRuntime
+                  options:
+                    - from: $.form.pluginRuntimes
+                      item:
+                        v: "@id"
+                        label: "@label"
+                        disabled: "@disabled"
+                when: $.form.hasPluginRuntimes
+              - kind: field
+                label: t:memberForm.fields.pluginClient
+                control:
+                  type: button
+                  label: t:memberForm.fields.choosePluginRuntime
+                  act: memberRuntimeChoose
+                when: $.form.choosePluginRuntime
+              - kind: field
+                label: t:common.source
+                control:
+                  type: text
+                  variant: value
+                  text: $.form.fromPlugin
+                when: $.form.fromPlugin
               - kind: field
                 label: t:memberForm.fields.reasoningEffort
                 id: f-effort
@@ -8217,9 +8289,9 @@ pdl:
                 args:
                   - "@supp.count"
               variant: meta
-            - text: t:chatMessage.supplement.status
+            - text: "@supp.summary"
               variant: meta
-              when: "@supp.read"
+              when: "@supp.summary"
         - type: fold
           shape: bottom
           key: "@supp.key"
@@ -8259,32 +8331,8 @@ pdl:
                   - v:
                       - icon: check
                         size: xs
-                        when:
-                          of: "@state"
-                          map:
-                            unknown: false
-                            _: true
-                      - text:
-                          of: "@state"
-                          map:
-                            read: t:delivery.read
-                            delivered: t:delivery.delivered
-                            received: t:delivery.received
-                            unknown: t:delivery.unknown
-                            _: "@state"
-                      - text:
-                          of: "@timestamp"
-                          map:
-                            "true":
-                              of: "@time"
-                              fmt: hm
-                            _: "@time"
-                        when:
-                          - "@time"
-                          - of: "@state"
-                            map:
-                              delivered: false
-                              _: true
+                        when: "@read"
+                      - text: "@statusText"
                     w: state
                 acts:
                   - label: t:reply.jump
@@ -24682,6 +24730,14 @@ pdl:
           id: agy-note
           value: $.name
           req: true
+    dlg.kimi:
+      title: t:accounts.kimi.title
+      ok: t:common.save
+      fields:
+        - label: t:accounts.form.noteName
+          id: kimi-note
+          value: $.name
+          req: true
     dlg.token:
       okArgs:
         name: t:accounts.token.longLivedToken
@@ -33749,22 +33805,25 @@ pdl:
                   variant: value
                   text: t:chip.empty
                   when: "!@hasUsers"
-            - label: t:accounts.agy.command
-              when: "@agy"
+            - label: t:accounts.nativeLogin.command
+              when: "@nativeLogin"
               ctls:
                 - type: copy
-                  value: "@agyCommand"
-                  v: "@agyCommand"
-                  when: "@agyCommand"
+                  label: t:accounts.nativeLogin.copy
+                  value: "@nativeLoginCommand"
+                  v: "@nativeLoginCommand"
+                  when: "@nativeLoginCommand"
                 - type: text
                   variant: meta
-                  text: t:accounts.agy.noCommand
-                  when: "!@agyCommand"
+                  text: t:accounts.nativeLogin.help
+                  when: "@nativeLoginCommand"
+                - type: text
+                  variant: meta
+                  text: t:accounts.nativeLogin.noCommand
+                  when: "!@nativeLoginCommand"
                 - type: button
-                  label: t:accounts.agy.refresh
-                  act: agyRefresh
-                  args:
-                    id: "@id"
+                  label: t:accounts.nativeLogin.refresh
+                  act: nativeLoginRefresh
             - label: t:accounts.detail.loginIdentity
               when: "@email"
               control:
@@ -33960,6 +34019,11 @@ pdl:
                       args:
                         id: "@id"
                       when: "@agy"
+                    - label: t:common.edit
+                      act: kimiOpen
+                      args:
+                        id: "@id"
+                      when: "@kimiManagedOAuth"
                     - label: t:common.edit
                       act: accOpen
                       args:

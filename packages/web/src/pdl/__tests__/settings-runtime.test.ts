@@ -92,7 +92,7 @@ async function boot(
     ui = fixtureUi(),
     voiceState = ui.voice;
   Object.assign(data.cats[0], { clientId: 'openai', carrier: 'app_server' });
-  const get = vi.fn<(name: string, params?: Record<string, unknown>) => Promise<unknown>>(async (name) => {
+  const get = vi.fn<ChatPort['get']>(async (name, _params, options) => {
     if (name === '/api/config/env-summary?surface=system') return systemSummaryFixture();
     if (name === '/api/config/env-summary') return environmentSummaryFixture();
     if (name === '/api/config/console-themes') return { themes: { active: activeTheme, customs: [] } };
@@ -104,7 +104,7 @@ async function boot(
     if (name === '/api/plugin-manager/plugins') return { plugins: readInventory() };
     if (name.startsWith('/api/plugin-manager/pdl/') && name.endsWith('/index')) {
       if (inventory) {
-        const response = await apiFetch(name);
+        const response = await apiFetch(name, { signal: options?.signal });
         if (!response.ok) throw new Error('Index unavailable');
         return response.json();
       }
@@ -117,6 +117,7 @@ async function boot(
     if (name === '/api/skills') return { skills: [] };
     if (name === '/api/mcp/servers') return { servers: [] };
     if (name === '/api/mount-rules') return { rules: [] };
+    if (name === '/api/local-sessions') return { catIds: ['codex'] };
     if (name === '/api/mcp/config') return { mcpServers: {} };
     if (name === '/api/dossier/observations') return { observations: [] };
     if (name === '/api/concierge/work/decisions')
@@ -442,11 +443,9 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).toHaveBeenCalledWith(
-      '/api/plugin-manager/pdl/startup.plugin/index',
-      undefined,
-      expect.objectContaining({ signal: expect.any(w.AbortSignal) }),
-    );
+    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl/startup.plugin/index', undefined, {
+      signal: expect.objectContaining({ aborted: false }),
+    });
     expect(get.mock.calls.map(([endpoint]) => endpoint)).not.toContain('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
@@ -647,14 +646,17 @@ it.each([
   const keptFragments = { [healthy.pluginId]: fragment('healthy', healthy.displayName) };
   let lists = 0;
   let manifests = 0;
-  vi.mocked(apiFetch).mockImplementation(async (url) => {
+  let startupSignal: AbortSignal | null | undefined;
+  vi.mocked(apiFetch).mockImplementation(async (url, options) => {
     if (url === '/api/plugin-manager/plugins') {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
     if (url === '/api/plugin-manager/pdl/race.healthy/index')
       return Response.json({ fragment: keptFragments[healthy.pluginId] });
     if (url === '/api/plugin-manager/pdl/race.toggle/index') {
-      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragment: null });
+      manifests++;
+      startupSignal = options?.signal;
+      return olderManifest.promise;
     }
     throw new Error(`Unexpected inventory URL: ${url}`);
   });
@@ -675,6 +677,7 @@ it.each([
           expect(w.document.querySelector('.app.no-nav')).toBeNull();
           w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
           await vi.waitFor(() => {
+            expect(startupSignal?.aborted).toBe(true);
             expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
             expect(w.eval("plugOn('race.toggle')")).toBe(false);
             expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
@@ -2044,8 +2047,11 @@ describe('r136 setting owners through copied views', () => {
     }
   });
   it('lists and verifies local sessions without importing, then waits for the existing admission owner', async () => {
-    const { dom, w, get, action, errors } = await boot(),
+    const { dom, w, data, get, action, errors, port } = await boot(),
       original = get.getMockImplementation()!;
+    data.cats.push({ ...data.cats[0], id: 'agy-fixture', clientId: 'google', displayName: 'AGY fixture' });
+    port.data = { ...port.data, chat: fixtureInput(data).chat };
+    w.clowderChat.update(port);
     const session = {
       sessionId: 'session-one',
       projectPath: '/workspace/fixture',
@@ -2054,11 +2060,13 @@ describe('r136 setting owners through copied views', () => {
       alreadyBound: false,
     };
     get.mockImplementation(async (name, params) =>
-      name === '/api/local-sessions/codex'
-        ? { sessions: [session] }
-        : name === '/api/local-sessions/codex/session-one'
-          ? { session }
-          : original(name, params),
+      name === '/api/local-sessions'
+        ? { catIds: ['agy-fixture'] }
+        : name === '/api/local-sessions/agy-fixture'
+          ? { sessions: [session] }
+          : name === '/api/local-sessions/agy-fixture/session-one'
+            ? { session }
+            : original(name, params),
     );
     try {
       w.eval("go('home')");
@@ -2066,6 +2074,8 @@ describe('r136 setting owners through copied views', () => {
       action.mockClear();
       w.document.querySelector('[data-act="modal"][data-v="import"]').click();
       await w.__settled();
+      expect(get).toHaveBeenCalledWith('/api/local-sessions', undefined);
+      expect(w.eval('CS.modal.cat')).toBe('agy-fixture');
       expect(w.document.querySelector('[data-pop="chat.modal"]')?.textContent).toContain('Actual first prompt');
       expect(action).not.toHaveBeenCalled();
       await w.eval("A.cafeImVerify({v:'session-one'})");
@@ -2075,7 +2085,7 @@ describe('r136 setting owners through copied views', () => {
       await w.eval('FORMS.cafeModal()');
       expect(action).toHaveBeenLastCalledWith('sessionImport', {
         value: JSON.stringify({
-          catId: 'codex',
+          catId: 'agy-fixture',
           sessionId: 'session-one',
           projectPath: '/workspace/fixture',
           firstPrompt: 'Actual first prompt',

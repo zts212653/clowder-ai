@@ -7,7 +7,10 @@ import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHost
 import { assertCompanionWorkProject } from '../src/domains/concierge/live/host/companion-work-port.js';
 import { CompanionWorkOverview } from '../src/domains/concierge/live/work/companion-work-overview.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 import { workFixture } from './helpers/f317-companion-work-fixture.mjs';
 
 async function fixture(t: TestContext, owner = 'beta25-owner') {
@@ -42,7 +45,11 @@ async function fixture(t: TestContext, owner = 'beta25-owner') {
 test('Host uses its admitted contract to read 43 for beta.25 and 48 for beta.23/24 without writing', async (t) => {
   const f = await fixture(t);
   for (const contract of ['0.1.0-beta.23', '0.1.0-beta.24', '0.1.0-beta.25'] as const) {
-    const bridge = new CompanionHostBridge({ ...f.options, companionContract: contract });
+    const bridge = new CompanionHostBridge({
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
+      ...f.options,
+      companionContract: contract,
+    });
     const reply = await bridge.request({ kind: 'settings.read' });
     assert.equal(reply.kind, 'settings');
     if (reply.kind !== 'settings' || reply.status !== 'available') assert.fail('settings must be available');
@@ -57,6 +64,7 @@ test('work port receives only the opaque reference and preserves each actual nav
   for (const delivery of ['applied', 'queued', 'blocked', 'unconfirmed'] as const) {
     const seen: string[] = [];
     const bridge = new CompanionHostBridge({
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
       ...f.options,
       companionContract: '0.1.0-beta.25',
       work: {
@@ -84,13 +92,18 @@ test('work port receives only the opaque reference and preserves each actual nav
 
 test('missing work owner and rejected source never become applied', async (t) => {
   const f = await fixture(t);
-  const missing = new CompanionHostBridge({ ...f.options, companionContract: '0.1.0-beta.25' });
+  const missing = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    ...f.options,
+    companionContract: '0.1.0-beta.25',
+  });
   assert.deepEqual(await missing.request({ kind: 'work.read' }), { kind: 'error', code: 'unavailable' });
   assert.deepEqual(await missing.request({ kind: 'work.open', entryRef: 'a'.repeat(64) }), {
     kind: 'navigation',
     delivery: 'blocked',
   });
   const failed = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ...f.options,
     companionContract: '0.1.0-beta.25',
     work: {
@@ -123,6 +136,7 @@ test('closing the bound bridge retires work references and blocks a late display
     resolve = done;
   });
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ...f.options,
     companionContract: '0.1.0-beta.25',
     work: {
@@ -178,6 +192,7 @@ test('work read validates the owner projection and preserves nullable actors and
     ],
   };
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ...f.options,
     companionContract: '0.1.0-beta.25',
     work: { read: async () => reply, open: async () => 'unconfirmed', reset() {} },
@@ -193,6 +208,7 @@ test('lease rejection resets the work capability before refusing navigation', as
   let resets = 0;
   let opens = 0;
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ...f.options,
     companionContract: '0.1.0-beta.25',
     assertCurrent: async () => {
@@ -233,7 +249,13 @@ test('a project switch retires real C-issued references even after returning to 
       return 'applied';
     },
   });
-  const bridge = new CompanionHostBridge({ ...f.options, companionContract: '0.1.0-beta.25', work, assertCurrent });
+  const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    ...f.options,
+    companionContract: '0.1.0-beta.25',
+    work,
+    assertCurrent,
+  });
   const read = await bridge.request({ kind: 'work.read' });
   if (read.kind !== 'work') assert.fail('the real C work projection must pass beta.25 validation');
   const entryRef = read.active[0]?.entryRef;

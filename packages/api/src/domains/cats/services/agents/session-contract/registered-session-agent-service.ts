@@ -15,6 +15,16 @@ interface RegisteredInput {
   catId: CatId;
   ref: SessionImplementationRef;
   registry: SessionImplementationRegistry;
+  nativePreparation?: Pick<
+    AgentService,
+    | 'injectsL0Natively'
+    | 'captureInvocationOptions'
+    | 'freshnessCarrierCapability'
+    | 'supportsToolExecutionPolicy'
+    | 'assertScopedMemberAccount'
+  >;
+  authorizeScopedMemberTools?(): boolean;
+  resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   metadata?: { provider: string; model: string };
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
@@ -25,16 +35,45 @@ interface PreparedBinding {
   service?: AgentService;
   provider?: AgentSessionProvider;
 }
+interface SessionBridgeLifetime {
+  bridge: AgentSessionBridgeService;
+  lifetime: AbortController;
+  releasing?: Promise<void>;
+}
+type NativeOperation =
+  | keyof NonNullable<HostSessionImplementation['nativeControl']>
+  | 'listLocalSessions'
+  | 'inspectLocalSession';
+
+const approvedBoundedWatcherCapability = () =>
+  ({
+    supported: true,
+    mechanism: 'native_revert',
+    maxWorkingContextTokens: 30000,
+    toolPolicy: 'watcher',
+  }) as const;
+
 export class RegisteredSessionAgentService implements AgentService {
   readonly cancellationMode = 'drain' as const;
   /** The concrete carrier owns this capability; the registered view must not invent coverage. */
   get windowsProviderHosts(): AgentService['windowsProviderHosts'] {
-    return this.hostService()?.windowsProviderHosts;
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    const service = source?.hostService?.();
+    return service ? service.windowsProviderHosts : source?.windowsProviderHosts;
   }
-  private cached?: { provider: AgentSessionProvider; bridge: AgentSessionBridgeService; lifetime: AbortController };
+  get windowsProviderHostForTurn(): AgentService['windowsProviderHostForTurn'] {
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    const service = source?.hostService?.();
+    return service ? service.windowsProviderHostForTurn?.bind(service) : source?.windowsProviderHostForTurn;
+  }
+  private cached?: SessionBridgeLifetime & { provider: AgentSessionProvider };
+  private readonly activeTurnBridges = new Set<SessionBridgeLifetime>();
   constructor(private readonly input: RegisteredInput) {}
   get implementationKey(): string {
     return sessionImplementationKey(this.input.ref);
+  }
+  get usesSessionInstructions(): boolean {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.usesSessionInstructions === true;
   }
   /** Prepare the concrete carrier before synchronous Host admission/prompt assembly. */
   async prepare(): Promise<void> {
@@ -48,23 +87,50 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get injectsL0Natively(): AgentService['injectsL0Natively'] {
     const service = this.hostService();
-    return service?.injectsL0Natively?.bind(service);
+    return service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively;
   }
   get captureInvocationOptions(): AgentService['captureInvocationOptions'] {
     const service = this.hostService();
-    return service?.captureInvocationOptions?.bind(service);
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    return (
+      service?.captureInvocationOptions?.bind(service) ??
+      source?.captureInvocationOptions ??
+      this.input.nativePreparation?.captureInvocationOptions
+    );
+  }
+  private toolPolicySupport({ service, source }: PreparedBinding): AgentService['supportsToolExecutionPolicy'] {
+    const supports =
+      service?.supportsToolExecutionPolicy?.bind(service) ??
+      source?.supportsToolExecutionPolicy ??
+      this.input.nativePreparation?.supportsToolExecutionPolicy;
+    const authorizeScopedMemberTools = this.input.authorizeScopedMemberTools;
+    if (!authorizeScopedMemberTools) return supports;
+    return (policy) =>
+      policy.mode === 'plugin_native' && policy.memberSession
+        ? authorizeScopedMemberTools()
+        : supports?.(policy) === true;
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
-    const service = this.hostService();
-    return service?.supportsToolExecutionPolicy?.bind(service);
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    return this.toolPolicySupport({ source, service: source?.hostService?.() });
+  }
+  get codexWatcherModes(): AgentService['codexWatcherModes'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.codexWatcherModes;
+  }
+  get watcherPanel(): AgentService['watcherPanel'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.watcherPanel;
+  }
+  get liveCompanion(): AgentService['liveCompanion'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.liveCompanion;
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
+    if (this.codexWatcherModes?.bounded) return approvedBoundedWatcherCapability;
     const service = this.hostService();
     return service?.boundedWatcherSessionCapability?.bind(service);
   }
   get assertScopedMemberAccount(): AgentService['assertScopedMemberAccount'] {
     const service = this.hostService();
-    return service?.assertScopedMemberAccount?.bind(service);
+    return service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount;
   }
   get resolveScopedNativeAccount(): AgentService['resolveScopedNativeAccount'] {
     const service = this.hostService();
@@ -72,11 +138,17 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get freshnessCarrierCapability(): AgentService['freshnessCarrierCapability'] {
     const service = this.hostService();
-    return service?.freshnessCarrierCapability?.bind(service);
+    return (
+      service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability
+    );
   }
   get contextCapability(): AgentService['contextCapability'] {
-    const service = this.hostService();
-    return service?.contextCapability?.bind(service);
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    const service = source?.hostService?.();
+    return service?.contextCapability?.bind(service) ?? source?.contextCapability;
+  }
+  registeredContextIdentity() {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.contextIdentity;
   }
   get contextBinding(): AgentService['contextBinding'] {
     const service = this.hostService();
@@ -85,6 +157,53 @@ export class RegisteredSessionAgentService implements AgentService {
   get contextBindingForCapacity(): AgentService['contextBindingForCapacity'] {
     const service = this.hostService();
     return service?.contextBindingForCapacity?.bind(service);
+  }
+  get requestNativeCompaction() {
+    return this.nativeOperation('requestNativeCompaction');
+  }
+  get requestNativeGoal() {
+    return this.nativeOperation('requestNativeGoal');
+  }
+  get requestNativeReview() {
+    return this.nativeOperation('requestNativeReview');
+  }
+  get requestNativeStatus() {
+    return this.nativeOperation('requestNativeStatus');
+  }
+  get requestNativeCapabilitySource() {
+    return this.nativeOperation('requestNativeCapabilitySource');
+  }
+  get requestNativeFork() {
+    return this.nativeOperation('requestNativeFork');
+  }
+  get openNativeRealtimeCompanion() {
+    return this.nativeOperation('openNativeRealtimeCompanion');
+  }
+  get listLocalSessions() {
+    return this.nativeOperation('listLocalSessions');
+  }
+  get inspectLocalSession() {
+    return this.nativeOperation('inspectLocalSession');
+  }
+  get mcpSchemaDelivery() {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.mcpSchemaDelivery;
+  }
+  private nativeOperation<K extends NativeOperation>(
+    operation: K,
+    binding = this.preparedBinding(),
+  ): AgentService[K] | undefined {
+    const { service, source } = binding;
+    const provided: Pick<AgentService, NativeOperation> | undefined =
+      operation === 'listLocalSessions' || operation === 'inspectLocalSession' ? source : source?.nativeControl;
+    const concrete = service?.[operation];
+    const method = concrete ?? provided?.[operation];
+    if (!method) return undefined;
+    const call = method.bind(concrete ? service : provided) as (input: never) => Promise<unknown>;
+    return (async (input: never) => {
+      const failure = this.bindingFailure(binding);
+      if (failure) throw new ExecutionAdmissionConflict(failure, failure === 'session_host_generation_changed');
+      return call(input);
+    }) as AgentService[K];
   }
   private preparedBinding(): PreparedBinding {
     const registration = this.input.registry.registrationToken(this.input.ref);
@@ -117,6 +236,7 @@ export class RegisteredSessionAgentService implements AgentService {
         failure === 'session_host_generation_changed',
       );
     const implementation = binding.service?.implementationSnapshot?.();
+    const clientId = binding.service ? implementation?.clientId : binding.source?.contextIdentity?.provider;
     return Object.freeze({
       key: this.implementationKey,
       generation: `${binding.generation}:${implementation?.generation ?? (binding.service ? agentServiceGeneration(binding.service) : 'provider')}`,
@@ -124,7 +244,7 @@ export class RegisteredSessionAgentService implements AgentService {
         this.input.registry.compatibilityRevision(this.input.ref),
         implementation?.compatibilityRevision ?? implementation?.key ?? this.implementationKey,
       ]),
-      ...(implementation?.clientId ? { clientId: implementation.clientId } : {}),
+      ...(clientId ? { clientId } : {}),
     });
   }
   implementationSnapshot() {
@@ -132,22 +252,49 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   forInvocation(): AgentService {
     const binding = this.preparedBinding();
-    const { service } = binding;
+    const { service, source, provider } = binding;
     const view: AgentService = {
       cancellationMode: this.cancellationMode,
-      windowsProviderHosts: service?.windowsProviderHosts,
+      usesSessionInstructions: provider?.usesSessionInstructions === true,
+      windowsProviderHosts: service ? service.windowsProviderHosts : source?.windowsProviderHosts,
+      windowsProviderHostForTurn: service
+        ? service.windowsProviderHostForTurn?.bind(service)
+        : source?.windowsProviderHostForTurn,
+      requiresExactSavedResume: provider?.requiresExactSavedResume?.bind(provider),
+      restoresHistoryOnIdentityChange: provider?.restoresHistoryOnIdentityChange,
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
-      injectsL0Natively: service?.injectsL0Natively?.bind(service),
-      captureInvocationOptions: service?.captureInvocationOptions?.bind(service),
-      supportsToolExecutionPolicy: service?.supportsToolExecutionPolicy?.bind(service),
-      boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
-      assertScopedMemberAccount: service?.assertScopedMemberAccount?.bind(service),
+      injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
+      captureInvocationOptions:
+        service?.captureInvocationOptions?.bind(service) ??
+        source?.captureInvocationOptions ??
+        this.input.nativePreparation?.captureInvocationOptions,
+      supportsToolExecutionPolicy: this.toolPolicySupport(binding),
+      codexWatcherModes: source?.codexWatcherModes,
+      watcherPanel: source?.watcherPanel,
+      liveCompanion: source?.liveCompanion,
+      memoryCuration: source?.memoryCuration,
+      boundedWatcherSessionCapability: source?.codexWatcherModes?.bounded
+        ? approvedBoundedWatcherCapability
+        : service?.boundedWatcherSessionCapability?.bind(service),
+      assertScopedMemberAccount:
+        service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount,
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
-      freshnessCarrierCapability: service?.freshnessCarrierCapability?.bind(service),
-      contextCapability: service?.contextCapability?.bind(service),
+      freshnessCarrierCapability:
+        service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability,
+      contextCapability: service?.contextCapability?.bind(service) ?? source?.contextCapability,
       contextBinding: service?.contextBinding?.bind(service),
       contextBindingForCapacity: service?.contextBindingForCapacity?.bind(service),
+      requestNativeCompaction: this.nativeOperation('requestNativeCompaction', binding),
+      requestNativeGoal: this.nativeOperation('requestNativeGoal', binding),
+      requestNativeReview: this.nativeOperation('requestNativeReview', binding),
+      requestNativeStatus: this.nativeOperation('requestNativeStatus', binding),
+      requestNativeCapabilitySource: this.nativeOperation('requestNativeCapabilitySource', binding),
+      requestNativeFork: this.nativeOperation('requestNativeFork', binding),
+      openNativeRealtimeCompanion: this.nativeOperation('openNativeRealtimeCompanion', binding),
+      listLocalSessions: this.nativeOperation('listLocalSessions', binding),
+      inspectLocalSession: this.nativeOperation('inspectLocalSession', binding),
+      mcpSchemaDelivery: source?.mcpSchemaDelivery,
       invoke: (prompt, options) => this.run(prompt, options, binding),
       invokeWithContinuityPreflight: (preflight, options) => this.run(preflight, options, binding),
     };
@@ -165,8 +312,17 @@ export class RegisteredSessionAgentService implements AgentService {
   async releaseAll(reason: string): Promise<void> {
     const cached = this.cached;
     this.cached = undefined;
-    cached?.lifetime.abort();
-    await cached?.bridge.releaseAll(reason);
+    const instances = cached ? [cached, ...this.activeTurnBridges] : [...this.activeTurnBridges];
+    await Promise.all(
+      instances.map((instance) => {
+        instance.lifetime.abort();
+        return this.releaseBridge(instance, reason);
+      }),
+    );
+  }
+  private releaseBridge(instance: SessionBridgeLifetime, reason: string): Promise<void> {
+    instance.releasing ??= instance.bridge.releaseAll(reason);
+    return instance.releasing;
   }
   private async *run(
     prompt: string | ProviderContinuityPreflight,
@@ -177,15 +333,22 @@ export class RegisteredSessionAgentService implements AgentService {
     const provider = binding?.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
+    const toolPolicy = options?.toolExecutionPolicy;
+    const watcherAuthorized =
+      (toolPolicy?.mode === 'watcher' && source?.codexWatcherModes?.bounded && options?.boundedWatcher) ||
+      (toolPolicy?.mode === 'watcher_panel' && source?.watcherPanel && options?.panelWatcher);
     const failure = this.bindingFailure(binding);
     if (failure) {
       if (failure === 'session_implementation_unavailable') await this.releaseAll('implementation_unavailable');
       code = failure;
     } else if (source?.prepareHostService && !binding?.service) code = 'session_host_service_unavailable';
     else if (!provider) code = 'session_host_service_unavailable';
+    else if (options?.liveCompanion && !source?.liveCompanion) code = 'live_carrier_unavailable';
     else if (
-      options?.toolExecutionPolicy &&
-      binding.service?.supportsToolExecutionPolicy?.(options.toolExecutionPolicy) !== true
+      toolPolicy &&
+      !watcherAuthorized &&
+      !(toolPolicy.mode === 'read_only' && options?.memoryCuration && source?.memoryCuration) &&
+      this.toolPolicySupport(binding)?.(toolPolicy) !== true
     )
       code = 'read_only_tool_policy_unavailable';
     else if (!options?.hostSessionId) code = 'host_session_unavailable';
@@ -208,6 +371,38 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
+    // Saved ACP transports with a linked Job own a dedicated session bridge for the turn.
+    if (
+      provider &&
+      options &&
+      (source?.sessionLifetime === 'turn' ||
+        (options.registeredAcpLaunch && source?.windowsProviderHostForTurn?.(options)))
+    ) {
+      if (this.cached) await this.releaseAll('implementation_replaced');
+      const bridge = new AgentSessionBridgeService({
+        ...this.input,
+        provider,
+        passHostOptions: true,
+        requireExactResume: true,
+        resolveHostSession: () => ({
+          sessionId: options.invocationId ?? '',
+          resumeNativeSessionId: options.sessionId,
+        }),
+      });
+      const instance = { bridge, lifetime: new AbortController() };
+      this.activeTurnBridges.add(instance);
+      const signal = AbortSignal.any([instance.lifetime.signal, ...(options.signal ? [options.signal] : [])]);
+      try {
+        yield* typeof prompt === 'string'
+          ? bridge.invoke(prompt, { ...options, signal })
+          : bridge.invokeWithContinuityPreflight(prompt, { ...options, signal });
+      } finally {
+        await this.releaseBridge(instance, 'provider_turn_ended').finally(() =>
+          this.activeTurnBridges.delete(instance),
+        );
+      }
+      return;
+    }
     let cached = this.cached;
     if (!cached || cached.provider !== provider) {
       const previous = this.cached;
@@ -225,8 +420,10 @@ export class RegisteredSessionAgentService implements AgentService {
         }),
       };
       this.cached = cached;
-      previous?.lifetime.abort();
-      await previous?.bridge.releaseAll('implementation_replaced');
+      if (previous) {
+        previous.lifetime.abort();
+        await this.releaseBridge(previous, 'implementation_replaced');
+      }
     }
     if (cached.lifetime.signal.aborted) {
       yield {
@@ -235,6 +432,7 @@ export class RegisteredSessionAgentService implements AgentService {
         timestamp: Date.now(),
         metadata: { ...metadata },
         errorCode: 'cancelled',
+        providerOutcome: 'cancelled',
       };
       return;
     }

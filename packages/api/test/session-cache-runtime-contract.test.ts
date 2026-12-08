@@ -2,58 +2,70 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type CatCarrier, catRegistry } from '@cat-cafe/shared';
-import { AgyNativeAgentService } from '../src/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
-import { ClaudeAgentService } from '../src/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { ClaudeSdkAgentService } from '../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import { KimiAgentService } from '../src/domains/cats/services/agents/providers/KimiAgentService.js';
 import { sessionCacheRuntimeKey } from '../src/domains/cats/services/session/cache/session-cache-runtime.js';
+import { kimiNativeMemberPreparation } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { resolveRuntimeMemberSessionRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
-test('real catalog members and real service carrier declarations share canonical cache keys', () => {
+test('official catalog bindings and persisted carrier aliases share canonical cache keys', () => {
   const configs = Object.values(catRegistry.getAllConfigs());
   const cases: {
     clientId: string;
     carrier: CatCarrier;
-    make: (config: (typeof configs)[number]) => { freshnessCarrierCapability(): { carrier: string } };
+    historicalCarrier: string;
+    pluginId: string;
+    contributionId: string;
   }[] = [
     {
       clientId: 'anthropic',
       carrier: 'cli',
-      make: (c) => new ClaudeAgentService({ catId: c.id, model: c.defaultModel }),
+      historicalCarrier: 'claude_print_sdk',
+      pluginId: 'official.agent-claude-code',
+      contributionId: 'claude-code',
     },
     {
       clientId: 'anthropic',
       carrier: 'sdk',
-      make: (c) => new ClaudeSdkAgentService({ catId: c.id, model: c.defaultModel }),
+      historicalCarrier: 'claude_agent_sdk',
+      pluginId: 'official.agent-claude-code',
+      contributionId: 'claude-sdk',
     },
     {
       clientId: 'openai',
       carrier: 'cli',
-      make: (c) => new CodexAgentService({ catId: c.id, model: c.defaultModel, carrierMode: 'exec_json' }),
+      historicalCarrier: 'codex_exec_json',
+      pluginId: 'official.agent-codex',
+      contributionId: 'codex',
     },
     {
       clientId: 'openai',
       carrier: 'app_server',
-      make: (c) => new CodexAgentService({ catId: c.id, model: c.defaultModel, carrierMode: 'app_server' }),
+      historicalCarrier: 'codex_app_server',
+      pluginId: 'official.agent-codex',
+      contributionId: 'codex-app-server',
     },
     {
       clientId: 'google',
       carrier: 'cli',
-      make: (c) => new AgyNativeAgentService({ catId: c.id, profile: { model: c.defaultModel } }),
+      historicalCarrier: 'agy_stream_json',
+      pluginId: 'official.agent-agy',
+      contributionId: 'agy',
     },
-    { clientId: 'kimi', carrier: 'cli', make: (c) => new KimiAgentService({ catId: c.id, model: c.defaultModel }) },
+    {
+      clientId: 'kimi',
+      carrier: 'cli',
+      historicalCarrier: 'kimi_stream_json',
+      pluginId: 'official.agent-kimi',
+      contributionId: 'kimi',
+    },
   ];
-  for (const entry of cases) {
-    const member = configs.find((config) => config.clientId === entry.clientId);
-    assert.ok(member, `real template member for ${entry.clientId}`);
-    const config = { ...member, carrier: entry.carrier };
-    const service = entry.make(config);
-    const observed = { clientId: config.clientId, carrier: service.freshnessCarrierCapability().carrier };
-    const originalCarrier = observed.carrier;
-    const producerKey = sessionCacheRuntimeKey(observed);
-    assert.equal(producerKey, `${config.clientId}:${entry.carrier}`, `provider ${originalCarrier}`);
-    assert.equal(producerKey, sessionCacheRuntimeKey(config));
-    assert.equal(observed.carrier, originalCarrier, 'normalization must not mutate the Host boundary');
+  for (const { clientId, carrier, historicalCarrier, pluginId, contributionId } of cases) {
+    const member = configs.find((config) => config.clientId === clientId);
+    assert.ok(member, `real template member for ${clientId}`);
+    const config = { ...member, carrier, agentProvider: undefined };
+    assert.deepEqual(resolveRuntimeMemberSessionRef(config), { pluginId, contributionId });
+    const historical = Object.freeze({ clientId, carrier: historicalCarrier });
+    assert.equal(sessionCacheRuntimeKey(historical), `${clientId}:${carrier}`);
+    assert.equal(sessionCacheRuntimeKey(config), sessionCacheRuntimeKey(historical));
   }
 });
 

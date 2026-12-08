@@ -1,3 +1,5 @@
+export { matchesOfficialFirstPartyPlugin, officialFirstPartyPluginMeta } from './member-official-agent-choices';
+
 import {
   builtinAccountFamilyForClient,
   type CatCarrier,
@@ -14,7 +16,16 @@ import { defaultAcpCommandForClient, defaultAcpStartupArgsForClient, serializeCo
 import { defaultMcpSupportForClient } from './hub-cat-editor.protocols';
 import type { CatStrategyEntry, StrategyType } from './hub-strategy-types';
 
-export type ClientId = 'anthropic' | 'openai' | 'google' | 'kimi' | 'opencode' | 'antigravity' | 'catagent' | 'acp';
+export type ClientId =
+  | 'anthropic'
+  | 'openai'
+  | 'google'
+  | 'kimi'
+  | 'opencode'
+  | 'antigravity'
+  | 'catagent'
+  | 'a2a'
+  | 'acp';
 /** @deprecated Use ClientId instead. */
 export type ClientValue = ClientId;
 export type SessionChainValue = 'true' | 'false';
@@ -64,6 +75,7 @@ export interface HubCatEditorFormState {
   acpIdleTtlMinutes: string;
   executionApproval?: 'auto' | 'ask_user';
   standaloneClaudeReadApproval?: 'auto' | 'ask_user';
+  nativeClaudeSdkApproval?: 'auto';
   mcpSupport: boolean;
   sessionChain: SessionChainValue;
   /** clowder-ai#1208: single context window cap; empty = Auto. */
@@ -113,7 +125,6 @@ export const CLIENT_OPTIONS: Array<{ value: ClientId; label: string }> = [
   { value: 'google', label: 'Google / AGY Native' },
   { value: 'kimi', label: 'Kimi' },
   { value: 'opencode', label: 'OpenCode' },
-  { value: 'catagent', label: 'CatAgent' },
   { value: 'acp', label: 'ACP Client' },
 ];
 
@@ -326,7 +337,24 @@ export function builtinAccountIdForClient(client: ClientId): string | null {
   return sharedBuiltinAccountIdForClient(client);
 }
 
-export function filterAccounts(client: ClientId, profiles: ProfileItem[]): ProfileItem[] {
+export const agyAdapterRef = 'plugin:official.agent-agy/agy';
+
+export function filterAccounts(
+  client: ClientId,
+  profiles: ProfileItem[],
+  agentProvider?: string | null,
+): ProfileItem[] {
+  if ((client === 'acp' || client === 'google') && agentProvider === agyAdapterRef)
+    return profiles.filter(
+      (profile) =>
+        profile.clientId === 'google' &&
+        profile.authType === 'oauth' &&
+        !profile.syntheticNative &&
+        !profile.baseUrl &&
+        (client === 'acp'
+          ? profile.agy?.storage === 'cli_file'
+          : !profile.agy && !Object.keys(profile.envVars ?? {}).length),
+    );
   // F161: Generic ACP is a transport, not tied to any provider family.
   // Any account (oauth or api_key, any client family) can supply credentials to the ACP carrier.
   if (client === 'acp') return profiles.filter((profile) => !profile.agy);
@@ -369,10 +397,13 @@ export function autoSlug(name: string, currentId?: string): string {
 export function standaloneMemberRuntime(ref?: string | null) {
   switch (ref) {
     case 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk':
+    case 'plugin:official.agent-claude-code/claude-sdk':
       return { clientId: 'anthropic', carrier: 'sdk' } as const;
     case 'plugin:local.agent-codex-app-server-candidate/codex-app-server':
+    case 'plugin:official.agent-codex/codex-app-server':
       return { clientId: 'openai', carrier: 'app_server' } as const;
     case 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json':
+    case 'plugin:official.agent-opencode/opencode-run-json':
       return { clientId: 'opencode', carrier: 'cli' } as const;
   }
 }
@@ -385,6 +416,24 @@ export function validateStandaloneMemberRuntime(
   if (!runtime) return;
   if (runtime.clientId !== form.clientId || runtime.carrier !== form.carrier)
     throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+
+  const nativeProfileCarrier =
+    (form.acpAgentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk' &&
+      form.clientId === 'anthropic' &&
+      form.carrier === 'sdk') ||
+    (form.acpAgentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server' &&
+      form.clientId === 'openai' &&
+      form.carrier === 'app_server');
+  if (
+    nativeProfileCarrier &&
+    form.configurationSource === 'native_tool' &&
+    !form.accountRef.trim() &&
+    form.accountBindingMode !== 'override'
+  ) {
+    if (form.clientId === 'anthropic' && form.executionApproval === 'ask_user')
+      throw new Error('本机 Claude SDK 暂不支持逐项审批。');
+    return;
+  }
 
   if (form.mcpSupport && (runtime.clientId !== 'openai' || accountAuthType === 'oauth'))
     throw new Error('所选 Agent 插件的此运行方式不支持已启用的 MCP，请先调整成员配置。');
@@ -403,10 +452,11 @@ export function validateStandaloneMemberRuntime(
     throw new Error('独立 OpenCode 需要本机工具模式，且不支持受管账户、逐项审批、附加 CLI 参数或成员环境覆盖。');
 }
 
-export function isStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
+export function isManagedStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
   return (
     cat?.clientId === 'anthropic' &&
     cat.carrier === 'sdk' &&
+    cat.configurationSource !== 'native_tool' &&
     standaloneMemberRuntime(cat.agentProvider)?.carrier === 'sdk'
   );
 }
@@ -484,7 +534,9 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: isStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
+    executionApproval: isManagedStandaloneClaudeSdkRole(cat)
+      ? cat?.executionApproval
+      : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',
