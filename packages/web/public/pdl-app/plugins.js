@@ -414,6 +414,7 @@ function bindPluginSpaces() {
       changed = true;
     });
     if (changed) {
+      navStale();
       const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
       const rank = (id) => order.get(id) ?? -1;
       PDL_PLUGINS.sort((a, b) => rank(a) - rank(b));
@@ -449,22 +450,31 @@ function bindPluginSpaces() {
     Object.keys(fragments[id].views || {}).forEach(function (key) {
       const frame = PDL_VIEWS[key];
       if (frame?.type !== 'frame') return;
+      const view = typeof frame.src === 'string' ? 'page.plug' : key;
       // Whether it opens as a tab is decided by the entry that opens it (pdlOpenOf); this only gives the content
       bind(PANELS, key, function () {
-        return pdlView('page.plug');
+        return pdlView(view);
       });
       if (!frame.route) return;
       bind(PAGES, frame.route, function () {
         S.plugKey = id;
-        return pdlView('page.plug');
+        return pdlView(view);
       });
     });
     return function () {
+      if (!plugOn(id)) {
+        const nodes = bindings.filter(({ registry }) => registry === PANELS).map(({ key }) => key);
+        const retired = new Set(nodes.map((key) => 'node:' + key));
+        bindings.filter(({ registry }) => registry === PAGES).forEach(({ key }) => retired.add(key));
+        nodes.forEach((key) => Object.keys(REGION_TABS).forEach((region) => rtClose(region, key)));
+        navForgetFrames(retired);
+      }
       bindings.reverse().forEach(function ({ registry, key, view, previous }) {
         if (registry[key] !== view) return;
         if (previous === undefined) delete registry[key];
         else registry[key] = previous;
       });
+      if (!plugOn(id)) navHash();
     };
   }
   VM.plug = function () {
@@ -946,12 +956,6 @@ function bindPluginSpaces() {
       },
     );
     await read();
-    if (!plugOn(data.k)) {
-      pluginPopsClose(data.k);
-      frameNodes().forEach(function (key) {
-        if (PDL_VIEWS[key].plugin === data.k) nodeClose(key);
-      });
-    }
     pdlThemeSync();
     render(true);
   };
@@ -1193,13 +1197,7 @@ function bindPluginSpaces() {
             { expectedRevision: plugin.lifecycleRevision },
           )
           .then(read)
-          .then(function () {
-            pluginPopsClose(plugin.pluginId);
-            frameNodes().forEach(function (key) {
-              if (PDL_VIEWS[key].plugin === plugin.pluginId) nodeClose(key);
-            });
-            pdlThemeSync();
-          }),
+          .then(pdlThemeSync),
       );
     },
   };
@@ -1322,6 +1320,7 @@ function bindPluginRequests() {
     const s = held[key],
       cur = projectData(key);
     clearTimeout(refreshTimers.get(key));
+    if (!plugOn(s.plugin) || !PDL_PLUGIN_REQ[s.plugin]?.[s.request]) return Promise.resolve();
     // a source that already has a value keeps drawing it while it is read again; only a first read is loading
     if (!cur || cur.value === undefined) pushProjectData({ [key]: Object.assign({}, cur, { load: 'loading' }) });
     return call(s.plugin, s.request, s.input)
@@ -1384,7 +1383,7 @@ function bindPluginRequests() {
   });
   // The last value read for each source (plugin / source name).
   const last = {};
-  VM.plugin = function (pk, sources, input) {
+  VM.plugin = function (pk, sources, input, exact) {
     const out = { state: S.plug[pk] || {}, load: '', pending: !!pending[pk] };
     Object.keys(sources).forEach(function (k) {
       const name = sources[k];
@@ -1408,8 +1407,8 @@ function bindPluginRequests() {
       if (s && s.value !== undefined) last[src] = s.value;
       // A source whose parameters changed (a new key) is read again: it keeps drawing its last value until the new
       // read returns, so the view is not swapped for its loading state; only a source never read is loading.
-      out[k] = s && s.value !== undefined ? s.value : last[src];
-      if ((s && s.load === 'error') || ((!s || s.load) && last[src] === undefined)) out.load = s ? s.load : 'loading';
+      out[k] = s && s.value !== undefined ? s.value : exact ? undefined : last[src];
+      if ((s && s.load === 'error') || ((!s || s.load) && out[k] === undefined)) out.load = s ? s.load : 'loading';
     });
     return out;
   };
@@ -1449,6 +1448,16 @@ function bindPluginRequests() {
   A.go = function (d) {
     go(d.page);
   };
+  const open = A.open;
+  A.open = function (d, el) {
+    const entry = el?.dataset.entry && pdlEntry(el.dataset.entry),
+      view = d.as === 'float' && PDL_VIEWS[d.node];
+    if (!view?.popup || !entry?.plugin || view.plugin !== entry.plugin) return open(d, el);
+    if (!plugOn(view.plugin)) return;
+    pdlPluginNeed(view.plugin);
+    S.popOn[view.popup] = Object.fromEntries(Object.entries(d).filter(function (pair) { return pair[1] !== ''; }));
+    render(true);
+  };
   CHANGES.plugSet = INPUTS.plugSet = function (e) {
     return A.plugSet(Object.assign({}, actionArgs(e.target), { v: e.target.value }));
   };
@@ -1462,10 +1471,30 @@ function bindPluginRequests() {
    */
   const CHANNEL = 'clowder-plugin-ui/v1',
     nonces = {},
-    guards = {};
+    guards = {},
+    frameThemes = new WeakMap();
+  function frameOrigin(el) {
+    return el.hasAttribute('srcdoc') ? 'null' : new URL(el.src, location.href).origin;
+  }
+  function sendTheme(el, nonce, origin) {
+    const theme = stMode();
+    if (frameThemes.get(el) === theme) return;
+    el.contentWindow.postMessage({ channel: CHANNEL, nonce: nonce, type: 'theme', theme: theme }, origin === 'null' ? '*' : origin);
+    frameThemes.set(el, theme);
+  }
+  function syncFrameThemes() {
+    document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]').forEach(function (el) {
+      const node = el.dataset.frameKey;
+      if (frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) sendTheme(el, nonces[node], frameOrigin(el));
+    });
+  }
+  onRender(syncFrameThemes);
+  if (typeof matchMedia === 'function')
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncFrameThemes);
   VM.pluginFrame = function (pk, decl, input, node) {
-    const data = VM.plugin(pk, { frame: decl.request }, input),
-      raw = data.frame,
+    const field = 'frame/' + node,
+      data = VM.plugin(pk, { [field]: decl.request }, input, true),
+      raw = data[field],
       v = typeof raw === 'string' ? { html: raw } : raw;
     if (!v) return { load: data.load };
     nonces[node] = nonces[node] || PLATFORM.uuid();
@@ -1481,8 +1510,11 @@ function bindPluginRequests() {
       : { name: nonces[node], src: v.src };
   };
   function http(pk, req) {
-    const path = '/api/plugins/' + encodeURIComponent(pk) + '/' + String(req.path || '').replace(/^\//, ''),
+    const prefix = '/api/plugins/' + encodeURIComponent(pk) + '/',
+      url = new URL(prefix + String(req.path || '').replace(/^\//, ''), location.origin),
+      path = url.pathname + url.search,
       method = (req.method || 'GET').toUpperCase();
+    if (!url.pathname.startsWith(prefix)) throw new Error('plugin frame path outside its scope');
     return (method === 'GET' ? api.get(path, {}) : api.post(path, { method: method }, req.body)).then(
       function (body) {
         return { status: 200, body: body };
@@ -1588,12 +1620,23 @@ function bindPluginRequests() {
     if (!nodes.length) return null;
     return Promise.all(nodes.map(frameCloseWait));
   });
-  A.pluginFrameMessage = function (m, el) {
+  A.pluginFrameMessage = function (m, el, event) {
     const node = el.dataset.frameKey,
-      pk = PDL_VIEWS[node].plugin;
-    if (!m || m.channel !== CHANNEL || m.nonce !== nonces[node]) return;
+      pk = PDL_VIEWS[node]?.plugin,
+      origin = frameOrigin(el);
+    if (!plugOn(pk) || !nonces[node] || !m || m.channel !== CHANNEL || m.nonce !== nonces[node] || event.origin !== origin)
+      return;
+    if (m.type === 'ready') {
+      frameThemes.delete(el);
+      sendTheme(el, m.nonce, origin);
+      return;
+    }
     const reply = function (r) {
-      ENGINE_PARTS.framePost(node, Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r));
+      if (!el.isConnected || !plugOn(pk)) return;
+      event.source.postMessage(
+        Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r),
+        origin === 'null' ? '*' : origin,
+      );
     };
     const g = (guards[node] = guards[node] || {});
     if (m.type === 'close.guard') {
@@ -1619,7 +1662,7 @@ function bindPluginRequests() {
     }
     Promise.resolve()
       .then(function () {
-        if (m.type === 'http') return http(pk, m.request);
+        if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
           PLATFORM.clipboard(m.value);
           return true;

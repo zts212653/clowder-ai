@@ -110,6 +110,22 @@ function navCoverFrom(a) { return navStack(a)[0].f === '@' ? 1 : 0; }
 function navCoveringIds(c) { const out = []; ctAnc(ctParent(c) || '').forEach(function (a) { if (ctCoverable(a)) out.push.apply(out, navIdsFrom(a, navCoverFrom(a))); }); return out; }
 function navUncover(c) { ctAnc(ctParent(c) || '').forEach(function (a) { if (!ctCoverable(a) || navDepth(a) <= navCoverFrom(a)) return; navDrop(navStack(a).slice(navCoverFrom(a))); NAV.st[a] = [navCoverFrom(a) ? navStack(a)[0] : navLayer('@')]; }); }
 function navDrop(ls) { ls.forEach(function (l) { (LAYER_DOM[l.id] || []).forEach(function (el) { el.remove(); }); delete LAYER_DOM[l.id]; }); }
+function navForgetFrames(frames) {
+  const keep = function (l) { return !frames.has(l.f); };
+  const prune = function (ls) {
+    const gone = ls.filter(function (l) { return !keep(l); });
+    if (!gone.length) return ls;
+    navDrop(gone);
+    return ls.filter(keep);
+  };
+  Object.keys(NAV.st).forEach(function (c) { NAV.st[c] = prune(NAV.st[c]); });
+  Object.keys(NAV.fwd).forEach(function (c) { NAV.fwd[c] = NAV.fwd[c].filter(keep); });
+  Object.keys(NAV.kept).forEach(function (c) {
+    NAV.kept[c] = NAV.kept[c].map(function (x) { return { st: prune(x.st), fwd: x.fwd.filter(keep) }; })
+      .filter(function (x) { return x.st.length; });
+  });
+  Object.keys(NAV.on).forEach(function (c) { NAV.on[c] = NAV.on[c].filter(function (f) { return !frames.has(f); }); });
+}
 
 /* ───────── 三个动作 ─────────
    open：压进生效目标的栈（目标是触发元素的容器或它的祖先 ⇔ 盖住了触发处 ⇔ 有返回）；目标不在祖先链上 = 从外面切换这个容器（换掉它的栈，没有返回）。

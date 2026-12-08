@@ -620,6 +620,7 @@ pdl:
             space: cafe
           move: rail.mark
     rail.top:
+      key: plugins.navigation
       display: icon
       label: t:entryLayout.slot.railTop
       accepts: "*"
