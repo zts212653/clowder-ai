@@ -172,7 +172,7 @@ test(
         "      send({ method: 'item/completed', params: { threadId: nativeId, turnId, item: { id: 'progress', type: 'agentMessage', text: 'Recovered between retries.' } } });",
         `      retry(turnId, 'An error occurred while processing your request. Please include the request ID ${upstreamRequestId}. token=private-provider-fixture');`,
         "      retry('foreign-turn', 'connect ETIMEDOUT token=wrong-turn-secret');",
-        "      if (plan.mode === 'diagnostics-eof') process.stdout.end();",
+        "      if (plan.mode === 'diagnostics-eof') process.stdout.write('', () => process.exit(0));",
         "      else send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id: turnId, status: 'failed', error: { message: terminalMessage }, items: [] } } });",
         '      return;',
         '    }',
