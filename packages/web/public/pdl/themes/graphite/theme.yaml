@@ -563,11 +563,12 @@ pdl:
       --bg-bubble: "#eeeef1"
       --fg-strong: "#18181b"
       --fg: "#27272a"
-      --fg-muted: "#6b6b75"
-      --fg-faint: "#85858f"
+      # 次要和弱两档文字在侧栏、主区、卡片三种底上都够 4.5:1（它们被用来写小字和可点的字）
+      --fg-muted: "#5c5c66"
+      --fg-faint: "#6e6e78"
       --fg-disabled: "#a8a8b1"
-      --fg-muted-glass: "#6b6b75"
-      --fg-faint-glass: "#85858f"
+      --fg-muted-glass: "#5c5c66"
+      --fg-faint-glass: "#6e6e78"
       --fg-disabled-glass: "#a8a8b1"
       --ok: "#1a7f37"
       --warn: "#a35f00"
@@ -583,12 +584,14 @@ pdl:
       --name-4: "#3a3a41"
       --name-5: "#3a3a41"
       --name-6: "#3a3a41"
-      --tint-1: "#e0e0e5"
-      --tint-2: "#e0e0e5"
-      --tint-3: "#e0e0e5"
-      --tint-4: "#e0e0e5"
-      --tint-5: "#e0e0e5"
-      --tint-6: "#e0e0e5"
+      # 六个色调是给标签用的（色点、新建标签的默认颜色），得是六种颜色。头像的底色也取它，在样式里压回灰色（--g-av-bg）
+      --tint-1: "#8f7fb0"
+      --tint-2: "#6f93b8"
+      --tint-3: "#84996a"
+      --tint-4: "#5f9f9b"
+      --tint-5: "#b0935f"
+      --tint-6: "#b67f91"
+      --g-av-bg: "#e0e0e5"
       --d-hover: 5%
       --d-btn: 7%
       --d-selected: 8%
@@ -613,6 +616,16 @@ pdl:
       --yn-blue: var(--accent)
       # 图表里的蓝（图例写着「蓝 输入 / 黄 输出」，柱子得真是蓝的）
       --g-chart-blue: "#0071e3"
+      # 卡片的收边：浅色下主区和卡片只差一点点白，靠一圈细线把卡片的边界交代清楚；深色下两层的填色差够了，不描
+      --g-card-ring: "0 0 0 1px rgb(24 24 27 / 0.08)"
+      # 终端：浅色模式下也是深底，和石墨的冷灰一个调子（默认主题的是暖棕）
+      --term-bg: "#18181b"
+      --term-fg: "#e4e4e7"
+      --term-dim: "#9c9ca6"
+      --term-ps: "#86c5b8"
+      --term-br: "#b79ce0"
+      --term-error: "#f2928a"
+      --term-ok: "#8fd0a3"
       --yn-glass-bg: var(--bg-page)
       --yn-composer-glass: var(--bg-raised)
       --yn-composer-focus-glass: var(--bg-raised)
@@ -638,11 +651,11 @@ pdl:
       --bg-bubble: "#1c1c1f"
       --fg-strong: "#ececee"
       --fg: "#dcdce0"
-      --fg-muted: "#8e8e97"
-      --fg-faint: "#71717a"
+      --fg-muted: "#9c9ca6"
+      --fg-faint: "#82828c"
       --fg-disabled: "#5c5c64"
-      --fg-muted-glass: "#8e8e97"
-      --fg-faint-glass: "#71717a"
+      --fg-muted-glass: "#9c9ca6"
+      --fg-faint-glass: "#82828c"
       --fg-disabled-glass: "#5c5c64"
       --ok: "#6fcf8b"
       --warn: "#f5b54a"
@@ -658,12 +671,13 @@ pdl:
       --name-4: "#c9c9cf"
       --name-5: "#c9c9cf"
       --name-6: "#c9c9cf"
-      --tint-1: "#27272b"
-      --tint-2: "#27272b"
-      --tint-3: "#27272b"
-      --tint-4: "#27272b"
-      --tint-5: "#27272b"
-      --tint-6: "#27272b"
+      --tint-1: "#a493c4"
+      --tint-2: "#86a8c9"
+      --tint-3: "#9cb082"
+      --tint-4: "#77b3af"
+      --tint-5: "#c2a677"
+      --tint-6: "#c797a8"
+      --g-av-bg: "#27272b"
       --d-hover: 6%
       --d-selected: 10%
       --d-inset: 5%
@@ -674,6 +688,8 @@ pdl:
       --glass-inline: var(--bg-group)
       --yn-blue: var(--accent)
       --g-chart-blue: "#2997ff"
+      --g-card-ring: none
+      --term-bg: "#0c0c0e"
       --yn-glass-bg: var(--bg-page)
       --yn-composer-glass: var(--bg-raised)
       --yn-composer-focus-glass: var(--bg-raised)

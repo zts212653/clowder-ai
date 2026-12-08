@@ -7,6 +7,9 @@
   "chat": {
     "older": {
       "done": ""
+    },
+    "sidebar": {
+      "groupFilter": "{0}"
     }
   },
   "threadSettings": {
@@ -45,6 +48,11 @@
   "wsOps": {
     "load": {
       "stale": "猫粮数据加载失败，下面显示的可能是过期数据。"
+    }
+  },
+  "settingsUi": {
+    "theme": {
+      "defaultReadSize": "15"
     }
   }
 }

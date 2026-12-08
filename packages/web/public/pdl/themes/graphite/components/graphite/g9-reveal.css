@@ -8,10 +8,11 @@
 
 @media (hover: hover) {
   /* ── 侧栏 ── */
-  /* 标题行上的操作；分组 / 标签筛选（正在筛选时一直在）；分组的条数和操作 */
-  .g-shell .nav-head > .btn,
+  /* 标题行上的「更多操作」（搜索是主操作，不藏）；分组 / 标签筛选（正在筛选时一直在）；
+     展开着的分组的条数和箭头（折叠着的分组一直带着条数和箭头：不然看不出这一行是收起来的、里面还有东西） */
+  .g-shell .nav-head > .btn:not([data-act="searchOpen"]),
   .g-shell .cafe-navbar,
-  .g-shell .nav .cafe-ghead :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav .cafe-ghead[aria-expanded="true"] :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .nav:hover .nav-head > .btn,
   .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
   .g-shell .nav:hover .cafe-navbar,
@@ -45,16 +46,26 @@
   /* ── 设置页和其它整页 ── */
   /* 说明用的问号：指到它所在的标题或那一行才出 */
   .g-shell .help-q { opacity: 0; transition: opacity var(--dur-fast); }
-  .g-shell :is(.page-head, .section-head, .row, .lr, .lr-section-label):hover .help-q { opacity: 1; }
+  .g-shell :is(.page-head, .section-head, .row, .lr, .lr-section-label):is(:hover, :focus-within) .help-q,
+  .g-shell .help-q:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
 
-  /* 页头的「更多操作」（加号、探测这类主操作不藏） */
-  .g-shell .page-head .page-actions > [data-act="menu"] { opacity: 0; transition: opacity var(--dur-fast); }
+  /* 页头的「更多操作」：旁边有加号、探测这类主操作时才藏。它是页头唯一的按钮时不藏——
+     Skill、MCP、插件扩展这几页的「添加 / 安装」只在这个菜单里 */
+  .g-shell .page-head .page-actions > [data-act="menu"]:not(:only-child) { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .page-head:hover .page-actions > [data-act="menu"],
   .g-shell .page-head .page-actions > [data-act="menu"]:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
 
-  /* 只读配置行的「只读 / 需重启」：值一直在，这两个标记指到那一行才出（这一组的说明里已经讲过） */
-  .g-shell .row-trail > :is(.sys-v, .status) ~ .status { opacity: 0; transition: opacity var(--dur-fast); }
-  .g-shell .row:hover > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
+  /* 只读配置行的「只读 / 需重启」：值一直在，这两个标记指到那一行才出（这一组的说明里已经讲过）。
+     标记排到值的前面：值始终贴着右边、和别的卡片对齐，标记出现时不挤它 */
+  .g-shell .row-trail > :is(.sys-v, .status) ~ .status { order: -1; opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .row:is(:hover, :focus-within) > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
+
+  /* ── 工作台首页 ── */
+  /* 入口卡片只留图标和名字；那句说明指到卡片时在它下面出来（不占位置，卡片因此矮一截） */
+  .g-shell .yn-empty-item { position: relative; }
+  .g-shell .yn-empty-item .yn-empty-desc { position: absolute; z-index: var(--z-raised); top: calc(100% + 4px); left: 0; box-sizing: border-box; max-width: 100%; padding: 4px 8px; border-radius: var(--r-s);
+    background: var(--bg-raised); box-shadow: var(--yn-shadow-pill); color: var(--fg-muted); white-space: normal; text-align: left; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast); }
+  .g-shell .yn-empty-item:is(:hover, :focus-visible) .yn-empty-desc { opacity: 1; }
 
   /* 可排序的行：拖动手柄 */
   .g-shell .lr .lr-grip { opacity: 0; transition: opacity var(--dur-fast); }

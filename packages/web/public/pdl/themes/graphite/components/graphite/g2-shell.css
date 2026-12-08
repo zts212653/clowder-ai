@@ -1,7 +1,8 @@
 /* 石墨 · 外壳：侧栏、对话行、主区顶栏（常态隐藏、悬停才出的那些在 g9-reveal.css） */
 
-/* 侧栏和主区之间只隔一条细线 */
-.g-shell .nav { background: var(--bg-nav); box-shadow: 1px 0 0 var(--line); }
+/* 侧栏和主区之间只隔一条细线（窄屏上侧栏是浮在内容上面的抽屉，用默认的投影，不用这条线） */
+.g-shell .nav { background: var(--bg-nav); }
+@media (min-width: 961px) { .g-shell .nav { box-shadow: 1px 0 0 var(--line); } }
 
 /* 没有窄栏时的排版。默认主题有三处写死了「最左边有一条窄栏」，石墨的布局树里没有它，不改的话主区会被排进那一列窄的： */
 /* 1. 桌面上收起侧栏：只剩主区一列 */
@@ -16,8 +17,11 @@
 @media (max-width: 640px) {
   .g-shell.app, .g-shell.app.no-nav { grid-template-columns: minmax(0, 1fr); }
   .g-shell .split.has-panel .panel, .g-shell .split.wide .panel { width: 100vw; }
-  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像 */
+  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像，在跑的那只头像外面加一圈信号色（不然这一屏看不出有猫在跑）；
+     中间那段弹性空白让给标题 */
   .g-shell .chat-head .cafe-people > .cafe-ellip { display: none; }
+  .g-shell .chat-head .cafe-people .avatar[data-live] { outline: 1.5px solid var(--info); outline-offset: 1px; }
+  .g-shell .chat-head > .cells-flex { flex-grow: 0; }
 }
 
 /* 页头里把侧栏叫回来的两个按钮（g1-navback.js 加的，带 .g-navback）：只在主区的页面上出现，工作台和弹窗里的页头不带。
@@ -33,11 +37,16 @@
 .g-shell .nav-item { height: 30px; border-radius: 7px; font-size: var(--fs-s); color: var(--fg); }
 .g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) { font-weight: 500; }
 
+/* 筛选条平时是空着的一段（悬停才出，见 g9-reveal.css），正好把上面的入口和下面的对话列表隔开。
+   留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧） */
+.g-shell .cafe-navbar { padding-top: 4px; }
+
 /* 分组标题：小字、不抢；下面不画横线 */
 .g-shell .nav .cafe-ghead > .cafe-gbtn { border-bottom: 0; }
 .g-shell .nav .cafe-ghead .n { font-size: var(--fs-xs); font-weight: 500; color: var(--fg-faint); }
 /* 有名字的分组不带图标；没名字的那组（不属于任何项目）留着图标，不然这一行是空的 */
 .g-shell .nav .cafe-ghead .cafe-glead:has(.n:not(:empty)) > svg { display: none; }
+.g-shell .nav .cafe-ghead .cafe-glead > svg { color: var(--fg-faint); }
 
 /* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
 .g-shell .nav .cafe-trow { border-radius: 7px; }
@@ -55,8 +64,12 @@
 .g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) > .lr-head::before { content: ""; position: absolute; left: 8px; top: 50%; translate: 0 -50%; border-radius: 50%; pointer-events: none; }
 .g-shell .nav .cafe-trow:has(.yn-run-phrase) > .lr-head::before { width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
 .g-shell .nav .cafe-trow:has(.yn-trow-pending):not(:has(.yn-run-phrase)) > .lr-head::before { left: 10px; width: 6px; height: 6px; background: var(--warn); }
-.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) .lr-pin { opacity: 0; }
+/* 行首那一格平时画状态；指到这一行、或键盘走进这一行时，让给置顶按钮（不指的时候按钮点不到，免得点行首误触） */
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):not(:hover, :focus-within) .lr-pin { opacity: 0; pointer-events: none; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):is(:hover, :focus-within) > .lr-head::before { opacity: 0; }
 .g-shell .nav .cafe-trow .badge.count { background: none; color: var(--fg-faint); font-weight: 400; padding: 0; }
+/* 行尾的数字是「几件事等你决定」时用警示色：这条对话正在跑、行首画着转圈的时候，等你决定也还看得见 */
+.g-shell .nav .cafe-trow:has(.yn-trow-pending) .badge.count { color: var(--warn); font-weight: 500; }
 @keyframes g-spin { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { .g-shell .nav .cafe-trow > .lr-head::before { animation: none; } }
 
@@ -70,4 +83,9 @@
 
 /* 待办的入口从窄栏底部挪到了侧栏上面：浮层改成贴着入口往下展开（默认是往上） */
 /* （浮层画在 .app 外面，前缀用根节点上的 data-look） */
-:root[data-look="graphite"] .inbox { position-area: right span-bottom; }
+/* 高度：默认按「往上展开」算好了一个固定值，往下展开时会一直顶到窗口底边。限在入口以下那一段里，底下留一段边距 */
+:root[data-look="graphite"] .inbox { position-area: right span-bottom; max-block-size: calc(100% - var(--sp-l)); }
+/* 手机宽度：入口在抽屉里，贴着入口摆会把浮层卡在抽屉上、右边和下边贴死。改成四边留白的整屏浮层 */
+@media (max-width: 640px) {
+  :root[data-look="graphite"] .inbox { position-area: none; inset: var(--sp-s); width: auto; height: auto; max-block-size: none; margin: 0; }
+}

@@ -9,6 +9,36 @@
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-weight: 400; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
 
+/* ── 悬停和键盘焦点的反馈 ── */
+/* 默认主题的图标按钮靠「悬停变成强调色」表达，又全局关掉了焦点框；石墨的强调色就是墨色，变了等于没变。
+   图标按钮悬停给一块底色，键盘走到的东西补一圈焦点环（输入框有自己的焦点样式，不重复） */
+:root[data-look="graphite"] .btn-icon:not([aria-pressed]):is(:hover, :focus-visible) { background: var(--bg-hover); }
+:root[data-look="graphite"] :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--focus); outline-offset: 1px; }
+:root[data-look="graphite"] :is(.lr-head, .nav-item, .cafe-ghead, .cafe-trow, .row):focus-visible { outline-offset: -2px; }
+
+/* ── 头像 ── */
+/* 一圈细线收边：底色很深或很浅的头像不会化进背景里 */
+:root[data-look="graphite"] .avatar[data-img] { outline: 1px solid var(--line); outline-offset: -1px; }
+/* 自带的八张照片底边和下面两角有抠图留下的痕迹（白边、一条身体的弧线）：放大一点、往下让，把那一圈裁到圆外面。
+   头顶到耳尖有余量，不伤耳朵。只管主题自带的照片，自己上传的头像不动 */
+:root[data-look="graphite"] .avatar[data-img][style*="/assets/portrait."]::before { background-size: 110%; background-position: 50% 20%; }
+
+/* ── 身份色 ── */
+/* 名字不上色：色板里六个名字色是同一种灰。消息刻度和回放时间线是靠颜色分辨「这一条是谁说的」，在那里改用六个色调 */
+:root[data-look="graphite"] :is(.cafe-mini, .rp-scrub) { --name-1: var(--tint-1); --name-2: var(--tint-2); --name-3: var(--tint-3); --name-4: var(--tint-4); --name-5: var(--tint-5); --name-6: var(--tint-6); }
+/* 六个色调留给标签。头像的底色也取它（没有图的头像是一个字加底色）：头像不上色，压回同一种灰 */
+:root[data-look="graphite"] .avatar { --tint-1: var(--g-av-bg); --tint-2: var(--g-av-bg); --tint-3: var(--g-av-bg); --tint-4: var(--g-av-bg); --tint-5: var(--g-av-bg); --tint-6: var(--g-av-bg); }
+
+/* ── 卡片 ── */
+/* 收边的取值在色板里（--g-card-ring，只有浅色有）。个人样式里开了「描边」的话用它自己的那一圈 */
+.g-shell:not(.t-lines) .group { box-shadow: var(--g-card-ring); }
+.g-shell:not(.t-lines) .group .group { box-shadow: none; }   /* 卡片里套的卡片不再描一圈 */
+
+/* ── 筛选胶囊 ── */
+/* 选中的那一个是实心的墨色（默认主题用蓝字浅蓝底；蓝跟了墨色之后只剩一点点灰度差，扫一眼分不出选的是哪个） */
+:root[data-look="graphite"] button.chip[aria-pressed="true"] { background: var(--accent); color: var(--fg-on-accent); box-shadow: none; }
+:root[data-look="graphite"] button.chip[aria-pressed="true"] > * { color: inherit; opacity: .7; }
+
 /* ── 列表 ── */
 /* 整张列表没有一行带行首图标时，不留那一格空白（默认留着是为了和带图标的行对齐）。
    前缀用根节点：待办浮层画在 .app 外面，里面「等你决定」那几行也是这种情况 */
@@ -16,16 +46,22 @@
 
 /* ── 设置页 ── */
 
-/* 主题页里在石墨下没有意义的两项不出现：
+/* 主题页里石墨没有的两项不出现：
    - 「布局：三栏 / 两栏」——石墨只有一条侧栏，没有窄栏可收；
-   - 「背景」——石墨不用壁纸，各个面都是不透明的，选了也看不见。 */
+   - 「背景」——石墨不用壁纸。
+   以前在别的主题下选过的两栏、壁纸不会带进来（g1-base.js 里拦掉了），所以这两项藏着不会留下改不回去的状态 */
 .g-shell .row.setting:has(#st-layout),
 .g-shell .section:has([data-change="bgPick"]) { display: none; }
 /* 「固定到窄栏」同理（菜单画在 .app 外面） */
 :root[data-look="graphite"] [data-act="rail"] { display: none; }
 /* 主题列表里石墨那一行的色点：包没有地方声明自己的颜色，列表给的是默认配色的强调色；用着石墨时改成墨色 */
-.g-shell .lr-head[data-id="pkg:graphite"] .theme-dot { --u-background: var(--accent) !important; }
+/* （在石墨下调一下字号这类个人样式，会自动复制出一份「石墨 2」并切过去：正在用的那一行也一样） */
+.g-shell :is(.lr-head[data-id="pkg:graphite"], .lr.selected > .lr-head[data-act="pdlThemeUse"]) .theme-dot { --u-background: var(--accent) !important; }
 
 /* ── 工作台 ── */
-/* 猫粮面板的 Token 趋势图：柱子是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明） */
-.g-shell .group.bars { --yn-blue: var(--g-chart-blue); }
+/* 猫粮面板里的图：柱子和比例条是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明）。
+   「高频工具」的图例写着「蓝 原生 / 黄 扩展」，条和「原生」的标记都得真是蓝的 */
+.g-shell :is(.group.bars, #yn-sec-top-tools) { --yn-blue: var(--g-chart-blue); }
+.g-shell #yn-sec-top-tools { --info: var(--g-chart-blue); }
+/* 各账号的猫粮：用量正常不是需要提醒的状态，百分比前面的点用中性色，只让偏紧的那几个亮出警示色 */
+.g-shell :is(#yn-sec-monitored, #yn-sec-standby) { --info: var(--fg-faint); }

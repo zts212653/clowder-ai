@@ -7,6 +7,14 @@
   "chat": {
     "older": {
       "done": ""
+    },
+    "sidebar": {
+      "groupFilter": "{0}"
+    }
+  },
+  "settingsUi": {
+    "theme": {
+      "defaultReadSize": "15"
     }
   }
 }
