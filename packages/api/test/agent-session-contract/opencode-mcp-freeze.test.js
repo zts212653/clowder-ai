@@ -282,7 +282,10 @@ for (const status of ['completed', 'failed']) {
         assert.match(event.evidenceRef, /msg_f306$/);
         assert.deepEqual(observed, [event]);
       } else {
-        await assert.rejects(withJob(request.invocationId, () => compact(request)), /did not complete/);
+        await assert.rejects(
+          withJob(request.invocationId, () => compact(request)),
+          /did not complete/,
+        );
         assert.deepEqual(observed, []);
       }
       const calls = await readCalls();
