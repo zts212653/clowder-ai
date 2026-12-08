@@ -201,9 +201,9 @@ test('a registered V2 adapter answers in a fresh owned process using the separat
     },
   });
   assert.equal(undeclared.isolatedText, undefined);
-  assert.equal(undeclared.workspace, undefined);
+  assert.equal(undeclared.workspaceRead, undefined);
   assert.ok(host.isolatedText);
-  assert.ok(host.workspace);
+  assert.ok(host.workspaceRead);
   assert.deepEqual(await host.isolatedText.listEligibleMemberIds(), [catId]);
   const cancelled = AbortSignal.abort();
   assert.deepEqual(await host.isolatedText.run({ catId, text: 'stopped' }, cancelled), { status: 'unavailable' });

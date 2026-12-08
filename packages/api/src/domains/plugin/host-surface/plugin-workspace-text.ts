@@ -3,9 +3,11 @@ import { WorkspaceContentSourceService } from '../../workspace/workspace-content
 import { resolveWorkspaceContentRoot } from '../../workspace/workspace-content-source-factory.js';
 import { currentPluginOwnerRequestContext } from '../carrier/plugin-owner-request-context.js';
 
+const textLimit = 16_384;
 const requestSchema = z.strictObject({
   worktreeId: z.string().min(1).max(256),
   path: z.string().min(1).max(2048),
+  maxBytes: z.number().int().positive().max(textLimit).optional(),
   expectedRevision: z
     .string()
     .regex(/^sha256:[a-f0-9]{64}$/)
@@ -30,11 +32,6 @@ export function createPluginWorkspaceTextHost(deps: {
   readonly assertCurrent: () => Promise<void>;
   readonly resolveWorktreeRoot?: typeof resolveWorkspaceContentRoot;
 }): PluginWorkspaceTextHost {
-  const source = new WorkspaceContentSourceService({
-    ownerUserId: deps.ownerUserId,
-    resolveWorktreeRoot: deps.resolveWorktreeRoot ?? resolveWorkspaceContentRoot,
-    maxBytes: 16_384,
-  });
   return Object.freeze<PluginWorkspaceTextHost>({
     async readText(unsafe, callerSignal) {
       const parsed = requestSchema.safeParse(unsafe);
@@ -42,7 +39,12 @@ export function createPluginWorkspaceTextHost(deps: {
       const owner = currentPluginOwnerRequestContext(deps.pluginInstanceId);
       if (owner?.userId !== deps.ownerUserId || !owner.requestIdentity || owner.operation !== 'write')
         return unavailable;
-      const { expectedRevision, ...locator } = parsed.data;
+      const { expectedRevision, maxBytes = textLimit, ...locator } = parsed.data;
+      const source = new WorkspaceContentSourceService({
+        ownerUserId: deps.ownerUserId,
+        resolveWorktreeRoot: deps.resolveWorktreeRoot ?? resolveWorkspaceContentRoot,
+        maxBytes,
+      });
       const assertCurrent = async () => {
         callerSignal?.throwIfAborted();
         await deps.assertCurrent();

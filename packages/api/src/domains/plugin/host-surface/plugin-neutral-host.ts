@@ -59,7 +59,7 @@ export interface PluginNeutralHost {
   readonly runtimeInfo?: { get(): Promise<PluginRuntimeInfo> };
   readonly memberSessions?: import('../member-sessions/host.js').PluginMemberSessionsHost;
   readonly isolatedText?: PluginIsolatedTextHost;
-  readonly workspace?: PluginWorkspaceTextHost;
+  readonly workspaceRead?: PluginWorkspaceTextHost;
   readonly collectiveMaterialSource?: CollectiveMaterialSourcePort;
   readonly collectiveArtifactOwner?: CollectiveArtifactOwnerPort;
   readonly members: PluginMembersHost;
@@ -160,7 +160,7 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
       : {}),
     ...(deps.workspaceOwnerUserId && declares('workspace-text')
       ? {
-          workspace: createPluginWorkspaceTextHost({
+          workspaceRead: createPluginWorkspaceTextHost({
             pluginInstanceId: deps.pluginInstanceId,
             ownerUserId: deps.workspaceOwnerUserId,
             assertCurrent: current,
