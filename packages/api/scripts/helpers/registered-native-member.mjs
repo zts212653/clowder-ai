@@ -105,7 +105,7 @@ export async function openRegisteredNativeMemberRuntime({
     if (ref && 'pluginId' in ref && officialFirstPartyPluginMetadata(ref)) refs.set(id, ref);
   }
   const codex = createCodexAppServerTransport();
-  const claude = createClaudeSdkTransport({ owner, mcpServerPath });
+  const claude = createClaudeSdkTransport({ owner });
   const bundled = await openBundledAgentRuntime({
     projectRoot,
     pluginIds: [...new Set([...refs.values()].map(({ pluginId }) => pluginId))],

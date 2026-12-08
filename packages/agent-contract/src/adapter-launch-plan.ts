@@ -55,11 +55,21 @@ export const agentAdapterLaunchPlanSchema = z
               .optional(),
             nativeSettings: z.literal(true).optional(),
             scopedWorkspaceRead: z.literal(true).optional(),
+            existingProfile: z.strictObject({
+              homeEnvironment: credentialName,
+              homeDirectory: packagePath,
+              profileFiles: z.array(packagePath).max(8),
+              userFiles: z.array(packagePath).max(8),
+              workspaceConfigDirectory: packagePath,
+              workspaceFiles: z.array(packagePath).max(8),
+              stateDirectory: planId,
+              allowLocalReader: z.literal(true).optional(),
+            }).optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.union([z.literal(true), planId]).optional(),
             messageImages: z.literal(true).optional(),
             workspaceInstructions: packagePath.optional(),
-            secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-plugin\.mjs$/.test(path)).optional(),
+            secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-(?:plugin|hook)\.mjs$/.test(path)).optional(),
             nativePathEnvironment: z
               .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))
               .max(8)
@@ -175,8 +185,8 @@ export const agentAdapterLaunchPlanSchema = z
     ({ action, executable, frozenStdin }) =>
       executable.source !== 'packageNode' ||
       !executable.nativeInput?.recordPreparedInput ||
-      (action === 'startTurn' && frozenStdin?.input === 'prompt'),
-    'Recording native input requires a frozen turn prompt',
+      (action === 'startTurn' && (!frozenStdin || frozenStdin.input === 'prompt')),
+    'Recording native input requires a turn process',
   )
   .refine(
     ({ action, executable }) =>

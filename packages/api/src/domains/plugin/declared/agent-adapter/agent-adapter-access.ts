@@ -300,7 +300,11 @@ export function createAgentAdapterV2Access(
             signal,
             activeWork ? { ...nativeRuntime, prepareActiveWorkContinuation: activeWork } : nativeRuntime,
           );
-          return runtime.invoke(instance.pluginInstanceId, agentAdapterActionName(declaration, entry, action), params, {
+          const input =
+            action === 'describe' && shipped && 'capabilities' in entry && entry.capabilities?.initialReadReceipt
+              ? { ...params, initialReadReceipt: true }
+              : params;
+          return runtime.invoke(instance.pluginInstanceId, agentAdapterActionName(declaration, entry, action), input, {
             signal,
             ...(ports ? { nativeRuntime: ports } : {}),
           });
@@ -485,7 +489,7 @@ export function createAgentAdapterV2Access(
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
               const historyScope = { ...scope, ...params };
-              let historyTransport = plannedTransport && nativeSession ? { transport } : sessionTransport;
+              let historyTransport = plannedTransport && nativeTransport ? { transport: nativeTransport } : sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
                 const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
                 const localSessions = client.success
@@ -582,7 +586,9 @@ export function createAgentAdapterV2Access(
                   portableRef: plannedTransport || !nativeTransport ? key : undefined,
                   applies: 'applies' in entry ? entry.applies : undefined,
                   declaresRemoteHttp: capabilities?.remoteHttp === true,
-                  negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
+                  negotiatesInitialReadReceipt:
+                    nativeTransport?.negotiatesInitialReadReceipt === true ||
+                    (shipped && capabilities?.initialReadReceipt === true),
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
                   acceptsNativeImages:

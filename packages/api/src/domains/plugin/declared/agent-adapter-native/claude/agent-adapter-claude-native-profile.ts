@@ -25,13 +25,23 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../../agent-adapter/agent-adapter-platform-process.js';
+import { inspectAgentExistingProfile } from '../../agent-adapter/agent-existing-profile-acl.js';
 import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
-import { claudeNativeWorkspaceSettings } from './agent-adapter-claude-native-acl.js';
 
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const samePath = (a: string, b: string) => pathsEqual(a, b);
+export function claudeNativeWorkspaceSettings(profile: string, cwd: string, allowLocalReader: boolean, signal?: AbortSignal) {
+  return inspectAgentExistingProfile({
+    profile,
+    profileFiles: [join(profile, 'settings.json'), join(profile, '.credentials.json'), join(profile, '.claude.json'), join(homedir(), '.claude.json')],
+    cwd,
+    workspaceConfigDirectory: '.claude',
+    workspaceFiles: ['settings.json', 'settings.local.json'],
+    allowLocalReader,
+  }, signal);
+}
 const systemKeys = [
   'SystemRoot',
   'WINDIR',

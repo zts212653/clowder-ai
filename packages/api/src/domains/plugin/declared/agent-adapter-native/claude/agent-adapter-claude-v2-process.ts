@@ -21,13 +21,11 @@ import {
 } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
-import { readVerifiedMessageImages } from '../../../../cats/services/agents/verified-message-image-input.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
 import {
   matchesRuntimeOfficialAgentProvider,
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import {
   createUnixProviderHost,
   hardenPrivateDirectory,
@@ -37,18 +35,6 @@ import {
 import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
-
-export async function readClaudeSdkImageBlocks(
-  input: NonNullable<AgentAdapterV2HostContext['nativeLaunch']>['messageImageInput'],
-  signal: AbortSignal,
-) {
-  if (!input) return;
-  const images = await readVerifiedMessageImages(input.images, signal, input.uploadDir, input.resolveTrustedImagePath);
-  return images.map(({ mimeType, bytes }) => ({
-    type: 'image' as const,
-    source: { type: 'base64' as const, media_type: mimeType, data: bytes.toString('base64') },
-  }));
-}
 
 export function hasClaudeSdkBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]): boolean {
   const ref = resolveRuntimeMemberSessionRef(member);

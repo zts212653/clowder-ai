@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
-import { powershellArgs } from '../../../../../utils/windows-job-native.js';
-import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-volume.js';
+import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../config/win32-fs-security.js';
+import { powershellArgs } from '../../../../utils/windows-job-native.js';
+import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-volume.js';
 
 const inspect = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -24,7 +23,7 @@ function Get-ProfileReader {
 using System;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-public static class ClaudeLocalProfileReader {
+public static class AgentLocalProfileReader {
   [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   static extern bool LookupAccountName(string server, string name, byte[] sid, ref uint sidLen,
     System.Text.StringBuilder domain, ref uint domainLen, out int use);
@@ -40,7 +39,7 @@ public static class ClaudeLocalProfileReader {
   }
 }
 '@
-    $script:profileReader = [ClaudeLocalProfileReader]::GetSid()
+    $script:profileReader = [AgentLocalProfileReader]::GetSid()
   }
   $script:profileReader
 }
@@ -145,12 +144,12 @@ try {
       if (-not $request.allowLocalReader) { throw 'Workspace replacement' }
       $script:needsLock = $true
     }
-    $configuration = [IO.Path]::Combine($workspace.FullName, '.claude')
+    $configuration = [IO.Path]::Combine($workspace.FullName, $request.workspaceConfigDirectory)
     $dir = Get-AclMetadata $configuration $true $true
     if ($entry.outside -band 0xD0156) { $writable = $true }
     if ($null -ne $dir) {
       if ($dir.owner -notin $trusted -or ($dir.outside -band 0xD0156)) { $writable = $true }
-      foreach ($file in @('settings.json', 'settings.local.json')) {
+      foreach ($file in $request.workspaceFiles) {
         $settings = Get-AclMetadata ([IO.Path]::Combine($configuration, $file)) $false $true
         if ($null -ne $settings) {
           $hasSettings = $true
@@ -168,11 +167,22 @@ try {
 }
 `;
 
-async function inspectPosixWorkspaceSettings(
-  profile: string,
-  profileFiles: readonly string[],
-  cwd: string,
-): Promise<'user' | 'user,project,local' | 'profile_not_private' | 'workspace_unsafe'> {
+type ProfileInspection = {
+  profile: string;
+  profileFiles: readonly string[];
+  cwd: string;
+  workspaceConfigDirectory: string;
+  workspaceFiles: readonly string[];
+  allowLocalReader: boolean;
+};
+
+async function inspectPosixWorkspaceSettings({
+  profile,
+  profileFiles,
+  cwd,
+  workspaceConfigDirectory,
+  workspaceFiles,
+}: ProfileInspection): Promise<'user' | 'user,project,local' | 'profile_not_private' | 'workspace_unsafe'> {
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
   const checkAncestors = async (target: string): Promise<boolean> => {
     let dir = dirname(target);
@@ -230,15 +240,15 @@ async function inspectPosixWorkspaceSettings(
       if (!entry.isDirectory() || entry.isSymbolicLink()) return 'workspace_unsafe';
       if (uid !== undefined && entry.uid !== 0 && entry.uid !== uid) return 'workspace_unsafe';
       if ((entry.mode & 0o022) !== 0) writable = true;
-      const claudeDir = join(scope, '.claude');
-      const dirInfo = await lstat(claudeDir).catch(() => undefined);
+      const configuration = join(scope, workspaceConfigDirectory);
+      const dirInfo = await lstat(configuration).catch(() => undefined);
       if (dirInfo) {
         if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return 'workspace_unsafe';
         if ((uid !== undefined && dirInfo.uid !== 0 && dirInfo.uid !== uid) || (dirInfo.mode & 0o022) !== 0) {
           writable = true;
         }
-        for (const name of ['settings.json', 'settings.local.json']) {
-          const settingsInfo = await lstat(join(claudeDir, name)).catch(() => undefined);
+        for (const name of workspaceFiles) {
+          const settingsInfo = await lstat(join(configuration, name)).catch(() => undefined);
           if (settingsInfo) {
             if (!settingsInfo.isFile()) return 'workspace_unsafe';
             hasSettings = true;
@@ -259,22 +269,11 @@ async function inspectPosixWorkspaceSettings(
   }
 }
 
-/** Metadata only. This policy is confined to the pinned native Claude profile lease. */
-export async function claudeNativeWorkspaceSettings(
-  profile: string,
-  cwd: string,
-  allowLocalReader: boolean,
-  signal?: AbortSignal,
-) {
-  const profileFiles = [
-    join(profile, 'settings.json'),
-    join(profile, '.credentials.json'),
-    join(profile, '.claude.json'),
-    join(homedir(), '.claude.json'),
-  ];
+/** Inspect ownership, write access and links without opening the configured files. */
+export async function inspectAgentExistingProfile(input: ProfileInspection, signal?: AbortSignal) {
   if (process.platform !== 'win32') {
     signal?.throwIfAborted();
-    return inspectPosixWorkspaceSettings(profile, profileFiles, cwd);
+    return inspectPosixWorkspaceSettings(input);
   }
   const policy = await new Promise<string>((resolve) => {
     const child = execFile(
@@ -288,7 +287,7 @@ export async function claudeNativeWorkspaceSettings(
       },
     );
     child.stdin?.on('error', () => {});
-    child.stdin?.end(JSON.stringify({ profile, profileFiles, cwd, allowLocalReader }));
+    child.stdin?.end(JSON.stringify(input));
   });
   signal?.throwIfAborted();
   if (policy === 'workspace_unsafe' || policy === 'profile_not_private' || policy === 'profile_acl_probe_timeout')
@@ -297,7 +296,7 @@ export async function claudeNativeWorkspaceSettings(
     return 'profile_acl_probe_failed';
   try {
     const files = await Promise.all(
-      profileFiles.map((file) =>
+      input.profileFiles.map((file) =>
         lstat(file).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error;
         }),

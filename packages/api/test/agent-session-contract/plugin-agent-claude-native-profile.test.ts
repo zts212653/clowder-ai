@@ -12,7 +12,7 @@ import { buildClaudeCompactionLaunchPlan } from '../../src/domains/cats/services
 import { captureMemberExecutionPreferences } from '../../src/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { claudeSessionTranscriptPath } from '../../src/domains/cats/services/session/import/claude-transcript-path.js';
 import { resolveClaudeExecutable } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
-import { claudeNativeWorkspaceSettings } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
+import { claudeNativeWorkspaceSettings } from '../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
 import {
   type ClaudeNativeProfileRequest,
   claudeNativeLoginMethod,
@@ -252,7 +252,7 @@ test('native login admission ties the original CLI login to the exact physical c
 test('native profile transport requires the verified Claude SDK archive', () => {
   const { admission, declaration } = officialAgentArchiveFixture('official.agent-claude-code', 'claude-sdk');
   const invoke = async () => assert.fail('Detection must not execute the worker');
-  const resolve = createClaudeSdkTransport({ owner: execution.userId, mcpServerPath: 'C:/unused/mcp.js' });
+  const resolve = createClaudeSdkTransport({ owner: execution.userId });
   assert.equal(resolve(admission, declaration, invoke)?.windowsProviderHosts, true);
   for (const provenance of [
     { kind: 'local-directory' as const },
@@ -678,183 +678,5 @@ test(
     grant(h.root, '*S-1-5-11:(WDAC)');
     await assert.rejects(prepareClaudeNativeProfileLease(h.options, h.fake, signal), /not private/);
     assert.equal(h.requests.length, 0);
-  },
-);
-
-test('an implicit official SDK role reaches the native profile L0 gate without granting a process', async (t) => {
-  const catId = createCatId('implicit-native-claude-sdk-fixture');
-  const previous = catRegistry.getAllConfigs();
-  t.after(() => {
-    catRegistry.reset();
-    for (const [id, saved] of Object.entries(previous)) catRegistry.register(id, saved);
-  });
-  const role = {
-    id: catId,
-    displayName: 'Fixture native Claude',
-    color: '#aabbcc',
-    clientId: 'anthropic',
-    carrier: 'sdk',
-    configurationSource: 'native_tool',
-    defaultModel: 'opus',
-    mcpSupport: false,
-  } as CatConfig;
-  const cwd = process.cwd();
-  const mcpServerPath = join(cwd, '../mcp-server/dist/index.js');
-  const transport = nativeProfileTransport.createClaudeNativeProfileTurnTransport(
-    async () => assert.fail('no Worker action before successful authorisation'),
-    { owner: execution.userId, mcpServerPath },
-  );
-  const job: WindowsProviderHostScope = {
-    execution: { ...execution, catId },
-    async take() {
-      assert.fail('no native host before successful authorisation');
-    },
-    async close() {
-      return true;
-    },
-    clearEvidence() {},
-  };
-  const open = (saved: CatConfig) =>
-    bindWindowsProviderHostScope(async function* () {
-      yield await transport.open({ sessionId: execution.invocationId, cwd }, signal, {
-        action: 'openSession',
-        roleId: catId,
-        invocationId: execution.invocationId,
-        cwd,
-        toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
-        nativeLaunch: {
-          catId,
-          durableSessionId: 'fixture-durable-session',
-          projectRoot: cwd,
-          workingDirectory: cwd,
-          executionPreferences: captureMemberExecutionPreferences(catId, saved),
-          claudeNativeProfile: {},
-          unsupportedFeatures: false,
-        },
-      });
-    }, job).next();
-
-  catRegistry.register(catId, role);
-  await assert.rejects(open(role), /Frozen L0 input is required/);
-  for (const agentProvider of [null, 'plugin:official.agent-claude-code/claude-code']) {
-    role.agentProvider = agentProvider;
-    await assert.rejects(open(role), /saved role or frozen execution coordinates are unavailable/);
-  }
-});
-
-test(
-  'ordinary Claude V2 admits the frozen compaction plan, member L0 and MCP',
-  { skip: process.platform !== 'win32' || !executable || !bundle, timeout: 90_000 },
-  async (t) => {
-    const h = await fixture(t, 'user-settings');
-    const { default: plugin } = await import(pathToFileURL(bundle!).href);
-    const installed = await plugin.create().start();
-    t.after(installed.stop);
-    const catId = createCatId(execution.catId);
-    const previous = catRegistry.getAllConfigs();
-    t.after(() => {
-      catRegistry.reset();
-      for (const [id, saved] of Object.entries(previous)) catRegistry.register(id, saved);
-    });
-    const role = {
-      id: catId,
-      displayName: 'Fixture native Claude',
-      color: '#aabbcc',
-      clientId: 'anthropic',
-      carrier: 'sdk',
-      configurationSource: 'native_tool',
-      defaultModel: 'opus',
-      mcpSupport: true,
-      cli: { command: executable },
-    } as CatConfig;
-    catRegistry.register(catId, role);
-    const path = join(h.state, 'credentials.json');
-    const mcpServerPath = join(process.cwd(), '../mcp-server/dist/index.js');
-    const plan = buildClaudeCompactionLaunchPlan();
-    assert.ok(plan.ready);
-    const preparation = nativeProfileTransport.claudeNativeMemberPreparation?.(catId, mcpServerPath);
-    const captured = await preparation?.nativePreparation.captureInvocationOptions?.({
-      workingDirectory: h.cwd,
-      mcpSupport: true,
-    });
-    const l0 = freezeL0Input({
-      schemaVersion: 1,
-      compilerVersion: 'member-l0/v1',
-      catId,
-      projection: 'owner',
-      template: 'Frozen Claude role identity',
-      sections: {},
-      variables: {},
-    });
-    const paramsSeen: Record<string, unknown>[] = [];
-    const transport = nativeProfileTransport.createClaudeNativeProfileTurnTransport(
-      async (action, params, signal, nativeRuntime) => {
-        paramsSeen.push(params);
-        return installed.actions['claude-sdk.' + action](params, { signal, nativeRuntime });
-      },
-      { owner: execution.userId, mcpServerPath },
-    );
-    const provider = createAgentAdapterSessionProvider(
-      {
-        invoke: async (action, params, signal, context) => {
-          if (action === 'describe') return installed.actions['claude-sdk.describe']();
-          if (action === 'openSession') return transport.open(params, signal!, context);
-          throw new Error('Unexpected action ' + action);
-        },
-        catId,
-      },
-      signal,
-      { declaresInput: true },
-    );
-    const hostOptions = {
-      invocationId: execution.invocationId,
-      hostSessionId: h.options.durableSessionId,
-      workingDirectory: h.cwd,
-      executionAccountProjectRoot: h.cwd,
-      executionPreferences: captureMemberExecutionPreferences(catId, role),
-      frozenL0Input: l0,
-      compactionLaunchPlan: plan,
-      callbackEnv: { CAT_CAFE_CREDENTIAL_FILE: path, CAT_CAFE_CAT_ID: catId },
-      ...captured,
-    };
-    const scoped = bindWindowsProviderHostScope(async function* () {
-      yield await provider.openSession(
-        {
-          sessionId: execution.invocationId,
-          cwd: h.cwd,
-          model: 'opus',
-          instructions: 'must be replaced by frozen L0',
-          hostOptions,
-        },
-        signal,
-      );
-    }, h.fake);
-    t.after(() => transport.release(execution.invocationId));
-    const { value: opened } = await scoped.next();
-    assert.deepEqual(opened, { ok: true, binding: { state: 'pending_first_input' } });
-    assert.equal(preparation?.nativePreparation.injectsL0Natively?.(), true);
-    assert.ok(captured?.frozenNativeMcpConfig);
-    assert.deepEqual(
-      await preparation?.nativePreparation.captureInvocationOptions?.({
-        workingDirectory: h.cwd,
-        mcpSupport: false,
-      }),
-      {},
-    );
-    assert.equal(paramsSeen.length, 1);
-    assert.equal(paramsSeen[0]?.instructions, 'Frozen Claude role identity');
-    assert.ok(!JSON.stringify(paramsSeen[0]).includes(plan.preCompactCommand));
-    const launch = paramsSeen[0]?.nativeProfileLaunch as {
-      mcpEnabled: boolean;
-      permissionMode: string;
-      settingsPath: string;
-    };
-    assert.equal(launch.mcpEnabled, true);
-    assert.equal(launch.permissionMode, 'bypassPermissions');
-    const settings = JSON.parse(await readFile(launch.settingsPath, 'utf8'));
-    assert.equal(settings.hooks.PreCompact[0].hooks[0].command, plan.preCompactCommand);
-    assert.equal(settings.hooks.SessionStart[0].hooks[0].command, plan.sessionStartCommand);
-    assert.ok(settings.hooks.PreToolUse.some((entry: { matcher: string }) => entry.matcher === 'Bash'));
-    assert.ok(settings.hooks.PostToolUse.some((entry: { matcher: string }) => entry.matcher === 'Bash'));
   },
 );

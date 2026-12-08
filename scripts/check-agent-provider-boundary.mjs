@@ -25,7 +25,6 @@ const existingNativeLaunchModules = new Set([
   'agent-adapter-platform-process.ts',
   'claude/agent-adapter-claude-catalog-settings.ts',
   'claude/agent-adapter-claude-executable.ts',
-  'claude/agent-adapter-claude-native-acl.ts',
   'claude/agent-adapter-claude-native-profile-transport.ts',
   'claude/agent-adapter-claude-native-profile.ts',
   'claude/agent-adapter-claude-sdk-transport.ts',

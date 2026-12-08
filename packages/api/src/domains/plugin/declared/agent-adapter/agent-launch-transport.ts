@@ -17,10 +17,12 @@ import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/inv
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
+import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { findGitBashPath } from '../../../../utils/cli-spawn-win.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
+import { windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
 import { currentAcpMcpServers, materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
   materializeProviderMcpConfig,
@@ -36,6 +38,7 @@ import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { startAgentApprovalBridge } from './agent-approval-bridge.js';
+import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
 import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
@@ -327,6 +330,9 @@ export function createAgentLaunchTransport({
             profileHome: sessionHome,
             ...(assetPaths ? { nativeAssets: assetPaths } : {}),
             ...(workspaceRead ? { workspaceRead: true as const } : {}),
+            ...(scopedPlans.some(({ executable }) =>
+              executable.source === 'packageNode' && executable.nativeInput?.existingProfile,
+            ) ? { existingProfile: true as const } : {}),
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
@@ -379,6 +385,7 @@ export function createAgentLaunchTransport({
               profileLease,
               runDirectory,
               nativeSettings,
+              existingProfile,
             },
             runHome,
             profileHome,
@@ -497,6 +504,53 @@ export function createAgentLaunchTransport({
                   if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
                 }
               })());
+            let existingProfileScope;
+            if (existingProfile) {
+              if (accountMode !== 'native' || !profileProjectRoot || !profileOwner?.userId || !profileOwner.threadId || !roleId)
+                throw new HostProviderLaunchRejected('Agent existing profile has no local owner');
+              const selected =
+                context.accountEnv?.[existingProfile.homeEnvironment] ??
+                process.env[existingProfile.homeEnvironment] ??
+                join(hostHome, existingProfile.homeDirectory);
+              const project = await validateProjectPath(profileProjectRoot);
+              if (!project || !pathsEqual(project, profileProjectRoot) || !isAbsolute(selected) ||
+                  !(await lstat(selected)).isDirectory() || !pathsEqual(selected, await realpath(selected)))
+                throw new HostProviderLaunchRejected('Agent existing profile is outside the physical scope');
+              const policy = await inspectAgentExistingProfile({
+                profile: selected,
+                profileFiles: [
+                  ...existingProfile.profileFiles.map((path) => join(selected, path)),
+                  ...existingProfile.userFiles.map((path) => join(hostHome, path)),
+                ],
+                cwd: workspace,
+                workspaceConfigDirectory: existingProfile.workspaceConfigDirectory,
+                workspaceFiles: existingProfile.workspaceFiles,
+                allowLocalReader: existingProfile.allowLocalReader === true,
+              }, processSignal);
+              if (policy !== 'user,project,local' && policy !== 'user' && policy !== 'user_locked')
+                throw new HostProviderLaunchRejected(`Agent existing profile inspection rejected launch (${policy})`);
+              const stateRoot = await realpath(resolveCatCafeDataRoot());
+              const ownership = join(stateRoot, existingProfile.stateDirectory);
+              if (process.platform === 'win32') createWin32PrivateDirectory(ownership);
+              else await mkdir(ownership, { recursive: true, mode: 0o700 });
+              if (!pathsEqual(ownership, await realpath(ownership)) || !isPrivateDirectorySecure([ownership]))
+                throw new HostProviderLaunchRejected('Agent existing profile ownership directory is unsafe');
+              const lockedWorkspace = policy === 'user_locked' ? windowsWorkingDirectory(workspace) : undefined;
+              const lockedProject = lockedWorkspace && !pathsEqual(project, workspace)
+                ? windowsWorkingDirectory(project)
+                : undefined;
+              existingProfileScope = {
+                path: selected,
+                policy,
+                ownership,
+                owner: profileOwner.userId,
+                thread: profileOwner.threadId,
+                project,
+                durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
+                lockedWorkspace,
+                lockedProject,
+              };
+            }
             const metadata = {
               messageImagePaths,
               nativeEnvironment,
@@ -520,6 +574,7 @@ export function createAgentLaunchTransport({
               hostHome,
               hostRuntimeRoot,
               ...(managedProfile?.legacyAccount && { accountMode }),
+              ...(existingProfileScope && { existingProfile: existingProfileScope }),
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:
@@ -631,16 +686,25 @@ export function createAgentLaunchTransport({
           const active = processes.get(sessionId) ?? new Set<AgentAdapterProcess>();
           active.add(child);
           processes.set(sessionId, active);
+          if (!needsRecord) return child;
           const writeFrozenInput = child.writeFrozenInput;
-          return needsRecord && writeFrozenInput
-            ? {
-                ...child,
-                async writeFrozenInput() {
-                  if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
-                  await writeFrozenInput();
-                },
-              }
-            : child;
+          if (!writeFrozenInput) {
+            const process = child;
+            return {
+              ...process,
+              async write(chunk) {
+                if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
+                await process.write(chunk);
+              },
+            };
+          }
+          return {
+            ...child,
+            async writeFrozenInput() {
+              if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
+              await writeFrozenInput();
+            },
+          };
         },
       });
     } catch (error) {

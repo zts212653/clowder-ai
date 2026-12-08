@@ -11,10 +11,7 @@ import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archi
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
-import {
-  createClaudeNativeProfileTurnTransport,
-  runClaudeNativeCompaction,
-} from './agent-adapter-claude-native-profile-transport.js';
+import { runClaudeNativeCompaction } from './agent-adapter-claude-native-profile-transport.js';
 import {
   claudeNativeForkFor,
   grantClaudeLocalSessions,
@@ -96,13 +93,9 @@ function claudeNativeCompactFor(
 }
 
 /** The package owns the SDK; the Host only vets the configured role and one native spawn. */
-export function createClaudeSdkTransport(nativeProfile?: {
-  owner: string;
-  mcpServerPath: string;
-}): ResolveAgentAdapterV2Transport {
+export function createClaudeSdkTransport(nativeProfile?: { owner: string }): ResolveAgentAdapterV2Transport {
   return (admission, declaration, invokeModule) => {
     if (!isVerifiedAgentArchive(admission, declaration, claudeV2CanaryRoleRef)) return;
-    const profile = nativeProfile ? createClaudeNativeProfileTurnTransport(invokeModule, nativeProfile) : undefined;
     const transport: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>> = async (
       action,
       params,
@@ -113,23 +106,12 @@ export function createClaudeSdkTransport(nativeProfile?: {
         case 'describe':
           return invokeModule(action, { initialReadReceipt: true }, signal);
         case 'openSession':
-          if (profile && context?.nativeLaunch?.claudeNativeProfile) return profile.open(params, signal, context);
           rejected('session requires an admitted launch plan');
         case 'startTurn':
-          if (profile && context?.nativeLaunch?.claudeNativeProfile) return profile.turn(params, signal, context);
           rejected('turn requires an admitted launch plan');
         case 'input':
           if (Array.isArray(params.images) && params.images.length)
             return { status: 'rejected', reason: 'invalid_input' };
-          break;
-        case 'release':
-          if (typeof params.sessionId === 'string' && profile) {
-            try {
-              return await invokeModule(action, params, signal);
-            } finally {
-              await profile.release(params.sessionId);
-            }
-          }
           break;
         case 'detect':
           return invokeModule(action, params, signal, { inspect: inspectClaudeExecutable });
@@ -149,7 +131,7 @@ export function createClaudeSdkTransport(nativeProfile?: {
               'catalog',
               {
                 requestId,
-                cwd: profile ? privateCwd : workspace,
+                cwd: nativeProfile ? privateCwd : workspace,
                 ...(typeof params.model === 'string' && { requestedModel: params.model }),
                 ...configuration,
               },

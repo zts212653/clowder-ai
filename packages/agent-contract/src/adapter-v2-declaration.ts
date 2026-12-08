@@ -252,6 +252,7 @@ const adapterEntry = z
         scopedMemberAcp: z.literal(true).optional(),
         nativeOutputSignatures: z.boolean().optional(),
         staleIdentityRequiresHistory: z.literal(true).optional(),
+        initialReadReceipt: z.literal(true).optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),

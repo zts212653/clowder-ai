@@ -21,6 +21,7 @@ export const agentAdapterPreparedInputSchema = z.strictObject({
     .max(256 * 1024)
     .optional(),
   declaredServerNames: z.array(z.string().min(1).max(256)).max(256).optional(),
+  readOnly: z.literal(true).optional(),
 });
 
 export type AgentAdapterOriginalPreferences =
@@ -273,6 +274,7 @@ export interface AgentAdapterNativeRuntime {
     cwd?: string;
     profileHome?: string;
     workspaceRead?: true;
+    existingProfile?: true;
     nativeAssets?: Readonly<Record<string, string>>;
     roleId?: string;
     model?: string;

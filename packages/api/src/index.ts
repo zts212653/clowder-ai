@@ -5822,10 +5822,7 @@ async function initializeApi(
     resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
     memoryServices.dataDir,
   ].filter((path): path is string => Boolean(path && path !== ':memory:'));
-  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport({
-    owner: privateUserId,
-    mcpServerPath: claudeNativeMcpServerPath,
-  });
+  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport({ owner: privateUserId });
   const resolveRemoteAdapterTransport = createAgentAdapterRemoteTransportResolver({
     resolveRoleBinding(roleId) {
       const config = catRegistry.tryGet(roleId)?.config;

@@ -797,7 +797,7 @@ export function createAgentAdapterSessionProvider(
                   model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
                   reasoningEffort:
                     (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined,
-                  ...(input.invocation.toolExecutionPolicy?.mode === 'read_only'
+                  ...(facts?.readOnly || input.invocation.toolExecutionPolicy?.mode === 'read_only'
                     ? { toolExecutionPolicy: 'read_only' as const }
                     : {}),
                 },
