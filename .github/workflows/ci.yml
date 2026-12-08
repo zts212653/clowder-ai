@@ -601,6 +601,13 @@ jobs:
   dir-size:
     name: Directory Size Guard
     runs-on: ubuntu-latest
+    env:
+      CAT_CAFE_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/check-dir-size.sh
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test scripts/check-dir-size.test.mjs && bash scripts/check-dir-size.sh

@@ -98,7 +98,7 @@
     "test": "pnpm -r --workspace-concurrency=1 --if-present run test",
     "test:api:redis": "pnpm --filter @cat-cafe/api run test:redis",
     "test:api:redis:repeat": "pnpm --filter @cat-cafe/api run test:redis:repeat",
-    "check:dir-size": "bash scripts/check-dir-size.sh",
+    "check:dir-size": "node --test scripts/check-dir-size.test.mjs && node scripts/check-dir-size.mjs",
     "check:deps": "depcruise packages/api/src packages/shared/src --config .dependency-cruiser.cjs",
     "check:lockfile": "pnpm install --frozen-lockfile",
     "check:daemon-lifecycle": "node --test --test-concurrency=1 scripts/daemon-state.test.mjs scripts/daemon-state-timezone.test.mjs scripts/daemon-identity-argv.test.mjs scripts/daemon-lifecycle-contract.test.mjs scripts/daemon-stop-operation.test.mjs scripts/lib/self-host-guard.test.mjs",
