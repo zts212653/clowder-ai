@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDirectAgentCarrierSession } from '../../../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../../../../dist/infrastructure/direct-json-rpc-session.js';
 import { runCodexAppServerInitializedRpc } from '../../../helpers/codex-control-rpc.js';
 import { loadCodexEffectGuard } from '../../../helpers/declared-codex-exec.js';
 
@@ -68,7 +68,7 @@ try {
 }
 
 function openFixtureAppServer(probe: string) {
-  return createDirectAgentCarrierSession({
+  return createDirectJsonRpcSession({
     command: process.env.CODEX_BIN ?? 'codex',
     args: ['app-server', '--stdio', ...carrierConfigArgs],
     cwd: fixtureRoot,

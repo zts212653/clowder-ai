@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { createDirectAgentCarrierSession } from '../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
 import { isProcessAlive } from '../helpers/process-liveness.js';
 
 async function waitUntil(predicate, timeoutMs = 2_000) {
@@ -48,7 +48,7 @@ test(
     ].join('');
 
     let descendantPid;
-    const session = await createDirectAgentCarrierSession({
+    const session = await createDirectJsonRpcSession({
       command: process.execPath,
       args: ['-e', script],
       cwd: directory,

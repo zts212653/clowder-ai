@@ -3,8 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { createDirectAgentCarrierSession } from '../domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
-import type { AgentCarrierSession } from '../domains/cats/services/types.js';
+import { createDirectJsonRpcSession } from './direct-json-rpc-session.js';
 import { readonlyCodexExecutable, readonlyCommandPlan, readonlyEnvironment } from './managed-readonly-plan.js';
 import type { SpawnAdmission, WakeWhenResult } from './managed-runner.js';
 
@@ -28,7 +27,7 @@ export async function runManagedReadonlyCommand(
 ): Promise<WakeWhenResult> {
   const started = Date.now();
   let home: string | undefined;
-  let wire: AgentCarrierSession | undefined;
+  let wire: Awaited<ReturnType<typeof createDirectJsonRpcSession>> | undefined;
   let settledAdmission = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let closeDeadline: ReturnType<typeof setTimeout> | undefined;
@@ -66,10 +65,7 @@ export async function runManagedReadonlyCommand(
   let executing = false;
   const terminateCarrier = () => {
     const current = wire;
-    if (current?.terminate)
-      void Promise.resolve()
-        .then(() => current.terminate?.())
-        .catch(failPending);
+    if (current) void current.terminate().catch(failPending);
   };
   const cancel = () => {
     if (!executing) {
@@ -93,7 +89,7 @@ export async function runManagedReadonlyCommand(
     const environment = readonlyEnvironment(home, home);
     const executable = await readonlyCodexExecutable(environment);
     signal.throwIfAborted();
-    wire = await createDirectAgentCarrierSession(
+    wire = await createDirectJsonRpcSession(
       {
         command: executable,
         args: ['app-server', '--config', 'mcp_servers={}', '--config', 'apps._default.enabled=false'],

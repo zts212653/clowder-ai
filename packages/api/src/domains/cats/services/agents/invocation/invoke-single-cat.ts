@@ -4272,7 +4272,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F089 Phase 2+3: Create tmux spawn override for agent-in-pane execution
     let spawnCliOverride: AgentServiceOptions['spawnCliOverride'];
-    let agentCarrierSessionFactory: AgentServiceOptions['agentCarrierSessionFactory'];
     const providerOwnsTransport =
       service.windowsProviderHosts ||
       service.usesOwnProcessTransport ||
@@ -4284,9 +4283,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (deps.tmuxGateway && workingDirectory && !providerOwnsTransport) {
       const { resolveWorktreeIdByPath } = await import('../../../../workspace/workspace-security.js');
       const { createTmuxSpawnOverride } = await import('../../../../terminal/tmux-agent-spawner.js');
-      const { createTmuxAgentCarrierSessionFactory } = await import(
-        '../../../../terminal/tmux-agent-carrier-session.js'
-      );
       try {
         const worktreeId = await resolveWorktreeIdByPath(workingDirectory);
         spawnCliOverride = createTmuxSpawnOverride(
@@ -4297,13 +4293,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           deps.agentPaneRegistry,
           catId as string,
         );
-        agentCarrierSessionFactory = createTmuxAgentCarrierSessionFactory({
-          worktreeId,
-          userId,
-          tmuxGateway: deps.tmuxGateway,
-          ...(deps.agentPaneRegistry ? { agentPaneRegistry: deps.agentPaneRegistry } : {}),
-          catId: catId as string,
-        });
       } catch {
         log.warn({ workingDirectory }, 'resolveWorktreeIdByPath failed — skipping tmux pane');
       }
@@ -4520,7 +4509,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(deps.resolveTrustedImagePath ? { resolveTrustedImagePath: deps.resolveTrustedImagePath } : {}),
       ...(signal ? { signal } : {}),
       ...(spawnCliOverride ? { spawnCliOverride } : {}),
-      ...(agentCarrierSessionFactory ? { agentCarrierSessionFactory } : {}),
       ...(params.liveCompanion ? { liveCompanion: params.liveCompanion } : {}),
       ...(deps.runtimeInteractionPort ? { runtimeInteractionPort: deps.runtimeInteractionPort } : {}),
       ...(entrustedWorkTaskStore && entrustedWorkSourceMessageId
@@ -6344,7 +6332,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (
         (service.windowsProviderHosts || service.windowsProviderHostForTurn?.(options)) &&
         !spawnCliOverride &&
-        !agentCarrierSessionFactory &&
         deps.turnExecutionStore?.markProviderStarted
       )
         windowsHostScope =

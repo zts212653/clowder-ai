@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../dist/config/codex-account-launch.js';
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../dist/domains/cats/services/agents/providers/codex-live-policy.js';
-import { createDirectAgentCarrierSession } from '../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
 import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';
 import { watcherOpenPort, watcherTurnPort } from '../../dist/domains/concierge/watcher/watcher-adapter-ports.js';
 import { resolveCliCommand } from '../../dist/utils/cli-resolve.js';
@@ -68,7 +68,7 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
     `model=${JSON.stringify(model)}`,
     ...(hooks.codeMode ? ['--enable', 'code_mode', '--enable', 'code_mode_only'] : []),
   ];
-  const wire = await createDirectAgentCarrierSession(
+  const wire = await createDirectJsonRpcSession(
     {
       command: executable,
       args,

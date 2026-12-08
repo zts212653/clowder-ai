@@ -1,25 +1,34 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
-import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
-import { CliExitOutputDrain } from '../../../../../utils/CliExitOutputDrain.js';
-import type { CliExecutionOwnerRef } from '../../../../../utils/cli-process-ownership.js';
-import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
-import { resolveWindowsSpawnPlan } from '../../../../../utils/cli-spawn-win.js';
-import { buildUnixSupervisedSpawnPlan } from '../../../../../utils/cli-supervised-process.js';
-import { isParseError, parseNDJSON } from '../../../../../utils/ndjson-parser.js';
-import { excerptSanitizedStderr } from '../../../../../utils/sanitize-cli-stderr.js';
-import { createStderrTail, type StderrTail } from '../../../../../utils/stderr-tail.js';
-import { type WindowsProviderHost, windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
-import type { AgentCarrierSession, AgentCarrierSessionOptions } from '../../types.js';
+import { observeCliExecutionProcess } from '../utils/CliExecutionObservation.js';
+import { CliExitOutputDrain } from '../utils/CliExitOutputDrain.js';
+import type { CliExecutionOwnerRef } from '../utils/cli-process-ownership.js';
+import { buildChildEnv } from '../utils/cli-spawn.js';
+import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
+import { buildUnixSupervisedSpawnPlan } from '../utils/cli-supervised-process.js';
+import { isParseError, parseNDJSON } from '../utils/ndjson-parser.js';
+import { excerptSanitizedStderr } from '../utils/sanitize-cli-stderr.js';
+import { createStderrTail, type StderrTail } from '../utils/stderr-tail.js';
+import { type WindowsProviderHost, windowsProviderHostScopeFor } from '../utils/windows-provider-host.js';
 
-/** Bounded stderr kept per direct session for exit diagnostics (pre-F319 value). */
+/** Bounded stderr kept per session for exit diagnostics. */
 const DIRECT_STDERR_TAIL_CHARS = 8192;
 
 /** The session only uses these three pipes, which both a direct spawn and a provider host open. */
 type PipedChild = ChildProcess & { stdin: Writable; stdout: Readable; stderr: Readable };
 
-export interface DirectAgentCarrierSessionDeps {
+interface DirectJsonRpcOptions {
+  command: string;
+  args: readonly string[];
+  cwd?: string;
+  env?: Record<string, string | null>;
+  inheritParentEnv?: boolean;
+  signal?: AbortSignal;
+  invocationId: string;
+}
+
+interface DirectJsonRpcDependencies {
   /** Server-owned per-turn identity; never derive it from ambient or warm-host environment. */
   executionOwner?: CliExecutionOwnerRef;
   windowsSpawnPlan?: typeof resolveWindowsSpawnPlan;
@@ -48,15 +57,7 @@ function launchInHost(
   return Object.assign(child, { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr });
 }
 
-function normalizeEnv(
-  input: Record<string, string | null> | undefined,
-  workingDirectory: string,
-  inheritParentEnv?: boolean,
-): NodeJS.ProcessEnv {
-  return buildChildEnv(input, { workingDirectory, inheritParentEnv });
-}
-
-class DirectAgentCarrierSession implements AgentCarrierSession {
+class DirectJsonRpcSession {
   private readonly child: PipedChild;
   private readonly stderr: StderrTail = createStderrTail({ maxChars: DIRECT_STDERR_TAIL_CHARS });
   private readonly stdoutDrain: CliExitOutputDrain;
@@ -69,8 +70,8 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
   private readonly abortHandler: () => void;
 
   constructor(
-    private readonly options: AgentCarrierSessionOptions,
-    deps: DirectAgentCarrierSessionDeps,
+    private readonly options: DirectJsonRpcOptions,
+    deps: DirectJsonRpcDependencies,
   ) {
     options.signal?.throwIfAborted();
     if (deps.executionOwner && deps.executionOwner.invocationId !== options.invocationId) {
@@ -79,7 +80,7 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
     const childCwd = options.cwd ?? process.cwd();
     const env = deps.finalEnvironment
       ? { ...deps.finalEnvironment }
-      : normalizeEnv(options.env, childCwd, options.inheritParentEnv);
+      : buildChildEnv(options.env, { workingDirectory: childCwd, inheritParentEnv: options.inheritParentEnv });
     const windowsPlan =
       process.platform === 'win32'
         ? (deps.windowsSpawnPlan ?? resolveWindowsSpawnPlan)(options.command, options.args)
@@ -149,7 +150,8 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
     try {
       for await (const value of parseNDJSON(this.stdoutDrain.stream)) {
         if (isParseError(value)) {
-          throw new Error(`Codex app-server emitted non-JSON stdout: ${value.line.slice(0, 240)}`);
+          const excerpt = excerptSanitizedStderr(value.line, { edge: 'head', maxLength: 240 });
+          throw new Error(`Native command emitted non-JSON stdout: ${excerpt}`);
         }
         yield value;
       }
@@ -157,7 +159,7 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
       await Promise.race([this.stdioClosed, this.drainComplete]);
       if (exit.code !== 0 && !this.options.signal?.aborted) {
         const excerpt = excerptSanitizedStderr(this.stderr.value, { edge: 'tail', maxLength: 1_000 });
-        throw new Error(`Codex app-server exited with code ${String(exit.code)}${excerpt ? `: ${excerpt}` : ''}`);
+        throw new Error(`Native command exited with code ${String(exit.code)}${excerpt ? `: ${excerpt}` : ''}`);
       }
     } finally {
       this.readFinished = true;
@@ -175,7 +177,7 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
   }
 
   async write(message: Record<string, unknown>): Promise<void> {
-    if (this.closed || this.child.stdin.destroyed) throw new Error('Codex app-server input is closed');
+    if (this.closed || this.child.stdin.destroyed) throw new Error('Native command input is closed');
     if (!this.child.stdin.write(`${JSON.stringify(message)}\n`)) await once(this.child.stdin, 'drain');
   }
 
@@ -225,17 +227,14 @@ class DirectAgentCarrierSession implements AgentCarrierSession {
   }
 }
 
-export async function createDirectAgentCarrierSession(
-  options: AgentCarrierSessionOptions,
-  deps: DirectAgentCarrierSessionDeps = {},
-): Promise<AgentCarrierSession> {
+export async function createDirectJsonRpcSession(options: DirectJsonRpcOptions, deps: DirectJsonRpcDependencies = {}) {
   // #1838: a session of the turn whose host scope is current takes a linked host first. Sessions
   // with any other invocationId (read-only commands, metadata reads) are not this execution's.
   const hostScope =
     process.platform === 'win32' && !deps.windowsHost ? windowsProviderHostScopeFor(options.invocationId) : undefined;
   if (hostScope) {
     options.signal?.throwIfAborted();
-    return new DirectAgentCarrierSession(options, { ...deps, windowsHost: await hostScope.take() });
+    return new DirectJsonRpcSession(options, { ...deps, windowsHost: await hostScope.take() });
   }
-  return new DirectAgentCarrierSession(options, deps);
+  return new DirectJsonRpcSession(options, deps);
 }

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
 
 function ambient(t, key, value) {
   const previous = process.env[key];
@@ -18,7 +18,7 @@ test('a complete direct environment does not restore deleted ambient keys at act
   const root = await mkdtemp(join(tmpdir(), 'issue1666-direct-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   ambient(t, 'ISSUE1666_DELETED', 'ambient-fixture');
-  const wire = await createDirectAgentCarrierSession({
+  const wire = await createDirectJsonRpcSession({
     command: process.execPath,
     args: [
       '-e',

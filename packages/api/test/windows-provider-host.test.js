@@ -475,8 +475,8 @@ test('a corrupted controller birth keeps the execution protected', { skip: !isWi
   assert.equal((await store.get(EXECUTION.invocationId)).providerTeardownAt, undefined);
 });
 
-const { createDirectAgentCarrierSession } = await import(
-  new URL('../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js', import.meta.url)
+const { createDirectJsonRpcSession } = await import(
+  new URL('../dist/infrastructure/direct-json-rpc-session.js', import.meta.url)
 );
 
 // Seam 2: a direct app_server session of the turn starts in a linked host, like spawnCli does; a
@@ -501,7 +501,7 @@ for (const owner of ['own', 'other']) {
       const iterator = bindWindowsProviderHostScope(
         () =>
           (async function* () {
-            yield await createDirectAgentCarrierSession({ command: process.execPath, args: [provider], invocationId });
+            yield await createDirectJsonRpcSession({ command: process.execPath, args: [provider], invocationId });
           })(),
         scope,
       );

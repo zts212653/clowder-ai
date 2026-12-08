@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
-import { createDirectAgentCarrierSession } from '../src/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../src/infrastructure/direct-json-rpc-session.js';
 import type { LocalSessionMetadata } from '../src/domains/cats/services/types.js';
 import { setupCodexNativeControls } from './helpers/codex-native-control-fixture.js';
 
@@ -18,7 +18,7 @@ test('the bundled adapter refuses a locked native import and rejoins the origina
     env: { NODE_OPTIONS: null },
     invocationId: 'f322-native-import-acceptance',
   };
-  const owner = await createDirectAgentCarrierSession(options);
+  const owner = await createDirectJsonRpcSession(options);
   const evidence: Record<string, unknown> = { cwd };
   let id = '';
   let turnDone!: () => void;
@@ -48,7 +48,7 @@ test('the bundled adapter refuses a locked native import and rejoins the origina
         input: [{ type: 'text', text: 'Remember the code word F322-SOL-SNAPSHOT. Reply exactly READY.' }],
       });
       await completed;
-      const other = await createDirectAgentCarrierSession({ ...options, invocationId: 'f322-conflicting-import' });
+      const other = await createDirectJsonRpcSession({ ...options, invocationId: 'f322-conflicting-import' });
       try {
         await controls.invoke('inspectLocalSession', { sessionId: id }, {
           wire: other, timeoutMs: 10_000, signal: t.signal,
@@ -61,7 +61,7 @@ test('the bundled adapter refuses a locked native import and rejoins the origina
       return null;
     },
   });
-  const unlocked = await createDirectAgentCarrierSession({ ...options, invocationId: 'f322-unlocked-import' });
+  const unlocked = await createDirectJsonRpcSession({ ...options, invocationId: 'f322-unlocked-import' });
   const metadata = await controls.invoke('inspectLocalSession', { sessionId: id }, {
     wire: unlocked, timeoutMs: 10_000, signal: t.signal,
   }) as LocalSessionMetadata;

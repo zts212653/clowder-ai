@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createExitedCliExecutionRecovery } from '../dist/domains/cats/services/agents/invocation/ExitedCliExecutionRecovery.js';
 import { InvocationOwnerReaper } from '../dist/domains/cats/services/agents/invocation/InvocationOwnerReaper.js';
 import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { getCliExecutionExit } from '../dist/utils/CliExecutionObservation.js';
 
@@ -30,7 +30,7 @@ test('real direct carrier produces exact exit evidence consumed by the existing 
     executionKind: 'ordinary',
     startedAt: Date.now(),
   });
-  const session = await createDirectAgentCarrierSession(
+  const session = await createDirectJsonRpcSession(
     {
       command: process.execPath,
       args: ['-e', 'process.stdout.write(JSON.stringify({result:"done"})+"\\n")'],
@@ -88,7 +88,7 @@ test('direct unsupervised carrier bounds actual exit with inherited stdout and p
   try {
     // Exercise the real unsupervised platform branch on every OS; no fake child or pipe.
     Object.defineProperty(process, 'platform', { value: 'win32' });
-    session = await createDirectAgentCarrierSession(
+    session = await createDirectJsonRpcSession(
       {
         command: process.execPath,
         args: [
@@ -131,13 +131,13 @@ test('direct identity mismatch and pre-aborted turns are refused before process 
   const options = { command: 'must-not-spawn-fixture', args: [], invocationId };
   const owner = { executionId: randomUUID(), invocationId, threadId: randomUUID(), userId: 'u', catId: 'codex-sol' };
   await assert.rejects(
-    createDirectAgentCarrierSession(options, { executionOwner: { ...owner, invocationId: 'foreign-child' } }),
+    createDirectJsonRpcSession(options, { executionOwner: { ...owner, invocationId: 'foreign-child' } }),
     /direct_carrier_owner_mismatch/,
   );
   const controller = new AbortController();
   controller.abort(new Error('fixture already cancelled'));
   await assert.rejects(
-    createDirectAgentCarrierSession({ ...options, signal: controller.signal }, { executionOwner: owner }),
+    createDirectJsonRpcSession({ ...options, signal: controller.signal }, { executionOwner: owner }),
     /fixture already cancelled/,
   );
   assert.equal(getCliExecutionExit(owner), undefined);
@@ -156,7 +156,7 @@ test('direct nonzero exit keeps stderr diagnostics while cleaning inherited stde
   const exit = windows ? 'child.on("message",()=>process.exit(7))' : 'process.exit(7)';
   try {
     Object.defineProperty(process, 'platform', { value: 'win32' });
-    session = await createDirectAgentCarrierSession(
+    session = await createDirectJsonRpcSession(
       {
         command: process.execPath,
         args: [
@@ -178,5 +178,25 @@ test('direct nonzero exit keeps stderr diagnostics while cleaning inherited stde
     }, /code 7: delayed diagnostic/);
   } finally {
     await session.close();
+  }
+});
+
+test('malformed stdout and nonzero-exit stderr redact credentials before forming a diagnostic', async () => {
+  const token = 'sk-' + 'X'.repeat(40);
+  for (const script of ['console.log(process.argv[1]);', 'console.error(process.argv[1]); process.exitCode = 7;']) {
+    const session = await createDirectJsonRpcSession({
+      command: process.execPath,
+      args: ['-e', script, 'Authorization: Bearer ' + token],
+      invocationId: randomUUID(),
+    });
+    try {
+      await assert.rejects(Array.fromAsync(session.read()), (error) => {
+        assert.match(error.message, /\[TOKEN_REDACTED\]/);
+        assert.doesNotMatch(error.message, /X{8,}/);
+        return true;
+      });
+    } finally {
+      await session.close();
+    }
   }
 });

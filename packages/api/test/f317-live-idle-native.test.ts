@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
-import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
 import { CODEX_LIVE_POLICY_ARGS } from '../src/domains/cats/services/agents/providers/codex-live-policy.js';
 
 test(
@@ -67,7 +67,7 @@ test(
     const terminal = (id: string) =>
       completed.has(id) ? Promise.resolve() : new Promise<void>((resolve) => waiters.set(id, resolve));
     try {
-      const wire = await createDirectAgentCarrierSession({
+      const wire = await createDirectJsonRpcSession({
         command: 'codex',
         cwd: root,
         invocationId: 'f317-local-native-fixture',

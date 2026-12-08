@@ -527,43 +527,6 @@ export interface AgentMessage {
  */
 export type SpawnCliOverride = (options: CliSpawnOptions) => AsyncGenerator<unknown, void, undefined>;
 
-/** F254 D2 duplex JSON carrier used by provider app-server protocols. */
-export interface AgentCarrierSession {
-  /** Host process identity when a direct carrier owns a process. */
-  readonly pid?: number;
-  read(): AsyncIterable<unknown>;
-  write(message: Record<string, unknown>): Promise<void>;
-  /** True only when a resume lease was acquired from its still-healthy affinity host. */
-  reusedSessionHost?: boolean;
-  /** Host-pool fact, independent of whether the same native session was resumed. */
-  hostAcquisitionMode?: 'cold' | 'warm';
-  /** Bind a provider session id to this reusable carrier host after start/resume. */
-  rememberSession?(sessionId: string): void;
-  /**
-   * Force the transport process/pane to stop after a provider-native interrupt
-   * grace window expires.  Cooperative cancellation belongs to the protocol
-   * client; this method is only the bounded OS-level fallback.
-   */
-  terminate?(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface AgentCarrierSessionOptions {
-  executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
-  command: string;
-  args: readonly string[];
-  cwd?: string;
-  env?: Record<string, string | null>;
-  /** False when env is a complete, sanitized launch snapshot. */
-  inheritParentEnv?: boolean;
-  signal?: AbortSignal;
-  invocationId: string;
-  /** Existing provider session id used for warm-host affinity. */
-  sessionId?: string;
-}
-
-export type AgentCarrierSessionFactory = (options: AgentCarrierSessionOptions) => Promise<AgentCarrierSession>;
-
 /** F254 D2 carrier truth used to bind provider-native freshness telemetry. */
 export type AgentFreshnessCarrierCapability = FreshnessCarrierCapability;
 
@@ -1259,8 +1222,6 @@ export interface AgentServiceOptions {
   resumeFallbackSystemPrompt?: string;
   /** F089: Override spawnCli with tmux-based spawner (set per-invocation) */
   spawnCliOverride?: SpawnCliOverride;
-  /** F254 D2: optional tmux/direct duplex carrier factory for app-server mode. */
-  agentCarrierSessionFactory?: AgentCarrierSessionFactory;
   /** #1354: expose an exact provider-native active-turn dispatcher after turn acceptance. */
   activeRunDispatch?: AgentClientActiveRunDispatchRegistration;
   /** F117 K2: Claude compaction hooks for a carrier that runs them in-process (the Agent SDK carrier). */

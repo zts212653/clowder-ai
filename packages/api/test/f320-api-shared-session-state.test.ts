@@ -24,7 +24,7 @@ import {
   bindCodexAccountConfiguration,
   validateCodexAccountConfiguration,
 } from './helpers/codex-control-account.js';
-import type { AgentCarrierSession, AgentServiceOptions } from '../src/domains/cats/services/types.js';
+import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import { createAgentLaunchHome } from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import { resolveCodexV2Gateway } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
@@ -191,7 +191,7 @@ test('app-server logs the selected key in memory before any business RPC and ref
   };
   for (const observed of [{ type: 'apiKey' }, { type: 'chatgpt', email: 'other@example.com' }, null]) {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
-    const wire = bindCodexAccountConfiguration({} as AgentCarrierSession, { env, cwd: '/fixture/work' } as never);
+    const wire = bindCodexAccountConfiguration({}, { env, cwd: '/fixture/work' } as never);
     const validation = validateCodexAccountConfiguration(wire, async (method, params) => {
       calls.push({ method, params });
       if (method === 'config/read') return { config: {} };
