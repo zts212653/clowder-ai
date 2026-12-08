@@ -10,7 +10,11 @@ import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agen
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { registerPluginAgentProvider } from '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider-registration.js';
-import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createRefreshingAcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/refreshing-acp-session-provider.js';
+import {
+  RegisteredSessionAgentService,
+  selectSessionAgentService,
+} from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
 const message = (type, extra = {}) => ({ catId: 'codex', type, timestamp: 1, ...extra });
@@ -238,96 +242,168 @@ test('real ACP transformer replay preserves thinking, loop telemetry and existin
   for (const type of ['system_info', 'agent_loop'])
     assert.deepEqual(fields(messages.find((m) => m.type === type)), fields(native.find((m) => m.type === type)));
 });
-test(
-  'reference ACP subprocess: factory → adapter → bridge, two turns + resume + cancel',
-  { timeout: 15000 },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), 'session-reference-'));
-    const pools = new Map();
-    const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
-    // The transport fixture does not attest trust in the host machine's Temp ancestors.
-    if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
-    try {
-      const service = await createAcpServiceForConfig({
-        projectRoot: root,
-        bootstrapRoot: join(root, 'bootstrap'),
-        profileId: 'codex',
-        config: {
-          id: 'codex',
-          clientId: 'acp',
-          defaultModel: 'fixture',
-          mcpSupport: false,
-          configurationSource: 'native_tool',
-        },
-        effectiveModel: '',
-        acpConfig: {
-          command: 'node',
-          startupArgs: [
-            fileURLToPath(new URL('../fixtures/agent-session-reference/fake-acp-agent.mjs', import.meta.url)),
-          ],
-        },
-        poolRegistry: pools,
-        log: { info() {}, warn() {} },
-      });
-      assert.ok(service);
-      const { provider } = harness(service);
+for (const explicitBinding of [false, true]) {
+  test(
+    `reference ACP subprocess: ${explicitBinding ? 'explicit third-party binding' : 'unbound catalog fallback'}`,
+    { timeout: 25_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'session-reference-'));
+      const pools = new Map();
+      const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+      // The transport fixture does not attest trust in the host machine's Temp ancestors.
+      if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
+      const acp = {
+        command: 'node',
+        startupArgs: [
+          fileURLToPath(new URL('../fixtures/agent-session-reference/fake-acp-agent.mjs', import.meta.url)),
+        ],
+        supportsMultiplexing: true,
+        pool: { maxLiveProcesses: 1 },
+      };
+      const createService = (acpConfig) =>
+        createAcpServiceForConfig({
+          projectRoot: root,
+          bootstrapRoot: join(root, 'bootstrap'),
+          profileId: 'codex',
+          config: {
+            id: 'codex',
+            clientId: 'acp',
+            defaultModel: 'fixture',
+            mcpSupport: false,
+            configurationSource: 'native_tool',
+          },
+          effectiveModel: '',
+          acpConfig,
+          poolRegistry: pools,
+          log: { info() {}, warn() {} },
+        });
       const registry = new SessionImplementationRegistry();
-      const registration = registerPluginAgentProvider(registry, {
-        pluginId: 'local.agent-session-reference',
-        declaration: { id: 'agent', transport: 'acp', acp: { command: 'node', startupArgs: [] } },
-        createProvider: () => provider,
-      });
-      const bridge = new RegisteredSessionAgentService({
-        catId: 'codex',
-        registry,
-        ref: { pluginId: 'local.agent-session-reference', contributionId: 'agent' },
-      });
-      assert.equal(service.freshnessCarrierCapability().activeInvocationGuidance, 'unsupported');
-      let registeredInput = false;
-      const first = await collect(
-        bridge.invoke(
-          'first',
-          options({
-            hostSessionId: 'host',
-            activeRunDispatch: {
-              invocationId: 'inv',
-              register() {
-                registeredInput = true;
-              },
+      const ref = explicitBinding ? { pluginId: 'local.agent-session-reference', contributionId: 'agent' } : undefined;
+      const registration =
+        ref &&
+        registerPluginAgentProvider(registry, {
+          pluginId: ref.pluginId,
+          declaration: { id: ref.contributionId, transport: 'acp', acp },
+          createProvider: (declaration) =>
+            createRefreshingAcpSessionProvider({
+              catId: 'codex',
+              scope: pools,
+              revision: () => 1,
+              createService: () => createService(declaration.acp),
+            }),
+        });
+      try {
+        const service = await selectSessionAgentService(
+          ref,
+          (selected) => new RegisteredSessionAgentService({ catId: 'codex', ref: selected, registry }),
+          () => createService(acp),
+        );
+        assert.ok(service);
+        if (service instanceof RegisteredSessionAgentService) await service.prepare();
+        assert.equal(service.freshnessCarrierCapability().activeInvocationGuidance, 'unsupported');
+        const run = (prompt, opts = {}) => collect(service.invoke(prompt, options({ hostSessionId: 'host', ...opts })));
+        let registeredInput = false;
+        const first = await run('first', {
+          activeRunDispatch: {
+            invocationId: 'inv',
+            register() {
+              registeredInput = true;
             },
-          }),
-        ),
-      );
-      assert.equal(registeredInput, false);
-      assert.ok(first.some((m) => m.type === 'text'));
-      const id = first.find((m) => m.type === 'session_init').sessionId;
-      const second = await collect(bridge.invoke('second #tool', options({ hostSessionId: 'host' })));
-      assert.ok(second.some((m) => m.content?.includes('previous=first')));
-      assert.ok(second.some((m) => m.type === 'tool_use'));
-      const resumed = await collect(bridge.invoke('resumed', options({ hostSessionId: 'new-host', sessionId: id })));
-      assert.ok(resumed.some((m) => m.content?.includes('previous=second #tool')));
-      const controller = new AbortController();
-      const iterator = bridge
-        .invoke('#wait', options({ hostSessionId: 'host', signal: controller.signal }))
-        [Symbol.asyncIterator]();
-      let next;
-      do {
-        next = await iterator.next();
-      } while (!next.done && next.value.content !== 'waiting');
-      assert.equal(next.done, false);
-      controller.abort();
-      const rest = await collect(iterator);
-      assert.equal(rest.at(-1).errorCode, 'cancelled');
-      await bridge.releaseAll('test_complete');
-      registration.unregister();
-    } finally {
-      await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
-      if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
-      else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
-      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    }
-  },
-);
+          },
+        });
+        assert.equal(registeredInput, false);
+        assert.ok(
+          first.some((m) => m.type === 'text'),
+          JSON.stringify(first),
+        );
+        const id = first.find((m) => m.type === 'session_init').sessionId;
+        const second = await run('second #tool', { sessionId: id });
+        assert.ok(second.some((m) => m.content?.includes('previous=first')));
+        assert.ok(second.some((m) => m.type === 'tool_use'));
+        const resumed = await run('resumed', { hostSessionId: 'new-host', sessionId: id, requireExactResume: true });
+        assert.ok(resumed.some((m) => m.content?.includes('previous=second #tool')));
+        assert.deepEqual(
+          resumed.filter((m) => m.type === 'session_init').map((m) => m.sessionId),
+          [id],
+        );
+
+        const receipts = [];
+        const exact = await run('#empty-resume', {
+          hostSessionId: 'exact-empty',
+          sessionId: id,
+          requireExactResume: true,
+          beforeProviderLaunch: async (request) => receipts.push(request),
+        });
+        assert.deepEqual(
+          exact.filter((m) => m.type === 'session_init').map((m) => m.sessionId),
+          [id],
+        );
+        assert.ok(exact.some((m) => m.type === 'error'));
+        assert.deepEqual(
+          receipts.map(({ boundaryReason }) => boundaryReason),
+          [undefined],
+        );
+        receipts.length = 0;
+        const replacement = await run('#empty-resume', {
+          hostSessionId: 'fallback',
+          sessionId: id,
+          resumeFallbackSystemPrompt: 'restore fixture identity',
+          beforeProviderLaunch: async (request) => receipts.push(request),
+        });
+        const ids = replacement.filter((m) => m.type === 'session_init').map((m) => m.sessionId);
+        assert.equal(ids.length, 2);
+        assert.equal(ids[0], id);
+        assert.notEqual(ids[1], id);
+        assert.deepEqual(
+          receipts.map(({ boundaryReason, message }) => [boundaryReason, message.body]),
+          [
+            [undefined, '#empty-resume'],
+            ['missing_session', 'restore fixture identity\n\n#empty-resume'],
+          ],
+        );
+        assert.deepEqual(receipts[1].runtime, receipts[0].runtime);
+        assert.deepEqual(receipts[1].tools, receipts[0].tools);
+
+        const hold = async (hostSessionId, sessionId) => {
+          const controller = new AbortController();
+          const iterator = service
+            .invoke('#wait', options({ hostSessionId, sessionId, signal: controller.signal }))
+            [Symbol.asyncIterator]();
+          let next;
+          do {
+            next = await iterator.next();
+          } while (!next.done && next.value.content !== 'waiting');
+          assert.equal(next.done, false);
+          return { controller, iterator };
+        };
+        const firstHeld = await hold('fallback', ids[1]);
+        const sibling = await hold('sibling');
+        const pool = pools.get('codex');
+        assert.equal(pool.getMetrics().liveProcessCount, 1);
+        assert.equal(pool.getMetrics().activeLeaseCount, 2);
+        firstHeld.controller.abort();
+        const stopped = await collect(firstHeld.iterator);
+        assert.equal(stopped.at(-1).type, 'done');
+        assert.equal(pool.getMetrics().activeLeaseCount, 1);
+        await run('#release-peer', { hostSessionId: 'trigger' });
+        const finished = await collect(sibling.iterator);
+        assert.ok(finished.some((m) => m.type === 'text' && m.content?.includes('current=#wait')));
+        assert.equal(finished.at(-1).type, 'done');
+        assert.equal(pool.getMetrics().activeLeaseCount, 0);
+        assert.equal(pool.getMetrics().liveProcessCount, 1);
+
+        if (service instanceof RegisteredSessionAgentService) await service.releaseAll('test_complete');
+        else await service.disposeHostService();
+      } finally {
+        registration?.unregister();
+        await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
+        if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+        else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
+        await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
+    },
+  );
+}
 
 test('return before first event consumption clears active turn and abort link', async () => {
   let invokes = 0;

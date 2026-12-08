@@ -835,7 +835,6 @@ export class AcpAgentService implements AgentService {
         return { mcpServers, envDiag: callbackEnvDiagnostic(sessionCallbackEnv) };
       };
       let sessionMcpServers: AcpMcpServer[] = invokeServers;
-      let envDiag = callbackEnvDiagnostic(options?.callbackEnv);
       // Session reuse: if options.sessionId is provided (from session chain), try to
       // reuse the existing ACP session for multi-turn memory. The agent keeps conversation
       // history server-side, so reusing the session avoids "amnesia" across turns.
@@ -887,6 +886,25 @@ export class AcpAgentService implements AgentService {
         });
         adoptObservedNativeModel(reportedSessionModel(configured));
       };
+      const configureFreshModel = async (session: AcpNewSessionResult, reportSelection: boolean) => {
+        const sessionModel = this.sessionModel;
+        if (agy || nativeTool || !sessionModel) return;
+        const modelConfig = await this.selectSessionModel(session, sessionModel);
+        if (!modelConfig || options?.signal?.aborted) return;
+        const { sessionId } = session;
+        try {
+          await client.setSessionConfigOption(sessionId, modelConfig.configId, sessionModel);
+          if (reportSelection) log.info({ ...ctx, sessionId, model: sessionModel }, 'ACP session model selected');
+        } catch (err) {
+          if (reportSelection) {
+            const errorMsg = err instanceof Error ? err.message : String(err);
+            log.warn(
+              { ...ctx, sessionId, model: sessionModel, err: errorMsg },
+              'ACP session model selection failed — continuing with agent default',
+            );
+          }
+        }
+      };
       let resumedSession: AcpNewSessionResult | undefined;
       if (resumeSessionId) {
         const resumeCreds = isInvocationBoundMcpLaunch(options?.callbackEnv)
@@ -922,7 +940,6 @@ export class AcpAgentService implements AgentService {
             if (sessionId !== resumeSessionId) bindSessionCredentialFile(resumeSessionId, resumeCreds.path);
           }
           sessionMcpServers = resumeConfig.mcpServers;
-          envDiag = resumeConfig.envDiag;
           metadata.sessionId = sessionId;
           resumeDisposition = 'resumed';
           log.info({ ...ctx, sessionId, requestedSessionId: resumeSessionId }, 'ACP session resume completed');
@@ -952,11 +969,10 @@ export class AcpAgentService implements AgentService {
         const freshCreds = isInvocationBoundMcpLaunch(options?.callbackEnv)
           ? null
           : await prepareSessionCredentialFile(options?.callbackEnv);
-        let freshConfig = await buildSessionConfig(freshCreds);
+        const freshConfig = await buildSessionConfig(freshCreds);
         sessionMcpServers = freshConfig.mcpServers;
-        envDiag = freshConfig.envDiag;
         log.info(
-          { ...ctx, cwd, promptLen: prompt.length, mcpCount: sessionMcpServers.length, ...envDiag },
+          { ...ctx, cwd, promptLen: prompt.length, mcpCount: sessionMcpServers.length, ...freshConfig.envDiag },
           'ACP newSession starting',
         );
         let session: AcpNewSessionResult;
@@ -968,9 +984,7 @@ export class AcpAgentService implements AgentService {
           if (!unavailable) throw error;
           initializationRecoveryUsed = true;
           yield unavailable;
-          freshConfig = await buildSessionConfig(freshCreds);
-          sessionMcpServers = freshConfig.mcpServers;
-          envDiag = freshConfig.envDiag;
+          sessionMcpServers = (await buildSessionConfig(freshCreds)).mcpServers;
           session = await client.newSession(cwd, sessionMcpServers, agy?.meta);
         }
         await configureNative(session, true);
@@ -981,22 +995,7 @@ export class AcpAgentService implements AgentService {
         metadata.sessionId = sessionId;
         log.info({ ...ctx, sessionId }, 'ACP newSession completed');
 
-        const sessionModel = this.sessionModel;
-        const modelConfig =
-          !agy && !nativeTool && sessionModel ? await this.selectSessionModel(session, sessionModel) : null;
-        if (modelConfig && sessionModel && !options?.signal?.aborted) {
-          try {
-            await client.setSessionConfigOption(sessionId, modelConfig.configId, sessionModel);
-            log.info({ ...ctx, sessionId, model: this.sessionModel }, 'ACP session model selected');
-          } catch (err) {
-            if (agy) throw err;
-            const errorMsg = err instanceof Error ? err.message : String(err);
-            log.warn(
-              { ...ctx, sessionId, model: this.sessionModel, err: errorMsg },
-              'ACP session model selection failed — continuing with agent default',
-            );
-          }
-        }
+        await configureFreshModel(session, true);
       }
 
       // At this point sessionId is always defined (resume or newSession path).
@@ -1107,29 +1106,36 @@ export class AcpAgentService implements AgentService {
         idleStallMs: 0,
         timeoutMs: 0,
       };
+      const recordPromptLaunch = async (
+        body: string,
+        mcpServers: readonly AcpMcpServer[],
+        busyAttempt: number,
+        replacementReason?: 'missing_session',
+      ) => {
+        const boundaryReason = busyAttempt > 0 ? 'provider_busy' : replacementReason;
+        const preparedRequest: PreparedProviderRequestV1 = Object.freeze({
+          v: 1,
+          ...(boundaryReason ? { boundaryReason } : {}),
+          message: Object.freeze({ body }),
+          nativeInstructions: Object.freeze(
+            agy ? [{ body: agy.body, injectionDecision: 'antigravity_native_system_append' }] : [],
+          ),
+          runtime: Object.freeze({
+            provider: this.providerName,
+            carrier: 'acp',
+            ...(this.modelName ? { model: this.modelName } : {}),
+            protocol: 'acp',
+          }),
+          tools: declaredUnknownToolSurface(mcpServers),
+          providerNativeVisibility: 'unknown' as const,
+        });
+        await options?.beforeProviderLaunch?.(preparedRequest);
+      };
       // Busy-retry phase tracking: attempts re-mark the prompt active; the
       // backoff window downgrades to busy_backoff so abort cannot cancel/seal
       // the agent-internal turn we are waiting out.
       const busyRetryHooks = {
-        beforeAttempt: async (busyAttempt: number) => {
-          const preparedRequest: PreparedProviderRequestV1 = Object.freeze({
-            v: 1,
-            ...(busyAttempt > 0 ? { boundaryReason: 'provider_busy' as const } : {}),
-            message: Object.freeze({ body: effectivePrompt }),
-            nativeInstructions: Object.freeze(
-              agy ? [{ body: agy.body, injectionDecision: 'antigravity_native_system_append' }] : [],
-            ),
-            runtime: Object.freeze({
-              provider: this.providerName,
-              carrier: 'acp',
-              ...(this.modelName ? { model: this.modelName } : {}),
-              protocol: 'acp',
-            }),
-            tools: declaredUnknownToolSurface(sessionMcpServers),
-            providerNativeVisibility: 'unknown' as const,
-          });
-          await options?.beforeProviderLaunch?.(preparedRequest);
-        },
+        beforeAttempt: (busyAttempt: number) => recordPromptLaunch(effectivePrompt, sessionMcpServers, busyAttempt),
         onAttemptStart: () => {
           promptPhase = 'active_unacknowledged';
         },
@@ -1294,17 +1300,7 @@ export class AcpAgentService implements AgentService {
             return;
           }
 
-          // Apply session model if configured
-          const sessionModel = this.sessionModel;
-          const modelConfig =
-            !nativeTool && sessionModel ? await this.selectSessionModel(freshSession, sessionModel) : null;
-          if (modelConfig && sessionModel && !options?.signal?.aborted) {
-            try {
-              await client.setSessionConfigOption(freshSessionId, modelConfig.configId, sessionModel);
-            } catch {
-              /* best-effort — continue with agent default */
-            }
-          }
+          await configureFreshModel(freshSession, false);
 
           // Announce the replacement session so the invocation layer rebinds the
           // session chain to the fresh sessionId. Without this, the next resume
@@ -1349,23 +1345,8 @@ export class AcpAgentService implements AgentService {
             options?.signal,
             {
               ...busyRetryHooks,
-              beforeAttempt: async (busyAttempt: number) => {
-                const preparedRequest: PreparedProviderRequestV1 = Object.freeze({
-                  v: 1,
-                  boundaryReason: busyAttempt > 0 ? 'provider_busy' : 'missing_session',
-                  message: Object.freeze({ body: retryPrompt }),
-                  nativeInstructions: Object.freeze([]),
-                  runtime: Object.freeze({
-                    provider: this.providerName,
-                    carrier: 'acp',
-                    ...(this.modelName ? { model: this.modelName } : {}),
-                    protocol: 'acp',
-                  }),
-                  tools: declaredUnknownToolSurface(retryConfig.mcpServers),
-                  providerNativeVisibility: 'unknown' as const,
-                });
-                await options?.beforeProviderLaunch?.(preparedRequest);
-              },
+              beforeAttempt: (busyAttempt: number) =>
+                recordPromptLaunch(retryPrompt, retryConfig.mcpServers, busyAttempt, 'missing_session'),
             },
           )) {
             this.observeUsageTelemetry(event);

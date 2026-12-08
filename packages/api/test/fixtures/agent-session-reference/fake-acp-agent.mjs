@@ -44,10 +44,13 @@ async function request(message) {
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join('');
+      if (text.includes('#empty-resume') && history.get(sessionId)) {
+        reply(id, { stopReason: 'end_turn' });
+        break;
+      }
       if (text.includes('#tool'))
         update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'read', status: 'pending' });
       const controller = new AbortController();
-      pending.set(sessionId, { id, controller });
       const finish = async () => {
         let answer = `previous=${history.get(sessionId) ?? ''}; current=${text}`;
         if (http >= 0)
@@ -67,10 +70,14 @@ async function request(message) {
         reply(id, { stopReason: 'end_turn' });
         pending.delete(sessionId);
       };
+      pending.set(sessionId, { id, controller, finish, waiting: text.includes('#wait') });
       if (text.includes('#wait')) {
-        pending.set(sessionId, { id, controller });
         update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'waiting' } });
-      } else await finish();
+      } else {
+        if (text === '#release-peer')
+          await Promise.all([...pending.values()].filter((turn) => turn.waiting).map((turn) => turn.finish()));
+        await finish();
+      }
       break;
     }
     case 'session/cancel': {
