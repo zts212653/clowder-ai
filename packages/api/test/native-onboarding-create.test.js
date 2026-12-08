@@ -78,7 +78,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
         models: [],
         acp: { command: 'node', startupArgs: ['fixture-dsh.js', '--profile', 'acp'] },
       },
-      ...discoverAdditionalRuntimes(root, () => process.execPath),
+      ...discoverAdditionalRuntimes(() => process.execPath),
     ];
     await app.register(catsRoutes, { nativeRuntimeDiscovery: async () => ({ runtimes }) });
     const headers = { 'x-cat-cafe-user': 'default-user', 'x-cat-cafe-onboarding-journey': randomUUID() };

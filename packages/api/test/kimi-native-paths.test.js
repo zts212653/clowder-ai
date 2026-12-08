@@ -14,7 +14,7 @@ import {
   captureKimiMcpConfig,
   prepareKimiMcpConfig,
 } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
+import { grantKimiCatalog } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { nativeKimiLoginCommand } from '../dist/routes/native-kimi-login.js';
 
 function fixture(t) {
@@ -25,7 +25,8 @@ function fixture(t) {
   for (const directory of [modern, legacy, osHome]) mkdirSync(directory);
   writeFileSync(
     join(modern, 'config.toml'),
-    'default_model="fixture-v2"\n[models."fixture-v2"]\nmax_context_size=424242\ncapabilities=["thinking"]\n',
+    'default_model="fixture-v2"\n[models."fixture-v2"]\nmax_context_size=424242\ncapabilities=["thinking"]\n' +
+      '[providers.fixture]\napi_key="synthetic-secret-not-returned"\n',
   );
   writeFileSync(join(legacy, 'config.toml'), 'default_model="fixture-legacy"\n');
   const keys = ['KIMI_CODE_HOME', 'KIMI_SHARE_DIR', 'KIMI_CONFIG_FILE', 'HOME', 'USERPROFILE'];
@@ -44,13 +45,13 @@ function fixture(t) {
   return { root, modern, legacy, osHome };
 }
 
-test('native discovery honors explicit KIMI_CODE_HOME instead of an old config file', (t) => {
-  const { modern, legacy, osHome } = fixture(t);
+test('the Kimi catalog honors explicit KIMI_CODE_HOME instead of an old config file', async (t) => {
+  const { modern, legacy } = fixture(t);
   process.env.KIMI_CODE_HOME = modern;
   process.env.KIMI_CONFIG_FILE = join(legacy, 'config.toml');
-  const found = discoverAdditionalRuntimes(osHome, (id) => (id === 'kimi' ? 'fixture-kimi' : null));
-  assert.equal(found[0].configuredModel, 'fixture-v2');
-  assert.doesNotMatch(JSON.stringify(found), /api_key|refresh_token/);
+  const catalog = await grantKimiCatalog(t.signal).readCatalog(t.signal);
+  assert.equal(catalog.defaultModel, 'fixture-v2');
+  assert.doesNotMatch(JSON.stringify(catalog), /api_key|refresh_token|synthetic-secret-not-returned/);
 });
 
 test('host paths and model metadata use the modern home before legacy overrides', (t) => {

@@ -22,36 +22,26 @@ function fixture(t, modern = true) {
     chmodSync(file, 0o755);
   }
   process.env.PATH = bin;
-  process.env.KIMI_CODE_HOME = join(root, 'modern');
-  process.env.KIMI_SHARE_DIR = join(root, 'legacy');
-  for (const [dir, model] of [
-    [process.env.KIMI_CODE_HOME, 'modern-model'],
-    [process.env.KIMI_SHARE_DIR, 'legacy-model'],
-  ]) {
-    mkdirSync(dir);
-    writeFileSync(join(dir, 'config.toml'), `default_model="${model}"\n`);
-  }
   for (const name of ['kimi', 'kimi-cli']) invalidateCliCommand(name);
   t.after(() => {
     restore();
     for (const name of ['kimi', 'kimi-cli']) invalidateCliCommand(name);
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, bin };
+  return bin;
 }
 
 test('discovery and native identity choose Kimi Code when an obsolete shim also exists', (t) => {
-  const { root, bin } = fixture(t);
-  const found = discoverAdditionalRuntimes(root)[0];
+  const bin = fixture(t);
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, 'modern-model');
   assert.equal(isKimiNativeL0ChannelAvailable(), true);
 });
 
 test('an obsolete kimi-cli shim alone is not a supported Kimi installation', (t) => {
-  const { root } = fixture(t, false);
+  fixture(t, false);
   assert.equal(resolveKimiCliRuntime(), null);
-  assert.equal(discoverAdditionalRuntimes(root)[0].installed, false);
+  assert.equal(discoverAdditionalRuntimes()[0].installed, false);
   assert.equal(isKimiNativeL0ChannelAvailable(), false);
 });
 

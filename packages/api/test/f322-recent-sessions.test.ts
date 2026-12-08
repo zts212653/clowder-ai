@@ -31,10 +31,10 @@ test('declared local history can be read without enabling the legacy import oper
   const catId = 'plugin-readonly-history-fixture';
   const codex = catRegistry.tryGet('codex');
   assert.ok(codex);
-  catRegistry.register(catId, { ...codex.config, id: catId, clientId: 'kimi' });
+  catRegistry.register(catId, { ...codex.config, id: catId, clientId: 'openai', cli: undefined });
   const threads = new ThreadStore();
   const thread = threads.create('owner', undefined, process.cwd());
-  const row = { ...metadata(4), clientId: 'kimi' as const, projectPath: process.cwd(), sessionId: 'native-4' };
+  const row = { ...metadata(4), projectPath: process.cwd() };
   const app = Fastify();
   t.after(() => app.close());
   const headers = { 'x-cat-cafe-user': 'owner' };

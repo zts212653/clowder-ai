@@ -8,9 +8,10 @@ import {
   readKimiContextUsedTokens,
   readKimiModelConfigInfo,
 } from '../dist/domains/cats/services/agents/providers/kimi-config.js';
+import { grantKimiCatalog } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
-import { resolveKimiRuntimePaths } from '../dist/utils/kimi-cli-runtime.js';
+import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../dist/utils/kimi-cli-runtime.js';
 
 function fixture(t, { legacy = false, modernConfig = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-default-home-'));
@@ -58,26 +59,28 @@ function fixture(t, { legacy = false, modernConfig = true } = {}) {
   return { root, bin };
 }
 
-test('discovery uses the resolved modern CLI home when both configuration directories exist', (t) => {
-  const { root, bin } = fixture(t);
-  const found = discoverAdditionalRuntimes(root)[0];
+test('the Kimi catalog uses the modern CLI home when both configuration directories exist', async (t) => {
+  const { bin } = fixture(t);
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, 'modern-alias');
+  assert.deepEqual(found.models, []);
+  const catalog = await grantKimiCatalog(t.signal).readCatalog(t.signal);
+  assert.equal(catalog.defaultModel, 'modern-alias');
 });
 
-test('modern CLI without a config never borrows stale legacy metadata', (t) => {
-  const { root, bin } = fixture(t, { modernConfig: false });
-  const found = discoverAdditionalRuntimes(root)[0];
+test('modern CLI without a config never borrows stale legacy metadata', async (t) => {
+  const { bin } = fixture(t, { modernConfig: false });
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, undefined);
   assert.deepEqual(found.models, []);
+  assert.deepEqual(await grantKimiCatalog(t.signal).readCatalog(t.signal), { models: [] });
 });
 
 test('discovery and dispatch ignore an obsolete shim when Kimi Code is installed', (t) => {
-  const { root, bin } = fixture(t, { legacy: true });
-  const found = discoverAdditionalRuntimes(root)[0];
+  const { bin } = fixture(t, { legacy: true });
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, 'modern-alias');
+  assert.equal(resolveKimiCliRuntime()?.command, found.command);
 });
 
 test('native paths ignore retired share/config environment variables', (t) => {
