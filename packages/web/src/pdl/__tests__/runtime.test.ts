@@ -3224,6 +3224,22 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('replaces a kept conversation when the sidebar opens the new conversation page', async () => {
+    const { dom, w } = await boot();
+    try {
+      expect(w.location.hash).toBe('#chat-pdl-test');
+      const document: Document = w.document;
+      document.querySelector<HTMLButtonElement>('[data-entry="home"]')!.click();
+      const home = document.querySelector('[data-view="cafe.home"]');
+      expect(w.location.hash).toBe('#home');
+      expect(home).not.toBeNull();
+      expect(Boolean(home?.querySelector('[data-act="back"]'))).toBe(false);
+      expect(w.eval('navDepth(ctPages())')).toBe(1);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('opens sidebar search without expanding the sidebar and queries matches only after typing', async () => {
     const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
       const get = fixture.get;
@@ -3307,8 +3323,13 @@ describe('unmodified runtime and project chat bindings', () => {
           ...bench,
           workspace: {
             ...bench.workspace,
+            worktreeId: 'worktree',
+            worktrees: [
+              { id: 'worktree', root: 'C:/projects/current-project', sourceKind: 'worktree' },
+              { id: 'connected', root: 'C:/connected', sourceKind: 'linked', removable: true },
+            ],
             projectRoots: [
-              { id: 'worktree', root: 'C:/projects/current', sourceKind: 'worktree' },
+              { id: 'worktree', root: 'C:/projects/current-project', sourceKind: 'worktree' },
               { id: 'suggestion', root: 'C:/projects/other', sourceKind: 'project' },
               { id: 'connected', root: 'C:/connected', sourceKind: 'linked', removable: true },
             ],
@@ -3319,11 +3340,22 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       const model = () => w.eval('VM.files()');
       expect(model().removableRoots.map((root: { id: string }) => root.id)).toEqual(['connected']);
-      await w.eval("A.wsRootChoose({id:'suggestion', root:'C:/projects/other', suggested:'true'})");
-      expect(action).toHaveBeenCalledWith(
-        'workspaceRootSelect',
-        { id: 'suggestion', root: 'C:/projects/other' },
-        undefined,
+      expect(model().rootLabel).toBe('current-project');
+      w.eval("A.wsTool({k:'files'})");
+      const trigger = w.document.querySelector('#workspace-roots button.target[data-menu]');
+      expect(trigger?.textContent).toBe('current-project');
+      expect(trigger?.getAttribute('data-tip')).toBe('C:/projects/current-project');
+      trigger.click();
+      const choose = w.document.querySelector('[data-act="wsRootChoose"][data-id="suggestion"]');
+      expect(Boolean(choose)).toBe(true);
+      expect(Boolean(w.document.querySelector('[data-act="wsRootBrowse"]'))).toBe(true);
+      choose.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'workspaceRootSelect',
+          { id: 'suggestion', root: 'C:/projects/other' },
+          undefined,
+        ),
       );
       await w.eval("A.wsRootRemove({id:'connected'})");
       expect(action).toHaveBeenCalledWith('workspaceRootRemove', { id: 'connected' }, undefined);

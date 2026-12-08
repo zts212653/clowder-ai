@@ -287,7 +287,7 @@ function bindProject() {
     return ENGINE_PARTS.openTab('panel', key && PANEL_VIEWS[key] && panelShown(key) ? key : S.lastPanel);
   };
   A.wsRootChoose = function (d) {
-    return chatAction('workspaceRootSelect', { id: d.id, root: d.suggested === 'true' ? d.root : '' });
+    return chatAction('workspaceRootSelect', { id: d.id, root: d.root || '' });
   };
   A.wsRootRemove = function (d) {
     return chatAction('workspaceRootRemove', { id: d.id });

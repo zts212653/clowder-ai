@@ -165,7 +165,8 @@ function navSwitchC(c, f, a, then, force, before) {
     const normalized = ENGINE_PARTS.normalizePage?.(f, a?.p) || f;
     if (normalized !== f) { f = normalized; a = {}; }
   }
-  const k = force || before ? -1 : navKeptAt(c, f);
+  const mainPage = c === ctPages() && ENGINE_PARTS.mainPage?.(f);
+  const k = force || before || mainPage ? -1 : navKeptAt(c, f);
   if (k >= 0) { navCoverKept(c, k, f, a, then); return; }
   const own = navIdsFrom(c, 0), dirty = !force && navEls(own).some(leaveDirty);
   (force ? function (ids, fn) { fn(); } : navLeave)(own.concat(navCoveringIds(c)), function () {   /* force：程序里的切换（没有触发元素，比如保存之后跳转），不问 */

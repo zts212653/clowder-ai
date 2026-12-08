@@ -26825,8 +26825,7 @@ pdl:
                     act: wsRootChoose
                     args:
                       id: "@id"
-                      root: "@root"
-                      suggested: "@suggested"
+                      root: "@selectionRoot"
                     cur: "@current"
                 - from: $.removableRoots
                   item:

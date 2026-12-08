@@ -267,7 +267,7 @@ function workbenchModels() {
             ? name + ' · ' + root.branch
             : name,
           current: root.id === workspace.worktreeId,
-          suggested: root.sourceKind === 'project',
+          selectionRoot: root.sourceKind === 'project' ? root.root : '',
           removable: root.sourceKind === 'linked' && root.removable,
         };
       });
