@@ -6,6 +6,7 @@ import { acpChoices, acpOption, parseAcpCatalog, type RuntimeModelCatalog, recor
 export interface CatalogTarget {
   kind: 'codex' | 'claude' | 'acp';
   adapterRef?: { pluginId: string; contributionId: string };
+  catalogClient?: string;
   command: string;
   args: string[];
   cwd: string;
@@ -14,7 +15,12 @@ export interface CatalogTarget {
   generation?: string;
 }
 
-export type CatalogSource = CatalogTarget['kind'] | NonNullable<CatalogTarget['adapterRef']>;
+export type CatalogSource = 'acp' | NonNullable<CatalogTarget['adapterRef']> | { clientId: string };
+export function catalogSource(target: CatalogTarget): CatalogSource | undefined {
+  if (target.adapterRef) return target.adapterRef;
+  if (target.catalogClient) return { clientId: target.catalogClient };
+  if (target.kind === 'acp') return 'acp';
+}
 export const uncachedCatalogGenerationPrefix = 'uncached:';
 
 /** Fixture entry point for the native catalog without constructing a plugin inventory. */

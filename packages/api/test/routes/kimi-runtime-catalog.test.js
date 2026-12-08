@@ -61,6 +61,7 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
   const setModel = (model) =>
     writeFile(config, `default_model = "${model}"\n[models.${model}]\nsupport_efforts = ["low"]\n`);
   await setModel('first');
+  assert.deepEqual(await adapters.defaultCatalog('kimi'), ref);
   const previousMembers = catRegistry.getAllConfigs();
   const saved = { id: 'fixture-kimi-acp', clientId: 'kimi', carrier: 'acp', configurationSource: 'native_tool' };
   catRegistry.register(saved.id, { ...saved, agentProvider: `plugin:${ref.pluginId}/${ref.contributionId}` });
@@ -86,6 +87,7 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
   registerRuntimeCatalogRoute(app, {
     ...createRuntimeModelCatalog({
       catalogGeneration: adapters.catalogGeneration,
+      defaultCatalog: adapters.defaultCatalog,
       async catalog(requested, target) {
         assert.deepEqual(requested, ref);
         assert.equal(target.cwd, projectRoot);
@@ -113,7 +115,7 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
     });
   const response = await request();
   assert.equal(response.statusCode, 200);
-  assert.equal(response.json().defaultModel, 'first');
+  assert.equal(response.json().defaultModel, 'first', response.body);
   assert.deepEqual((await request()).json(), response.json());
   assert.equal(calls, 1);
   await writeFile(join(home, 'unrelated.toml'), '# unrelated');
@@ -164,7 +166,13 @@ test('an active legacy catalog without config inputs is probed on each completed
     },
   });
   registerRuntimeCatalogRoute(app, {
-    ...createRuntimeModelCatalog(discovery),
+    ...createRuntimeModelCatalog({
+      ...discovery,
+      async defaultCatalog(clientId) {
+        assert.equal(clientId, 'kimi');
+        return { pluginId: 'legacy.fixture-kimi', contributionId: 'kimi' };
+      },
+    }),
     async discoverRuntimes() {
       return { runtimes: discoverAdditionalRuntimes(() => 'kimi-fixture') };
     },

@@ -1,4 +1,3 @@
-import { kimiAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveKimiCliRuntime } from '../utils/kimi-cli-runtime.js';
 
@@ -12,7 +11,7 @@ export function discoverAdditionalRuntimes(commandFor: typeof resolveCliCommand 
       command: kimiRuntime?.command,
       installed: Boolean(kimiRuntime),
       models: [] as string[],
-      catalogAdapter: kimiAdapter,
+      declaredCatalog: true as const,
       defaultsStatus: 'session_only',
       transport: 'stream_json',
     },

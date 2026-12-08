@@ -2,31 +2,33 @@ import type { AgentAccessModelCatalog } from '@clowder-ai/agent-contract';
 import {
   type CatalogSource,
   type CatalogTarget,
+  catalogSource,
   readAcpModelCatalog,
 } from '../../../../routes/runtime-catalog-probe.js';
-import { claudeV2CatalogRef, codexAdapter } from '../agent-adapter-official-clients.js';
-import type { createAgentAdapterV2Access, Ref } from './agent-adapter-access.js';
+import type { createAgentAdapterV2Access } from './agent-adapter-access.js';
 
 const acpCatalogGeneration = 'host:acp-catalog:1';
-const adapters = {
-  claude: claudeV2CatalogRef,
-  codex: { pluginId: codexAdapter.pluginId, contributionId: codexAdapter.contributionId },
-} satisfies Record<Exclude<CatalogTarget['kind'], 'acp'>, Ref>;
 
 export function createRuntimeModelCatalog(
-  adapter: Pick<ReturnType<typeof createAgentAdapterV2Access>, 'catalog' | 'catalogGeneration'>,
+  adapter: Pick<ReturnType<typeof createAgentAdapterV2Access>, 'catalog' | 'catalogGeneration' | 'defaultCatalog'>,
 ) {
+  const resolveCatalog = (source: Exclude<CatalogSource, 'acp'>) =>
+    'clientId' in source ? adapter.defaultCatalog(source.clientId) : source;
   return {
     async modelCatalogGeneration(source: CatalogSource, cwd?: string) {
-      if (typeof source !== 'string') return adapter.catalogGeneration(source, cwd);
-      return source === 'acp' ? acpCatalogGeneration : adapter.catalogGeneration(adapters[source], cwd);
+      if (source === 'acp') return acpCatalogGeneration;
+      const ref = await resolveCatalog(source);
+      if (ref) return adapter.catalogGeneration(ref, cwd);
     },
     async discoverModelCatalog(target: CatalogTarget): Promise<AgentAccessModelCatalog | undefined> {
-      const ref = target.adapterRef ?? (target.kind === 'acp' ? undefined : adapters[target.kind]);
-      if (!ref) {
+      const source = catalogSource(target);
+      if (!source) return;
+      if (source === 'acp') {
         if (target.generation && target.generation !== acpCatalogGeneration) return;
         return readAcpModelCatalog(target);
       }
+      const ref = await resolveCatalog(source);
+      if (!ref) return;
       const generation = await adapter.catalogGeneration(ref, target.cwd);
       if (!generation || (target.generation && target.generation !== generation)) return;
       const result = await adapter.catalog(ref, {

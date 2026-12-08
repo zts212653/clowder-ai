@@ -85,10 +85,11 @@ console.log(JSON.stringify({ models: [
     { mode: 0o755 },
   );
   const modelCatalog = createRuntimeModelCatalog(runtime.agentAdaptersV2);
-  const generation = await modelCatalog.modelCatalogGeneration('codex', projectRoot);
+  const generation = await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot);
   assert.ok(generation);
   const catalog = await modelCatalog.discoverModelCatalog({
     kind: 'codex',
+    catalogClient: 'openai',
     command,
     args: ['not-a-native-argument'],
     cwd: projectRoot,
@@ -104,7 +105,7 @@ console.log(JSON.stringify({ models: [
   const enabled = (await manager.get(pluginId)).plugin;
   await manager.setEnabled(pluginId, { enabled: false, expectedRevision: enabled.lifecycleRevision });
   assert.equal(plan.signal.aborted, true);
-  assert.equal(await modelCatalog.modelCatalogGeneration('codex', projectRoot), undefined);
+  assert.equal(await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot), undefined);
 });
 
 test('the same catalog archive installed from a local file receives no native grants', async (t) => {

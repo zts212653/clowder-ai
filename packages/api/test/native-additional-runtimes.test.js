@@ -16,7 +16,7 @@ test('native discovery detects only the Kimi command and leaves its catalog to t
     command: 'kimi-fixture',
     installed: true,
     models: [],
-    catalogAdapter: { pluginId: 'official.agent-kimi', contributionId: 'kimi' },
+    declaredCatalog: true,
     defaultsStatus: 'session_only',
     transport: 'stream_json',
   });

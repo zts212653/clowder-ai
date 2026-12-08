@@ -56,6 +56,7 @@ import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
 import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
+import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export type Ref = { pluginId: string; contributionId: string };
 
@@ -144,6 +145,10 @@ export function createAgentAdapterV2Access(
   protectedNativeReadRoots?: readonly string[],
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
+  const catalogCandidates = new Map<
+    string,
+    { ref: Ref; clientId: string; dedicated: boolean; lifetime: AbortSignal }
+  >();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
   const activeWorkPorts = new WeakMap<
     AbortSignal,
@@ -960,11 +965,21 @@ export function createAgentAdapterV2Access(
             : {}),
         };
         const discoveries = discoveryTransports.get(lifetime) ?? new Map<string, SelectedTransport>();
+        if ('clientId' in entry && entry.operations.includes('catalog') && isVerifiedAgentArchive(admission, entry)) {
+          catalogCandidates.set(key, {
+            ref,
+            clientId: entry.clientId,
+            dedicated:
+              entry.carriers.includes('sdk') || launchPlans?.some(({ action }) => action === 'catalog') === true,
+            lifetime,
+          });
+        }
         discoveries.set(key, discovery);
         discoveryTransports.set(lifetime, discoveries);
         return [
           () => {
             if (discoveries.get(key) === discovery) discoveries.delete(key);
+            if (catalogCandidates.get(key)?.lifetime === lifetime) catalogCandidates.delete(key);
             unregister();
             discoveryLifetime.abort(
               new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter discovery registration changed'),
@@ -977,6 +992,24 @@ export function createAgentAdapterV2Access(
           releases.forEach((release) => {
             release();
           });
+    },
+    async defaultCatalog(clientId: string): Promise<Ref | undefined> {
+      const candidates = await Promise.all(
+        [...catalogCandidates.values()]
+          .filter((item) => item.clientId === clientId)
+          .map(async (item) => {
+            const current = await active(item.ref);
+            return current?.lifetime === item.lifetime &&
+              current.entry.operations.includes('catalog') &&
+              discoveryTransport(item.ref, item.lifetime)
+              ? item
+              : undefined;
+          }),
+      );
+      const enabled = candidates.filter((item) => item !== undefined);
+      // Prefer an SDK catalog or a dedicated plan, then retain declaration order within the verified package.
+      const selected = enabled.find(({ dedicated }) => dedicated) ?? enabled[0];
+      if (selected && enabled.every(({ ref }) => ref.pluginId === selected.ref.pluginId)) return selected.ref;
     },
     ...createAgentAdapterV2Discovery({ active, invoke, discoveryTransport }),
     async sessionIdPattern(ref: Ref) {
