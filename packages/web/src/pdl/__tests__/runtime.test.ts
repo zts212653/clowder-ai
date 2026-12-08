@@ -1098,7 +1098,9 @@ describe('unmodified runtime and project chat bindings', () => {
       const nonce = w.eval("VM.pluginFrame('test-guard',{request:'frame'},{},'test.guarded').name");
       const message = (type: string, value?: boolean) => {
         w.testMessage = { channel: 'clowder-plugin-ui/v1', nonce, type, value, requestId: 1 };
-        w.eval("A.pluginFrameMessage(window.testMessage,window.testFrame,{origin:'null',source:window.testFrame.contentWindow})");
+        w.eval(
+          "A.pluginFrameMessage(window.testMessage,window.testFrame,{origin:'null',source:window.testFrame.contentWindow})",
+        );
       };
       const ask = () => w.eval('LEAVE_ASK[LEAVE_ASK.length-1]([window.testRegion])');
       message('close.guard', true);

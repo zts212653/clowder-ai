@@ -141,7 +141,10 @@ parent.postMessage({ channel, nonce: name, type: 'ready' }, '*');
     const sent = await page.evaluate(() => window.themeActions.filter(({ name }) => name === 'send').length);
     await input.fill('Host chat still works');
     await page.getByRole('button', { name: '发送', exact: true }).click();
-    await page.waitForFunction((before) => window.themeActions.filter(({ name }) => name === 'send').length > before, sent);
+    await page.waitForFunction(
+      (before) => window.themeActions.filter(({ name }) => name === 'send').length > before,
+      sent,
+    );
     assert.ok(!page.url().endsWith('#fixture-browser'));
     assert.deepEqual(invalidRequests, []);
     assert.deepEqual(responses404, []);

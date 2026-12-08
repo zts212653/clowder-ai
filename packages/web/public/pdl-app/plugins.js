@@ -1455,7 +1455,11 @@ function bindPluginRequests() {
     if (!view?.popup || !entry?.plugin || view.plugin !== entry.plugin) return open(d, el);
     if (!plugOn(view.plugin)) return;
     pdlPluginNeed(view.plugin);
-    S.popOn[view.popup] = Object.fromEntries(Object.entries(d).filter(function (pair) { return pair[1] !== ''; }));
+    S.popOn[view.popup] = Object.fromEntries(
+      Object.entries(d).filter(function (pair) {
+        return pair[1] !== '';
+      }),
+    );
     render(true);
   };
   CHANGES.plugSet = INPUTS.plugSet = function (e) {
@@ -1479,7 +1483,10 @@ function bindPluginRequests() {
   function sendTheme(el, nonce, origin) {
     const theme = stMode();
     if (frameThemes.get(el) === theme) return;
-    el.contentWindow.postMessage({ channel: CHANNEL, nonce: nonce, type: 'theme', theme: theme }, origin === 'null' ? '*' : origin);
+    el.contentWindow.postMessage(
+      { channel: CHANNEL, nonce: nonce, type: 'theme', theme: theme },
+      origin === 'null' ? '*' : origin,
+    );
     frameThemes.set(el, theme);
   }
   function syncFrameThemes() {
@@ -1624,7 +1631,14 @@ function bindPluginRequests() {
     const node = el.dataset.frameKey,
       pk = PDL_VIEWS[node]?.plugin,
       origin = frameOrigin(el);
-    if (!plugOn(pk) || !nonces[node] || !m || m.channel !== CHANNEL || m.nonce !== nonces[node] || event.origin !== origin)
+    if (
+      !plugOn(pk) ||
+      !nonces[node] ||
+      !m ||
+      m.channel !== CHANNEL ||
+      m.nonce !== nonces[node] ||
+      event.origin !== origin
+    )
       return;
     if (m.type === 'ready') {
       frameThemes.delete(el);
