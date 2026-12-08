@@ -88,9 +88,13 @@ function sidebarSearchCriteria(query) {
   const backlogIds = number
     ? (chatDataSnapshot.project?.board?.items || [])
         .filter(function (item) {
-          return item.tags?.some(function (tag) { return featureNumber.exec(tag)?.[1] === number; });
+          return item.tags?.some(function (tag) {
+            return featureNumber.exec(tag)?.[1] === number;
+          });
         })
-        .map(function (item) { return item.id; })
+        .map(function (item) {
+          return item.id;
+        })
     : [];
   const text = query.toLowerCase();
   return {
@@ -142,7 +146,11 @@ async function sidebarModalOpen(d) {
     kind: d.v,
     id: d.id,
     gid: d.gid,
-    sel: Object.fromEntries((d.matches || []).map(function (row) { return [row.id, true]; })),
+    sel: Object.fromEntries(
+      (d.matches || []).map(function (row) {
+        return [row.id, true];
+      }),
+    ),
     matches: d.matches,
     cats: [],
     messageIds: [],
@@ -265,7 +273,9 @@ function bindSidebar() {
           {
             key: CS.group,
             head: { kind: 'sec', n: listed.length },
-            rows: listed.map(function (t) { return { ...row(t), hidePin: CS.group === 'pinned' }; }),
+            rows: listed.map(function (t) {
+              return { ...row(t), hidePin: CS.group === 'pinned' };
+            }),
           },
         ],
       };
@@ -281,12 +291,15 @@ function bindSidebar() {
     const namesByPath = new Map(
       Array.from(projects.keys(), function (path) {
         const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
-        const name = names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+        const name =
+          names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
         return [path, name];
       }),
     );
     const nameCounts = new Map();
-    namesByPath.forEach(function (name) { nameCounts.set(name, (nameCounts.get(name) || 0) + 1); });
+    namesByPath.forEach(function (name) {
+      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+    });
     return {
       ...none,
       sections: Array.from(projects)
@@ -297,7 +310,10 @@ function bindSidebar() {
           const path = entry[0],
             list = entry[1],
             shortName = namesByPath.get(path),
-            parent = path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-2),
+            parent = path
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .at(-2),
             name = nameCounts.get(shortName) > 1 ? shortName + ' · ' + (parent || path) : shortName;
           return {
             key: 'proj:' + path,
@@ -389,7 +405,17 @@ function bindSidebar() {
     const pinned = rows.filter(function (r) {
       return r.pinned && !groupedIds.has(r.id);
     });
-    const sections = pinned.length ? [{ key: 'pinned', head: { kind: 'sec', n: pinned.length }, rows: pinned.map(function (r) { return { ...r, hidePin: true }; }) }] : [];
+    const sections = pinned.length
+      ? [
+          {
+            key: 'pinned',
+            head: { kind: 'sec', n: pinned.length },
+            rows: pinned.map(function (r) {
+              return { ...r, hidePin: true };
+            }),
+          },
+        ]
+      : [];
     groupRows.forEach(function (g) {
       let list = g.ids
         .map(function (id) {
@@ -601,9 +627,13 @@ function bindSidebar() {
     const criteria = sidebarSearchCriteria(q);
     const hits = new Map(
       q
-        ? sidebarData().threads.filter(function (t) {
-            return t.id !== 'default' && !t.deletedAt && !t.systemKind && criteria.matches(t);
-          }).map(function (t) { return [t.id, t]; })
+        ? sidebarData()
+            .threads.filter(function (t) {
+              return t.id !== 'default' && !t.deletedAt && !t.systemKind && criteria.matches(t);
+            })
+            .map(function (t) {
+              return [t.id, t];
+            })
         : [],
     );
     if (q && remoteSearch.q === q) {
@@ -623,9 +653,16 @@ function bindSidebar() {
           id: t.id,
           title: t.title || tc('threadRow.name'),
           time: t.lastActiveAt,
-          projectName: path ? path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || path : '',
+          projectName: path
+            ? path
+                .replace(/[\\/]+$/, '')
+                .split(/[\\/]/)
+                .at(-1) || path
+            : '',
         };
-      }).sort(function (a, b) { return b.time - a.time; }),
+      }).sort(function (a, b) {
+        return b.time - a.time;
+      }),
     };
   };
   INPUTS.navQ = function (e) {
@@ -657,7 +694,9 @@ function bindSidebar() {
           }),
         );
         if (!controller.signal.aborted) {
-          const items = results.flatMap(function (result) { return result.threads; });
+          const items = results.flatMap(function (result) {
+            return result.threads;
+          });
           remoteSearch = { q, items: criteria.number ? items.filter(criteria.matches) : items };
         }
       } catch {
@@ -688,18 +727,28 @@ function bindSidebar() {
     render(true);
   };
   VM.navTags = function () {
-    const model = VM.cafeNavShell(), q = (CS.navTagQ || '').trim().toLowerCase();
+    const model = VM.cafeNavShell(),
+      q = (CS.navTagQ || '').trim().toLowerCase();
     const tags = model.tags
-      .filter(function (tag) { return !q || tag.name.toLowerCase().includes(q); })
-      .sort(function (a, b) { return Number(b.n > 0) - Number(a.n > 0) || a.name.localeCompare(b.name); });
+      .filter(function (tag) {
+        return !q || tag.name.toLowerCase().includes(q);
+      })
+      .sort(function (a, b) {
+        return Number(b.n > 0) - Number(a.n > 0) || a.name.localeCompare(b.name);
+      });
     return {
       q: CS.navTagQ || '',
-      items: (q ? [] : [
-        { id: '', name: tc('composerPop.options.allThreads'), on: model.noTag },
-        { id: '__none', name: tc('chat.sidebar.tags.unclassifiedCount', model.untagged), on: model.untaggedOn },
-      ]).concat(tags.map(function (tag) {
-        return { id: tag.id, name: tc('chat.tagCount', tag.name, tag.n), on: tag.on };
-      })),
+      items: (q
+        ? []
+        : [
+            { id: '', name: tc('composerPop.options.allThreads'), on: model.noTag },
+            { id: '__none', name: tc('chat.sidebar.tags.unclassifiedCount', model.untagged), on: model.untaggedOn },
+          ]
+      ).concat(
+        tags.map(function (tag) {
+          return { id: tag.id, name: tc('chat.tagCount', tag.name, tag.n), on: tag.on };
+        }),
+      ),
     };
   };
   A.locate = function () {
@@ -897,9 +946,11 @@ function bindSidebar() {
     };
   };
   MODALS.org = function (m) {
-    const all = m.matches || sidebarData().threads.filter(function (t) {
-        return t.id !== 'default' && !t.deletedAt && !t.systemKind;
-      }),
+    const all =
+        m.matches ||
+        sidebarData().threads.filter(function (t) {
+          return t.id !== 'default' && !t.deletedAt && !t.systemKind;
+        }),
       opts = (m.newName ? [{ v: 'new', label: m.newName, pending: true }] : []).concat(
         groups().map(function (g) {
           return { v: g.id, label: g.name, pending: false };
