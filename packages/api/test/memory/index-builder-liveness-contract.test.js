@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10,17 +10,7 @@ import { ProjectionCheckpointBackpressureError } from '../../dist/domains/memory
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
-
-const linuxSharedTemp = '/dev/shm';
-
-function livenessTempRoot() {
-  // Measure SQLite execution and lock contention without the runner's disk writeback.
-  // The file-backed checkpoint suite still exercises publication and recovery.
-  if (process.platform !== 'linux' || !existsSync(linuxSharedTemp)) return tmpdir();
-  const { type, bavail, bsize } = statfsSync(linuxSharedTemp);
-  // Reserve space for the corpus, FTS and WAL, including on small container mounts.
-  return type === 0x01021994 && bavail * bsize >= 256 * 1024 * 1024 ? linuxSharedTemp : tmpdir();
-}
+import { LINUX_SHARED_TEMP, livenessTempRoot } from '../helpers/liveness-temp-root.js';
 
 async function fixture(t, tempRoot = tmpdir()) {
   const root = mkdtempSync(join(tempRoot, 'index-contract-'));
@@ -170,7 +160,7 @@ test(
       t.diagnostic(
         JSON.stringify({
           messages: 2000,
-          storage: tempRoot === linuxSharedTemp ? 'linux-tmpfs' : 'system-temp',
+          storage: tempRoot === LINUX_SHARED_TEMP ? 'linux-tmpfs' : 'system-temp',
           turns: gaps.length,
           passageCheckpoints: passageCounts.size,
           checkpointRetries,
