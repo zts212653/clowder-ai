@@ -8,15 +8,19 @@ function source(path: string) {
 
 describe('sidebar history control', () => {
   it.each([
-    ['default/i18n/zh/library.json', '还有 175 条更早会话未展开', '展开全部历史', '正在加载…', '展开更早会话'],
+    [
+      'default/i18n/zh/library.json',
+      '展开其余 <span class="num">175</span> 条更早会话',
+      '正在加载更早会话…',
+      '展开更早会话',
+    ],
     [
       'default/i18n/en/library.json',
-      '175 earlier conversations are hidden',
-      'Expand all history',
-      'Loading…',
-      'Expand earlier conversations',
+      'Show <span class="num">175</span> earlier conversations',
+      'Loading earlier conversations…',
+      'Show earlier conversations',
     ],
-  ])('shows count, loading and completed states with %s', async (localePath, hint, expand, loading, earlier) => {
+  ])('shows count, loading and completed states with %s', async (localePath, counted, loading, earlier) => {
     const messages = JSON.parse(source('pdl/themes/' + localePath)).sidebarHistory;
     const snapshot = { hasOlderThreads: true, olderThreadCount: 175, loadingEarlier: false };
     const chatAction = vi.fn(() => {
@@ -28,13 +32,13 @@ describe('sidebar history control', () => {
         return true;
       });
     });
-    const { html, open } = runInNewContext(
+    const { html, shell, open } = runInNewContext(
       [
         source('pdl-app/sidebar.js'),
         source('pdl/library/shell.js'),
         source('pdl/library/buttons.js'),
         'sidebarSnapshot = snapshot; bindSidebar();',
-        '({ html: sidebarEarlierControl, open: A.sidebarLoadEarlier });',
+        '({ html: sidebarEarlierControl, shell: () => navShell({ scrollId: "cafe-nav-scroll", body: "LIST", foot: "TRASH" }), open: A.sidebarLoadEarlier });',
       ].join('\n'),
       {
         snapshot,
@@ -63,12 +67,20 @@ describe('sidebar history control', () => {
         store: { get: (_key: string, fallback: unknown) => fallback },
         projectionNeeded: null,
         h: String,
-        tc: (key: string, count?: number) => (messages[key.split('.')[1]] ?? key).replace('{0}', String(count)),
+        icon: (name: string) => '<svg data-icon="' + name + '"></svg>',
+        regionAttrs: () => '',
+        resizeHandle: () => '',
+        RESIZERS: { nav: { width: () => 280, min: 180, max: () => 440 } },
+        tc: (key: string, count?: number | string) =>
+          (messages[key.split('.')[1]] ?? key).replace('{0}', String(count)),
       },
-    ) as { html: () => string; open: () => Promise<void> };
+    ) as { html: () => string; shell: () => string; open: () => Promise<void> };
 
-    expect(html()).toContain(hint);
-    expect(html()).toContain(expand);
+    expect(html()).toContain(counted);
+    expect(html()).toContain('class="nav-earlier"');
+    expect(shell()).toMatch(
+      /id="cafe-nav-scroll">LIST<button[^>]*class="nav-earlier".*?<\/button><\/div><div class="nav-foot">TRASH<\/div>/,
+    );
     snapshot.olderThreadCount = 0;
     expect(html()).toContain(earlier);
     snapshot.olderThreadCount = 175;
@@ -76,6 +88,8 @@ describe('sidebar history control', () => {
     expect(chatAction).toHaveBeenCalledWith('sidebarLoadEarlier');
     expect(html()).toContain(loading);
     expect(html()).toContain('disabled');
+    expect(html()).toContain('aria-busy="true"');
+    expect(html()).toContain('data-icon="refresh"');
     await pending;
     expect(html()).toBe('');
   });

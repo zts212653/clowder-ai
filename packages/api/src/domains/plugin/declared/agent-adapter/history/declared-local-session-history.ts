@@ -9,10 +9,10 @@ import {
   type DeclaredLocalSessionHistory,
   matchesAgentAdapterSessionId,
 } from '@clowder-ai/agent-contract';
-import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
-import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
-import type { LocalSessionReadInput } from '../../../cats/services/types.js';
-import { readAgentResourceFile } from './agent-file-resources.js';
+import { isPathUnderRoots, pathsEqual } from '../../../../../utils/project-path.js';
+import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
+import type { LocalSessionReadInput } from '../../../../cats/services/types.js';
+import { readAgentResourceFile } from '../agent-file-resources.js';
 
 const SESSION_FILE_BUDGET = 256 * 1024;
 const READ_TIMEOUT_MS = 8_000;

@@ -52,7 +52,8 @@ const PDL_ROLES = {   /* 每个角色的含义（组件目录显示的那句话�
     'cycle',   /* 点一下换到下一个状态的圆形标记（任务状态） */
     'title',   /* 可点的标题（点了改名） */
     'drawer',   /* 打开侧栏抽屉（只在侧栏收成抽屉时出现） */
-    'reveal'   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'reveal',   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'panel-toggle'   /* 打开或收起侧栏、工作台的顶栏按钮 */
   ],
   check: [
     'row'   /* 列表行前面的选择框（名字只给读屏） */
@@ -169,8 +170,8 @@ Object.assign(PDL_SCHEMA, {
 PDL_REPLACE_LEGACY_OMISSIONS.picker = ['keepValue'];
 
 const RESULT_TONE = { approved: 'ok', rejected: 'danger' };
-/* 按钮的两个外壳角色（PDL_ROLES.button）：drawer = 打开侧栏抽屉（只在侧栏收成抽屉时出现）；reveal = 把收起的侧栏放回来（侧栏是抽屉时没有它）。出不出现由组件库的样式按容器决定 */
-const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand' };   /* 决定结果的状态 → 色调（组件自己的表） */
+/* 按钮的外壳角色（PDL_ROLES.button）：drawer 和 reveal 是随容器变化的侧栏入口；panel-toggle 常驻顶栏。 */
+const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand', 'panel-toggle': 'panel-toggle' };   /* 决定结果的状态 → 色调（组件自己的表） */
 /* 组件目录的登记（和契约放在一起，只有这一份）：每个块 / 控件属于哪一组（g），示例是 PDL（ex，和页面写法一样，数据来自目录的样例视图模型 /api/catalog/sample）。
    tones：带严重度的组件按四档（info / ok / warn / danger）各画一次，示例里的 %tone 换成那一档。目录（catalog.js）从这里和 PDL_SCHEMA 枚举，不另写一份清单 */
 const PDL_CATALOG = {
@@ -809,7 +810,8 @@ Object.assign(PDL_BLOCKS, {
     const html = pv(b.html, sc, root), src = pv(b.src, sc, root);
     if (html != null || src != null) {
       const message = pv(b.message, sc, root), receive = b.on && pv(b.on.message, sc, root), key = pv(b.key, sc, root);
-      const content = src != null ? ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin"' : (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
+      const popupFlags = src != null && typeof ENGINE_PARTS !== 'undefined' && ENGINE_PARTS.pluginFramePopupGranted?.(b) ? ' allow-popups allow-popups-to-escape-sandbox' : '';
+      const content = src != null ? ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin' + popupFlags + '"' : (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
       return '<iframe class="vw-widget' + (b.tall ? ' tall' : '') + '"' + content + (b.name ? ' name="' + h(b.name) + '"' : '') + ' aria-label="' + pvText(b.title, sc, root) + '"' + (key != null ? ' data-frame-key="' + h(key) + '"' : '') + (receive ? ' data-frame-on-message="' + h(receive) + '"' : '') + (message != null ? ' data-frame-message="' + h(JSON.stringify(message)) + '"' : '') + '></iframe>';
     }
     if (b.plugin) return frame(pv(b.plugin, sc, root), pvText(b.what, sc, root), !!b.tall);

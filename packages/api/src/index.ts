@@ -31,7 +31,7 @@ import {
   type InspectHistorySnapshot,
   inspectedLegacyHistorySource,
   inspectLegacyHistory,
-} from './domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+} from './domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 import {
   agyAdapterRef,
   codexAdapter,
@@ -5145,6 +5145,13 @@ async function initializeApi(
         }),
       isCatAvailable,
     },
+    isolatedText: {
+      listMemberIds: () => Object.keys(catRegistry.getAllConfigs()).filter((catId) => isCatAvailable(catId)),
+      prepare: (catId) =>
+        isCatAvailable(catId) && agentRegistry.has(catId)
+          ? agentRegistry.get(catId).prepareIsolatedText?.()
+          : undefined,
+    },
     threadDeepLinkUrl: createThreadDeepLinkUrl(frontendBaseUrl),
     worktreeRetention: createWorktreeRetentionFactory({
       scriptRoot: runtimeEntrypointRoot,
@@ -6934,7 +6941,7 @@ async function initializeApi(
         );
       }
       const { prepareDeclaredHistoryImport } = await import(
-        './domains/plugin/declared/agent-adapter/declared-history-snapshot.js'
+        './domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js'
       );
       return prepareDeclaredHistoryImport(binding, metadata, () =>
         agentRegistry.get(input.catId).implementationSnapshot?.(),

@@ -248,10 +248,19 @@ export type AgentAdapterNativeFrame =
       completedAt: number;
     };
 
+interface AgentAdapterNativeLaunch {
+  env?: Readonly<Record<string, string>>;
+  serviceTier?: 'standard' | 'fast';
+}
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   /** One replacement of the exact openSession launch, after Host confirms retirement. */
   replaceProcess?(signal: AbortSignal): Promise<AgentAdapterProcess>;
+  launchPreferences?: {
+    source: 'native_tool' | 'managed_account';
+    serviceTier?: AgentAdapterNativeLaunch['serviceTier'];
+  };
   acp?: AgentAdapterAcpRuntime;
   /** Execute the admitted control with its optional compaction decision or review update observer. */
   executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;
@@ -339,7 +348,7 @@ export interface AgentAdapterNativeRuntime {
     signal: AbortSignal,
   ): Promise<void>;
   run?(
-    input: { hostSessionId: string; args: readonly string[]; stdin?: string },
+    input: { hostSessionId: string; args: readonly string[]; stdin?: string; nativeLaunch?: AgentAdapterNativeLaunch },
     signal: AbortSignal,
   ): Promise<AsyncIterable<AgentAdapterNativeFrame>>;
   /** Binds an ACP Worker to the active, verified Host session and tool authority. */

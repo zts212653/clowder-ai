@@ -1,3 +1,5 @@
+// host-agent-id-exception: #2286 expires 2027-03-31
+import { projectLegacyNativeLaunch } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
 import type { OpenSessionInput } from '../../../../cats/services/agents/session-contract/types.js';
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
@@ -12,6 +14,7 @@ export function projectNativeLaunch(
   hasNativeLaunchPlan = false,
 ) {
   if (!options) return;
+  const legacy = projectLegacyNativeLaunch(options);
   const images = acceptsNativeImages ? options.contentBlocks?.filter((block) => block.type === 'image') : undefined;
   const mode = options.toolExecutionPolicy?.mode;
   const live = options.liveCompanion
@@ -37,10 +40,10 @@ export function projectNativeLaunch(
       : undefined;
   const unsupportedFeatures = Boolean(
     (options.pluginNativeLaunch && !acceptsScopedMemberMcp) ||
-      (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
+      (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || legacy.hasFrozenMcp)) ||
       (options.boundedWatcher && mode !== 'watcher') ||
       (options.panelWatcher && mode !== 'watcher_panel') ||
-      (live && Boolean(watcher || memoryCuration || mode || options.frozenCodexMcpInput)) ||
+      (live && Boolean(watcher || memoryCuration || mode || legacy.hasFrozenMcp)) ||
       (!adapterChecksRequiredTools && options.requiredTools?.length) ||
       (!ignoresNativeCliConfig && options.cliConfigArgs?.length) ||
       options.contentBlocks?.some((block) => block.type !== 'text' && !(acceptsNativeImages && block.type === 'image')),
@@ -50,41 +53,22 @@ export function projectNativeLaunch(
     !watcher &&
     !live &&
     !memoryCuration &&
-    !options.codexAccountLaunch &&
-    !options.codexOrdinaryNativeProfile &&
+    !legacy.present &&
     !images?.length &&
     !hasNativeLaunchPlan
   )
     return;
   return {
     catId,
-    ...((watcher || live || memoryCuration || options.codexOrdinaryNativeProfile) && {
+    ...((watcher || live || memoryCuration || legacy.dedicated) && {
       requiresDedicatedRuntime: true as const,
     }),
     ...(watcher ? { watcher } : {}),
     ...(live ? { live } : {}),
     ...(memoryCuration ? { memoryCuration } : {}),
-    descriptor: options.codexAccountLaunch,
-    ...(options.codexLaunchPolicy ? { codexLaunchPolicy: options.codexLaunchPolicy } : {}),
-    ...(options.codexOrdinaryNativeProfile
-      ? {
-          codexOrdinary: {
-            profile: options.codexOrdinaryNativeProfile,
-            explicitIdeate: options.routeIntent?.intent === 'ideate' && options.routeIntent.explicit,
-            mcp: options.frozenCodexMcpInput,
-            policy: options.codexLaunchPolicy,
-            callbackEnv: options.callbackEnv,
-            audit: options.auditContext,
-            interactionPort: options.runtimeInteractionPort,
-            resolveEntrustedWorkTaskRef: options.resolveEntrustedWorkTaskRef,
-          },
-        }
-      : {}),
+    ...legacy.input,
     durableSessionId: options.hostSessionId,
     projectRoot: options.executionAccountProjectRoot,
-    credentialVersion: options.codexGatewayCredentialVersion,
-    ...(options.codexImportedHistory ? { codexImportedHistory: options.codexImportedHistory } : {}),
-    ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
     workingDirectory: options.workingDirectory,
     executionPreferences: options.executionPreferences,
     ...(images?.length

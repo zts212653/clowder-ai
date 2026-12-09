@@ -122,6 +122,25 @@ export class RegisteredSessionAgentService implements AgentService {
     const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
     return this.toolPolicySupport({ source, service: source?.hostService?.() });
   }
+  prepareIsolatedText(): ReturnType<NonNullable<AgentService['prepareIsolatedText']>> {
+    const binding = this.preparedBinding();
+    if (this.bindingFailure(binding)) return undefined;
+    const run = binding.source?.prepareIsolatedText?.();
+    if (!run) return undefined;
+    return async (text, { signal, assertCurrent }) => {
+      const current = async () => {
+        signal.throwIfAborted();
+        const failure = this.bindingFailure(binding);
+        if (failure) throw new ExecutionAdmissionConflict(failure, failure === 'session_host_generation_changed');
+        await assertCurrent();
+        signal.throwIfAborted();
+      };
+      await current();
+      const result = await run(text, { signal, assertCurrent: current });
+      await current();
+      return result;
+    };
+  }
   get watcherModes(): AgentService['watcherModes'] {
     return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.watcherModes;
   }

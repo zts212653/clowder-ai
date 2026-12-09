@@ -9,6 +9,7 @@
   .split.has-panel { grid-template-columns: minmax(0, 1fr); }
   .split.has-panel .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--span-7), calc(100vw - var(--rail-w))); z-index: var(--z-drawer-top); box-shadow: var(--shadow-raised); padding-top: env(safe-area-inset-top, 0); }
   .split.wide .panel { width: calc(100vw - var(--rail-w)); }
+  .app:has(> .app-topbar) > .nav, .app:has(> .app-topbar) .split.has-panel .panel { top: var(--app-topbar-h); padding-top: 0; }
   .notes-on .main { margin-right: 0; }
   .notes { width: var(--span-5); }
   .proto { right: 34px; }

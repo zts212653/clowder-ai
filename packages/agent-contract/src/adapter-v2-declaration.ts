@@ -1,6 +1,7 @@
 import { CAT_CARRIERS } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { AGENT_ADAPTER_OPTIONAL_OPERATIONS, agentAdapterMcpSchema } from './adapter-declaration.js';
+import { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
 import { agentAdapterLaunchPlanSchema, agentAdapterProfileFieldSchema } from './adapter-launch-plan.js';
 import { agentAdapterLegacyAcpSchema } from './adapter-legacy-acp.js';
 
@@ -11,6 +12,7 @@ const operation = z.enum([
   'options',
   'account',
   'catalog',
+  'runIsolatedText',
   ...AGENT_ADAPTER_OPTIONAL_OPERATIONS.filter((name) => name !== 'modelCatalog'),
 ]);
 const segment = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -31,7 +33,9 @@ const agentAdapterAppliesSchema = z.strictObject({
   options: applicationPolicy,
 });
 
-const singletonAdapter = z.strictObject({ protocolVersion: z.literal(2), ...identity });
+const singletonAdapter = z
+  .strictObject({ protocolVersion: z.literal(2), ...identity })
+  .refine(({ operations }) => !operations.includes('runIsolatedText'), 'Isolated text requires an adapter capability');
 const catalogField = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/i);
 const catalogFields = z.array(catalogField).min(1).max(16);
 const catalogProbe = z.strictObject({
@@ -296,6 +300,8 @@ const adapterEntry = z
         nativeCompaction: z.boolean().optional(),
         nativeContextFromArtifact: z.boolean().optional(),
         nativeOutputSignatures: z.boolean().optional(),
+        isolatedText: z.literal(true).optional(),
+        isolatedTextAuth: z.strictObject({ protocol: z.string().regex(segment) }).optional(),
         staleIdentityRequiresHistory: z.literal(true).optional(),
         initialReadReceipt: z.literal(true).optional(),
         mcp: agentAdapterMcpSchema.optional(),
@@ -356,6 +362,14 @@ const adapterEntry = z
         (declaration.operations.includes('listLocalSessions') ||
           declaration.operations.includes('inspectLocalSession'))),
     'A native history projection requires a session ID pattern and a read operation',
+  )
+  .refine(
+    ({ operations, capabilities }) => operations.includes('runIsolatedText') === (capabilities?.isolatedText === true),
+    'Isolated text must declare both the capability and its operation',
+  )
+  .refine(
+    ({ capabilities }) => !capabilities?.isolatedTextAuth || capabilities.isolatedText === true,
+    'Isolated account authority requires the isolated text capability',
   );
 const packageAdapters = z.strictObject({
   protocolVersion: z.literal(2),
@@ -426,11 +440,17 @@ export const agentAdapterDetection = z.strictObject({
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),
   version: label.optional(),
   reason: z.string().trim().min(1).max(256).optional(),
+  ...agentAdapterDiscoveryMetadataSchema.shape,
 });
 const choice = z.strictObject({ label, value });
+const serviceTiers = z.array(z.enum(['standard', 'fast'])).max(2).optional();
 export const agentAdapterOptions = z.strictObject({
-  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
+  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional(), serviceTiers })).max(256),
+  configuredModel: agentAdapterDiscoveryMetadataSchema.shape.configuredModel,
+  configuredEffort: agentAdapterDiscoveryMetadataSchema.shape.configuredEffort,
   effortOptions: z.array(choice).max(32).optional(),
+  thinkingEnabled: z.boolean().optional(),
+  serviceTiers,
 });
 export const agentAdapterAccount = z.strictObject({
   protocols: z.array(label).max(16),

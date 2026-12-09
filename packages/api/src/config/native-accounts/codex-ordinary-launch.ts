@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import type { FrozenExecutionBinding } from '../../domains/cats/services/agents/invocation/execution-account-binding.js';
+import type { OpenSessionInput } from '../../domains/cats/services/agents/session-contract/types.js';
 import type { AgentService } from '../../domains/cats/services/types.js';
 import {
   readAgentAssetPaths,
@@ -316,5 +317,35 @@ export async function planOrdinaryCodexProcess(
     assertLegacyCurrent,
     credentials,
     secretEnvironment: legacyProjection && Object.keys(legacyProjection.env),
+  };
+}
+
+/** Project the saved account and invocation settings into the current Host-owned launch. */
+export function projectLegacyNativeLaunch(options: NonNullable<OpenSessionInput['hostOptions']>) {
+  return {
+    present: Boolean(options.codexAccountLaunch || options.codexOrdinaryNativeProfile),
+    dedicated: Boolean(options.codexOrdinaryNativeProfile),
+    hasFrozenMcp: Boolean(options.frozenCodexMcpInput),
+    input: {
+      descriptor: options.codexAccountLaunch,
+      ...(options.codexLaunchPolicy ? { codexLaunchPolicy: options.codexLaunchPolicy } : {}),
+      ...(options.codexOrdinaryNativeProfile
+        ? {
+            codexOrdinary: {
+              profile: options.codexOrdinaryNativeProfile,
+              explicitIdeate: options.routeIntent?.intent === 'ideate' && options.routeIntent.explicit,
+              mcp: options.frozenCodexMcpInput,
+              policy: options.codexLaunchPolicy,
+              callbackEnv: options.callbackEnv,
+              audit: options.auditContext,
+              interactionPort: options.runtimeInteractionPort,
+              resolveEntrustedWorkTaskRef: options.resolveEntrustedWorkTaskRef,
+            },
+          }
+        : {}),
+      credentialVersion: options.codexGatewayCredentialVersion,
+      ...(options.codexImportedHistory ? { codexImportedHistory: options.codexImportedHistory } : {}),
+      ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
+    },
   };
 }

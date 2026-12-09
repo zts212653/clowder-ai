@@ -45,7 +45,7 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { admitNativeHistoryFiles } from '../admit-native-history-files.js';
+import { admitNativeHistoryFiles } from '../history/admit-native-history-files.js';
 import { startAgentApprovalBridge } from '../agent-approval-bridge.js';
 import {
   createAgentFilePorts,
@@ -53,7 +53,7 @@ import {
   readAgentDirectoryEnvironment,
 } from '../agent-file-resources.js';
 import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
-import { captureAgentSessionFileAppend } from '../agent-session-file-append.js';
+import { captureAgentSessionFileAppend } from '../history/agent-session-file-append.js';
 import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
@@ -433,21 +433,12 @@ export function createAgentLaunchTransport({
           }
           return requirePrivateLaunchDirectory(candidate, 'Configured agent profile is not private');
         })();
-      } else if (accountLayout) {
-        const identity = {
-          role: roleId,
-          project: profileProjectRoot,
-          workspace,
-          accountRevision: nativeConfigurationRevision ?? executionAccount?.accountRevision ?? 'native',
-          accountEndpoint: savedAccount?.baseUrl ?? '',
-          durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
-        };
-        profile = openAgentNativeProfile(
-          accountLayout.key.map((field) => identity[field]),
-          accountLayout,
-        );
-      } else if (layout && roleId) {
-        const selected = layout.profileNameField ? readAgentRoleSetting(role, layout.profileNameField) : undefined;
+      } else if (accountLayout || layout) {
+        const selectedLayout = accountLayout ?? layout;
+        if (!selectedLayout || (!accountLayout && !roleId))
+          throw new HostProviderLaunchRejected('Agent launch legacy profile role is unavailable');
+        const field = !accountLayout && layout?.profileNameField;
+        const selected = field ? readAgentRoleSetting(role, field) : undefined;
         const profileName =
           typeof selected === 'string'
             ? selected
@@ -462,14 +453,18 @@ export function createAgentLaunchTransport({
           workspace,
           operator: profileOwner?.userId,
           thread: profileOwner?.threadId ?? sessionId,
-          accountRevision: executionAccount?.accountRevision ?? layout.unidentifiedAccount,
-          credentialVersion: executionAccount?.credentialVersion ?? layout.unidentifiedAccount,
+          durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
+          accountEndpoint: savedAccount?.baseUrl ?? '',
+          accountRevision: accountLayout
+            ? (nativeConfigurationRevision ?? executionAccount?.accountRevision ?? 'native')
+            : (executionAccount?.accountRevision ?? layout?.unidentifiedAccount),
+          credentialVersion: executionAccount?.credentialVersion ?? layout?.unidentifiedAccount,
         };
         profile = openAgentNativeProfile(
-          layout.key.map((field) => identity[field]),
-          { ...layout, role: profileName },
+          selectedLayout.key.map((field) => identity[field]),
+          accountLayout ?? { ...selectedLayout, role: profileName },
         );
-      } else if (managedProfile && !layout) {
+      } else if (managedProfile) {
         profile = openAgentNativeProfile([
           managedProfile.implementation,
           roleId,
@@ -479,10 +474,8 @@ export function createAgentLaunchTransport({
           managedProfile.scope === 'session' ? (profileOwner?.threadId ?? sessionId) : undefined,
           accountRef,
         ]);
-      } else if (!managedProfile) {
-        profile = createAgentLaunchHome();
       } else {
-        throw new HostProviderLaunchRejected('Agent launch legacy profile role is unavailable');
+        profile = createAgentLaunchHome();
       }
       profiles.set(sessionId, profile);
       void profile.catch(() => {

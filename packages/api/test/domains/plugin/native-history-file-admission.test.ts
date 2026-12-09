@@ -3,7 +3,7 @@ import { mkdir, mkdtempDisposable, realpath, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { admitNativeHistoryFiles } from '../../../src/domains/plugin/declared/agent-adapter/admit-native-history-files.js';
+import { admitNativeHistoryFiles } from '../../../src/domains/plugin/declared/agent-adapter/history/admit-native-history-files.js';
 
 test('native history admits only physical files inside an admitted root', async () => {
   await using fixture = await mkdtempDisposable(join(await realpath(tmpdir()), 'native-history-admission-'));

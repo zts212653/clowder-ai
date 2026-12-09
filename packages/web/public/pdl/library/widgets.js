@@ -44,7 +44,7 @@ PDL_COMPONENTS.cards = function (p, sc, root) {
 PDL_COMPONENTS.queue = function (p, sc, root) {
   const q = pv(p.items, sc, root); if (!q.length) return '';
   const more = q.length - 1, key = 'queue:' + pv(p.key, sc, root), label = pv(p.label, sc, root), order = pv(p.order, sc, root), open = !!S.folds[key];
-  const fold = more ? foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), null, 'up') : '';   /* 和折叠块共用开关，队列向上展开。 */
+  const fold = more ? foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), open ? tc('common.collapse') : tc('fold.moreHtml', more), 'up') : '';   /* 和折叠块共用开关，队列向上展开。 */
   /* 一条排队消息就是一行 lrow（小行）：正文 · 投给谁（头像叠放）· 悬停操作；行与行之间是分组的发丝线 */
   const rows = q.map(function (x) {
     const text = x.processing ? tc('queue.preparing') + ' · ' + x.text : x.text;
@@ -68,7 +68,8 @@ onOpenToggle('.qwrap', function (box, open) {
   S.folds[box.dataset.foldKey] = open;
   const tg = box.querySelector('.fold-tg'); if (!tg) return;
   const tmp = document.createElement('template');
-  tmp.innerHTML = foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + (+box.dataset.count - 1) + '</span>'), null, 'up');
+  const more = +box.dataset.count - 1;
+  tmp.innerHTML = foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), open ? tc('common.collapse') : tc('fold.moreHtml', more), 'up');
   const next = tmp.content.firstElementChild;
   tg.innerHTML = next.innerHTML;
   ['aria-label', 'data-tip'].forEach(function (name) { tg.setAttribute(name, next.getAttribute(name)); });

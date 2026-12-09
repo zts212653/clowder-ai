@@ -17,6 +17,7 @@ export interface HostSessionImplementation extends AgentSessionProvider {
   readonly memoryCuration?: true;
   readonly captureInvocationOptions?: AgentService['captureInvocationOptions'];
   readonly supportsToolExecutionPolicy?: AgentService['supportsToolExecutionPolicy'];
+  readonly prepareIsolatedText?: AgentService['prepareIsolatedText'];
   readonly mcpSchemaDelivery?: AgentService['mcpSchemaDelivery'];
   readonly nativeControl?: Pick<
     AgentService,

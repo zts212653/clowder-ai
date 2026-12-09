@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { invalidateGitWorktreeCache } from '../domains/workspace/git-worktree-probe.js';
 import {
   connectWorkspaceRoot,
   readRootConnection,
@@ -89,15 +90,15 @@ export function registerWorkspaceRootConnectionRoutes(
       const admission = verified.source.kind === 'absolute-file' ? 'absolute-file-directory' : undefined;
       if (input.data.admission !== undefined && input.data.admission !== admission)
         return reply.code(409).send({ error: { code: 'invalid_connection_proof' } });
-      return withReconnectionProof(
-        await connectWorkspaceRoot(
-          userId,
-          input.data.operationId,
-          input.data.root,
-          input.data.expectedEpoch,
-          verified.source,
-        ),
+      const receipt = await connectWorkspaceRoot(
+        userId,
+        input.data.operationId,
+        input.data.root,
+        input.data.expectedEpoch,
+        verified.source,
       );
+      if (receipt.connected) invalidateGitWorktreeCache();
+      return withReconnectionProof(receipt);
     } catch (error) {
       if (error instanceof WorkspaceRootConnectionConflict) {
         const connectionProof =

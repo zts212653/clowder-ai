@@ -7,16 +7,16 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import type { AgentAdapterEntry } from '@clowder-ai/agent-contract';
-import { isCatAvailable } from '../../../../config/cat-config-loader.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import { freezeExecutionAccountBinding } from '../../../cats/services/agents/invocation/execution-account-binding.js';
+import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import { freezeExecutionAccountBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
-} from '../../../cats/services/agents/invocation/import-execution-boundary.js';
-import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../cats/services/types.js';
-import { ensureAgentProfileDirectory } from './agent-file-resources.js';
-import { agentProfileKey, openAgentNativeProfile } from './launch/agent-launch-gatekeeper.js';
+} from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
+import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
+import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
+import { agentProfileKey, openAgentNativeProfile } from '../launch/agent-launch-gatekeeper.js';
 
 const copyScript = [
   "$ErrorActionPreference = 'Stop'",

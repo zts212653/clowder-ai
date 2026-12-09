@@ -215,6 +215,13 @@ function bindSetup() {
     render(true);
     return true;
   }
+  A.wsRootBrowse = function () {
+    A.popOpen(
+      { pop: 'projPick', page: 'browse', mode: 'workspace-root' },
+      document.querySelector('#workspace-roots [data-menu]'),
+    );
+    return startBrowse();
+  };
   const popPage = A.popPage;
   A.popPage = function (d) {
     if (CS.pop && CS.pop.kind === 'projPick' && d.v === 'browse') {
@@ -253,7 +260,9 @@ function bindSetup() {
         }),
       );
     }
-    const restriction = (picker && CS.ppPick && (picker.directories[CS.ppPick] || {}).projectRestriction) || '';
+    const linking = CS.pop.mode === 'workspace-root';
+    const selected = CS.ppPick || (linking ? CS.ppRoot : '');
+    const restriction = (picker && selected && (picker.directories[selected] || {}).projectRestriction) || '';
     return Object.assign({}, vm, {
       browse: {
         root: picker && picker.browse ? picker.browse.current : '',
@@ -270,7 +279,8 @@ function bindSetup() {
             : [],
         // a browsed folder the host says cannot become a project (the runtime folder): browse only
         restriction: restriction,
-        noPick: !CS.ppPick || !!restriction,
+        noPick: !selected || !!restriction,
+        linking: linking,
       },
     });
   };
@@ -335,7 +345,20 @@ function bindSetup() {
     return Object.assign({}, model, { preflight: path && path !== 'default' ? cafeProjectVM(path) : null });
   };
   A.cafeUseFolder = async function () {
-    await chatPort.action('newProject', { id: CS.ppPick });
+    if (CS.pop?.mode === 'workspace-root') {
+      const path = CS.ppPick || CS.ppRoot;
+      if (!path) return false;
+      const basename =
+        path
+          .replace(/[\\/]+$/, '')
+          .split(/[\\/]/)
+          .at(-1) || 'folder';
+      const name =
+        (basename.replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 40) || 'folder') + '-' + PLATFORM.uuid().slice(0, 8);
+      if ((await chatAction('workspaceRootAdd', { path: path, name: name })) === false) return false;
+    } else {
+      await chatPort.action('newProject', { id: CS.ppPick });
+    }
     CS.pop = null;
     render(true);
   };

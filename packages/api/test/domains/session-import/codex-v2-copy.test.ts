@@ -27,7 +27,7 @@ import {
   inspectedLegacyHistorySource,
   inspectLegacyHistory,
   prepareLegacyHistoryImport,
-} from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+} from '../../../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import {
   codexV2F322RoleRef,

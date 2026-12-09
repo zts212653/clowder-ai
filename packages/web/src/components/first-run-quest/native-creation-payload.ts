@@ -7,7 +7,21 @@ export function buildNativeCreationPayload(
   form: HubCatEditorFormState,
   context?: CatPayloadContext,
 ): Record<string, unknown> {
-  const payload: Record<string, unknown> = buildCatPayload(normalizeMemberDraftForm(form), null, context);
+  const draft = normalizeMemberDraftForm(form);
+  const adapter =
+    draft.carrier === 'acp' && draft.acpCommand === 'plugin-agent' && draft.acpAgentProvider?.startsWith('plugin:')
+      ? draft.acpAgentProvider
+      : undefined;
+  // A declared adapter owns its launcher. The manual form still serializes the member's other fields.
+  const payload: Record<string, unknown> = buildCatPayload(
+    adapter ? { ...draft, acpAgentProvider: null } : draft,
+    null,
+    context,
+  );
+  if (adapter) {
+    payload.agentProvider = adapter;
+    payload.acp = { command: 'plugin-agent', startupArgs: [] };
+  }
   if (form.carrier !== undefined) return payload;
   delete payload.carrier;
   const legacy = form as HubCatEditorFormState & { acpEnabled?: boolean; codexCarrier?: string };

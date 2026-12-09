@@ -15,7 +15,7 @@ import {
   inspectedLegacyHistorySource,
   type LegacyHistorySource,
   prepareLegacyHistoryImport,
-} from '../../domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+} from '../../domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 import {
   codexAppServerClientId,
   codexV2OAuthRoleRef as codexV2F322RoleRef,

@@ -17,6 +17,12 @@ export function hasRecentWorkPublication(message: StoredMessage): boolean {
   );
 }
 
+export interface RecentWorkHistoryBatch {
+  messages: readonly StoredMessage[];
+  oldestTime: number;
+  endsTimelineGroup: boolean;
+}
+
 export interface RecentGlobalWorkScanResult {
   artifacts: GlobalArtifactDTO[];
   messages: readonly StoredMessage[];
@@ -53,11 +59,13 @@ async function projectPage(
       else unprojectedSourceIds.push(message.id);
     }
     total += page.total + linked.length;
-    artifacts = projectRecentWorks(
-      [...artifacts, ...published.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle }))],
-      'unavailable',
-      limit,
-    );
+    if (published.length) {
+      artifacts = projectRecentWorks(
+        [...artifacts, ...published.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle }))],
+        'unavailable',
+        limit,
+      );
+    }
   }
   return { artifacts, unprojectedSourceIds, projectedSourceUrls, complete: total <= limit };
 }
@@ -178,26 +186,37 @@ export async function collectRecentGlobalWorkCandidates(input: {
 }
 
 /** Reauthorize remembered candidate messages against the current thread and viewer snapshots. */
-export function mergeRecentWorkHistory(input: {
+export async function mergeRecentWorkHistory(input: {
   recent: RecentGlobalWorkScanResult;
   history: { messages: readonly StoredMessage[]; complete: boolean };
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
   readLinked?: WorkspaceLinkArtifactReader;
 }) {
-  const { recent, history, userId, threadTitles } = input;
-  const visible = history.messages.filter(
-    (message) => threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, userId),
-  );
-  return finishScan({
-    messages: [...new Map([...recent.messages, ...visible].map((message) => [message.id, message])).values()],
-    boundaryPage: undefined,
-    threadTitles,
-    readLinked: input.readLinked,
-    artifactLimit: SCAN_ARTIFACT_LIMIT,
-    messageComplete: history.complete,
-    scannedMessages: recent.scannedMessages,
+  const { recent, history, userId, threadTitles, readLinked } = input;
+  const known = new Set(recent.messages.map((message) => message.id));
+  const visible = history.messages.filter((message) => {
+    if (
+      known.has(message.id) ||
+      !threadTitles.has(message.threadId) ||
+      !isThreadMessageVisibleToViewer(message, userId)
+    )
+      return false;
+    known.add(message.id);
+    return true;
   });
+  const projection = await projectPage(visible, threadTitles, SCAN_ARTIFACT_LIMIT, readLinked);
+  return {
+    artifacts: projectRecentWorks([...recent.artifacts, ...projection.artifacts], 'unavailable', SCAN_ARTIFACT_LIMIT),
+    messages: [...recent.messages, ...visible],
+    unprojectedSourceIds: [...recent.unprojectedSourceIds, ...projection.unprojectedSourceIds],
+    projectedSourceUrls: new Map([...recent.projectedSourceUrls, ...projection.projectedSourceUrls]),
+    complete:
+      history.complete &&
+      projection.complete &&
+      recent.artifacts.length + projection.artifacts.length <= SCAN_ARTIFACT_LIMIT,
+    scannedMessages: recent.scannedMessages,
+  };
 }
 
 /** Share the raw-message budget across the most active authorized project threads. */

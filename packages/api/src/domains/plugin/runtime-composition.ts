@@ -12,6 +12,7 @@ import type { MemoryDataLocations } from '../../config/memory-data-locations.js'
 import type { IConnectorThreadBindingStore } from '../../infrastructure/connectors/ConnectorThreadBindingStore.js';
 import { WhisperSttProvider } from '../../infrastructure/connectors/media/WhisperSttProvider.js';
 import { createModuleLogger } from '../../infrastructure/logger.js';
+import { resolveCatCafeDataRoot } from '../../utils/cli-process-ownership.js';
 import type { AgentKeyRegistry } from '../cats/services/agents/agent-key/AgentKeyRegistry.js';
 import type { SessionImplementationRegistry } from '../cats/services/agents/session-contract/implementation-registry.js';
 import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
@@ -57,6 +58,7 @@ import {
   createAgentAdapterV2Access,
   type ResolveAgentAdapterV2Transport,
 } from './declared/agent-adapter/agent-adapter-access.js';
+import { createIsolatedAgentAdapterLauncher } from './declared/agent-adapter/agent-adapter-isolated-text.js';
 import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
@@ -101,6 +103,7 @@ import {
   redisMemoryThreadKvBacking,
   transientMemoryThreadKvBacking,
 } from './host-surface/memory/memory-thread-kv.js';
+import type { PluginIsolatedTextServices } from './host-surface/neutral/isolated-text.js';
 import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.js';
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
@@ -196,6 +199,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   ) => Promise<DeliveryPresentationContext>;
   readonly taskStore?: ITaskStore;
   readonly members?: PluginMembersServices;
+  readonly isolatedText?: PluginIsolatedTextServices;
   readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
   readonly conversationStorage?: import('./host-surface/plugin-neutral-host.js').ConversationStorageReader;
@@ -696,6 +700,8 @@ export function createDormantPluginRuntimeComposition(
             }
           : {}),
         ...(options.members ? { members: options.members } : {}),
+        ...(options.isolatedText ? { isolatedText: options.isolatedText } : {}),
+        ...(options.threadOwnerUserId ? { workspaceOwnerUserId: options.threadOwnerUserId } : {}),
         ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
         ...(options.conversationStorage && options.threadOwnerUserId
@@ -782,6 +788,8 @@ export function createDormantPluginRuntimeComposition(
     moduleRuntime,
     options.resolveAgentAdapterV2Transport,
     options.protectedNativeReadRoots,
+    createIsolatedAgentAdapterLauncher({ packages, dataDir: resolveCatCafeDataRoot() }),
+    options.projectRoot,
   );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(

@@ -92,7 +92,8 @@
 .cafe-link.mono { font-family: var(--font-mono); font-size: .88em; }
 .cafe-link:hover { text-decoration: underline; }
 .cafe-navbar { display: flex; align-items: center; gap: var(--sp-hair); padding: var(--sp-m) 0 0; }
-.cafe-navbar > .cells { flex: 1; gap: var(--sp-hair); align-items: center; }
+.cafe-navbar > .cells { --cells-pad: 0px; flex: 1; gap: var(--sp-hair); align-items: center; }
+:is([data-pop="navFind"] #navFindT, [data-pop="navTags"] #navTagsList) { max-height: min(60vh, 420px); min-height: 0; overflow-y: auto; }
 .cafe-drop { height: var(--ctl-s); padding: 0 var(--sp-s); border: 0; background: none; border-radius: var(--r-s); color: var(--fg-muted); font-size: var(--fs-s); display: inline-flex; align-items: center; gap: var(--sp-xs); cursor: pointer; white-space: nowrap; max-width: var(--span-2); overflow: hidden; }
 .cafe-drop > .ic { flex: none; }   /* 名字放不下时省略（.cafe-ellip），箭头不被挤掉 */
 .cafe-drop:hover { color: var(--accent-fg); }   /* 悬停只变字色（和图标按钮、开关同一个规则） */
@@ -173,7 +174,6 @@ form.search { margin: 0; }
 /* from cafe.css */ .cafe-recbtn { color: var(--danger); }
 /* from workspace.css */ .ws-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-hair); }
 .ws-strip { display: flex; align-items: center; gap: var(--sp-hair); flex: 0 1 auto; min-width: 0; }
-.ws-strip > .ws-chip[aria-selected="true"] { scroll-initial-target: nearest; }
 /* from workspace.css */ .ws-chip { display: inline-flex; align-items: center; height: var(--ctl-s); border-radius: var(--r-m); color: var(--fg-muted); flex-shrink: 0; max-width: calc(44 * var(--unit)); }
 /* from workspace.css */ .ws-chip:hover { background: var(--bg-hover); color: var(--fg-strong); }
 /* from workspace.css */ .ws-chip[aria-selected="true"] { background: var(--bg-selected); color: var(--fg-strong); }   /* 选中的标签：标准的选中叠色，不是浮起的白块 */

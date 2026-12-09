@@ -105,6 +105,7 @@ export const agentAdapterExtendedEvents = [
     type: z.literal('file_result_evidence'),
     callId: id,
     name: id,
+    /** @deprecated Kept for existing signed archive events until migration to provider-neutral file evidence. */
     evidence: z.strictObject({ kind: z.literal('claude-post-tool-result'), absolutePath: z.string().min(1).max(4096) }),
   }),
   z.strictObject({

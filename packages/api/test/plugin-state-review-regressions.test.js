@@ -7,9 +7,9 @@ import Database from 'better-sqlite3';
 import { HostBrokerControlPlane } from '../dist/domains/plugin/host-broker/control-plane.js';
 import { MemoryHostBrokerStore } from '../dist/domains/plugin/host-broker/stores.js';
 import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
+import { FilePluginInventoryStore } from '../dist/domains/plugin/host-inventory/stores.js';
 import { PluginStateClient } from '../dist/domains/plugin/state-worker/client.js';
 import { SqliteHostBrokerStore, SqlitePluginInventoryStore } from '../dist/domains/plugin/state-worker/stores.js';
-import { mountInventoryReader } from '../dist/scripts/github-approved-source/mount-existing-mcp.js';
 import { fixture, manifest } from './helpers/plugin-state-worker-fixture.js';
 import { candidateHello, INSTANCE_ID, readyInventory } from './plugin-host-broker-helpers.js';
 
@@ -76,7 +76,7 @@ test('mount dry inspection does not migrate a legacy source or create inventory 
   const f = await fixture(t);
   await writeFile(f.file, JSON.stringify({ schemaVersion: 1, packages: [], instances: [] }));
   const before = await inventoryFiles(f.directory);
-  const reader = mountInventoryReader(f.file);
+  const reader = new FilePluginInventoryStore(f.file);
   try {
     assert.deepEqual(await reader.snapshot(), { schemaVersion: 1, packages: [], instances: [] });
   } finally {
@@ -96,7 +96,7 @@ test('historical mount inspection refuses an existing SQLite owner without chang
   await owner.initialize();
   await owner.close();
   const before = await inventoryFiles(f.directory);
-  const reader = mountInventoryReader(f.file);
+  const reader = new FilePluginInventoryStore(f.file);
   try {
     await assert.rejects(reader.snapshot(), { code: 'INVENTORY_INVARIANT' });
   } finally {

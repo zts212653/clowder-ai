@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterEntry,
@@ -30,6 +31,7 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
+import type { IsolatedAgentAdapterLauncher } from './agent-adapter-isolated-text.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
@@ -42,8 +44,8 @@ import {
   createDeclaredCatalogReader,
   createDeclaredConfigCatalogReader,
 } from './declared-catalog-reader.js';
-import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
-import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
+import { captureDeclaredHistoryFile } from './history/declared-history-snapshot.js';
+import { createDeclaredLocalSessionHistory } from './history/declared-local-session-history.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
 import {
   admitsAgentLaunchPlans,
@@ -55,6 +57,7 @@ import { openDeclaredAgentConnection } from './launch/agent-opening-process.js';
 import { captureDeclaredWorkspaceMcp } from './launch/agent-workspace-config-lease.js';
 import { declaredDiscoveryProcess } from './launch/declared-discovery-process.js';
 import { freezeAcpInvocationOptions } from './launch/frozen-acp-invocation-options.js';
+import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
@@ -153,6 +156,8 @@ export function createAgentAdapterV2Access(
   >,
   resolveTransport?: ResolveAgentAdapterV2Transport,
   protectedNativeReadRoots?: readonly string[],
+  launchIsolatedText?: IsolatedAgentAdapterLauncher,
+  isolatedTextProjectRoot?: string,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const catalogCandidates = new Map<
@@ -479,6 +484,10 @@ export function createAgentAdapterV2Access(
                 : undefined;
             return invokeModule(action, params, signal, readCatalog && { readCatalog });
           }
+          if (action === 'options' && catalogConfig && params.account === undefined) {
+            const readCatalog = createDeclaredConfigCatalogReader(catalogConfig, resolveActiveProjectRoot(), signal);
+            return invokeModule(action, params, signal, { readCatalog });
+          }
           return fallbackTransport(action, params, signal, context);
         };
         Object.assign(transport, fallbackTransport);
@@ -505,6 +514,16 @@ export function createAgentAdapterV2Access(
             : undefined;
         const originalPreferenceDirectory =
           shipped && 'legacyAcpPreferenceDirectory' in entry ? entry.legacyAcpPreferenceDirectory : undefined;
+        const isolatedAuth = capabilities?.isolatedTextAuth;
+        const getIsolatedAccount =
+          isolatedAuth && isolatedTextProjectRoot && 'clientId' in entry && isVerifiedAgentArchive(admission, entry)
+            ? (catId: string) => {
+                const role = catRegistry.tryGet(catId)?.config;
+                return role?.clientId === entry.clientId
+                  ? resolveIsolatedTextAccount(isolatedTextProjectRoot, role, isolatedAuth.protocol)
+                  : undefined;
+              }
+            : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -885,6 +904,53 @@ export function createAgentAdapterV2Access(
               },
             };
             const registeredProvider = Object.assign(provider, {
+              ...(launchIsolatedText &&
+              capabilities?.isolatedText === true &&
+              entry.operations.includes('runIsolatedText')
+                ? {
+                    prepareIsolatedText: (): ReturnType<
+                      NonNullable<HostSessionImplementation['prepareIsolatedText']>
+                    > => {
+                      if (lifetime.aborted || discoveryLifetime.signal.aborted) return undefined;
+                      let account: ReturnType<typeof resolveIsolatedTextAccount>;
+                      try {
+                        assertPortableMemberAccess(catId, ref);
+                        account = getIsolatedAccount?.(catId);
+                        if (isolatedAuth && !account) return undefined;
+                      } catch {
+                        return undefined;
+                      }
+                      const action = agentAdapterActionName(declaration, entry, 'runIsolatedText');
+                      return async (text, { signal: requested, assertCurrent }) => {
+                        const signal = AbortSignal.any([lifetime, discoveryLifetime.signal, requested]);
+                        const admitted = await active(ref);
+                        if (!admitted || admitted.lifetime !== lifetime) return undefined;
+                        const assertLaunchCurrent = async () => {
+                          signal.throwIfAborted();
+                          await assertCurrent();
+                          assertPortableMemberAccess(catId, ref);
+                          if (getIsolatedAccount && !isDeepStrictEqual(getIsolatedAccount(catId), account))
+                            throw new HostProviderLaunchRejected('Isolated adapter account changed');
+                          const current = await active(ref);
+                          if (
+                            current?.lifetime !== lifetime ||
+                            current.instance.lifecycleRevision !== admitted.instance.lifecycleRevision
+                          )
+                            throw new HostProviderLaunchRejected('Isolated adapter activation changed');
+                          signal.throwIfAborted();
+                        };
+                        return launchIsolatedText(
+                          admission.packageRecord,
+                          action,
+                          text,
+                          signal,
+                          assertLaunchCurrent,
+                          account,
+                        );
+                      };
+                    },
+                  }
+                : {}),
               mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
               nativeControl: nativeControlPorts(
                 entry.operations,

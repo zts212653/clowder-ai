@@ -46,14 +46,11 @@ function pluginEntriesStatus() {
 function sidebarEarlierControl() {
   const history = VM.cafeNavEarlier?.();
   if (!history) return '';
-  const count = history.olderThreadCount;
-  const hint = count > 0 ? '<div class="text-label">' + h(tc('sidebarHistory.collapsed', count)) + '</div>' : '';
-  const label = history.loadingEarlier ? tc('sidebarHistory.loading')
-    : count > 0 ? tc('sidebarHistory.expandAll') : tc('sidebarHistory.earlier');
-  return '<div class="nav-foot">' + hint + btn(label, {
-    act: 'sidebarLoadEarlier', sm: true, disabled: history.loadingEarlier,
-    data: history.loadingEarlier ? ' aria-busy="true"' : '',
-  }) + '</div>';
+  const { olderThreadCount: count, loadingEarlier: loading } = history;
+  const label = loading ? h(tc('sidebarHistory.loading')) : count > 0
+    ? h(tc('sidebarHistory.showCount', '{0}')).replace('{0}', '<span class="num">' + count + '</span>')
+    : h(tc('sidebarHistory.earlier'));
+  return '<button type="button" class="nav-earlier" data-act="sidebarLoadEarlier"' + (loading ? ' disabled aria-busy="true"' : '') + '>' + icon(loading ? 'refresh' : 'down', 14) + '<span>' + label + '</span></button>';
 }
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
@@ -61,11 +58,13 @@ function navShell(o) {
   const head = o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '');
   const cafe = o.scrollId === 'cafe-nav-scroll';
   const status = cafe ? pluginEntriesStatus() : '';
-  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + status + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + '</div>' + (cafe ? sidebarEarlierControl() : '') + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
+  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + status + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + (cafe ? sidebarEarlierControl() : '') + '</div>' + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
     resizeHandle({ which: 'nav', side: 'end', label: tc('frame.navResize'), tip: tc('frame.navResizeTip'), now: Math.round(RESIZERS.nav.width()), min: Math.round(RESIZERS.nav.min), max: Math.round(RESIZERS.nav.max()) }) + '</aside>';
 }
 /* 等同一侧栏真正滚动后再记录。两次绘制机会后仍没滚动就丢弃样本。 */
 let SIDEBAR_WHEEL_SAMPLE = null;
+document.addEventListener('scroll', function (e) { if (e.target.matches?.('.scroll')) e.target.classList.add('is-scrolling'); }, true);
+document.addEventListener('scrollend', function (e) { if (e.target.matches?.('.scroll')) e.target.classList.remove('is-scrolling'); }, true);
 document.addEventListener('wheel', function (e) {
   if (!e.isTrusted || e.ctrlKey || !e.deltaY) return;
   const target = e.target.closest?.('#cafe-nav-scroll');

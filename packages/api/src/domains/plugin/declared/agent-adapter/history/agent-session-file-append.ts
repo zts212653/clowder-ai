@@ -1,7 +1,7 @@
 import { opendir, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import { readAgentResourceFile } from './agent-file-resources.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import { readAgentResourceFile } from '../agent-file-resources.js';
 
 const maxBytes = 256 * 1024;
 

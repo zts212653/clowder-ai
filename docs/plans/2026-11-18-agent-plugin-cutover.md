@@ -107,3 +107,14 @@ Host PR #2347 相对 `origin/next` 在 `packages/api/src/config/` 新增 30 个�
 | `config/native-accounts/{agy-login-environment,agy-private-keychain,agy-profile-home}.ts`（367 行）及现有 `agy-{account,quota-identity}.ts`、`native-accounts/agy-quota-terminal.ts` 改动，接通已保存登录 Profile 和账号配额 | 官方插件通过既有受控终端与凭据接口完成登录、额度读取，存量 Profile、macOS Keychain 和账号绑定回归通过后删除具名登录桥接 | [#2286 · AGY F320 过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
 | `config/native-accounts/kimi-member-preparation.ts`（100 行），承接注册期 L0 编译、已保存 ACP OAuth 账号选择 | 中立成员注册接口能从已启用声明冻结账号和指令输入；原生账号、L0 与 scoped member 权限回归通过后删除具名准备逻辑 | [#2286 · Kimi F320 过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
 | `config/account-environment-templates.ts`（167 行），承接 F161 老账号 `envVars` 模板与第三方 ACP 凭据映射 | 声明式账号变量映射覆盖第三方 ACP 且旧成员环境变量回归通过后移除内置客户端映射 | [#2286 · F161 环境映射过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+
+### `agent-contract` 历史兼容契约
+
+| 暂留契约 | 退场触发条件 | 清理追踪 Issue | 最迟清理里程碑 |
+| --- | --- | --- | --- |
+| `agy.ts` | 官方包接管历史账号和额度投影，旧 Profile 与已保存账号读回通过 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `claude.ts` | 官方包的 V2 会话事件和控制覆盖现有消费者，旧 SDK 会话续接和本地历史读回通过 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `dsh-turn.ts` | 现有 ACP 客户端完成通用输入、读取回执与取消协商迁移，存量 DSH 会话续接通过 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `catagent.ts` | V2 远端适配器接管现有 SSE 事件消费者，存量会话读回与终态回归通过 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `index.ts` 中历史具名启动与投影 | 现有调用方迁到声明式启动与 V2 操作，已保存绑定与旧协议读回通过 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `adapter-session-events.ts` 中延续使用的文件结果证据 | 最低受支持的官方包均发出中立文件证据，历史事件保留可读 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |

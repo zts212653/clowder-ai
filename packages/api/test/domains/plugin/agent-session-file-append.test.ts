@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { captureAgentSessionFileAppend } from '../../../src/domains/plugin/declared/agent-adapter/agent-session-file-append.js';
+import { captureAgentSessionFileAppend } from '../../../src/domains/plugin/declared/agent-adapter/history/agent-session-file-append.js';
 
 test('session append pins the selected root and exposes no prior rows for a shared native ID', async (t) => {
   const scratch = await realpath(await mkdtemp(join(tmpdir(), 'agent-turn-append-')));

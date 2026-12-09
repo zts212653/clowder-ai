@@ -1321,7 +1321,14 @@ export interface ProviderRequestGenerationCommitV1 {
 /**
  * Interface that all agent services must implement
  */
+export type IsolatedTextTurn = (
+  text: string,
+  options: { readonly signal: AbortSignal; readonly assertCurrent: () => Promise<void> },
+) => Promise<string | undefined>;
+
 export interface AgentService {
+  /** Resolve locally without probing or starting the adapter. */
+  prepareIsolatedText?(): IsolatedTextTurn | undefined;
   readonly mcpSchemaDelivery?: import('@clowder-ai/agent-contract').AgentAdapterMcpSchemaDelivery;
   /** This implementation receives Host instructions separately from the user prompt. */
   readonly usesSessionInstructions?: boolean;

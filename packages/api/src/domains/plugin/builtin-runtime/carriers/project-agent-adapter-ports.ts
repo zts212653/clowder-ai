@@ -10,6 +10,40 @@ import {
   agentAdapterPreparedInputSchema,
   agentAdapterProfileFileSchema,
 } from '@clowder-ai/agent-contract';
+import { z } from 'zod';
+
+const hostEnvironmentKey =
+  /^(?:PATH|PATHEXT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|PWD|INIT_CWD|BASH_ENV|ENV|SHELLOPTS|PSMODULEPATH|__COMPAT_LAYER|(?:CAT_CAFE_|CLOWDER_|NODE_|NPM_|LD_|DYLD_|XDG_).*)$/i;
+const nativeLaunchRequest = z.strictObject({
+  env: z
+    .record(
+      z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u),
+      z
+        .string()
+        .max(32767)
+        .refine((value) => !value.includes('\0')),
+    )
+    .optional(),
+  serviceTier: z.enum(['standard', 'fast']).optional(),
+});
+
+function projectNativeLaunchRequest<Input extends { nativeLaunch?: unknown }>(
+  input: Input,
+  preferences: AgentAdapterNativeRuntime['launchPreferences'],
+) {
+  const { nativeLaunch, ...coordinates } = input;
+  if (nativeLaunch === undefined || preferences?.source !== 'native_tool') return coordinates;
+  const plan = nativeLaunchRequest.parse(nativeLaunch);
+  const env = Object.fromEntries(Object.entries(plan.env ?? {}).filter(([key]) => !hostEnvironmentKey.test(key)));
+  const serviceTier = plan.serviceTier === preferences.serviceTier ? plan.serviceTier : undefined;
+  return {
+    ...coordinates,
+    nativeLaunch: {
+      ...(Object.keys(env).length ? { env } : {}),
+      ...(serviceTier ? { serviceTier } : {}),
+    },
+  };
+}
 
 /** The resolver provides authorized ports; this projection narrows them to the current action. */
 export function projectAgentAdapterPorts(
@@ -114,7 +148,7 @@ export function projectAgentAdapterPorts(
   const legacy = !('clientId' in entry);
   const ports: AgentAdapterNativeRuntime = {};
   if (sessionAction || action === 'catalog') ports.openProcess = native.openProcess?.bind(native);
-  if (action === 'catalog' && entry.operations.includes('catalog')) {
+  if ((action === 'catalog' || action === 'options') && entry.operations.includes('catalog')) {
     const readCatalog = native.readCatalog?.bind(native);
     if (readCatalog) ports.readCatalog = (requested) => readCatalog(scopedSignal(requested));
   }
@@ -132,8 +166,12 @@ export function projectAgentAdapterPorts(
   }
 
   if (!legacy && sessionAction) {
+    const preferences = native.launchPreferences;
+    if (preferences) ports.launchPreferences = Object.freeze({ ...preferences });
     ports.prepare = native.prepare?.bind(native);
-    ports.run = native.run?.bind(native);
+    const run = native.run?.bind(native);
+    if (run)
+      ports.run = (input, requested) => run(projectNativeLaunchRequest(input, preferences), scopedSignal(requested));
     ports.recordSessionFingerprint = native.recordSessionFingerprint?.bind(native);
     const read = native.readNativeFile?.bind(native);
     const list = native.listNativeFiles?.bind(native);

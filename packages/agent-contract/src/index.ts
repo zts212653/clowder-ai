@@ -10,6 +10,9 @@ import {
   type VoiceConfig,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
+import { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
+
+export { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
 
 export type {
   AgentAdapterDescription,
@@ -128,6 +131,7 @@ export const OFFICIAL_AGENT_ACCESS_OPERATIONS = [
 // Managed OAuth may use this login command in a Host-owned attempt directory.
 // Other Codex commands and configuration are outside the credential grant.
 export const codexManagedLoginArgs = ['-c', 'cli_auth_credentials_store="file"', 'login'] as const;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexLoginArgsSchema = z.tuple([
   z.literal(codexManagedLoginArgs[0]),
   z.literal(codexManagedLoginArgs[1]),
@@ -165,6 +169,7 @@ export type AgentAccessReadiness = z.infer<typeof agentAccessReadinessSchema>;
 
 const clientIdSchema = z.enum(['anthropic', 'openai', 'google', 'kimi', 'antigravity', 'opencode', 'catagent', 'acp']);
 
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('kimi'),
@@ -185,6 +190,7 @@ export type AgentAccessKimiLaunch = z.infer<typeof agentAccessKimiLaunchRequestS
  * its `run --help` probe found, and the transport args it resolved. They travel as
  * inputs so the package plans argv without ever spawning anything.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('opencode'),
@@ -208,6 +214,7 @@ export type AgentAccessOpenCodeLaunch = z.infer<typeof agentAccessOpenCodeLaunch
  * exec/resume envelope, flag order, user-override precedence and the stdin prompt
  * marker. App-server launches are deliberately not part of this contract.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexExecLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('codex'),
@@ -249,6 +256,7 @@ const codexAppServerThreadGroupsSchema = z.object({
  * every sensitive value is an opaque Host group token; the Host validates the
  * token at its expected slot and fills it in only after planning.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerThreadRequestSchema = z.object({
   operation: z.literal('plan_app_server_thread'),
   client: z.literal('codex'),
@@ -262,12 +270,14 @@ export const agentAccessCodexAppServerThreadRequestSchema = z.object({
   }),
 });
 export type AgentAccessCodexAppServerThreadRequest = z.infer<typeof agentAccessCodexAppServerThreadRequestSchema>;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerThreadPlanSchema = z.object({
   params: z.record(z.unknown()),
   startParams: z.record(z.unknown()).optional(),
 });
 
 /** App-server turn/start params. Same opaque-group boundary as the thread plan. */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerTurnRequestSchema = z.object({
   operation: z.literal('plan_app_server_turn'),
   client: z.literal('codex'),
@@ -282,6 +292,7 @@ export const agentAccessCodexAppServerTurnRequestSchema = z.object({
   }),
 });
 export type AgentAccessCodexAppServerTurnRequest = z.infer<typeof agentAccessCodexAppServerTurnRequestSchema>;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerTurnPlanSchema = z.object({
   params: z.record(z.unknown()),
 });
@@ -291,6 +302,7 @@ export const agentAccessCodexAppServerTurnPlanSchema = z.object({
  * path DSL: the Host keeps its existing envelope mapping, thread/turn checks,
  * terminal handling and approval/cancel authority.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerNotificationProjectionSchema = z.object({
   version: z.literal(1),
   methods: z.array(z.string().min(1).max(200)).readonly(),
@@ -378,6 +390,7 @@ export type AgentAccessNativeLaunchRequest = z.infer<typeof agentAccessNativeLau
  * final answer with a tool-free agent. It is a separate operation because its inputs
  * are the Host's own continuation, not a member-editor launch.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeFinalizerRequestSchema = z.object({
   operation: z.literal('plan_native_finalizer'),
   client: z.literal('opencode'),
@@ -411,6 +424,7 @@ const agentAccessCodexExecOutputSchema = z
 export type AgentAccessCodexExecOutput = z.infer<typeof agentAccessCodexExecOutputSchema>;
 
 // Optional for older Agent Access archives still compatible with this Host.
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexExecPlanSchema = agentAccessNativeLaunchArgumentsSchema.extend({
   output: agentAccessCodexExecOutputSchema.optional(),
 });
@@ -429,10 +443,12 @@ export const agentAccessTokenUsageSchema = z.object({
   costUsd: z.number().optional(),
 });
 
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiEventRequestSchema = z.object({
   client: z.literal('kimi'),
   event: z.unknown(),
 });
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ignored') }),
   z.object({ kind: z.literal('resume'), sessionId: z.string().min(1) }),
@@ -451,10 +467,12 @@ export type AgentAccessKimiEvent = z.infer<typeof agentAccessKimiEventSchema>;
  * OpenCode's wire event keeps the step timestamp the CLI reported, because the Host
  * maps it 1:1 onto its own message and must not substitute a read-time clock.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeEventRequestSchema = z.object({
   client: z.literal('opencode'),
   event: z.unknown(),
 });
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ignored') }),
   z.object({ kind: z.literal('session_init'), sessionId: z.string().min(1), timestamp: z.number() }),
@@ -549,10 +567,9 @@ export const agentAccessDetectionSchema = z.object({
       dshDesktop: z.boolean().optional(),
       onboardingEligible: z.boolean().optional(),
       env: z.object({ DSH_HOME: z.string().optional() }).optional(),
-      configuredModel: z.string().optional(),
+      ...agentAdapterDiscoveryMetadataSchema.shape,
       modelSource: z.enum(['tool_config', 'tool_recent']).optional(),
       defaultsStatus: z.enum(['configured_only', 'unconfigured', 'session_only']).optional(),
-      configuredEffort: z.string().optional(),
       configuredThinkingEnabled: z.boolean().optional(),
       modelCatalog: z
         .array(

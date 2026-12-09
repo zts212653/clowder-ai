@@ -8,7 +8,7 @@ import {
   captureDeclaredHistoryFile,
   prepareDeclaredHistoryImport,
   publishAgentHistorySnapshot,
-} from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+} from '../../../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 
 test('a staged native history file requires the same admitted member and managed account', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'native-history-binding-'));

@@ -9,7 +9,7 @@ test('importing the Host adapter access, catalog and history leaves the SDK runt
   const root = mkdtempSync(join(tmpdir(), 'sdk-lazy-import-'));
   const entry = new URL('../src/domains/plugin/declared/agent-adapter/agent-adapter-access.ts', import.meta.url).href;
   const catalog = new URL('../src/routes/runtime-catalog-probe.ts', import.meta.url).href;
-  const history = new URL('../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.ts', import.meta.url)
+  const history = new URL('../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.ts', import.meta.url)
     .href;
   const script = `
     import { registerHooks } from 'node:module';

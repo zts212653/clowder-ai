@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -23,9 +23,37 @@ test(
   async (t) => {
     const parent = resolve(tmpdir());
     const bin = await mkdtemp(join(parent, 'h9-native-detection-'));
-    const savedEnv = { PATH: process.env.PATH, H9_DETECT_TEST_SECRET: process.env.H9_DETECT_TEST_SECRET };
+    const names = ['PATH', 'H9_DETECT_TEST_SECRET', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ProgramData'];
+    const savedEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     process.env.PATH = bin + delimiter + (savedEnv.PATH ?? '');
     process.env.H9_DETECT_TEST_SECRET = 'fixture-credential';
+    process.env.CLAUDE_CONFIG_DIR = join(bin, '.claude');
+    process.env.CODEX_HOME = join(bin, '.codex');
+    process.env.ProgramData = join(bin, 'program-data');
+    await Promise.all(
+      [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, process.env.ProgramData].map((path) => mkdir(path)),
+    );
+    await writeFile(
+      join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'),
+      JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: 'http://127.0.0.1:24999',
+          ANTHROPIC_AUTH_TOKEN: 'fixture-claude-token',
+          ANTHROPIC_MODEL: 'fixture-claude-model',
+        },
+      }),
+    );
+    await writeFile(
+      join(process.env.CODEX_HOME, 'config.toml'),
+      [
+        'model_provider = "fixture"',
+        'model = "fixture-codex-model"',
+        '[model_providers.fixture]',
+        'base_url = "http://127.0.0.1:24999"',
+        'env_key = "H9_DETECT_TEST_SECRET"',
+        'wire_api = "responses"',
+      ].join('\n'),
+    );
     t.after(async () => {
       for (const [key, value] of Object.entries(savedEnv)) {
         if (value === undefined) delete process.env[key];
@@ -124,8 +152,21 @@ test(
       const selected = await detect(ref);
       assert.equal(selected.statusCode, 200, selected.payload);
       assert.equal(selected.json().adapterOrigin.packageDigest, admission.instance.packageDigest);
-      assert.deepEqual(selected.json().candidates[0].state, { status: 'ready', version: '1.2.3' });
-      if (id === 'agy') await assertAgyMemberChoice(true);
+      const state = selected.json().candidates[0].state;
+      assert.equal(state.status, 'ready');
+      assert.equal(state.version, '1.2.3');
+      if (id === 'agy') {
+        assert.equal(state.requiresSetup, true);
+        assert.equal(state.requiresExplicitModel, true);
+        await assertAgyMemberChoice(true);
+      }
+      if (id === 'claude-code' || id === 'codex') {
+        assert.equal(state.configurationMode, 'custom');
+        assert.equal(state.configuredModel, id === 'claude-code' ? 'fixture-claude-model' : 'fixture-codex-model');
+        assert.ok(!state.capabilities?.serviceTiers?.includes('fast'));
+        assert.ok(!JSON.stringify(state).includes('fixture-credential'));
+        assert.ok(!JSON.stringify(state).includes('fixture-claude-token'));
+      }
       await setEnabled(pluginId, false);
       assert.equal((await detect(ref)).statusCode, 503);
       if (id === 'agy') await assertAgyMemberChoice(false);

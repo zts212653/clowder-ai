@@ -1,7 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 import type { AgentAdapterLaunchPlan } from '@clowder-ai/agent-contract';
-import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
+import { isPathUnderRoots, pathsEqual } from '../../../../../utils/project-path.js';
 
 type HelperInput = NonNullable<Extract<AgentAdapterLaunchPlan['executable'], { source: 'packageNode' }>['nativeInput']>;
 
