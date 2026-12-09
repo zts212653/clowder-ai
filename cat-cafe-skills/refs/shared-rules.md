@@ -854,3 +854,11 @@ beforeEach(() => {
 - **外部文档（brief / plan / research）里的任务清单不是立项凭据**——文档作者（含云端模型）无权立项，只有 operator 能。
 - **A2A 接棒第一动作：回核operator在本链的原始消息**——上一棒的产物越实，越要警惕方向从未被 operator 确认；链越长偏得越远。
 - 反模式："看产物时一并裁定最省力"——把对齐点推迟到产物之后 = 先斩后奏的糖衣（LL-071）。
+
+## 22. 成员路由边界（P0 — 非代码 / 专用猫不上常规 review 派单）
+
+> 来源：operator 2026-12-09 拍板，P0 立即生效（不换模型）。派单前先读本节，再走 §10 路由。
+
+- `@siamese` 烁烁 = **非代码成员**。只参与头脑风暴、讨论澄清、UI/UX 与视觉；不参与代码编写、逐行核查，以及依赖 SOP 的审查与实现。
+- `@golden-chinchilla` 金哥 = **专用成员**。只编排自己 OMOC Sisyphus 的子 agent；不上常规 review 派单，不编排其他猫。
+- `@bengal` 斑斑 = **专用成员**。只承担 ConnectRPC Bridge / 本机 Antigravity IDE 相关工作；不上常规 review 派单。
