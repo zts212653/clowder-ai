@@ -11069,27 +11069,17 @@ pdl:
               when: $.status
               from:
                 - l: t:memoryOwners.metric.backend
-                  v: $.status.evidence.backend
+                  v: $.status.counts.backend
                 - l: t:common.artType.file
-                  v:
-                    of: $.status.evidence.docs_count
-                    fmt: num
+                  v: $.status.counts.documents
                 - l: t:memoryOwners.metric.threads
-                  v:
-                    of: $.status.evidence.threads_count
-                    fmt: num
+                  v: $.status.counts.threads
                 - l: t:memoryOwners.metric.passages
-                  v:
-                    of: $.status.evidence.passages_count
-                    fmt: num
+                  v: $.status.counts.passages
                 - l: t:memoryOwners.metric.vectors
-                  v:
-                    of: $.status.evidence.vectors_count
-                    fmt: num
+                  v: $.status.counts.vectors
                 - l: t:memoryOwners.metric.relations
-                  v:
-                    of: $.status.evidence.edges_count
-                    fmt: num
+                  v: $.status.counts.relations
                 - l: t:memoryOwners.metric.rebuilt
                   v:
                     t: memoryOwners.metricValue.rebuilt
@@ -11178,13 +11168,9 @@ pdl:
                 - type: stats
                   from:
                     - l: t:memoryOwners.metric.totalDocs
-                      v:
-                        of: $.status.evidence.docs_count
-                        fmt: num
+                      v: $.status.counts.documents
                     - l: t:memoryOwners.metric.contradictions
-                      v:
-                        of: $.status.maintenance.contradictions
-                        fmt: num
+                      v: $.status.counts.contradictions
                     - l: t:memoryOwners.metric.stale
                       v:
                         of:
@@ -11194,13 +11180,9 @@ pdl:
                         item:
                           of: "@"
                           map:
-                            "0":
-                              of: $.status.maintenance.stale
-                              fmt: num
+                            "0": $.status.counts.stale
                             "1": " / "
-                            "2":
-                              of: $.status.maintenance.unverified
-                              fmt: num
+                            "2": $.status.counts.unverified
                         sep: ""
                 - type: settings
                   from:

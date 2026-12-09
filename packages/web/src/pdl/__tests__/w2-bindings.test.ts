@@ -1319,7 +1319,10 @@ it('retries the real health and tool metric owners after an unavailable report w
   await waitFor(() =>
     expect(projectOwner('memoryExplore', result.current, state)).toMatchObject({
       load: '',
-      status: { healthUnavailable: true },
+      status: {
+        healthUnavailable: true,
+        counts: { documents: '4', contradictions: '—', stale: '—', unverified: '—' },
+      },
     }),
   );
   expect(projectOwner('memoryExplore', result.current, state).status.healthReport).toBeNull();

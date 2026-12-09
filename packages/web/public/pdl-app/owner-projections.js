@@ -2442,9 +2442,21 @@
         total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
       const drift = report?.replayDrift;
       const getMetric = (value) => (Number.isFinite(value) ? value : '—');
+      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : '—');
       result.status = {
         healthReport: report,
         healthUnavailable,
+        counts: {
+          backend: index.data?.backend ?? '—',
+          documents: countText(index.data?.docs_count),
+          threads: countText(index.data?.threads_count),
+          passages: countText(index.data?.passages_count),
+          vectors: countText(index.data?.vectors_count),
+          relations: countText(index.data?.edges_count),
+          contradictions: countText(health?.contradictions),
+          stale: countText(health?.stale),
+          unverified: countText(health?.unverified),
+        },
         readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
         readyUsage:
           Number.isFinite(health?.searches) &&
