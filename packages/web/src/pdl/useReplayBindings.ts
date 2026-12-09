@@ -20,8 +20,8 @@ import {
   tick,
   toggleAdaptivePacing,
 } from '@/lib/story-player/replay-engine';
-import { fetchThreadReplayEvents } from '@/lib/story-player/thread-replay-fetcher';
-import type { ReplayEngineState, ReplayEvent, SpeedMultiplier } from '@/lib/story-player/types';
+import { fetchOlderThreadReplayEvents, fetchThreadReplayEvents } from '@/lib/story-player/thread-replay-fetcher';
+import type { RawTranscriptEvent, ReplayEngineState, ReplayEvent, SpeedMultiplier } from '@/lib/story-player/types';
 import type { ChatMessage } from '@/stores/chat-types';
 import { request as ownerRead, write } from './owner-api';
 
@@ -63,6 +63,10 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
     thread: string | null;
     load: string;
     partial: boolean;
+    transcriptPartial: boolean;
+    nextBefore?: string;
+    olderLoading: boolean;
+    rawEvents: RawTranscriptEvent[];
     events: ReplayEvent[];
     eventTimes: number[];
     engine: ReplayEngineState;
@@ -71,6 +75,9 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
     thread: null,
     load: 'loading',
     partial: false,
+    transcriptPartial: false,
+    olderLoading: false,
+    rawEvents: [],
     events: [],
     eventTimes: [],
     engine: createReplayEngine([]),
@@ -78,40 +85,53 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
   });
   const typing = read.typingMs !== null;
   const request = useRef(0);
+  const replayAbort = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!needed || !thread) return;
+    if (!needed || !thread || source === 'guide') return;
     const generation = ++request.current;
+    const abort = new AbortController();
+    replayAbort.current = abort;
     setRead({
       thread,
       load: 'loading',
       partial: false,
+      transcriptPartial: false,
+      olderLoading: false,
+      rawEvents: [],
       events: [],
       eventTimes: [],
       engine: createReplayEngine([]),
       typingMs: null,
     });
     const fetchEvents = async () => {
-      if (source === 'thread') return fetchThreadReplayEvents(thread);
+      if (source === 'thread') return fetchThreadReplayEvents(thread, { signal: abort.signal });
       const rendering = await ownerRead<FeatureStoryRenderingDTO>(
         `/api/story/feat:${encodeURIComponent(source)}/rendering`,
+        { signal: abort.signal },
       );
       const sets = await Promise.all(
-        rendering.lanes.map(async (lane) => [lane.threadId, await fetchThreadReplayEvents(lane.threadId)] as const),
+        rendering.lanes.map(async (lane) => [lane.threadId, await fetchThreadReplayEvents(lane.threadId, { signal: abort.signal })] as const),
       );
       return {
         events: mergeFeatureEvents(new Map(sets.map(([id, result]) => [id, result.events]))),
         partial: sets.some(([, result]) => result.partial),
+        transcriptPartial: sets.some(([, result]) => result.transcriptPartial),
+        nextBefore: undefined,
       };
     };
     void fetchEvents()
-      .then(({ events: raw, partial }) => {
-        if (generation !== request.current) return;
+      .then(({ events: raw, partial, transcriptPartial = partial, nextBefore }) => {
+        if (abort.signal.aborted || generation !== request.current) return;
         const sourceEvents = adaptTranscriptEvents(raw);
         const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
         setRead({
           thread,
           load: '',
           partial,
+          transcriptPartial,
+          nextBefore,
+          olderLoading: false,
+          rawEvents: raw,
           events,
           eventTimes: sourceEvents.map((event) => event.timestamp),
           engine: createReplayEngine(events),
@@ -119,9 +139,11 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
         });
       })
       .catch(() => {
-        if (generation === request.current) setRead((s) => ({ ...s, load: 'error' }));
+        if (!abort.signal.aborted && generation === request.current) setRead((s) => ({ ...s, load: 'error' }));
       });
     return () => {
+      abort.abort();
+      if (replayAbort.current === abort) replayAbort.current = null;
       ++request.current;
     };
   }, [needed, thread, source, attempt]);
@@ -160,6 +182,7 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       return true;
     }
     if (name === 'guideOpen') {
+      replayAbort.current?.abort();
       const language = args.language === 'en' ? 'en' : 'zh';
       let timestamp = 0;
       const events: ReplayEvent[] = getDemoEvents(language).map((event, index) => {
@@ -182,6 +205,9 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
         thread: null,
         load: '',
         partial: false,
+        transcriptPartial: false,
+        olderLoading: false,
+        rawEvents: [],
         events,
         eventTimes: events.map((event) => event.timestamp),
         engine: play(setSpeed(createReplayEngine(events), 1)),
@@ -190,7 +216,10 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       return true;
     }
     if (name === 'replayOpen') {
-      setThread(args.id);
+      const nextThread = args.id;
+      if (thread === nextThread && source === 'thread') retry((count) => count + 1);
+      replayAbort.current?.abort();
+      setThread(nextThread);
       setSource('thread');
       setThreadStoryId(args.storyId || null);
       return true;
@@ -217,11 +246,58 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
     if (name === 'rpSource') {
       if (args.v !== 'thread' && !featureItems.some((item) => extractFeatureId(item.tags) === args.v))
         throw new Error('播放来源已变化');
+      replayAbort.current?.abort();
+      if (source === args.v) {
+        retry((count) => count + 1);
+        return true;
+      }
       setSource(args.v);
       setRead((read) => ({ ...read, engine: pause(read.engine), typingMs: null }));
       return true;
     }
+    if (name === 'rpOlder') {
+      const cursor = read.nextBefore;
+      if (!cursor || !thread || source !== 'thread' || read.olderLoading) return true;
+      const abort = replayAbort.current;
+      if (!abort || abort.signal.aborted) return true;
+      const generation = request.current;
+      setRead((current) => ({ ...current, olderLoading: true }));
+      try {
+        const older = await fetchOlderThreadReplayEvents(thread, cursor, { signal: abort.signal });
+        if (abort.signal.aborted || generation !== request.current) return true;
+        const raw = [...older.events, ...read.rawEvents].sort((left, right) => left.t - right.t).map((event, index) => ({
+          ...event,
+          eventNo: index,
+        }));
+        const sourceEvents = adaptTranscriptEvents(raw);
+        const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
+        setRead((current) => {
+          const previous = current.engine;
+          let engine = setDisplayMode(setSpeed(createReplayEngine(events), previous.speed), previous.displayMode);
+          if (previous.adaptivePacing !== engine.adaptivePacing) engine = toggleAdaptivePacing(engine);
+          engine = seek(pause(engine), previous.currentIndex + events.length - current.events.length);
+          return {
+            ...current,
+            olderLoading: false,
+            nextBefore: older.nextBefore,
+            partial: older.partial || current.transcriptPartial,
+            rawEvents: raw,
+            events,
+            eventTimes: sourceEvents.map((event) => event.timestamp),
+            engine,
+          };
+        });
+      } catch {
+        if (abort.signal.aborted || generation !== request.current) return true;
+        setRead((current) => ({ ...current, olderLoading: false }));
+        throw new Error('更早的回放消息读取失败');
+      }
+      return true;
+    }
     if (name === 'replayClose') {
+      replayAbort.current?.abort();
+      replayAbort.current = null;
+      request.current++;
       setRead((s) => ({ ...s, engine: pause(s.engine), typingMs: null }));
       return true;
     }

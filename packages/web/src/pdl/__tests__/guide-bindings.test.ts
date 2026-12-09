@@ -39,3 +39,16 @@ it('plays the retained bundled collaboration script with the existing replay own
   expect(fetchThreadReplayEvents).not.toHaveBeenCalled();
   expect(apiFetch).not.toHaveBeenCalled();
 });
+
+it('aborts a background conversation replay when the theater closes', async () => {
+  let signal: AbortSignal | undefined;
+  vi.mocked(fetchThreadReplayEvents).mockImplementation((_threadId, options) => {
+    signal = options?.signal;
+    return new Promise(() => {});
+  });
+  const { result } = renderHook(() => useReplayBindings(undefined, true));
+  await act(() => result.current.action('replayOpen', { id: 'thread-a' }));
+  expect(signal?.aborted).toBe(false);
+  await act(() => result.current.action('replayClose', {}));
+  expect(signal?.aborted).toBe(true);
+});

@@ -36,6 +36,7 @@ class Socket {
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const worktrees = [{ id: 'wt', root: '/project', branch: 'topic' }] as WorktreeEntry[];
 let scope: string, ui: { pane: string }, emit: ReturnType<typeof vi.fn>;
+let agentPanesAvailable: boolean | undefined;
 let closeOwner: () => Promise<Response>, createOwner: () => Promise<Response>;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,13 +44,14 @@ beforeEach(() => {
   ui = { pane: 'mine' };
   emit = vi.fn();
   Socket.all = [];
+  agentPanesAvailable = undefined;
   closeOwner = async () => response({ ok: true });
   createOwner = async () => response({ sessionId: 'session-real', paneId: '%1', reconnected: true });
   vi.stubGlobal('WebSocket', Socket);
   window.clowderChat = { emit } as unknown as typeof window.clowderChat;
   vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
     const url = new URL(String(raw), 'https://api.test');
-    if (url.pathname === '/api/terminal/status') return response({ available: true });
+    if (url.pathname === '/api/terminal/status') return response({ available: true, agentPanesAvailable });
     if (url.pathname === '/api/terminal/agent-panes')
       return response([{ invocationId: 'invoke-real', paneId: '%2', catId: 'codex', status: 'running', startedAt: 1 }]);
     if (url.pathname === '/api/terminal/sessions' && init?.method === 'POST') return createOwner();
@@ -59,6 +61,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -172,6 +175,20 @@ it('connects the real worktree session, forwards raw PTY output through io and k
     { type: 'resize', cols: 101, rows: 31 },
   ]);
 });
+it.each([false, undefined, true])(
+  'starts pane polling only when advertised (agentPanesAvailable=%s)',
+  async (available) => {
+    agentPanesAvailable = available;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await ready();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    const paneReads = vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).includes('/agent-panes?'));
+    expect(paneReads).toHaveLength(available === true ? 3 : available === false ? 0 : 1);
+  },
+);
+
 it('observes registered agent panes through their read-only owner and refuses their input', async () => {
   const hook = await ready();
   ui.pane = '%2';

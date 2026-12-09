@@ -10,7 +10,7 @@ import { apiFetch } from '@/utils/api-client';
 import { adaptTranscriptEvents } from '../adapter';
 import { mergeSessionEvents } from '../merge-session-events';
 import { buildReplayChatMessages } from '../replay-chat-bridge';
-import { fetchThreadReplayEvents } from '../thread-replay-fetcher';
+import { fetchOlderThreadReplayEvents, fetchThreadReplayEvents } from '../thread-replay-fetcher';
 import type { RawTranscriptEvent } from '../types';
 
 vi.mock('@/utils/api-client', () => ({
@@ -153,7 +153,7 @@ describe('fetchThreadReplayEvents', () => {
         return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000') {
+      if (path === '/api/messages?threadId=thread_1&limit=200') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -214,7 +214,7 @@ describe('fetchThreadReplayEvents', () => {
         return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000') {
+      if (path === '/api/messages?threadId=thread_1&limit=200') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -235,7 +235,7 @@ describe('fetchThreadReplayEvents', () => {
         );
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000&before=9000%3Anew_opus') {
+      if (path === '/api/messages?threadId=thread_1&limit=200&before=9000%3Anew_opus') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -358,5 +358,54 @@ describe('fetchThreadReplayEvents', () => {
       return Response.json({ events: [makeRawEvent()] });
     });
     await expect(fetchThreadReplayEvents('thread_1')).rejects.toThrow('Failed to fetch thread messages: 403');
+  });
+
+  it('bounds transcript fetches by source rows, marks the page partial, and stops repeated cursors', async () => {
+    const calls: string[] = [];
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      calls.push(path);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      return Response.json({ events: [{ eventNo: 0, oversized: true }], nextCursor: { eventNo: 1 } });
+    });
+
+    const result = await fetchThreadReplayEvents('thread_1', { maxEventsPerSession: 1 });
+
+    expect(result.partial).toBe(true);
+    expect(calls.filter((path) => path.includes('/events?'))).toHaveLength(1);
+  });
+
+  it('passes abort signals through every request and rejects when the request is aborted', async () => {
+    const abort = new AbortController();
+    apiFetchMock.mockImplementation(async (_url, init) => {
+      expect(init?.signal).toBe(abort.signal);
+      abort.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+
+    await expect(fetchThreadReplayEvents('thread_1', { signal: abort.signal })).rejects.toHaveProperty(
+      'name',
+      'AbortError',
+    );
+  });
+
+  it('loads an older message window without refetching sealed-session detail', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/messages?threadId=thread_1&limit=200&before=5000%3Anewest')
+        return Response.json({
+          messages: [{ id: 'older', type: 'user', content: 'Older turn', timestamp: 1000 }],
+          hasMore: false,
+        });
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    const page = await fetchOlderThreadReplayEvents('thread_1', '5000:newest');
+
+    expect(page.partial).toBe(false);
+    expect(page.events).toHaveLength(1);
+    expect(page.events[0].event.content).toBe('Older turn');
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 });

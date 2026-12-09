@@ -21,6 +21,18 @@ export interface ThreadReplayEvents {
   events: RawTranscriptEvent[];
   /** Some optional transcript detail could not be loaded. */
   partial: boolean;
+  /** Cursor for loading an older canonical message window. */
+  nextBefore?: string;
+  /** Optional transcript supplements were capped or unavailable. */
+  transcriptPartial?: boolean;
+}
+
+export interface ThreadReplayOptions {
+  signal?: AbortSignal;
+  maxEventsPerSession?: number;
+  maxMessages?: number;
+  before?: string;
+  includeSessions?: boolean;
 }
 
 type TranscriptSourcePlaceholder = { eventNo: number; oversized: true };
@@ -32,8 +44,8 @@ type TranscriptSourcePlaceholder = { eventNo: number; oversized: true };
 /**
  * Fetch all sealed session IDs for a thread.
  */
-async function fetchThreadSessionIds(threadId: string): Promise<string[]> {
-  const res = await apiFetch(`/api/threads/${threadId}/sessions`);
+async function fetchThreadSessionIds(threadId: string, signal?: AbortSignal): Promise<string[]> {
+  const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/sessions`, { signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch thread sessions: ${res.status}`);
   }
@@ -47,18 +59,23 @@ async function fetchThreadSessionIds(threadId: string): Promise<string[]> {
 /**
  * Fetch all events for a single session (handles pagination).
  */
-async function fetchSessionEvents(sessionId: string): Promise<ThreadReplayEvents> {
+async function fetchSessionEvents(
+  sessionId: string,
+  signal: AbortSignal | undefined,
+  maxEvents: number,
+): Promise<ThreadReplayEvents> {
   const all: RawTranscriptEvent[] = [];
   let partial = false;
   let cursorEventNo: number | undefined;
+  const seenCursors = new Set<number>();
+  let fetched = 0;
 
   try {
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const params = new URLSearchParams({ view: 'raw', limit: '200' });
+    for (let page = 0; page < 10 && fetched < maxEvents; page++) {
+      const params = new URLSearchParams({ view: 'raw', limit: String(Math.min(200, maxEvents - fetched)) });
       if (cursorEventNo != null) params.set('cursor', String(cursorEventNo));
 
-      const res = await apiFetch(`/api/sessions/${sessionId}/events?${params.toString()}`);
+      const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/events?${params.toString()}`, { signal });
       if (!res.ok) {
         throw new Error(`Failed to fetch session ${sessionId} events: ${res.status}`);
       }
@@ -68,14 +85,21 @@ async function fetchSessionEvents(sessionId: string): Promise<ThreadReplayEvents
         nextCursor?: { eventNo: number };
       };
 
+      fetched += data.events.length;
       for (const event of data.events) {
         if ('oversized' in event) partial = true;
         else all.push(event);
       }
       if (!data.nextCursor) break;
+      if (seenCursors.has(data.nextCursor.eventNo) || fetched >= maxEvents || page === 9) {
+        partial = true;
+        break;
+      }
+      seenCursors.add(data.nextCursor.eventNo);
       cursorEventNo = data.nextCursor.eventNo;
     }
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
     // Retain any readable pages from this session; the Hub conversation is
     // fetched independently and still fails hard if its source is unavailable.
     partial = true;
@@ -91,35 +115,51 @@ async function fetchSessionEvents(sessionId: string): Promise<ThreadReplayEvents
  * cat bubbles. Session transcripts are per-cat runtime logs and are used only
  * as supplemental event detail.
  */
-async function fetchThreadMessages(threadId: string): Promise<ChatMessage[]> {
+async function fetchThreadMessages(
+  threadId: string,
+  signal: AbortSignal | undefined,
+  maxMessages: number,
+  initialBefore?: string,
+): Promise<{ messages: ChatMessage[]; nextBefore?: string }> {
   const pages: ChatMessage[][] = [];
   const seenCursors = new Set<string>();
-  let before: string | undefined;
+  let before = initialBefore;
+  if (before) seenCursors.add(before);
 
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const params = new URLSearchParams({ threadId, limit: '10000' });
+  let count = 0;
+  let nextBefore: string | undefined;
+  while (count < maxMessages) {
+    const params = new URLSearchParams({ threadId, limit: '200' });
     if (before) params.set('before', before);
 
-    const res = await apiFetch(`/api/messages?${params.toString()}`);
+    const res = await apiFetch(`/api/messages?${params.toString()}`, { signal });
     if (!res.ok) {
       throw new Error(`Failed to fetch thread messages: ${res.status}`);
     }
     const data = (await res.json()) as { messages?: ChatMessage[]; hasMore?: boolean };
     const messages = data.messages ?? [];
+    count += messages.length;
 
     if (messages.length > 0) pages.unshift(messages);
+    if (count >= maxMessages) {
+      const visible = pages.flat().slice(-maxMessages);
+      const oldest = findEarliestMessageByCursor(visible);
+      if (oldest && (data.hasMore || count > maxMessages)) {
+        nextBefore = `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`;
+      }
+      break;
+    }
     if (!data.hasMore || messages.length === 0) break;
 
     const oldest = findEarliestMessageByCursor(messages);
     if (!oldest) break;
-    const nextBefore = `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`;
-    if (seenCursors.has(nextBefore)) break;
-    seenCursors.add(nextBefore);
-    before = nextBefore;
+    const cursor = `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`;
+    if (seenCursors.has(cursor)) break;
+    seenCursors.add(cursor);
+    before = cursor;
   }
 
-  return pages.flat();
+  return { messages: pages.flat().slice(-maxMessages), nextBefore };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,20 +170,52 @@ async function fetchThreadMessages(threadId: string): Promise<ChatMessage[]> {
  * Fetch canonical Hub messages plus available sealed-session detail. Optional
  * source failures are explicit partial results; message-history failures reject.
  */
-export async function fetchThreadReplayEvents(threadId: string): Promise<ThreadReplayEvents> {
-  const [messages, sessionEventSets] = await Promise.all([
-    fetchThreadMessages(threadId),
-    fetchThreadSessionIds(threadId)
-      .then((ids) => Promise.all(ids.map(fetchSessionEvents)))
-      .catch((): ThreadReplayEvents[] => [{ events: [], partial: true }]),
+export async function fetchThreadReplayEvents(
+  threadId: string,
+  {
+    signal,
+    maxEventsPerSession = 1_000,
+    maxMessages = 200,
+    before,
+    includeSessions = true,
+  }: ThreadReplayOptions = {},
+): Promise<ThreadReplayEvents> {
+  const eventLimit = Math.max(1, Math.min(maxEventsPerSession, 5_000));
+  const messageLimit = Math.max(1, Math.min(maxMessages, 1_000));
+  const [messageWindow, sessionEventSets] = await Promise.all([
+    fetchThreadMessages(threadId, signal, messageLimit, before),
+    includeSessions
+      ? fetchThreadSessionIds(threadId, signal)
+          .then((ids) => Promise.all(ids.map((id) => fetchSessionEvents(id, signal, eventLimit))))
+          .catch((error): ThreadReplayEvents[] => {
+            if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+            return [{ events: [], partial: true }];
+          })
+      : Promise.resolve([]),
   ]);
 
   return {
     events: mergeHubMessagesWithTranscriptSupplements(
-      messages,
+      messageWindow.messages,
       mergeSessionEvents(sessionEventSets.map((set) => set.events)),
       threadId,
     ),
-    partial: sessionEventSets.some((set) => set.partial),
+    partial: messageWindow.nextBefore !== undefined || sessionEventSets.some((set) => set.partial),
+    nextBefore: messageWindow.nextBefore,
+    transcriptPartial: sessionEventSets.some((set) => set.partial),
+  };
+}
+
+export async function fetchOlderThreadReplayEvents(
+  threadId: string,
+  before: string,
+  { signal, maxMessages = 200 }: Pick<ThreadReplayOptions, 'signal' | 'maxMessages'> = {},
+): Promise<ThreadReplayEvents> {
+  const messageLimit = Math.max(1, Math.min(maxMessages, 1_000));
+  const messageWindow = await fetchThreadMessages(threadId, signal, messageLimit, before);
+  return {
+    events: mergeHubMessagesWithTranscriptSupplements(messageWindow.messages, [], threadId),
+    partial: messageWindow.nextBefore !== undefined,
+    nextBefore: messageWindow.nextBefore,
   };
 }
