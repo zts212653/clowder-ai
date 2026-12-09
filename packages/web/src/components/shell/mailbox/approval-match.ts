@@ -174,9 +174,14 @@ const versionCheck: Check = (read, store) => {
   return store.summary === read.summary ? null : { reason: 'version', field: 'summary' };
 };
 
-// The card itself says "expired" only strictly after expiresAt; the instant of expiry is still decidable.
+// These producers use expiresAt for stale reminders; their canonical resolution owns whether a decision is open.
+const STALE_REMINDER_PRODUCERS = new Set(['F128', 'F193', 'F221', 'F225', 'F231', 'F260', 'F321']);
 const expiryCheck: Check = (_read, store, { now }) =>
-  store.expiresAt !== undefined && store.expiresAt < now ? { reason: 'expired' } : null;
+  store.expiresAt !== undefined &&
+  store.expiresAt < now &&
+  !(store.resolution === 'open' && STALE_REMINDER_PRODUCERS.has(store.sourceFeatureId))
+    ? { reason: 'expired' }
+    : null;
 
 // The card reads its detail whatever the producer, so a copy without a detail object is not one it can be shown.
 const credentialsCheck: Check = (read, store) => {

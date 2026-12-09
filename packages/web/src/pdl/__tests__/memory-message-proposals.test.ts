@@ -2,6 +2,7 @@ import type { ApprovalHubItem, UnifiedAttentionItemV1 } from '@cat-cafe/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { readCorrectionMemory, readPublishedCorrection } from '@/components/memory/page/read-correction-approval';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
+import { approvalRow, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { apiFetch } from '@/utils/api-client';
@@ -285,7 +286,7 @@ it('keeps an event correction tied to its published source and exact owner revis
     canEditInPlace: false,
   });
 });
-it('reads Taste from its own producer and refuses to submit after that owner changes', async () => {
+it.each(['scene', 'decisionDigest', 'status'])('refuses a Taste decision after %s changes', async (field) => {
   const data = fixtureData();
   data.messages[1].extra = {
     rich: {
@@ -302,14 +303,27 @@ it('reads Taste from its own producer and refuses to submit after that owner cha
     },
   };
   const target = messageCards(data.messages, data.threadId, 'memory')[0].target;
-  vi.mocked(readDomainApprovalSource).mockResolvedValue({
+  const item = storeItem({
+    proposalId: 'taste-1',
+    sourceFeatureId: 'F221',
+    detail: { scene: 'real scene', decisionDigest: 'original-digest' },
+  });
+  const source = {
     ownerUserId: 'owner',
-    item: { proposalId: 'taste-1' },
-  } as Awaited<ReturnType<typeof readDomainApprovalSource>>);
-  const proposal = { id: 'taste-1', userId: 'owner', threadId: data.threadId, status: 'pending', scene: 'real scene' };
-  vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposal });
+    item,
+    row: approvalRow(item),
+  };
+  vi.mocked(readDomainApprovalSource).mockResolvedValue(source);
+  // The public producer GET deliberately returns only its id and status.
+  vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposalId: 'taste-1', status: 'pending' });
   const read = await readMemoryMessage(target, new AbortController().signal);
-  vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposal: { ...proposal, scene: 'changed by owner' } });
+  if (field === 'status')
+    vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposalId: 'taste-1', status: 'approved' });
+  else
+    vi.mocked(readDomainApprovalSource).mockResolvedValue({
+      ...source,
+      item: { ...source.item, detail: { ...source.item.detail, [field]: 'changed by owner' } },
+    });
   await expect(decideMemoryMessage({ target, read, current: true, refresh: vi.fn() }, 'reject')).rejects.toThrow(
     '已变化',
   );
@@ -343,9 +357,7 @@ it('keeps every original quote and submits the displayed taste decision digest',
     ownerUserId: 'owner',
     row: {} as UnifiedAttentionItemV1,
   });
-  vi.mocked(readApprovalProducerBody).mockResolvedValue({
-    proposal: { id: target.id, userId: 'owner', threadId: target.threadId, status: 'pending' },
-  });
+  vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposalId: target.id, status: 'pending' });
   useApprovalHubStore.setState({ items: [item], count: 1, error: null, decisionAttempts: {}, deciding: {} });
   const read = await readMemoryMessage(target, new AbortController().signal);
   expect(memoryMessageView({ target, read, current: true, refresh: vi.fn() })).toMatchObject({
@@ -359,4 +371,28 @@ it('keeps every original quote and submits the displayed taste decision digest',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decisionDigest: 'displayed-digest' }),
   });
+});
+
+it.each([
+  { proposalId: 'other', status: 'pending' },
+  { proposalId: 'taste-invalid', status: 'expired' },
+  { proposalId: 'taste-invalid', status: null },
+  { proposal: { id: 'taste-invalid', status: 'pending' } },
+])('refuses invalid Taste status responses: %j', async (body) => {
+  const target = {
+    feature: 'F221' as const,
+    id: 'taste-invalid',
+    threadId: 'thread',
+    mid: 'message',
+    block: { kind: 'card' as const, v: 1 as const, id: 'taste-proposal-taste-invalid', title: 'Taste' },
+  };
+  const item = storeItem({ proposalId: target.id, sourceFeatureId: 'F221' });
+  vi.mocked(readDomainApprovalSource).mockResolvedValue({
+    ownerUserId: item.ownerUserId,
+    item,
+    row: approvalRow(item),
+  });
+  vi.mocked(readApprovalProducerBody).mockResolvedValue(body);
+  await expect(readMemoryMessage(target, new AbortController().signal)).rejects.toThrow('来源');
+  expect(apiFetch).not.toHaveBeenCalled();
 });
