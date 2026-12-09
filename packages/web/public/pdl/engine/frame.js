@@ -7,12 +7,26 @@
    一个通用、看不见的引擎部件（和看不见的锚点同一类）：页面上唯一的一个观察者，只看“有子树加进了文档”，把加进来的元素交给登记的引擎钩子（treeIn）。
    画的地方（整页重画、弹窗局部更新、只重画一条消息、孤岛、本地换掉的开关……）不用管谁要知道；钩子里没有组件名。
    回调在本轮脚本结束后、绘制前到；同一轮里要读钩子结果的先 treeFlush() 同步取走还没处理的记录 */
-const TREE_IN = [];
+const TREE_IN = [], TREE_OUT = [];
 function treeIn(fn) { TREE_IN.push(fn); }
-function treeAdded(recs) { const ns = []; recs.forEach(function (r) { r.addedNodes.forEach(function (n) { if (n.nodeType === 1) ns.push(n); }); }); if (ns.length) { SETTLE.n++; TREE_IN.forEach(function (fn) { fn(ns); }); } }
-const TREE_MO = new MutationObserver(treeAdded);
+function treeChanges(recs) {
+  const added = [], removed = [];
+  recs.forEach(function (r) {
+    r.addedNodes.forEach(function (n) { if (n.nodeType === 1 && n.isConnected) added.push(n); });
+    r.removedNodes.forEach(function (n) { if (n.nodeType === 1 && !n.isConnected) removed.push(n); });
+  });
+  if (removed.length) TREE_OUT.forEach(function (fn) { fn(removed); });
+  if (added.length) { SETTLE.n++; TREE_IN.forEach(function (fn) { fn(added); }); }
+}
+const TREE_MO = new MutationObserver(treeChanges);
 TREE_MO.observe(document.body, { childList: true, subtree: true });
-function treeFlush() { treeAdded(TREE_MO.takeRecords()); }
+function treeFlush() { treeChanges(TREE_MO.takeRecords()); }
+function treeTargets(ns, sel, fn, includeRoot) {
+  ns.forEach(function (n) {
+    if (includeRoot || n.matches(sel)) fn(n);
+    n.querySelectorAll(sel).forEach(fn);
+  });
+}
 /* ───────── 静止信号（引擎能力，只读、不改行为）─────────
    window.__settled() 返回一个 promise：字体读完，并且整整一帧里没有重画、没有在等启动阶段的异步读、没有进树的子树、没有在跑的动效时兑现。
    动效 = 有限次、每次不长于 --dur-slow 的动画 / 过渡（含它的延迟，例如 --reveal-hold 后才收回的）；无限循环的状态预设、滚动驱动的渐隐、
@@ -42,12 +56,30 @@ function treeMatch(sel, fn, resize, keyOf, batchWrites) {
     });
     if (writes) writes.forEach(function (write) { write(); });
   }
+  const measured = resize ? new WeakMap() : null, pending = resize ? new Set() : null;
+  let frame = 0;
   const ro = resize ? new ResizeObserver(function (es) {
-    batch(function (notify) { es.forEach(function (e) { if (e.target.isConnected) notify(e.target); }); });
+    es.forEach(function (e) {
+      if (!e.target.isConnected) return;
+      const previous = measured.get(e.target), size = e.contentRect;
+      if (previous && size && Math.abs(previous.width - size.width) < 1 && Math.abs(previous.height - size.height) < 1) return;
+      if (size) measured.set(e.target, size);
+      pending.add(e.target);
+    });
+    if (!frame && pending.size) frame = requestAnimationFrame(function () {
+      frame = 0;
+      batch(function (notify) { pending.forEach(function (el) { if (el.isConnected) notify(el); }); });
+      pending.clear();
+    });
   }) : null;
+  if (ro) TREE_OUT.push(function (ns) {
+    treeTargets(ns, sel, function (el) {
+      if (!el.isConnected) { ro.unobserve(el); measured.delete(el); pending.delete(el); }
+    }, true);
+  });
   treeIn(function (ns) {
     batch(function (notify) {
-      ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+      treeTargets(ns, sel, function (el) { if (ro) ro.observe(el); notify(el); });
     });
   });
 }
@@ -55,9 +87,11 @@ function treeMatch(sel, fn, resize, keyOf, batchWrites) {
    进入 / 离开“可见区上下各 --near-rows 行”（行模数 --row-h-1）时交给 fn(el, true / false)；一开始就不在附近的不通知。
    只通知、不重画：条目附带的数据（每条消息的附加记录这类）在条目到了附近才读，读回来照常推进来、同一帧只画一次；引擎不认识数据来源 */
 function nearView(sel, fn) {
-  const ios = new Map();
+  const ios = new WeakMap(), observers = new WeakMap();
+  let viewportObserver;
   const ioFor = function (root) {
-    if (ios.has(root)) return ios.get(root);
+    const previous = root ? ios.get(root) : viewportObserver;
+    if (previous) return previous;
     const cs = getComputedStyle(document.documentElement), m = Math.round((parseFloat(cs.getPropertyValue('--near-rows')) || 9) * (parseFloat(cs.getPropertyValue('--row-h-1')) || 44)) + 'px';
     const io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
@@ -67,9 +101,24 @@ function nearView(sel, fn) {
         el.__near = now; fn(el, now);
       });
     }, { root: root, rootMargin: m + ' 0px ' + m + ' 0px' });
-    ios.set(root, io); return io;
+    if (root) ios.set(root, io); else viewportObserver = io;
+    return io;
   };
-  const watch = function (el) { if (el.__nearSeen) return; el.__nearSeen = true; ioFor(el.closest('.scroll')).observe(el); };
+  const watch = function (el) {
+    if (observers.has(el)) return;
+    const observer = ioFor(el.closest('.scroll'));
+    observers.set(el, observer);
+    observer.observe(el);
+  };
+  TREE_OUT.push(function (ns) {
+    treeTargets(ns, sel, function (el) {
+      if (!el.isConnected) {
+        observers.get(el)?.unobserve(el);
+        observers.delete(el);
+        delete el.__near;
+      }
+    }, true);
+  });
   treeMatch(sel, watch);
   document.querySelectorAll(sel).forEach(watch);   /* 登记时已经在页面上的也看 */
 }

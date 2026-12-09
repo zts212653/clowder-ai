@@ -3547,8 +3547,14 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
       expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
 
+      document
+        .querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!
+        .click();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.panel-toggle-head')).toBeNull();
+
       document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
-      document.querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!.click();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
       expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
       expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();

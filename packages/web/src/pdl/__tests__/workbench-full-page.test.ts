@@ -336,19 +336,14 @@ describe('generic page: full layout contract across all PDL containers', () => {
         Object.defineProperty(reopened, 'offsetParent', { configurable: true, get: () => vwFull });
         vwFull.getBoundingClientRect = () =>
           ({ left: 0, top: 0, right: 200, bottom: 400, width: 200, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
-        reopened.getBoundingClientRect = () =>
-          ({
-            left: 12 + 170,
-            top: 12 + 90,
-            right: 12 + 170 + 80,
-            bottom: 12 + 90 + 32,
-            width: 80,
-            height: 32,
-            x: 182,
-            y: 102,
-            toJSON() {},
-          }) as DOMRect;
+        reopened.getBoundingClientRect = () => {
+          const left = 12 + Number.parseFloat(reopened.style.getPropertyValue('--drag-x'));
+          const top = 12 + Number.parseFloat(reopened.style.getPropertyValue('--drag-y'));
+          return { left, top, right: left + 80, bottom: top + 32, width: 80, height: 32, x: left, y: top, toJSON() {} } as DOMRect;
+        };
         triggerResize(vwFull);
+        expect(reopened.style.getPropertyValue('--drag-x')).toBe('170px');
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
         expect(reopened.style.getPropertyValue('--drag-x')).toBe('104px');
         expect(reopened.style.getPropertyValue('--drag-y')).toBe('90px');
       }
