@@ -162,9 +162,13 @@ function validateCatIdShape(value: unknown): CatId[] {
 }
 
 /** Reject ids outside the Host catalog; current availability is a separate, mutable fact. */
-function requireKnownCatIds(ids: CatId[], cats: NonNullable<PluginThreadProjectionDeps['cats']>): CatId[] {
+function requireKnownCatIds(
+  ids: CatId[],
+  cats: NonNullable<PluginThreadProjectionDeps['cats']>,
+  field: 'preferredCats' | 'catIds',
+): CatId[] {
   const known = new Set(cats.getAllCatIds());
-  if (ids.some((id) => !known.has(id))) throw new TypeError('preferredCats contains an unknown cat');
+  if (ids.some((id) => !known.has(id))) throw new TypeError(`${field} contains an unknown cat`);
   return ids;
 }
 
@@ -172,7 +176,7 @@ export function validatePreferredCats(value: unknown, cats: PluginThreadProjecti
   const ids = validateCatIdShape(value);
   if (ids.length === 0) return [];
   if (!cats) return projectionUnavailable();
-  requireKnownCatIds(ids, cats);
+  requireKnownCatIds(ids, cats, 'preferredCats');
   const registered = cats.getRegisteredServices();
   if (ids.some((id) => !cats.isCatAvailable(id) || !registered.has(id))) {
     throw new TypeError('preferredCats contains an unknown or unavailable cat');
@@ -183,13 +187,14 @@ export function validatePreferredCats(value: unknown, cats: PluginThreadProjecti
 /**
  * Membership is stricter than a preference: a cat joins only when the Host can route to it
  * right now. Known-but-unavailable members are skipped instead of failing the whole batch,
- * and remain visible in the thread's `notRoutable` projection.
+ * and remain visible in the thread's `notRoutable` projection. An all-unavailable batch is an
+ * intentional successful no-op; callers must read that projection to surface the skip.
  */
 export function routableParticipantCatIds(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
   const ids = validateCatIdShape(value);
   if (ids.length === 0) return [];
   if (!cats) return projectionUnavailable();
-  requireKnownCatIds(ids, cats);
+  requireKnownCatIds(ids, cats, 'catIds');
   const registered = cats.getRegisteredServices();
   return ids.filter((id) => cats.isCatAvailable(id) && registered.has(id));
 }

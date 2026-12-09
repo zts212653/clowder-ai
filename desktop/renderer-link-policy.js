@@ -71,6 +71,9 @@ function isTrustedAuthPopup(details, { appOrigin, linkOrigins }) {
   if (!details || details.url !== 'about:blank' || !AUTH_POPUP_WINDOW_NAMES.has(details.frameName)) return false;
   const origin = originOf(details.referrer?.url);
   if (!origin) return false;
+  // The Collective Service is a plugin-owned loopback listener on a runtime-chosen port,
+  // so the shell cannot know that exact origin up front. Trust loopback only for these two
+  // named windows; the child stays sandboxed and its navigation is restricted below.
   return origin === originOf(appOrigin) || linkOrigins.has(origin) || isLoopbackOrigin(origin);
 }
 
