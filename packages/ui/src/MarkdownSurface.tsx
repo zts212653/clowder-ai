@@ -1,3 +1,4 @@
+import { MARKDOWN_GFM_OPTIONS } from '@cat-cafe/shared';
 import type { ComponentProps } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -13,7 +14,7 @@ interface MarkdownNode {
   identifier?: string;
   children?: readonly MarkdownNode[];
 }
-const baseRemarkPlugins: PluggableList = [remarkGfm, remarkBreaks];
+const baseRemarkPlugins: PluggableList = [[remarkGfm, MARKDOWN_GFM_OPTIONS], remarkBreaks];
 export const createMarkdownProcessor = (plugins: PluggableList = []) =>
   unified().use(remarkParse).use(baseRemarkPlugins).use(plugins);
 const markdownParser = createMarkdownProcessor();
