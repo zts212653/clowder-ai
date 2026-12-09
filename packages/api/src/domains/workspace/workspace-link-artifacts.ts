@@ -13,7 +13,7 @@ import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { resolveLocalFile } from './local-file-source.js';
 import { resolveWorkspaceLinkArtifactCached } from './workspace-link-artifact-cache.js';
-import { resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
+import { normalizeWindowsDriveLinkPath, resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
 import {
   createWorkspaceRootRead,
   getWorktreeRoot,
@@ -55,6 +55,9 @@ export function createWorkspaceLinkArtifactReader(userId: string) {
       async () => {
         let locator: WorkspaceContentLocator;
         if (typeof candidate === 'string') {
+          // An absent delivery cannot appear in Works. Skip root discovery and missing-ancestor
+          // recovery, which are useful for interactive file navigation but do not find a live file.
+          await realpath(normalizeWindowsDriveLinkPath(candidate));
           roots ??= listWorkspaceRootEntries(undefined, rootRead);
           const target = await resolveWorkspaceAbsolutePath(candidate, undefined, await roots);
           if (target.kind !== 'file')
