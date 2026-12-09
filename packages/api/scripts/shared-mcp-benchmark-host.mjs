@@ -8,7 +8,7 @@ import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocat
 import {
   prepareSessionCredentialFile,
   releaseInvocationCredentialFile,
-} from '../dist/domains/cats/services/agents/providers/session-credential-file.js';
+} from '../dist/config/capabilities/agent-mcp/mcp-session-credentials.js';
 import { registerMemberMcpRoutes } from '../dist/routes/member-mcp.js';
 
 const root = process.env.F333_BENCH_ROOT;

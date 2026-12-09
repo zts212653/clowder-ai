@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import type { CodexLiveNativeClient } from '../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
+import type { LiveNativeClient } from '../src/domains/concierge/live/companion/live-native-port.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
 
-async function fixture(submitText: CodexLiveNativeClient['submitText']) {
+async function fixture(submitText: LiveNativeClient['submitText']) {
   const store = new MessageStore();
   const published: string[] = [];
   const call = await LiveCompanionCall.create({
