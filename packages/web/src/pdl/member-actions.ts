@@ -364,6 +364,7 @@ export async function readQuickStartRoleModels(body: string) {
     ? await request<
         Omit<MemberCatalog, 'models'> & {
           models: Array<MemberCatalog['models'][number] & { serviceTiers?: QuickStartServiceTier[] }>;
+          serviceTiers?: QuickStartServiceTier[];
         }
       >('/api/agent-providers/models', {
         method: 'POST',
@@ -378,10 +379,12 @@ export async function readQuickStartRoleModels(body: string) {
   );
   const effortOptions = selected?.efforts ?? catalog?.effortOptions ?? runtime.capabilities?.effortOptions ?? null;
   if (form.cliEffort && !effortOptions?.some(({ value }) => value === form.cliEffort)) form.cliEffort = '';
-  const tiers = runtime.capabilities?.serviceTiers;
-  const supportsFast = !!(tiers?.includes('fast') && selected?.serviceTiers?.includes('fast') && !managed);
-  const serviceTier = sameBinding && (slot.serviceTier !== 'fast' || supportsFast) ? slot.serviceTier : undefined;
-  const speedOptions = tiers
+  const activeTiers = managed
+    ? undefined
+    : (selected?.serviceTiers ?? catalog?.serviceTiers ?? runtime.capabilities?.serviceTiers);
+  const supportsFast = !!activeTiers?.includes('fast');
+  const serviceTier = sameBinding && !managed && (slot.serviceTier !== 'fast' || supportsFast) ? slot.serviceTier : undefined;
+  const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
   const modelRequired = !!(runtime.requiresExplicitModel || managed?.requiresModel) && !form.defaultModel;
@@ -398,10 +401,10 @@ export async function readQuickStartRoleModels(body: string) {
       modelOptions,
       modelRequired,
       effortOptions,
-      speed: tiers?.length
+      speed: activeTiers?.length
         ? {
             options: [{ value: '', label: '' }, ...(speedOptions ?? [])],
-            fastDisabledReason: tiers?.includes('fast') && !supportsFast,
+            fastDisabledReason: runtime.capabilities?.serviceTiers?.includes('fast') && !supportsFast,
           }
         : undefined,
       carrierOptions: carriers.length > 1 ? carriers.map((value) => ({ value, label: value })) : undefined,

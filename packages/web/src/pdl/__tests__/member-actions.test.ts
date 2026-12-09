@@ -581,6 +581,54 @@ it('uses declared transport, model and effort options and disables Fast when tha
   expect(switched.slot.form.defaultModel).toBe('other');
 });
 
+it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:sample.runner/example';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [{ id: ref, label: 'Sample', clientId: 'acp', installed: true, models: [] }],
+      });
+    if (path === '/api/agent-providers/models')
+      return Response.json({
+        status: 'live',
+        defaultModel: 'default',
+        serviceTiers: ['standard', 'fast'],
+        models: [{ value: 'default', label: 'Default', serviceTiers: ['standard'] }],
+      });
+    return read(path, init);
+  });
+  const { roleSlots, detectedRuntimes } = await detectNativeMembers('journey', false);
+  const runtime = {
+    ...detectedRuntimes[0]!,
+    nativeReady: true,
+    capabilities: { carriers: ['acp' as const, 'cli' as const], serviceTiers: ['standard' as const] },
+    accounts: [{ id: 'managed', label: 'Managed', models: [], requiresModel: false }],
+  };
+  const custom = await readQuickStartRoleModels(
+    JSON.stringify({ slot: roleSlots[0], runtime, carrier: 'cli', model: 'custom-model', customModel: true }),
+  );
+  expect(custom.capabilities.speed?.options.map(({ value }) => value)).toContain('fast');
+  expect(custom.capabilities.speed?.fastDisabledReason).toBe(false);
+
+  const managed = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: {
+        ...custom.slot,
+        form: { ...custom.slot.form, accountRef: 'managed' },
+        serviceTier: 'fast',
+      },
+      runtime,
+      carrier: 'cli',
+      accountRef: 'managed',
+    }),
+  );
+  expect(managed.capabilities.speed).toBeUndefined();
+  expect(managed.slot.serviceTier).toBeUndefined();
+});
+
 it('writes member changes with revision and account-derived service tier, without a credential setting', async () => {
   const cat = cats[0],
     form = { ...initialState(cat), nickname: 'New', codexSpeed: 'fast' as const };
