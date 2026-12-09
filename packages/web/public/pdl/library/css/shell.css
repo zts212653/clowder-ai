@@ -12,6 +12,14 @@
 .app-topbar .toolbar::before { display: none; }
 .app:has(> .app-topbar) :is(.nav-toggle, .cafe-expand, .rt-handle, .btn[data-act="wsReopen"]),
 .app:has(> .app-topbar) .chat-head:has(> .nav-toggle):not(:has(> :not(.nav-toggle, .cafe-expand, .grow))) { display: none; }
+.app-integrated :is(.nav-toggle, .cafe-expand, .rt-handle, .btn[data-act="wsReopen"]),
+.app-integrated .chat-head:has(> .nav-toggle):not(:has(> :not(.nav-toggle, .cafe-expand, .grow))) { display: none; }
+.app-integrated :is(.main-col, .main):has(> .panel-toggle-head) { display: flex; flex-direction: column; }
+.panel-toggle-head { position: relative; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; height: calc(var(--ctl-m) + 2 * var(--sp-hair)); flex: none; padding-inline: var(--sp-s); pointer-events: none; }
+.panel-toggle-head > .panel-toggle { pointer-events: auto; }
+.panel-toggle-head > [data-panel-toggle="workbench"] { margin-inline-start: auto; }
+.app-integrated .nav-head > [data-panel-toggle="nav"], .app-integrated .panel-head.ws-head > [data-panel-toggle="workbench"] { align-self: center; }
+.app-integrated .nav-head > [data-panel-toggle="nav"] { margin-inline-start: auto; }
 .rail { background: var(--bg-rail); display: flex; flex-direction: column; align-items: center; gap: var(--sp-xs); padding-block: var(--sp-m); min-height: 0; }
 .rail-btn { width: var(--ctl-l); height: var(--ctl-l); border-radius: var(--r-m); display: grid; place-items: center; color: var(--fg-muted); border: 0; background: none; cursor: pointer; position: relative; --badge-in: var(--sp-xs); --badge-in-count: calc(var(--sp-xs) * -.5); }   /* 窄栏按钮只给徽标的摆放 token（徽标用自己的 corner 选项） */
 .rail-btn:hover { background: var(--bg-hover); color: var(--fg-strong); }

@@ -3464,6 +3464,58 @@ describe('unmodified runtime and project chat bindings', () => {
     };
   };
 
+  const configureIntegratedPanelTheme = (port: FixtureApi, w: Window & typeof globalThis) => {
+    const get = port.get;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (pathname === themePackPath)
+        return { ...((await get(pathname, params)) as object), pdl: { layout: { panelToggles: 'integrated' } } };
+      return get(pathname, params);
+    };
+    w.eval(`
+      window.__testIntegratedToggles = {
+        shown: true,
+        navExpanded: true,
+        workbenchExpanded: false,
+        nav: '<button class="btn btn-icon panel-toggle" data-panel-toggle="nav" data-act="topbarToggleNav" aria-pressed="true"></button>',
+        workbench: '<button class="btn btn-icon panel-toggle" data-panel-toggle="workbench" data-act="topbarToggleWorkbench" aria-pressed="false"></button>'
+      };
+      ENGINE_PARTS.panelToggles = () => window.__testIntegratedToggles;
+    `);
+  };
+
+  it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port, window) => {
+      configureIntegratedPanelTheme(port, window);
+    }, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const document: Document = w.document;
+      expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
+      expect(document.querySelector('.app > .app-topbar')).toBeNull();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      w.eval(`window.__testIntegratedToggles = {
+        shown: true,
+        navExpanded: false,
+        workbenchExpanded: true,
+        nav: '<button class="btn btn-icon panel-toggle" data-panel-toggle="nav" data-act="topbarToggleNav" aria-pressed="false"></button>',
+        workbench: '<button class="btn btn-icon panel-toggle" data-panel-toggle="workbench" data-act="topbarToggleWorkbench" aria-pressed="true"></button>'
+      }; S.panel = 'home'; render(true);`);
+
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(document.querySelector('.panel-head.ws-head [data-path="s.panel"]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('keeps the opt-in panel switches symmetric and publishes a global address', async () => {
     const { dom, w } = await boot(
       undefined,

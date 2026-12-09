@@ -674,15 +674,15 @@ function renderPage(keep) {
     fresh = navCapture();   /* 投影：被盖住的层从 DOM 里记下（缓存），这一次要盖住的层记下滚动位置 */
     CT_SHOWN = {}; PROJ_FOCUS = false;
     pieces = projPieces(pdlTree().key);
-    const headerView = pdlLayout().shellHeader;
-    if (headerView) {
+    const layout = pdlLayout(), headerView = layout.shellHeader, panelLayout = layout.panelToggles;
+    if (headerView && panelLayout !== 'integrated') {
       const html = pdlView(headerView);
       if (html) pieces.unshift({ key: 'shell:header', html: '<header class="app-topbar">' + html + '</header>' });
     }
     ov = overlaysRead();
     const inflow = pieces.filter(function (x) { return x.col; });
     const hasNav = inflow.some(function (x) { return x.drawer; });
-    cls = ['app', hasNav ? '' : 'no-nav', PROJ_FOCUS ? 'occ-focus' : ''].concat(APP_CLASS.map(function (fn) { return fn(); }), [t.lines ? 't-lines' : '', t.sans ? 't-sans' : '', t.compact ? 't-compact' : '', bg.shell ? 'bg-shell' : '']).filter(Boolean).join(' ');
+    cls = ['app', panelLayout === 'integrated' ? 'app-integrated' : '', hasNav ? '' : 'no-nav', PROJ_FOCUS ? 'occ-focus' : ''].concat(APP_CLASS.map(function (fn) { return fn(); }), [t.lines ? 't-lines' : '', t.sans ? 't-sans' : '', t.compact ? 't-compact' : '', bg.shell ? 'bg-shell' : '']).filter(Boolean).join(' ');
     style = (S.navW ? '--nav-w:' + S.navW + 'px;' : '') + '--app-cols:' + inflow.map(function (x) { return x.col; }).join(' ') + ';--app-cols-n:' + inflow.filter(function (x) { return !x.drawer; }).map(function (x) { return x.col; }).join(' ') + (bg.shell ? ';--shell-img:url(&quot;' + bg.shell + '&quot;);--veil-g:' + bg.g + '%' : '');
   } finally { READ_SCOPES.pop(); READ_OWN = null; }
   SHELL_READS = shellReads; SHELL_OWN = shellOwn;

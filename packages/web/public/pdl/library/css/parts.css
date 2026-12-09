@@ -252,7 +252,8 @@ form.search { margin: 0; }
 /* 工作台的弹窗（启动面板）：弹窗栈里画，初始位置是工作台的右上角（锚在工作台上，不量坐标） */
 .panel.ws { anchor-name: --ws-panel, attr(data-aname type(<custom-ident>), --ws-panel); }   /* 结构锚点（启动面板在工作台的角上）+ 自己的锚点名并存 */
 .ws-pop { position: fixed; position-anchor: var(--u-anchor); inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block, --ws-left; margin: var(--sp-xs); width: min(var(--span-9), calc(100vw - 2 * var(--float-margin))); max-height: round(down, min(100vh - 2 * var(--float-margin), 100%), var(--row-h-1)); gap: var(--sp-hairline); }   /* 启动面板：默认大小放得下全部内置项（三列），只受视口限制（窗口减去边距）；里面的滚动只是小窗口 / 很多插件面板时的兜底 */
-.ws-launcher { width: min(var(--span-6), calc(100vw - 2 * var(--float-margin))); }   /* 启动菜单：两栏，展开时不比工作台宽 */
+.ws-launcher { width: min(var(--span-6), calc(100vw - 2 * var(--float-margin))); max-height: min(460px, calc(100vh - 96px)); display: flex; flex-direction: column; }   /* 启动菜单：两栏，展开时不比工作台宽 */
+.ws-launcher > .float-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .float-head { display: flex; align-items: center; gap: var(--sp-xs); flex: none; }   /* 浮层的头（标题 / 搜索 + 头上的操作 + ×）：一行，不随里层滚动 */
 /* from workspace.css */ .ws-dhead > .grow { flex: 1; min-width: calc(45 * var(--unit)); display: flex; flex-direction: column; gap: var(--sp-xs); }
 /* from workspace.css */ .ws-fold-h .ic { color: var(--fg-muted); flex-shrink: 0; }
