@@ -58,6 +58,10 @@
   .g-shell .row-trail > :is(.sys-v, .status) ~ .status { order: -1; opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .row:is(:hover, :focus-within) > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
 
+  /* ── 侧栏底 ── 回收站：鼠标进侧栏才出；正开着回收站时一直在 */
+  .g-shell .nav-foot > .nav-item { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav:hover .nav-foot > .nav-item,
+  .g-shell .nav-foot > .nav-item:is(:focus-visible, [aria-current]) { opacity: 1; }
   /* ── 工作台首页 ── */
   /* 入口只留图标和名字；那句说明指到这一行（或键盘走到它）时出现在行尾，位置一直留着 */
   :root[data-look="graphite"] .yn-empty-item .yn-empty-desc { opacity: 0; transition: opacity var(--dur-fast); }

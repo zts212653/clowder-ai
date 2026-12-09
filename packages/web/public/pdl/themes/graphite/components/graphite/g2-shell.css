@@ -82,6 +82,21 @@
 
 /* 主区顶栏：标题在左 */
 .g-shell .chat-head .chat-title { font-size: var(--fs-l); font-weight: 500; }
+/* 侧栏底：一排猫（g1-crew.js 放进页脚的），同一行的右端是回收站——只剩图标，名字留给读屏。
+   头像叠着排（组件库的 .stack），放不下的不换行；正在跑的那一圈要露在外面，所以四周留 3 */
+.g-shell .nav-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 10px 16px; }
+.g-shell .nav-foot > .g-crew { flex: 1 1 0; min-inline-size: 0; overflow: hidden; margin: -3px; padding: 3px; }
+.g-shell .g-crew > .avatar { position: relative; flex: none; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; box-shadow: 0 0 0 2px var(--bg-nav); }
+.g-shell .g-crew > .avatar:is(:hover, :focus-visible) { z-index: 1; }
+.g-shell .nav-foot > .nav-item { flex: none; justify-content: center; inline-size: 28px; block-size: 28px; padding: 0; }
+.g-shell .nav-foot > .nav-item > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 标题前面是它所在的项目（theme.yaml 里加进顶栏的那一项），读起来像一条路径：reading-notes / 年份筛选。
+   项目名是灰的、不可点，太长就截断；标题自己的内边距收掉一截，斜杠两边才一样宽。手机宽度放不下，只留标题 */
+.g-shell .chat-head [data-ckey="project"] { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 8px; min-inline-size: 0; color: var(--fg-muted); font-size: var(--fs-l); }
+.g-shell .chat-head [data-ckey="project"] > .vw-meta { max-inline-size: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: inherit; }
+.g-shell .chat-head [data-ckey="project"]::after { content: "/"; color: var(--fg-faint); }
+.g-shell .chat-head [data-ckey="project"] + [data-ckey="title"] > .chat-title { margin-inline-start: -4px; }
+@media (max-width: 640px) { .g-shell .chat-head [data-ckey="project"] { display: none; } }
 .g-shell .chat-head .cafe-people { color: var(--fg-muted); font-size: var(--fs-s); }
 
 /* 右边的消息刻度：平时很淡 */

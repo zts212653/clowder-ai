@@ -62,6 +62,178 @@ pdl:
         - act: inboxToggle
       within: main
   views:
+    chat.header:
+      vm: ynChatHeader
+      bare: true
+      blocks:
+        - type: toolbar
+          variant: head
+          key: chat.header.bar
+          kind: actions
+          items:
+            - key: navToggle
+              locked: true
+              type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - key: navExpand
+              locked: true
+              type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
+            - key: project
+              locked: true
+              type: text
+              variant: meta
+              text: $.projectIndex.name
+              when: "!$.projectIndex.noProject"
+            - type: button
+              variant: title
+              label: $.title
+              act: rename
+              args:
+                entity: title
+              tip: t:common.rename
+              note: "1"
+              when: "!$.editing"
+              locked: true
+            - type: input
+              variant: title
+              id: title-edit
+              value: $.title
+              label: t:threadRow.name
+              when: $.editing
+              args:
+                path: s.renaming
+              on:
+                enter: renameCommit
+                esc: close
+                blur: renameCommit
+              locked: true
+            - type: grow
+            - type: button
+              key: stack
+              move: chat.header.bar
+              who: $.people
+              label: $.viewCatName
+              act: popOpen
+              args:
+                pop: people
+              tip: t:chatHeader.participants
+              aria:
+                t: chatHeader.actions.peopleLabel
+                args:
+                  - $.peopleCount
+              note: "2"
+            - type: button
+              key: find
+              move: chat.header.bar
+              iconOnly: true
+              icon: search
+              label: t:chatHeader.findMessages
+              act: popOpen
+              args:
+                pop: find
+              pressed: $.findOpen
+            - type: component
+              key: more
+              move: chat.header.bar
+              use: rowMore
+              props:
+                k: $.id
+                items:
+                  - label:
+                      of: "@pinned"
+                      map:
+                        "true": t:chat.thread.pinLabel.true
+                        "false": t:composer.pin
+                        _: "@pinned"
+                    act: setStatus
+                    args:
+                      entity: pin
+                      id: "@id"
+                  - label:
+                      of: "@fav"
+                      map:
+                        "true": t:workbench.star.true
+                        "false": t:wsSignals.starred
+                        _: "@fav"
+                    act: setStatus
+                    args:
+                      entity: thread
+                      id: "@id"
+                      field: fav
+                  - label: t:chat.thread.menu.organize
+                    act: modal
+                    args:
+                      v: org
+                      id: "@id"
+                  - label: 导出对话…
+                    act: dialog
+                    args:
+                      kind: ynExport
+                      id: "@id"
+                  - label: t:chat.thread.menu.settings
+                    act: modal
+                    args:
+                      v: tset
+                      id: "@id"
+                  - label: t:threadSettings.reveal.title
+                    act: cafeReveal
+                    args:
+                      id: "@id"
+                  - slot: chat.thread.more
+                    args:
+                      id: "@id"
+                  - label: t:execDetail.forceReset.title
+                    act: opForceReset
+                    args:
+                      threadId: "@id"
+                    tone: danger
+                    when: "@running"
+                  - label: t:chat.thread.menu.moveToTrash
+                    act: remove
+                    args:
+                      entity: thread
+                      id: "@id"
+                    tone: danger
+            - type: button
+              key: ynProjectIndex
+              move: chat.header.bar
+              iconOnly: true
+              icon: refresh
+              label: $.projectIndex.shortLabel
+              tip:
+                of: $.projectIndex.working
+                map:
+                  "true": ""
+                  _: $.projectIndex.updateTip
+              busy: $.projectIndex.working
+              act: ynProjectIndex
+              disabled:
+                of: $.projectIndex.canUpdate
+                map:
+                  "true": false
+                  _: true
+              when: "!$.projectIndex.noProject"
+            - type: button
+              key: ynWorkbench
+              move: chat.header.bar
+              icon: panel
+              label: 工作台
+              act: wsReopen
+              when: "!$.panelOpen"
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:

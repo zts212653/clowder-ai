@@ -80,10 +80,24 @@ const popup = (id, change) => {
   if (!base.popups[id]) throw new Error(`The default theme no longer has the ${id} popup`);
   return { ...inline(base.popups[id]), ...change };
 };
+// A conversation's header reads like a path: its project, then its title (reading-notes / 年份筛选). The header
+// already knows the project's name (the "update project index" button is labelled with it); a conversation that
+// belongs to no project shows its title alone.
+const chatHeader = () => {
+  const view = inline(base.views['chat.header']);
+  const bar = view.blocks.find((block) => block.key === 'chat.header.bar');
+  const at = bar ? bar.items.findIndex((item) => item.type === 'button' && item.variant === 'title') : -1;
+  if (at < 0 || !JSON.stringify(bar).includes('$.projectIndex.noProject'))
+    throw new Error("The default theme's chat.header no longer has a title button or a project name");
+  const crumb = { key: 'project', locked: true, type: 'text', variant: 'meta', text: '$.projectIndex.name' };
+  bar.items.splice(at, 0, { ...crumb, when: '!$.projectIndex.noProject' });
+  return view;
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
   popups: { inbox: popup('inbox', { at: 'center', within: 'main', drag: false }) },
   views: {
+    'chat.header': chatHeader(),
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',
