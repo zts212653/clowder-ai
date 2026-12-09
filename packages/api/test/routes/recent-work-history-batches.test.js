@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readRecentWorksView } from '../../dist/routes/recent-works-view.js';
+import {
+  invalidateWorkspaceLinkArtifactCache,
+  resolveWorkspaceLinkArtifactCached,
+} from '../../dist/domains/workspace/workspace-link-artifact-cache.js';
+import { invalidateRecentWorksViewCache, readRecentWorksView } from '../../dist/routes/recent-works-view.js';
 
 const owner = 'work-owner';
 const thread = { id: 'work-thread', createdBy: owner, title: 'Work thread', projectPath: 'default' };
@@ -129,4 +133,113 @@ test('full independent fallback still resumes a history window with no proven pr
   assert.equal(result.artifacts[0].name, 'older-work.md');
   assert.equal(result.historyPending, true);
   assert.equal(resumeRequested, true);
+});
+
+test('project recent works use only authorized thread windows and stop after a proven history batch', async () => {
+  const calls = [];
+  const project = '/target';
+  let historyBatches = 0;
+  const result = await readRecentWorksView({
+    userId: owner,
+    limit: 2,
+    projectId: project,
+    threadStore: {
+      list: () => [
+        { ...thread, projectPath: project, lastActiveAt: 1_000 },
+        { ...thread, id: 'outside-project', lastActiveAt: 2_000 },
+        { ...thread, id: 'other-owner', projectPath: project, createdBy: 'other', lastActiveAt: 2_000 },
+      ],
+    },
+    independent: undefined,
+    messageStore: {
+      getByThreadBeforeBounded: async (id) => {
+        calls.push(id);
+        return { messages: [], scannedCount: 0, exhausted: false };
+      },
+      getRecentOwnerWorkCandidates: async (_user, _ready, scope) => {
+        assert.deepEqual(scope, { threadIds: [thread.id] });
+        return {
+          messages: [],
+          complete: false,
+          async *batches() {
+            historyBatches += 1;
+            yield { messages: [work('new.md', 500), work('second.md', 400)], oldestTime: 399, endsTimelineGroup: true };
+            assert.fail('the project frontier was already proven');
+          },
+        };
+      },
+    },
+    resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' }),
+    readAccepted: async () => ({ artifacts: [], complete: true }),
+  });
+  assert.deepEqual(calls, [thread.id]);
+  assert.equal(historyBatches, 1);
+  assert.deepEqual(
+    result.artifacts.map(({ name }) => name),
+    ['new.md', 'second.md'],
+  );
+});
+
+test('recent view cache is owner and project scoped and refreshes after both invalidation sources', async () => {
+  let reads = 0;
+  const input = {
+    userId: owner,
+    limit: 1,
+    projectId: '*',
+    cacheView: true,
+    threadStore: {
+      list: () => {
+        reads += 1;
+        return [];
+      },
+    },
+    messageStore: undefined,
+    independent: undefined,
+    resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' }),
+    readAccepted: async () => ({ artifacts: [], complete: true }),
+  };
+
+  await readRecentWorksView(input);
+  await readRecentWorksView(input);
+  assert.equal(reads, 1);
+  await readRecentWorksView({ ...input, projectId: undefined });
+  await readRecentWorksView({ ...input, userId: 'other' });
+  assert.equal(reads, 3);
+  invalidateRecentWorksViewCache(owner);
+  await readRecentWorksView(input);
+  assert.equal(reads, 4);
+  invalidateWorkspaceLinkArtifactCache();
+  await readRecentWorksView(input);
+  assert.equal(reads, 5);
+});
+
+test('workspace link cache reuses confirmed ENOENT and resolved links and observes explicit invalidation', async () => {
+  const key = '/synthetic/file.md';
+  const lookupResult = {
+    locator: { worktreeId: 'fixture', path: 'file.md' },
+    mime: 'text/markdown',
+    physicalPath: key,
+  };
+  const missing = (error) => error.code === 'ENOENT';
+  let exists = false;
+  let attempts = 0;
+  const lookup = () =>
+    resolveWorkspaceLinkArtifactCached(
+      key,
+      async () => {
+        attempts += 1;
+        if (!exists) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return lookupResult;
+      },
+      missing,
+    );
+
+  assert.equal(await lookup(), undefined);
+  assert.equal(await lookup(), undefined);
+  assert.equal(attempts, 1);
+  exists = true;
+  invalidateWorkspaceLinkArtifactCache();
+  assert.deepEqual(await lookup(), lookupResult);
+  assert.deepEqual(await lookup(), lookupResult);
+  assert.equal(attempts, 2);
 });

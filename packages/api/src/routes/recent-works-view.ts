@@ -17,6 +17,7 @@ import {
   withIndependentWorksRead,
 } from '../domains/collaborative-content/works/catalogue.js';
 import { gitWorktreeProbeCount } from '../domains/workspace/git-worktree-probe.js';
+import { workspaceLinkArtifactGeneration } from '../domains/workspace/workspace-link-artifact-cache.js';
 import {
   createWorkspaceRootRead,
   getWorktreeRoot,
@@ -31,12 +32,32 @@ const SCAN_ARTIFACT_LIMIT = 512;
 const MISSING_WORKSPACE_LINK_TTL_MS = 30_000;
 const MISSING_WORKSPACE_LINK_LIMIT = 1_024;
 const missingWorkspaceLinks = new Map<string, number>();
+const RECENT_WORKS_VIEW_TTL_MS = 5_000;
+const RECENT_WORKS_VIEW_LIMIT = 128;
+type RecentWorksView = GlobalArtifactsResponse & { complete: boolean; historyPending?: true };
+const recentWorksViews = new Map<string, { userId: string; expiresAt: number; value: RecentWorksView }>();
+const threadSources = new WeakMap<IThreadStore, number>();
+let nextThreadSource = 0;
+let linkGeneration = 0;
+let viewGeneration = 0;
+
+export function invalidateRecentWorksViewCache(userId?: string): void {
+  viewGeneration += 1;
+  if (!userId) {
+    recentWorksViews.clear();
+    return;
+  }
+  for (const [key, entry] of recentWorksViews) {
+    if (entry.userId === userId) recentWorksViews.delete(key);
+  }
+}
 
 function checkRecentWorksAvailability() {
   const rootRead = createWorkspaceRootRead();
   const roots = new Map<string, Promise<string>>();
   const checks = new Map<string, Promise<boolean>>();
   const missingUrls = new Set<string>();
+  const startedAtGeneration = workspaceLinkArtifactGeneration();
   let linksComplete = true;
   async function available(worktreeId: string, path: string, key: string) {
     const root = roots.get(worktreeId) ?? getWorktreeRoot(worktreeId, undefined, rootRead);
@@ -46,7 +67,7 @@ function checkRecentWorksAvailability() {
     return stat(resolved).then(
       (file) => file.isFile(),
       (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') return false;
+        if (error.code !== 'ENOENT' || workspaceLinkArtifactGeneration() !== startedAtGeneration) return false;
         const oldest = missingWorkspaceLinks.keys().next();
         if (missingWorkspaceLinks.size >= MISSING_WORKSPACE_LINK_LIMIT && !oldest.done)
           missingWorkspaceLinks.delete(oldest.value);
@@ -96,7 +117,7 @@ type WorkHistory = {
 };
 
 /** The homepage combines bounded sources; a per-thread traversal prefix proves no global latest frontier. */
-export async function readRecentWorksView(input: {
+type RecentWorksViewInput = {
   userId: string;
   limit: number;
   projectId?: string;
@@ -110,7 +131,55 @@ export async function readRecentWorksView(input: {
     threadId: string,
     messages: readonly StoredMessage[],
   ): Promise<{ artifacts: ThreadArtifactDTO[]; complete: boolean }>;
-}): Promise<GlobalArtifactsResponse & { complete: boolean; historyPending?: true }> {
+  cacheView?: boolean;
+};
+
+export async function readRecentWorksView(
+  input: RecentWorksViewInput,
+): Promise<GlobalArtifactsResponse & { complete: boolean; historyPending?: true }> {
+  const currentLinkGeneration = workspaceLinkArtifactGeneration();
+  if (linkGeneration !== currentLinkGeneration) {
+    linkGeneration = currentLinkGeneration;
+    missingWorkspaceLinks.clear();
+    invalidateRecentWorksViewCache();
+  }
+  const startedAtGeneration = viewGeneration;
+  let threadSource = threadSources.get(input.threadStore);
+  if (threadSource === undefined) {
+    threadSource = ++nextThreadSource;
+    threadSources.set(input.threadStore, threadSource);
+  }
+  const key = JSON.stringify([threadSource, input.userId, input.projectId, input.limit]);
+  const cached = input.cacheView ? recentWorksViews.get(key) : undefined;
+  if (cached && cached.expiresAt > Date.now()) {
+    recentWorksViews.delete(key);
+    recentWorksViews.set(key, cached);
+    return { ...cached.value, artifacts: [...cached.value.artifacts] };
+  }
+  if (cached) recentWorksViews.delete(key);
+  const result = await readRecentWorksViewUncached(input);
+  if (
+    input.cacheView &&
+    !result.historyPending &&
+    viewGeneration === startedAtGeneration &&
+    workspaceLinkArtifactGeneration() === currentLinkGeneration
+  ) {
+    if (recentWorksViews.size >= RECENT_WORKS_VIEW_LIMIT) {
+      const oldest = recentWorksViews.keys().next();
+      if (!oldest.done) recentWorksViews.delete(oldest.value);
+    }
+    recentWorksViews.set(key, {
+      userId: input.userId,
+      expiresAt: Date.now() + RECENT_WORKS_VIEW_TTL_MS,
+      value: result,
+    });
+  }
+  return result;
+}
+
+async function readRecentWorksViewUncached(
+  input: RecentWorksViewInput,
+): Promise<GlobalArtifactsResponse & { complete: boolean; historyPending?: true }> {
   const started = performance.now();
   const initialGitProbes = gitWorktreeProbeCount();
   const timing = {
@@ -149,11 +218,12 @@ export async function readRecentWorksView(input: {
   }
   const threadTitles = new Map(threads.map((thread) => [thread.id, thread.title ?? thread.id]));
   const readiness: RecentWorkHistoryReady = () => input.onHistoryReady?.();
+  const historyOptions = input.projectId === undefined ? undefined : { threadIds: threads.map((thread) => thread.id) };
   const readHistory = () =>
     measure(
       'historyHydrateMs',
       async (): Promise<WorkHistory | 'pending' | undefined> =>
-        input.messageStore?.getRecentOwnerWorkCandidates?.(input.userId, readiness),
+        input.messageStore?.getRecentOwnerWorkCandidates?.(input.userId, readiness, historyOptions),
     ).catch(() => undefined);
   const linkReads = new Map<string, Promise<ThreadArtifactDTO[]>>();
   const readLinked: WorkspaceLinkArtifactReader | undefined =

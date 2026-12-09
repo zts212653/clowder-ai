@@ -240,3 +240,31 @@ describe('Recent works history pagination', () => {
     assert.equal(resolved.historyPending, undefined);
   });
 });
+
+it('scopes historical candidate hydration to authorized project threads', async (t) => {
+  const redis = owned.client('recent-works-scoped:');
+  await redis.connect();
+  t.after(() => redis.quit());
+  const store = new RedisMessageStore(redis, { ttlSeconds: 0 });
+  const append = (userId, threadId, name) =>
+    store.append({
+      userId,
+      threadId,
+      from: { kind: 'agent', catId: 'codex61-sol' },
+      content: name,
+      mentions: [],
+      timestamp: Date.now(),
+      extra: { rich: { v: 1, blocks: [{ kind: 'file', v: 1, id: name, fileName: name, url: '/uploads/' + name }] } },
+    });
+  const inProject = await append(owner, thread.id, 'project.md');
+  await append(owner, 'out-of-scope', 'outside.md');
+  await append('other-owner', thread.id, 'other.md');
+  const scope = { threadIds: [thread.id] };
+  const ready = Promise.withResolvers();
+  assert.equal(store.getRecentOwnerWorkCandidates(owner, ready.resolve, scope), 'pending');
+  await ready.promise;
+  const history = await store.getRecentOwnerWorkCandidates(owner, undefined, scope);
+  const ids = [];
+  for await (const batch of history.batches(new Set())) ids.push(...batch.messages.map((message) => message.id));
+  assert.deepEqual(ids, [inProject.id]);
+});

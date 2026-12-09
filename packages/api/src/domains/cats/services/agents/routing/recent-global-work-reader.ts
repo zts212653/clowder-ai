@@ -227,26 +227,35 @@ export async function collectRecentProjectWorkCandidates(input: {
   readLinked?: WorkspaceLinkArtifactReader;
 }): Promise<RecentGlobalWorkScanResult> {
   const threadIds = [...input.threadTitles.keys()].slice(0, PROJECT_THREAD_LIMIT);
-  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / threadIds.length);
+  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / Math.max(1, threadIds.length));
   const messages: StoredMessage[] = [];
   const cutTimestamps = new Set<number>();
   let scannedMessages = 0;
   let messageComplete = threadIds.length === input.threadTitles.size;
 
-  for (const threadId of threadIds) {
-    const page = await input.store.getByThreadBeforeBounded(
-      threadId,
-      Number.MAX_SAFE_INTEGER,
-      perThreadLimit,
-      undefined,
-      input.userId,
-      perThreadLimit,
-      { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+  // Read only the selected project's indexes; batch independent thread windows without flooding Redis.
+  for (let index = 0; index < threadIds.length; index += 4) {
+    const pages = await Promise.all(
+      threadIds
+        .slice(index, index + 4)
+        .map((threadId) =>
+          input.store.getByThreadBeforeBounded(
+            threadId,
+            Number.MAX_SAFE_INTEGER,
+            perThreadLimit,
+            undefined,
+            input.userId,
+            perThreadLimit,
+            { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+          ),
+        ),
     );
-    messages.push(...page.messages);
-    scannedMessages += page.scannedCount;
-    messageComplete &&= page.exhausted;
-    if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    for (const page of pages) {
+      messages.push(...page.messages);
+      scannedMessages += page.scannedCount;
+      messageComplete &&= page.exhausted;
+      if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    }
   }
 
   // Preserve the owner-global visibility boundary and withhold any timestamp group cut by a thread budget.

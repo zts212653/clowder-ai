@@ -15,6 +15,7 @@ import { resolveStartupProjectRoot } from '../../utils/startup-root.js';
 import { invalidateGitWorktreeCache, readGitWorktreeList } from './git-worktree-probe.js';
 import { resolveCurrentWorkspaceContentRoot } from './roots/workspace-content-root-resolution.js';
 import { canonicalWorkspacePath } from './workspace-canonical-path.js';
+import { invalidateWorkspaceLinkArtifactCache } from './workspace-link-artifact-cache.js';
 import { canonicalWorkspaceIdentityRoot, resolveVerifiedScopedWorkspaceAlias } from './workspace-worktree-identity.js';
 
 const DENYLIST_PATTERNS = [/^\.env/, /\.pem$/, /\.key$/, /^id_rsa/];
@@ -31,7 +32,10 @@ export function registerWorktrees(entries: WorktreeEntry[]): void {
     worktreeRegistry.set(e.id, e.root);
     changed = true;
   }
-  if (changed) invalidateGitWorktreeCache();
+  if (changed) {
+    invalidateGitWorktreeCache();
+    invalidateWorkspaceLinkArtifactCache();
+  }
 }
 
 export function assertWorkspacePathAllowed(path: string): void {

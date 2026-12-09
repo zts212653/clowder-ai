@@ -11,6 +11,7 @@ import {
   issueRootConnectionProof,
   verifyRootConnectionProof,
 } from '../domains/workspace/roots/workspace-root-proof.js';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/workspace-link-artifact-cache.js';
 import { workspaceDirectHuman } from './workspace-direct-human.js';
 
 const operationId = z.string().min(1).max(256);
@@ -97,7 +98,10 @@ export function registerWorkspaceRootConnectionRoutes(
         input.data.expectedEpoch,
         verified.source,
       );
-      if (receipt.connected) invalidateGitWorktreeCache();
+      if (receipt.connected) {
+        invalidateGitWorktreeCache();
+        invalidateWorkspaceLinkArtifactCache();
+      }
       return withReconnectionProof(receipt);
     } catch (error) {
       if (error instanceof WorkspaceRootConnectionConflict) {

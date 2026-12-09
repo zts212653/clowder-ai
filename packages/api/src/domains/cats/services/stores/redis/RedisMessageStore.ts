@@ -2668,8 +2668,8 @@ export class RedisMessageStore {
     return result.reverse();
   }
 
-  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void) {
-    const snapshot = this.recentWorkCandidates.read(userId, onReady);
+  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void, options?: { threadIds?: readonly string[] }) {
+    const snapshot = this.recentWorkCandidates.read(userId, onReady, options);
     if (!snapshot || snapshot === 'pending') return snapshot;
     return Promise.resolve({
       messages: [],
@@ -2714,7 +2714,7 @@ export class RedisMessageStore {
   }
 
   rememberRecentWorkCandidate(message: StoredMessage) {
-    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message));
+    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message), message.threadId);
   }
 
   async getOwnerBeforeBounded(

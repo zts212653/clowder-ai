@@ -365,6 +365,7 @@ import { createTasteProposalStore } from './domains/taste/stores/factories/Taste
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
 import { probeGitWorkTree } from './domains/workspace/git-worktree-probe.js';
+import { invalidateWorkspaceLinkArtifactCache } from './domains/workspace/workspace-link-artifact-cache.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';
@@ -513,6 +514,7 @@ import { personMemoryOwnerReadRoutes } from './routes/person-memory-owner-read.j
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
+import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -1042,6 +1044,10 @@ async function initializeApi(
     onAppend: (msg) => {
       appendListener?.(msg);
       const worksChanged = hasRecentWorkPublication(msg);
+      if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
+        if (worksChanged) invalidateWorkspaceLinkArtifactCache();
+        invalidateRecentWorksViewCache(msg.userId);
+      }
       if (
         rawMessageStore instanceof RedisMessageStore &&
         (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')

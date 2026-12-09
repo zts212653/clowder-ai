@@ -88,7 +88,7 @@ import {
 } from '../utils/request-identity.js';
 import { createRequestStageTracker, trackStage } from '../utils/request-stage-progress.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
-import { readRecentWorksView } from './recent-works-view.js';
+import { invalidateRecentWorksViewCache, readRecentWorksView } from './recent-works-view.js';
 import {
   composeSidebarPresence,
   type SidebarPresence,
@@ -926,6 +926,7 @@ export function recordThreadSoftDelete(
   operationId?: string,
 ) {
   const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
+  invalidateRecentWorksViewCache(ownerUserId ?? undefined);
   if (ownerUserId) {
     opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
       ownerUserId,
@@ -1978,6 +1979,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         userId,
         limit: parsed.data.limit,
         projectId: parsed.data.projectId,
+        cacheView: true,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,

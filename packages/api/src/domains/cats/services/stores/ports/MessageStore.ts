@@ -2315,7 +2315,19 @@ export interface IMessageStore {
   getRecentOwnerWorkCandidates?(
     userId: string,
     onReady?: () => void,
-  ): Promise<{ messages: readonly StoredMessage[]; complete: boolean }> | 'pending' | undefined;
+    options?: { threadIds?: readonly string[] },
+  ):
+    | Promise<{
+        messages: readonly StoredMessage[];
+        complete: boolean;
+        batches?: (excludeIds: ReadonlySet<string>) => AsyncIterable<{
+          messages: readonly StoredMessage[];
+          oldestTime: number;
+          endsTimelineGroup: boolean;
+        }>;
+      }>
+    | 'pending'
+    | undefined;
   getByThread(
     threadId: string,
     limit?: number,

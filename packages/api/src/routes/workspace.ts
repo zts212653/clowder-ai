@@ -38,6 +38,7 @@ import type { PullRequestChangesDependencies } from '../domains/workspace/pull-r
 import { canonicalLinkedRootId, readLinkedRootState } from '../domains/workspace/roots/workspace-linked-root-store.js';
 import { readWorkspaceFileMetadata } from '../domains/workspace/workspace-file-metadata.js';
 import { guessMime, readWorkspaceFilePreview } from '../domains/workspace/workspace-file-read.js';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/workspace-link-artifact-cache.js';
 import type { WorkspaceNavigationEmitter } from '../domains/workspace/workspace-navigation-delivery.js';
 import {
   resolveWorkspacePathLinkHref,
@@ -736,6 +737,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
     try {
       const entry = await addLinkedRoot(name, rootPath);
       invalidateGitWorktreeCache();
+      invalidateWorkspaceLinkArtifactCache();
       return { linked: entry };
     } catch (e) {
       if (e instanceof WorkspaceSecurityError) {
@@ -763,6 +765,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
       const removed = await removeLinkedRoot(id, epoch);
       if (removed) {
         invalidateGitWorktreeCache();
+        invalidateWorkspaceLinkArtifactCache();
         opts.socketEmitToUser?.(userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: userId,
           reason: 'access_revoked',
