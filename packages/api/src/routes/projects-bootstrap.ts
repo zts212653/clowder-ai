@@ -15,7 +15,7 @@ export interface BootstrapRoutesOptions {
   bootstrapService: { bootstrap: ExpeditionBootstrapService['bootstrap'] };
   isMemoryReady?: () => boolean;
   socketManager: SocketManagerLike;
-  getFingerprint?: (projectPath: string) => string;
+  getFingerprint?: (projectPath: string) => string | Promise<string>;
 }
 
 export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions> = async (app, opts) => {
@@ -43,7 +43,7 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
         return { error: 'Project path not allowed' };
       }
 
-      const fingerprint = request.query.fingerprint ?? opts.getFingerprint?.(validated);
+      const fingerprint = request.query.fingerprint ?? (await opts.getFingerprint?.(validated));
       try {
         return await stateManager.getState(validated, fingerprint, userId);
       } catch (error) {

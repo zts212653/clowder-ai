@@ -1720,14 +1720,18 @@ async function initializeApi(
     memoryProvider,
     new IndexStateManager(memoryServices.store.getDb()),
   );
-  const { execFileSync } = await import('node:child_process');
-  const getFingerprint = (projectPath: string) => {
-    try {
-      return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectPath, encoding: 'utf-8' }).trim();
-    } catch {
-      return '';
-    }
-  };
+  const { execFile } = await import('node:child_process');
+  const getFingerprint = (projectPath: string) =>
+    new Promise<string>((resolve) => {
+      execFile(
+        'git',
+        ['rev-parse', 'HEAD'],
+        { cwd: projectPath, encoding: 'utf-8', windowsHide: true },
+        (error, stdout) => {
+          resolve(error ? '' : stdout.trim());
+        },
+      );
+    });
   const expeditionBootstrapService = new ExpeditionBootstrapService(indexStateManager, {
     rebuildIndex: async (projectPath: string, ownerUserId: string) => {
       if (isSameRepo(projectPath, repoRoot)) {

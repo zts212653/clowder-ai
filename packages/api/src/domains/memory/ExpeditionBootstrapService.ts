@@ -39,7 +39,7 @@ export interface BootstrapOptions {
 
 interface BootstrapDeps {
   rebuildIndex: (projectPath: string, ownerUserId: string) => Promise<{ docsIndexed: number; durationMs: number }>;
-  getFingerprint: (projectPath: string) => string;
+  getFingerprint: (projectPath: string) => string | Promise<string>;
   /** Query evidence store for real tier stats (architectural alignment with F102). Falls back to structural summary classification when absent. */
   getTierCoverage?: (projectPath: string) => Promise<Record<string, number>>;
   /** Query evidence store for kind-based coverage (F102 content type dimension). */
@@ -72,7 +72,7 @@ export class ExpeditionBootstrapService {
   async #runBootstrap(projectPath: string, ownerUserId: string, options: BootstrapOptions): Promise<BootstrapResult> {
     const startTime = Date.now();
     const elapsed = () => Date.now() - startTime;
-    const fp = this.deps.getFingerprint(projectPath);
+    const fp = await this.deps.getFingerprint(projectPath);
 
     if (!(await this.stateManager.claim(projectPath, fp, ownerUserId))) {
       return { status: 'skipped', durationMs: elapsed() };

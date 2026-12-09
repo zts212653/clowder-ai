@@ -43,7 +43,7 @@ describe('ExpeditionBootstrapService', () => {
   function createService(overrides = {}) {
     return new ExpeditionBootstrapService(stateManager, {
       rebuildIndex: async () => ({ docsIndexed: 5, durationMs: 100 }),
-      getFingerprint: () => 'abc123:1.0:full',
+      getFingerprint: async () => 'abc123:1.0:full',
       ...overrides,
     });
   }

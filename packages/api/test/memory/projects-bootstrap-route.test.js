@@ -47,7 +47,7 @@ describe('projects-bootstrap routes', () => {
       bootstrapService: mockBootstrapService,
       isMemoryReady: () => memoryReady,
       socketManager: mockSocketManager,
-      getFingerprint: () => 'current-sha',
+      getFingerprint: async () => 'current-sha',
     });
     await app.ready();
   });
