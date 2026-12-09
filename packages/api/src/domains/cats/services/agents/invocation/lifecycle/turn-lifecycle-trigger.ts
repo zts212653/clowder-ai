@@ -15,6 +15,9 @@ import type { StoredMessage } from '../../../stores/ports/MessageStore.js';
 import { canViewMessage, isTimelinePublished } from '../../../stores/visibility.js';
 import type { LifecycleHookAuthorization } from './turn-lifecycle-hooks.js';
 
+export const LIFECYCLE_TURN_PRESENTATION_BUDGET = { maxChars: 12_000, maxFragments: 6 } as const;
+const LIFECYCLE_TRIGGER_MAX_CHARS = 12_000;
+
 export function authorizeConversationLifecycle(
   stores: ConversationSourceReaders,
   configuredOwnerUserId: string,
@@ -84,7 +87,7 @@ export function projectLifecycleTrigger(
   return {
     message: {
       id: source.id,
-      text: source.content.slice(0, 12_000),
+      text: source.content.slice(0, LIFECYCLE_TRIGGER_MAX_CHARS),
       origin: from.kind === 'agent' ? 'cat' : from.kind === 'external' ? 'connector' : 'human',
     },
     ...(from.kind === 'external' ? { connectorId: from.connectorId } : {}),

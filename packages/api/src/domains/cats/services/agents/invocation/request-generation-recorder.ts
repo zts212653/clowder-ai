@@ -22,7 +22,7 @@ import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import type { TranscriptSessionInfo, TranscriptWriter } from '../../session/TranscriptWriter.js';
 import type { ISessionChainStore } from '../../stores/ports/SessionChainStore.js';
 import type { PreparedProviderRequestV1, ProviderRequestGenerationCommitV1 } from '../../types.js';
-import type { AdmittedSessionFragment, ObservedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
+import type { NativeSessionFragment, ObservedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
 import { requestGenerationCapsuleSourceRefs } from './request-generation-capsule-source.js';
 import {
   buildDeclaredToolSurfaceTelemetry,
@@ -83,7 +83,7 @@ interface GenerationState {
   terminal: boolean;
   /** Latest provider-reported usage; absent means unobserved, never invented. */
   usage?: ToolSurfaceUsageV1;
-  readonly sessionFragments?: readonly Pick<AdmittedSessionFragment, 'id' | 'fingerprint' | 'lifetime'>[];
+  readonly sessionFragments?: readonly Pick<NativeSessionFragment, 'id' | 'fingerprint' | 'lifetime'>[];
 }
 
 function transcriptSession(record: {
@@ -219,7 +219,7 @@ export function createRequestGenerationRecorder(input: {
   readonly sessionChainStore: Pick<ISessionChainStore, 'getActive'>;
   /** Scoped one-shot nodes have an explicit owner and never enter the home active index. */
   readonly resolveSession?: () => SessionRecord | null | Promise<SessionRecord | null>;
-  readonly sessionFragments?: readonly AdmittedSessionFragment[];
+  readonly sessionFragments?: readonly NativeSessionFragment[];
   readonly onSessionFragmentsObserved?: (fragments: readonly ObservedSessionFragment[]) => void;
   readonly snapshot: () => RequestGenerationRecorderSnapshot;
   readonly now?: () => number;

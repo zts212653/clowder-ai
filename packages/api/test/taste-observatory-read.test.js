@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { tastePluginBrowserRoutes } from '../dist/routes/memory/taste-browser-plugin-routes.js';
@@ -42,7 +43,18 @@ test('Taste Observatory only dispatches direct owner reads and keeps its disable
 });
 
 test('Taste browser carries exact local/private and remote/public scopes and keeps stopped routes mounted', async (t) => {
-  const app = Fastify();
+  const warnings = [];
+  const app = Fastify({
+    logger: {
+      level: 'warn',
+      stream: new Writable({
+        write(chunk, _encoding, done) {
+          warnings.push(JSON.parse(chunk.toString()));
+          done();
+        },
+      }),
+    },
+  });
   t.after(() => app.close());
   const owner = 'owner';
   const calls = [];
@@ -57,6 +69,7 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
     dimensionHints: null,
   };
   let stopped = false;
+  let invalid = false;
   app.addHook('onRequest', async (request) => {
     request.sessionUserId = request.headers['x-fixture-session'];
   });
@@ -66,7 +79,9 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
       async attempt(command, actor) {
         await actor.assertCurrent();
         calls.push([command, actor.userId, actor.ownerAuthProvenance, actor.memoryPrivateOwnerAccess]);
-        if (stopped) return { status: 'failed', effect: 'not_started', error: new Error('disabled') };
+        if (stopped)
+          return { status: 'failed', effect: 'not_started', error: new Error('disabled: /private/provider/path') };
+        if (invalid) return { status: 'returned', value: { readStatus: '/private/provider/path' } };
         return {
           status: 'returned',
           value: command.operation === 'taste.view.list' ? snapshot : { status: 404, error: 'Unavailable' },
@@ -82,7 +97,9 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
   assert.equal((await app.inject({ url: entry + '/source', headers })).statusCode, 400);
   assert.equal((await app.inject({ url: entry + '?revision=invalid', headers })).statusCode, 400);
   assert.deepEqual(calls, []);
-  assert.deepEqual((await app.inject({ url: '/api/memory/taste', headers })).json(), snapshot);
+  const local = await app.inject({ url: '/api/memory/taste', headers });
+  assert.equal(local.statusCode, 200);
+  assert.deepEqual(local.json(), snapshot);
   assert.deepEqual(
     (await app.inject({ url: '/api/memory/taste', headers, remoteAddress: '192.0.2.44' })).json(),
     snapshot,
@@ -99,6 +116,20 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
   });
   stopped = true;
   for (const url of ['/api/memory/taste', entry, entry + '/source?revision=' + revision]) {
-    assert.equal((await app.inject({ url, headers })).statusCode, 503);
+    const response = await app.inject({ url, headers });
+    assert.equal(response.statusCode, 503);
+    assert.deepEqual(response.json(), { error: 'Taste source unavailable' });
   }
+  stopped = false;
+  invalid = true;
+  const malformed = await app.inject({ url: '/api/memory/taste', headers });
+  assert.equal(malformed.statusCode, 503);
+  assert.deepEqual(malformed.json(), { error: 'Taste source unavailable' });
+  assert.deepEqual(
+    warnings.map(({ operation }) => operation),
+    ['taste.view.list', 'taste.view.detail', 'taste.view.source', 'taste.view.list'],
+  );
+  assert.equal(warnings[0].effect, 'not_started');
+  assert.equal(warnings[0].errorSummary, 'disabled: /private/provider/path');
+  assert.ok(warnings[3].issues.includes('invalid_type'));
 });

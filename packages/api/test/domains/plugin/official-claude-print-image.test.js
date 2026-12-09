@@ -159,7 +159,17 @@ test('official Claude Print confines uploaded image access to its turn-owned cop
   assert.notEqual(launch.addDir, await realpath(uploadDir));
   assert.equal(launch.stdin, `${prompt}\n\n[Local image path: ${launch.imageHint}]`);
   assert.deepEqual(requests, [{ body: launch.stdin }]);
-  await assert.rejects(readdir(launch.addDir), { code: 'ENOENT' });
+  await until(
+    () =>
+      readdir(launch.addDir).then(
+        () => false,
+        (error) => {
+          if (error.code !== 'ENOENT') throw error;
+          return true;
+        },
+      ),
+    AbortSignal.timeout(2_000),
+  );
 
   await service.releaseAll('fixture-close');
   const deadline = AbortSignal.timeout(2_000);

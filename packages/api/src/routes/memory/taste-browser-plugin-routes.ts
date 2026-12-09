@@ -37,11 +37,29 @@ export const tastePluginBrowserRoutes: FastifyPluginAsync<{
   }
   async function view(input: TasteViewDispatch, request: FastifyRequest, reply: FastifyReply) {
     const result = await invoke(input, request, reply);
-    if (result.status === 'failed') return reply.code(503).send({ error: 'Taste source unavailable' });
+    if (result.status === 'failed') {
+      request.log.warn(
+        {
+          operation: input.operation,
+          effect: result.effect,
+          errorSummary: result.error instanceof Error ? result.error.message.slice(0, 240) : 'Unknown provider error',
+        },
+        'Taste provider dispatch failed',
+      );
+      return reply.code(503).send({ error: 'Taste source unavailable' });
+    }
     const refused = tasteViewErrorSchema.safeParse(result.value);
     if (refused.success) return reply.code(refused.data.status).send({ error: refused.data.error });
     const parsed = tasteViewOutputSchemas[input.operation].safeParse(result.value);
-    return parsed.success ? parsed.data : reply.code(503).send({ error: 'Taste source unavailable' });
+    if (parsed.success) return parsed.data;
+    request.log.warn(
+      {
+        operation: input.operation,
+        issues: parsed.error.issues.map(({ code }) => code),
+      },
+      'Taste provider returned an invalid response',
+    );
+    return reply.code(503).send({ error: 'Taste source unavailable' });
   }
 
   app.get('/api/memory/taste/observatory', async (request, reply) => {

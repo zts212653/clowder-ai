@@ -48,12 +48,13 @@ test('scoped SDK admission retains captured provider options without reading amb
       resolveInvocationPluginMcpView: () => {
         throw new Error('ambient MCP read');
       },
-      turnLifecycleHooks: { collectSessionInit: async () => assert.fail('scoped admission opened owner context') },
+      turnLifecycleHooks: { collectNativeOpening: async () => assert.fail('scoped admission opened owner context') },
     },
     {
       catId,
       userId: 'isolated-owner',
       threadId: 'scoped-thread',
+      ownerAuthProvenance: 'strict',
       service: {
         ...service,
         freshnessCarrierCapability: () => ({ carrier: 'claude_agent_sdk' }),
@@ -107,7 +108,9 @@ test('admission fences a role registry change while resolving the thread workspa
 test('a native invocation carries immutable L0 bytes that survive later role edits', async (t) => {
   const { all, catId, member } = fixture(t);
   const admission = new AbortController().signal;
+  const observedOnlyText = 'CANONICAL_OBSERVED_CAPSULE';
   const opening = [
+    { id: 'observed-only', text: observedOnlyText, section: 'identity_context', observationOnly: true },
     { id: 'capsule-fixture', text: 'PLUGIN_OPENING_CAPSULE_FIXTURE', section: 'identity_context' },
     {
       id: 'pointer-fixture',
@@ -123,11 +126,11 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
       turnLifecycleHooks: {
-        async collectSessionInit({ ownerUserId, catId: member, scope }) {
+        async collectNativeOpening({ ownerUserId, catId: member, scope }) {
           assert.equal(ownerUserId, 'isolated-owner');
           assert.equal(member, catId);
           assert.equal(scope, 'owner');
-          return opening;
+          return { identitySections: [observedOnlyText], fragments: opening };
         },
       },
     },
@@ -150,7 +153,9 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
   assert.doesNotMatch(body, /later role|REFERENCE_ONLY_FIXTURE/);
   assert.equal(Object.isFrozen(binding.frozenL0Input), true);
   assert.equal(Object.isFrozen(binding.nativeSessionFragments), true);
-  assert.deepEqual(binding.nativeSessionFragments, opening.slice(0, 2));
+  assert.deepEqual(binding.nativeSessionFragments, opening.slice(0, 3));
+  assert.equal(body.split(observedOnlyText).length, 2);
+  assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, observedOnlyText);
 });
 
 test('a stopped Memory provider omits the Capsule even when the historical file is present', async (t) => {
@@ -162,9 +167,9 @@ test('a stopped Memory provider omits the Capsule even when the historical file 
     {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
-      turnLifecycleHooks: { collectSessionInit: async () => [] },
+      turnLifecycleHooks: { collectNativeOpening: async () => ({ fragments: [] }) },
     },
-    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
+    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', ownerAuthProvenance: 'strict', service },
   );
   assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, '');
   assert.doesNotMatch(JSON.stringify(binding.frozenL0Input), /DISK_ONLY_CAPSULE_FIXTURE/);
@@ -177,7 +182,10 @@ test('compiled preview renders the owner Capsule and omits retired world context
     readOpeningIdentity: async (owner, catId) => {
       assert.equal(owner, 'preview-owner');
       assert.equal(catId, 'codex');
-      return 'PREVIEW_OPENING_CAPSULE_FIXTURE\ncat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current';
+      return [
+        'PREVIEW_OPENING_CAPSULE_FIXTURE',
+        'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
+      ];
     },
   });
   const response = await app.inject({

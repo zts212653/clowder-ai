@@ -63,16 +63,16 @@ describe('K-2A contract-native inventory', () => {
   it('pins the consumed contract candidate archive and preserves older manifest compatibility', () => {
     assert.equal(
       packageJson.dependencies['@clowder-ai/plugin-contract'],
-      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.8.tgz',
+      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz',
     );
     const archive = readFileSync(
-      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.8.tgz', import.meta.url),
+      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz', import.meta.url),
     );
     assert.equal(
       createHash('sha256').update(archive).digest('hex'),
-      'a3e371f85581015fa298e122de47e8e834c7505b38c572ab089956f5ac9b4914',
+      '0b723af7aecf5c46c6525eb6232d0e3ffa64fa67f74c9e676f0ad657a2f6c0fa',
     );
-    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.8');
+    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.13');
     assert.equal(PLUGIN_CONTRACT_VERSION, '0.1.0');
     assert.equal(PLUGIN_MANIFEST_CONTRACT_RANGE, `>=0.1.0-beta.13 <=${PLUGIN_MANIFEST_CONTRACT_MAX_VERSION}`);
   });

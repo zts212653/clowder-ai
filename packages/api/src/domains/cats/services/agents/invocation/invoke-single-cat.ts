@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TurnExecutionRecord } from '@cat-cafe/shared';
-import { freezeL0Input } from '@cat-cafe/shared/l0-input';
+import type { FrozenL0Input } from '@cat-cafe/shared/l0-input';
 import type { TurnInitPayload } from '@clowder-ai/plugin-contract';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
@@ -161,7 +161,7 @@ import {
   resolveAuthoritativeCompactionSupport,
 } from '../../session/context/authoritative-compaction.js';
 import {
-  ledgerOutcomeFromCommits,
+  recordContextProjectionDeliveryLatency,
   recordContextProjectionFinalGeneration,
 } from '../../session/context/context-continuity-telemetry.js';
 import { isHomeSession } from '../../session/session-scope.js';
@@ -184,17 +184,24 @@ import {
   resolveAuthoritativeContextUsage,
   sealBeforeInvocationIfNeeded,
 } from './invocation-capacity-snapshot.js';
+import {
+  type HostTurnLifecycleHooks,
+  holdPendingNativeOpening,
+  type ObservedSessionFragment,
+  observeLifecyclePrompt,
+  type PresentedLifecycleHookFragment,
+  projectNativeOpeningL0,
+  TURN_LIFECYCLE_DEADLINES,
+} from './lifecycle/turn-lifecycle-hooks.js';
+import {
+  LIFECYCLE_TURN_PRESENTATION_BUDGET,
+  projectLifecycleContextEntry,
+  projectLifecycleTrigger,
+} from './lifecycle/turn-lifecycle-trigger.js';
 import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-binding.js';
 import { projectNativeGoalMessage } from './native-goal-observation.js';
 import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
 import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
-import {
-  type HostTurnLifecycleHooks,
-  type ObservedSessionFragment,
-  observeLifecyclePrompt,
-  type PresentedLifecycleHookFragment,
-} from './lifecycle/turn-lifecycle-hooks.js';
-import { projectLifecycleContextEntry, projectLifecycleTrigger } from './lifecycle/turn-lifecycle-trigger.js';
 import { promptGenerationId } from './provider-presentation-delivery.js';
 import { createRequestGenerationRecorder } from './request-generation-recorder.js';
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
@@ -992,7 +999,9 @@ export interface InvocationParams {
   readonly threadId: string;
   /** F296 B0: ingress provenance and route shape remain independent of carrier identity. */
   readonly invocationOrigin?: InvocationOrigin;
+  readonly ownerInput?: 'interactive' | 'queued';
   readonly routeTopology?: RouteTopology;
+  readonly routeGroupId?: string;
   /**
    * F247 AC-B1c-2/12: For cloud-cat dispatches via the bridge, the **raw**
    * mention text (the user's / mentioning cat's words — NOT the fully
@@ -1253,7 +1262,7 @@ export async function prepareInvocationExecutionBinding(
       binding.registeredAcpLaunch?.agyProfile !== undefined);
   const opening =
     captureL0 && !isScopedMember && input.ownerAuthProvenance === 'strict'
-      ? await deps.turnLifecycleHooks?.collectSessionInit(
+      ? await deps.turnLifecycleHooks?.collectNativeOpening(
           {
             ownerUserId: input.userId,
             catId: input.catId,
@@ -1324,24 +1333,14 @@ export async function prepareInvocationExecutionBinding(
               catConfig,
               userId: input.userId,
               model: binding.executionPreferences?.model,
+              openingIdentity: opening?.identitySections,
             },
       )
     : undefined;
   const nativeSessionFragments = capturedL0
-    ? opening?.filter(({ section, lifetime }) => section === 'identity_context' && !lifetime.aborted)
+    ? opening?.fragments.filter(({ section, lifetime }) => section === 'identity_context' && !lifetime.aborted)
     : undefined;
-  const frozenL0Input =
-    capturedL0 && nativeSessionFragments?.length
-      ? freezeL0Input({
-          ...capturedL0,
-          variables: {
-            ...capturedL0.variables,
-            IDENTITY_BLOCK: [capturedL0.variables.IDENTITY_BLOCK, ...nativeSessionFragments.map(({ text }) => text)]
-              .filter(Boolean)
-              .join('\n\n'),
-          },
-        })
-      : capturedL0;
+  const { snapshot: frozenL0Input } = projectNativeOpeningL0(capturedL0, nativeSessionFragments);
   const prepared = {
     ...binding,
     ...deepFreeze(captured),
@@ -1349,6 +1348,7 @@ export async function prepareInvocationExecutionBinding(
     ...(implementation ? { implementation } : {}),
     threadPreferences,
     ...(frozenL0Input ? { frozenL0Input } : {}),
+    ...(frozenL0Input !== capturedL0 ? { nativeL0Baseline: capturedL0 } : {}),
     ...(nativeSessionFragments?.length && { nativeSessionFragments: Object.freeze(nativeSessionFragments) }),
   };
   return Object.freeze({
@@ -1391,6 +1391,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const { catId, userId, threadId, isLastCat, signal: callerSignal } = params;
   const frozenExecutionBinding = params.executionBinding;
   if (!frozenExecutionBinding) throw new Error('Invocation requires its frozen execution binding');
+  const projectNativeOpening = () =>
+    projectNativeOpeningL0(
+      frozenExecutionBinding.nativeL0Baseline ?? frozenExecutionBinding.frozenL0Input,
+      frozenExecutionBinding.nativeSessionFragments,
+    );
   const service = params.service;
   let prompt = params.prompt;
   const invocationPromptAdditions: string[] = [];
@@ -2055,6 +2060,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let preparedHookFragments: readonly PresentedLifecycleHookFragment[] = [];
   let preparedHookScope: TurnInitPayload | undefined;
   let hookPromptPrepared = false;
+  let projectionReadyAtMs: number | undefined;
   let hookPromptWithdrawn = false;
   let skipLifecyclePrompt = false;
   let submittedHookPrompt:
@@ -3513,6 +3519,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ? deps.transcriptWriter
         : undefined;
     const prepareCurrentHookPrompt = async (): Promise<void> => {
+      projectionReadyAtMs = undefined;
       preparedHookFragments = [];
       preparedHookScope = undefined;
       submittedHookPrompt = undefined;
@@ -3543,7 +3550,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             : Promise.resolve([]);
         const turnInit = async (): Promise<readonly PresentedLifecycleHookFragment[]> => {
           if (!originTriggerMessageId || !deps.messageStore) return [];
-          const initiationSignal = AbortSignal.any([signal, AbortSignal.timeout(600)]);
+          const initiationSignal = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(TURN_LIFECYCLE_DEADLINES['turn.init'].totalMs),
+          ]);
           const source = await preflightRace(
             Promise.resolve(deps.messageStore.getById(originTriggerMessageId)),
             'turn-lifecycle-trigger',
@@ -3558,14 +3568,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           });
           if (!trigger) return [];
           lifecycleTriggerId = trigger.message.id;
-          const contextEntry =
+          const directOwner =
             !params.liveCompanion &&
             source?.catId === null &&
             !source.source &&
             trigger.message.origin === 'human' &&
-            trigger.message.id === params.executionCausal?.triggerMessageId
-              ? projectLifecycleContextEntry({ userId, catId, threadId }, contextEpochDecision)
-              : undefined;
+            trigger.message.id === params.executionCausal?.triggerMessageId;
+          const contextEntry = directOwner
+            ? projectLifecycleContextEntry({ userId, catId, threadId }, contextEpochDecision)
+            : undefined;
           preparedHookScope = {
             ...actor,
             invocationId,
@@ -3574,7 +3585,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             recentMessageRefs: promptMessageIds.slice(-64),
             turnSignals: {
               routeOrigin: params.invocationOrigin,
+              ...(directOwner && params.ownerInput && { ownerInput: params.ownerInput }),
               routeTopology: params.routeTopology,
+              routeGroupId: params.routeGroupId ?? params.parentInvocationId ?? invocationId,
               ...(contextEntry && { contextEntry }),
               continuityOptionalTokenBudget: params.continuityOptionalTokenBudget?.(),
               contextWindow: contextWindow?.signal,
@@ -3586,7 +3599,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   }
                 : {}),
             },
-            presentationBudget: { maxChars: 12_000, maxFragments: 6 },
+            presentationBudget: LIFECYCLE_TURN_PRESENTATION_BUDGET,
           };
           return hooks.collectTurnInit(preparedHookScope, initiationSignal);
         };
@@ -3603,6 +3616,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ]));
       hookPromptPrepared = true;
       if (contextContinuityHandshake && contextEpochDecision) {
+        projectionReadyAtMs = performance.now();
         recordContextProjectionFinalGeneration(invocationSpan, {
           handshake: contextContinuityHandshake,
           transition: contextEpochDecision.transition,
@@ -3830,7 +3844,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(frozenExecutionBinding.executionPreferences
         ? { executionPreferences: frozenExecutionBinding.executionPreferences }
         : {}),
-      ...(frozenExecutionBinding.frozenL0Input ? { frozenL0Input: frozenExecutionBinding.frozenL0Input } : {}),
       ...(params.onRemoteExecutionDispatched
         ? { onRemoteExecutionDispatched: params.onRemoteExecutionDispatched }
         : {}),
@@ -5526,10 +5539,32 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 throw new HostProviderLaunchRejected('session_identity_changed_before_provider_entry');
             }
           : undefined;
+      const { snapshot: frozenL0Input, writable } = projectNativeOpening();
+      using pendingOpening = !sessionId && writable.length ? holdPendingNativeOpening(writable, signal) : undefined;
+      let handoffCommitted = false;
+      let openingAccepted = false;
+      let deferredSessionInit: AgentMessage | undefined;
+      const openingWithdrawn = () => pendingOpening?.withdrawn && !handoffCommitted && !signal.aborted;
+      const acceptNativeOpening = () => {
+        if (!pendingOpening || pendingOpening.withdrawn) return;
+        openingAccepted = true;
+        pendingOpening.release();
+      };
+      const publishAcceptedSessionInit = async function* () {
+        const message = deferredSessionInit;
+        deferredSessionInit = undefined;
+        yield* streamProcessedOutputs(message);
+      };
+      if (openingWithdrawn()) {
+        attempt -= 1;
+        continue;
+      }
       const options: AgentServiceOptions = {
         hostSessionId: activeSessionRecordForResume?.id,
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
+        ...(frozenL0Input ? { frozenL0Input } : {}),
+        ...(pendingOpening ? { signal: pendingOpening.signal } : {}),
         ...(requiresStrictSavedResume && assertSessionBindingCurrent ? { assertSessionBindingCurrent } : {}),
         onRecallInputUpdate,
         onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
@@ -5557,13 +5592,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           : {}),
         ...(deps.turnLifecycleHooks
           ? {
-              onProviderInputDelivered: ({ request, body }) => confirmHookPrompt(request.requestGenerationId, body),
+              onProviderInputDelivered: ({ request, body }) => {
+                acceptNativeOpening();
+                return confirmHookPrompt(request.requestGenerationId, body);
+              },
             }
           : {}),
         ...(generationRecorder || deps.turnLifecycleHooks || deferKimiPromptCoverage
           ? {
               beforeProviderLaunch: async (prepared) => {
-                signal?.throwIfAborted();
+                options.signal?.throwIfAborted();
                 if (
                   nativeAuthContinuation &&
                   (!('body' in prepared.message) || prepared.message.body !== NATIVE_AUTH_CONTINUATION_PROMPT)
@@ -5676,6 +5714,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   } else submittedHookPrompt = undefined;
                 }
                 if (deferKimiPromptCoverage) await bindCurrentPromptCoverage();
+                options.signal?.throwIfAborted();
+                handoffCommitted = true;
                 return committed;
               },
             }
@@ -5817,12 +5857,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         try {
           iterResult = await (service.cancellationMode === 'drain'
             ? serviceIter.next()
-            : abortableNext(serviceIter, signal));
+            : abortableNext(serviceIter, options.signal ?? signal));
         } catch (error) {
-          if (!hookPromptWithdrawn) throw error;
+          if (openingAccepted && deferredSessionInit) yield* publishAcceptedSessionInit();
+          if (!hookPromptWithdrawn && !openingWithdrawn()) throw error;
           break;
         }
-        if (hookPromptWithdrawn) break;
+        if (openingAccepted && deferredSessionInit) yield* publishAcceptedSessionInit();
+        if (
+          hookPromptWithdrawn ||
+          (openingWithdrawn() && !iterResult.done && iterResult.value.providerTeardown !== 'unconfirmed')
+        )
+          break;
         if (pendingContinuityInfo) {
           const settledInfo = pendingContinuityInfo;
           pendingContinuityInfo = undefined;
@@ -5868,6 +5914,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           });
           if (!projected) continue;
           msg = projected;
+        }
+        if (pendingOpening && !openingAccepted && msg.type === 'session_init' && msg.sessionId) {
+          // Some adapters announce a newly created session before its first input. Publish its
+          // resume binding only after provider acceptance so a withdrawn opening cannot be resumed.
+          deferredSessionInit = msg;
+          continue;
+        }
+        if (isProviderEvidenceMessage(msg)) {
+          acceptNativeOpening();
+          if (openingAccepted && deferredSessionInit) yield* publishAcceptedSessionInit();
         }
         if (currentRequestGenerationCommit) await observeCurrentRequestGeneration(msg);
         if (awaitingKimiPromptExposure && isUserVisibleSessionOutput(msg)) {
@@ -6187,6 +6243,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             throw new Error('request_generation_commit_unavailable');
           }
           if (!hookPromptPrepared) throw new Error('invocation_prompt_unavailable');
+          if (projectionReadyAtMs !== undefined) {
+            recordContextProjectionDeliveryLatency(invocationSpan, performance.now() - projectionReadyAtMs);
+            projectionReadyAtMs = undefined;
+          }
           // F296 B4 (Sol review): the cold is consumed here — after the provider
           // accepted the generation — not at resolve time. Failure and release
           // paths must leave it unconsumed so the next projection is cold again.
@@ -6282,6 +6342,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
       if (activeServiceIterator === serviceIter) await closeActiveServiceIterator();
 
+      if (openingWithdrawn()) {
+        if (unclosedServiceIterators.has(serviceIter)) throw new Error('Native opening teardown is unconfirmed');
+        await terminateCurrentRequestGeneration('replaced', 'lifecycle_contribution_withdrawn_before_provider');
+        attempt -= 1;
+        continue;
+      }
+      if (pendingOpening?.withdrawn && handoffCommitted && !signal.aborted)
+        throw new HostProviderLaunchRejected('native_opening_withdrawn_after_provider_handoff');
       if (hookPromptWithdrawn) {
         hookPromptWithdrawn = false;
         skipLifecyclePrompt = true;

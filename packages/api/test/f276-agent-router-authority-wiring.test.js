@@ -3,7 +3,7 @@
  *
  * Conditional object spreads bypass TypeScript's excess-property check. Keep
  * the bootstrap constructor surface and AgentRouterOptions aligned, then prove
- * the two disposition authorities reach the invocation boundary unchanged.
+ * the declared lifecycle hook reaches the invocation boundary unchanged.
  */
 
 import './helpers/setup-cat-registry.js';
@@ -96,20 +96,17 @@ function declaredOptionKeys(source) {
 }
 
 describe('F276/F292 AgentRouter authority wiring', () => {
-  it('forwards the exact write-opportunity disposition authorities into InvocationDeps', () => {
-    const writeOpportunityTerminalLedger = { sentinel: 'terminal-ledger' };
-    const writeOpportunityDeliveryStore = { sentinel: 'delivery-store' };
+  it('forwards the exact declared turn lifecycle hooks into InvocationDeps', () => {
+    const turnLifecycleHooks = { sentinel: 'declared-hooks' };
     const router = new AgentRouter({
       agentRegistry: new AgentRegistry(),
       registry: createMockRegistry(),
       messageStore: createMockMessageStore(),
-      writeOpportunityTerminalLedger,
-      writeOpportunityDeliveryStore,
+      turnLifecycleHooks,
     });
 
     const { invocationDeps } = router.getStrategyDeps();
-    assert.equal(invocationDeps.writeOpportunityTerminalLedger, writeOpportunityTerminalLedger);
-    assert.equal(invocationDeps.writeOpportunityDeliveryStore, writeOpportunityDeliveryStore);
+    assert.equal(invocationDeps.turnLifecycleHooks, turnLifecycleHooks);
   });
 
   it('declares every production bootstrap constructor key in AgentRouterOptions', () => {
@@ -129,12 +126,14 @@ describe('F276/F292 AgentRouter authority wiring', () => {
     );
 
     const declaredKeys = declaredOptionKeys(routerSource);
-    const missingKeys = [...constructorKeys(indexSource)].filter((key) => !declaredKeys.has(key)).sort();
+    const configuredKeys = constructorKeys(indexSource);
+    assert.ok(configuredKeys.has('turnLifecycleHooks'));
+    const missingKeys = [...configuredKeys].filter((key) => !declaredKeys.has(key)).sort();
 
     assert.deepEqual(missingKeys, [], 'AgentRouter bootstrap keys must be declared in AgentRouterOptions');
   });
 
-  it('forwards queue-owned memory carriers through routeExecution', () => {
+  it('forwards queue-owned authority and prompt exposure through routeExecution', () => {
     const routerSource = readFileSync(
       new URL('../src/domains/cats/services/agents/routing/AgentRouter.ts', import.meta.url),
       'utf8',
@@ -151,17 +150,13 @@ describe('F276/F292 AgentRouter authority wiring', () => {
       helpersSource.includes('RouteExecutionOptions = Omit<') && helpersSource.includes('RouteOptions,'),
       'RouteExecutionOptions must stay derived from RouteOptions so carrier keys cannot be dropped silently',
     );
-    assert.ok(
-      /interface RouteOptions \{[\s\S]*memoryCueOpportunitySeeds\?:/.test(helpersSource),
-      'RouteOptions must declare memoryCueOpportunitySeeds',
-    );
-    assert.ok(
-      /interface RouteOptions \{[\s\S]*asrPersonMemoryScenes\?:/.test(helpersSource),
-      'RouteOptions must declare asrPersonMemoryScenes',
-    );
+    for (const key of ['ownerAuthProvenance', 'onPromptMessagesExposed']) {
+      assert.ok(helpersSource.includes("NonNullable<RouteOptions['" + key + "']>"));
+    }
+    assert.match(routerSource, /currentUserMessageId: userMessageId/);
     assert.ok(
       routerSource.includes('...strategyInputOptions'),
-      'routeExecution must forward the full options object (including memory carriers) into routeOptions',
+      'routeExecution must forward the full options object into routeOptions',
     );
   });
 });

@@ -1441,14 +1441,16 @@ async function initializeApi(
   );
   const indexStateManager = createProjectIndexProvider(memoryProvider);
   const expeditionBootstrapService = createProjectBootstrapProvider(memoryProvider);
-  const { execFileSync } = await import('node:child_process');
-  const getFingerprint = (projectPath: string) => {
-    try {
-      return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectPath, encoding: 'utf-8', timeout: 5_000 }).trim();
-    } catch {
-      return '';
-    }
-  };
+  const { execFile } = await import('node:child_process');
+  const getFingerprint = (projectPath: string) =>
+    new Promise<string>((resolve) => {
+      execFile(
+        'git',
+        ['rev-parse', 'HEAD'],
+        { cwd: projectPath, encoding: 'utf-8', timeout: 5_000, windowsHide: true },
+        (error, stdout) => resolve(error ? '' : stdout.trim()),
+      );
+    });
 
   memoryProvider.requireMatterDescriptionRoles(true);
 
@@ -2510,7 +2512,8 @@ async function initializeApi(
   const { authorizeConversationLifecycle } = await import(
     './domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-trigger.js'
   );
-  const lifecycleHooks = new LifecycleHookRegistry();
+  const { createPromptHookSettings } = await import('./config/user-preferences-store.js');
+  const lifecycleHooks = new LifecycleHookRegistry(createPromptHookSettings(resolveActiveProjectRoot()));
   const { createMessageAdmissionDelivery, createMessageAdmissionJournal } = await import(
     './domains/plugin/declared/lifecycle/message-admission-delivery.js'
   );
@@ -2544,6 +2547,7 @@ async function initializeApi(
     lifecycleHooks,
     authorizeConversationLifecycle({ threadStore, messageStore }, privateUserId),
     app.log,
+    profileMemory.readOpeningIdentity,
   );
   router = new AgentRouter({
     turnLifecycleHooks,
@@ -5956,7 +5960,7 @@ async function initializeApi(
   await app.register(configSecretsRoutes);
   await app.register(rulesRoutes);
   await app.register(promptInjectionRoutes);
-  await app.register(promptInjectionManifestRoutes);
+  await app.register(promptInjectionManifestRoutes, { lifecycleHooks });
   await app.register(promptInjectionPreviewRoutes, { readOpeningIdentity: profileMemory.readOpeningIdentity });
   await app.register(servicesRoutes, {
     lifecycle: {

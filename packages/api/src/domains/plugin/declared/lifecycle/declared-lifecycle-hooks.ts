@@ -36,6 +36,8 @@ type LifecycleHookInstance = { readonly pluginId: string; readonly pluginInstanc
 export interface LifecycleHookBinding<Hook extends HostLifecycleHookPoint = TurnLifecycleHookPoint>
   extends LifecycleHookInstance {
   readonly contributionId: string;
+  readonly catalogVerified: boolean;
+  readonly sessionIdentityWrite: boolean;
   readonly hook: Hook;
   readonly priority: number;
   readonly providerPresentation?: true;
@@ -70,52 +72,140 @@ export async function admitLifecycleHooks(
   return invoke;
 }
 
+type PromptHookPoint = 'session.init' | 'turn.init';
+
+interface RegisteredLifecycleHook {
+  binding: LifecycleHookBinding<HostLifecycleHookPoint>;
+  controller: AbortController;
+  readonly activation: AbortSignal;
+}
+
+interface PromptHookSettings {
+  readonly disabled: readonly string[];
+  setDisabled(key: string, disabled: boolean): void;
+}
+
+function isPromptBinding(
+  binding: LifecycleHookBinding<HostLifecycleHookPoint>,
+): binding is LifecycleHookBinding<PromptHookPoint> {
+  return binding.hook === 'session.init' || binding.hook === 'turn.init';
+}
+
+function promptHookKey(pluginId: string, contributionId: string): string {
+  return JSON.stringify([pluginId, contributionId]);
+}
+
 export class LifecycleHookRegistry {
-  readonly #active = new Map<string, readonly LifecycleHookBinding<HostLifecycleHookPoint>[]>();
+  readonly #active = new Map<string, readonly RegisteredLifecycleHook[]>();
+  readonly #disabled: Set<string>;
+
+  constructor(private readonly promptSettings?: PromptHookSettings) {
+    this.#disabled = new Set(promptSettings?.disabled);
+  }
 
   register(
     instance: LifecycleHookInstance,
     declarations: readonly LifecycleHookContribution[],
     invoke: LifecycleHookInvoker,
     activation: AbortSignal,
+    authority: { readonly catalogVerified: boolean; readonly sessionIdentityWrite: boolean } = {
+      catalogVerified: false,
+      sessionIdentityWrite: false,
+    },
   ): () => void {
     const { pluginInstanceId } = instance;
     const controller = new AbortController();
-    const lifetime = AbortSignal.any([activation, controller.signal]);
-    const bindings = declarations.map(
-      (declaration): LifecycleHookBinding<HostLifecycleHookPoint> => ({
+    const instanceLifetime = AbortSignal.any([activation, controller.signal]);
+    const hooks = declarations.map((declaration): RegisteredLifecycleHook => {
+      const hookController = new AbortController();
+      const binding: LifecycleHookBinding<HostLifecycleHookPoint> = {
         ...instance,
         contributionId: declaration.id,
         hook: declaration.hook,
         priority: declaration.priority ?? 100,
         providerPresentation: declaration.providerPresentation,
         timeoutMs: declaration.timeoutMs,
-        lifetime,
+        ...authority,
+        lifetime: AbortSignal.any([instanceLifetime, hookController.signal]),
         invoke: (payload, signal) => invoke(pluginInstanceId, declaration.method, payload, signal, declaration.hook),
-      }),
-    );
-    this.#active.set(pluginInstanceId, bindings);
+      };
+      if (isPromptBinding(binding) && this.#disabled.has(promptHookKey(instance.pluginId, declaration.id))) {
+        hookController.abort();
+      }
+      return { binding, controller: hookController, activation: instanceLifetime };
+    });
+    this.#active.set(pluginInstanceId, hooks);
     return () => {
-      if (this.#active.get(pluginInstanceId) === bindings) this.#active.delete(pluginInstanceId);
+      if (this.#active.get(pluginInstanceId) === hooks) this.#active.delete(pluginInstanceId);
       controller.abort();
     };
   }
 
+  listPromptContributions(): readonly LifecycleHookBinding<PromptHookPoint>[] {
+    return [...this.#active.values()]
+      .flat()
+      .filter(({ activation }) => !activation.aborted)
+      .map(({ binding }) => binding)
+      .filter(isPromptBinding)
+      .sort(compareBindings);
+  }
+
+  setPromptContributionEnabled(pluginId: string, contributionId: string, enabled: boolean): boolean {
+    const activeHooks = [...this.#active.values()]
+      .flat()
+      .filter(
+        ({ binding, activation }) =>
+          !activation.aborted &&
+          isPromptBinding(binding) &&
+          binding.pluginId === pluginId &&
+          binding.contributionId === contributionId,
+      );
+    if (activeHooks.length === 0) return false;
+
+    const key = promptHookKey(pluginId, contributionId);
+    if (this.#disabled.has(key) === !enabled) return true;
+    this.promptSettings?.setDisabled(key, !enabled);
+    if (enabled) this.#disabled.delete(key);
+    else this.#disabled.add(key);
+
+    for (const hook of activeHooks) {
+      if (enabled && hook.controller.signal.aborted) {
+        hook.controller = new AbortController();
+        hook.binding = { ...hook.binding, lifetime: AbortSignal.any([hook.activation, hook.controller.signal]) };
+      } else if (!enabled) {
+        hook.controller.abort();
+      }
+    }
+    return true;
+  }
+
+  ownsActiveLifetime(binding: LifecycleHookBinding, lifetime: AbortSignal): boolean {
+    return (
+      !binding.lifetime.aborted &&
+      !lifetime.aborted &&
+      this.#active.get(binding.pluginInstanceId)?.some((hook) => hook.binding.lifetime === lifetime) === true
+    );
+  }
+
   bindings<Hook extends HostLifecycleHookPoint>(hook: Hook): readonly LifecycleHookBinding<Hook>[] {
     return [...this.#active.values()]
-      .flatMap((bindings) =>
-        bindings.filter(
-          (binding): binding is LifecycleHookBinding<Hook> => binding.hook === hook && !binding.lifetime.aborted,
-        ),
-      )
-      .sort(
-        (left, right) =>
-          left.priority - right.priority ||
-          compareId(left.pluginId, right.pluginId) ||
-          compareId(left.contributionId, right.contributionId) ||
-          compareId(left.pluginInstanceId, right.pluginInstanceId),
-      );
+      .flat()
+      .map(({ binding }) => binding)
+      .filter((binding): binding is LifecycleHookBinding<Hook> => binding.hook === hook && !binding.lifetime.aborted)
+      .sort(compareBindings);
   }
+}
+
+function compareBindings(
+  left: LifecycleHookBinding<HostLifecycleHookPoint>,
+  right: LifecycleHookBinding<HostLifecycleHookPoint>,
+): number {
+  return (
+    compareId(left.pluginId, right.pluginId) ||
+    left.priority - right.priority ||
+    compareId(left.contributionId, right.contributionId) ||
+    compareId(left.pluginInstanceId, right.pluginInstanceId)
+  );
 }
 
 function compareId(left: string, right: string): number {

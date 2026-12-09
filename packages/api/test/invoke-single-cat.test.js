@@ -18,6 +18,7 @@ const hasSourceStagingContent = existsSync(
 
 import { afterEach, before, beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
 import {
   ACTIVE_WORK_CONTEXT_DECISION,
@@ -7596,6 +7597,148 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.deepEqual(await fixture.ending.promise, []);
   });
 
+  it('withdraws L0 before a cold provider handoff and preserves a provider-accepted opening', async () => {
+    for (const afterAcceptance of [false, true]) {
+      const registry = new LifecycleHookRegistry();
+      const pluginId = 'dev.fixture.native-opening';
+      const fragmentText = 'REVOCABLE_NATIVE_OPENING_FIXTURE';
+      const canonicalText = 'CANONICAL_NATIVE_OPENING_FIXTURE';
+      const active = new AbortController();
+      registry.register(
+        { pluginId, pluginInstanceId: 'fixture:opening' },
+        [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+        async () => ({
+          fragments: [{ id: 'fixture', section: 'identity_context', text: fragmentText, fingerprint: 'fixture' }],
+        }),
+        active.signal,
+        { catalogVerified: true, sessionIdentityWrite: true },
+      );
+
+      const attempted = [];
+      const delivered = [];
+      const remembered = [];
+      const deps = makeDeps();
+      const turnLifecycleHooks = new HostTurnLifecycleHooks(
+        registry,
+        () => true,
+        undefined,
+        async () => [canonicalText],
+      );
+      const messages = await collect(
+        invokeSingleCat(
+          {
+            ...deps,
+            sessionManager: { ...deps.sessionManager, store: async (_user, _cat, _thread, id) => remembered.push(id) },
+            turnLifecycleHooks,
+          },
+          {
+            catId: 'opus',
+            prompt: 'test',
+            userId: 'u1',
+            threadId: 'thread-native-opening-' + String(afterAcceptance),
+            ownerAuthProvenance: 'strict',
+            isLastCat: true,
+            service: {
+              injectsL0Natively: () => true,
+              async *invoke(prompt, options) {
+                const body = renderFrozenL0Input(options.frozenL0Input);
+                attempted.push(body);
+                if (afterAcceptance) {
+                  yield { type: 'session_init', catId: 'opus', sessionId: 'accepted-native', timestamp: Date.now() };
+                  assert.deepEqual(remembered, []);
+                }
+                if (!afterAcceptance && attempted.length === 1) {
+                  assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+                  assert.equal(options.signal.aborted, true);
+                }
+                const request = await options.beforeProviderLaunch({
+                  ...lifecycleRequest(prompt),
+                  nativeInstructions: [{ body }],
+                });
+                delivered.push(body);
+                if (afterAcceptance) {
+                  await options.onProviderInputDelivered({ request, body: prompt, deliveryId: 'fixture-accepted' });
+                  assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+                  assert.equal(options.signal.aborted, false);
+                }
+                yield { type: 'text', catId: 'opus', content: 'accepted', timestamp: Date.now() };
+                yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+              },
+            },
+          },
+        ),
+      );
+      assert.equal(
+        messages.some((message) => message.type === 'error'),
+        false,
+      );
+      assert.equal(attempted.length, afterAcceptance ? 1 : 2);
+      assert.equal(delivered.length, 1);
+      assert.ok(attempted[0].includes(fragmentText));
+      assert.ok(delivered[0].includes(canonicalText));
+      assert.equal(delivered[0].includes(fragmentText), afterAcceptance);
+      assert.deepEqual(remembered, afterAcceptance ? ['accepted-native'] : []);
+    }
+  });
+
+  it('does not remember an unaccepted cold native session when the fresh retry fails', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const sessionChainStore = new SessionChainStore();
+    const registry = new LifecycleHookRegistry();
+    const pluginId = 'dev.fixture.native-opening';
+    const threadId = 'thread-withdrawn-native-opening';
+    const active = new AbortController();
+    registry.register(
+      { pluginId, pluginInstanceId: 'fixture:opening' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [{ id: 'fixture', section: 'identity_context', text: 'REVOCABLE_OPENING', fingerprint: 'fixture' }],
+      }),
+      active.signal,
+      { catalogVerified: true, sessionIdentityWrite: true },
+    );
+
+    const remembered = [];
+    let attempts = 0;
+    const deps = makeDeps();
+    const messages = await collect(
+      invokeSingleCat(
+        {
+          ...deps,
+          sessionChainStore,
+          sessionManager: { ...deps.sessionManager, store: async (_user, _cat, _thread, id) => remembered.push(id) },
+          turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
+        },
+        {
+          catId: 'opus',
+          prompt: 'test',
+          userId: 'u1',
+          threadId,
+          ownerAuthProvenance: 'strict',
+          isLastCat: true,
+          service: {
+            injectsL0Natively: () => true,
+            async *invoke(prompt, options) {
+              attempts += 1;
+              if (attempts > 1) throw new Error('fresh retry could not start');
+              yield { type: 'session_init', catId: 'opus', sessionId: 'withdrawn-native', timestamp: Date.now() };
+              assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+              assert.equal(options.signal.aborted, true);
+              await options.beforeProviderLaunch(lifecycleRequest(prompt));
+            },
+          },
+        },
+      ),
+    );
+    assert.equal(attempts, 2);
+    assert.equal(
+      messages.some((message) => message.type === 'error'),
+      true,
+    );
+    assert.equal(sessionChainStore.getActive('opus', threadId, 'u1')?.cliSessionId, undefined);
+    assert.deepEqual(remembered, []);
+  });
+
   it('F299 rejects substantive output when a provider bypasses the durable request-generation fence', async () => {
     const activeRecord = {
       id: 'sr-f299-bypass',
@@ -10834,6 +10977,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         ],
       }),
       lifecycle.signal,
+      { catalogVerified: true, sessionIdentityWrite: true },
     );
     const dynamicPack = 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0';
     const nativeId = 'f325-native-route-session';

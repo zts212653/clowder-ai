@@ -116,7 +116,9 @@ export class DeclaredRuntimeContributions {
         `${pluginInstanceId} already has declared runtime contributions`,
       );
     }
-    const contributions = admission.packageRecord.manifest.contributions ?? [];
+    const { manifest, provenance } = admission.packageRecord;
+    const catalogVerified = provenance?.kind === 'catalog';
+    const contributions = manifest.contributions ?? [];
     const limbs = contributions.filter((value): value is LimbContribution => value.type === 'limb');
     const schedules = contributions.filter((value): value is ScheduleContribution => value.type === 'schedule');
     const tools = contributions.filter((value): value is DirectToolContribution => value.type === 'tool');
@@ -133,12 +135,7 @@ export class DeclaredRuntimeContributions {
       );
     }
     if (lifecycleHooks.some(({ hook }) => hook === 'message.admitted')) {
-      const { manifest, provenance } = admission.packageRecord;
-      if (
-        provenance?.kind !== 'catalog' ||
-        !('messageAdmissionRead' in manifest) ||
-        manifest.messageAdmissionRead !== true
-      ) {
+      if (!catalogVerified || !('messageAdmissionRead' in manifest) || manifest.messageAdmissionRead !== true) {
         throw new ExternalPluginRuntimeError(
           'DELIVERY_REJECTED',
           'Message admission hooks require an admitted input declaration',
@@ -146,9 +143,8 @@ export class DeclaredRuntimeContributions {
       }
     }
     if (lifecycleHooks.some(({ hook }) => hook === 'invocation.observed')) {
-      const { manifest, provenance } = admission.packageRecord;
       if (
-        provenance?.kind !== 'catalog' ||
+        !catalogVerified ||
         !('invocationObservationRead' in manifest) ||
         manifest.invocationObservationRead !== true
       ) {
@@ -201,6 +197,10 @@ export class DeclaredRuntimeContributions {
             lifecycleHooks,
             invokeLifecycleHook,
             lifetime.signal,
+            {
+              catalogVerified,
+              sessionIdentityWrite: catalogVerified && manifest.sessionIdentityWrite === true,
+            },
           )
         : undefined;
       this.#active.set(pluginInstanceId, {

@@ -10,11 +10,11 @@ import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
 import { captureInvocationL0Input } from '../dist/domains/cats/services/agents/providers/l0-input-capture.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { createScheduledReadOnlyMemberProvider } from '../dist/domains/plugin/member-sessions/detached/detached-provider-execution.js';
 import {
   codexBackgroundToolPolicy,
   invokeCodexBackground,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
-import { createScheduledReadOnlyMemberProvider } from '../dist/domains/plugin/member-sessions/detached/detached-provider-execution.js';
+} from '../dist/domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 function isolate(t) {

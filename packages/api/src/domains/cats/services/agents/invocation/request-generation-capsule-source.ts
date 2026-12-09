@@ -1,11 +1,11 @@
 import type { RequestGenerationSourceRef } from '@cat-cafe/shared';
 import { encodeProfileSourceRef } from '../../session/transcript-index/request-generation-source-policy.js';
-import type { AdmittedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
+import type { NativeSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
 
 /** Preserve the transcript source policy for current and historical capsule bytes. */
 export async function requestGenerationCapsuleSourceRefs(input: {
   body: string;
-  sessionFragments?: readonly AdmittedSessionFragment[];
+  sessionFragments?: readonly NativeSessionFragment[];
   digest: (value: string) => Promise<string>;
 }): Promise<RequestGenerationSourceRef[]> {
   if (!input.body.includes('## 主人画像')) return [];

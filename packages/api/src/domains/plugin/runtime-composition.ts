@@ -99,6 +99,7 @@ import {
   type ManagedThreadProfile,
 } from './host-surface/conversation/plugin-managed-threads.js';
 import { redisPublishedSnapshotFence } from './host-surface/conversation/plugin-published-snapshot-redis.js';
+import { attachLegacyThreadKv } from './host-surface/memory/legacy-thread-kv.js';
 import { createMemoryEmbeddingHost } from './host-surface/memory/memory-embedding-host.js';
 import {
   isAdmittedMemoryPackage,
@@ -614,8 +615,16 @@ export function createDormantPluginRuntimeComposition(
       : undefined;
   const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
-    memoryHost: (record, pluginInstanceId, assertActivation) => {
+    memoryHost: async (record, pluginInstanceId, assertActivation, dataPath, signal) => {
       if (!options.memory || !isAdmittedMemoryPackage(record)) return undefined;
+      if (options.redis && options.threadStore?.getMany) {
+        await attachLegacyThreadKv(
+          options.redis,
+          options.threadStore.getMany.bind(options.threadStore),
+          dataPath,
+          signal,
+        );
+      }
       return {
         memoryDatabase: {
           canonicalPath: options.memory.evidenceDbPath,
@@ -802,6 +811,7 @@ export function createDormantPluginRuntimeComposition(
       ? {}
       : {
           messaging: {
+            allowOwnerMessageWindowRead: isAdmittedMemoryPackage,
             messageStore: options.messageStore,
             publishedSnapshotFence: options.redis ? redisPublishedSnapshotFence(options.redis) : undefined,
             onRichAttachmentPublished: options.onRichAttachmentPublished,

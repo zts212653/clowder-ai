@@ -139,7 +139,6 @@ describe('Configured ACP zero-event resume retry (#1091 review P1)', () => {
     );
   });
 
-
   it('P1-2: abort during retry cancels only the fresh session', async (t) => {
     const controller = new AbortController();
     const client = makeClient({

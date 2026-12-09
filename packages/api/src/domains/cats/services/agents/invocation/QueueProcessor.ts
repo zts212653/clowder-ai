@@ -6416,6 +6416,16 @@ export class QueueProcessor {
           ownerAuthProvenance: entry.execution.ownerAuthProvenance,
           ...(entry.execution.readOnlyToolPolicy ? { toolExecutionPolicy: entry.execution.readOnlyToolPolicy } : {}),
           humanDispositionInvocationOrigin: 'queue_replay',
+          ...(messageId &&
+            !connectorReplayCarrier &&
+            source === 'user' &&
+            entry.kind === 'conversation_input' &&
+            !entry.sourceCategory &&
+            entry.execution.ownerAuthProvenance === 'strict' &&
+            createResult.outcome === 'created' &&
+            entry.delivery.ownerOpeningGeneration === queue.ownerOpeningGeneration && {
+              ownerInput: 'queued' as const,
+            }),
           routingQueueSource: source,
           ...(entry.delivery.routingAdmission ? { routingAdmission: entry.delivery.routingAdmission } : {}),
           ...(routingOwnerRetryTarget ? { routingOwnerRetryTarget } : {}),

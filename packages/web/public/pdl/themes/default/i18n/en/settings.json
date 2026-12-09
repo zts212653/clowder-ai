@@ -1016,6 +1016,7 @@
     },
     "contribution": {
       "kind": {
+        "lifecycle-hook": "Plugin lifecycle",
         "events": "Events"
       }
     },
@@ -1034,6 +1035,19 @@
       }
     },
     "rules": {
+        "pluginHookEnabled": "Plugin fragment enabled",
+        "pluginHookDisabled": "Plugin fragment disabled",
+        "pluginHookFailure": "Most recent skipped fragment",
+        "pluginHookFailureReason": {
+          "unauthorized_section": "The plugin cannot write to this prompt section",
+          "over_budget": "The fragment exceeded the remaining space",
+          "deadline": "The plugin timed out",
+          "dispatch_budget": "The injection deadline was already reached",
+          "invalid_result": "The plugin returned an invalid fragment",
+          "action_failed": "The plugin action failed"
+        },
+        "disablePluginHook": "Disable injection",
+        "enablePluginHook": "Enable injection",
       "segmentMeta": {
         "true": "Variables: {{catName}}, {{catId}}, {{teammates}} · Takes effect in the next session after saving",
         "false": "Variables: {{catName}}, {{catId}}, {{teammates}} · Read-only"

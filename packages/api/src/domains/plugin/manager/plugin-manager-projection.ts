@@ -60,7 +60,7 @@ export interface DerivePluginManagerActionsInput {
   readonly activationTransition: boolean;
 }
 
-type ManifestContribution = Exclude<NonNullable<PluginManifest['contributions']>[number], { type: 'lifecycle-hook' }>;
+type ManifestContribution = NonNullable<PluginManifest['contributions']>[number];
 
 function contributionKind(contribution: ManifestContribution): PluginManagerContribution['kind'] {
   switch (contribution.type) {
@@ -86,16 +86,16 @@ function contributionName(contribution: ManifestContribution): string {
 
 /** Projects verified package contributions as the user-facing installed integration surface. */
 export function pluginManagerContributionsFromManifest(manifest: PluginManifest): readonly PluginManagerContribution[] {
-  return (manifest.contributions ?? [])
-    .filter((contribution): contribution is ManifestContribution => contribution.type !== 'lifecycle-hook')
-    .map((contribution) => ({
-      id: contribution.id,
-      kind: contributionKind(contribution),
-      name: contributionName(contribution),
-      ...(contribution.type === 'tool' && contribution.description !== undefined
-        ? { description: contribution.description }
+  return (manifest.contributions ?? []).map((contribution) => ({
+    id: contribution.id,
+    kind: contributionKind(contribution),
+    name: contributionName(contribution),
+    ...(contribution.type === 'tool' && contribution.description !== undefined
+      ? { description: contribution.description }
+      : contribution.type === 'lifecycle-hook'
+        ? { description: contribution.hook }
         : {}),
-    }));
+  }));
 }
 
 function blockedArtifactReason(artifact: PluginManagerArtifactState): string {

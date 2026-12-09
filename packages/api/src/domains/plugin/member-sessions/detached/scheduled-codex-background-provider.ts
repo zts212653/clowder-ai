@@ -5,12 +5,12 @@
 import { createHash } from 'node:crypto';
 import { type CatId, catRegistry } from '@cat-cafe/shared';
 import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
-import { validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
 import {
   extractUserEnvTemplates,
   hasSupportedEnvTemplate,
   resolveEnvMap,
 } from '../../../../config/account-environment-templates.js';
+import { validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../config/cat-models.js';
@@ -25,7 +25,7 @@ import { captureMemberExecutionPreferences } from '../../../cats/services/agents
 import type { AgentRegistry } from '../../../cats/services/agents/registry/AgentRegistry.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../../cats/services/agents/session-contract/registered-session-agent-service.js';
-import type { AgentService, AgentServiceOptions, ToolExecutionPolicy } from "../../../cats/services/types.js";
+import type { AgentService, AgentServiceOptions, ToolExecutionPolicy } from '../../../cats/services/types.js';
 import { resolveRuntimeMemberSessionRef } from '../../declared/agent-adapter-official-clients.js';
 import {
   createScheduledReadOnlyMemberProvider,
@@ -154,6 +154,7 @@ export function createScheduledCodexBackgroundProvider(options: {
 function registeredCodexBackgroundMember(catId: string, agents: AgentRegistry) {
   const config = catRegistry.tryGet(catId)?.config;
   const ref = config && resolveRuntimeMemberSessionRef(config);
+  // host-agent-id-exception: #2286 expires 2027-03-31
   if (config?.clientId !== 'openai' || !ref || !('pluginId' in ref))
     throw new Error('curation_plugin_binding_required');
   if (!isCatAvailable(catId)) throw new Error('curation_member_unavailable');
@@ -173,6 +174,7 @@ function registeredCodexBackgroundMember(catId: string, agents: AgentRegistry) {
 /** Same member account/model resolution as ordinary native invocations; no new account layer. */
 function resolveCodexBackgroundBinding(projectRoot: string, catId: string) {
   const config = catRegistry.tryGet(catId)?.config;
+  // host-agent-id-exception: #2286 expires 2027-03-31
   if (!config || config.clientId !== 'openai') throw new Error(`Member ${catId} needs an OpenAI native member`);
   const model = getCatModel(catId);
   const account = resolveCatRuntimeAccount(projectRoot, catId, 'openai', config);

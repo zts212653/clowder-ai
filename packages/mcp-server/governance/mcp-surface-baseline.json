@@ -5394,7 +5394,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/library-verification-tool.js#handleLibraryVerify",
-      "protectedImplementationDigest": "sha256:72d28a7063d5e603aee7d100247b21972bd6f068ed72ff43aa8056b5cbc0e944"
+      "protectedImplementationDigest": "sha256:9f749ac2f392a04ecd4d3707723a00d6a78978ebfbde192c02e16795d24ecd9d"
     },
     {
       "name": "cat_cafe_list_diaries",

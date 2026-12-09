@@ -9,7 +9,7 @@ import { loadCompiledGovernanceL0Sync } from '../../context/governance-l0.js';
 import { resolveL0CompilerScriptPath } from './l0-compiler.js';
 
 export type OpeningCapsuleReader = (userId: string) => Promise<string | null>;
-export type OpeningIdentityReader = (userId: string, catId: string) => Promise<string | null>;
+export type OpeningIdentityReader = (userId: string, catId: string, signal?: AbortSignal) => Promise<readonly string[]>;
 
 /** Called synchronously by the admission/control owner before any provider lease or send. */
 export function captureInvocationL0Input(
@@ -26,7 +26,7 @@ export function captureInvocationL0Input(
         compilerCwd?: string;
         profileRepository?: { profileDir(userId: string): string };
         openingCapsule?: string | null;
-        openingIdentity?: string | null;
+        openingIdentity?: readonly string[];
         /** Diagnostic reads must not persist catalog migrations. */
         readOnlyCatalog?: boolean;
         projection?: 'owner';
@@ -67,7 +67,7 @@ export function captureInvocationL0Input(
     projection: 'owner',
     profileDir: input.profileRepository?.profileDir(input.userId),
     openingCapsule: input.openingCapsule,
-    openingIdentity: input.openingIdentity,
+    openingIdentity: input.openingIdentity?.join('\n\n'),
     governanceText: loadCompiledGovernanceL0Sync(installRoot).content,
   });
 }
