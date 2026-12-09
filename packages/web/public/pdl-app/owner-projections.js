@@ -1860,7 +1860,7 @@
     let title = r.title;
     const meta = [];
     if (family === 'profile') {
-      title = tc('memoryOwners.card.layer', r.layer);
+      card.title = tc('memoryOwners.card.layer', r.layer);
       card.label =
         r.layer === 'primer' ? r.relationshipKey || tc('memoryOwners.card.personal') : tc('memoryOwners.card.shared');
       const body = splitProfileBody(r.content || '').body;
@@ -1891,7 +1891,8 @@
       if (r.provenanceCount) meta.push(tc('memoryOwners.card.provenanceCount', r.provenanceCount));
     } else if (family === 'event') {
       card.label = r.type || tc('memoryOwners.category.event');
-      title = tc('memoryOwners.card.correction');
+      title = r.summary ?? r.type;
+      card.title = tc('memoryOwners.card.correction');
       card.body = (r.summary || '').slice(0, 200) + ((r.summary || '').length > 200 ? '…' : '');
       card.cat = r.cat || null;
     } else if (family === 'person') {
@@ -1903,6 +1904,7 @@
         tc('memoryOwners.card.interactionCount', r.activeInteractionCount || 0),
       );
     }
+    if (!card.title) card.title = title;
     card.sources = (r.preview?.sources?.sources || [])
       .filter((x) => x.canOpen && x.threadId && x.messageId)
       .map((x) => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
@@ -2130,6 +2132,7 @@
             !m.q ||
             [
               row.title,
+              row.card.title,
               row.card.label,
               row.card.body,
               row.card.meta,
@@ -2165,6 +2168,7 @@
       cafeMemory: {
         navHidden: !!CS.navHidden,
         q: m.q,
+        matterQuery: m.matterQuery || '',
         counts,
         hubTab: m.hubTab,
         deferred:

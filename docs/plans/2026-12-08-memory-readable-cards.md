@@ -26,9 +26,10 @@ The host projects readable profile sections, taste quotations and dimensions,
 entity aliases, event context and grouped matter summaries into the existing
 memory browser. It hides idle empty deferred-person clues while preserving
 pending, failed and retained results. Person and event empty states explain
-their sources. One search field filters matters and the other memory categories.
+their sources. Native rows retain their distinguishing record titles; card
+headings are projected separately as `card.title` for themes that consume them.
 
-The companion Yuki's Nest 0.5.29 candidate places list/graph beside search and gives
+The companion Yuki's Nest 0.5.30 candidate places list/graph beside search and gives
 all six categories counted tabs, warm reading cards and responsive styles.
 Unknown counts stay unknown; incomplete pages show a lower bound such as `20+`.
 Counts describe the owner list scope (including retained archived records), not
@@ -41,6 +42,11 @@ plugin protocol field. The plugin's owner catalog intentionally has no thread
 parameter; owner grouping therefore belongs in this Host display adapter. Each
 visible page is grouped after authorization and retains the catalog's cursor/order.
 Callback directories keep their existing invocation-scoped grouping.
+
+Matter filtering owns `CS.m.matterQuery`, separate from global memory search
+`CS.m.q`. The existing default theme keeps its directory input and its global
+search form. Yuki's Nest binds its single matters search to the directory input
+without a global form; other views retain the original global search binding.
 
 Both owner-card detail entrances use the native `memOpen` action, which keeps
 the originating region and navigation stack. The companion theme supplies its
@@ -80,7 +86,8 @@ no new read-usage events. Callback consumers retain the existing list behavior.
 
 The real Next/PDL browser journey uses isolated synthetic owner data and a
 temporary theme installation; it never reads or writes the running instance.
-It covers all card types, honest counts, unified matter search, three layer
+It covers native profile/event titles and independent directory/global search,
+all card types, honest counts, unified theme matter search, three layer
 states, 320/380/460px panes, expanded view, light/dark, detail/search/source/back,
 failed forget/retry with a stable request ID, successful forget stack removal,
 and empty/error/retained deferred-person scan windows. Run once natively and

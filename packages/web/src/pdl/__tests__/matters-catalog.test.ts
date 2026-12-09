@@ -22,7 +22,7 @@ it('scopes directory reads and counts by thread, retains honest pagination and g
     A: {},
     INPUTS: {},
     S: { thread: 'here' },
-    CS: { m: { q: '', matterId: '' } },
+    CS: { m: { q: '全局查找', matterQuery: '', matterId: '' } },
     projectionNeeded: needed,
     heldNeeded: needed,
     onStart: vi.fn(),
@@ -52,8 +52,17 @@ it('scopes directory reads and counts by thread, retains honest pagination and g
     ['与当前对话相关', 1],
     ['其他对话近期更新', 1],
   ]);
-  expect(model.items[0].card).toMatchObject({ body: '可读摘要', label: '来源有更新', cat: 'cat', meta: '3 条记录' });
-  context.CS.m.q = '原约定';
+  expect(model.items[0].card).toMatchObject({
+    title: '原约定',
+    body: '可读摘要',
+    label: '来源有更新',
+    cat: 'cat',
+    meta: '3 条记录',
+  });
+  runInContext("INPUTS.matterQuery({target:{value:'原约定'}})", context);
+  expect(context.CS.m.q).toBe('全局查找');
+  expect(context.CS.m.matterQuery).toBe('原约定');
+  expect(runInContext('VM.memoryMatters().query', context)).toBe('原约定');
   expect(runInContext('matterSourceKey(false)', context)).not.toBe(firstKey);
   context.S.thread = 'elsewhere';
   expect(runInContext('matterDirectoryCount()', context)).toBeNull();

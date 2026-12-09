@@ -1,6 +1,6 @@
 'use strict';
 let matterData = { catalogs: {}, details: {} };
-function matterCatalogId(query = CS.m.q || '') {
+function matterCatalogId(query = CS.m.matterQuery || '') {
   return JSON.stringify([typeof S === 'undefined' ? '' : S.thread || '', query]);
 }
 function matterSourceKey(detail) {
@@ -23,6 +23,7 @@ function matterCard(item) {
     act: 'matterOpen',
     args: { id: item.matterId },
     card: {
+      title: item.title || tc('memoryOwners.matter.unavailable'),
       label:
         item.summaryStatus === 'sources_changed'
           ? tc('memoryOwners.card.sourcesChanged')
@@ -139,7 +140,7 @@ VM.memoryMatters = function () {
     items = !detail && data ? data.items.map(matterCard) : [];
   return {
     detail: detail,
-    query: CS.m.q || '',
+    query: CS.m.matterQuery || '',
     load: !data ? (page && page.error ? 'error' : 'loading') : '',
     error: CS.m.matterError || (page && page.error) || '',
     retryable: !!CS.m.matterPending,
@@ -171,7 +172,7 @@ A.matterOpen = function (d) {
   });
 };
 INPUTS.matterQuery = function (e) {
-  CS.m.q = e.target.value;
+  CS.m.matterQuery = e.target.value;
   render(true);
 };
 A.matterRead = function (d) {

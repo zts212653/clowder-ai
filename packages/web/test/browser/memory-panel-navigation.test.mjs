@@ -346,51 +346,55 @@ test(
         );
         await writeFile(path.join(evidence, 'card-before-check.html'), await panel.innerHTML());
         await page.screenshot({ path: path.join(evidence, 'card-before-check.png') });
+        if (!candidate) await row.getByText('共同画像', { exact: true }).waitFor();
         if (candidate) {
           await panel.getByText('已记录读取 7 次', { exact: false }).waitFor();
           await panel.getByRole('button', { name: '共同背景原话', exact: true }).waitFor();
           await panel.getByText('未设置', { exact: true }).first().waitFor();
           await panel.getByText('技术与数学背景', { exact: true }).waitFor();
           await page.screenshot({ path: path.join(evidence, 'profile-readable-card.png') });
-          for (const [family, text] of [
-            ['taste', '保留温暖的纸面'],
-            ['entity', '暖纸主题'],
-            ['event', '回到目标与事实，直接呈现原话和记忆内容。'],
-          ]) {
-            await category(family).click();
-            await panel.getByText(text, { exact: true }).waitFor();
-            if (family === 'event')
-              assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
-            if (candidate) {
-              const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
-              assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
-              assert.deepEqual(
-                await tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-pressed'))),
-                ['matters', 'person', 'profile', 'event', 'entity', 'taste'].map((name) =>
-                  name === family ? 'true' : 'false',
-                ),
-              );
-            }
-            await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
+        }
+        for (const [family, text] of [
+          ['taste', candidate ? '保留温暖的纸面' : '卡片要有纸面层次'],
+          ['entity', candidate ? '暖纸主题' : "Yuki's Nest"],
+          ['event', '回到目标与事实，直接呈现原话和记忆内容。'],
+        ]) {
+          await category(family).click();
+          await panel.getByText(text, { exact: true }).waitFor();
+          if (candidate && family === 'event')
+            assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
+          if (candidate) {
+            const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
+            assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
+            assert.deepEqual(
+              await tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-pressed'))),
+              ['matters', 'person', 'profile', 'event', 'entity', 'taste'].map((name) =>
+                name === family ? 'true' : 'false',
+              ),
+            );
           }
+          await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
         }
         if (candidate) {
           const counts = await panel.locator('[data-note="yn-memory-browse"] .c.num').allTextContents();
           assert.deepEqual(counts, ['2', '0', '1', '1', '1', '1']);
           await panel.locator('[data-note="yn-memory-browse"] button[data-v="person|matters"]').click();
+          assert.equal(await panel.locator('#mem-q').inputValue(), '', 'Directory query starts empty');
           await panel.getByText('与当前对话相关', { exact: true }).waitFor();
           await panel.getByText('其他对话近期更新', { exact: true }).waitFor();
           await panel.getByText('来源有更新', { exact: true }).waitFor();
           await panel.getByRole('button', { name: '新建事情', exact: true }).click();
           await page.locator('#matter-title').waitFor({ state: 'visible' });
           await page.keyboard.press('Escape');
-          assert.equal(await panel.locator('input[data-input="cafeMemQ"], #matter-query').count(), 1);
+          assert.equal(await panel.locator('#mem-q, #matter-query').count(), 1);
           await panel.locator('#mem-q').fill('主题');
           await panel.getByText('记忆面板重设计', { exact: true }).waitFor({ state: 'hidden' });
           await panel.getByText('主题使用约定', { exact: true }).waitFor();
+          assert.equal(await panel.locator('#mem-q').inputValue(), '主题', 'Directory query survives a render');
           await panel.locator('#mem-q').press('Enter');
           assert.ok(!searches.includes('主题'), 'Directory search does not submit a second library search');
           await panel.locator('#mem-q').fill('');
+          assert.equal(await panel.locator('#mem-q').inputValue(), '', 'Clearing renders an empty directory query');
           await page.screenshot({ path: path.join(evidence, 'matters-readable-groups.png') });
           await category('profile').click();
           const sizes = [];
@@ -481,6 +485,29 @@ test(
             await row.waitFor();
           }
           await page.locator('[data-act="toggle"][data-path="s.panelWide"]').filter({ visible: true }).first().click();
+        } else {
+          await panel.locator('[data-path="cs.m.view"][data-v="matters"]').click();
+          await panel.locator('#matter-query').fill('主题');
+          await panel.getByText('主题使用约定', { exact: true }).waitFor();
+          await panel.getByText('记忆面板重设计', { exact: true }).waitFor({ state: 'hidden' });
+          assert.equal(await panel.locator('#mem-q').inputValue(), '', 'Directory input leaves global search alone');
+          await panel.locator('#mem-q').fill('native-global');
+          assert.equal(
+            await panel.locator('#matter-query').inputValue(),
+            '主题',
+            'Global input leaves directory search alone',
+          );
+          await Promise.all([
+            page.waitForResponse(
+              (r) =>
+                new URL(r.url()).pathname === '/api/memory/search' &&
+                new URL(r.url()).searchParams.get('q') === 'native-global',
+            ),
+            panel.locator('#mem-q').press('Enter'),
+          ]);
+          assert.ok(searches.includes('native-global'), 'The default matters header retains cross-library search');
+          await panel.locator('#mem-q').fill('');
+          await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         }
         await page.locator('#stream').evaluate((stream) => {
           window.originalMemoryChat = stream;
@@ -559,6 +586,12 @@ test(
         if (candidate) {
           await panel.locator('[data-note="yn-memory-primary"] button[data-v="matters"]').click();
           await category('profile').click();
+          assert.equal(
+            await panel.locator('#mem-q').inputValue(),
+            'inside-document',
+            'Directory input preserves the last global query',
+          );
+          await panel.locator('#mem-q').fill('');
         } else await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         await row.click();
         await panel.getByText(profileBody, { exact: true }).waitFor();

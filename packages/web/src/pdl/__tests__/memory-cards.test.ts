@@ -59,7 +59,8 @@ it('shows authorized profile sections without frontmatter and distinguishes unse
     },
   ]);
   const row = c.project().all.items[0];
-  expect(row.title).toBe('共同背景与事实');
+  expect(row.title).toBe('corpus');
+  expect(row.card.title).toBe('共同背景与事实');
   expect(row.card.sections).toEqual([
     { title: '技术背景', body: '熟悉 Java。' },
     { title: '近期目标', body: '准备英语考试。' },
@@ -122,9 +123,38 @@ it('projects quotes, dimensions, entity aliases and bounded event context into d
     },
   ]);
   const card = event.project().all.items[0].card;
+  expect(event.project().all.items[0].title).toBe('x'.repeat(250));
+  expect(card.title).toBe('纠偏现场');
   expect(card.body).toHaveLength(201);
   expect(card.time).toBe(10);
   expect(card.sources, 'Raw event coordinates are never treated as authorized source links').toEqual([]);
+});
+
+it('keeps native record titles distinct while card titles and both titles remain searchable', () => {
+  const profile = memoryConsole('profile', [
+    { id: 'a', layer: 'primer', title: '与甲猫的约定', relationshipKey: 'cat-a' },
+    { id: 'b', layer: 'primer', title: '与乙猫的约定', relationshipKey: 'cat-b' },
+  ]);
+  profile.context.CS.m.matterQuery = '主题';
+  expect(profile.project()).toMatchObject({ q: '', matterQuery: '主题' });
+  expect(profile.project().all.items.map((row: { title: string }) => row.title)).toEqual([
+    '与甲猫的约定',
+    '与乙猫的约定',
+  ]);
+  for (const query of ['专属相处约定', '与甲猫']) {
+    profile.context.CS.m.q = query;
+    expect(profile.project().all.items).toHaveLength(query === '与甲猫' ? 1 : 2);
+  }
+  const events = memoryConsole('event', [
+    { eventId: 'a', type: 'math_beauty', summary: '先回到原始事实' },
+    { eventId: 'b', type: 'unknown_first' },
+  ]);
+  expect(events.project().all.items.map((row: { title: string }) => row.title)).toEqual([
+    '先回到原始事实',
+    'unknown_first',
+  ]);
+  events.context.CS.m.q = '纠偏现场';
+  expect(events.project().all.items).toHaveLength(2);
 });
 
 it('localizes real entity stance values, omits unknown and searches only visible card text', () => {
