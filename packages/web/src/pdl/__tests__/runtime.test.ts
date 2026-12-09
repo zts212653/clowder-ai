@@ -3452,6 +3452,59 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('evicts old conversation DOM within a two-layer hidden budget', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      w.eval(`PAGES.chat = function () {
+        return '<div data-budget-thread="' + h(S.param) + '">' + '<p>history</p>'.repeat(60) + '</div>';
+      }; go('chat-layer-0', { address: true });`);
+      const oldest = doc.querySelector('[data-budget-thread="layer-0"]');
+      expect(oldest).not.toBeNull();
+
+      for (let i = 1; i <= 6; i++) {
+        w.eval(`go('chat-layer-${i}', { address: true })`);
+        expect(doc.querySelectorAll('.layer-covered').length).toBeLessThanOrEqual(2);
+      }
+      expect(oldest?.isConnected).toBe(false);
+      expect(doc.querySelector('[data-budget-thread="layer-0"]')).toBeNull();
+      expect(doc.querySelectorAll('[data-budget-thread]')).toHaveLength(3);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
+  it('releases inactive workbench DOM and rebuilds it with its scroll position', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const body = () => doc.querySelector<HTMLElement>('[data-lc="panel/tasks"][data-layer]');
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      const first = body();
+      expect(first).not.toBeNull();
+      first!.scrollTop = 73;
+
+      for (const key of ['board', 'files', 'git', 'preview']) {
+        w.eval(`rtEnsure('panel', '${key}'); A.tab({ op: 'show', r: 'panel', k: '${key}' })`);
+        expect(body()).toBeNull();
+      }
+      expect(first?.isConnected).toBe(false);
+      expect(w.eval("!!LAYER_DOM[navTop(navTabKey('panel','tasks')).id]")).toBe(false);
+
+      w.eval("A.tab({ op: 'show', r: 'panel', k: 'tasks' })");
+      const rebuilt = body();
+      expect(rebuilt).not.toBe(first);
+      expect(rebuilt?.scrollTop).toBe(73);
+
+      const id = rebuilt!.dataset.layer;
+      w.eval("A.tab({ op: 'close', r: 'panel', k: 'tasks' })");
+      expect(rebuilt?.isConnected).toBe(false);
+      expect(w.eval(`!!LAYER_DOM[${JSON.stringify(id)}]`)).toBe(false);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
   const preferencesPath = '/api/config/console-themes';
   const themePackPath = '/api/console-themes/packages/test-overlay';
   const configurePanelTheme = (port: FixtureApi) => {
@@ -3464,7 +3517,7 @@ describe('unmodified runtime and project chat bindings', () => {
     };
   };
 
-  const configureIntegratedPanelTheme = (port: FixtureApi, w: Window & typeof globalThis) => {
+  const configureIntegratedPanelTheme = (port: FixtureApi) => {
     const get = port.get;
     port.get = async (pathname, params) => {
       if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
@@ -3472,22 +3525,19 @@ describe('unmodified runtime and project chat bindings', () => {
         return { ...((await get(pathname, params)) as object), pdl: { layout: { panelToggles: 'integrated' } } };
       return get(pathname, params);
     };
-    w.eval(`
-      window.__testIntegratedToggles = {
-        shown: true,
-        navExpanded: true,
-        workbenchExpanded: false,
-        nav: '<button class="btn btn-icon panel-toggle" data-panel-toggle="nav" data-act="topbarToggleNav" aria-pressed="true"></button>',
-        workbench: '<button class="btn btn-icon panel-toggle" data-panel-toggle="workbench" data-act="topbarToggleWorkbench" aria-pressed="false"></button>'
-      };
-      ENGINE_PARTS.panelToggles = () => window.__testIntegratedToggles;
-    `);
   };
 
   it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
-    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port, window) => {
-      configureIntegratedPanelTheme(port, window);
-    }, {}, ownerData(), 'thread/pdl-test');
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      configureIntegratedPanelTheme,
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
     try {
       const document: Document = w.document;
       expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
@@ -3497,14 +3547,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
       expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
 
-      w.eval(`window.__testIntegratedToggles = {
-        shown: true,
-        navExpanded: false,
-        workbenchExpanded: true,
-        nav: '<button class="btn btn-icon panel-toggle" data-panel-toggle="nav" data-act="topbarToggleNav" aria-pressed="false"></button>',
-        workbench: '<button class="btn btn-icon panel-toggle" data-panel-toggle="workbench" data-act="topbarToggleWorkbench" aria-pressed="true"></button>'
-      }; S.panel = 'home'; render(true);`);
-
+      document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
+      document.querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!.click();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
       expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
       expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();

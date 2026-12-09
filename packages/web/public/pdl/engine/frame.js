@@ -915,7 +915,7 @@ function projTag(x) {
   return x.html.replace(/^(<[a-z]+)/, '$1 data-layer="' + x.layer + '"');
 }
 /* 被盖住的层：先放一个占位，画完换成缓存的节点（navPlace） */
-function projSlots(ls) { return ls.filter(function (l) { return LAYER_DOM[l.id]; }).map(function (l) { return { key: 'layer:' + l.id, html: '<template data-slot="' + l.id + '"></template>', col: '' }; }); }
+function projSlots(ls) { return ls.filter(function (l) { return LAYER_DOM[l.id]; }).slice(-NAV_HIDDEN_CAP).map(function (l) { return { key: 'layer:' + l.id, html: '<template data-slot="' + l.id + '"></template>', col: '' }; }); }
 /* 覆盖一个容器的那一层：页面或插件界面框；声明了 focus 的有遮罩 */
 function projCover(c, l) {
   const fr = navNodeOf(l);
@@ -950,7 +950,7 @@ function navVisible() {
     const n = ctNode(k); if (!n) return;
     if (CT_DRAW[k] && CT_DRAW[k].hidden && CT_DRAW[k].hidden()) return;   /* 容器的画法说它这次被盖住（hidden）：它的层不算看得见，按盖住的层收起、露出来时还原 */
     if (ctCoverable(k)) { const top = navTop(k); out[top.id] = 1; if (top.f === '@') (n.kids || []).forEach(function (x) { walk(x.key); }); return; }
-    if (n.tabs) { const ts = navTabs(k); if (ts.open) ENGINE_PARTS.tabVisible(k).forEach(function (x) { if (x) out[navTop(navTabKey(k, x)).id] = 1; }); return; }
+    if (n.tabs) { const ts = navTabs(k); if (ts.open && (!CT_DRAW[k]?.open || CT_DRAW[k].open())) ENGINE_PARTS.tabVisible(k).forEach(function (x) { if (x) out[navTop(navTabKey(k, x)).id] = 1; }); return; }
     if (n.pages) out[navTop(k).id] = 1;
   };
   walk(pdlTree().key); return out;
@@ -974,14 +974,24 @@ function layerIds(el, on) {
 }
 function layerCover(e) { e.classList.add('layer-covered'); e.inert = true; layerIds(e, false); }
 function navCapture() {
-  const vis = navVisible(), live = navLive(), found = {};
-  document.querySelectorAll('[data-layer]').forEach(function (el) {
-    el.dataset.layer.split(' ').forEach(function (id) { (found[id] = found[id] || []).push(el); if (!vis[id] && !el._covered) { el._sc = layerScroll(el); el._covered = true; } });
+  const vis = navVisible(), live = navLive(), found = {}, had = new Set(Object.keys(LAYER_DOM));
+  root.querySelectorAll('[data-layer]').forEach(function (el) {
+    const ids = el.dataset.layer.split(' '), hidden = ids.some(function (id) { return !vis[id]; });
+    const lc = el.dataset.lc, tab = lc && navTabOf(lc);
+    if (hidden && !el._covered) {
+      el._sc = layerScroll(el);
+      if (lc && navKeeps(lc)) el._v = layerVer(el);
+      el._covered = true;
+    }
+    ids.forEach(function (id) {
+      if (!live[id]) return;
+      if (hidden && lc) LAYER_SCROLL.set(id, el._sc);
+      if (!hidden || !tab) (found[id] = found[id] || []).push(el);
+    });
   });
-  const had = Object.assign({}, LAYER_DOM);
-  Object.keys(found).forEach(function (id) { LAYER_DOM[id] = found[id]; });
-  Object.keys(LAYER_DOM).forEach(function (id) { if (!live[id]) delete LAYER_DOM[id]; });
-  return function (id) { return !had[id]; };
+  LAYER_DOM = found;
+  LAYER_SCROLL.forEach(function (_, id) { if (!live[id]) LAYER_SCROLL.delete(id); });
+  return function (id) { return !had.has(id); };
 }
 /* 一层的版本：画出它时的 HTML，里面的可复用节点（消息、孤岛）只留壳——它们各自有版本、自己局部更新（节点复用）；
    层的版本只看它们以外的部分（筛选、查询、选中这类界面状态），也不含输入框里的字。切走时没重画就改了的界面状态，回来时版本不同 = 过期 */
@@ -1005,18 +1015,36 @@ function navPlace(isFresh) {
     if (!el.isConnected || el.classList.contains('layer-covered') || el.closest('.layer-covered')) return;
     const ids = el.dataset.layer.split(' ');
     ids.forEach(function (id) {
-      const cache = LAYER_DOM[id], l = live[id];
-      const ver = el.dataset.lc && navKeeps(el.dataset.lc) ? layerVer(el) : null;   /* 会被切走的层（页面容器的）：记下画出它时的版本 */
-      if (!cache || !l) { el._v = ver; if (isFresh(id)) later.push(function () { const host = el.parentElement && el.parentElement.closest('.scroll'); if (host && el.dataset.lc) host.scrollTop = 0; }); return; }
-      const old = cache.find(function (c) { return c._covered && c !== el && (c.dataset.c || '') === (el.dataset.c || '') && c.dataset.layer === el.dataset.layer; });
-      if (!old) { el._v = ver; return; }
-      const stale = l.v !== DATA_VER || sig(old) !== sig(el) || (ver != null && old._v != null && old._v !== ver);   /* 切走时没重画就改了的界面状态（筛选、查询……）：版本不同也算过期 */
-      if (stale) el._v = ver;
+      const cache = LAYER_DOM[id], l = live[id], saved = LAYER_SCROLL.get(id);
+      const old = cache?.find(function (c) { return c._covered && c !== el && (c.dataset.c || '') === (el.dataset.c || '') && c.dataset.layer === el.dataset.layer; });
+      if (!old || !l) {
+        if (saved && el.dataset.lc) {
+          LAYER_SCROLL.delete(id);
+          later.push(function () { layerScrollSet(el, saved); });
+        } else if (isFresh(id)) later.push(function () { const host = el.parentElement && el.parentElement.closest('.scroll'); if (host && el.dataset.lc) host.scrollTop = 0; });
+        return;
+      }
+      const stale = l.v !== DATA_VER || sig(old) !== sig(el) || (old._v != null && old._v !== layerVer(el));   /* 切走时没重画就改了的界面状态（筛选、查询……）：版本不同也算过期 */
       const r = old._sc;
+      LAYER_SCROLL.delete(id);
       if (stale) { later.push(function () { layerScrollSet(el, r); }); }
       else { old.classList.remove('layer-covered'); old.inert = false; old._covered = false; old.querySelectorAll('[data-layer]').forEach(function (x) { if (x.dataset.layer.split(' ').every(function (i) { return vis[i]; })) { x._covered = false; x.classList.remove('layer-covered'); x.inert = false; } }); layerIds(old, true); el.replaceWith(old); later.push(function () { layerScrollSet(old, r); }); }
       old._covered = false; l.v = undefined;
     });
+  });
+  /* Reused outer layers can include a tab that stopped being visible, or nested covered layers. */
+  root.querySelectorAll('[data-layer][data-lc]').forEach(function (el) {
+    if (navTabOf(el.dataset.lc) && !el.dataset.layer.split(' ').some(function (id) { return vis[id]; })) el.remove();
+  });
+  let covered = Array.from(root.querySelectorAll('.layer-covered'));
+  while (covered.length > NAV_HIDDEN_CAP) {
+    covered.shift().remove();
+    covered = covered.filter(function (el) { return el.isConnected; });
+  }
+  /* Keep the DOM index in sync with the mounted tree. Detached tabs must never survive here. */
+  LAYER_DOM = {};
+  root.querySelectorAll('[data-layer]').forEach(function (el) {
+    el.dataset.layer.split(' ').forEach(function (id) { if (live[id]) (LAYER_DOM[id] = LAYER_DOM[id] || []).push(el); });
   });
   return function () { if (later.length) treeFlush(); later.forEach(function (f) { f(); }); };   /* 先让进树钩子（折叠的测量这类会改高度的）跑完，再回到原来的滚动位置 */
 }
