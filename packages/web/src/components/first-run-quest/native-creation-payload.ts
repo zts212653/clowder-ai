@@ -4,7 +4,17 @@ import { normalizeMemberDraftForm } from '../settings/members/member-carrier-com
 
 /** Preserve the exact pre-canonical request body until its original creation key is acknowledged. */
 export function buildNativeCreationPayload(form: HubCatEditorFormState): Record<string, unknown> {
-  const payload: Record<string, unknown> = buildCatPayload(normalizeMemberDraftForm(form));
+  const draft = normalizeMemberDraftForm(form);
+  const adapter =
+    draft.carrier === 'acp' && draft.acpCommand === 'plugin-agent' && draft.acpAgentProvider?.startsWith('plugin:')
+      ? draft.acpAgentProvider
+      : undefined;
+  // A declared adapter owns its launcher. The manual form still serializes the member's other fields.
+  const payload: Record<string, unknown> = buildCatPayload(adapter ? { ...draft, acpAgentProvider: null } : draft);
+  if (adapter) {
+    payload.agentProvider = adapter;
+    payload.acp = { command: 'plugin-agent', startupArgs: [] };
+  }
   if (form.carrier !== undefined) return payload;
   delete payload.carrier;
   const legacy = form as HubCatEditorFormState & { acpEnabled?: boolean; codexCarrier?: string };

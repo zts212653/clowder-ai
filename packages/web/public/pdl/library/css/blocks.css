@@ -70,3 +70,210 @@
 .occ { position: relative; min-height: 100%; }
 .app.occ-focus .occ { z-index: var(--z-float-top); background: var(--bg-page); }
 .app.occ-focus > .rail { position: relative; z-index: var(--z-float-top); }
+
+/* First-run team setup and its conversation launch card. */
+[data-pop="nativeSetup"] .dialog {
+  width: min(1000px, calc(100vw - 48px));
+  background: var(--bg-page);
+}
+[data-pop="nativeSetup"] .acts button,
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-actions"] button {
+  block-size: 36px;
+  min-block-size: 36px;
+  padding-block: 0;
+}
+[data-pop="nativeSetup"] [data-note="native-probe"],
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-receipt"] {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--bg-group);
+}
+[data-pop="nativeSetup"] [data-note="native-client"] {
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--bg-raised);
+}
+[data-pop="nativeSetup"] [data-note="native-role-list"] {
+  display: grid;
+  gap: 8px;
+}
+[data-pop="nativeSetup"] [data-note="native-role"] {
+  max-inline-size: none;
+  position: relative;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+[data-pop="nativeSetup"] [data-note="native-role"]:focus-within {
+  z-index: 2;
+}
+[data-pop="nativeSetup"] [data-note="native-role-head"],
+[data-pop="nativeSetup"] [data-note="native-role-grid"] {
+  display: grid;
+  grid-template-columns: 20px 40px minmax(0, 1fr) 114px 196px 114px 62px;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+[data-pop="nativeSetup"] [data-note="native-role-head"] {
+  padding-inline: 13px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-head"] > :first-child {
+  grid-column: 3;
+}
+[data-pop="nativeSetup"] [data-note="native-role-grid"] > .avatar {
+  width: 40px;
+  height: 40px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-grid"] > .select-wrap,
+[data-pop="nativeSetup"] [data-note="native-role-grid"] > .select-wrap > .select {
+  width: 100%;
+  min-width: 0;
+}
+[data-pop="nativeSetup"] [data-note="native-role-check"] .cafe-check {
+  margin: 0;
+}
+[data-pop="nativeSetup"] [data-note="native-role-name"] {
+  align-items: baseline;
+  column-gap: 6px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-identity"] > .vw-meta {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"],
+[data-pop="nativeSetup"] [data-note="native-role-personality"] {
+  margin: 9px 0 0 80px;
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"] {
+  align-items: center;
+}
+[data-pop="nativeSetup"] [data-note="native-role-personality"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-inline: 0;
+}
+[data-pop="nativeSetup"] [data-note="native-role-personality"] > :nth-child(n + 3) {
+  grid-column: 1 / -1;
+}
+[data-pop="nativeSetup"] [data-note="native-role-personality"] .input,
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-showcase"] .input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.app [data-view="chat.quickStartShowcase"] {
+  display: grid;
+  width: min(100%, 860px);
+  margin: 0 auto;
+  gap: 10px;
+  padding: 14px;
+  color: var(--fg);
+  box-sizing: border-box;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-receipt"] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-team"] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-receipt"] > .lr-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  background: var(--bg-raised);
+  color: var(--accent-fg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  padding: 3px 8px;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-showcase"] {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-showcase"] .ctabs {
+  flex-wrap: wrap;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-showcase"] textarea {
+  height: auto;
+  min-height: 96px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] {
+  align-items: baseline;
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] > .sys-v + .sys-v::before {
+  content: "→";
+  padding-inline-end: 6px;
+  color: var(--fg-muted);
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-actions"] {
+  justify-content: flex-end;
+}
+@media (width < 1024px) {
+  [data-pop="nativeSetup"] [data-note="native-role-head"] {
+    display: none;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] {
+    grid-template-columns: 20px 40px repeat(3, minmax(0, 1fr)) 62px;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-identity"] {
+    grid-column: 3 / -2;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] > :nth-child(4) {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] > :nth-child(5) {
+    grid-column: 4;
+    grid-row: 2;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] > :nth-child(6) {
+    grid-column: 5;
+    grid-row: 2;
+  }
+}
+@media (width < 620px) {
+  [data-pop="nativeSetup"] .dialog {
+    width: calc(100vw - 24px);
+    --dlg-g: 12px;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] {
+    grid-template-columns: 20px 40px minmax(0, 1fr) 62px;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] > :nth-child(n + 4):nth-child(-n + 6) {
+    grid-column: 2 / -1;
+    grid-row: auto;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-grid"] > :nth-child(7) {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-extras"],
+  [data-pop="nativeSetup"] [data-note="native-role-personality"] {
+    margin-inline-start: 30px;
+  }
+  [data-pop="nativeSetup"] [data-note="native-role-personality"] > * {
+    grid-column: 1 / -1;
+  }
+}

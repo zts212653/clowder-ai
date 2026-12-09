@@ -32,7 +32,7 @@ export function memberCreationReceipt(
     typeof key !== 'string' ||
     journey.length > 128 ||
     key.length > 8192 ||
-    !key.startsWith(`onboarding:${journey}:cat:`)
+    ![`onboarding:${journey}:cat:`, `onboarding:${journey}:role:`].some((prefix) => key.startsWith(prefix))
   )
     throw new MemberCreateConflict('Invalid member creation request identity');
   return { requestHash: hash([operator, journey, key]), payloadHash: hash(body) };

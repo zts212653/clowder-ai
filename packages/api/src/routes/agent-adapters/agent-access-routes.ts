@@ -153,8 +153,10 @@ export function registerAgentAccessRoutes(
           const probe = await probeAdapter(target, lifetime.signal, input.refresh).catch(() => undefined);
           if (!probe || !adapterGenerationMatches(probe.instance, listed) || probe.row.state.status === 'unavailable')
             return;
-          if (listed.ref === dshDesktopAdapterRef && probe.row.state.status === 'ready') {
-            return projectDshDesktop(probe.row.state, probe.binding);
+          const { status, version, reason, ...metadata } = probe.row.state;
+          if (listed.ref === dshDesktopAdapterRef && status === 'ready') {
+            const desktop = await projectDshDesktop(probe.row.state, probe.binding);
+            return desktop && { ...desktop, ...metadata };
           }
           const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
           const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
@@ -168,10 +170,11 @@ export function registerAgentAccessRoutes(
             id: listed.ref,
             label: probe.row.label,
             clientId,
-            installed: probe.row.state.status !== 'not-installed',
+            installed: status !== 'not-installed',
             models: [],
+            ...metadata,
             ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-            ...(probe.row.state.status === 'login-required'
+            ...(status === 'login-required'
               ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
               : {}),
           };

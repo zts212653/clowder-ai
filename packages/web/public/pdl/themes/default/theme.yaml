@@ -132,215 +132,174 @@ pdl:
               pop: nativeSetup
               title: t:nativeSetup.title
               wide: true
-              actions:
+              footer:
                 - type: button
-                  icon: refresh
-                  label: t:nativeSetup.detect
-                  act: nativeDetect
+                  label: t:nativeSetup.skip
+                  act: nativeSetupSkip
+                  disabled: $.busy
                 - type: button
                   primary: true
-                  label: t:nativeSetup.create
+                  label: $.createLabel
                   act: nativeCreate
                   disabled: $.createDisabled
+                  when: "!$.canEnter"
                 - type: button
-                  label: t:nativeSetup.readiness.install
-                  act: nativeReadinessAction
-                  args:
-                    action: install
-                  when: $.readiness.canInstall
-                - type: button
-                  label: t:nativeSetup.readiness.enable
-                  act: nativeReadinessAction
-                  args:
-                    action: enable
-                  when: $.readiness.canEnable
-                - type: button
-                  label: t:nativeSetup.readiness.retry
-                  act: nativeReadinessAction
-                  args:
-                    action: retry
-                  when: $.readiness.canRetry
-                - type: button
-                  label: t:nativeSetup.readiness.repair
-                  act: nativeReadinessAction
-                  args:
-                    action: repair
-                  when: $.readiness.canRepair
-                - type: button
-                  label: t:common.done
+                  primary: true
+                  label: t:nativeSetup.enter
                   act: nativeSetupDone
-                  when: $.hasMembers
+                  disabled: $.busy
+                  when: $.canEnter
               blocks:
+                - type: box
+                  note: native-probe
+                  blocks:
+                    - type: toolbar
+                      left:
+                        - type: text
+                          variant: value
+                          text:
+                            t: nativeSetup.summary
+                            args:
+                              - $.readyCount
+                              - $.totalCount
+                      right:
+                        - type: button
+                          label: t:home.guide
+                          act: open
+                          args:
+                            ref: guide
+                          when: $.guide
+                          disabled: $.busy
+                        - type: button
+                          icon: refresh
+                          label: t:nativeSetup.detect
+                          act: nativeDetect
+                          disabled: $.busy
+                    - type: box
+                      variant: inline
+                      note: native-probe-status
+                      blocks:
+                        - type: each
+                          from: $.detectedRuntimes
+                          blocks:
+                            - type: box
+                              variant: inline
+                              note: native-client
+                              blocks:
+                                - type: text
+                                  variant: value
+                                  text: "@label"
+                                - type: status
+                                  tone:
+                                    of: "@state"
+                                    map:
+                                      ready: ok
+                                      loginRequired: warn
+                                      _: info
+                                  text: "@statusLabel"
+                                - type: button
+                                  size: xs
+                                  label: t:nativeSetup.copyLogin
+                                  act: nativeCopyLogin
+                                  args:
+                                    id: "@id"
+                                  when: "@loginCommand"
+                                - type: button
+                                  size: xs
+                                  label: t:nativeSetup.openSettings
+                                  act: nativeReadinessAction
+                                  disabled: $.busy
+                                  when:
+                                    - "!@loginCommand"
+                                    - of: "@state"
+                                      map:
+                                        ready: false
+                                        _: true
                 - type: notice
                   tone: warn
-                  parts:
-                    - text:
-                        of: $.readiness.state
-                        map:
-                          missing: t:nativeSetup.readiness.missing
-                          disabled: t:nativeSetup.readiness.disabled
-                          starting: t:nativeSetup.readiness.starting
-                          failed: t:nativeSetup.readiness.failed
-                          incompatible: t:nativeSetup.readiness.incompatible
+                  text:
+                    of: $.readiness.state
+                    map:
+                      missing: t:nativeSetup.readiness.missing
+                      disabled: t:nativeSetup.readiness.disabled
+                      starting: t:nativeSetup.readiness.starting
+                      failed: t:nativeSetup.readiness.failed
+                      incompatible: t:nativeSetup.readiness.incompatible
                   when: $.readiness
+                  action:
+                    - type: button
+                      label:
+                        of: $.readiness.action
+                        map:
+                          repair: t:nativeSetup.readiness.repair
+                          retry: t:nativeSetup.readiness.retry
+                          _: t:nativeSetup.openSettings
+                      act: nativeReadinessAction
+                      args:
+                        action: $.readiness.action
+                      disabled: $.busy
                 - type: notice
-                  tone: danger
-                  parts:
-                    - text:
-                        t: nativeSetup.partialFailureCount
-                        args:
-                          - $.partialFailureCount
+                  tone: warn
+                  text:
+                    t: nativeSetup.partialFailureCount
+                    args:
+                      - $.partialFailureCount
                   when: $.partialFailureCount
                 - type: notice
-                  tone: danger
-                  parts:
-                    - text: $.readiness.reason
-                  when:
-                    - $.readiness
-                    - $.readiness.reason
-                - type: list
-                  id: native-partners
-                  from: $.items
-                  row:
-                    layout: two
-                    key: "@id"
-                    lead:
-                      - control:
-                          type: check
-                          variant: row
-                          value: "@selected"
-                          label: "@name"
-                          act: nativeSelect
-                          args:
-                            id: "@id"
-                        when: "@selectable"
-                    title: "@name"
-                    sub: "@runtime.label"
-                    cols:
-                      - v:
-                          text:
-                            of: "@state"
-                            map:
-                              created: t:nativeSetup.created
-                              ready: t:nativeSetup.ready
-                              dshAuto: t:nativeSetup.dshAuto
-                              unavailable: t:common.status.notInstalled
-                              conflict: t:nativeSetup.conflict
-                              loginRequired: t:nativeSetup.loginRequired
-                              unsupported: t:nativeSetup.unsupported
-                              needsConfig: t:nativeSetup.needsConfig
-                              partialFailure: t:nativeSetup.partialFailure
-                              _: "@state"
-                        w: auto
-                      - w: ctl
-                        control:
-                          type: button
-                          label: t:nativeSetup.copyLogin
-                          act: nativeCopyLogin
-                          args:
-                            id: "@id"
-                          when: "@loginCommand"
-                      - w: ctl
-                        control:
-                          type: button
-                          label:
-                            of: "@adjusting"
-                            map:
-                              "true": t:common.collapse
-                              _: t:nativeSetup.adjust
-                          act: nativeAdjust
-                          args:
-                            id: "@id"
-                          disabled: "@existingId"
-                          when: "@runtime.installed"
-                    moreWhen: "@adjusting"
-                    more:
-                      - type: settings
-                        rows:
-                          - kind: field
-                            label: t:runtime.model
-                            id: "@fieldIds.model"
-                            control:
-                              - type: input
-                                id: "@fieldIds.model"
-                                value: "@payload.defaultModel"
-                                input: nativePreference
-                                change: nativePreference
-                                args:
-                                  k: model
-                                  id: "@id"
-                                mono: true
-                                placeholder: t:memberForm.runtime.follow
-                                listFrom:
-                                  - v: ""
-                                    label: t:memberForm.runtime.follow
-                                    sub:
-                                      of: "@preferences.catalog.defaultModelLabel.length"
-                                      gte: 1
-                                      map:
-                                        "true":
-                                          t: memberForm.runtime.inherited
-                                          args:
-                                            - of: "@preferences.catalog.defaultModelSource"
-                                              map:
-                                                $frag: MEMBER_MODEL_SOURCE
-                                            - "@preferences.catalog.defaultModelLabel"
-                                        _: ""
-                                  - from: "@preferences.catalog.models"
-                                    item:
-                                      v: "@value"
-                                      label: "@label"
-                                      sub: "@description"
-                            foot:
-                              - text:
-                                  t: memberForm.runtime.inherited
-                                  args:
-                                    - of: "@preferences.catalog.defaultModelSource"
-                                      map:
-                                        $frag: MEMBER_MODEL_SOURCE
-                                    - "@preferences.catalog.defaultModelLabel"
-                                when: "@preferences.catalog.defaultModelLabel"
-                          - kind: field
-                            label: t:memberForm.fields.reasoningEffort
-                            id: "@fieldIds.effort"
-                            control:
-                              - type: select
-                                id: "@fieldIds.effort"
-                                value: "@payload.cliEffort"
-                                change: nativePreference
-                                args:
-                                  k: effort
-                                  id: "@id"
-                                options:
-                                  - v: ""
-                                    label: t:memberForm.runtime.follow
-                                  - from: "@preferences.efforts"
-                                    item:
-                                      v: "@value"
-                                      label: "@label"
-                                when: "@preferences.efforts"
-                              - type: input
-                                id: "@fieldIds.effort"
-                                value: "@payload.cliEffort"
-                                input: nativePreference
-                                args:
-                                  k: effort
-                                  id: "@id"
-                                placeholder: t:memberForm.fields.clientDefault
-                                when: "!@preferences.efforts"
-                            foot:
-                              - text:
-                                  t: memberForm.runtime.inherited
-                                  args:
-                                    - of: "@preferences.effortSource"
-                                      map:
-                                        $frag: MEMBER_MODEL_SOURCE
-                                    - "@preferences.effortLabel"
-                                when: "@preferences.effortLabel"
-                              - text: t:memberForm.runtime.invalidEffort
-                                tone: danger
-                                when: "@preferences.invalidEffort"
-                        when: "@adjusting"
+                  tone: info
+                  text: t:nativeSetup.singleClient
+                  when: $.singleClientReuseMode
+                - type: notice
+                  tone: warn
+                  text: t:nativeSetup.noClients
+                  when: $.noClients
+                  action:
+                    - type: button
+                      label: t:nativeSetup.openSettings
+                      act: nativeReadinessAction
+                - type: box
+                  note: native-role-list
+                  blocks:
+                    - type: box
+                      note: native-role-head
+                      when: $.items.length
+                      blocks:
+                        - type: text
+                          variant: meta
+                          text: t:nativeSetup.role
+                        - type: text
+                          variant: meta
+                          text: t:nativeSetup.client
+                        - type: text
+                          variant: meta
+                          text: t:runtime.model
+                        - type: text
+                          variant: meta
+                          text: t:nativeSetup.effort
+                    - type: each
+                      from: $.items
+                      blocks:
+                        - type: view
+                          id: members.setup.role
+                          data: "@"
+                - type: disclosure
+                  key: native-supplemental
+                  title: t:nativeSetup.supplemental
+                  when: $.showSupplemental
+                  blocks:
+                    - type: box
+                      variant: inline
+                      blocks:
+                        - type: each
+                          from: $.supplemental
+                          blocks:
+                            - type: button
+                              label: "@name"
+                              icon: plus
+                              act: nativeSelect
+                              args:
+                                id: "@id"
+                              disabled: "@disabled"
                 - type: notice
                   tone: danger
                   parts:
@@ -350,12 +309,218 @@ pdl:
                           - $.failedPartner.name
                           - $.failedPartner.client
                       when: $.failedPartner
-                    - text:
-                        of: $.submitError
-                        map:
-                          runtime_preference_required: t:memberForm.runtime.preferenceRequired
-                          _: $.submitError
+                    - text: $.submitError
                   when: $.submitError
+        members.setup.role:
+          bare: true
+          blocks:
+            - type: box
+              variant: card
+              note: native-role
+              blocks:
+                - type: box
+                  note: native-role-grid
+                  blocks:
+                    - type: box
+                      note: native-role-check
+                      blocks:
+                        - type: check
+                          variant: row
+                          value: $.selected
+                          label: $.name
+                          act: nativeSelect
+                          args:
+                            id: $.id
+                          when: "!$.selectionDisabled"
+                        - type: check
+                          variant: row
+                          value: $.selected
+                          when: $.selectionDisabled
+                    - type: avatar
+                      size: l
+                      lead: $.avatar
+                    - type: box
+                      note: native-role-identity
+                      blocks:
+                        - type: box
+                          variant: inline
+                          note: native-role-name
+                          blocks:
+                            - type: text
+                              variant: title
+                              text: $.name
+                            - type: text
+                              variant: meta
+                              text: $.roleLabel
+                            - type: text
+                              variant: value
+                              mono: true
+                              text: $.handle
+                            - type: status
+                              tone: ok
+                              text: t:nativeSetup.created
+                              when: $.existingId
+                        - type: text
+                          variant: meta
+                          text: $.form.roleDescription
+                    - type: select
+                      id: $.fieldIds.runtime
+                      label: t:nativeSetup.client
+                      value: $.runtime.id
+                      from: $.runtimeOptions
+                      change: nativePreference
+                      disabled: $.runtimeDisabled
+                      args:
+                        k: runtime
+                        id: $.id
+                    - type: input
+                      id: $.fieldIds.model
+                      label: t:runtime.model
+                      value: $.modelInput
+                      placeholder: $.modelPlaceholder
+                      listFrom: $.modelOptions
+                      input: nativeModelInput
+                      change: nativePreference
+                      args:
+                        k: model
+                        id: $.id
+                      when: "!$.modelDisabled"
+                    - type: input
+                      id: $.fieldIds.model
+                      label: t:runtime.model
+                      value: $.modelInput
+                      placeholder: $.modelPlaceholder
+                      disabled: true
+                      when: $.modelDisabled
+                    - type: select
+                      id: $.fieldIds.effort
+                      label: t:nativeSetup.effort
+                      value: $.form.cliEffort
+                      from: $.effortOptions
+                      change: nativePreference
+                      disabled: $.effortDisabled
+                      args:
+                        k: effort
+                        id: $.id
+                    - type: button
+                      label: t:nativeSetup.personality
+                      act: nativeAdjust
+                      args:
+                        id: $.id
+                      pressed: $.adjusting
+                - type: box
+                  variant: inline
+                  note: native-role-extras
+                  when: $.hasExtras
+                  blocks:
+                    - type: select
+                      id: $.fieldIds.account
+                      label: t:memberForm.fields.account
+                      prefix: t:memberForm.fields.account
+                      value: $.form.accountRef
+                      from: $.accountOptions
+                      change: nativePreference
+                      disabled: $.accountDisabled
+                      args:
+                        k: accountRef
+                        id: $.id
+                      when: $.accountOptions
+                    - type: select
+                      id: $.fieldIds.speed
+                      label: t:nativeSetup.speed
+                      prefix: t:nativeSetup.speed
+                      value: $.serviceTier
+                      from: $.speedOptions
+                      change: nativePreference
+                      disabled: $.disabled
+                      args:
+                        k: speed
+                        id: $.id
+                      when: $.speedOptions
+                    - type: text
+                      variant: meta
+                      text: t:nativeSetup.fastUnavailable
+                      when: $.capabilities.speed.fastDisabledReason
+                    - type: select
+                      id: $.fieldIds.carrier
+                      label: t:nativeSetup.carrier
+                      prefix: t:nativeSetup.carrier
+                      value: $.carrier
+                      from: $.carrierOptions
+                      change: nativePreference
+                      disabled: $.carrierDisabled
+                      args:
+                        k: carrier
+                        id: $.id
+                      when: $.carrierOptions
+                    - type: text
+                      variant: meta
+                      text: t:nativeSetup.modelRequired
+                      when: $.capabilities.modelRequired
+                    - type: text
+                      variant: meta
+                      text:
+                        t: nativeSetup.modelDefaultHint
+                        args:
+                          - $.capabilities.defaultModelLabel
+                      when: $.capabilities.defaultModelLabel
+                    - type: text
+                      variant: meta
+                      text:
+                        t: nativeSetup.effortDefaultHint
+                        args:
+                          - $.capabilities.defaultEffortLabel
+                      when: $.capabilities.defaultEffortLabel
+                - type: box
+                  variant: expand
+                  note: native-role-personality
+                  when: $.adjusting
+                  blocks:
+                    - type: each
+                      from: $.identityFields
+                      blocks:
+                        - type: box
+                          blocks:
+                            - type: text
+                              variant: meta
+                              for: "@id"
+                              text: "@label"
+                            - type: input
+                              id: "@id"
+                              value: "@value"
+                              label: "@label"
+                              disabled: "@disabled"
+                              input: nativeIdentity
+                              change: nativeIdentity
+                              when: "!@rows"
+                              args:
+                                id: $.id
+                                k: "@key"
+                            - type: input
+                              id: "@id"
+                              value: "@value"
+                              label: "@label"
+                              rows: 3
+                              disabled: "@disabled"
+                              input: nativeIdentity
+                              change: nativeIdentity
+                              when: "@rows"
+                              args:
+                                id: $.id
+                                k: "@key"
+                - type: notice
+                  tone: danger
+                  text: t:nativeSetup.conflict
+                  when: $.aliasConflict
+                - type: notice
+                  tone: danger
+                  text: $.error
+                  when: $.error
+                - type: notice
+                  tone: warn
+                  text: t:nativeSetup.conflict
+                  when: $.identityConflict
+
   popups:
     menu:
       at: trigger
@@ -17884,8 +18049,12 @@ pdl:
     chat.welcome:
       vm: chatWelcome
       blocks:
+        - type: view
+          id: chat.quickStartShowcase
+          when: $.showQuickStart
         - type: box
           variant: hero
+          when: "!$.showQuickStart"
           blocks:
             - type: head
               variant: hero
@@ -17907,6 +18076,100 @@ pdl:
                 - icon: link
                   title: t:chatWelcome.quoteContext
                   act: ctxPop
+    chat.quickStartShowcase:
+      vm: quickStartShowcase
+      blocks:
+        - type: box
+          variant: inline
+          note: quick-start-receipt
+          blocks:
+            - type: box
+              note: quick-start-team
+              blocks:
+                - type: each
+                  from: $.cats
+                  blocks:
+                    - type: text
+                      variant: value
+                      parts:
+                        - text: "@name"
+                          strong: true
+                        - text: " · "
+                        - text: "@model"
+                          when: "@model"
+                        - text: t:memberForm.runtime.follow
+                          when: "!@model"
+                        - text: " · "
+                          when: "@effort"
+                        - text: "@effort"
+                        - text: " · "
+                          when: "@speed"
+                        - text: "@speed"
+            - type: text
+              variant: value
+              text: t:quickStart.showcase.joined
+        - type: box
+          variant: card
+          note: quick-start-showcase
+          blocks:
+            - type: head
+              title: t:quickStart.showcase.title
+              desc: t:quickStart.showcase.subtitle
+            - type: seg
+              variant: tabs
+              value: $.selectedPresetId
+              act: qsPickPreset
+              options:
+                - from: $.presets
+                  item:
+                    v: "@id"
+                    label: "@label"
+                    why:
+                      of: $.busy
+                      map:
+                        "true": t:quickStart.showcase.busy
+                        _: ""
+            - type: input
+              id: quick-start-prompt
+              label: t:quickStart.showcase.prompt
+              value: $.promptText
+              rows: 5
+              input: qsPromptInput
+              disabled: $.busy
+            - type: box
+              variant: inline
+              note: quick-start-relay
+              blocks:
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.relay
+                - type: each
+                  from: $.relay
+                  blocks:
+                    - type: text
+                      variant: value
+                      text: "@label"
+                - type: text
+                  variant: value
+                  text: t:quickStart.showcase.preview
+            - type: notice
+              tone: warn
+              text: $.error
+              when: $.error
+            - type: box
+              variant: inline
+              note: quick-start-actions
+              blocks:
+                - type: button
+                  label: t:quickStart.showcase.skip
+                  act: qsSkip
+                  disabled: $.busy
+                - type: button
+                  primary: true
+                  label: $.startLabel
+                  act: qsStartCollab
+                  disabled: $.startDisabled
+
     chat.modal:
       vm: chatModal
       bare: true
