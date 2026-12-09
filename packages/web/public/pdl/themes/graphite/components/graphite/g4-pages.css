@@ -163,6 +163,10 @@
 /* 行首是个小东西的（任务的状态、看板的点、信号的勾选框）：那一格固定 28 宽、东西摆在中间，比左边线缩进一截。
    让这一格贴着里面的东西，它的左边就是左边线；同一张列表里行首都是同一种东西，标题仍然上下对齐 */
 .g-shell aside.panel.ws .panel-body .lr-lead:has(> :is(.tk-st, .dot, .status-dot, .cafe-check, .vw-meta)) { inline-size: auto; min-inline-size: 0; }
+/* 面板里的设置行（开关、滑块、分段那种）：和列表行一个摆法——行自己 6 的内边距，整组往外让 6，
+   行名落在左边线上，行尾的控件贴右边线 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .group:has(> .row.setting) { margin-inline: -6px; }
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .group > .row.setting { padding-inline: 6px; }
 /* 默认主题给几块面板（猫粮、管理工具）的小标签、小节标题、说明各加了 2 的缩进；工具条最前面那个选项目的按钮自己有 8 的内边距。
    都收掉，落回同一条左边线 */
 :root[data-look="graphite"] .g-shell aside.panel.ws .panel-body :is(.section-head, .vw-label, .lr-section-label) { padding-inline: 0; }
