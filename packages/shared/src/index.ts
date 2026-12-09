@@ -69,6 +69,7 @@ export * from './html-inline-event-handlers.js';
 export * from './ignored-item-preference.js';
 export * from './interactive-block-state.js';
 export { extractCandidatePhrases, normalizeCandidatePhrase } from './lexical-candidate-phrases.js';
+export * from './markdown-gfm-options.js';
 export * from './markdown-link-safety.js';
 // Export shared text helpers
 export * from './markdown-readable-text.js';

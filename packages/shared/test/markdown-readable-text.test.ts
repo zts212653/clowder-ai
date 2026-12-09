@@ -99,6 +99,11 @@ describe('markdown readable-text projection (F294 quote plane v2)', () => {
     expect(projectMarkdownReadableText('转义的 \\*星号\\* 显示为星号')).toBe('转义的 *星号* 显示为星号');
     expect(projectMarkdownReadableText('snake_case_name 不该被当成强调')).toBe('snake_case_name 不该被当成强调');
   });
+
+  it('keeps single-tilde numeric ranges literal while preserving bold and double-tilde strikethrough', () => {
+    const markdown = '预计 **600~900 条、共 3,000~4,000 元**，~~原估算~~。';
+    expect(projectMarkdownReadableText(markdown)).toBe('预计 600~900 条、共 3,000~4,000 元，原估算。');
+  });
 });
 
 describe('markdown readable-text source map (F309 rendered selection → raw range)', () => {
@@ -112,6 +117,7 @@ describe('markdown readable-text source map (F309 rendered selection → raw ran
     // (codex6-sol #4750 review: code points shifted every later offset by one).
     '`😀` after words',
     'text 😀 here **bold 🐾** end\n\n```\n🐾 code 👀\n```\n\n&#x1F600; entity',
+    '预计 **600~900 条、共 3,000~4,000 元**，~~原估算~~。',
   ];
 
   it('is the digested projection character for character, and every mapped offset names that character', () => {
@@ -166,6 +172,19 @@ describe('markdown readable-text source map (F309 rendered selection → raw ran
     expect(mapped.text.startsWith('js')).toBe(true);
     expect(mapped.sourceOffsets.slice(0, 2)).toEqual([null, null]);
     expect(offsetOf(markdown, 'const a')[0]).toBe(markdown.indexOf('const a'));
+  });
+
+  it('keeps exact UTF-16 offsets across single-tilde numeric ranges and double-tilde strikethrough', () => {
+    const markdown = sampleAt(7);
+    expect(offsetOf(markdown, '600~900')).toEqual(
+      Array.from('600~900', (_c, index) => markdown.indexOf('600~900') + index),
+    );
+    expect(offsetOf(markdown, '3,000~4,000')).toEqual(
+      Array.from('3,000~4,000', (_c, index) => markdown.indexOf('3,000~4,000') + index),
+    );
+    expect(offsetOf(markdown, '原估算')).toEqual(
+      Array.from('原估算', (_c, index) => markdown.indexOf('原估算') + index),
+    );
   });
 });
 

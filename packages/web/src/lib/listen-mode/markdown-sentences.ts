@@ -1,3 +1,4 @@
+import { MARKDOWN_GFM_OPTIONS } from '@cat-cafe/shared';
 import type { Root } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
@@ -46,7 +47,7 @@ interface ReadableBuffer {
   sourceOffsets: Array<number | null>;
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm, MARKDOWN_GFM_OPTIONS);
 const sentenceSegmenter = new Intl.Segmenter('zh', { granularity: 'sentence' });
 const SKIPPED_NODE_TYPES = new Set([
   'code',

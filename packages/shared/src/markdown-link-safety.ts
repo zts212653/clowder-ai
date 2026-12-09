@@ -1,6 +1,7 @@
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { MARKDOWN_GFM_OPTIONS } from './markdown-gfm-options.js';
 
 interface MarkdownLinkNode {
   readonly type: string;
@@ -8,7 +9,7 @@ interface MarkdownLinkNode {
   readonly children?: readonly MarkdownLinkNode[];
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm, MARKDOWN_GFM_OPTIONS);
 const URI_SCHEME = /^[A-Za-z][A-Za-z\d+.-]*:/;
 
 /** Keep the authoring boundary aligned with the non-executable Markdown reader. */
