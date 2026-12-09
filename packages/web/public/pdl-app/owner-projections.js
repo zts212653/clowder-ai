@@ -2156,6 +2156,7 @@
       collections = catalog.data?.collections ?? [],
       pending = feed.data?.pending ?? [],
       events = recall.events;
+    const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2163,15 +2164,19 @@
         (rebuildError || [index, maintenance, flags, services, healthReport, toolUsage].some((r) => r.error))) ||
       (ui.view === 'graph' && graphError);
     const result = {
-      load: failed
-        ? 'error'
-        : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
-            (ui.view === 'status' &&
-              [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
-            (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
-            (ui.view === 'graph' && graphLoading)
-          ? 'loading'
-          : '',
+      // Keep the health section and its scoped retry visible when an owner read fails.
+      load:
+        ui.view === 'status' && healthUnavailable
+          ? ''
+          : failed
+            ? 'error'
+            : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
+                (ui.view === 'status' &&
+                  [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
+                (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
+                (ui.view === 'graph' && graphLoading)
+              ? 'loading'
+              : '',
       memoryCollections: collections,
       memoryServices: services.data?.services.filter((s) => s.features.includes('memory-semantic-search')) ?? [],
       memoryLibraryForm: {
@@ -2436,7 +2441,6 @@
         activeCollections = collections.filter((c) => c.status !== 'archived'),
         total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
       const drift = report?.replayDrift;
-      const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
       const getMetric = (value) => (Number.isFinite(value) ? value : '—');
       result.status = {
         healthReport: report,
