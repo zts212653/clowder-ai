@@ -1681,6 +1681,39 @@ function bindPluginRequests() {
           PLATFORM.clipboard(m.value);
           return true;
         }
+        if (m.type === 'download') {
+          if (!plugOn(pk)) return;
+          const value = m.value;
+          if (!value || typeof value !== 'object' ||
+              ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+              Object.keys(value).some(key => !['filename', 'text', 'mediaType'].includes(key)) ||
+              typeof value.text !== 'string') {
+            throw new Error('Invalid download payload');
+          }
+          const { filename, text, mediaType } = value;
+          if (typeof filename !== 'string' || filename.length < 1 || filename.length > 120 ||
+              /[\\/<>:"|?*\u0000-\u001f\u007f-\u009f]/u.test(filename) || filename.includes('..')) {
+            throw new Error('Invalid download filename');
+          }
+          const types = {
+            '.html': 'text/html; charset=utf-8',
+            '.txt': 'text/plain; charset=utf-8',
+            '.md': 'text/markdown; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.csv': 'text/csv; charset=utf-8',
+            '.svg': 'image/svg+xml; charset=utf-8',
+          };
+          const expected = types[/\.[a-z]+$/i.exec(filename)?.[0].toLowerCase()];
+          if (!expected || (mediaType !== undefined && mediaType !== expected)) {
+            throw new Error('Unsupported download file type');
+          }
+          const limit = 8 * 1024 * 1024;
+          if (text.length > limit || new TextEncoder().encode(text).byteLength > limit) {
+            throw new Error('Download exceeds 8 MiB');
+          }
+          PLATFORM.download(filename, text, expected);
+          return true;
+        }
         if (m.type === 'clipboard.image')
           return PLATFORM.clipboardImage(m.value).then(function () {
             return true;
