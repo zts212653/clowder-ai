@@ -15,6 +15,8 @@ const NAV_CAP = NAV_HIDDEN_CAP + 1;
 let DATA_VER = 0;
 let LAYER_DOM = {};    /* 层 id → 它在 DOM 里的元素（缓存，不进状态） */
 const LAYER_SCROLL = new Map();   /* 已卸载层只保留滚动坐标，返回时重建 DOM */
+const CLOSED_TAB_SCROLL = new Map();
+const CLOSED_TAB_SCROLL_CAP = 16;
 let NAV_CTX = null;      /* 正在画的那一层（S.route / S.param 在画它时读它的帧和参数） */
 
 /* ───────── 容器树（PDL 的声明） ───────── */
@@ -43,7 +45,17 @@ function navBase(c) {
   const n = ctNode(c); if (n && n.tabs) return navLayer(rtHome(c));
   return navLayer('@');
 }
-function navStack(c) { if (!NAV.st[c] || !NAV.st[c].length) NAV.st[c] = [navBase(c)]; return NAV.st[c]; }
+function navStack(c) {
+  if (!NAV.st[c] || !NAV.st[c].length) {
+    const base = navBase(c), scroll = CLOSED_TAB_SCROLL.get(c);
+    NAV.st[c] = [base];
+    if (scroll) {
+      LAYER_SCROLL.set(base.id, scroll);
+      CLOSED_TAB_SCROLL.delete(c);
+    }
+  }
+  return NAV.st[c];
+}
 function navTop(c) { const s = navStack(c); return s[s.length - 1]; }
 function navDepth(c) { return navStack(c).length; }
 /* 标签式容器里一项的栈键：容器 + '/' + 项 */
@@ -276,6 +288,7 @@ function navSnapshot() { return JSON.parse(JSON.stringify(Object.assign({ st: NA
 function navRestore(o) {
   Object.keys(LAYER_DOM).forEach(function (id) { navDrop([{ id: id }]); });
   LAYER_SCROLL.clear();
+  CLOSED_TAB_SCROLL.clear();
   const x = JSON.parse(JSON.stringify(o));
   NAV.st = x.st || {}; NAV.fwd = x.fwd || {}; NAV.tabs = x.tabs || {}; NAV.kept = x.kept || {}; NAV.spLast = x.spLast || {}; NAV.pop = []; NAV.seq = x.seq || NAV.seq; NAV.focus = x.focus;   /* 弹窗用完即弃：恢复时不恢复弹窗 */
   ENGINE_PARTS.navRestore(x);

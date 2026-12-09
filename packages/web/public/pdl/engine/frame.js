@@ -1158,7 +1158,16 @@ function rtOpenContent(r, o, t) { const b = REGION_TABS[r], k = b.content ? b.co
 function rtClose(r, k) {
   const ts = navTabs(r), tabs = ts.list, i = tabs.findIndex(function (t) { return t.k === k; }); if (i < 0) return;
   tabs.splice(i, 1);
-  navDrop(NAV.st[navTabKey(r, k)] || []); delete NAV.st[navTabKey(r, k)];
+  const sk = navTabKey(r, k), stack = NAV.st[sk] || [], base = stack[0];
+  if (base) {
+    const el = LAYER_DOM[base.id]?.find(function (node) { return node.dataset.lc === sk; });
+    const scroll = el ? layerScroll(el) : LAYER_SCROLL.get(base.id);
+    if (scroll) {
+      if (CLOSED_TAB_SCROLL.size >= CLOSED_TAB_SCROLL_CAP) CLOSED_TAB_SCROLL.delete(CLOSED_TAB_SCROLL.keys().next().value);
+      CLOSED_TAB_SCROLL.set(sk, scroll);
+    }
+  }
+  navDrop(stack); delete NAV.st[sk]; delete NAV.fwd[sk];
   const was = navTabCur(r);
   NAV.st[r] = (NAV.st[r] || []).filter(function (l) { return l.f !== k; });   /* 访问栈里去掉这一项（返回不会回到关掉的项） */
   if (was === k || !NAV.st[r].length) { const n = tabs[i] || tabs[i - 1]; rtShow(r, n ? n.k : rtHome(r)); }

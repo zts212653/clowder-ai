@@ -3497,9 +3497,14 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(rebuilt?.scrollTop).toBe(73);
 
       const id = rebuilt!.dataset.layer;
+      rebuilt!.scrollTop = 81;
       w.eval("A.tab({ op: 'close', r: 'panel', k: 'tasks' })");
       expect(rebuilt?.isConnected).toBe(false);
       expect(w.eval(`!!LAYER_DOM[${JSON.stringify(id)}]`)).toBe(false);
+
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      expect(body()).not.toBe(rebuilt);
+      expect(body()?.scrollTop).toBe(81);
     } finally {
       await closeUxFixture(dom);
     }
