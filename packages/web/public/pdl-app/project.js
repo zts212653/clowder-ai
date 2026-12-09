@@ -262,6 +262,16 @@ function bindProject() {
       workbenchExpanded: !!rtCur('panel'),
     };
   };
+  ENGINE_PARTS.panelToggles = function () {
+    const toggles = VM.panelToggles(), navLabel = tc('chatHeader.openList'), workbenchLabel = tc('frame.workbench');
+    return {
+      shown: toggles.shown,
+      navExpanded: toggles.navExpanded,
+      workbenchExpanded: toggles.workbenchExpanded,
+      nav: btn(navLabel, { icon: 'panelLeft', iconOnly: true, cls: 'panel-toggle', aria: navLabel, tip: navLabel, act: 'topbarToggleNav', data: ' data-panel-toggle="nav"', pressed: toggles.navExpanded }),
+      workbench: btn(workbenchLabel, { icon: 'panelRight', iconOnly: true, cls: 'panel-toggle', aria: workbenchLabel, tip: workbenchLabel, act: 'topbarToggleWorkbench', data: ' data-panel-toggle="workbench"', pressed: toggles.workbenchExpanded }),
+    };
+  };
   A.topbarToggleNav = function () {
     if (window.innerWidth <= 960) S.navOpen = !S.navOpen;
     else pathSet('cs.navHidden', !CS.navHidden);
