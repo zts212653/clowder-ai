@@ -9674,6 +9674,7 @@ describe('Agent Access detection readiness', () => {
       installed: true,
       models: [],
       dshDesktop: true,
+      discoveryStatus: 'configured',
       acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
     };
     let enabled = true;
@@ -9688,7 +9689,7 @@ describe('Agent Access detection readiness', () => {
           candidates: [
             desktop,
             ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
-            splitCandidate(second, 'Other split client'),
+            { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
       }
@@ -9718,7 +9719,8 @@ describe('Agent Access detection readiness', () => {
         kimi,
         second,
       ]);
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
       const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
@@ -9730,6 +9732,8 @@ describe('Agent Access detection readiness', () => {
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
       expect(w.eval('S.nativeSetup.detectedRuntimes[0].acp.command')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(0);
     } finally {
       if (previous) fetchMock.mockImplementation(previous);
       else fetchMock.mockReset();
@@ -11300,6 +11304,7 @@ describe('member detect entry', () => {
       installed: true,
       models: [],
       dshDesktop: true,
+      discoveryStatus: 'configured',
       acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
     };
     let enabled = true;
@@ -11314,7 +11319,7 @@ describe('member detect entry', () => {
           candidates: [
             desktop,
             ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
-            splitCandidate(second, 'Other split client'),
+            { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
       }
@@ -11344,7 +11349,8 @@ describe('member detect entry', () => {
         kimi,
         second,
       ]);
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
       const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
@@ -11356,6 +11362,8 @@ describe('member detect entry', () => {
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
       expect(w.eval('S.nativeSetup.detectedRuntimes[0].acp.command')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(0);
     } finally {
       if (previous) fetchMock.mockImplementation(previous);
       else fetchMock.mockReset();
