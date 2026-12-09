@@ -87,6 +87,8 @@
 .cgrid-card { background: var(--bg-group); border-radius: var(--r-l); padding: var(--sp-xs); display: flex; flex-direction: column; gap: var(--sp-xs); min-width: 0; }
 .cgrid-prev { aspect-ratio: 16 / 9; width: 100%; border: 0; border-radius: var(--r-m); background: var(--bg-field); color: var(--fg-muted); display: grid; place-items: center; cursor: pointer; }
 .cgrid-prev:hover { background: var(--bg-selected); color: var(--fg-strong); }
+.cgrid-preview-text { display: grid; gap: var(--sp-xs); min-inline-size: 0; max-inline-size: 100%; padding-inline: var(--sp-s); }
+.cgrid-preview-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cgrid-prev > :is(img, video) { width: 100%; height: 100%; object-fit: cover; pointer-events: none; border-radius: inherit; }
 .cgrid-meta { padding: var(--sp-hair) var(--sp-xs) var(--sp-xs); display: flex; flex-direction: column; gap: var(--sp-hairline); min-width: 0; flex: 1; }
 .cgrid-t { overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-height: 2lh; }

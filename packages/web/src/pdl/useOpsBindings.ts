@@ -458,15 +458,20 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
     }
     return false;
   };
+  const cachedQuota =
+    opsView === 'quota' && quotaRead.current?.key === quotaKey ? quotaRead.current.snapshot : undefined;
   const rawData = useMemo(
     () => ({
-      read,
+      read:
+        cachedQuota && (read.key !== key || !read.value)
+          ? { key, load: read.key === key && read.load === 'error' ? 'error' : '', value: cachedQuota }
+          : read,
       governance: governance.current,
       rescueRun: rescueRun.current,
       profiles: profiles.current,
       writing: writing.current,
     }),
-    [read, governance.current, rescueRun.current, profiles.current, writing.current],
+    [read, cachedQuota, key, governance.current, rescueRun.current, profiles.current, writing.current],
   );
   return {
     action,

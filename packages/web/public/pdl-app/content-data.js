@@ -559,10 +559,10 @@ function reviewsModels() {
             work.type === 'pr'
               ? (() => {
                   const target = workPrTarget(work);
-                  const changes = prChangesVM(target);
-                  const pullRequest = changes.data && changes.data.pullRequest;
+                  const changes = target && prChangesVM(target);
+                  const pullRequest = changes?.data?.pullRequest;
                   return {
-                    url: work.url ?? work.sourceFacts.prUrl,
+                    url: work.url || work.sourceFacts.prUrl,
                     ref: work.ref,
                     target: target,
                     stateLabel: pullRequest

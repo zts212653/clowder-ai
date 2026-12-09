@@ -2,7 +2,8 @@
 const PR_CHANGES = new Map();
 const WORK_COVERS = new Map();
 function workPrTarget(work) {
-  const match = /^([^#]+)#(\d+)$/.exec(work.ref);
+  const match = /^([^/#\s]+\/[^/#\s]+)#([1-9]\d*)$/.exec(work?.ref?.trim() || '');
+  if (!match) return null;
   return {
     kind: 'github-pr',
     v: 1,
@@ -89,7 +90,9 @@ function detailsWork(id) {
   });
 }
 A.workPrChanges = function (d) {
-  S.ws.prTarget = workPrTarget(detailsWork(d.id));
+  const target = workPrTarget(detailsWork(d.id));
+  if (!target) return;
+  S.ws.prTarget = target;
   return A.open({ node: 'git', anchor: 'panel' });
 };
 A.prChangesClose = function () {

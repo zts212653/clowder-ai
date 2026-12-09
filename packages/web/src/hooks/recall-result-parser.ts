@@ -3,6 +3,7 @@ import {
   type RecallMatchRank,
   type RecallMatchType,
   type RecallPreviewItem,
+  stripAppendedRecallMetaBlock,
 } from '@cat-cafe/shared';
 import type { RecallEvent, RecallResultItem } from './recall-types';
 
@@ -178,15 +179,16 @@ export function applyResultToRecall(recall: RecallEvent, text: string, resultQue
   ) {
     recall.resultCount = 0;
   }
-  const textResults = parseTextResults(text);
-  const structured = !textResults.length && structuredRecallResults(text);
+  const resultText = stripAppendedRecallMetaBlock(text);
+  const textResults = parseTextResults(resultText);
+  const structured = !textResults.length && structuredRecallResults(resultText);
   recall.results = textResults.length ? textResults : structured || recallPreviewItemsToResults(meta?.previewItems);
   if (structured && (recall.resultStatus == null || recall.resultStatus === 'parser_miss')) {
     recall.resultCount ??= structured.length;
     recall.resultStatus = recall.resultCount ? 'counted' : 'no_results';
   }
   if (recall.resultStatus === 'parser_miss' && !recall.results.length)
-    recall.unparsedResultExcerpt = text.trim().slice(0, 240);
+    recall.unparsedResultExcerpt = resultText.trim().slice(0, 240);
   if (!recall.resultStatus) {
     recall.resultStatus =
       recall.resultCount === 0 ? 'no_results' : recall.resultCount != null ? 'counted' : 'legacy_unknown';

@@ -365,6 +365,16 @@
   function identityKey(value) {
     return value.toLocaleLowerCase().replace(/[\s._-]+/g, '');
   }
+  function projectMemberModelLabel(model) {
+    if (typeof model !== 'string' || !model.trimStart().startsWith('[')) return model;
+    try {
+      const values = JSON.parse(model);
+      return Array.isArray(values) && values.every((value) => typeof value === 'string') ? values.join(', ') : model;
+    } catch {
+      return model;
+    }
+  }
+  globalThis.projectMemberModelLabel = projectMemberModelLabel;
   function dedupeSecondaryParts(parts, primary) {
     const kept = [];
     const seen = /* @__PURE__ */ new Set([identityKey(primary)]);
@@ -382,14 +392,7 @@
     const displayName = cat.nickname?.trim() || cat.displayName,
       breedLabel = cat.breedDisplayName ?? cat.displayName,
       model = cat.defaultModel;
-    let modelLabel = model;
-    if (typeof model === 'string' && model.startsWith('[')) {
-      try {
-        const values = JSON.parse(model);
-        if (Array.isArray(values) && values.every((value) => typeof value === 'string')) modelLabel = values.join(', ');
-      } catch {}
-    }
-    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, modelLabel], displayName).join(' · ');
+    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, projectMemberModelLabel(model)], displayName).join(' · ');
     return { catId, displayName, secondaryLabel: secondary || null };
   }
   function toTeamMemberRow(candidate, cat) {
@@ -965,7 +968,7 @@
         name: c ? c.nickname || c.displayName : id,
         handle: c ? c.mentionPatterns[0] : '',
         breed: c && c.breedDisplayName,
-        model: c && c.defaultModel,
+        model: c && projectMemberModelLabel(c.defaultModel),
       };
     };
     const row = (r) => ({
@@ -1532,15 +1535,17 @@
           },
         },
       };
-    if (source.quota && source.profiles && source.usage && source.tools && source.thread) {
+    if (source.quota && source.profiles && source.usage && source.tools) {
       const { quota, usage, tools, thread } = source,
         total = tools.summary.totalCalls,
         pct = (n) => Math.round((n / (total || 1)) * 100),
         max = Math.max(1, ...Object.values(tools.byCat).map((x) => x.native + x.mcp + x.skill)),
-        review = !!thread.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
-        archive = !!thread.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
-      ui.rpReview = review;
-      ui.rpArch = archive;
+        review = !!thread?.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
+        archive = !!thread?.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
+      if (thread) {
+        ui.rpReview = review;
+        ui.rpArch = archive;
+      }
       return {
         cafeWsOps: {
           ...common,
@@ -1558,6 +1563,7 @@
           quota: {
             readState: common.load,
             writing: raw.writing,
+            routingReady: !!thread,
             pools: source.profiles.map((profile) => ({
               id: profile.id,
               title: profile.displayName,
@@ -2465,7 +2471,7 @@
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
         distribution: activeCollections.map((c) => ({
-          type: c.name || c.id,
+          type: c.name && !activeCollections.some((other) => other !== c && other.name === c.name) ? c.name : c.id,
           pct: total ? Math.round(((c.docCount ?? 0) / total) * 100) : 0,
         })),
         staleAnchors: getMetric(report?.staleAnchors?.count),

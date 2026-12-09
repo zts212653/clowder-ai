@@ -1824,8 +1824,7 @@ VM.ynBrowsePop = function () {
 
     // 3. Build 7-day stacked column charts (chronological left -> right)
     const rawDays = Array.isArray(q.days) ? q.days : [];
-    const chronoDays = rawDays.slice().reverse();
-    const usageBars = chronoDays.map(function (d) {
+    const usageBars = rawDays.map(function (d) {
       const items = Array.isArray(d.items) ? d.items : [];
       const inSum = items.reduce(function (a, c) { return a + (Number(c.input) || 0); }, 0);
       const outSum = items.reduce(function (a, c) { return a + (Number(c.output) || 0); }, 0);
@@ -1965,6 +1964,7 @@ VM.ynBrowsePop = function () {
       tf: q.tf || '',
       tt: q.tt || '',
       tr: q.tr == null || q.tr === '' ? '7' : String(q.tr),
+      routingReady: !!q.routingReady,
       review: !!q.review,
       archive: !!q.archive,
       constrained: constrained,

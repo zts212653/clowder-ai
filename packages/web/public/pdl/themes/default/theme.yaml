@@ -2636,6 +2636,7 @@ pdl:
                   value: ""
                   v: "@sid"
                   label: t:wsStatus.copySessionId
+                  when: "@sid"
           expand:
             - type: list
               inline: true
@@ -9571,6 +9572,7 @@ pdl:
                 of: $.all.cat
                 map:
                   event: t:memory.eventsError
+                  entity: t:memoryOwners.health.indexUnavailable
                   _: t:frame.loadError
               retry:
                 act: cafeMemRetry
@@ -13406,9 +13408,8 @@ pdl:
             parts:
               - parts:
                   - $.detail.m.breed
-                  - " · "
                   - $.detail.m.model
-                sep: ""
+                sep: " · "
           actions:
             - type: button
               iconOnly: true
@@ -19875,7 +19876,7 @@ pdl:
             - type: view
               id: work.prChanges
               data: $.pr.changes
-              when: $.pr
+              when: $.pr.changes
             - type: toolbar
               when: $.coverReference
               items:
@@ -19903,12 +19904,14 @@ pdl:
                   act: workPrChanges
                   args:
                     id: $.id
+                  when: $.pr.target
                 - type: button
                   icon: openExternal
                   label: t:work.openGithub
                   act: openUrl
                   args:
                     url: $.pr.url
+                  when: $.pr.url
             - $frag: FILE_INFO
             - type: notice
               when: $.bin
@@ -29079,10 +29082,12 @@ pdl:
             parts:
               - parts:
                   - $.run.name
-                  - " · "
+                  - text: " · "
+                    when: $.run.seq
                   - t: wsExec.session
                     args:
                       - $.run.seq
+                    when: $.run.seq
                   - of: $.run.sealed
                     map:
                       "true": t:wsTrace.overview.sealed.true
@@ -31622,6 +31627,7 @@ pdl:
                   control:
                     type: switch
                     value: $.review
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpReview
@@ -31631,6 +31637,7 @@ pdl:
                   control:
                     type: switch
                     value: $.archive
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpArch

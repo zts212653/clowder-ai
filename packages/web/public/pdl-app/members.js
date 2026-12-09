@@ -273,9 +273,9 @@ function bindMembers() {
             handle: c.mentionPatterns[0],
             // A stored DSH route is an opaque tuple; the card shows its readable form. `savedModel` keeps the
             // exact value the member stores, and the catalog label belongs to the hover card and settings page.
-            model: dsh ? dshRouteLabel(preferences.model) : preferences.model,
+            model: dsh ? dshRouteLabel(preferences.model) : projectMemberModelLabel(preferences.model),
             savedModel: preferences.model,
-            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : preferences.modelLabel,
+            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : projectMemberModelLabel(preferences.modelLabel),
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
             ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
