@@ -40,6 +40,25 @@ function writeEntries(key: string, map: Map<string, unknown>): void {
   else window.localStorage.setItem(scoped, JSON.stringify([...map.entries()]));
 }
 
+let textSave: ReturnType<typeof setTimeout> | undefined;
+let textDirty = false;
+function flushTextDrafts(): void {
+  if (textSave !== undefined) {
+    clearTimeout(textSave);
+    textSave = undefined;
+  }
+  if (!textDirty) return;
+  writeEntries(STORAGE_KEY, threadDrafts);
+  textDirty = false;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushTextDrafts);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushTextDrafts();
+  });
+}
+
 function hydrateTextDrafts(key = ownerKey(STORAGE_KEY)): Map<string, string> {
   const map = new Map<string, string>();
   for (const entry of readEntries(key)) {
@@ -108,6 +127,12 @@ export let threadReplyDrafts = hydrateReplyDrafts();
 export let threadContextAttachmentDrafts = hydrateContextAttachmentDrafts();
 
 apiSessionIdentity.subscribe(() => {
+  try {
+    flushTextDrafts();
+  } catch {
+    // The old draft's storage failure cannot interrupt the owner switch.
+  }
+  textDirty = false;
   if (owner) imagesByOwner.set(owner, threadImageDrafts);
   owner = apiSessionIdentity.getSnapshot().ownerUserId;
   threadDrafts = hydrateTextDrafts();
@@ -122,6 +147,7 @@ export function getThreadDraft(threadId: string | undefined): string {
   return threadId ? (threadDrafts.get(threadId) ?? '') : '';
 }
 
+/** Sidebar consumers observe draft presence, rather than each change to its text or quoted reply. */
 export function subscribeThreadDrafts(listener: () => void): () => void {
   threadDraftListeners.add(listener);
   return () => threadDraftListeners.delete(listener);
@@ -131,28 +157,42 @@ export function subscribeThreadDrafts(listener: () => void): () => void {
 export function syncDraftToStorage(threadId: string, text: string | undefined): void {
   const next = text?.trim() ? text : undefined;
   if (threadDrafts.get(threadId) === next) return;
+  const hadDraft = hasPendingThreadDraft(threadId);
   if (next !== undefined) threadDrafts.set(threadId, next);
   else threadDrafts.delete(threadId);
-  writeEntries(STORAGE_KEY, threadDrafts);
-  for (const listener of threadDraftListeners) listener();
+  textDirty = true;
+  clearTimeout(textSave);
+  if (next === undefined) {
+    textSave = undefined;
+    flushTextDrafts();
+  } else {
+    textSave = setTimeout(flushTextDrafts, 300);
+  }
+  if (hadDraft !== hasPendingThreadDraft(threadId)) {
+    for (const listener of threadDraftListeners) listener();
+  }
 }
 
 /** Flush the live text before leaving and verify storage, rather than its in-memory mirror. */
 export function persistThreadDraftText(threadId: string, text: string): boolean {
   syncDraftToStorage(threadId, text);
+  flushTextDrafts();
   return (hydrateTextDrafts().get(threadId) ?? '') === (text.trim() ? text : '');
 }
 
 /** #934: Save/clear reply context for a thread draft. */
 export function syncReplyDraftToStorage(threadId: string, reply: DraftReplyContext | null): void {
   if (JSON.stringify(threadReplyDrafts.get(threadId) ?? null) === JSON.stringify(reply)) return;
+  const hadDraft = hasPendingThreadDraft(threadId);
   if (reply) {
     threadReplyDrafts.set(threadId, reply);
   } else {
     threadReplyDrafts.delete(threadId);
   }
   writeEntries(REPLY_STORAGE_KEY, threadReplyDrafts);
-  for (const listener of threadDraftListeners) listener();
+  if (hadDraft !== hasPendingThreadDraft(threadId)) {
+    for (const listener of threadDraftListeners) listener();
+  }
 }
 
 export function syncContextAttachmentDraftToStorage(threadId: string, attachments: readonly ContextAttachment[]): void {

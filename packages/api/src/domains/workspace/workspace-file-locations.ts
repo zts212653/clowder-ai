@@ -1,12 +1,7 @@
 import { basename, resolve, sep } from 'node:path';
-import { probeGitRepository } from './git-worktree-probe.js';
+import { readGitWorktreeListing } from './git-worktree-probe.js';
 import { canonicalLinkedRootId, readLinkedRootState } from './roots/workspace-linked-root-store.js';
-import {
-  getLinkedRootsAsync,
-  listWorkspaceRootEntries,
-  listWorktrees,
-  type WorktreeEntry,
-} from './workspace-security.js';
+import { createWorkspaceRootRead, listWorkspaceRootEntries, type WorktreeEntry } from './workspace-security.js';
 import { canonicalWorkspaceIdentityRoot } from './workspace-worktree-identity.js';
 
 interface FileLocation {
@@ -28,7 +23,7 @@ async function projectLocations(entries: readonly WorktreeEntry[]) {
       if (!currentRoot) throw new Error('Workspace root is unavailable or changed');
       root = currentRoot;
       // The exported fallback also covers missing Git. Only a confirmed non-repository completes the inventory.
-      if (entry.head === 'nogit' && (await probeGitRepository(root)) !== 'not-git') partial = true;
+      if (entry.head === 'nogit' && (await readGitWorktreeListing(root)).kind !== 'not-git') partial = true;
     } catch {
       root = resolve(entry.root);
       status = 'unavailable';
@@ -43,18 +38,18 @@ async function projectLocations(entries: readonly WorktreeEntry[]) {
   return { locations: [...locations.values()], inventory: partial ? ('partial' as const) : ('available' as const) };
 }
 
-export async function readAuthorizedWorkspaceFileLocations() {
+export async function readAuthorizedWorkspaceFileLocations(inventory = createWorkspaceRootRead()) {
   const [primary, linked] = await Promise.all([
-    listWorktrees(process.env.CAT_CAFE_WORKSPACE_ROOT?.trim() || undefined),
-    getLinkedRootsAsync(),
+    inventory.worktrees(process.env.CAT_CAFE_WORKSPACE_ROOT?.trim() || undefined),
+    inventory.linked(),
   ]);
   return projectLocations([...primary, ...linked]);
 }
 
-export async function readWorkspaceFileLocations() {
+export async function readWorkspaceFileLocations(inventory = createWorkspaceRootRead()) {
   const [candidates, authority] = await Promise.all([
-    projectLocations(await listWorkspaceRootEntries()),
-    readAuthorizedWorkspaceFileLocations(),
+    listWorkspaceRootEntries(undefined, inventory).then(projectLocations),
+    readAuthorizedWorkspaceFileLocations(inventory),
   ]);
   const state = readLinkedRootState();
   return {

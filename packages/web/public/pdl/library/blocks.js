@@ -52,7 +52,8 @@ const PDL_ROLES = {   /* 每个角色的含义（组件目录显示的那句话�
     'cycle',   /* 点一下换到下一个状态的圆形标记（任务状态） */
     'title',   /* 可点的标题（点了改名） */
     'drawer',   /* 打开侧栏抽屉（只在侧栏收成抽屉时出现） */
-    'reveal'   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'reveal',   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'panel-toggle'   /* 打开或收起侧栏、工作台的顶栏按钮 */
   ],
   check: [
     'row'   /* 列表行前面的选择框（名字只给读屏） */
@@ -105,7 +106,7 @@ Object.assign(PDL_SCHEMA, {
   chip: { act: 1, args: 1, check: 1, ellip: 1, faint: 1, icon: 1, kind: 1, label: 1, pressed: 1, thumb: 1, tint: 1, tip: 1, tone: 1, when: 1, x: 1 },
   choices: { act: 1, args: 1, from: 1, group: 1, value: 1, variant: R('choices'), when: 1 },
   component: { props: 1, use: 1, when: 1 },
-  content: { annotations: 1, fold: 1, html: 1, note: 1, raw: 1, when: 1 },
+  content: { annotations: 1, fold: 1, html: 1, text: 1, note: 1, raw: 1, when: 1 },
   result: { actions: 1, blocks: 1, key: 1, label: 1, status: ['$', 'approved', 'rejected', 'expired', 'withdrawn', 'closed', 'unconfirmed'], when: 1 },
   tints: { act: 1, args: 1, value: 1, label: 1 },
   toc: { note: 1, when: 1 },   /* 小节目录：条目来自同一视图里带 id 的小节标题（锚点），不另给数据 */
@@ -169,8 +170,8 @@ Object.assign(PDL_SCHEMA, {
 PDL_REPLACE_LEGACY_OMISSIONS.picker = ['keepValue'];
 
 const RESULT_TONE = { approved: 'ok', rejected: 'danger' };
-/* 按钮的两个外壳角色（PDL_ROLES.button）：drawer = 打开侧栏抽屉（只在侧栏收成抽屉时出现）；reveal = 把收起的侧栏放回来（侧栏是抽屉时没有它）。出不出现由组件库的样式按容器决定 */
-const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand' };   /* 决定结果的状态 → 色调（组件自己的表） */
+/* 按钮的外壳角色（PDL_ROLES.button）：drawer 和 reveal 是随容器变化的侧栏入口；panel-toggle 常驻顶栏。 */
+const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand', 'panel-toggle': 'panel-toggle' };   /* 决定结果的状态 → 色调（组件自己的表） */
 /* 组件目录的登记（和契约放在一起，只有这一份）：每个块 / 控件属于哪一组（g），示例是 PDL（ex，和页面写法一样，数据来自目录的样例视图模型 /api/catalog/sample）。
    tones：带严重度的组件按四档（info / ok / warn / danger）各画一次，示例里的 %tone 换成那一档。目录（catalog.js）从这里和 PDL_SCHEMA 枚举，不另写一份清单 */
 const PDL_CATALOG = {
@@ -619,6 +620,19 @@ function pvListBody(b, sc, root) {
   const esc = b.searchable ? Object.assign({}, sc, { q: LIST_Q[id] || '' }) : sc;   /* 空列表的说明和操作读得到筛选词（@q）：筛不到时按它做下一步 */
   return lrList(id, items.map(function (it) { return pvRow(b.row, it, root, id); }), { empty: pvText(b.empty, esc, root), emptyActs: b.emptyAction ? pvControl(b.emptyAction, esc, root) : '', rows: b.rows || 0, many: b.expand === 'many', order: b.order ? pv(b.order, sc, root) : null, cls: (b.scroll ? 'vw-scroll scroll' : '') }) + more;   /* rows：最多显示几行，更多在列表里滚动；order：拖动排序交给哪个动作 */
 }
+function pvMarkdown(b, sc, root) {
+  const t = pv(b.text, sc, root), paras = pvList(b.from, sc, root).concat(pvList(b.more, sc, root));
+  if (!t && !paras.length) return '';
+  return mdBody(t, pvList(b.annotations, sc, root), paras, pv(b.clamp, sc, root));
+}
+function pvContent(b, sc, root) {
+  const text = pv(b.text, sc, root), value = text == null ? pv(b.html, sc, root) : null; if (text == null && value == null) return '';
+  const html = text != null ? mdBody(text, pvList(b.annotations, sc, root)) : annotationHtml(value, pvList(b.annotations, sc, root)); if (b.raw) return html;
+  const f = pvDeep(b.fold, root, sc);   /* 折叠是组件库的 foldBox：长回复用 middle，转来的消息用 bottom */
+  if (f && f.shape === 'middle') return '<div' + pvNote(pv(b.note, sc, root)) + '>' + foldBox('middle', f.key, html) + '</div>';
+  if (f) return foldBox('bottom', f.key, html, { cls: 'msg-body' });
+  return '<div class="msg-body' + (pv(b.clamp, sc, root) ? ' clamp' : '') + '"' + pvNote(pv(b.note, sc, root)) + '>' + html + '</div>';
+}
 Object.assign(PDL_BLOCKS, {
   head: pvHead,
   /* 一排控件：items；或 left / right；foot 还可以带片段 parts */
@@ -796,7 +810,8 @@ Object.assign(PDL_BLOCKS, {
     const html = pv(b.html, sc, root), src = pv(b.src, sc, root);
     if (html != null || src != null) {
       const message = pv(b.message, sc, root), receive = b.on && pv(b.on.message, sc, root), key = pv(b.key, sc, root);
-      const content = src != null ? ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin"' : (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
+      const popupFlags = src != null && typeof ENGINE_PARTS !== 'undefined' && ENGINE_PARTS.pluginFramePopupGranted?.(b) ? ' allow-popups allow-popups-to-escape-sandbox' : '';
+      const content = src != null ? ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin' + popupFlags + '"' : (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
       return '<iframe class="vw-widget' + (b.tall ? ' tall' : '') + '"' + content + (b.name ? ' name="' + h(b.name) + '"' : '') + ' aria-label="' + pvText(b.title, sc, root) + '"' + (key != null ? ' data-frame-key="' + h(key) + '"' : '') + (receive ? ' data-frame-on-message="' + h(receive) + '"' : '') + (message != null ? ' data-frame-message="' + h(JSON.stringify(message)) + '"' : '') + '></iframe>';
     }
     if (b.plugin) return frame(pv(b.plugin, sc, root), pvText(b.what, sc, root), !!b.tall);
@@ -826,7 +841,7 @@ Object.assign(PDL_BLOCKS, {
   /* 消息导航（右侧细刻度）：一条消息一格；tone u 你 / c 成员 / s 其它，err 有出错、wait 等你回应；older：更早的还没加载 */
   ticks: function (b, sc, root) {
     return ('<nav class="cafe-mini hide-sm" data-note="14" data-tip-group="inline" data-own="ticks" aria-label="' + h(tc('chatNav.label')) + '">') + (pv(b.older, sc, root) ? '<span class="cafe-tick older" data-tip="' + h(tc('chatNav.older')) + '"></span>' : '') +
-      unitsHtml('ticks', pvList(b.from, sc, root), function (x) { return x.mid; }, function (raw, r) { const x = unitsItem(b, raw, r), w = whoInfo(x.from, x.source), tip = x.tip && typeof x.tip === 'object' ? x.tip.prefix + htmlText(mdHtml(x.tip.markdown.filter(Boolean).join('\n'))).slice(0, x.tip.max) : x.tip; return '<button type="button" class="cafe-tick ' + x.tone + (x.err ? ' err' : '') + (x.wait ? ' wait' : '') + '" style="--c:' + h(w.color || 'var(--identity-fallback)') + '" data-act="msgJump" data-mid="' + h(x.mid) + '" data-tip="' + h(tip) + '" aria-label="' + h(x.label) + '"></button>'; }, root, { placeholder: false }) + '</nav>';
+      unitsHtml('ticks', pvList(b.from, sc, root), function (x) { return x.mid; }, function (raw, r) { const x = unitsItem(b, raw, r), w = whoInfo(x.from, x.source), summary = x.tip && typeof x.tip === 'object', tip = summary ? x.tip.prefix : x.tip; return '<button type="button" class="cafe-tick ' + x.tone + (x.err ? ' err' : '') + (x.wait ? ' wait' : '') + '" style="--c:' + h(w.color || 'var(--identity-fallback)') + '" data-act="msgJump" data-mid="' + h(x.mid) + '" data-tip="' + h(tip) + '"' + (summary ? ' data-tip-summary' : '') + ' aria-label="' + h(x.label) + '">' + (summary ? '<template data-tip-summary>' + h(JSON.stringify(x.tip)) + '</template>' : '') + '</button>'; }, root, { placeholder: false }) + '</nav>';
   },
   /* 开始的几种方式（空对话）：图标 · 标题 · 一句话，点了做对应的事 */
   /* 标签编辑器：管理标签、整理未分类、对话设置、信号的标签都是它。项 { id, name, tint, n, on }；
@@ -879,11 +894,7 @@ Object.assign(PDL_BLOCKS, {
     return b.rows ? '<div class="scroll stick-end vw-code-rows" style="--rows:' + (+b.rows) + '">' + pre + '</div>' : pre;
   },
   /* 正文（Markdown）：一个样子。text 是 Markdown 文字；from 是一组段落；more 是接在后面的段落；clamp 收成几行 */
-  markdown: function (b, sc, root) {
-    const t = pv(b.text, sc, root), paras = pvList(b.from, sc, root).concat(pvList(b.more, sc, root));
-    if (!t && !paras.length) return '';
-    return '<div class="prose vw-md' + (pv(b.clamp, sc, root) ? ' clamp' : '') + '">' + annotationHtml((t ? mdLite(String(t)) : '') + paras.map(function (x) { return '<p>' + h(x) + '</p>'; }).join(''), pvList(b.annotations, sc, root), true) + '</div>';
-  },
+  markdown: pvMarkdown,
 
   /* 消息流：from 是消息列表，每一项按 kind 分派到 keyed 插槽（默认 chat.node）的节点模板 */
   /* 折叠（同一个组件，两种样式）：bottom 只留开头、底部渐隐、开关是居中的单个 V / ^；middle 留开头和结尾、中间收起、两侧渐隐、开关是右侧的双箭头。
@@ -897,13 +908,7 @@ Object.assign(PDL_BLOCKS, {
   },
   stream: function (b, sc, root) { const id = b.id || 'chat', slot = b.slot || 'chat.node'; return '<div class="stream-list" data-stream="' + h(id) + '" data-own="stream">' + unitsHtml('stream:' + id, pvList(b.from, sc, root), streamUnitKey, function (it, r) { const t = pdlTyped(slot, it.kind); return t ? pvNode(t, it, r) : ''; }, root) + '</div>'; },
   /* 消息正文：内容本身（来自消息的富文本），不是界面标记；clamp 时收成几行 */
-  content: function (b, sc, root) {
-    const value = pv(b.html, sc, root); if (value == null) return ''; const html = annotationHtml(value, pvList(b.annotations, sc, root)); if (b.raw) return html;
-    const f = pvDeep(b.fold, root, sc);   /* 折叠是组件库的 foldBox：长回复用 middle，转来的消息用 bottom */
-    if (f && f.shape === 'middle') return '<div' + pvNote(pv(b.note, sc, root)) + '>' + foldBox('middle', f.key, html) + '</div>';
-    if (f) return foldBox('bottom', f.key, html, { cls: 'msg-body' });
-    return '<div class="msg-body' + (pv(b.clamp, sc, root) ? ' clamp' : '') + '"' + pvNote(pv(b.note, sc, root)) + '>' + html + '</div>';
-  },
+  content: pvContent,
   search: function (b, sc, root) { return search(b.id, pv(b.placeholder, sc, root), pv(b.value, sc, root), b.input, 'vw-search'); },
   /* 一组选项：radio = 单选（对话区）；opt = 单选（选一个再提交）；check = 勾选 */
   /* 一组选项：默认单选（声明了 value 时选中项来自数据，否则记在本地草稿）；multi = 多选（一项一个勾选）；选项带缩略图（thumb）时画成缩略图单选（外观） */
@@ -935,7 +940,7 @@ function pvNodeIn(t, sc, root) {
   const actsCtx = t.acts ? Object.assign({}, P(t.acts.ctx)) : {}; if (t.acts && t.acts.items) actsCtx.menu = menuLive(pvMenu(t.acts.items, actsCtx, root));
   return msgFrame({ frame: t.frame, side: side, surface: t.card ? 'none' : side === 'right' ? 'bubble' : 'bar', running: !!t.running, mid: sc.mid, text: P(t.text), who: P(t.who), time: P(t.time), receivedAt: P(t.receivedAt), badges: P(t.badges), quote: t.quote && pvOk(t.quote.when, sc, root) ? pvDeep(t.quote, root, sc) : null,
     icon: P(t.icon), title: P(t.title), tags: Array.isArray(t.tags) ? t.tags.filter(function (tag) { return pvOk(tag.when, sc, root); }).map(function (tag) { return { icon: P(tag.icon), text: P(tag.text), parts: tag.parts ? pvPart(tag.parts, sc, root) : null }; }) : P(t.tags), chips: (P(t.chips) || []).map(function (xs) { return t.chip ? xs.map(function (x) { return pvArgsObj(t.chip, x, root); }) : xs; }), delivery: pvDeep(t.delivery, root, sc), recv: P(t.recv), from: P(t.from), source: P(t.source), jump: P(t.jump), label: pvAnnot(t.label, sc, root), emph: sc.emph, picking: sc.picking, picked: sc.picked, notes: sc.notes,
-    body: (markdown != null ? mdHtml(markdown) : '') + pvBlocks(t.body, sc, root), below: pvBlocks(t.pre, sc, root) + meta + pvBlocks(t.below, sc, root),
+    body: (markdown != null ? mdBody(markdown) : '') + pvBlocks(t.body, sc, root), below: pvBlocks(t.pre, sc, root) + meta + pvBlocks(t.below, sc, root),
     acts: t.acts ? '<div class="cafe-acts ' + (side === 'right' ? 'mine' : 'theirs') + '" role="toolbar" aria-label="' + h(tc('message.actions')) + '" data-slot-page="' + t.acts.slot + '"' + pvNote(sc.notes && sc.notes.acts) + '>' + pdlTools(t.acts.slot, actsCtx, true) + '</div>' : '' });
 }
 /* 提示胶囊（tone / text / tip / 可关掉）；n > 1 时带一个“第几条 / 共几条”的小标记 */
@@ -989,6 +994,11 @@ function pvOpened(l, key, cover) {
   return '<div class="opened" data-opened="' + h(key) + '">' + (cover ? engineBack({ act: 'back', data: ' data-c="' + h(key) + '"' }) : '') + body + '</div>';
 }
 Object.assign(PV_DRAW, { node: pvNode, control: pvControl, load: pvLoad, toc: pvWithToc, viewLoad: pvViewLoad, state: viewState, opened: pvOpened });
+
+/* 引用、输入框预览和主题自有外观共用同一个纯文本摘要组件。 */
+PDL_COMPONENTS.markdownSummary = function (p, sc, root) { return mdSummary(pv(p.text, sc, root), pv(p.markdown, sc, root), pv(p.max, sc, root)); };
+PDL_COMPONENTS.markdownSummary.catalog = { g: 'message', props: { text: '$.md', markdown: true, max: 80 } };
+
 /* 铺满页的浮动胶囊（纯画布的 .back-head，以及声明为 variant: head 的工具条 .chat-head）：
    复用组件库唯一的拖动机制（EDGE_DRAG，整块可拖，轻点照常触发按钮）；偏移按视图记在本地存储里，容器缩放时夹在可视区内 */
 const FULL_FLOAT_SEL = '.vw-page-full.page > .chat-head, :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head';

@@ -54,7 +54,15 @@ const PDL_READS = {};
 function pdlReads(kind, o) {
   if (PDL_READS[kind]) return Object.assign(PDL_READS[kind], o);
   const raw = {}, now = function (k) { return function () { return raw[k]; }; };   /* 重算时用现在登记的那个函数（换掉了就是新的） */
-  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () { const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop(); if (!READ_SCOPES.length) return fn.apply(this, args); const got = new Set(); READ_SCOPES.push(got); let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); } vmSeen(kind + ':' + String(k), now(k), args, v, got); return v; }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
+  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () {
+    const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop();
+    if (!READ_SCOPES.length) return fn.apply(this, args);
+    const name = kind + ':' + String(k), fresh = vmReuse(name, fn, args);
+    if (fresh) { readsReplay(fresh.reads, true); vmSeen(name, now(k), args, fresh.val, fresh.reads, fresh); return fresh.val; }
+    const got = new Set(); READ_SCOPES.push(got);
+    let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); }
+    vmSeen(name, now(k), args, v, got); return v;
+  }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
   Object.keys(o || {}).forEach(function (k) { p[k] = o[k]; });
   return PDL_READS[kind] = p;
 }
@@ -221,14 +229,18 @@ function tipClipped(el) {
   }
   return null;
 }
+/* 提示里写什么由组件库给，显示的那一刻才问（ENGINE_PARTS.tipText）；引擎只管什么时候出现、出现在哪。
+   默认：声明了 data-tip 的就是它的字（空的不出现）；被截断的字就是它自己的全文 */
+ENGINE_PARTS.tipText = function (el) { return el.hasAttribute('data-tip') ? el.dataset.tip : el.innerText.trim(); };
 function tipShow(el) {
-  if (!el.isConnected || !(el.dataset.tip || tipClipped(el) === el)) return;
+  const text = el.isConnected && (el.hasAttribute('data-tip') || tipClipped(el) === el) ? ENGINE_PARTS.tipText(el) : '';
+  if (!text) { tipHide(); return; }   /* 没有字就不出现，也不留着上一个（同组里连续移过来的时候） */
   if (!TIP.el) { TIP.el = document.createElement('div'); TIP.el.className = 'ui-tip'; TIP.el.setAttribute('role', 'tooltip'); TIP.el.setAttribute('popover', 'manual'); document.body.appendChild(TIP.el); }
-  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = el.dataset.tip || el.innerText.trim();   /* 被截断的字：提示就是它自己的全文 */
+  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = text;
   t.classList.toggle('side', !!g && g.dataset.tipGroup === 'inline');   /* 竖排的提示组（组件声明 data-tip-group="inline"）：提示放在侧边，不盖住同组的其他项 */
   t.style.setProperty('--u-anchor', anchorTo('tip', el, tipHide)); t.showPopover(); t.classList.add('on');   /* 位置由锚定决定：引用目标自己的锚点名，目标下方，放不下翻到上方（目标同时是别的浮层的锚点也不冲突） */
 }
-function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.dataset.tip || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
+function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.hasAttribute('data-tip') || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 声明了 data-tip 就等延时；字空不空到显示时才问（这里不取字，取字可能要解析） */   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
 document.addEventListener('mouseover', function (e) { tipArm(e.target.closest ? e.target.closest('[data-tip]') || tipClipped(e.target) : null); });
 document.addEventListener('mouseout', function (e) { if (!TIP.at) return; const group = TIP.at.closest('[data-tip-group]'); if (e.relatedTarget && (TIP.at.contains(e.relatedTarget) || group && group.contains(e.relatedTarget))) return; tipHide(); });
 document.addEventListener('focusin', function (e) { const el = e.target.closest && e.target.closest('[data-tip]'); if (el && el.matches(':focus-visible')) tipArm(el); });
@@ -464,18 +476,18 @@ const STREAM_OLDER = { load: null, loading: null };   /* 对话区登记较早�
 /* 落点强调：跳转 / 定位停下来之后，目标闪一下（--dur-emph）。节点上直接加类；期间重画时组件按 landed(key) 照样画上，到时清掉 */
 const LANDED = {};
 function landed(key) { return !!LANDED[key]; }
-function land(el, key, cls) {
+function land(el, key, cls, selector) {
   if (LANDED[key]) clearTimeout(LANDED[key].t);
   el.classList.add(cls);
-  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll('.' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };
+  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll(':is(' + selector + ').' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };   /* 到期只清这个落点；按选择器重找，目标在重画后换了节点也一样 */
 }
 /* 定位一个节点：滚进视口，落点强调（行用 emph-ring）。app 只给属性名和值（data-<attr>="<value>"），不碰页面；at = 'center'（默认）| 'start'，ring: false 只滚不闪 */
 function locateNode(attr, value, o) {
   o = o || {};
-  const el = document.querySelector('[data-' + attr + '="' + CSS.escape(String(value)) + '"]'); if (!el) return false;
+  const selector = '[data-' + attr + '="' + CSS.escape(String(value)) + '"]', el = document.querySelector(selector); if (!el) return false;
   if (ENGINE_PARTS.reveal) ENGINE_PARTS.reveal(el);
   el.scrollIntoView({ block: o.at || 'center' });
-  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring');
+  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring', selector);
   return true;
 }
 let JUMP_WAIT = null;   /* 正在滚向的那次跳转：重画后看一眼流 / 目标还在不在 */
@@ -503,7 +515,7 @@ function scrollToMessage(mid, done) {
   jumpDrop();   /* 新的跳转先接替旧的，包括已经在位、无需滚动的落点 */
   const s = document.getElementById('stream'); done = done || function () {};
   /* 只认消息节点（流的直接子项）：按钮、引用这类也带 data-mid，不能当成落点；正在输出的那条用 data-run 标它的消息号 */
-  const el = s && s.querySelector('[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]');
+  const selector = '[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]', el = s && s.querySelector(selector);
   if (!el && ENGINE_PARTS.unitsAll && ENGINE_PARTS.unitsAll()) { scrollToMessage(mid, done); return; }   /* 目标在数据里但还没画（长列表分批画）：先全画上 */
   if (!el) {
     if (STREAM_OLDER.load) {
@@ -529,7 +541,7 @@ function scrollToMessage(mid, done) {
     done(false); return;
   }
   let live = true;
-  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph'); done(true, el); };
+  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph', selector); done(true, el); };
   /* 滚动途中整页重画换掉了消息流（或目标节点）：旧节点上的 scrollend 不会再来，按 mid 重新找一次再滚 */
   const again = function () { if (!live) return; live = false; JUMP_WAIT = null; scrollToMessage(mid, done); };
   /* 已经在位（或滚不动）时不会有 scrollend：读一下目标和当前的差（只读，不用来定位）。
@@ -578,7 +590,22 @@ function navIsPage(r) {
   return Object.keys(PDL_SPACES).some(function (k) { const s = PDL_SPACES[k]; return s.home === r || (s.routes || []).indexOf(r) >= 0 || (s.prefix && r.indexOf(s.prefix) === 0); });
 }
 /* 地址栏保存页面容器的底层路由及参数（底层是 keep 的页面、上面盖着一页时是那一页）；临时叠加内容不覆盖可恢复的地址。盖在上面、自己声明了路由的帧（从地址打开的那一层）例外，地址是它 */
-function navHash() { const fc = navCovers().find(function (c) { const l = navStack(c)[0]; return l && String(l.f).indexOf('node:') === 0 && navRouteOf(l); }), st = navStack(fc || ctPages()), base = st[navKeptLayer(st[0].f) && st[1] ? 1 : 0], r = navRouteOf(base), p = ENGINE_PARTS.addressParam(r, base.a), hash = '#' + (p != null ? r + '-' + p : r); try { ENGINE_PARTS.addressChanged?.(hash); history.replaceState(null, '', hash); } catch (e) { /* 某些环境不允许改地址 */ } }
+function navHash() {
+  const cover = navCovers().find(function (c) {
+    const layer = navStack(c)[0];
+    return layer && String(layer.f).indexOf('node:') === 0 && navRouteOf(layer);
+  });
+  const stack = navStack(cover || ctPages());
+  const base = stack[navKeptLayer(stack[0].f) && stack[1] ? 1 : 0];
+  const route = navRouteOf(base), param = ENGINE_PARTS.addressParam(route, base.a);
+  const hash = '#' + (param != null ? route + '-' + param : route);
+  const previousPathname = location.pathname;
+  try {
+    ENGINE_PARTS.addressChanged?.(hash);
+    history.replaceState(null, '', ENGINE_PARTS.addressTarget?.(route, hash) || hash);
+    if (location.pathname !== previousPathname) ENGINE_PARTS.pathnameChanged?.();
+  } catch (e) { /* 某些环境不允许改地址 */ }
+}
 /* 去一个路由（页面或详情，见 navIsPage）：
    - 触发处在投影的某一层里、去的是详情 → 打开（proj.js 的 navOpen：默认层级，盖住了触发处就压栈、有返回）；分栏的列表里选一项 → 分栏声明的 data-into（并排时换掉详情，不压栈；收起时压栈）；
    - 程序里去一个详情（没有触发元素）→ 换掉焦点那一层；
@@ -591,7 +618,7 @@ function go(to, o) {
   const fk = !PAGES[route] && Object.keys(PDL_VIEWS).find(function (k) { const r = PDL_VIEWS[k].route; return r && !PAGES[r] && (to === r || to.indexOf(r + '-') === 0); });
   if (fk) { const fr = PDL_VIEWS[fk], f = pdlNodeOpen(fk); navReset(); navReplace(f.target || ctPages(), 'node:' + fk, to === fr.route ? {} : { p: to.slice(fr.route.length + 1) }); navAfter(); return; }   /* 开到哪：打开它的入口（引用）说了算 */   /* 从地址进来就是这一层本身（换掉，不压栈） */
   const args = param != null ? { p: param } : {}, decl = pdlPageDecl(route);
-  if (decl) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
+  if (decl && !(o?.address && ENGINE_PARTS.mainPage?.(route))) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
   if (o && o.deferMissing && !PAGES[route]) return false;
   pagesOpen(route, args, ACT_FROM, o);
 }
@@ -600,6 +627,8 @@ function go(to, o) {
 function pagesOpen(route, a, t, o) {
   o = o || {}; let param = a.p != null ? a.p : null;
   if (!PAGES[route]) { route = startRoute(); param = null; a = {}; }
+  const normalized = ENGINE_PARTS.normalizePage?.(route, param) || route;
+  if (normalized !== route) { route = normalized; param = null; a = {}; }
   const sp0 = PDL_SPACES[routeSpace(route)] || {};
   if (sp0.prefix && route.indexOf(sp0.prefix) === 0 && !plugOn(route.slice(sp0.prefix.length))) route = PDL_SPACES[Object.keys(PDL_SPACES).find(function (k) { return PDL_SPACES[k].fallback; })].home;   /* 插件页面：插件没开就回到兜底空间的主页 */
   /* 打开内容不改空间；声明了 own 的空间单独算 */
@@ -621,7 +650,7 @@ function pagesOpen(route, a, t, o) {
   if (!t && !navIsPage(route) && !sp) { navReplace(navFocusC(), route, a); navAfter(); after(); return; }
   /* 从内容里（主区、工作台里的链接和按钮）打开页面（对话里点“记忆”、点插件去它的设置页）：和打开内容一样开到触发处的默认覆盖层级（触发处的祖先，返回规则），
      压在原来的内容上，返回回去；从内容外面的入口（窄栏、设置菜单）切换照旧 */
-  if (tc0.lc && navIsPage(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
+  if (tc0.lc && navIsPage(route) && !ENGINE_PARTS.mainPage?.(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
   navSwitchC(ctPages(), route, a, after, !t && !o.ask, sp ? function () { S.space = sp; } : null);   /* 程序里的跳转不问；动作（导航）总要过离开检查 */
 }
 const ROUTE_ANCHOR = {};
@@ -762,6 +791,9 @@ function castTo(v, cur, how) {
   return v;
 }
 function pathSet(path, v, d) { const r = pathRef(path, d, true), nv = castTo(v, r.o[r.k], d && d.cast); r.o[r.k] = nv; if (SET_AFTER[path]) SET_AFTER[path](nv, d || {}); return nv; }
+/* 实体（ENT）：通用动作（状态、改名、删除……）按 id 找到那一行再写。实体登记了 set 就由它写；没登记的，引擎原地改那一行——
+   只适合行在被跟踪的状态里（S、CS……，状态快照比得出来）。行在应用自己数据里的，实体必须登记 set，按 id 换新对象、换新列表
+   （数据流：没变的保持原来的引用、不原地改；视图模型的比较按引用短路，原地改的应用数据比不出来）；撤销同样按 id 找当前那一行 */
 function entOf(d) { const e = ENT[d.entity]; if (!e) throw new Error('entity ' + d.entity); return e; }
 function entGet(e, id) { return e.get ? e.get(id) : (e.coll() || []).find(function (x) { return String(x.id) === String(id); }); }
 /* 实体的一次改动：能撤回的（实体声明了 undo，或者 undo 列出了这个状态值）直接做、给撤销提示；不能撤回又声明了 confirm 的先确认 */

@@ -45,6 +45,8 @@ export interface ProviderMcpConfigPlan {
   readonly servers: Record<string, Record<string, unknown>>;
   readonly source: 'capabilities.json' | 'fallback';
   readonly pluginMcpServerNames: readonly string[];
+  /** All MCP servers contributed by installed plugins (`source === 'plugin'`), regardless of transport or token. */
+  readonly pluginSourceServerNames?: readonly string[];
   readonly catCafeMcpServerNames: readonly string[];
 }
 
@@ -87,6 +89,7 @@ export async function captureProviderMcpConfig(input: {
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const managedMcpServerNames = new Set<string>();
   const pluginMcpServerNames: string[] = [];
+  const pluginSourceServerNames: string[] = [];
   const catCafeMcpServerNames: string[] = [];
   let resolved = false;
   try {
@@ -129,6 +132,7 @@ export async function captureProviderMcpConfig(input: {
           const entry: Record<string, unknown> = { type: 'http', url: s.url };
           if (s.headers && Object.keys(s.headers).length > 0)
             entry.headers = captureMcpEnvironment({ headers: s.headers }).headers;
+          if (s.source === 'plugin') pluginSourceServerNames.push(s.name);
           mcpServers[s.name] = entry;
         } else if (s.command) {
           const workingDir = resolveMcpWorkingDir(s.workingDir, configSourceRoot);
@@ -138,7 +142,10 @@ export async function captureProviderMcpConfig(input: {
           };
           const environment = pluginMcpEnvironment(s, input.callbackEnv);
           if (environment && Object.keys(environment).length > 0) entry.env = environment;
-          if (s.source === 'plugin' && environment?.CLOWDER_PLUGIN_ACTION_TOKEN) pluginMcpServerNames.push(s.name);
+          if (s.source === 'plugin') {
+            pluginSourceServerNames.push(s.name);
+            if (environment?.CLOWDER_PLUGIN_ACTION_TOKEN) pluginMcpServerNames.push(s.name);
+          }
           if (workingDir) entry.cwd = workingDir;
           mcpServers[s.name] = entry;
         }
@@ -212,13 +219,18 @@ export async function captureProviderMcpConfig(input: {
     servers: mcpServers,
     source: resolved ? 'capabilities.json' : 'fallback',
     pluginMcpServerNames,
+    pluginSourceServerNames,
     catCafeMcpServerNames,
   });
 }
 
 export async function resolveProviderMcpConfigResolution(
   input: Parameters<typeof captureProviderMcpConfig>[0] & { frozenNativeMcpConfig?: ProviderMcpConfigPlan },
-): Promise<{ servers: Record<string, Record<string, unknown>>; source: ProviderMcpConfigPlan['source'] }> {
+): Promise<{
+  servers: Record<string, Record<string, unknown>>;
+  source: ProviderMcpConfigPlan['source'];
+  pluginSourceServerNames: readonly string[];
+}> {
   const plan = input.frozenNativeMcpConfig ?? (await captureProviderMcpConfig(input));
   return materializeProviderMcpConfig(plan, input);
 }
@@ -251,6 +263,7 @@ export async function materializeProviderMcpConfig(
       callback,
     ),
     source: plan.source,
+    pluginSourceServerNames: plan.pluginSourceServerNames ?? plan.pluginMcpServerNames,
   };
 }
 

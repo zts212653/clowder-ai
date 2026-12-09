@@ -459,7 +459,11 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       tools: Object.freeze({ finalSurface: 'unknown' as const }),
       providerNativeVisibility: 'unknown',
     });
-    const env = { ...isolatedOAuthEnv(home, options?.accountEnv), ...executionOwnerEnv(options) };
+    // AGY can prefer the keychain in HOME even in SSH file-auth mode.
+    const env = {
+      ...isolatedOAuthEnv(account ? configHome : home, options?.accountEnv),
+      ...executionOwnerEnv(options),
+    };
     if (account) env.SSH_TTY = 'cat-cafe-file-auth';
     const cliOptions: CliSpawnOptions & { readonly cwd: string } = {
       command,

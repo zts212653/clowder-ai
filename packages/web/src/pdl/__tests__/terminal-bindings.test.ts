@@ -3,7 +3,7 @@ import type { WorktreeEntry } from '@/hooks/useWorkspace';
 import { apiFetch } from '@/utils/api-client';
 import { useTerminalBindings } from '../useTerminalBindings';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
-import { createOwnerConsole, useOwnerProjection } from './owner-console';
+import { createOwnerConsole, fixtureTerminalSource, useOwnerProjection } from './owner-console';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 class Socket {
@@ -63,6 +63,33 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 let visible = false;
+it.each(['mine', 'agent'])('keeps held terminal receipts unchanged when %s output arrives', (target) => {
+  const source = {
+    ...fixtureTerminalSource('mine'),
+    outputs: { agent: { id: 'agent', output: 'agent before', status: 'connected', cols: 80, rows: 24 } },
+  };
+  source.mine.output = 'mine before';
+  const owner = createOwnerConsole({ sources: { terminal: source } });
+  const before = owner.read("projectData('terminal')");
+  const oldValue = JSON.stringify(before);
+  const workbench = owner.read("projectData('workbench')");
+  owner.context.outputDelta = { id: target, data: ' appended' };
+  owner.read('receiveTerminalOutput(outputDelta)');
+  const after = owner.read("projectData('terminal')");
+  expect(JSON.stringify(before)).toBe(oldValue);
+  expect(after).not.toBe(before);
+  if (target === 'mine') {
+    expect(after.mine.output).toBe('mine before appended');
+    expect(after.mine).not.toBe(before.mine);
+    expect(after.outputs).toBe(before.outputs);
+  } else {
+    expect(after.outputs.agent.output).toBe('agent before appended');
+    expect(after.outputs.agent).not.toBe(before.outputs.agent);
+    expect(after.mine).toBe(before.mine);
+  }
+  expect(owner.read("projectData('workbench')")).toBe(workbench);
+});
+
 async function ready() {
   visible = false;
   let renderCount = 0;
@@ -90,6 +117,36 @@ async function ready() {
   expect(hook.result.current.project().terminal?.load).toBe('');
   return { ...hook, renderCount: () => renderCount };
 }
+it.each([
+  'mine',
+  'agent',
+])('keeps the published hook snapshot unchanged while %s socket bytes arrive', async (target) => {
+  const hook = await ready();
+  if (target === 'agent') {
+    ui.pane = '%2';
+    await act(() => hook.result.current.action('terminal:select', {}));
+    await act(() => Socket.all[1].open());
+  }
+  const before = hook.result.current.data;
+  const oldValue = JSON.stringify(before);
+  const renders = hook.renderCount();
+  const socket = Socket.all[target === 'mine' ? 0 : 1];
+  await act(() => socket.receive('immutable output'));
+  expect(JSON.stringify(before)).toBe(oldValue);
+  expect(hook.renderCount()).toBe(renders);
+  await act(() => hook.rerender());
+  const after = hook.result.current.data;
+  if (target === 'mine') {
+    expect(after.mine.output).toBe('immutable output');
+    expect(after.mine).not.toBe(before.mine);
+    expect(after.outputs).toBe(before.outputs);
+  } else {
+    expect(after.outputs['%2'].output).toBe('immutable output');
+    expect(after.outputs['%2']).not.toBe(before.outputs['%2']);
+    expect(after.mine).toBe(before.mine);
+  }
+});
+
 it('connects the real worktree session, forwards raw PTY output through io and keeps an identical remount snapshot', async () => {
   const hook = await ready(),
     socket = Socket.all[0];

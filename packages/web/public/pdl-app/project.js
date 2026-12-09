@@ -134,8 +134,15 @@ function dlgNeed(dd, ids, msg) {
 }
 function receiveTerminalOutput(data) {
   const source = projectData('terminal'),
-    output = source.mine.id === data.id ? source.mine : source.outputs[data.id];
-  output.output += data.data;
+    mine = source.mine.id === data.id,
+    output = mine ? source.mine : source.outputs[data.id],
+    next = Object.assign({}, output, { output: output.output + data.data }),
+    terminal = Object.assign(
+      {},
+      source,
+      mine ? { mine: next } : { outputs: Object.assign({}, source.outputs, { [data.id]: next }) },
+    );
+  receiveProjectData(Object.assign({}, chatDataSnapshot.project, { terminal: terminal }));
 }
 function bindProject() {
   const homeSections = [
@@ -246,6 +253,32 @@ function bindProject() {
       render(true);
     } else ENGINE_PARTS.openTab('panel', S.lastPanel);
   };
+  VM.panelToggles = function () {
+    return {
+      shown: space() === 'cafe' && chatPort.exportMids === undefined,
+      navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
+      workbenchExpanded: !!rtCur('panel'),
+    };
+  };
+  A.topbarToggleNav = function () {
+    if (window.innerWidth <= 960) S.navOpen = !S.navOpen;
+    else pathSet('cs.navHidden', !CS.navHidden);
+    render(true);
+  };
+  A.topbarToggleWorkbench = function () {
+    if (!rtCur('panel')) return A.wsReopen();
+    navTabs('panel').open = false;
+    render(true);
+  };
+  KEY_FNS.push(function (e) {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'b' && key !== '\\') return;
+    if (e.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+    A.topbarToggleNav();
+    return true;
+  });
   // path / v: set one state before opening (the find's query into the works search), as open does
   A.wsTool = function (d) {
     if (d.path) pathSet(d.path, d.v, d);
@@ -259,6 +292,12 @@ function bindProject() {
   A.wsReopen = function () {
     const key = navTabCur('panel');
     return ENGINE_PARTS.openTab('panel', key && PANEL_VIEWS[key] && panelShown(key) ? key : S.lastPanel);
+  };
+  A.wsRootChoose = function (d) {
+    return chatAction('workspaceRootSelect', { id: d.id, root: d.root || '' });
+  };
+  A.wsRootRemove = function (d) {
+    return chatAction('workspaceRootRemove', { id: d.id });
   };
   A.wsPop = function (d, el) {
     S.ws.pop = S.ws.pop === d.v ? null : d.v;

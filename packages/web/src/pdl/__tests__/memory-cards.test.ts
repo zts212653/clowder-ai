@@ -170,3 +170,29 @@ it('keeps unread/error counts unknown and represents incomplete pages as lower b
   });
   expect(c.project().counts).toMatchObject({ person: '1+', profile: null, event: null, entity: 0, taste: 0 });
 });
+
+it('hides retained counts during reload and surfaces an error before the loading state', () => {
+  const c = memoryConsole('person', [{ personId: 'one', displayName: '熟人' }]);
+  for (const error of [false, true]) {
+    c.push({
+      memory: {
+        ...c.raw,
+        reads: {
+          ...c.raw.reads,
+          person: { ...c.raw.reads.person, loading: true, error },
+        },
+      },
+    });
+    const projection = c.project();
+    expect(projection.counts.person).toBeNull();
+    expect(projection.all.cats.find((item: { v: string }) => item.v === 'person').count).toBeNull();
+    expect(projection.all.load).toBe(error ? 'error' : 'loading');
+  }
+});
+
+it('returns a retired saved category to an available memory family', () => {
+  const c = memoryConsole('person', [{ personId: 'one', displayName: '熟人' }]);
+  c.context.CS.m.cat = 'meeting';
+  expect(c.project().all.cat).toBe('person');
+  expect(c.project().all.items[0].title).toBe('熟人');
+});

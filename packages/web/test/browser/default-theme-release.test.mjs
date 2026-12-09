@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { verifyPluginLifecycle } from './default-theme-plugin-lifecycle.mjs';
 
-test('bundled release boots and supports native customization on desktop and mobile', { timeout: 60000 }, async (t) => {
+test('bundled theme supports customization and plugin lifecycle', { timeout: 90000 }, async (t) => {
   const apiRequire = createRequire(new URL('../../../api/package.json', import.meta.url));
   const unregister = apiRequire('tsx/esm/api').register();
   t.after(unregister);
@@ -47,7 +48,10 @@ test('bundled release boots and supports native customization on desktop and mob
   await fs.writeFile(path.join(out, 'proof.html'), html);
   await fs.writeFile(path.join(out, 'proof.js'), bundle);
   const roots = themeRoots(path.join(out, 'isolated-owner'), path.join(root, 'packages/web/public/pdl/themes'));
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  });
   const report = { errors: [], checks: [], frames: [] };
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -143,6 +147,8 @@ test('bundled release boots and supports native customization on desktop and mob
     assert.equal(personal.full.tokens.base['--owner-marker'], '17px');
     assert.equal(personal.from, 'sys:1');
     report.checks.push('Native customization creates an owner copy from the new default and retains edited token');
+    await verifyPluginLifecycle(page);
+    report.checks.push('Plugin route, frame, popup and bridge retire on disable and uninstall without a 404');
     assert.deepEqual(report.errors, []);
     await page.close();
   } finally {

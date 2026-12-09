@@ -59,6 +59,7 @@ export interface VerifiedPluginPackageLocator {
     packageDigest: string,
     onLocatePhase?: (phase: PackageLocatePhase) => void,
     onTreeProgress?: (size: Readonly<PackageTreeSize>) => void,
+    signal?: AbortSignal,
   ): Promise<VerifiedPluginPackage>;
   /** Read inert static bytes from the admitted archive without granting executable tree authority. */
   readInstalledStaticFile?(

@@ -110,6 +110,22 @@ function navCoverFrom(a) { return navStack(a)[0].f === '@' ? 1 : 0; }
 function navCoveringIds(c) { const out = []; ctAnc(ctParent(c) || '').forEach(function (a) { if (ctCoverable(a)) out.push.apply(out, navIdsFrom(a, navCoverFrom(a))); }); return out; }
 function navUncover(c) { ctAnc(ctParent(c) || '').forEach(function (a) { if (!ctCoverable(a) || navDepth(a) <= navCoverFrom(a)) return; navDrop(navStack(a).slice(navCoverFrom(a))); NAV.st[a] = [navCoverFrom(a) ? navStack(a)[0] : navLayer('@')]; }); }
 function navDrop(ls) { ls.forEach(function (l) { (LAYER_DOM[l.id] || []).forEach(function (el) { el.remove(); }); delete LAYER_DOM[l.id]; }); }
+function navForgetFrames(frames) {
+  const keep = function (l) { return !frames.has(l.f); };
+  const prune = function (ls) {
+    const gone = ls.filter(function (l) { return !keep(l); });
+    if (!gone.length) return ls;
+    navDrop(gone);
+    return ls.filter(keep);
+  };
+  Object.keys(NAV.st).forEach(function (c) { NAV.st[c] = prune(NAV.st[c]); });
+  Object.keys(NAV.fwd).forEach(function (c) { NAV.fwd[c] = NAV.fwd[c].filter(keep); });
+  Object.keys(NAV.kept).forEach(function (c) {
+    NAV.kept[c] = NAV.kept[c].map(function (x) { return { st: prune(x.st), fwd: x.fwd.filter(keep) }; })
+      .filter(function (x) { return x.st.length; });
+  });
+  Object.keys(NAV.on).forEach(function (c) { NAV.on[c] = NAV.on[c].filter(function (f) { return !frames.has(f); }); });
+}
 
 /* ───────── 三个动作 ─────────
    open：压进生效目标的栈（目标是触发元素的容器或它的祖先 ⇔ 盖住了触发处 ⇔ 有返回）；目标不在祖先链上 = 从外面切换这个容器（换掉它的栈，没有返回）。
@@ -161,7 +177,12 @@ function navCoverKept(c, k, f, a, then) {
    切走的栈是兄弟，不销毁（navHide）：隐藏 + inert 留在 DOM 里，数据变了记成过期，再切回来（同一个底层）时原样回来——滚动位置、展开状态、输入框里的东西都在。
    能覆盖的容器底层也被换掉（再关就回到底层），它的栈不留。before：在离开检查之后、换栈之前做的事（换空间） */
 function navSwitchC(c, f, a, then, force, before) {
-  const k = force || before ? -1 : navKeptAt(c, f);
+  if (c === ctPages()) {
+    const normalized = ENGINE_PARTS.normalizePage?.(f, a?.p) || f;
+    if (normalized !== f) { f = normalized; a = {}; }
+  }
+  const mainPage = c === ctPages() && ENGINE_PARTS.mainPage?.(f);
+  const k = force || before || mainPage ? -1 : navKeptAt(c, f);
   if (k >= 0) { navCoverKept(c, k, f, a, then); return; }
   const own = navIdsFrom(c, 0), dirty = !force && navEls(own).some(leaveDirty);
   (force ? function (ids, fn) { fn(); } : navLeave)(own.concat(navCoveringIds(c)), function () {   /* force：程序里的切换（没有触发元素，比如保存之后跳转），不问 */

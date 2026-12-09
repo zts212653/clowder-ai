@@ -13,7 +13,12 @@ import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import { resolveLocalFile } from './local-file-source.js';
 import { resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
-import { getWorktreeRoot, listWorkspaceRootEntries, WorkspaceSecurityError } from './workspace-security.js';
+import {
+  createWorkspaceRootRead,
+  getWorktreeRoot,
+  listWorkspaceRootEntries,
+  WorkspaceSecurityError,
+} from './workspace-security.js';
 
 /** The notification and the catalogue share syntax admission. Only the catalogue resolves local files. */
 export function workspaceDeliveryLinks(message: Pick<StoredMessage, 'catId' | 'content'>) {
@@ -37,12 +42,13 @@ export function workspaceDeliveryLinks(message: Pick<StoredMessage, 'catId' | 'c
 
 /** Project a chat delivery without copying bytes or claiming a version of a mutable workspace file. */
 export function createWorkspaceLinkArtifactReader(userId: string) {
+  const rootRead = createWorkspaceRootRead();
   let roots: ReturnType<typeof listWorkspaceRootEntries> | undefined;
   const rootsById = new Map<string, Promise<string>>();
   const resolve = async (candidate: string | WorkspaceContentLocator) => {
     let locator: WorkspaceContentLocator;
     if (typeof candidate === 'string') {
-      roots ??= listWorkspaceRootEntries();
+      roots ??= listWorkspaceRootEntries(undefined, rootRead);
       const target = await resolveWorkspaceAbsolutePath(candidate, undefined, await roots);
       if (target.kind !== 'file') return;
       locator = target;
@@ -51,7 +57,7 @@ export function createWorkspaceLinkArtifactReader(userId: string) {
     }
     let root = rootsById.get(locator.worktreeId);
     if (!root) {
-      root = getWorktreeRoot(locator.worktreeId);
+      root = getWorktreeRoot(locator.worktreeId, undefined, rootRead);
       rootsById.set(locator.worktreeId, root);
     }
     const file = await resolveLocalFile(await root, locator.path);

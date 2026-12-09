@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const source = readFileSync('public/pdl-app/sidebar.js', 'utf8');
 const thread = { id: 'thread_qa_search', title: 'F042 旧会话缓存校验', projectPath: 'C:/qa/project' };
-const match = runInNewContext(`${source}\nsidebarMatch;`, {
+const match = runInNewContext(`${source}\n(thread, query) => sidebarSearchCriteria(query).matches(thread);`, {
   chatDataSnapshot: { project: { board: { items: [{ id: 'work-item', tags: ['f 0042'] }] } } },
 }) as (candidate: typeof thread & { backlogItemId?: string }, query: string) => boolean;
 

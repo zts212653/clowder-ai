@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { pluginMcpEnvironment } from '../../../../../../../config/capabilities/plugin-mcp-environment.js';
 import { findMonorepoRoot } from '../../../../../../../utils/monorepo-root.js';
-import { resolveProviderMcpConfig } from '../../provider-mcp-config.js';
+import { resolveProviderMcpConfigResolution } from '../../provider-mcp-config.js';
 import { prepareAgyNativeCredentialFile } from '../agy-native-credential-file.js';
 import type { AgyNativeLaunchInput } from '../agy-native-launch.js';
 import { materializeAgyNativeMcpConfig } from '../agy-native-mcp-config.js';
@@ -30,9 +30,9 @@ export async function materializeAgyLaunchMcp(
   const ordinary = input.options?.toolExecutionPolicy?.mode !== 'read_only';
   const credential = ordinary && callbackEnv ? prepareAgyNativeCredentialFile(home, callbackEnv) : undefined;
   try {
-    const resolvedServers =
+    const resolved =
       ordinary && credential
-        ? await resolveProviderMcpConfig({
+        ? await resolveProviderMcpConfigResolution({
             callbackEnv: { ...callbackEnv, CAT_CAFE_CAT_ID: input.catId },
             workingDirectory: input.workspace,
             mcpServerPath: join(runtimeRoot, 'packages/mcp-server/dist/index.js'),
@@ -43,8 +43,8 @@ export async function materializeAgyLaunchMcp(
     materializeAgyNativeMcpConfig({
       profileHome: home,
       runtimeRoot,
-      serverNames: resolvedServers ? Object.keys(resolvedServers) : [],
-      ...(resolvedServers ? { resolvedServers } : {}),
+      serverNames: resolved ? Object.keys(resolved.servers) : [],
+      ...(resolved ? { resolvedServers: resolved.servers, pluginServerNames: resolved.pluginSourceServerNames } : {}),
       ...(credential ? { callback: { apiUrl: credential.apiUrl, credentialFile: credential.path } } : {}),
     });
     return credential?.dispose;

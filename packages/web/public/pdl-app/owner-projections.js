@@ -1913,8 +1913,7 @@
   }
   function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {
     const m = CS.m,
-      // 会议 has no reader yet (the theme shows it as not connected): it reads as an empty category, not a failure.
-      cat = !browsing && raw.detail ? raw.detail.family : m.cat,
+      cat = !browsing && raw.detail ? raw.detail.family : Object.hasOwn(raw.reads, m.cat) ? m.cat : 'person',
       read = raw.reads[cat] ?? {},
       page = read.data,
       entries = page?.entries ?? page?.events ?? [],
@@ -2079,7 +2078,7 @@
     const counts = Object.fromEntries(
       Object.keys(paths).map((family) => {
         const read = raw.reads[family];
-        if (!read?.data || read.error) return [family, null];
+        if (!read?.data || read.error || read.loading) return [family, null];
         const n = (read.data.entries ?? read.data.events ?? []).length;
         return [family, read.data.meta?.hasMore ? String(n) + '+' : n];
       }),
@@ -2104,7 +2103,7 @@
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:
-        selected && !matches ? (raw.error ? 'error' : 'loading') : read.loading ? 'loading' : read.error ? 'error' : '',
+        selected && !matches ? (raw.error ? 'error' : 'loading') : read.error ? 'error' : read.loading ? 'loading' : '',
       cats: Object.keys(paths).map((v) => ({
         v,
         active: cat === v,
