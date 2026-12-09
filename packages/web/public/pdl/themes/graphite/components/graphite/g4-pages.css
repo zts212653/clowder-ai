@@ -79,7 +79,8 @@
 :root[data-look="graphite"] .toolbar .select { background: none; box-shadow: none; color: var(--fg-muted); }
 :root[data-look="graphite"] .toolbar .select:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--bg-hover); color: var(--fg); }
 /* 排在工具行最前面的那个下拉：没有底色之后，它的字要和上面的标题对齐（内边距让到外面去） */
-:root[data-look="graphite"] .toolbar > .select-wrap:first-child > .select { margin-inline-start: -9px; }
+/* （下拉自己限宽「不超过外面那一层」，而外面那一层的宽度已经被这 9 收窄了：把限宽放回去，不然最长的那个选项会被截成省略号） */
+:root[data-look="graphite"] .toolbar > .select-wrap:first-child > .select { margin-inline-start: -9px; max-inline-size: calc(100% + 9px); }
 :root[data-look="graphite"] .toolbar > .select-wrap { flex-shrink: 0; }   /* 放不下就让后面的按钮换行，不把下拉里的字挤成省略号 */
 /* 小按钮：12、26 高 */
 :root[data-look="graphite"] .btn.btn-sm:not(.btn-icon) { font-size: var(--fs-s); height: 26px; }
@@ -155,6 +156,20 @@
 :root[data-look="graphite"] .yn-empty-foot { padding: 0; margin-inline: -8px; }
 :root[data-look="graphite"] .yn-empty-manage { width: 100%; font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
 :root[data-look="graphite"] .yn-empty-manage > .ic { width: 16px; height: 16px; color: var(--fg-muted); }
+/* 面板里的列表：行自己有 6 的内边距（指到时那块底色比内容宽出一圈），整组往外让出这 6——行里第一样东西
+   （头像、标题）落在面板内容的左边线上，和上面的筛选、搜索框、小标签对齐。文件树按层级缩进，不在此列 */
+.g-shell aside.panel.ws .panel-body .group.lr-list:not(:has(> .lr[data-layout="tree"])) { margin-inline: -6px; }
+.g-shell aside.panel.ws .panel-body :is(.group, #yn-sec-standby) .group.lr-list { margin-inline: 0; }   /* 套在行里的列表；没回传猫粮的账号是一排小卡片，不是行 */
+/* 行首是个小东西的（任务的状态、看板的点、信号的勾选框）：那一格固定 28 宽、东西摆在中间，比左边线缩进一截。
+   让这一格贴着里面的东西，它的左边就是左边线；同一张列表里行首都是同一种东西，标题仍然上下对齐 */
+.g-shell aside.panel.ws .panel-body .lr-lead:has(> :is(.tk-st, .dot, .status-dot, .cafe-check, .vw-meta)) { inline-size: auto; min-inline-size: 0; }
+/* 默认主题给几块面板（猫粮、管理工具）的小标签、小节标题、说明各加了 2 的缩进；工具条最前面那个选项目的按钮自己有 8 的内边距。
+   都收掉，落回同一条左边线 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body :is(.section-head, .vw-label, .lr-section-label) { padding-inline: 0; }
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .vw-para { margin-inline: 0; }
+.g-shell aside.panel.ws .panel-body .toolbar > .target:first-child { margin-inline-start: calc(-1 * var(--sp-s)); }
+/* 各账号的猫粮：这张列表在默认主题里垫着一块底、描着边。和别的面板一样平铺 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body [data-view="ynOpsQuota"] .group.lr-list { background: none; box-shadow: none; border-radius: 0; }
 /* 猫粮面板里的图：柱子和比例条是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明）。
    「高频工具」的图例写着「蓝 原生 / 黄 扩展」，条和「原生」的标记都得真是蓝的 */
 .g-shell :is(.group.bars, #yn-sec-top-tools) { --yn-blue: var(--g-chart-blue); }
