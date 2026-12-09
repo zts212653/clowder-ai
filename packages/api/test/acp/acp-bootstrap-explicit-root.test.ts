@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -40,7 +40,7 @@ test(
       const result = inspectAcpBootstrapDirectory(resolveAcpBootstrapRoot());
       assert.equal(result.ok, false, 'explicit selection cannot choose a safe but different ProgramData root');
       assert.match(result.error, /permits unsafe directory replacement/);
-      assert.ok(result.error.includes(process.env.TEMP));
+      assert.ok(result.error.includes(`${realpathSync.native(process.env.TEMP)} allows `), result.error);
       assert.equal(existsSync(join(parent, 'ClowderAI')), false);
     } finally {
       for (const [key, value] of Object.entries(saved)) {

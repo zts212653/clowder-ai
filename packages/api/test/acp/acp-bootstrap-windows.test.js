@@ -260,7 +260,10 @@ describe('native Windows ACP bootstrap privacy', { skip: process.platform !== 'w
     );
     assert.throws(
       () => resolveAcpBootstrapCwd(project, 'unsafe-parent', root),
-      (error) => /unsafe directory replacement/.test(error.message) && error.message.includes(parent),
+      (error) =>
+        error.code === 'PARENT_REPLACEMENT' &&
+        /unsafe directory replacement/.test(error.message) &&
+        realpathSync.native(error.path) === realpathSync.native(parent),
     );
     assert.equal(existsSync(root), false);
   });

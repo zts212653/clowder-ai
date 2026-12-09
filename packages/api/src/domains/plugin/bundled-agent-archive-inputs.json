@@ -541,15 +541,15 @@
     {
       "packageName": "@clowder-ai/agent-claude-code",
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.11",
-      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.11.tgz",
-      "sha256": "9e53d5f8ac8acbe8e744274c1f3e7b6e477daed4ccfc8cfafb976929348c000f",
-      "sri": "sha512-gB+iePwbBSW/GntY61//X9Ascq1iohQ1asuQxafOlOj+L8sYprWx0RmTpUNAlYWwYDa/Bj+yQTSnk8mW+AulcQ==",
-      "contentSri": "sha512-kAzs9YgOzzjt9zZVfLfIEgvHWcezS4eQknmE8GzA3vQntCa2eMFmaINSCoNrLfusqqQTyOaTMQK60bospIzv2g==",
-      "size": 790950,
+      "version": "0.2.0-alpha.12",
+      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.12.tgz",
+      "sha256": "656126f029725a167e54f90ecf8b4d6502816b7eb1908b1a2e2a7bd6c23adabc",
+      "sri": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "contentSri": "sha512-ttrjnvrAPsb1YyXH3D7qaIodliuu4aFhqx3Vn0MiSIH87hCIIWex+CwuFAJJAJqsjx7LeRSyTU3KeHq3z221iw==",
+      "size": 791635,
       "manifest": {
         "pluginId": "official.agent-claude-code",
-        "version": "0.2.0-alpha.11",
+        "version": "0.2.0-alpha.12",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Claude Code",
         "icon": {
@@ -1115,6 +1115,7 @@
               "cancel",
               "release",
               "catalog",
+              "runIsolatedText",
               "input",
               "inspectInput",
               "fork",
@@ -1138,6 +1139,10 @@
             "capabilities": {
               "initialReadReceipt": true,
               "providerSummary": true,
+              "isolatedText": true,
+              "isolatedTextAuth": {
+                "protocol": "anthropic"
+              },
               "mcp": {
                 "schemaDelivery": "native-deferred"
               }
