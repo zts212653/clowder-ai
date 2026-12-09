@@ -47,8 +47,14 @@
 .ws-chip-t[data-k="git"] > .ws-chip-l { max-inline-size: none; }
 [data-view="ws.git"] .vw-label:has(> svg[data-i="branch"]) { display: inline-flex; align-items: center; gap: var(--sp-xs); }
 [data-view="replay.body"] #theater { padding-block-end: max(var(--sp-xl), 72px); }
-[data-view="cafe.ws.team"] .ws-dhead:has(> .ws-acts > .btn-icon:only-child) { flex-wrap: nowrap; }
-[data-view="cafe.ws.team"] .ws-dhead:has(> .ws-acts > .btn-icon:only-child) > .grow { min-inline-size: 0; }
+.panel.ws [data-view="cafe.memory"] > .toolbar > .seg { flex-wrap: wrap; }
+.panel.ws [data-view="cafe.memory"] > .toolbar > .seg > button { flex: none; white-space: nowrap; }
+.panel.ws [data-view="cafe.ws.team"] > .ws-dhead { flex-wrap: nowrap; }
+.panel.ws [data-view="cafe.ws.team"] > .ws-dhead > .grow { min-inline-size: 0; }
+.panel.ws [data-view="cafe.ws.team"] > .ws-dhead > .ws-acts { flex: none; margin-inline-start: auto; }
+.panel.ws [data-view="ws.board"] .toolbar:has(> [data-path="ws.zoomBy"]) { column-gap: var(--sp-xs); }
+.panel.ws [data-view="ws.board"] .toolbar:has(> [data-path="ws.zoomBy"]) > .vw-label { order: 1; flex: 0 0 100%; }
+.panel.ws [data-view="ws.board"] .toolbar > [data-path="ws.zoomBy"] { flex: none; white-space: nowrap; }
 #workspace-roots { flex-wrap: nowrap; min-width: 0; }
 #workspace-roots > .btn { flex: none; }
 #workspace-roots > .target { flex: 1 1 auto; min-width: 0; }

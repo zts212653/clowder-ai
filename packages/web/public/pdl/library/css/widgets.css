@@ -73,8 +73,7 @@
 .g-node.bubble circle { fill: var(--bg-field); stroke: var(--fg-muted); stroke-width: 1.5; }
 .g-node.bubble.hub circle { fill: var(--bg-selected); stroke: var(--fg-strong); }
 .g-node.bubble:hover circle { stroke: var(--fg-strong); }
-.g-legend { white-space: normal; }   /* 图例是一句话，窄的面板里换行，不伸出面板 */
-.g-legend > span + span { margin-left: var(--sp-xs); }
+.g-legend { display: flex; flex-wrap: wrap; column-gap: var(--sp-xs); white-space: normal; }   /* 窄的面板里图例按项换行 */
 .g-legend .dot { margin-right: var(--sp-hair); }
 /* 柱状图 */
 .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--sp-s); align-items: end; height: calc(3 * var(--row-h-1)); padding: var(--sp-m) var(--sp-m) var(--sp-s); }
