@@ -339,7 +339,17 @@ describe('generic page: full layout contract across all PDL containers', () => {
         reopened.getBoundingClientRect = () => {
           const left = 12 + Number.parseFloat(reopened.style.getPropertyValue('--drag-x'));
           const top = 12 + Number.parseFloat(reopened.style.getPropertyValue('--drag-y'));
-          return { left, top, right: left + 80, bottom: top + 32, width: 80, height: 32, x: left, y: top, toJSON() {} } as DOMRect;
+          return {
+            left,
+            top,
+            right: left + 80,
+            bottom: top + 32,
+            width: 80,
+            height: 32,
+            x: left,
+            y: top,
+            toJSON() {},
+          } as DOMRect;
         };
         triggerResize(vwFull);
         expect(reopened.style.getPropertyValue('--drag-x')).toBe('170px');

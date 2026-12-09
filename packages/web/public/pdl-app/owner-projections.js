@@ -392,7 +392,10 @@
     const displayName = cat.nickname?.trim() || cat.displayName,
       breedLabel = cat.breedDisplayName ?? cat.displayName,
       model = cat.defaultModel;
-    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, projectMemberModelLabel(model)], displayName).join(' · ');
+    const secondary = dedupeSecondaryParts(
+      [breedLabel, cat.variantLabel, projectMemberModelLabel(model)],
+      displayName,
+    ).join(' · ');
     return { catId, displayName, secondaryLabel: secondary || null };
   }
   function toTeamMemberRow(candidate, cat) {
@@ -1351,7 +1354,17 @@
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
       { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, opsView === 'quota' ? data.threadId : '', rtView, rtTab, rtPage]),
+      key = JSON.stringify([
+        opsView,
+        obsV,
+        toolCat,
+        toolType,
+        toolRange,
+        opsView === 'quota' ? data.threadId : '',
+        rtView,
+        rtTab,
+        rtPage,
+      ]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -1583,18 +1596,17 @@
             review,
             archive,
             constrained: review || archive,
-            days: fillDays(usage.daily, 7, (date) => ({ date, total: { invocations: 0 }, cats: {} }))
-              .map((d) => ({
-                date: d.date,
-                invocations: d.total.invocations,
-                items: Object.entries(d.cats).map(([who, c]) => ({
-                  who,
-                  currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
-                  input: c.inputTokens,
-                  output: c.outputTokens,
-                  count: c.participations,
-                })),
+            days: fillDays(usage.daily, 7, (date) => ({ date, total: { invocations: 0 }, cats: {} })).map((d) => ({
+              date: d.date,
+              invocations: d.total.invocations,
+              items: Object.entries(d.cats).map(([who, c]) => ({
+                who,
+                currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
+                input: c.inputTokens,
+                output: c.outputTokens,
+                count: c.participations,
               })),
+            })),
             cats: data.cats.map((c) => member(c.id)),
             hasToolcat: !!toolCat,
             hasTooltype: !!toolType,
@@ -1611,8 +1623,9 @@
               mcpShare: pct(tools.summary.byCategory.mcp),
               skillShare: pct(tools.summary.byCategory.skill),
             },
-            bars: fillDays(tools.daily, Number(toolRange) || 7, (date) => ({ date, native: 0, mcp: 0, skill: 0 }))
-              .map((d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp })),
+            bars: fillDays(tools.daily, Number(toolRange) || 7, (date) => ({ date, native: 0, mcp: 0, skill: 0 })).map(
+              (d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp }),
+            ),
             tools: tools.topTools.map((t, i, list) => ({
               ...t,
               rank: list.slice(0, i + 1).filter((p) => p.category === t.category).length,
@@ -2424,12 +2437,15 @@
         total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
       const drift = report?.replayDrift;
       const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
-      const getMetric = (value) => Number.isFinite(value) ? value : '—';
+      const getMetric = (value) => (Number.isFinite(value) ? value : '—');
       result.status = {
         healthReport: report,
         healthUnavailable,
         readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
-        readyUsage: Number.isFinite(health?.searches) && Number.isFinite(health?.reflections) && Number.isFinite(health?.windowDays),
+        readyUsage:
+          Number.isFinite(health?.searches) &&
+          Number.isFinite(health?.reflections) &&
+          Number.isFinite(health?.windowDays),
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
@@ -2479,9 +2495,12 @@
         archivedCount: collections.filter((c) => c.status === 'archived').length,
         hitRate: getMetric(health?.searchHitRate),
         windowDays: getMetric(health?.windowDays),
-        replayDrift: drift?.available && Number.isFinite(drift.avgSimilarity)
-          ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
-          : drift?.available ? tc('memoryOwners.health.driftSamples', drift.sampleCount) : '—',
+        replayDrift:
+          drift?.available && Number.isFinite(drift.avgSimilarity)
+            ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
+            : drift?.available
+              ? tc('memoryOwners.health.driftSamples', drift.sampleCount)
+              : '—',
         searches: getMetric(health?.searches),
         reflections: getMetric(health?.reflections),
         flags: flags.data

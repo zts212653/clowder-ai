@@ -349,10 +349,16 @@ function reviewsModels() {
         : null;
     const thumb = w.type === 'image' ? w.sourceFacts.mediaUrl : cover?.image ? api.file(cover.image.url) : '';
     const ext = w.name.split('.').at(-1)?.toLowerCase();
-    const micro = w.type === 'pr' ? { label: 'PR', detail: w.ref }
-      : ext === 'md' || ext === 'mdx' ? { label: 'MD', detail: w.name }
-      : ext === 'ppt' || ext === 'pptx' ? { label: 'PPT', detail: w.name }
-      : ext === 'doc' || ext === 'docx' || ext === 'pdf' ? { label: ext === 'pdf' ? 'PDF' : 'DOC', detail: w.name } : null;
+    const micro =
+      w.type === 'pr'
+        ? { label: 'PR', detail: w.ref }
+        : ext === 'md' || ext === 'mdx'
+          ? { label: 'MD', detail: w.name }
+          : ext === 'ppt' || ext === 'pptx'
+            ? { label: 'PPT', detail: w.name }
+            : ext === 'doc' || ext === 'docx' || ext === 'pdf'
+              ? { label: ext === 'pdf' ? 'PDF' : 'DOC', detail: w.name }
+              : null;
     const pastedImage = w.type === 'image' && /^(图片|image)$/i.test(w.name.trim());
     return {
       id: workKey(w),
@@ -439,9 +445,12 @@ function reviewsModels() {
       findPartial: globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
       items,
       emptyThread: !globalScope && values.length === 0 && source.complete && !source.loading && !source.error,
-      filteredEmpty: values.length > 0 && items.length === 0 &&
+      filteredEmpty:
+        values.length > 0 &&
+        items.length === 0 &&
         (!!S.wkQ || reading.f !== 'all' || (globalScope && !!reading.cat)) &&
-        !source.loading && !(globalScope && source.loadingMore),
+        !source.loading &&
+        !(globalScope && source.loadingMore),
       scope: globalScope ? 'global' : 'thread',
       q: S.wkQ || '',
       layout: reading.view,
@@ -565,9 +574,7 @@ function reviewsModels() {
                     url: work.url || work.sourceFacts.prUrl,
                     ref: work.ref,
                     target: target,
-                    stateLabel: pullRequest
-                      ? pullRequest.state + (pullRequest.isDraft ? ' · Draft' : '')
-                      : '',
+                    stateLabel: pullRequest ? pullRequest.state + (pullRequest.isDraft ? ' · Draft' : '') : '',
                     headShaShort: pullRequest && pullRequest.headSha ? pullRequest.headSha.slice(0, 10) : '',
                     changes: changes,
                   };

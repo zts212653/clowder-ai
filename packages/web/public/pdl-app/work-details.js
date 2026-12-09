@@ -14,7 +14,14 @@ function workPrTarget(work) {
   };
 }
 function prTargetKey(target) {
-  return JSON.stringify([target.kind, target.v, target.repoFullName, target.prNumber, target.worktreeId, target.threadId]);
+  return JSON.stringify([
+    target.kind,
+    target.v,
+    target.repoFullName,
+    target.prNumber,
+    target.worktreeId,
+    target.threadId,
+  ]);
 }
 function prDiffFiles(data) {
   const patches = data.diff.split(/^diff --git /m).slice(1);

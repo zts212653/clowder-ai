@@ -297,7 +297,9 @@ it('changes only the selected route constraint after its real thread owner ackno
   const ops = projectOwner('ops', result.current, ui, fixtureData(), undefined).cafeWsOps;
   if (!('quota' in ops)) throw new Error('Expected quota view');
   expect(ops.quota.writing).toBe(true);
-  expect(ops.quota.days.map(({ date, invocations }: { date: string; invocations: number }) => [date, invocations])).toEqual([
+  expect(
+    ops.quota.days.map(({ date, invocations }: { date: string; invocations: number }) => [date, invocations]),
+  ).toEqual([
     ['2026-10-28', 0],
     ['2026-10-29', 0],
     ['2026-10-30', 0],
