@@ -31,7 +31,13 @@ const entry = (slotId, id, change = (found) => found) => {
 };
 
 // One sidebar: no rail. Its entries move into the sidebar, and settings gets a way back as its first row.
-const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }) => ({ ...rest, icon: 'left' }));
+// The way back runs graphite's own action (g1-return.js): it reopens the conversation that was open before
+// settings, where the default theme's space switch would land on the new-conversation page.
+const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }) => ({
+  ...rest,
+  icon: 'left',
+  open: { action: 'gReturn' },
+}));
 // Settings: the same entries under three headings (the default theme already names them: pdlDoc.heads.*),
 // what a person reaches for first on top and system configuration last. An entry the default theme adds later
 // lands at the end of the last group instead of disappearing.
@@ -152,7 +158,10 @@ const delta = {
     'rail.mark': slot('rail.mark', []),
     'rail.bottom': slot('rail.bottom', []),
     'nav.cafe': slot('nav.cafe', [
-      entry('nav.cafe', 'home'),
+      // The default theme opens this entry through an action, so nothing says which page it stands for and the row
+      // is never the current one. Keeping the page beside the action marks it on the new-conversation page;
+      // a click still runs the action (the engine takes the action first).
+      entry('nav.cafe', 'home', (found) => ({ ...found, open: { page: 'home', ...found.open } })),
       entry('rail.bottom', 'inbox'),
       entry('nav.cafe', 'works', ({ hidden: _hidden, ...rest }) => rest),
       entry('nav.cafe', 'memory'),

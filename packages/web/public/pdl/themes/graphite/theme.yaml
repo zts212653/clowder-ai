@@ -760,6 +760,7 @@ pdl:
           title: t:workbench.route.new
           icon: newchat
           open:
+            page: home
             action: newConversation
           essential: true
         - id: inbox
@@ -803,7 +804,7 @@ pdl:
         - id: cafe
           title: t:chat.sidebar.title
           open:
-            space: cafe
+            action: gReturn
           icon: left
         - id: "#team"
         - id: members

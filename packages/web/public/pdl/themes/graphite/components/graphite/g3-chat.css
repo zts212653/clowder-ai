@@ -58,5 +58,19 @@
 .g-shell .yn-pending-pill :is(.yn-stale-tag, .yn-stepper, .yn-decide-btn) { font-size: var(--fs-xs); }
 .g-shell .yn-pending-pill > .dot { background: var(--warn); }
 .g-shell .yn-decide-btn { background: none; box-shadow: none; color: var(--fg-strong); font-weight: 500; }
-/* 输入框窄的时候默认主题把项目名限在四分之一宽；石墨的工具行中间是空的，放得下就写全，真挤了它自己会省略 */
-.g-shell [data-cells="composer.bar"] [data-ckey="bar.proj"] > .target { max-width: none; }
+/* 输入框窄了怎么收，石墨自己定（上面几条，加 g2-shell 里 ≤640 的那一段）。默认主题另有一套按输入框自己的宽度收的
+   （@container composer：收间距、项目名限在四分之一宽、把「发给谁」的名字放出来、再窄就折行），两套叠在一起，
+   手机宽度的新对话页底栏会折成两行、发送键掉到左下角。这里给容器换一个名字，那一套就够不着；
+   新对话页原来就有的那一条（带 Git / 索引状态时，这两样折到第二行）照抄在下面 */
+.g-shell .composer { container: g-composer / inline-size; }
+@container g-composer (max-width: 480px) {
+  .g-shell [data-view="cafe.home"] [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"])) { flex-wrap: wrap; }
+  .g-shell [data-view="cafe.home"] [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))::after { content: ""; order: 1; flex-basis: 100%; }
+  .g-shell [data-view="cafe.home"] [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { order: 2; }
+}
+
+/* 消息正文：默认主题把它包进了文章用的那一层（.prose.vw-md），那一层自带一圈内边距、66 个字的宽度上限和文章的段距。
+   消息里不要这些：正文贴着气泡自己的边，多宽由消息这一列定，段和段之间用消息的间距。
+   对话流和回放里的每一条都在 .cafe-m 里；正文直接放在气泡、正文块、折叠块或系统消息那一行里（这几种外框见 library/message.js） */
+.g-shell .cafe-m :is(.cafe-m-in, .bubble, .cat-bubble, .msg-body, .fold-in, .cafe-sysc > .grow) > .vw-md { max-width: none; padding: 0; }
+.g-shell .cafe-m :is(.cafe-m-in, .bubble, .cat-bubble, .msg-body, .fold-in, .cafe-sysc > .grow) > .vw-md p:not(:last-child) { margin-block-end: var(--sp-s); }

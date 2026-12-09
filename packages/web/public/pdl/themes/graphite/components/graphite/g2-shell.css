@@ -42,6 +42,32 @@
 /* 筛选条平时是空着的一段（悬停才出，见 g9-reveal.css），正好把上面的入口和下面的对话列表隔开。
    留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧） */
 .g-shell .cafe-navbar { padding-top: 4px; }
+/* 筛选条里的「标签」。默认主题把它从下拉菜单换成了带搜索的浮层：入口成了亮字的按钮、箭头在前，浮层有半个侧栏那么宽、
+   每行两行高、当前项前面打勾。石墨里它和旁边的「项目」是一对，还是下拉的样子——
+   入口：灰字、字在前、小箭头在后（尺寸照 .cafe-drop）；
+   浮层：照菜单的尺寸，192 宽、行高 31、当前项铺底加粗不打勾，「管理标签…」是最后一行；
+   搜索只在标签多到一屏放不下（八项起）时出现，已经在搜的时候不收回去 */
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"] { flex-direction: row-reverse; block-size: var(--ctl-s); padding: 0 var(--sp-s); gap: var(--sp-xs); border: 0; border-radius: var(--r-s); background: none; box-shadow: none; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"]:hover { background: none; color: var(--accent-fg); }
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"] > svg { inline-size: 12px; block-size: 12px; }
+/* （外框照默认主题给菜单的那一套写：同样的底、圆角、描边和模糊，两个下拉并排开看不出是两种东西） */
+:root[data-look="graphite"] [data-pop="navTags"] > .pop { inline-size: 192px; border-radius: 12px; background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 84%, transparent); box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong), var(--shadow-float); backdrop-filter: saturate(165%) blur(24px); }
+:root[data-look="graphite"] [data-pop="navTags"] .float-body { gap: 0; padding: 5px; }
+:root[data-look="graphite"] [data-pop="navTags"] .search { margin-block-end: 5px; }
+:root[data-look="graphite"] [data-pop="navTags"] .search > .input { block-size: 28px; font-size: var(--fs-m); }
+:root[data-look="graphite"] [data-pop="navTags"] .float-body:not(:has(.lr:nth-child(8))) > .search:has(> .input:placeholder-shown) { display: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-list { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-head { min-block-size: 31px; padding: 0 10px; border-radius: 7px; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-lead { display: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr::before { content: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-main { padding-inline-end: 0; }
+:root[data-look="graphite"] [data-pop="navTags"] :is(.lr-title, .toolbar > .btn) { line-height: 1.55; letter-spacing: -0.01em; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar { display: block; margin: 0; padding: 0; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar::before { content: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar > .btn.btn-sm { justify-content: flex-start; inline-size: 100%; block-size: 31px; padding: 0 10px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--fg); font-size: var(--fs-l); font-weight: 400; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar > .btn.btn-sm:hover { background: var(--bg-hover); color: var(--fg-strong); }
+/* 菜单里的当前项：铺底加粗就够了，后面不再打一个勾 */
+:root[data-look="graphite"] .menu .menu-current { display: none; }
 
 /* 分组标题（项目名）：和对话行一个量级，500；收起的那组退成次要墨色。下面不画横线 */
 .g-shell .nav .cafe-ghead > .cafe-gbtn { border-bottom: 0; }
@@ -69,16 +95,26 @@
 .g-shell .nav .cafe-trow .lr-aside-d { align-self: center; display: flex; align-items: center; height: auto; }
 .g-shell .nav .cafe-trow .lr-aside-b { line-height: 1; }
 .g-shell .nav .cafe-trow .lr-main { position: relative; }
-/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留）。选择器照着默认主题那条「副行单占一行」的写全，才盖得过它 */
-.g-shell .nav .cafe-trow > .lr-head > .lr-main > :is(.lr-sub, .yn-lr-sub) { display: none; }
+/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留）。
+   副行是默认主题对话行的第二行：谁在跑、参与的猫、几件事等着。默认主题给它写显示的规则有多长，这条就要比它更长——
+   所以挂在 :root 上写，不跟着它的写法一层一层对；它以后换结构、加长选择器，这条也还盖得住 */
+:root[data-look="graphite"] .g-shell .nav .cafe-trow :is(.lr-sub, .yn-lr-sub) { display: none; }
+/* 标题和行尾之间留 20px（行里的间距 12 + 标题右边的 8）。默认主题在窄侧栏里把两样都收掉了，标题会贴到行尾的字上 */
+.g-shell .nav .cafe-trow > .lr-head { column-gap: var(--lr-gap); }
+.g-shell .nav .cafe-trow > .lr-head > .lr-main { min-width: min(52px, 100%); padding-inline-end: var(--sp-s); }
 .g-shell .nav .cafe-trow .lr-aside-t { display: none; }
 /* 行尾：角标和操作叠在同一格里，谁出现谁占位（默认主题在窄侧栏里把它们上下叠成两层，那是给两行高的行用的）。
    时间不显示，所以平时这一格只有角标那么宽，没有角标就不占宽度，标题能写多长写多长；
    指到这一行、键盘走进这一行、或它的菜单开着时，操作出现、角标让位 */
-.g-shell .nav .cafe-trow .lr-aside { display: grid; align-items: center; justify-items: end; }
+/* （这一格先按一行字的高度立一条轨道、再在行里居中，角标在轨道里居中：和标题走的是同一套算法，
+   两者落在同一条中线上，不会因为各自取整差出一个像素） */
+.g-shell .nav .cafe-trow .lr-aside { display: grid; grid-template-rows: 1lh; align-content: center; align-items: center; justify-items: end; }
 .g-shell .nav .cafe-trow .lr-aside > * { grid-area: 1 / 1; }
 .g-shell .nav .cafe-trow .lr-aside-swap { min-height: 0; }
 .g-shell .nav .cafe-trow .lr-aside-swap > .lr-acts.swap { display: none; }
+/* 操作出现时往标题那边借 16px（标题和行尾之间本来留着 20）：这样只有长到离行尾不足 4px 的标题才会被截短，
+   其余的指上去不动；行尾的字比两个按钮宽的行（「@… 2」这种），这一格的宽度指不指都一样 */
+.g-shell .nav .cafe-trow .lr-aside-swap > .lr-acts.swap { margin-inline-start: -16px; }
 .g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-swap > .lr-acts.swap,
 .g-shell .nav .cafe-trow.tap-on .lr-aside-swap > .lr-acts.swap { display: flex; }
 .g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-b,

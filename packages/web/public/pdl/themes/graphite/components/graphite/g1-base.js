@@ -11,7 +11,12 @@ STYLE_DEFAULT.readSize = '14';
    只改「读出来是什么」，不碰存着的值：换回别的主题（会整页重新载入）时原样恢复 */
 bgUrl = function () { return ''; };
 Object.defineProperty(S, 'layout', { configurable: true, enumerable: true, get: function () { return 'three'; }, set: function () {} });
+/* 默认主题插进页面里的入口，名字在它登记的那一刻就取成了字（engine/pdl.js 的 inserts），那时石墨的文案还没叠上去，
+   之后再覆盖文案改不到它。成员页页头那个入口（默认主题叫「初次见面，组建你的猫猫小队」，石墨里是「组建小队」，
+   文案在 i18n 的 nativeSetup.title，对话框的标题用的是同一条）在启动时照覆盖后的文案重取一次 */
+const RETITLED = { 'members.detect': 'nativeSetup.title' };
 onStart('boot', function () {
   document.documentElement.setAttribute('data-look', 'graphite');
+  Object.keys(RETITLED).forEach(function (id) { const e = pdlEntry(id); if (e) e.title = tc(RETITLED[id]); });
   applyStyle();
 });

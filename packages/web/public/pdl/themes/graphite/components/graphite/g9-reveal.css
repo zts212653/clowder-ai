@@ -8,7 +8,8 @@
 
 @media (hover: hover) {
   /* ── 侧栏 ── */
-  /* 标题行上的「更多操作」（搜索是主操作，不藏）；分组 / 标签筛选（正在筛选时一直在）；
+  /* 标题行上的「更多操作」（搜索是主操作，不藏）；分组 / 标签筛选（正在筛选时一直在；「标签」的浮层开着时也在——
+     那个浮层画在侧栏外面，入口自己不带展开的标记，所以看的是浮层在不在）；
      展开着的分组的条数和箭头（折叠着的分组一直带着条数和箭头：不然看不出这一行是收起来的、里面还有东西） */
   .g-shell .nav-head > .btn:not([data-act="searchOpen"]),
   .g-shell .cafe-navbar,
@@ -17,6 +18,7 @@
   .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
   .g-shell .nav:hover .cafe-navbar,
   .g-shell .cafe-navbar:is(:focus-within, :has([aria-pressed="true"], [aria-expanded="true"])),
+  :root:has([data-pop="navTags"]) .g-shell .cafe-navbar,
   .g-shell .nav .cafe-ghead:is(:hover, :focus-within) :is(.c, .tw) { opacity: 1; }
 
   /* ── 对话 ── */
