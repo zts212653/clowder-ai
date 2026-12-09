@@ -32,13 +32,13 @@ import {
   type SkillConsumptionVerificationFailure,
   WORKSPACE_NAVIGATOR_CONSUMER_ID,
 } from '../domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { compareGitStatusEntries, GitStatusReadError, readGitStatus } from '../domains/workspace/git-status.js';
 import { invalidateGitWorktreeCache, probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
 import type { PullRequestChangesDependencies } from '../domains/workspace/pull-request-changes.js';
 import { canonicalLinkedRootId, readLinkedRootState } from '../domains/workspace/roots/workspace-linked-root-store.js';
 import { readWorkspaceFileMetadata } from '../domains/workspace/workspace-file-metadata.js';
 import { guessMime, readWorkspaceFilePreview } from '../domains/workspace/workspace-file-read.js';
-import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/workspace-link-artifact-cache.js';
 import type { WorkspaceNavigationEmitter } from '../domains/workspace/workspace-navigation-delivery.js';
 import {
   resolveWorkspacePathLinkHref,

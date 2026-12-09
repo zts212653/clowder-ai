@@ -11,8 +11,8 @@ import {
 } from '@cat-cafe/shared';
 import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
+import { resolveWorkspaceLinkArtifactCached } from './artifacts/workspace-link-artifact-cache.js';
 import { resolveLocalFile } from './local-file-source.js';
-import { resolveWorkspaceLinkArtifactCached } from './workspace-link-artifact-cache.js';
 import { normalizeWindowsDriveLinkPath, resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
 import {
   createWorkspaceRootRead,

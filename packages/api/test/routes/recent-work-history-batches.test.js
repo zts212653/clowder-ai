@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   invalidateWorkspaceLinkArtifactCache,
   resolveWorkspaceLinkArtifactCached,
-} from '../../dist/domains/workspace/workspace-link-artifact-cache.js';
+} from '../../dist/domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { invalidateRecentWorksViewCache, readRecentWorksView } from '../../dist/routes/recent-works-view.js';
 
 const owner = 'work-owner';

@@ -12,10 +12,10 @@ export { WorkspaceSecurityError } from './workspace-security-error.js';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { resolveStartupProjectRoot } from '../../utils/startup-root.js';
+import { invalidateWorkspaceLinkArtifactCache } from './artifacts/workspace-link-artifact-cache.js';
 import { invalidateGitWorktreeCache, readGitWorktreeList } from './git-worktree-probe.js';
 import { resolveCurrentWorkspaceContentRoot } from './roots/workspace-content-root-resolution.js';
 import { canonicalWorkspacePath } from './workspace-canonical-path.js';
-import { invalidateWorkspaceLinkArtifactCache } from './workspace-link-artifact-cache.js';
 import { canonicalWorkspaceIdentityRoot, resolveVerifiedScopedWorkspaceAlias } from './workspace-worktree-identity.js';
 
 const DENYLIST_PATTERNS = [/^\.env/, /\.pem$/, /\.key$/, /^id_rsa/];

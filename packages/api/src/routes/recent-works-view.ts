@@ -16,8 +16,8 @@ import {
   type IndependentWorkCataloguePort,
   withIndependentWorksRead,
 } from '../domains/collaborative-content/works/catalogue.js';
+import { workspaceLinkArtifactGeneration } from '../domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { gitWorktreeProbeCount } from '../domains/workspace/git-worktree-probe.js';
-import { workspaceLinkArtifactGeneration } from '../domains/workspace/workspace-link-artifact-cache.js';
 import {
   createWorkspaceRootRead,
   getWorktreeRoot,

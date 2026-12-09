@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { invalidateGitWorktreeCache } from '../domains/workspace/git-worktree-probe.js';
 import {
   connectWorkspaceRoot,
@@ -11,7 +12,6 @@ import {
   issueRootConnectionProof,
   verifyRootConnectionProof,
 } from '../domains/workspace/roots/workspace-root-proof.js';
-import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/workspace-link-artifact-cache.js';
 import { workspaceDirectHuman } from './workspace-direct-human.js';
 
 const operationId = z.string().min(1).max(256);

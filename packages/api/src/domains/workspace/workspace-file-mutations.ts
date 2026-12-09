@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { invalidateWorkspaceLinkArtifactCache } from './workspace-link-artifact-cache.js';
+import { invalidateWorkspaceLinkArtifactCache } from './artifacts/workspace-link-artifact-cache.js';
 import { serializeWorkspaceMutation } from './workspace-mutation-lock.js';
 
 export class WorkspaceMutationError extends Error {
