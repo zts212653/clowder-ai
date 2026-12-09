@@ -383,7 +383,8 @@ export async function readQuickStartRoleModels(body: string) {
     ? undefined
     : (selected?.serviceTiers ?? catalog?.serviceTiers ?? runtime.capabilities?.serviceTiers);
   const supportsFast = !!activeTiers?.includes('fast');
-  const serviceTier = sameBinding && !managed && (slot.serviceTier !== 'fast' || supportsFast) ? slot.serviceTier : undefined;
+  const serviceTier =
+    sameBinding && !managed && (slot.serviceTier !== 'fast' || supportsFast) ? slot.serviceTier : undefined;
   const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
