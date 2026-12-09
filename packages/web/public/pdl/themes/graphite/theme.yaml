@@ -75,6 +75,100 @@ pdl:
         path: cs.navFind
       demo:
         - act: searchOpen
+  rows:
+    signal.item:
+      layout: two
+      key: "@id"
+      lead:
+        - control:
+            type: check
+            variant: row
+            value: "@checked"
+            act: pick
+            args:
+              path: ws.sigSel
+              id: "@id"
+            label:
+              t: wsSignals.list.selectNamed
+              args:
+                - "@title"
+      title: "@title"
+      sub:
+        parts:
+          - parts:
+              - text: "@source"
+                when: "@source"
+              - lit: " · "
+                when: "@source"
+              - of: "@time"
+                fmt: stamp
+            sep: ""
+          - text: t:wsSignals.list.sub
+            when: "@note"
+          - text:
+              t: wsSignals.list.studyCountSuffix
+              args:
+                - "@study"
+            when: "@study"
+          - parts:
+              - parts:
+                  - " · "
+                  - of: "@st"
+                    map:
+                      inbox: t:wsSignals.inbox
+                      starred: t:threadRow.section.favorites
+                      read: t:wsSignals.read
+                      archived: t:workbench.signalState.archived
+                      _: "@st"
+                sep: ""
+            when: $.list.allStates
+        sep: ""
+      cols:
+        - w: auto
+          control:
+            type: more
+            args:
+              k: "@id"
+            items:
+              - label: t:wsSignals.markRead
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v: read
+              - label:
+                  of: "@starred"
+                  map:
+                    "true": t:workbench.star.true
+                    "false": t:wsSignals.starred
+                    _: "@starred"
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v:
+                    of: "@starred"
+                    map:
+                      "true": inbox
+                      "false": starred
+                      _: "@starred"
+              - label: t:wsSignals.archive
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v: archived
+        - v:
+            parts:
+              - T
+              - "@tier"
+            sep: ""
+          w: auto
+        - control: []
+      act: wsSub
+      args:
+        k: signals
+        v: "@id"
   views:
     chat.header:
       vm: ynChatHeader

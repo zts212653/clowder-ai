@@ -62,6 +62,15 @@
   .g-shell .nav-foot > .nav-item { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .nav:hover .nav-foot > .nav-item,
   .g-shell .nav-foot > .nav-item:is(:focus-visible, [aria-current]) { opacity: 1; }
+  /* ── 信号 ── 勾选框：指到这一行、键盘走进这一行、它已经勾上、或者列表里已经有勾上的，才出。「更多」：指到或走进这一行才出 */
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list :is(.cafe-check, .lr-col > .btn-icon) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr:is(:hover, :focus-within) :is(.cafe-check, .lr-col > .btn-icon),
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .cafe-check[aria-checked="true"],
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list:has(.cafe-check[aria-checked="true"]) .cafe-check,
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-col > .btn-icon[aria-expanded="true"] { opacity: 1; }
+  /* 信号源：每行的「抓取」指到或走进这一行才出，开关一直在 */
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .lr-ctl > .btn[data-act="wsFetch"] { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .lr:is(:hover, :focus-within) .lr-ctl > .btn[data-act="wsFetch"] { opacity: 1; }
   /* ── 工作台首页 ── */
   /* 入口只留图标和名字；那句说明指到这一行（或键盘走到它）时出现在行尾，位置一直留着 */
   :root[data-look="graphite"] .yn-empty-item .yn-empty-desc { opacity: 0; transition: opacity var(--dur-fast); }

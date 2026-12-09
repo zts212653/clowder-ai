@@ -93,9 +93,28 @@ const chatHeader = () => {
   bar.items.splice(at, 0, { ...crumb, when: '!$.projectIndex.noProject' });
   return view;
 };
+// A signal's row reads: its title, then where it came from and when (12/03 16:00); its tier is a short mark at the
+// row's very end (T1), after the row's menu. The default row spells the tier out in the sub line and prints the timestamp as it is stored.
+const signalRow = () => {
+  const row = inline(base.rows['signal.item']);
+  const lead = row.sub?.parts?.[0];
+  if (!lead || !JSON.stringify(lead).includes('wsSignals.tier') || !Array.isArray(row.cols))
+    throw new Error("The default theme's signal.item row no longer starts its sub line with source, time and tier");
+  row.sub.parts[0] = {
+    parts: [
+      { text: '@source', when: '@source' },
+      { lit: ' · ', when: '@source' },
+      { of: '@time', fmt: 'stamp' },
+    ],
+    sep: '',
+  };
+  row.cols.splice(1, 0, { v: { parts: ['T', '@tier'], sep: '' }, w: 'auto' });
+  return row;
+};
 const palette = () => {
   const view = base.views['nav.find'];
-  if (!view || view.vm !== 'navFind') throw new Error("The default theme's nav.find view no longer reads the navFind view model");
+  if (!view || view.vm !== 'navFind')
+    throw new Error("The default theme's nav.find view no longer reads the navFind view model");
   return { vm: 'navFind', bare: true, blocks: [{ type: 'component', use: 'gPalette' }] };
 };
 const delta = {
@@ -106,6 +125,7 @@ const delta = {
     // component (g5-palette.js) that reads the same view model and adds what to offer before anything is typed.
     navFind: popup('navFind', { at: 'center' }),
   },
+  rows: { 'signal.item': signalRow() },
   views: {
     'chat.header': chatHeader(),
     'nav.find': palette(),
