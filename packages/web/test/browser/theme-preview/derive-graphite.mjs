@@ -93,11 +93,22 @@ const chatHeader = () => {
   bar.items.splice(at, 0, { ...crumb, when: '!$.projectIndex.noProject' });
   return view;
 };
+const palette = () => {
+  const view = base.views['nav.find'];
+  if (!view || view.vm !== 'navFind') throw new Error("The default theme's nav.find view no longer reads the navFind view model");
+  return { vm: 'navFind', bare: true, blocks: [{ type: 'component', use: 'gPalette' }] };
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
-  popups: { inbox: popup('inbox', { at: 'center', within: 'main', drag: false }) },
+  popups: {
+    inbox: popup('inbox', { at: 'center', within: 'main', drag: false }),
+    // Search is a command palette in graphite: the same popup, in the middle of the window. Its view is one
+    // component (g5-palette.js) that reads the same view model and adds what to offer before anything is typed.
+    navFind: popup('navFind', { at: 'center' }),
+  },
   views: {
     'chat.header': chatHeader(),
+    'nav.find': palette(),
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',

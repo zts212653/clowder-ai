@@ -54,5 +54,10 @@
     "theme": {
       "defaultReadSize": "15"
     }
+  },
+  "graphite": {
+    "palette": {
+      "find": "找对话，或者去哪儿"
+    }
   }
 }

@@ -16,5 +16,10 @@
     "theme": {
       "defaultReadSize": "15"
     }
+  },
+  "graphite": {
+    "palette": {
+      "find": "Find a conversation, or go somewhere"
+    }
   }
 }

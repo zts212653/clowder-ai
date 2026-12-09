@@ -1,0 +1,15 @@
+/* 石墨 · 命令面板：摆在窗口中间偏上，盖在页面上面。结构是 g5-palette.js 画的 */
+:root[data-look="graphite"] .pop-host[data-pop="navFind"] { padding-block-start: 16vh; }
+:root[data-look="graphite"] .g-pal { display: flex; flex-direction: column; inline-size: min(560px, calc(100vw - 32px)); max-block-size: 60vh; overflow: hidden; border-radius: 12px; background: var(--bg-raised); box-shadow: var(--shadow-float); }
+:root[data-look="graphite"] .g-pal-in { display: flex; align-items: center; gap: 10px; flex: none; block-size: 48px; padding-inline: 16px; color: var(--fg-muted); }
+:root[data-look="graphite"] .g-pal-in > input { flex: 1; min-inline-size: 0; block-size: 100%; border: 0; background: none; color: var(--fg); font: inherit; font-size: var(--fs-xl); outline: none; box-shadow: none; }
+:root[data-look="graphite"] .g-pal-in > input::placeholder { color: var(--fg-faint); }
+:root[data-look="graphite"] .g-pal-list { min-block-size: 0; overflow-y: auto; padding: 6px; border-block-start: 1px solid var(--line); }
+:root[data-look="graphite"] .g-pal-item { display: flex; align-items: center; gap: 10px; inline-size: 100%; block-size: 32px; padding-inline: 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: var(--fs-l); text-align: start; cursor: pointer; outline: none; box-shadow: none; }
+:root[data-look="graphite"] .g-pal-item > .ic { flex: none; color: var(--fg-muted); }
+:root[data-look="graphite"] .g-pal-item > .g-pal-t { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-look="graphite"] .g-pal-item > .g-pal-when { flex: none; color: var(--fg-muted); font-size: var(--fs-s); }
+/* 走到哪一项（鼠标或上下键），那一项垫一块底色——面板里不另画焦点环 */
+:root[data-look="graphite"] .g-pal-item:is(:hover, :focus, :focus-visible) { background: var(--bg-hover); outline: none; box-shadow: none; }
+:root[data-look="graphite"] .g-pal-sep { block-size: 1px; margin: 6px 10px; background: var(--line); }
+:root[data-look="graphite"] .g-pal-none { padding: 10px; color: var(--fg-muted); font-size: var(--fs-l); }

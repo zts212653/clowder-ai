@@ -61,6 +61,20 @@ pdl:
       demo:
         - act: inboxToggle
       within: main
+    navFind:
+      view: nav.find
+      when: cs.navFind
+      at: center
+      exit:
+        - outside
+        - esc
+        - pick
+      drag: false
+      close: close
+      closeArgs:
+        path: cs.navFind
+      demo:
+        - act: searchOpen
   views:
     chat.header:
       vm: ynChatHeader
@@ -234,6 +248,12 @@ pdl:
               label: 工作台
               act: wsReopen
               when: "!$.panelOpen"
+    nav.find:
+      vm: navFind
+      bare: true
+      blocks:
+        - type: component
+          use: gPalette
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:
