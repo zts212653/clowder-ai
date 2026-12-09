@@ -25,8 +25,11 @@ import {
   readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
+import { openDeclaredAgentConnection } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
+import { readWindowsJobNamesLinkedToSync } from '../../../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../../dist/utils/windows-job-owner.js';
 import { ensureCatRegistryPopulated } from '../../helpers/agent-registry-helpers.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
@@ -1396,6 +1399,57 @@ test('declared detect excludes ambient runtime options and observes caller abort
   queueMicrotask(() => controller.abort());
   await assert.rejects(pending, { name: 'AbortError' });
 });
+
+test(
+  'a retired Windows diagnostic launch clears its unlinked Job owner record',
+  { skip: process.platform !== 'win32', timeout: 45_000 },
+  async (t) => {
+    const root = await createAgentLaunchHome();
+    const dataDir = join(root, 'data');
+    const previousDataDir = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataDir;
+    t.after(async () => {
+      if (previousDataDir === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataDir;
+      await rm(root, { recursive: true, force: true });
+    });
+    await writeFile(join(root, 'diagnostic.mjs'), 'console.log("fixture diagnostic ready"); process.stdin.resume();');
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      id: 'fixture-diagnostic',
+      action: 'openSession',
+      diagnosticOnly: true,
+      cwd: 'privateHome',
+      transport: 'stdio',
+      args: [],
+      executable: { source: 'packageNode', command: 'diagnostic.mjs', nativeInput: {} },
+    });
+    const invocationId = 'fixture-diagnostic';
+    const child = await openDeclaredAgentConnection(
+      { plan, packageRoot: root },
+      {
+        invocationId,
+        cwd: root,
+        args: [],
+        env: {},
+        signal: t.signal,
+        async assertCurrent() {},
+      },
+    );
+    const owner = await (async () => {
+      const output = await child.stdout[Symbol.asyncIterator]().next();
+      assert.equal(output.done, false);
+      assert.equal(Buffer.from(output.value).toString().trim(), 'fixture diagnostic ready');
+      assert.deepEqual(readWindowsJobNamesLinkedToSync(invocationId, dataDir), []);
+      const { records, invalidPaths } = await readWindowsJobOwnerRecords(dataDir);
+      assert.deepEqual(invalidPaths, []);
+      assert.equal(records.length, 1);
+      assert.equal((await queryWindowsJobStopEvidence(records[0])).verdict, 'present');
+      return records[0];
+    })().finally(() => child.terminate());
+    assert.equal((await queryWindowsJobStopEvidence(owner)).verdict, 'absent');
+    assert.deepEqual(await readWindowsJobOwnerRecords(dataDir), { records: [], invalidPaths: [] });
+  },
+);
 
 test('a signed history plan projects only one physical database into its private helper', async (t) => {
   await ensureCatRegistryPopulated();

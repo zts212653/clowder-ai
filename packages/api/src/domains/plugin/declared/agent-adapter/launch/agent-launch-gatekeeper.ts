@@ -15,7 +15,7 @@ import { parseShimFile } from '../../../../../utils/cli-spawn-win.js';
 import { startCliSessionSpan } from '../../../../../utils/native-cli/cli-session-span.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
-import type { WindowsJobOwnerRecord } from '../../../../../utils/windows-job-owner.js';
+import { clearWindowsJobOwner, type WindowsJobOwnerRecord } from '../../../../../utils/windows-job-owner.js';
 import {
   prepareWindowsProviderHost,
   windowsProviderHostScopeFor,
@@ -534,6 +534,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         await preparedHelper?.dispose?.();
         if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
+        if (windows && plan.diagnosticOnly && host && !host.linkedExecution) clearWindowsJobOwner(host.job.path);
         cliSpan?.end();
         scope.onRetired?.();
       })().catch((error) => {
