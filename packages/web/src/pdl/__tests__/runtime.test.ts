@@ -1839,8 +1839,7 @@ describe('unmodified runtime and project chat bindings', () => {
       const tip = w.document.querySelector('.ui-tip');
       const hidePopover = vi.spyOn(tip, 'hidePopover');
       const anchor = tip.style.getPropertyValue('--u-anchor');
-      const finishFrame = () =>
-        new Promise<void>((resolve) => w.requestAnimationFrame(() => w.setTimeout(resolve, 0)));
+      const finishFrame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => w.setTimeout(resolve, 0)));
 
       trigger.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
       expect(tip.classList.contains('on')).toBe(false);
