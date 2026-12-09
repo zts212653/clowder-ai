@@ -9323,7 +9323,7 @@ pdl:
                   map:
                     retired: past
                     _: ""
-              row: memory.ownerItem
+              row: memory.item
               next:
                 key: cafeMem
                 act: set
@@ -9337,60 +9337,78 @@ pdl:
                       meeting: false
                       _: true
               empty:
-                of: $.q
+                of: $.all.cat
                 map:
-                  "":
-                    of: $.all.cat
+                  taste:
+                    of: $.all.tasteUnpublished
                     map:
-                      taste:
-                        of: $.all.tasteUnpublished
+                      "true": t:memory.tasteNotPublished
+                      _:
+                        t: chat.memoryEmpty.taste
+                        args:
+                          - t:memoryOwners.category.taste
+                  profile:
+                    t: chat.memoryEmpty.taste
+                    args:
+                      - of: $.all.cat
                         map:
-                          "true": t:memory.tasteNotPublished
-                          _:
-                            t: chat.memoryEmpty.taste
-                            args:
-                              - t:memoryOwners.category.taste
-                      profile:
-                        t: chat.memoryEmpty.taste
-                        args:
-                          - of: $.all.cat
-                            map:
-                              taste: t:memoryOwners.category.taste
-                              profile: t:memoryOwners.layer.primer
-                              person: t:memoryOwners.category.person
-                              entity: t:memoryOwners.category.entity
-                              event: t:settingsUi.contribution.kind.events
-                              meeting: t:memoryOwners.category.meeting
-                              _: $.all.cat
-                      person: t:memoryOwners.personEmpty
-                      entity:
-                        t: chat.memoryEmpty.taste
-                        args:
-                          - of: $.all.cat
-                            map:
-                              taste: t:memoryOwners.category.taste
-                              profile: t:memoryOwners.layer.primer
-                              person: t:memoryOwners.category.person
-                              entity: t:memoryOwners.category.entity
-                              event: t:settingsUi.contribution.kind.events
-                              meeting: t:memoryOwners.category.meeting
-                              _: $.all.cat
-                      event: t:memoryOwners.eventEmpty
-                      meeting:
-                        t: memory.meetingsMissing
-                        args:
-                          - of: $.all.cat
-                            map:
-                              taste: t:memoryOwners.category.taste
-                              profile: t:memoryOwners.layer.primer
-                              person: t:memoryOwners.category.person
-                              entity: t:memoryOwners.category.entity
-                              event: t:settingsUi.contribution.kind.events
-                              meeting: t:memoryOwners.category.meeting
-                              _: $.all.cat
-                      _: $.all.cat
-                  _: t:memoryOwners.noMatchingEntries
-              when: [$.all, "!$.all.emptyCard"]
+                          taste: t:memoryOwners.category.taste
+                          profile: t:memoryOwners.layer.primer
+                          person: t:memoryOwners.category.person
+                          entity: t:memoryOwners.category.entity
+                          event: t:settingsUi.contribution.kind.events
+                          meeting: t:memoryOwners.category.meeting
+                          _: $.all.cat
+                  person:
+                    t: chat.memoryEmpty.taste
+                    args:
+                      - of: $.all.cat
+                        map:
+                          taste: t:memoryOwners.category.taste
+                          profile: t:memoryOwners.layer.primer
+                          person: t:memoryOwners.category.person
+                          entity: t:memoryOwners.category.entity
+                          event: t:settingsUi.contribution.kind.events
+                          meeting: t:memoryOwners.category.meeting
+                          _: $.all.cat
+                  entity:
+                    t: chat.memoryEmpty.taste
+                    args:
+                      - of: $.all.cat
+                        map:
+                          taste: t:memoryOwners.category.taste
+                          profile: t:memoryOwners.layer.primer
+                          person: t:memoryOwners.category.person
+                          entity: t:memoryOwners.category.entity
+                          event: t:settingsUi.contribution.kind.events
+                          meeting: t:memoryOwners.category.meeting
+                          _: $.all.cat
+                  event:
+                    t: chat.memoryEmpty.taste
+                    args:
+                      - of: $.all.cat
+                        map:
+                          taste: t:memoryOwners.category.taste
+                          profile: t:memoryOwners.layer.primer
+                          person: t:memoryOwners.category.person
+                          entity: t:memoryOwners.category.entity
+                          event: t:settingsUi.contribution.kind.events
+                          meeting: t:memoryOwners.category.meeting
+                          _: $.all.cat
+                  meeting:
+                    t: memory.meetingsMissing
+                    args:
+                      - of: $.all.cat
+                        map:
+                          taste: t:memoryOwners.category.taste
+                          profile: t:memoryOwners.layer.primer
+                          person: t:memoryOwners.category.person
+                          entity: t:memoryOwners.category.entity
+                          event: t:settingsUi.contribution.kind.events
+                          meeting: t:memoryOwners.category.meeting
+                          _: $.all.cat
+                  _: $.all.cat
+              when: $.all
               load: $.all.load
               error:
                 of: $.all.cat
@@ -9401,38 +9419,6 @@ pdl:
                 act: cafeMemRetry
                 args:
                   v: eventsErr
-            - type: box
-              note: memory-empty-card
-              when: $.all.emptyCard
-              blocks:
-                - type: text
-                  variant: title
-                  text: $.all.emptyCard.title
-                - type: text
-                  variant: para
-                  text: $.all.emptyCard.body
-            - type: box
-              note: memory-profile-layers
-              when:
-                - $.all.profileLayers
-                - "!$.all.load"
-              blocks:
-                - type: each
-                  from: $.all.profileLayers
-                  blocks:
-                    - type: toolbar
-                      items:
-                        - type: text
-                          text: "@title"
-                          variant: meta
-                        - type: grow
-                        - type: text
-                          variant: meta
-                          text:
-                            of: "@configured"
-                            map:
-                              "true": t:memoryOwners.card.configured
-                              _: t:memoryOwners.card.unset
             - type: head
               variant: detail
               when: $.detail
@@ -14416,7 +14402,6 @@ pdl:
         act: matterRead
       blocks:
         - type: toolbar
-          note: memory-matter-create
           items:
             - type: button
               label: t:wsMem.allMemory
@@ -14424,12 +14409,19 @@ pdl:
               args:
                 id: ""
               when: $.detail
-            - type: grow
+            - type: search
+              id: matter-query
+              value: $.query
+              input: matterQuery
+              placeholder: t:memoryOwners.matter.search
               when: "!$.detail"
-            - type: button
-              icon: plus
-              label: t:memoryOwners.card.newMatter
-              act: matterSource
+            - type: input
+              add: true
+              id: matter-new-title
+              label: t:common.add
+              placeholder: t:hub.create.placeholder
+              go: matterSource
+              goLabel: t:common.add
               when: "!$.detail"
         - type: box
           load:
@@ -14451,32 +14443,27 @@ pdl:
                 "true": matterRetry
                 _: matterRead
           blocks: []
-        - type: box
-          load: $.load
+        - type: list
+          id: memory-matters
           when: "!$.detail"
-          blocks:
-            - type: empty
-              text: t:memoryOwners.matter.empty
-              when:
-                - "!$.load"
-                - of: $.items.length
-                  map: { "0": true, _: false }
-            - type: each
-              from: $.groups
-              blocks:
-                - type: text
-                  variant: meta
-                  text: "@title"
-                - type: list
-                  from: "@items"
-                  row: memory.ownerItem
-            - type: button
-              label: t:common.more
-              act: matterRead
-              args:
-                more: true
-              when: $.cursor
-              busy: $.loadingMore
+          from: $.items
+          row: memory.item
+          item:
+            key: "@matterId"
+            title: "@title"
+            sub: "@description"
+            act: matterOpen
+            args:
+              id: "@matterId"
+            state: "@status"
+          empty: t:memoryOwners.matter.empty
+          next:
+            key: memory-matters
+            act: matterRead
+            args:
+              more: true
+            when: $.cursor
+            busy: $.loadingMore
         - type: head
           variant: detail
           title: $.matter.title
@@ -32076,95 +32063,6 @@ pdl:
           when: "@time"
       act: "@act"
       args: "@args"
-    memory.ownerItem:
-      layout: two
-      key: "@key"
-      note: memory-card-head
-      title: "@title"
-      titleWrap: open
-      inline:
-        control:
-          type: status
-          text: "@card.label"
-          when: "@card.label"
-      act: "@act"
-      args: "@args"
-      moreAfter: true
-      more:
-        - type: box
-          note: memory-card-body
-          blocks:
-            - type: each
-              from: "@card.sections"
-              blocks:
-                - type: text
-                  variant: title
-                  text: "@title"
-                  when: "@title"
-                - type: text
-                  variant: para
-                  text: "@body"
-                  when: "@body"
-            - type: box
-              note: memory-card-quote
-              when: "@card.quotes"
-              blocks:
-                - type: each
-                  from: "@card.quotes"
-                  blocks:
-                    - type: text
-                      variant: para
-                      text: "@text"
-            - type: toolbar
-              when: "@card.tags"
-              items:
-                - type: each
-                  from: "@card.tags"
-                  control:
-                    type: chip
-                    label: "@label"
-            - type: text
-              variant: para
-              text: "@card.body"
-              when: "@card.body"
-            - type: box
-              note: memory-card-meta
-              blocks:
-                - type: text
-                  variant: meta
-                  parts:
-                    - who: "@card.cat"
-                      form: name
-                      when: "@card.cat"
-                    - lit: " · "
-                      when: ["@card.cat", "@card.meta"]
-                    - text: "@card.meta"
-                      when: "@card.meta"
-                    - lit: " · "
-                      when: ["@card.meta", "@card.time"]
-                    - lit: " · "
-                      when: ["@card.cat", "@card.time", "!@card.meta"]
-                    - text:
-                        of: "@card.time"
-                        fmt: at
-                      when: "@card.time"
-            - type: toolbar
-              items:
-                - type: each
-                  from: "@card.sources"
-                  control:
-                    type: button
-                    variant: meta
-                    label: "@title"
-                    act: msgJump
-                    args: "@args"
-                - type: grow
-                - type: button
-                  variant: meta
-                  label: t:memoryOwners.card.viewDetails
-                  act: memOpen
-                  when: "@owner"
-                  args: "@args"
     memory.item:
       layout: two
       key: "@key"

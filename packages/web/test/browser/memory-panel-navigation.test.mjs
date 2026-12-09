@@ -325,7 +325,7 @@ test(
             ? panel.locator(`[data-note="yn-memory-browse"] button[data-v="${family}|all"]`)
             : panel.locator(`[data-path="cs.m.cat"][data-v="${family}"]`);
         await category('profile').click();
-        const row = panel.locator('[data-note="memory-card-head"] [data-id="shared-profile"]');
+        const row = panel.locator('[data-act="memOpen"][data-id="shared-profile"]').first();
         await row.waitFor().catch(async (error) => {
           await page.screenshot({ path: path.join(evidence, 'failure.png') });
           await writeFile(path.join(evidence, 'panel.html'), await panel.innerHTML());
@@ -346,31 +346,33 @@ test(
         );
         await writeFile(path.join(evidence, 'card-before-check.html'), await panel.innerHTML());
         await page.screenshot({ path: path.join(evidence, 'card-before-check.png') });
-        await panel.getByText('已记录读取 7 次', { exact: false }).waitFor();
-        await panel.getByRole('button', { name: '共同背景原话', exact: true }).waitFor();
-        await panel.getByText('未设置', { exact: true }).first().waitFor();
-        await panel.getByText('技术与数学背景', { exact: true }).waitFor();
-        await page.screenshot({ path: path.join(evidence, 'profile-readable-card.png') });
-        for (const [family, text] of [
-          ['taste', '保留温暖的纸面'],
-          ['entity', '暖纸主题'],
-          ['event', '回到目标与事实，直接呈现原话和记忆内容。'],
-        ]) {
-          await category(family).click();
-          await panel.getByText(text, { exact: true }).waitFor();
-          if (family === 'event')
-            assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
-          if (candidate) {
-            const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
-            assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
-            assert.deepEqual(
-              await tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-pressed'))),
-              ['matters', 'person', 'profile', 'event', 'entity', 'taste'].map((name) =>
-                name === family ? 'true' : 'false',
-              ),
-            );
+        if (candidate) {
+          await panel.getByText('已记录读取 7 次', { exact: false }).waitFor();
+          await panel.getByRole('button', { name: '共同背景原话', exact: true }).waitFor();
+          await panel.getByText('未设置', { exact: true }).first().waitFor();
+          await panel.getByText('技术与数学背景', { exact: true }).waitFor();
+          await page.screenshot({ path: path.join(evidence, 'profile-readable-card.png') });
+          for (const [family, text] of [
+            ['taste', '保留温暖的纸面'],
+            ['entity', '暖纸主题'],
+            ['event', '回到目标与事实，直接呈现原话和记忆内容。'],
+          ]) {
+            await category(family).click();
+            await panel.getByText(text, { exact: true }).waitFor();
+            if (family === 'event')
+              assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
+            if (candidate) {
+              const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
+              assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
+              assert.deepEqual(
+                await tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-pressed'))),
+                ['matters', 'person', 'profile', 'event', 'entity', 'taste'].map((name) =>
+                  name === family ? 'true' : 'false',
+                ),
+              );
+            }
+            await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
           }
-          await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
         }
         if (candidate) {
           const counts = await panel.locator('[data-note="yn-memory-browse"] .c.num').allTextContents();
@@ -473,6 +475,7 @@ test(
           for (const entrance of [row, panel.getByRole('button', { name: '查看内容与出处', exact: true })]) {
             assert.equal(await entrance.getAttribute('data-act'), 'memOpen');
             await entrance.click();
+            await panel.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().waitFor();
             await panel.getByText(profileBody, { exact: true }).waitFor();
             await page.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().click();
             await row.waitFor();
@@ -483,7 +486,9 @@ test(
           window.originalMemoryChat = stream;
         });
         await category('profile').click();
-        await panel.getByRole('button', { name: '查看内容与出处', exact: true }).click();
+        if (candidate) await panel.getByRole('button', { name: '查看内容与出处', exact: true }).click();
+        else await row.click();
+        await panel.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().waitFor();
         await panel.getByText(profileBody, { exact: true }).waitFor();
         assert.ok(await page.evaluate(() => window.originalMemoryChat === document.getElementById('stream')));
         assert.ok(await page.locator('#stream').isVisible());
@@ -658,7 +663,7 @@ test(
         releaseScan();
         await page.waitForFunction(() => !projectMemory(undefined, true).cafeMemory.deferred);
         assert.equal(await panel.getByText('暂存的人物线索', { exact: true }).count(), 0);
-        await panel.getByText(/第三方熟人/).waitFor();
+        if (candidate) await panel.getByText(/第三方熟人/).waitFor();
         assert.equal(await panel.locator('[data-act="personDeferredMore"]').count(), 0);
         await page.screenshot({ path: path.join(evidence, 'deferred-empty.png') });
         scan = 'error';

@@ -4,17 +4,21 @@ tips_exempt: "2026-12-08: improves the existing six-category memory browser with
 
 # Readable memory cards
 
-Accepted-Source-Ref: thread_owned_bf1f19bea7aff55da109c160017920987c779cf1#0001796739181070-000118-12b9b4b5
-Accepted-Revision: 0001796739181070-000118-12b9b4b5
+Accepted-Source-Ref: thread_owned_bf1f19bea7aff55da109c160017920987c779cf1#0001796785621296-000080-9f2cca66
+Accepted-Revision: 0001796785621296-000080-9f2cca66
 Task: 0001796739304775-000120-4df3e953
 
 The operator accepted the six-category redesign and asked 砚砚 to implement it.
 The approved work is `work:7dee31545da991907c5b318ef33102c164f265ac140ff49f917482f153526a5a`, revision 1.
 The implementation handoff is message `0001796739347873-000122-93bc7629` in the same thread.
+The original design approval is message `0001796739181070-000118-12b9b4b5`.
+The operator's 2026-12-09 source-ownership correction is the accepted source above.
 
 Architecture cell: memory; owner-page-action
 Map delta: none
-Why: extend existing owner list projections and their native row template; retain the current owner services, visibility gates, actions and navigation stack.
+Why: extend existing owner data projections while retaining the current services,
+visibility gates, actions and navigation stack. Memory layouts belong to the
+independent Yuki's Nest source and release, rather than the bundled default theme.
 
 ## Behavior and package contract
 
@@ -24,7 +28,7 @@ memory browser. It hides idle empty deferred-person clues while preserving
 pending, failed and retained results. Person and event empty states explain
 their sources. One search field filters matters and the other memory categories.
 
-The companion Yuki's Nest 0.5.27 package places list/graph beside search and gives
+The companion Yuki's Nest 0.5.29 candidate places list/graph beside search and gives
 all six categories counted tabs, warm reading cards and responsive styles.
 Unknown counts stay unknown; incomplete pages show a lower bound such as `20+`.
 Counts describe the owner list scope (including retained archived records), not
@@ -39,14 +43,29 @@ visible page is grouped after authorization and retains the catalog's cursor/ord
 Callback directories keep their existing invocation-scoped grouping.
 
 Both owner-card detail entrances use the native `memOpen` action, which keeps
-the originating region and navigation stack. The companion theme leaves these
-current owner rows intact while retaining its older recall/search adapters.
+the originating region and navigation stack. The companion theme supplies its
+readable row while retaining native actions and its older recall/search adapters.
 
 The theme is developed and archived independently under
 `fix-workspace/themes/yukis-nest`; the frozen 0.5.26 archives remain unchanged.
-Import 0.5.27 together with this host change: its count/card bindings depend on
+Import the matching theme release with this host capability: its count/card bindings depend on
 the new projection. Existing imports remain compatible because the original
 generic row and owner action arguments are retained.
+
+## Theme source and release flow
+
+Develop layout, spacing, typography, surfaces and card templates in the local
+Yuki's Nest source. Its `views/memory-workbench.yaml` carries the memory view,
+matters view and readable row; the standalone ZIP must supply them without
+requiring edits to the Host's bundled default templates.
+
+The normal flow is local Yuki's Nest upgrade, reviewed release publication,
+then an explicit decision to adopt that released version as the Host default.
+The bundled `default` is a versioned release consumer. It is not the source for
+developing a new Yuki's Nest design. This PR leaves its template and CSS unchanged;
+it does not publish a release or upgrade the default. Necessary owner data,
+read-only preview, native interaction and generic localization contracts remain
+Host responsibilities.
 
 ## Source visibility and observations
 
