@@ -644,6 +644,9 @@
       "replayDrift": "重放漂移",
       "label": "失效链接",
       "value": "检索 {0} 次 · 反思 {1} 次 / {2} 天",
+      "indexUnavailable": "记忆索引服务暂时不可用。",
+      "driftSimilarity": "{0} 条样本 · 相似度 {1}%",
+      "driftSamples": "{0} 条样本",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {

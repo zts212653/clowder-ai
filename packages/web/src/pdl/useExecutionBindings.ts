@@ -57,6 +57,8 @@ export function useExecutionBindings(
     load: string;
     sessions: SessionSummary[];
     runs: InvocationTrajectorySummary[];
+    nextCursor?: string;
+    loadingMore?: boolean;
   }>({ threadId: '', load: 'loading', sessions: [], runs: [] });
   const [detail, setDetail] = useState<(InvocationDetailResponse & { timelineRows: InvocationTimelineRow[] }) | null>(
     null,
@@ -65,6 +67,7 @@ export function useExecutionBindings(
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState({ threadId: '', query: '', load: '', hits: [] as TranscriptHit[] });
   const detailRequest = useRef(0);
+  const pageRequest = useRef<AbortController>();
   const refresh = () => setGeneration((v) => v + 1);
   useEffect(() => {
     if (!needed) return; // Full trajectory and session state on appearance.
@@ -76,12 +79,19 @@ export function useExecutionBindings(
           request<{ sessions: SessionSummary[] }>(`/api/threads/${encodeURIComponent(threadId)}/sessions`, {
             signal: abort.signal,
           }),
-          request<{ invocations: InvocationTrajectorySummary[] }>(
-            `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=500`,
+          request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
+            `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`,
             { signal: abort.signal },
           ),
         ]);
-        if (!abort.signal.aborted) setRead({ threadId, load: '', sessions: sessions.sessions, runs: runs.invocations });
+        if (!abort.signal.aborted)
+          setRead({
+            threadId,
+            load: '',
+            sessions: sessions.sessions,
+            runs: runs.invocations,
+            nextCursor: runs.nextCursor,
+          });
       } catch {
         if (!abort.signal.aborted) setRead({ threadId, load: 'error', sessions: [], runs: [] });
       }
@@ -117,6 +127,8 @@ export function useExecutionBindings(
     poll();
     return () => {
       abort.abort();
+      pageRequest.current?.abort();
+      pageRequest.current = undefined;
       detailRequest.current++;
     };
   }, [needed, data.threadId, generation]);
@@ -199,6 +211,36 @@ export function useExecutionBindings(
       refresh();
       return true;
     }
+    if (name === 'execMore') {
+      if (!read.nextCursor || read.threadId !== data.threadId || pageRequest.current) return true;
+      const cursor = read.nextCursor;
+      const threadId = data.threadId;
+      const abort = new AbortController();
+      pageRequest.current = abort;
+      setRead((current) => ({ ...current, loadingMore: true }));
+      try {
+        const query = new URLSearchParams({ limit: '20', cursor });
+        const next = await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
+          `/api/threads/${encodeURIComponent(threadId)}/invocations?${query}`,
+          { signal: abort.signal },
+        );
+        if (!abort.signal.aborted)
+          setRead((current) => ({
+            ...current,
+            loadingMore: false,
+            runs: [...current.runs, ...next.invocations],
+            nextCursor: next.nextCursor,
+          }));
+      } catch {
+        if (!abort.signal.aborted) {
+          setRead((current) => ({ ...current, loadingMore: false }));
+          throw new Error('Execution history could not be loaded');
+        }
+      } finally {
+        if (pageRequest.current === abort) pageRequest.current = undefined;
+      }
+      return true;
+    }
     if (name === 'execOpen') {
       setExternalDetail(null);
       const ticket = ++detailRequest.current;
@@ -210,8 +252,8 @@ export function useExecutionBindings(
       let run = opened ?? (read.threadId === threadId ? read.runs.find((r) => r.invocationId === args.v) : undefined);
       const session = args.sessionId ? read.sessions.find((s) => s.id === args.sessionId) : undefined;
       if (!run && !session) {
-        const owner = await request<{ invocations: InvocationTrajectorySummary[] }>(
-          `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=500`,
+        const owner = await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
+          `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`,
         );
         run = owner.invocations.find((r) => r.invocationId === args.v);
       }

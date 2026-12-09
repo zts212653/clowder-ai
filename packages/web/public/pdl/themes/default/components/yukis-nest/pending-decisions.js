@@ -2056,7 +2056,8 @@ VM.ynBrowsePop = function () {
     const canOpenMatter = !!(text(matter && matter.id) && (isCurrent || mk === 'changed'));
     return {
       key: item.key, kind: kind, muted: kind === 'empty' || kind === 'matter_gone' || kind === 'matter_changed',
-      headline: headline, statusText: status[0], statusTone: status[1], metaLine: meta, reasonText: reason,
+      headline: headline, statusText: status[0], statusTone: status[1], metaLine: meta,
+      reasonText: [reason, text(raw.unparsedResultExcerpt)].filter(Boolean).join(' · '),
       hasResults: rows.length > 0, visibleResults: rows.slice(0, 3), hasExtraResults: rows.length > 3,
       extraKey: 'yn-recall-extra-' + item.key, extraTitle: '展开其余 ' + Math.max(0, rows.length - 3) + ' 条结果', extraResults: rows.slice(3),
       canOpenMatter: canOpenMatter, matterId: canOpenMatter ? matter.id : '',
@@ -2080,10 +2081,10 @@ VM.ynBrowsePop = function () {
     });
     const entries = groups.flatMap(function (g) { return g.items; });
     const total = entries.length, actionable = entries.filter(function (e) { return e.actionable; }).length;
-    const issues = entries.filter(function (e) { return e.issue; }).length;
+    const issues = total - actionable;
     const quiet = entries.filter(function (e) { return e.issue || e.kind === 'matter_changed'; }).length;
     const tab = !filtered && ['all', 'actionable', 'empty'].indexOf(S.ynRecallTab) >= 0 ? S.ynRecallTab : 'all';
-    const accept = function (e) { return tab === 'actionable' ? e.actionable : tab === 'empty' ? e.issue : true; };
+    const accept = function (e) { return tab === 'actionable' ? e.actionable : tab === 'empty' ? !e.actionable : true; };
     const replyGroups = groups.filter(function (g) { return g.reply; }).map(function (g) {
       const items = g.items.filter(accept), n = items.filter(function (e) { return e.actionable; }).length;
       return Object.assign({}, g, { items: items, sub: items.length + ' 次召回' + (n ? ' · ' + n + ' 条可查' : '') });

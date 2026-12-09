@@ -67,7 +67,12 @@ function messageEventType(message: ChatMessage): 'assistant' | 'user' | 'system'
 
 function isReplayableMessage(message: ChatMessage): boolean {
   if (message.type === 'summary') return false;
-  return Boolean(messageContent(message) || message.thinking || message.toolEvents?.length || message.metadata?.cancellationDiagnostics);
+  return Boolean(
+    messageContent(message) ||
+      message.thinking ||
+      message.toolEvents?.length ||
+      message.metadata?.cancellationDiagnostics,
+  );
 }
 
 function visibleMessageContent(message: ChatMessage, content: string): string {

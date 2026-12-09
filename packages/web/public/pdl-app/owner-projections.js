@@ -379,9 +379,17 @@
   }
   function buildTeamMemberIdentity(catId, cat) {
     if (!cat) return { catId, displayName: catId, secondaryLabel: null };
-    const displayName = cat.nickname?.trim() || cat.displayName;
-    const breedLabel = cat.breedDisplayName ?? cat.displayName;
-    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, cat.defaultModel], displayName).join(' · ');
+    const displayName = cat.nickname?.trim() || cat.displayName,
+      breedLabel = cat.breedDisplayName ?? cat.displayName,
+      model = cat.defaultModel;
+    let modelLabel = model;
+    if (typeof model === 'string' && model.startsWith('[')) {
+      try {
+        const values = JSON.parse(model);
+        if (Array.isArray(values) && values.every((value) => typeof value === 'string')) modelLabel = values.join(', ');
+      } catch {}
+    }
+    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, modelLabel], displayName).join(' · ');
     return { catId, displayName, secondaryLabel: secondary || null };
   }
   function toTeamMemberRow(candidate, cat) {
@@ -1321,6 +1329,16 @@
     };
   }
   globalThis.projectSignals = projectSignals;
+  function fillDays(rows, count, empty) {
+    const days = new Map(rows.map((row) => [row.date, row]));
+    const latest = [...days.keys()].sort().at(-1);
+    const end = latest ? Date.parse(latest + 'T00:00:00Z') : Date.now();
+    if (!Number.isFinite(end)) return rows.slice().sort((a, b) => a.date.localeCompare(b.date));
+    return Array.from({ length: count }, (_, index) => {
+      const date = new Date(end - (count - index - 1) * 86400000).toISOString().slice(0, 10);
+      return days.get(date) || empty(date);
+    });
+  }
   function projectOps(raw = chatDataSnapshot.project.ops) {
     if (S.ws.opsView === 'memory') {
       const memory = projectMemoryExplore(chatDataSnapshot.project.memory.explore, { ...CS.m, view: 'status' });
@@ -1330,7 +1348,7 @@
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
       { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, data.threadId, rtView, rtTab, rtPage]),
+      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, opsView === 'quota' ? data.threadId : '', rtView, rtTab, rtPage]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -1559,9 +1577,7 @@
             review,
             archive,
             constrained: review || archive,
-            days: usage.daily
-              .slice()
-              .reverse()
+            days: fillDays(usage.daily, 7, (date) => ({ date, total: { invocations: 0 }, cats: {} }))
               .map((d) => ({
                 date: d.date,
                 invocations: d.total.invocations,
@@ -1589,7 +1605,8 @@
               mcpShare: pct(tools.summary.byCategory.mcp),
               skillShare: pct(tools.summary.byCategory.skill),
             },
-            bars: tools.daily.map((d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp })),
+            bars: fillDays(tools.daily, Number(toolRange) || 7, (date) => ({ date, native: 0, mcp: 0, skill: 0 }))
+              .map((d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp })),
             tools: tools.topTools.map((t, i, list) => ({
               ...t,
               rank: list.slice(0, i + 1).filter((p) => p.category === t.category).length,
@@ -2397,9 +2414,16 @@
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
         health = maintenance.data?.health ?? maintenance.data,
-        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0);
+        activeCollections = collections.filter((c) => c.status !== 'archived'),
+        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
+      const drift = report?.replayDrift;
+      const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
+      const getMetric = (value) => Number.isFinite(value) ? value : '—';
       result.status = {
         healthReport: report,
+        healthUnavailable,
+        readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
+        readyUsage: Number.isFinite(health?.searches) && Number.isFinite(health?.reflections) && Number.isFinite(health?.windowDays),
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
@@ -2440,17 +2464,20 @@
         evidence: index.data,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
-        distribution: collections
-          .filter((c) => c.status !== 'archived')
-          .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
-        staleAnchors: report?.staleAnchors?.count,
+        distribution: activeCollections.map((c) => ({
+          type: c.name || c.id,
+          pct: total ? Math.round(((c.docCount ?? 0) / total) * 100) : 0,
+        })),
+        staleAnchors: getMetric(report?.staleAnchors?.count),
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate: health?.searchHitRate,
-        windowDays: health?.windowDays,
-        replayDrift: report?.replayDrift,
-        searches: health?.searches,
-        reflections: health?.reflections,
+        hitRate: getMetric(health?.searchHitRate),
+        windowDays: getMetric(health?.windowDays),
+        replayDrift: drift?.available && Number.isFinite(drift.avgSimilarity)
+          ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
+          : drift?.available ? tc('memoryOwners.health.driftSamples', drift.sampleCount) : '—',
+        searches: getMetric(health?.searches),
+        reflections: getMetric(health?.reflections),
         flags: flags.data
           ? [
               {

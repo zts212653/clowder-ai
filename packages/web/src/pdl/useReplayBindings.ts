@@ -110,12 +110,15 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
         { signal: abort.signal },
       );
       const sets = await Promise.all(
-        rendering.lanes.map(async (lane) => [lane.threadId, await fetchThreadReplayEvents(lane.threadId, { signal: abort.signal })] as const),
+        rendering.lanes.map(
+          async (lane) =>
+            [lane.threadId, await fetchThreadReplayEvents(lane.threadId, { signal: abort.signal })] as const,
+        ),
       );
       return {
         events: mergeFeatureEvents(new Map(sets.map(([id, result]) => [id, result.events]))),
         partial: sets.some(([, result]) => result.partial),
-        transcriptPartial: sets.some(([, result]) => result.transcriptPartial),
+        transcriptPartial: sets.some(([, result]) => result.transcriptPartial ?? result.partial),
         nextBefore: undefined,
       };
     };
@@ -265,10 +268,12 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       try {
         const older = await fetchOlderThreadReplayEvents(thread, cursor, { signal: abort.signal });
         if (abort.signal.aborted || generation !== request.current) return true;
-        const raw = [...older.events, ...read.rawEvents].sort((left, right) => left.t - right.t).map((event, index) => ({
-          ...event,
-          eventNo: index,
-        }));
+        const raw = [...older.events, ...read.rawEvents]
+          .sort((left, right) => left.t - right.t)
+          .map((event, index) => ({
+            ...event,
+            eventNo: index,
+          }));
         const sourceEvents = adaptTranscriptEvents(raw);
         const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
         setRead((current) => {

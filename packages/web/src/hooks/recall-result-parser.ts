@@ -129,6 +129,32 @@ export function findPendingSearchIndex(
   return pendingSearches.findIndex((recall) => recall.query === UNKNOWN_QUERY);
 }
 
+function structuredRecallResults(text: string): RecallResultItem[] | undefined {
+  const normalized = text.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1');
+  if (!/^[[{]/.test(normalized)) return;
+  let value: unknown;
+  try {
+    value = JSON.parse(normalized);
+  } catch {
+    return;
+  }
+  if (value && typeof value === 'object' && 'structuredContent' in value) value = value.structuredContent;
+  if (value && typeof value === 'object' && 'results' in value) value = value.results;
+  if (!Array.isArray(value)) return;
+  const results = value.flatMap((item: unknown) => {
+    if (!item || typeof item !== 'object' || !('title' in item) || typeof item.title !== 'string' || !item.title.trim())
+      return [];
+    return [
+      {
+        title: item.title,
+        ...('snippet' in item && typeof item.snippet === 'string' ? { snippet: item.snippet } : {}),
+        ...('anchor' in item && typeof item.anchor === 'string' ? { anchor: item.anchor } : {}),
+      },
+    ];
+  });
+  return results.length === value.length ? results : undefined;
+}
+
 export function applyResultToRecall(recall: RecallEvent, text: string, resultQuery?: ResultQueryMatch): void {
   if (recall.query === UNKNOWN_QUERY && resultQuery?.kind === 'exact') {
     recall.query = resultQuery.query;
@@ -153,7 +179,14 @@ export function applyResultToRecall(recall: RecallEvent, text: string, resultQue
     recall.resultCount = 0;
   }
   const textResults = parseTextResults(text);
-  recall.results = textResults.length > 0 ? textResults : recallPreviewItemsToResults(meta?.previewItems);
+  const structured = !textResults.length && structuredRecallResults(text);
+  recall.results = textResults.length ? textResults : structured || recallPreviewItemsToResults(meta?.previewItems);
+  if (structured && (recall.resultStatus == null || recall.resultStatus === 'parser_miss')) {
+    recall.resultCount ??= structured.length;
+    recall.resultStatus = recall.resultCount ? 'counted' : 'no_results';
+  }
+  if (recall.resultStatus === 'parser_miss' && !recall.results.length)
+    recall.unparsedResultExcerpt = text.trim().slice(0, 240);
   if (!recall.resultStatus) {
     recall.resultStatus =
       recall.resultCount === 0 ? 'no_results' : recall.resultCount != null ? 'counted' : 'legacy_unknown';

@@ -11159,6 +11159,14 @@ it('reads PR changes for the work session once its changes view is projected', a
   const result = {
     target,
     comparison: { baseSha: 'base', headSha: 'head' },
+    pullRequest: {
+      number: 7,
+      state: 'OPEN',
+      isDraft: true,
+      headSha: 'head-sha-1234567890',
+      additions: 1,
+      deletions: 1,
+    },
     changedFiles: [{ path: 'src/main.ts', status: 'modified' }],
     diff: 'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -1 +1 @@\n-before\n+after\n',
     completeness: 'complete',
@@ -11182,7 +11190,12 @@ it('reads PR changes for the work session once its changes view is projected', a
     await w.eval("A.workPrChanges({id:'work-one'})");
     await w.__settled();
     expect(port.get).toHaveBeenCalledWith('/api/workspace/chat-pull-request-changes', {
-      target: encodeURIComponent(JSON.stringify(Object.values(target))),
+      target: JSON.stringify(target),
+    });
+    expect(w.eval('reviewsModels().work.pr')).toMatchObject({
+      ref: 'owner/repo#7',
+      stateLabel: 'OPEN · Draft',
+      headShaShort: 'head-sha-1',
     });
     expect(w.eval('VM.git().prChanges')).toMatchObject({
       target,

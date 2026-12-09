@@ -75,7 +75,9 @@ async function fetchSessionEvents(
       const params = new URLSearchParams({ view: 'raw', limit: String(Math.min(200, maxEvents - fetched)) });
       if (cursorEventNo != null) params.set('cursor', String(cursorEventNo));
 
-      const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/events?${params.toString()}`, { signal });
+      const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/events?${params.toString()}`, {
+        signal,
+      });
       if (!res.ok) {
         throw new Error(`Failed to fetch session ${sessionId} events: ${res.status}`);
       }
@@ -172,13 +174,7 @@ async function fetchThreadMessages(
  */
 export async function fetchThreadReplayEvents(
   threadId: string,
-  {
-    signal,
-    maxEventsPerSession = 1_000,
-    maxMessages = 200,
-    before,
-    includeSessions = true,
-  }: ThreadReplayOptions = {},
+  { signal, maxEventsPerSession = 1_000, maxMessages = 200, before, includeSessions = true }: ThreadReplayOptions = {},
 ): Promise<ThreadReplayEvents> {
   const eventLimit = Math.max(1, Math.min(maxEventsPerSession, 5_000));
   const messageLimit = Math.max(1, Math.min(maxMessages, 1_000));

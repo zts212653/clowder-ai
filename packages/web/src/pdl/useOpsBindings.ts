@@ -28,6 +28,7 @@ import type { CallbackAuthSnapshot } from '@/hooks/useCallbackAuthSnapshot';
 import { useBrakeStore } from '@/stores/brakeStore';
 import type { Thread, ThreadRoutingPolicyV1 } from '@/stores/chat-types';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 import type { ChatData } from './chat-models';
 import { failRead, request, write } from './owner-api';
 import {
@@ -76,7 +77,11 @@ interface Totals {
   invocations: number;
 }
 interface Usage {
-  daily: { date: string; cats: Record<string, Omit<Totals, 'invocations'> & { participations: number }> }[];
+  daily: {
+    date: string;
+    total: Totals;
+    cats: Record<string, Omit<Totals, 'invocations'> & { participations: number }>;
+  }[];
   grandTotal: Totals;
 }
 interface Tools {
@@ -132,9 +137,16 @@ export function useBrakeBindings(ready: boolean) {
   }, [ready, visible, level, minutes, bypassDisabled]);
 }
 export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | number = false) {
-  const { threadId } = data;
   const { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui;
+  const threadId = opsView === 'quota' ? data.threadId : '';
+  const owner = apiSessionIdentity.getSnapshot().generation;
+  const quotaKey = JSON.stringify([owner, toolCat, toolType, toolRange]);
   const key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage]);
+  const quotaRead = useRef<{
+    key: string;
+    expiresAt: number;
+    snapshot: Pick<OpsRead, 'quota' | 'profiles' | 'usage' | 'tools'>;
+  }>();
   const cursors = useRef<{ key: string; pages: number[] }>({ key: '', pages: [0] });
   const [read, setRead] = useState<{ key: string; load: string; value?: OpsRead }>({ key: '', load: 'loading' });
   const governance = useRef<{
@@ -154,7 +166,7 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
     async (force = false) => {
       if (liveKey.current !== key) return;
       const generation = ++epoch.current;
-      setRead((s) => ({ key, load: 'loading', value: s.key === key ? s.value : undefined }));
+      setRead((s) => (s.key === key && s.value ? s : { key, load: 'loading' }));
       try {
         let value: OpsRead = {};
         if (opsView === 'quota') {
@@ -162,16 +174,28 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
           if (toolCat) params.set('catId', toolCat);
           if (toolType) params.set('category', toolType);
           if (force) params.set('refresh', '1');
-          const [quota, accounts, thread, usage, tools] = await Promise.all([
-            request<QuotaResponse>('/api/quota', undefined, { afterCurrentGet: true }),
-            request<AccountsResponse>('/api/accounts', undefined, { afterCurrentGet: true }),
+          const readQuota = async () => {
+            const latest = quotaRead.current;
+            if (!force && latest?.key === quotaKey && latest.expiresAt > Date.now()) return latest.snapshot;
+            const [quota, accounts, usage, tools] = await Promise.all([
+              request<QuotaResponse>('/api/quota', undefined, { afterCurrentGet: true }),
+              request<AccountsResponse>('/api/accounts', undefined, { afterCurrentGet: true }),
+              request<Usage>(`/api/usage/daily?days=7${force ? '&refresh=1' : ''}`),
+              request<Tools>(`/api/usage/tools?${params}`),
+            ]);
+            const visibleProfiles = reconcileQuotaProfiles(accounts.providers, profiles.current);
+            const snapshot = { quota, profiles: visibleProfiles, usage, tools };
+            if (generation === epoch.current) {
+              profiles.current = visibleProfiles;
+              quotaRead.current = { key: quotaKey, expiresAt: Date.now() + 15_000, snapshot };
+            }
+            return snapshot;
+          };
+          const [global, thread] = await Promise.all([
+            readQuota(),
             request<Thread>(`/api/threads/${encodeURIComponent(threadId)}`),
-            request<Usage>(`/api/usage/daily?days=7${force ? '&refresh=1' : ''}`),
-            request<Tools>(`/api/usage/tools?${params}`),
           ]);
-          if (generation !== epoch.current) return;
-          profiles.current = reconcileQuotaProfiles(accounts.providers, profiles.current);
-          value = { quota, profiles: profiles.current, thread, usage, tools };
+          value = { ...global, thread };
         } else if (opsView === 'rt' && rtView) {
           const scope = JSON.stringify([rtView, rtTab]);
           if (cursors.current.key !== scope) cursors.current = { key: scope, pages: [0] };
@@ -249,7 +273,7 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
         failRead(error);
       }
     },
-    [key, opsView, obsV, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage],
+    [key, quotaKey, opsView, obsV, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage],
   );
   useEffect(() => {
     if (!needed) return; // Periodic while this operational source is projected.

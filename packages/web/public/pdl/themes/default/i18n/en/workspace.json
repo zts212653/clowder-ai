@@ -911,6 +911,7 @@
     }
   },
   "wsReplay": {
+    "loadEarlier": "Load earlier replay messages",
     "partial": "Some supplemental records could not be loaded. This replay may be incomplete.",
     "load": {
       "loading": "Loading replay…",
@@ -1339,6 +1340,12 @@
     "flagRerank": "Auto re-rank memory search results"
   },
   "wsExec": {
+    "runningSessions": "Running sessions",
+    "loadEarlier": "Load earlier runs",
+    "recoveredSession": "Recovered session",
+    "inputTokens": "Input {0}",
+    "outputTokens": "Output {0}",
+    "cost": "Cost ${0}",
     "loading": "Loading execution records…",
     "error": "Execution records temporarily unavailable.",
     "copyRunId": "Copy run ID",

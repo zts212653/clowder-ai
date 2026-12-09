@@ -2376,7 +2376,7 @@ pdl:
             t: wsExec.session
             args:
               - "@sessionSeq"
-          when: "@hasSession"
+          when: "@sessionId"
       stat:
         - text: —
           tip: t:wsSessions.member.noCurrentSession
@@ -2411,49 +2411,29 @@ pdl:
                   - of: "@kind"
                     map:
                       usage:
-                        t: wsSessions.member.overviewValue.usage
-                        args:
-                          - of: "@input"
-                            fmt: compact
-                          - of: "@output"
-                            fmt: compact
-                          - "@cache"
-                          - of: "@cost"
-                            fmt: dec2
-                          - t: wsSessions.context.tip.value
+                        parts:
+                          - t: wsExec.inputTokens
                             args:
-                              - "@hasCeiling"
-                              - of: "@used"
-                                fmt: num
-                              - of: "@ceiling"
-                                fmt: num
-                              - t: wsSessions.context.tip.source
-                                args:
-                                  - "@source"
-                          - "@runtimeKind"
-                          - "@life"
-                          - of: "@createdTimestamp"
-                            map:
-                              "true":
-                                of: "@created"
-                                fmt: ago
-                              _: "@created"
-                          - "@messages"
-                          - of: "@hasCompress"
-                            map:
-                              "false":
-                                t: wsSessions.compression.value.false
-                                args:
-                                  - t: wsSessions.compression.known
-                                    args:
-                                      - "@compressed"
-                                      - "@compress"
-                              "true":
-                                t: wsSessions.compression.known
-                                args:
-                                  - "@compressed"
-                                  - "@compress"
-                              _: "@hasCompress"
+                              - of: "@input"
+                                fmt: compact
+                            when:
+                              of: "@input"
+                              gte: 0
+                          - t: wsExec.outputTokens
+                            args:
+                              - of: "@output"
+                                fmt: compact
+                            when:
+                              of: "@output"
+                              gte: 0
+                          - t: wsExec.cost
+                            args:
+                              - of: "@cost"
+                                fmt: dec2
+                            when:
+                              of: "@cost"
+                              gte: 0
+                        sep: " · "
                       context:
                         t: wsSessions.context.tip.value
                         args:
@@ -2613,10 +2593,13 @@ pdl:
           layout: line
           key: "@key"
           title:
-            text:
-              t: wsExec.session
-              args:
-                - "@seq"
+            parts:
+              - t: wsExec.session
+                args:
+                  - "@seq"
+                when: "@seq"
+              - text: t:wsExec.recoveredSession
+                when: "!@seq"
           inline:
             - control:
                 type: status
@@ -3310,31 +3293,40 @@ pdl:
       title: "@name"
       icon: "@type"
       sub:
-        t: workbench.workCardSub
-        args:
-          - "@memberName"
-          - of: "@at"
-            fmt: at
+        of: "@pastedImage"
+        map:
+          "true":
+            t: workbench.workCardSub
+            args:
+              - "@threadTitle"
+              - of: "@at"
+                fmt: at
+          _:
+            of: "@memberName.length"
+            gte: 1
+            map:
+              "true":
+                t: workbench.workCardSub
+                args:
+                  - "@memberName"
+                  - of: "@at"
+                    fmt: at
+              _:
+                of: "@at"
+                fmt: at
       act: workOpen
       args:
         k: "@id"
       preview:
-        kind:
-          of: "@cover.state"
-          map:
-            image: image
-            _: "@type"
+        kind: "@previewKind"
         src:
-          of: "@cover.state"
+          of: "@previewKind"
           map:
-            image: "@coverSource"
-            _: "@source"
-        when:
-          of: "@type"
-          map:
-            image: true
-            video: true
-            _: false
+            video: "@source"
+            _: "@thumbnailSource"
+        label: "@micro.label"
+        detail: "@micro.detail"
+        when: "@previewKind"
       actions:
         - label: t:work.openInChat
           icon: jump
@@ -11171,6 +11163,16 @@ pdl:
                   args:
                     k: mem-health
               blocks:
+                - type: notice
+                  tone: warn
+                  text: t:memoryOwners.health.indexUnavailable
+                  when: $.status.healthUnavailable
+                  action:
+                    type: button
+                    label: t:common.retry
+                    act: refresh
+                    args:
+                      k: mem-health
                 - type: stats
                   from:
                     - l: t:memoryOwners.metric.totalDocs
@@ -11240,10 +11242,14 @@ pdl:
                             - $.status.collectionCount
                             - $.status.archivedCount
                         hitRate:
-                          t: memoryOwners.health.hitRateWindow
-                          args:
-                            - $.status.hitRate
-                            - $.status.windowDays
+                          of: $.status.readyRate
+                          map:
+                            "true":
+                              t: memoryOwners.health.hitRateWindow
+                              args:
+                                - $.status.hitRate
+                                - $.status.windowDays
+                            _: "—"
                         drift:
                           text: $.status.replayDrift
                         warning:
@@ -11254,13 +11260,17 @@ pdl:
                               args:
                                 - $.status.staleAnchors
                         usage:
-                          t: memoryOwners.health.value
-                          args:
-                            - of: $.status.searches
-                              fmt: num
-                            - of: $.status.reflections
-                              fmt: num
-                            - $.status.windowDays
+                          of: $.status.readyUsage
+                          map:
+                            "true":
+                              t: memoryOwners.health.value
+                              args:
+                                - of: $.status.searches
+                                  fmt: num
+                                - of: $.status.reflections
+                                  fmt: num
+                                - $.status.windowDays
+                            _: "—"
             - type: head
               variant: detail
               when: $.sdoc
@@ -18561,6 +18571,11 @@ pdl:
                 act: refresh
                 args:
                   k: replay
+            - type: button
+              label: t:wsReplay.loadEarlier
+              act: rpOlder
+              disabled: $.olderLoading
+              when: $.canLoadEarlier
             - type: box
               variant: scroll
               follow: true
@@ -19876,9 +19891,9 @@ pdl:
                   value: $.pr.ref
                   mono: true
                 - label: t:common.state
-                  value: OPEN · Draft
+                  value: $.pr.stateLabel
                 - label: HEAD
-                  value: bf43d4ec55
+                  value: $.pr.headShaShort
                   mono: true
             - type: toolbar
               when: $.pr
@@ -28950,6 +28965,13 @@ pdl:
       vm: exec
       empty: t:wsSessions.empty
       blocks:
+        - type: list
+          label: t:wsExec.runningSessions
+          count: $.running.length
+          from: $.running
+          row: live.run
+          optional: true
+          when: $.browse
         - type: view
           id: ws.execDetail
           when: $.task
@@ -29614,6 +29636,11 @@ pdl:
             $frag: EXEC_MEMBER_ITEM
           row: member.row
           optional: true
+        - type: button
+          label: t:wsExec.loadEarlier
+          act: execMore
+          when: $.canLoadMore
+          disabled: $.loadingMore
         - type: list
           id: execQ
           from: $.hits
@@ -34505,13 +34532,24 @@ pdl:
       layout: two
       key: "@id"
       lead:
-        icon: "@type"
-        size: m
-        tip:
-          t: common.artType
-          args:
-            - "@type"
-        variant: meta
+        - control:
+            type: chip
+            thumb: "@thumbnailSource"
+          when: "@thumbnailSource"
+        - tile: "@micro.label"
+          when:
+            - "@micro"
+            - "!@thumbnailSource"
+        - icon: "@type"
+          size: m
+          tip:
+            t: common.artType
+            args:
+              - "@type"
+          variant: meta
+          when:
+            - "!@micro"
+            - "!@thumbnailSource"
       title: "@name"
       inline:
         - dot: warn
@@ -34522,16 +34560,19 @@ pdl:
               - "@revision.cur"
           when: "@stale"
       sub:
-        text: "@threadTitle"
-        when:
-          - of: "@scope"
-            map:
-              global: true
-              _: false
-          - of: "@group"
-            map:
-              thread: false
-              _: true
+        - text: "@threadTitle"
+          when: "@pastedImage"
+        - text: "@threadTitle"
+          when:
+            - "!@pastedImage"
+            - of: "@scope"
+              map:
+                global: true
+                _: false
+            - of: "@group"
+              map:
+                thread: false
+                _: true
       cols:
         - v:
             who: "@cat"

@@ -185,10 +185,9 @@ export function useTerminalBindings(
     let releaseVisibility: (() => void) | undefined;
     void (async () => {
       try {
-        const status = await request<{ available: boolean; agentPanesAvailable?: boolean }>(
-          '/api/terminal/status',
-          { signal: abort.signal },
-        );
+        const status = await request<{ available: boolean; agentPanesAvailable?: boolean }>('/api/terminal/status', {
+          signal: abort.signal,
+        });
         if (stamp !== epoch.current) return;
         current.current.available = status.available;
         current.current.load = status.available ? 'loading' : 'error';

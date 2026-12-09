@@ -13,9 +13,7 @@ function workPrTarget(work) {
   };
 }
 function prTargetKey(target) {
-  return encodeURIComponent(
-    JSON.stringify([target.kind, target.v, target.repoFullName, target.prNumber, target.worktreeId, target.threadId]),
-  );
+  return JSON.stringify([target.kind, target.v, target.repoFullName, target.prNumber, target.worktreeId, target.threadId]);
 }
 function prDiffFiles(data) {
   const patches = data.diff.split(/^diff --git /m).slice(1);
@@ -61,7 +59,7 @@ A.prChangesRead = async function (d) {
   try {
     const data = await api.get(
       d.target.threadId ? '/api/workspace/chat-pull-request-changes' : '/api/workspace/pull-request-changes',
-      { target: key },
+      { target: JSON.stringify(d.target) },
     );
     if (heldNeeded.has(source) && PR_CHANGES.get(key) === state)
       Object.assign(state, {

@@ -175,19 +175,20 @@ it('connects the real worktree session, forwards raw PTY output through io and k
     { type: 'resize', cols: 101, rows: 31 },
   ]);
 });
-it.each([false, undefined, true])(
-  'starts pane polling only when advertised (agentPanesAvailable=%s)',
-  async (available) => {
-    agentPanesAvailable = available;
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    await ready();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
-    });
-    const paneReads = vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).includes('/agent-panes?'));
-    expect(paneReads).toHaveLength(available === true ? 3 : available === false ? 0 : 1);
-  },
-);
+it.each([
+  false,
+  undefined,
+  true,
+])('starts pane polling only when advertised (agentPanesAvailable=%s)', async (available) => {
+  agentPanesAvailable = available;
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await ready();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  const paneReads = vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).includes('/agent-panes?'));
+  expect(paneReads).toHaveLength(available === true ? 3 : available === false ? 0 : 1);
+});
 
 it('observes registered agent panes through their read-only owner and refuses their input', async () => {
   const hook = await ready();

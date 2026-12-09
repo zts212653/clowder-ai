@@ -683,6 +683,13 @@ function bindProject() {
     return chatAction('worksFind', { v: S.wkQ || '' });
   };
   FORMS.worksFind = A.worksFind;
+  A.worksResetFilters = function () {
+    S.wkQ = '';
+    S.ws.wk.f = 'all';
+    S.ws.wk.cat = '';
+    render(true);
+    return chatAction('worksFind', { v: '' });
+  };
   A.worksFindCancel = function () {
     return chatAction('worksFind', { v: '' });
   };
@@ -1008,6 +1015,9 @@ function bindProject() {
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };
     return chatAction('replayOpen', { id: S.theater.thread, ...(d.storyId ? { storyId: d.storyId } : {}) });
+  };
+  A.rpOlder = function () {
+    return chatAction('rpOlder');
   };
   A.rpPlay = function () {
     return chatAction('rpPlay');
@@ -1791,6 +1801,9 @@ function bindProject() {
           push: true,
         });
     });
+  };
+  A.execMore = function () {
+    return chatAction('execMore');
   };
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);
