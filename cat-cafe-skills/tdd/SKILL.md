@@ -1,6 +1,6 @@
 ---
 name: tdd
-tips_exempt: "Internal test-authoring correction: use the existing testing standard to select meaningful RED evidence; no new user-facing action."
+tips_exempt: "This revision adds a how-many-tests rule for authors (one repro per fix; extra invented failure cases need a reachable path first); internal test-authoring guidance, no new user-facing action."
 description: >
   Red-Green-Refactor for changes with behavior or regression risk.
   Use when: adding observable behavior, fixing a bug, or changing logic not already covered by a precise executable check.
