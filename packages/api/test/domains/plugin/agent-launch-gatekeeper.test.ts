@@ -18,6 +18,7 @@ import {
   admitsAgentLaunchPlans,
   captureAgentLaunchInput,
   createAgentLaunchHome,
+  createAgentLaunchInspection,
   createAgentLaunchProcess,
   materializeAgentLaunchArguments,
   openAgentNativeProfile,
@@ -476,6 +477,31 @@ test('native profiles normalize the data root and reject linked profile director
   const linked = join(root, 'linked-profiles');
   await symlink(dirname(profile), linked, process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
+});
+
+test('detection checks the package helper and only requires PATH for PATH-backed native inputs', async (t) => {
+  const packageRoot = await realpath(await mkdtemp(join(tmpdir(), 'declared-launch-inspection-')));
+  t.after(() => rm(packageRoot, { recursive: true, force: true }));
+  const helper = 'fixture.mjs';
+  const command = 'agent-launch-inspection-missing-command';
+  const registeredPlan = agentAdapterLaunchPlanSchema.parse({
+    ...node,
+    executable: {
+      source: 'packageNode',
+      command: helper,
+      nativeInput: { command, registeredAcp: { homeEnvironment: 'FIXTURE_HOME' } },
+    },
+  });
+  const pathPlan = agentAdapterLaunchPlanSchema.parse({
+    ...registeredPlan,
+    executable: { source: 'packageNode', command: helper, nativeInput: { command } },
+  });
+  const signal = new AbortController().signal;
+  const inspect = createAgentLaunchInspection([registeredPlan], packageRoot);
+  assert.deepEqual(await inspect(signal), { status: 'unavailable', reason: 'native_executable_unavailable' });
+  await writeFile(join(packageRoot, helper), '');
+  assert.deepEqual(await inspect(signal), { status: 'ready' });
+  assert.deepEqual(await createAgentLaunchInspection([pathPlan], packageRoot)(signal), { status: 'not-installed' });
 });
 
 test('an unknown catalog agent reports executable presence via its declared detect action', async (t) => {

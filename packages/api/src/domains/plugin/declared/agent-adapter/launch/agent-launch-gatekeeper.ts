@@ -324,7 +324,7 @@ export function createAgentLaunchInspection(
     signal.throwIfAborted();
     try {
       const executables = plans.flatMap(({ executable }): AgentAdapterLaunchPlan['executable'][] =>
-        executable.source === 'packageNode' && executable.nativeInput?.command
+        executable.source === 'packageNode' && executable.nativeInput?.command && !executable.nativeInput.registeredAcp
           ? [executable, { source: 'path', command: executable.nativeInput.command }]
           : [executable],
       );
