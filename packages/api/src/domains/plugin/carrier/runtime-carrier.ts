@@ -298,7 +298,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         const factory = await carrier.resolveMcpFactory?.(admission.instance.pluginInstanceId, contribution.id);
         if (factory) {
           const issue = await inspectPluginMcpSchema(factory);
-          if (issue) unavailable.set(contribution.id, issue);
+          if (issue === 'tool_schema_invalid') unavailable.set(contribution.id, issue);
           else factories.set(contribution.id, factory);
         } else unavailable.set(contribution.id, 'shared_factory_carrier_unavailable');
       } catch {

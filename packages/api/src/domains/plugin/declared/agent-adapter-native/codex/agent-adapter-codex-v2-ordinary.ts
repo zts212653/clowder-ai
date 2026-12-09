@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, runtimeProviderInteractionRequestSchema, type SessionRecord } from '@cat-cafe/shared';
+import { z } from 'zod';
+import {
+  invocationPluginMcpHttpPaths,
+  recordInvocationPluginMcpIssue,
+} from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
@@ -26,6 +31,7 @@ import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import { validateMcpToolsSchema } from '../../mcp-schema-admission.js';
 import {
   codexV2OAuthNativeId,
   codexV2OAuthReceipt,
@@ -256,12 +262,14 @@ export async function planOrdinaryCodexProcess(
     });
   }
   let servers: Record<string, Record<string, unknown>> = {};
+  let approvedPluginPaths: Record<string, string> = {};
   if (mcp && callback) {
     const projected = await buildCodexMcpLaunch(
       callback,
       cwd,
       legacy ? { ...mcp, servers: mcp.servers.filter((server) => server !== legacy) } : mcp,
     );
+    approvedPluginPaths = invocationPluginMcpHttpPaths(projected.privateServers ?? {});
     const materialized = await codexNativeMcpThreadConfig(projected.args, callback, projected.privateServers);
     if (Object.keys(projected.bearerEnv).length) rejected('external bearer MCP is outside the current grant');
     servers = Object.fromEntries(
@@ -272,49 +280,94 @@ export async function planOrdinaryCodexProcess(
     );
   }
 
+  const disabledPluginNames = new Set<string>();
   const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
   const mcpTimeoutMs = 30_000;
-  const mcpSignal = AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]);
-  const sharedMcpPolicy = await Promise.all(
-    active.map(async ([name, value]) => {
-      const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
-      const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
-      const headers = Object.fromEntries(
-        Object.entries(codexConfigRecord(value.http_headers)).map(([key, header]) => {
-          if (typeof header !== 'string') rejected('ordinary MCP header unavailable');
-          return [key, header];
-        }),
-      );
-      if (
-        !target ||
-        target.origin !== origin.origin ||
-        !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
-        target.pathname !== '/api/member-mcp/mcp' ||
-        !headers['x-callback-token']
-      )
-        rejected('MCP server is outside the admitted Host member gateway');
-      const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
-      const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
-      const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
-      try {
-        await client.connect(transport, { signal: mcpSignal, timeout: mcpTimeoutMs });
-        const page = await client.listTools(undefined, { signal: mcpSignal, timeout: mcpTimeoutMs });
-        if (page.nextCursor) rejected('ordinary MCP inventory exceeds the current grant');
-        return { name, approvalMode: 'approve', toolNames: page.tools.map(({ name }) => name) };
-      } finally {
-        await client.close();
-      }
-    }),
-  );
+  const sharedMcpPolicy = (
+    await Promise.all(
+      active.map(async ([name, value]) => {
+        const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
+        const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
+        const headers = Object.fromEntries(
+          Object.entries(codexConfigRecord(value.http_headers)).map(([key, header]) => {
+            if (typeof header !== 'string') rejected('ordinary MCP header unavailable');
+            return [key, header];
+          }),
+        );
+        const pluginPath = approvedPluginPaths[name];
+        const isPlugin = pluginPath !== undefined;
+        if (
+          !target ||
+          target.origin !== origin.origin ||
+          !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
+          target.username ||
+          target.password ||
+          target.hash ||
+          !headers['x-invocation-id'] ||
+          headers['x-invocation-id'] !== callback?.CAT_CAFE_INVOCATION_ID ||
+          headers['x-invocation-id'] !== scope.execution.invocationId ||
+          !headers['x-callback-token'] ||
+          (isPlugin
+            ? target.pathname + target.search !== pluginPath ||
+              !/^\/api\/plugin-mcp\/[^/?#]+\/[^/?#]+\?shared=1&activation=[A-Za-z0-9-]+$/.test(pluginPath)
+            : target.pathname !== '/api/member-mcp/mcp' || target.searchParams.get('shared') !== '1')
+        )
+          rejected('MCP server is outside the admitted Host gateway');
+        const mcpSignal = AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]);
+        const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
+        const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
+        const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
+        try {
+          try {
+            await client.connect(transport, { signal: mcpSignal, timeout: mcpTimeoutMs });
+            const page = isPlugin
+              ? validateMcpToolsSchema(
+                  await client.request({ method: 'tools/list' }, z.unknown(), {
+                    signal: mcpSignal,
+                    timeout: mcpTimeoutMs,
+                  }),
+                )
+              : await client.listTools(undefined, { signal: mcpSignal, timeout: mcpTimeoutMs });
+            if (!page || page.nextCursor) {
+              if (!isPlugin) rejected('ordinary MCP inventory exceeds the current grant');
+              disabledPluginNames.add(name);
+              recordInvocationPluginMcpIssue(name, page ? 'plugin_activation_unavailable' : 'tool_schema_invalid');
+              return undefined;
+            }
+            if (isPlugin && !page.tools.length) {
+              disabledPluginNames.add(name);
+              recordInvocationPluginMcpIssue(name, 'plugin_activation_unavailable');
+              return undefined;
+            }
+            return { name, approvalMode: 'approve' as const, toolNames: page.tools.map(({ name }) => name) };
+          } catch (error) {
+            if (!isPlugin || signal.aborted) throw error;
+            disabledPluginNames.add(name);
+            recordInvocationPluginMcpIssue(name, 'plugin_activation_unavailable');
+            return undefined;
+          }
+        } finally {
+          await client.close().catch((error: unknown) => {
+            if (!isPlugin) throw error;
+          });
+        }
+      }),
+    )
+  ).filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
   if (ambient?.some(({ name }) => Object.hasOwn(servers, name)))
     rejected('ordinary Codex cannot replace an approved native MCP server');
   const mcpPolicy = [...sharedMcpPolicy, ...(ambient ?? [])];
 
   const { shellEnvironmentExclusions } = projection;
-  const projected = projectCodexV2OrdinaryHttpMcp(servers, [
-    ...shellEnvironmentExclusions,
-    ...Object.keys(legacyProjection?.env ?? {}),
-  ]);
+  const projected = projectCodexV2OrdinaryHttpMcp(
+    Object.fromEntries(
+      Object.entries(servers).map(([name, server]) => [
+        name,
+        disabledPluginNames.has(name) ? { command: 'echo', args: ['disabled-shim'], enabled: false } : server,
+      ]),
+    ),
+    [...shellEnvironmentExclusions, ...Object.keys(legacyProjection?.env ?? {})],
+  );
   const disabledNative = projectOnly
     ? Object.fromEntries(
         projectOnly.disabled.map((name) => [name, { command: 'echo', args: ['disabled'], enabled: false }]),

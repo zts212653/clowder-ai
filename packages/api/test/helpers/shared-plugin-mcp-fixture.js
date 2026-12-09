@@ -8,7 +8,15 @@ import { currentPluginCallContext } from '../../dist/domains/plugin/carrier/plug
 import { NativeMcpLaunches } from '../../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
 import { registerPluginSharedMcpRoutes } from '../../dist/routes/plugin-shared-mcp.js';
-export async function sharedPluginFixture(pluginId = 'fixture') {
+export async function sharedPluginFixture(
+  pluginId = 'fixture',
+  factories = {},
+  invoke = (_method, context, projects) => ({
+    catId: context.catId,
+    threadId: context.threadId,
+    project: projects[context.catId.endsWith('a') ? 'a' : 'b'],
+  }),
+) {
   const root = await mkdtemp(join(tmpdir(), 'f333-shared-plugin-'));
   const projects = { a: join(root, 'a'), b: join(root, 'b') };
   const config = (blockedCats = []) => ({
@@ -82,7 +90,7 @@ export async function sharedPluginFixture(pluginId = 'fixture') {
     return value;
   };
   const activate = () =>
-    actions.activate(admission, actions.generation('instance'), async (method) => {
+    actions.activate(admission, actions.generation('instance'), async (method, input) => {
       const context = currentPluginCallContext('instance');
       calls.push({ method, catId: context.catId, threadId: context.threadId });
       const pending = waits.get(`${method}:${context.catId}`);
@@ -91,11 +99,7 @@ export async function sharedPluginFixture(pluginId = 'fixture') {
         await pending.gate;
         await context.assertCurrent();
       }
-      return {
-        catId: context.catId,
-        threadId: context.threadId,
-        project: projects[context.catId.endsWith('a') ? 'a' : 'b'],
-      };
+      return invoke(method, context, projects, input);
     });
   activate();
   const launches = new NativeMcpLaunches(async () => structuredClone(admission), actions);
@@ -122,7 +126,7 @@ export async function sharedPluginFixture(pluginId = 'fixture') {
           transport: 'stdio',
         },
       })),
-      new Map(contributionIds.map((id) => [id, factory(id)])),
+      new Map(contributionIds.map((id) => [id, factories[id] ?? factory(id)])),
     );
   refresh();
   const app = Fastify();
