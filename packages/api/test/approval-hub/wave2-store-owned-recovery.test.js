@@ -1,26 +1,8 @@
-import { tasteSourceStore } from '../helpers/taste-source-fixture.js';
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { createTestApprovalIngress, proposedTaskAction } from './helpers.js';
-
-function installCallbackAuth(app, threadId = 'thread-source') {
-  app.addHook('preHandler', (request, _reply, done) => {
-    request.callbackAuth = {
-      invocationId: 'inv-store-owned-recovery',
-      originTriggerMessageId: 'store-owned-source',
-      callbackToken: 'tok',
-      catId: 'opus',
-      threadId,
-      userId: 'user-1',
-      clientMessageIds: new Set(),
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 3_600_000,
-    };
-    done();
-  });
-}
 
 describe('Wave 2 store-owned recovery boundaries', () => {
   it('keeps a staged dispatch holder authoritative across a different-key lineage race', async () => {
@@ -112,102 +94,6 @@ describe('Wave 2 store-owned recovery boundaries', () => {
       assert.equal((await store.get(first.json().proposalId)).status, 'superseded');
     } finally {
       releaseFirstPublish();
-      await app.close();
-    }
-  });
-
-  it('recovers an F260 proposal after create persisted but its acknowledgement was lost', async () => {
-    const [{ InMemoryEntityProposalStore }, { callbackProposeEntityRoutes }] = await Promise.all([
-      import('../../dist/domains/approval-hub/stores/ports/IEntityProposalStore.js'),
-      import('../../dist/routes/callback-propose-entity-routes.js'),
-    ]);
-    class AmbiguousEntityStore extends InMemoryEntityProposalStore {
-      failOnce = true;
-      create(input) {
-        const proposal = super.create(input);
-        if (this.failOnce) {
-          this.failOnce = false;
-          throw new Error('entity create acknowledgement lost');
-        }
-        return proposal;
-      }
-    }
-    const store = new AmbiguousEntityStore();
-    const app = Fastify();
-    installCallbackAuth(app);
-    await app.register(callbackProposeEntityRoutes, {
-      registry: { isLatest: async () => true },
-      entityProposalStore: store,
-      socketManager: { emitToUser() {} },
-      approvalIngress: createTestApprovalIngress(),
-    });
-    await app.ready();
-    const payload = {
-      entityId: 'concept:ambiguous-create',
-      entityType: 'concept',
-      canonicalName: 'Ambiguous create',
-      aliases: ['ambiguous-create'],
-      stance: 'endorsed',
-      visibilityScope: 'workspace',
-      provenance: [{ source: 'test' }],
-      rationale: 'Recover the materialized canonical proposal',
-      clientRequestId: 'entity-ambiguous-create',
-    };
-    try {
-      const first = await app.inject({ method: 'POST', url: '/api/callbacks/propose-entity', payload });
-      assert.ok(first.statusCode >= 500);
-      const retry = await app.inject({ method: 'POST', url: '/api/callbacks/propose-entity', payload });
-      assert.equal(retry.statusCode, 200);
-      assert.equal(retry.json().recovered, true);
-      assert.equal(store.listPending('user-1').length, 1);
-    } finally {
-      await app.close();
-    }
-  });
-
-  it('recovers an F221 proposal after create persisted but its acknowledgement was lost', async () => {
-    const [{ InMemoryTasteProposalStore }, { callbackProposeTasteRoutes }] = await Promise.all([
-      import('../../dist/domains/taste/stores/InMemoryTasteProposalStore.js'),
-      import('../../dist/routes/callback-propose-taste-routes.js'),
-    ]);
-    class AmbiguousTasteStore extends InMemoryTasteProposalStore {
-      failOnce = true;
-      create(input) {
-        const proposal = super.create(input);
-        if (this.failOnce) {
-          this.failOnce = false;
-          throw new Error('taste create acknowledgement lost');
-        }
-        return proposal;
-      }
-    }
-    const store = new AmbiguousTasteStore();
-    const app = Fastify();
-    installCallbackAuth(app);
-    await app.register(callbackProposeTasteRoutes, {
-      registry: { isLatest: async () => true },
-      tasteProposalStore: store,
-      messageStore: tasteSourceStore({ ids: ['store-owned-source'], threadId: 'thread-source' }),
-      socketManager: { emitToUser() {} },
-      approvalIngress: createTestApprovalIngress(),
-    });
-    await app.ready();
-    const payload = {
-      scene: 'A materialized proposal survives an ambiguous create response',
-      quote: 'Keep one canonical record',
-      tags: ['cognitive-honesty'],
-      dimension: 'cognitive-honesty',
-      privacy: 'public',
-      clientRequestId: 'taste-ambiguous-create',
-    };
-    try {
-      const first = await app.inject({ method: 'POST', url: '/api/callbacks/propose-taste', payload });
-      assert.ok(first.statusCode >= 500);
-      const retry = await app.inject({ method: 'POST', url: '/api/callbacks/propose-taste', payload });
-      assert.equal(retry.statusCode, 200);
-      assert.equal(retry.json().recovered, true);
-      assert.equal(store.listPending('user-1').length, 1);
-    } finally {
       await app.close();
     }
   });

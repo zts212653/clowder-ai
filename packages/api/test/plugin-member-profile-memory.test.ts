@@ -1,25 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import test, { type TestContext } from 'node:test';
-import { FileProfileRepository } from '../src/domains/cats/services/profile/ProfileRepository.js';
+import test from 'node:test';
+import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import { createMemberProfileMemory } from '../src/domains/plugin/member-sessions/profile-memory.js';
 
-async function fixture(t: TestContext) {
-  const dataDir = await mkdtemp(join(tmpdir(), 'member-profile-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
-  const repository = new FileProfileRepository({
-    dataDir,
-    relationshipKeyForCat: (id) => (id === 'codex' ? 'maine-coon' : 'other'),
-  });
-  const put = async (path: string, text: string) => {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, text);
-  };
-  await put(repository.corpusPath('owner'), '家里认可的共同生活事实。');
-  await put(repository.primerPath(repository.scope('owner', 'codex')), '我与主人的真实关系记忆。');
-  await put(repository.primerPath(repository.scope('owner', 'opus')), 'OTHER_CAT_PRIVATE_MEMORY');
+function fixture() {
+  const profiles = new Map([
+    ['corpus:codex', '家里认可的共同生活事实。'],
+    ['primer:codex', '我与主人的真实关系记忆。'],
+    ['primer:opus', 'OTHER_CAT_PRIVATE_MEMORY'],
+  ]);
   const scope = {
     pluginInstanceId: 'installed',
     packageDigest: 'package',
@@ -28,17 +17,18 @@ async function fixture(t: TestContext) {
     assertCurrent: async () => {},
   };
   return {
-    repository,
+    profiles,
     scope,
-    port: createMemberProfileMemory(async (owner, layer, catId) =>
-      layer === 'corpus' ? repository.readCorpus(owner) : repository.readPrimer(repository.scope(owner, catId)),
-    ),
-    put,
+    port: createMemberProfileMemory(async (owner, layer, catId) => {
+      assert.equal(owner, 'owner');
+      const content = profiles.get(layer + ':' + catId);
+      return content ? { content, revision: profileRevisionOf(content) } : null;
+    }),
   };
 }
 
-test('approved references resolve the actual owner corpus and this member relationship snapshot', async (t) => {
-  const f = await fixture(t);
+test('approved references resolve the actual owner corpus and this member relationship snapshot', async () => {
+  const f = fixture();
   const refs = await f.port.list(f.scope);
   assert.equal(refs.length, 2);
   assert.equal(JSON.stringify(refs).includes('PRIVATE_MEMORY'), false);
@@ -50,8 +40,8 @@ test('approved references resolve the actual owner corpus and this member relati
   assert.equal('path' in own, false);
 });
 
-test('a member reference cannot choose another relationship, file, owner URI, or stale revision', async (t) => {
-  const f = await fixture(t);
+test('a member reference cannot choose another relationship, file, owner URI, or stale revision', async () => {
+  const f = fixture();
   const [ref] = await f.port.list(f.scope);
   for (const sourceRef of [
     '/etc/passwd',
@@ -61,15 +51,15 @@ test('a member reference cannot choose another relationship, file, owner URI, or
   ]) {
     await assert.rejects(() => f.port.resolve({ ...ref, sourceRef }, f.scope), /unsupported_member_memory/);
   }
-  await f.put(f.repository.corpusPath('owner'), '新版本。');
+  f.profiles.set('corpus:codex', '新版本。');
   await assert.rejects(() => f.port.resolve(ref, f.scope), /memory_changed/);
 });
 
-test('missing or oversized memory remains unavailable rather than falling back to home engineering context', async (t) => {
-  const f = await fixture(t);
+test('missing or oversized memory remains unavailable rather than falling back to home engineering context', async () => {
+  const f = fixture();
   const [, ref] = await f.port.list(f.scope);
-  await rm(f.repository.primerPath(f.repository.scope('owner', 'codex')));
+  f.profiles.delete('primer:codex');
   await assert.rejects(() => f.port.resolve(ref, f.scope), /memory_unavailable/);
-  await f.put(f.repository.corpusPath('owner'), 'x'.repeat(65537));
+  f.profiles.set('corpus:codex', 'x'.repeat(65537));
   await assert.rejects(() => f.port.list(f.scope), /memory_too_large/);
 });

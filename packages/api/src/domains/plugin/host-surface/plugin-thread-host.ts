@@ -230,13 +230,22 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
     return thread;
   };
 
-  const historyAccess = async (id: string, kind: PluginThreadHistoryRequest['kind']) => {
+  const historyAccess = async (id: string, kind: PluginThreadHistoryRequest['kind'], userId = input.ownerUserId) => {
     const thread = await readThread(id);
-    if (thread && canAccessThread(thread, input.ownerUserId)) return { id: thread.id, allowBody: true };
+    if (thread && userId !== input.ownerUserId) {
+      const access = await resolveThreadAccess({
+        threadStore: input.threadStore,
+        thread,
+        userId,
+        request: { resource: 'transcript', action: 'read' },
+      });
+      return access.status === 200 ? { id: thread.id, allowBody: true } : null;
+    }
+    if (thread && canAccessThread(thread, userId)) return { id: thread.id, allowBody: true };
     if (
       kind === 'inspect' &&
       thread?.createdBy === 'system' &&
-      (await input.threadStore.list(input.ownerUserId)).some((candidate) => candidate.id === thread.id)
+      (await input.threadStore.list(userId)).some((candidate) => candidate.id === thread.id)
     ) {
       input.assertCurrent?.();
       return { id: thread.id, allowBody: false };
@@ -356,10 +365,8 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
               if (query.kind === 'inspect') return { kind: 'inspect', published: false, message: null } as const;
               throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', 'thread history is unavailable');
             };
-            const visibilityCaller =
-              query.kind === 'inspect' && query.visibilityOnly && pluginInstanceId
-                ? currentPluginCallContext(pluginInstanceId)
-                : undefined;
+            const caller = currentPluginCallContext(pluginInstanceId);
+            const visibilityCaller = query.kind === 'inspect' && query.visibilityOnly ? caller : undefined;
             if (
               visibilityCaller &&
               (visibilityCaller.userId !== input.ownerUserId ||
@@ -370,12 +377,29 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
                 (visibilityCaller.conversationRead && visibilityCaller.conversationRead.threadId !== id))
             )
               return unavailable();
-            await visibilityCaller?.assertCurrent();
-            const access = await historyAccess(id, query.kind);
+            const foreignCaller = caller && caller.userId !== input.ownerUserId ? caller : undefined;
+            if (foreignCaller) {
+              const grant = foreignCaller.conversationRead;
+              if (
+                query.kind !== 'inspect' ||
+                query.visibilityOnly ||
+                foreignCaller.catId === 'user' ||
+                foreignCaller.ownerAuthProvenance !== 'strict' ||
+                foreignCaller.readOnlyOpening ||
+                foreignCaller.explicitPostProducer ||
+                !foreignCaller.publicReply ||
+                grant?.userId !== foreignCaller.userId ||
+                (!grant.inspectOwnerHistory && grant.threadId !== id)
+              )
+                return unavailable();
+            }
+            const scopedCaller = visibilityCaller ?? foreignCaller;
+            await scopedCaller?.assertCurrent();
+            const access = await historyAccess(id, query.kind, foreignCaller?.userId);
             if (!access) return unavailable();
-            const result = await history(access.id, query, access.allowBody);
-            const current = await historyAccess(access.id, query.kind);
-            await visibilityCaller?.assertCurrent();
+            const result = await history(access.id, query, access.allowBody, foreignCaller?.userId);
+            const current = await historyAccess(access.id, query.kind, foreignCaller?.userId);
+            await scopedCaller?.assertCurrent();
             return !current || (access.allowBody && !current.allowBody) ? unavailable() : result;
           },
         }

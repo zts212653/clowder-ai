@@ -10,7 +10,7 @@ import {
   planCodexV2WatcherProcess,
   readCodexV2WatcherScope,
 } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
-import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
+import { ownerSystemThreadId } from '../dist/domains/plugin/host-surface/conversation/owner-system-thread.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
@@ -55,7 +55,7 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
   const owner = {
     userId: 'private-owner',
     catId,
-    threadId: memoryOperationsThreadId('private-owner'),
+    threadId: ownerSystemThreadId('private-owner', 'memory_ops'),
     invocationId: 'private-invocation',
     executionId: 'private-job',
   };

@@ -2,11 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { libraryPageDocumentOutputSchemas } from '@clowder-ai/plugin-memory-contract/library';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { readWorkspaceFilePreview } from '../domains/workspace/workspace-file-read.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
-import { visibleMemoryCollections } from './memory-library-read.js';
-import { memoryDocumentPath } from './memory-search-document-source.js';
-import { searchMemoryDocuments } from './memory-search-documents.js';
 import {
   checkMemorySearchExecution,
   type MemorySearchGroup,
@@ -112,7 +108,7 @@ export function registerMemorySearchRoutes(app: FastifyInstance, opts: MemorySea
         [
           'documents',
           async () => {
-            if (!opts.pageDocumentsProvider) return searchMemoryDocuments(opts, principal(request), query, execution);
+            if (!opts.pageDocumentsProvider) return absent('documents');
             const ownerAccess = principal(request) !== null;
             const scope = {
               userId: opts.ownerUserId,
@@ -173,24 +169,9 @@ export function registerMemorySearchRoutes(app: FastifyInstance, opts: MemorySea
   app.get('/api/memory/search/document', async (request, reply) => {
     const parsed = documentSchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid document query' });
-    if (opts.readLibrary)
-      return opts.readLibrary({ operation: 'library.search_document', input: parsed.data }, request, reply);
-    if (!opts.catalog || !opts.stores) return reply.code(503).send({ error: 'Document reader unavailable' });
-    const manifests = opts.catalog.list();
-    const manifest = visibleMemoryCollections(manifests, principal(request)).find(
-      (m) => m.id === parsed.data.collection && m.status !== 'archived' && m.status !== 'blocked',
+    return (
+      opts.readLibrary?.({ operation: 'library.search_document', input: parsed.data }, request, reply) ??
+      reply.code(503).send({ error: 'Document reader unavailable' })
     );
-    if (!manifest) return reply.code(404).send({ error: 'Unavailable' });
-    try {
-      const item = await opts.stores.get(manifest.id)?.getByAnchor(parsed.data.anchor);
-      if (!item) return reply.code(404).send({ error: 'Unavailable' });
-      const path = await memoryDocumentPath(manifest, item, manifests);
-      if (!path) return reply.code(404).send({ error: 'Unavailable' });
-      const preview = await readWorkspaceFilePreview(path, { maxBytes: 131_072 });
-      if (preview.binary) return reply.code(404).send({ error: 'Unavailable' });
-      return { title: item.title, content: preview.content, truncated: preview.truncated };
-    } catch {
-      return reply.code(404).send({ error: 'Unavailable' });
-    }
   });
 }

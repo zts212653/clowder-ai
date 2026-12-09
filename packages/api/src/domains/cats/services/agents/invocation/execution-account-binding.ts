@@ -48,6 +48,7 @@ import {
   captureMemberExecutionPreferences,
   type MemberExecutionPreferences,
 } from './native-session/member-execution-preferences.js';
+import type { AdmittedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
 
 /** A Host-admitted, execution-local choice. It never writes the member catalog. */
 export interface ExecutionAccountSelection {
@@ -83,6 +84,7 @@ export interface FrozenExecutionBinding {
   }>;
   readonly executionPreferences?: MemberExecutionPreferences;
   readonly frozenL0Input?: FrozenL0Input;
+  readonly nativeSessionFragments?: readonly AdmittedSessionFragment[];
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
   readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];

@@ -55,7 +55,6 @@ test('compact coverage rows keep the candidate sourcePath that pairs a real Read
   const { handleSearchEvidence } = await import('@cat-cafe/mcp-server/dist/tools/evidence-tools.js');
   const { renderCoverageToolResponse } = await import('@cat-cafe/mcp-server/dist/tools/evidence-coverage-response.js');
   const { deriveResultSummary } = await import('../dist/domains/cats/services/tool-usage/derive-result-summary.js');
-  const { targetMatch } = await import('../dist/domains/memory/recall-target-match.js');
   const { data, original } = await nearFullPage(renderCoverageToolResponse);
   globalThis.fetch = async (url) => {
     const { pathname } = new URL(String(url));
@@ -90,10 +89,8 @@ test('compact coverage rows keep the candidate sourcePath that pairs a real Read
   );
   // Row 0: anchor ADR-019 differs from its docs path; row 1: the path is written "=" in the compact row.
   for (const index of [0, 1]) {
-    const read = { file_path: data.matrix[index].sourcePath };
-    const ref = (candidate) => ({ kind: 'doc', sourcePath: candidate.sourcePath ?? '', anchor: candidate.anchor });
-    assert.equal(targetMatch('Read', read, ref(before[index])), true, `row ${index} original`);
-    assert.equal(targetMatch('Read', read, ref(after[index])), true, `row ${index} compact`);
+    assert.equal(before[index].sourcePath, data.matrix[index].sourcePath);
+    assert.equal(after[index].sourcePath, data.matrix[index].sourcePath);
   }
   assert.match(text(unified), /^ {2}anchor: ADR-019 \[matchType:phrase\] /m);
   assert.match(text(unified), /^ {2}anchor: docs\/\S+source-1\.md \[matchType:phrase\] \[.*"="/m);

@@ -1,31 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { SqliteEvidenceStore } from '../src/domains/memory/SqliteEvidenceStore.js';
+import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
 
 async function setup() {
-  const evidence = new SqliteEvidenceStore(':memory:');
-  await evidence.initialize();
-  await evidence.upsert([
-    {
-      anchor: 'public-feature',
-      kind: 'feature',
-      status: 'active',
-      title: '真实文档',
-      updatedAt: '2026-09-01',
-      authority: 'constitutional',
-    },
-  ]);
-  const db = evidence.getDb();
-  const manifest = {
-    id: 'project:public',
-    kind: 'project',
-    displayName: '公共资料库',
-    sensitivity: 'public',
-    root: '/secret/path',
-    status: 'active',
-  };
   const app = Fastify();
   const maintenanceCalls: unknown[] = [];
   let maintenanceEnabled = true;
@@ -34,9 +13,56 @@ async function setup() {
   });
   await app.register(memoryPageReadRoutes, {
     ownerUserId: 'owner',
-    catalog: { list: () => [manifest] },
-    stores: new Map([[manifest.id, evidence]]),
-    evidenceDb: db,
+    readLibrary: libraryReadProvider(
+      {
+        async attempt(command, caller) {
+          assert.equal(caller.userId, 'owner');
+          await caller.assertCurrent();
+          if (command.operation === 'library.page_overview') {
+            return {
+              status: 'returned',
+              value: {
+                collections: [
+                  {
+                    id: 'project:public',
+                    name: '公共资料库',
+                    kind: 'project',
+                    visibility: 'public',
+                    status: 'active',
+                    readStatus: 'ready',
+                    docCount: 1,
+                    lastDocumentUpdatedAt: '2026-09-01',
+                  },
+                ],
+                defaultTargetCollectionId: 'project:public',
+              },
+            };
+          }
+          assert.equal(command.operation, 'library.feed');
+          return {
+            status: 'returned',
+            value: {
+              pending: [],
+              processed: [
+                {
+                  id: 'm1',
+                  content: '教训内容',
+                  kind: 'lesson',
+                  createdAt: '2026-10-01',
+                  sourceCollectionId: null,
+                  sourceVisibility: null,
+                  collectionName: null,
+                  state: '已批准 · 收录结果没有记录',
+                  pending: false,
+                  settled: true,
+                },
+              ],
+            },
+          };
+        },
+      },
+      'owner',
+    ),
     provider: {
       async attempt(command, caller) {
         await caller.assertCurrent();
@@ -55,19 +81,6 @@ async function setup() {
           value: { checks, pendingChecks: 1, passedChecks: 5, generatedAt: '2026-10-01' },
         };
       },
-    },
-    markerQueue: {
-      list: async () => [
-        { id: 'm1', content: '教训内容', source: 'private raw ref', status: 'approved', createdAt: '2026-10-01' },
-        {
-          id: 'm2',
-          content: '外人私有内容',
-          source: 'other',
-          status: 'captured',
-          createdAt: '2026-10-01',
-          sourceCollectionId: 'private:other',
-        },
-      ],
     },
   });
   await app.ready();

@@ -97,7 +97,11 @@ export function createCuePluginCallback(
           threadId,
           invocationId,
           ownerAuthProvenance,
-          conversationRead: strict ? { threadId } : undefined,
+          conversationRead: strict
+            ? kind === 'prepare'
+              ? { threadId }
+              : { threadId, userId, inspectOwnerHistory: true }
+            : undefined,
           publicReply: true,
           memorySearch: query === undefined ? undefined : { query, signal },
           originTriggerMessageId: actor.originTriggerMessageId ?? actor.a2aTriggerMessageId,

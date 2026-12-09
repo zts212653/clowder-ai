@@ -651,7 +651,6 @@ async function initializeApi(
   const { callMemoryOwner, MEMORY_PACKAGE_NAME, MEMORY_PLUGIN_ID, MemoryPluginHost } = await import(
     './domains/plugin/host-surface/memory/memory-plugin-host.js'
   );
-  const { createEventMemoryProvider } = await import('./domains/plugin/host-surface/memory/event-memory-provider.js');
   const { createProfileMemoryProvider, profileRelationshipKey } = await import(
     './domains/plugin/host-surface/memory/profile-memory-provider.js'
   );
@@ -1356,7 +1355,6 @@ async function initializeApi(
   const evidenceDbPath = configuredEvidenceDbPath === ':memory:' ? ':memory:' : resolve(configuredEvidenceDbPath);
   const { resolveMemoryDataLocations } = await import('./config/memory-data-locations.js');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: process.env.CAT_CAFE_DATA_DIR });
-  const eventMemoryStore = createEventMemoryProvider(memoryProvider);
   const { openHostSchedulerDatabase } = await import('./infrastructure/scheduler/host-scheduler-database.js');
   const schedulerDb = await openHostSchedulerDatabase(evidenceDbPath);
   const { stageLegacyPendingActions } = await import(
@@ -2509,8 +2507,8 @@ async function initializeApi(
   const { HostTurnLifecycleHooks } = await import(
     './domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js'
   );
-  const { canReadConversationSourceThread, readConversationSourceMessage } = await import(
-    './domains/cats/services/session/source/conversation-source-access.js'
+  const { authorizeConversationLifecycle } = await import(
+    './domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-trigger.js'
   );
   const lifecycleHooks = new LifecycleHookRegistry();
   const { createMessageAdmissionDelivery, createMessageAdmissionJournal } = await import(
@@ -2544,27 +2542,7 @@ async function initializeApi(
   });
   const turnLifecycleHooks = new HostTurnLifecycleHooks(
     lifecycleHooks,
-    async (payload, _binding, signal) => {
-      if (payload.ownerUserId !== privateUserId) return false;
-      const stores = { threadStore, messageStore };
-      const actor = {
-        userId: privateUserId,
-        viewer: { type: 'cat' as const, catId: createCatId(payload.catId) },
-        publicReply: true,
-        signal,
-      };
-      if ('triggerMessage' in payload && payload.triggerMessage.origin === 'system')
-        return canReadConversationSourceThread(stores, actor, payload.threadId);
-      const messageId =
-        'triggerMessage' in payload
-          ? payload.triggerMessage.id
-          : 'userMessageRef' in payload
-            ? payload.userMessageRef
-            : undefined;
-      return messageId
-        ? Boolean(await readConversationSourceMessage(stores, actor, { threadId: payload.threadId, messageId }))
-        : canReadConversationSourceThread(stores, actor, payload.threadId);
-    },
+    authorizeConversationLifecycle({ threadStore, messageStore }, privateUserId),
     app.log,
   );
   router = new AgentRouter({
@@ -3265,12 +3243,7 @@ async function initializeApi(
     lifecycleProvider: { ownerUserId: privateUserId, provider: memoryProvider },
     trajectoryProvider: { ownerUserId: privateUserId, provider: memoryProvider },
     metricsProvider: memoryProvider,
-    recallThreadEvents: {
-      ownerUserId: privateUserId,
-      provider: memoryProvider,
-      invocationRecordStore,
-      turnExecutionStore,
-    },
+    recallThreadEvents: { provider: memoryProvider },
     readAnchors: memoryProvider.readRecallAnchors.bind(memoryProvider),
     refreshAnchors: memoryProvider.refreshRecallAnchors.bind(memoryProvider),
     messageStore,
@@ -6482,7 +6455,6 @@ async function initializeApi(
   });
   // F227: Event Memory query route (GET /api/memory/events)
   await app.register(eventsRoutes, {
-    eventMemoryStore,
     ownerAction: { ownerUserId: privateUserId, provider: memoryProvider },
     eventPageProvider: memoryProvider,
     socketEmit: (event, data, room) => {

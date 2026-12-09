@@ -13,10 +13,9 @@ import {
 } from '../../domains/cats/services/session/source/conversation-source-access.js';
 import { agentKeyExplicitPostProducer } from '../../domains/cats/services/stores/message-content/message-rich-attachment.js';
 import { messageSearchAnswerBlock } from '../../domains/cats/services/stores/message-search-answer-binding.js';
-import { MessageSearchAccessError } from '../../domains/memory/MessageSearchService.js';
-import { MessageSelectionError } from '../../domains/memory/message-selected-quote.js';
 import type { PluginCallContext } from '../../domains/plugin/carrier/plugin-call-context.js';
 import type { MemoryPluginHost } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import { MessageSearchAccessError, MessageSelectionError } from './message-search-provider.js';
 
 type Request = SearchAnswerPublicationDispatch['input'];
 type Prepare = Omit<Extract<Request, { kind: 'prepare' }>, 'kind'> & {

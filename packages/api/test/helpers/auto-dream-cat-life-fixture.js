@@ -2,8 +2,8 @@ import Database from 'better-sqlite3';
 import { AutoDreamStore } from '../../dist/domains/auto-dream/AutoDreamStore.js';
 import { CatLifeSettingsService } from '../../dist/domains/auto-dream/CatLifeSettingsService.js';
 import { ThreadStore } from '../../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 export const OWNER = 'owner-a';
 export const CAT = 'codex-sol';
@@ -68,7 +68,7 @@ export async function createCatLifeServiceFixture() {
   const store = new AutoDreamStore(':memory:', { now: () => nowMs });
   await store.initialize();
   const dynamicDb = new Database(':memory:');
-  applyMigrations(dynamicDb);
+  initializeHostSchedulerSchema(dynamicDb);
   const dynamicStore = new DynamicTaskStore(dynamicDb);
   const threadStore = new ThreadStore();
   const runner = createRunner();

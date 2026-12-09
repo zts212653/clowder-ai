@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { InMemoryDispatchProposalStore } from '../../dist/domains/approval-hub/stores/ports/IDispatchProposalStore.js';
-import { InMemoryEntityProposalStore } from '../../dist/domains/approval-hub/stores/ports/IEntityProposalStore.js';
-import { InMemoryProfileUpdateProposalStore } from '../../dist/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { InMemoryProposalStore } from '../../dist/domains/cats/services/stores/ports/ProposalStore.js';
 import { InMemorySessionHandoffProposalStore } from '../../dist/domains/cats/services/stores/ports/SessionHandoffProposalStore.js';
-import { InMemoryTasteProposalStore } from '../../dist/domains/taste/stores/InMemoryTasteProposalStore.js';
 
 const cases = [
   {
@@ -42,27 +39,6 @@ const cases = [
       return { store, proposal, producerId: 'F225', ownerUserId: proposal.userId };
     },
   },
-  {
-    name: 'F231',
-    create() {
-      const store = new InMemoryProfileUpdateProposalStore();
-      const proposal = store.create({
-        proposalId: 'proposal-f231',
-        sourceThreadId: 'thread-1',
-        sourceInvocationId: 'invocation-1',
-        sourceCatId: 'codex-sol',
-        targetLayer: 'primer',
-        targetPath: 'relationship/sol-primer.md',
-        beforeContent: 'before',
-        baseContentHash: 'hash',
-        afterContent: 'after',
-        rationale: 'operator instruction',
-        signalProvenance: { kind: 'cvo-instructed', sourceThreadId: 'thread-1', sourceMessageId: 'origin-1' },
-        createdBy: 'user-1',
-      });
-      return { store, proposal, producerId: 'F231', ownerUserId: proposal.createdBy };
-    },
-  },
   // ── Wave 2 producers (F246 Phase I AC-I8/I9/I10) ──
   {
     name: 'F193',
@@ -83,50 +59,6 @@ const cases = [
         proposal: { ...proposal, proposalId: proposal.proposalId, sourceCatId: proposal.senderCatId },
         producerId: 'F193',
         ownerUserId: proposal.ownerUserId,
-      };
-    },
-  },
-  {
-    name: 'F260',
-    create() {
-      const store = new InMemoryEntityProposalStore();
-      const proposal = store.create({
-        entityId: 'concept:test',
-        entityType: 'concept',
-        canonicalName: 'Test',
-        aliases: ['test-alias'],
-        stance: 'endorsed',
-        visibilityScope: 'workspace',
-        provenance: [{ source: 'cat-proposed', anchor: 'thread-1' }],
-        rationale: 'Test entity',
-        sourceThreadId: 'thread-1',
-        sourceCatId: 'codex-sol',
-        ownerUserId: 'user-1',
-      });
-      return { store, proposal, producerId: 'F260', ownerUserId: proposal.ownerUserId };
-    },
-  },
-  {
-    name: 'F221',
-    create() {
-      const store = new InMemoryTasteProposalStore();
-      const raw = store.create({
-        userId: 'user-1',
-        catId: 'codex-sol',
-        threadId: 'thread-1',
-        scene: 'Test taste',
-        quote: 'Quote',
-        tags: ['real'],
-        dimension: 'authentic-expression',
-        privacy: 'public',
-      });
-      // F221 uses id/userId/catId/threadId, not proposalId/ownerUserId/sourceCatId/sourceThreadId.
-      // Map to the contract's generic shape.
-      return {
-        store,
-        proposal: { ...raw, proposalId: raw.id, sourceCatId: raw.catId, sourceThreadId: raw.threadId },
-        producerId: 'F221',
-        ownerUserId: raw.userId,
       };
     },
   },

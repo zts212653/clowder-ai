@@ -3,13 +3,13 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { parseManagedCommandWakeTask } from '../dist/domains/ball-custody/managed-command-wake-task-projection.js';
 import { listManagedCommandExecutions } from '../dist/domains/cats/services/agents/invocation/active-execution-service.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { MANAGED_COMMAND_CANDIDATE_FILTER } from '../dist/infrastructure/scheduler/managed-command-candidate-schema.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 test('managed selector skips unrelated history but keeps retired running and completion evidence', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new DynamicTaskStore(db);
   const task = (id, params, enabled = true) => ({
     id: `hold-ball-${id}`,
@@ -79,7 +79,7 @@ test('managed selector skips unrelated history but keeps retired running and com
     plan.some((row) => row.detail.includes('idx_dynamic_managed_candidates')),
     JSON.stringify(plan),
   );
-  assert.equal(db.prepare('SELECT version FROM schema_version WHERE version = 51').get().version, 51);
+  assert.equal(db.pragma('user_version', { simple: true }), 1);
   store.updateParams('hold-ball-live', managed('consumed', 'fired'));
   store.setEnabled('hold-ball-live', false);
   assert.equal(store.listManagedCommandCandidates().length, 3);

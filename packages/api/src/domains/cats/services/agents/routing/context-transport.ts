@@ -2,7 +2,6 @@
 
 import type { HierarchicalContextConfig } from '../../../../../config/hierarchical-context-config.js';
 import { sliceUnicodeSafe } from '../../../../../utils/unicode-safe-slice.js';
-import type { PushRecallPresentation } from '../../../../memory/f200-types.js';
 import { getMessageDisplayName } from '../../context/ContextAssembler.js';
 import { formatPromptTimeRange } from '../../format-time.js';
 import type { StoredMessage } from '../../stores/ports/MessageStore.js';
@@ -481,7 +480,12 @@ interface EvidenceSearchable {
   >;
 }
 
-export type RecalledEvidenceCandidate = PushRecallPresentation['candidates'][number];
+export interface RecalledEvidenceCandidate {
+  anchor: string;
+  rank: number;
+  sourcePath?: string;
+  docKind?: string;
+}
 
 export interface RecallEvidenceResult {
   query: string;

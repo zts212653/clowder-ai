@@ -4,9 +4,9 @@ import { z } from 'zod';
 import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { CloudReturnGrantStore } from '../domains/cats/services/cloud-bridge/cloud-return-grant.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import { MessageSearchAccessError } from '../domains/memory/MessageSearchService.js';
 import { requireCallbackAuth, requireCallbackPrincipal } from './callback-auth-prehandler.js';
 import { getDeletedCallbackThreadGuard, resolvePrincipalThread } from './callback-scope-helpers.js';
+import { MessageSearchAccessError } from './memory/message-search-provider.js';
 import type { SearchAnswerPublicationProvider } from './memory/search-answer-publication-provider.js';
 import {
   executeMessageSearchOperation,

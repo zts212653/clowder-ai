@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as wait } from 'node:timers/promises';
 import { RECALL_DISPLAY_DOC_KINDS } from '@cat-cafe/shared';
 import type { DispatchInput, SearchInput } from '@clowder-ai/plugin-memory-contract';
 import {
@@ -112,7 +111,6 @@ import type { DeclaredActionSurface } from '../../declared/declared-cloud-conver
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginPackageRecord } from '../../host-inventory/types.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import { OfficialPluginInstallError } from '../../official-package-errors.js';
 
 export const MEMORY_PLUGIN_ID = 'official.memory';
 export const MEMORY_PACKAGE_NAME = '@clowder-ai/memory-plugin';
@@ -323,15 +321,11 @@ export function isAdmittedMemoryPackage(record: PluginPackageRecord): boolean {
 export class MemoryPluginHost {
   #nextActivation = 0;
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
-  #hostCalls = new Set<Promise<unknown>>();
-  #startingMemory?: string;
   #activeMemory?: string;
   #requiresMatterDescriptionRoles = false;
-  #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
   #pluginReady?: () => void;
-  #hostMemoryReady?: () => void;
   #searchAnswerWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
@@ -425,7 +419,7 @@ export class MemoryPluginHost {
     binding.ready = true;
     this.#activeMemory = instanceId;
     this.logger?.info(binding.identity, 'Memory plugin activated');
-    if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
+    if (binding.projectIndex) this.#projectIndexReady?.();
     if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
     this.#pluginReady?.();
   }
@@ -443,21 +437,16 @@ export class MemoryPluginHost {
     this.deactivate(instanceId);
   }
 
-  async finishStop(instanceId: string, resumeHost = true): Promise<void> {
+  async finishStop(instanceId: string): Promise<void> {
     if (this.#recallStopPending !== instanceId) return;
     await Promise.allSettled(this.#pendingCalls);
     if (this.#recallStopPending !== instanceId) return;
     this.#recallStopPending = undefined;
     if (this.#activeMemory === instanceId) this.#activeMemory = undefined;
-    if (resumeHost && this.canUseHostMemory()) this.#hostMemoryReady?.();
   }
 
   onPluginReady(listener: () => void): void {
     this.#pluginReady = listener;
-  }
-
-  onHostMemoryReady(listener: () => void): void {
-    this.#hostMemoryReady = listener;
   }
 
   onProjectIndexReady(listener: () => void): void {
@@ -469,7 +458,7 @@ export class MemoryPluginHost {
   }
 
   canWriteSearchAnswers() {
-    return this.#binding?.ready === true && this.#binding.searchAnswerWrite && !this.#rollbackDraining;
+    return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
   }
 
   isReady() {
@@ -477,51 +466,15 @@ export class MemoryPluginHost {
   }
 
   hasProjectIndexWriter() {
-    return this.#binding?.ready === true && this.#binding.projectIndex && !this.#rollbackDraining;
-  }
-
-  canUseHostMemory() {
-    return (
-      !this.#activeMemory &&
-      !this.#binding &&
-      !this.#startingMemory &&
-      !this.#recallStopPending &&
-      !this.#rollbackDraining
-    );
-  }
-
-  beginMemoryStart(admission: PluginRuntimeAdmission) {
-    if (!isAdmittedMemoryPackage(admission.packageRecord)) return undefined;
-    this.#startingMemory = admission.instance.pluginInstanceId;
-    return Promise.allSettled([...this.#hostCalls]);
-  }
-
-  finishMemoryStart(instanceId: string): void {
-    if (this.#startingMemory === instanceId) this.#startingMemory = undefined;
-  }
-
-  runHostMemory<T>(work: () => T | Promise<T>): Promise<T> {
-    if (!this.canUseHostMemory()) return Promise.reject(new MemoryProviderCallError('not_started'));
-    const call = Promise.resolve().then(work);
-    this.#hostCalls.add(call);
-    return call.finally(() => this.#hostCalls.delete(call));
+    return this.#binding?.ready === true && this.#binding.projectIndex;
   }
 
   canMaintainVectors() {
-    return this.#binding?.ready === true && this.#binding.vectorMaintenance && !this.#rollbackDraining;
+    return this.#binding?.ready === true && this.#binding.vectorMaintenance;
   }
 
   canCommitSummary() {
-    return this.#binding?.ready === true && this.#binding.summaryCommit && !this.#rollbackDraining;
-  }
-
-  usesLegacyRecallProtection() {
-    return (
-      !this.#rollbackDraining &&
-      this.#startingMemory === undefined &&
-      this.#recallStopPending === undefined &&
-      (this.#binding ? this.#binding.ready && !this.#binding.threadRecall : this.#activeMemory === undefined)
-    );
+    return this.#binding?.ready === true && this.#binding.summaryCommit;
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -606,37 +559,6 @@ export class MemoryPluginHost {
 
   readRecallEvent(input: MemoryRecallEventRequest['input'], userId: string) {
     return callMemoryOwner(this, { operation: 'recall.event', input }, memoryRecallEventResult, userId);
-  }
-
-  /** Keep the old activation live until its admitted calls have returned. */
-  async drainForRollback<T>(restore: () => Promise<T>): Promise<T> {
-    if (this.#rollbackDraining) {
-      throw new OfficialPluginInstallError('MEMORY_ROLLBACK_BUSY', 'A memory rollback is already in progress');
-    }
-    const previousBinding = this.#binding;
-    this.#rollbackDraining = true;
-    const timeout = new AbortController();
-    try {
-      if (this.#pendingCalls.size > 0) {
-        await Promise.race([
-          Promise.allSettled(this.#pendingCalls),
-          wait(15_000, undefined, { signal: timeout.signal }).then(() => {
-            throw new OfficialPluginInstallError(
-              'MEMORY_ROLLBACK_BUSY',
-              'Memory operations did not finish before rollback',
-            );
-          }),
-        ]);
-      }
-      return await restore();
-    } finally {
-      timeout.abort();
-      this.#rollbackDraining = false;
-      if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
-        this.#projectIndexReady?.();
-      if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
-      if (previousBinding && this.canUseHostMemory()) this.#hostMemoryReady?.();
-    }
   }
 
   async projectDiary(ownerUserId: string, entry: DiaryProjection['input']['diary']) {
@@ -734,7 +656,6 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (
       !binding?.ready ||
-      this.#rollbackDraining ||
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||

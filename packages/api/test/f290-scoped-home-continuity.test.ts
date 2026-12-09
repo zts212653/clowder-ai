@@ -16,7 +16,6 @@ import { TranscriptWriter } from '../src/domains/cats/services/session/Transcrip
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { DailyContextReflectionProducer } from '../src/domains/memory/DailyContextReflectionProducer.js';
 import { listNativeSessionTargets } from '../src/routes/native-session-target.js';
 import { createSessionCompactionSurface } from '../src/routes/session-compaction-surface.js';
 
@@ -226,34 +225,6 @@ test('public/private transcript canaries cannot be backfilled into ordinary Thre
   const content = JSON.stringify(messages.getByThread(base.threadId));
   assert.match(content, /HOME_CONTINUITY_CANARY/);
   assert.doesNotMatch(content, /PUBLIC_TRANSCRIPT_CANARY|PRIVATE_TRANSCRIPT_CANARY/);
-});
-
-test('daily reflection sees home session sources but neither public nor private scoped sources', async (t) => {
-  const f = await fixture(t);
-  const reflected: string[] = [];
-  const producer = new DailyContextReflectionProducer({
-    ownerUserId: base.userId,
-    threadStore: { list: () => [{ id: base.threadId }] } as never,
-    sessionChainStore: f.store,
-    getHouseholdTimeZone: () => 'UTC',
-    now: () => Date.now() + 86_400_000,
-    reflectionProducer: {
-      async reflectSessions(sources) {
-        reflected.push(...sources.map((source) => source.sessionId));
-        return {
-          householdLocalDate: 'test',
-          extracted: 0,
-          accepted: 0,
-          duplicates: 0,
-          rejected: 0,
-          cuesDelivered: 0,
-          outputs: [],
-        };
-      },
-    },
-  });
-  await producer.run();
-  assert.deepEqual(reflected.sort(), [f.home!.id, f.active.id].sort());
 });
 
 test('latest-digest accepts only home identities and excludes newer public/private sealed nodes', async (t) => {

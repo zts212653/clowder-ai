@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { buildSearchableMessageContent } from '../dist/domains/cats/services/stores/message-content-projection.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { buildSearchableMessageContent } from '../dist/domains/memory/message-search-content.js';
 
 function expected(messages) {
   return messages

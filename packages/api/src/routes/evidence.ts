@@ -10,55 +10,20 @@ import {
 import {
   type EvidenceCoverageDispatch,
   type EvidenceSearchDispatch,
+  type EvidenceSearchResult,
   evidenceCoverageResultSchema,
   evidenceSearchResultSchema,
 } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { toolExecutionPolicyDenial } from '../domains/cats/services/agents/invocation/tool-execution-policy.js';
-import {
-  type ConfigWarning,
-  computeFunctionalStatus,
-  evaluateConfigWarnings,
-  type FunctionalStatus,
-} from '../domains/memory/evidence-status-signals.js';
-import {
-  blockedExpansionHealth,
-  failedExpansionHealth,
-  successfulExpansionHealth,
-} from '../domains/memory/expansion-health.js';
-import {
-  applySalienceRerank,
-  computeVariantId,
-  freezeFlags,
-  rankToMatchRank,
-  type SalienceTaskContext,
-} from '../domains/memory/f163-types.js';
-import type {
-  EvidenceItem,
-  IEmbeddingService,
-  IEvidenceStore,
-  IIndexBuilder,
-  IKnowledgeResolver,
-  SearchExecutionMeta,
-  SearchOptions,
-} from '../domains/memory/interfaces.js';
-import { KnowledgeResolver } from '../domains/memory/KnowledgeResolver.js';
-import type { LibraryCatalog } from '../domains/memory/LibraryCatalog.js';
-import type { PublishedDocumentIndex, PublishedIndexStatus } from '../domains/memory/PublishedDocumentIndex.js';
-import type { RebuildJobTracker } from '../domains/memory/RebuildJobTracker.js';
-import { relevanceEvidence } from '../domains/memory/relevance-evidence.js';
-import {
-  type VectorGenerationTables,
-  validateVectorGenerationTables,
-  vectorGenerationTables,
-} from '../domains/memory/vector-generation-tables.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
   callMemoryOwner,
   type MemoryPluginHost,
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import type { IEmbeddingService } from '../domains/services/EmbeddingService.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import {
   type CallbackAuthRegistry,
@@ -67,9 +32,11 @@ import {
 } from './callback-auth-prehandler.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromEvidenceResult } from './cross-thread-affordance.js';
 import {
-  type BoostSource,
+  blockedExpansionHealth,
   type EvidenceResult,
   mapKindToSourceType,
+  rankToMatchRank,
+  relevanceEvidence,
   sanitizeEvidenceDrillDown,
 } from './evidence-helpers.js';
 import { boundTopkSearchResponse } from './evidence-topk-budget.js';
@@ -109,7 +76,7 @@ const searchSchema = z.object({
   include_expansion: z.enum(['true', 'false', '1', '0']).optional(),
 });
 
-function publishedIndexDegradeReason(projection?: PublishedIndexStatus): string | undefined {
+function publishedIndexDegradeReason(projection?: EvidenceSearchResult['sourceProjection']): string | undefined {
   return projection && projection.state !== 'up_to_date' ? `published_index_${projection.state}` : undefined;
 }
 
@@ -124,7 +91,7 @@ import type { EvidenceFreshness, EvidenceReimportTrigger } from './evidence-help
 
 export interface EvidenceSearchResponse {
   results: EvidenceResult[];
-  sourceProjection?: PublishedIndexStatus;
+  sourceProjection?: EvidenceSearchResult['sourceProjection'];
   degraded: boolean;
   degradeReason?: string;
   /** Actual retrieval mode after resolver/store degradation handling. */
@@ -171,153 +138,19 @@ export interface EvidenceSearchResponse {
   };
 }
 
-interface EvidenceRouteOptions {
+interface EvidenceRoutesOptions {
+  evidenceSearchProvider?: Pick<MemoryPluginHost, 'attempt'>;
   callbackRegistry?: CallbackAuthRegistry;
-  publishedDocuments?: PublishedDocumentIndex;
   publishedOwnerUserId?: string;
   messageSearchService?: MessageSearchReader & Partial<MessageNavigationSource>;
   messageNavigationSource?: MessageNavigationSource;
-  docsRoot?: string;
-  /** F256 Phase C: repo root for L0 convention graph adapter (reads compiler file) */
-  repoRoot?: string;
   readIndexStatus?(options: {
     passageEmbeddingReady: boolean;
     privateCatalogAccess: boolean;
   }): Promise<MemoryIndexStatusResult | undefined>;
   recordSearchExperiment?(input: SearchExperimentInput, signal: AbortSignal): Promise<{ variantId: string }>;
   isProjectIndexAvailable?: () => boolean;
-  hasPluginProjectIndex?: () => boolean;
-  embeddingService?: Pick<IEmbeddingService, 'isReady'>;
   getEmbeddingService?: () => Pick<IEmbeddingService, 'isReady'> | undefined;
-  getEmbeddingGenerationStatus?: () => { desired: string; effective?: string; building: boolean };
-  indexBuilder?: IIndexBuilder;
-  knowledgeResolver?: IKnowledgeResolver;
-  rebuildJobTracker?: RebuildJobTracker;
-  /**
-   * F188 Phase K (AC-K2): library catalog snapshot for `docs_root_suspicious`
-   * detection. Optional — when absent, the docs-root detector is skipped
-   * (worktree / no-catalog scenarios remain functional).
-   */
-  catalog?: Pick<LibraryCatalog, 'list' | 'getRoutable'>;
-}
-
-// Embedders with a local-only store can still register this route without a plugin runtime.
-export type EvidenceRoutesOptions = EvidenceRouteOptions &
-  (
-    | { evidenceSearchProvider: Pick<MemoryPluginHost, 'attempt'>; evidenceStore?: IEvidenceStore }
-    | { evidenceSearchProvider?: undefined; evidenceStore: IEvidenceStore }
-  );
-
-export function readEmbeddedIndexStatus(evidenceStore: IEvidenceStore): MemoryIndexStatusResult | undefined {
-  const db = (evidenceStore as { getDb?: () => unknown }).getDb?.() as
-    | { prepare: (sql: string) => { get: () => Record<string, unknown> } }
-    | undefined;
-  if (!db) return undefined;
-
-  const bound = evidenceStore as { getVectorGenerationTables?: () => VectorGenerationTables };
-  const tables = validateVectorGenerationTables(bound.getVectorGenerationTables?.() ?? vectorGenerationTables());
-  let generationQuarantined = false;
-  try {
-    generationQuarantined =
-      db.prepare(`SELECT value FROM ${tables.metadata} WHERE key='vector_invalidation_quarantined'`).get()?.value ===
-      '1';
-  } catch {
-    /* A pre-vector database has no quarantine fact. */
-  }
-  const docCount = (db.prepare('SELECT count(*) AS c FROM evidence_docs').get() as { c: number }).c;
-  const threadCount = (
-    db.prepare("SELECT count(*) AS c FROM evidence_docs WHERE kind = 'thread'").get() as { c: number }
-  ).c;
-  const edgeCount = (db.prepare('SELECT count(*) AS c FROM edges').get() as { c: number }).c;
-  // Document freshness is not an indexing clock. Current IndexBuilder does not write a rebuild stamp.
-  const lastDocumentUpdated = (
-    db.prepare('SELECT max(updated_at) AS t FROM evidence_docs').get() as {
-      t: string | null;
-    }
-  ).t;
-  // Preserve the legacy field for existing consumers, including manually stamped databases.
-  let lastUpdated: string | null = null;
-  try {
-    const stampRow = db.prepare(`SELECT value FROM ${tables.metadata} WHERE key = 'last_rebuild_at'`).get() as
-      | { value: string }
-      | undefined;
-    lastUpdated = stampRow?.value ?? null;
-  } catch {
-    /* embedding_meta may not exist in very old schemas */
-  }
-  if (!lastUpdated) {
-    lastUpdated = lastDocumentUpdated;
-  }
-
-  // Passages count (may not exist in older schemas)
-  let passageCount = 0;
-  try {
-    passageCount = (db.prepare('SELECT count(*) AS c FROM evidence_passages').get() as { c: number }).c;
-  } catch {
-    /* table may not exist */
-  }
-
-  const passageVectors = readPersistedVectorCount(
-    db,
-    `SELECT count(*) AS c FROM ${tables.passages}`,
-    `SELECT count(*) AS c FROM ${tables.passages}_rowids`,
-  );
-
-  // Embedding model from embedding_meta (VectorStore.initMeta writes embedding_model_id)
-  let embeddingModel: string | null = null;
-  try {
-    const row = db.prepare(`SELECT value FROM ${tables.metadata} WHERE key = 'embedding_model_id'`).get() as
-      | { value: string }
-      | undefined;
-    embeddingModel = row?.value ?? null;
-  } catch {
-    /* table may not exist */
-  }
-
-  const vectorsCount = readPersistedVectorCount(
-    db,
-    `SELECT count(*) AS c FROM ${tables.documents}`,
-    `SELECT count(*) AS c FROM ${tables.documents}_rowids`,
-  ).count;
-  return {
-    docs_count: docCount,
-    threads_count: threadCount,
-    passages_count: passageCount,
-    edges_count: edgeCount,
-    vectors_count: vectorsCount,
-    passage_vectors_count: passageVectors.count,
-    passageVectorsReadable: passageVectors.virtualTableReadable,
-    generationQuarantined,
-    last_rebuild_at: lastUpdated,
-    last_document_updated_at: lastDocumentUpdated,
-    embedding_model: embeddingModel,
-  };
-}
-
-interface VectorCountDb {
-  prepare: (sql: string) => { get: () => Record<string, unknown> };
-}
-
-function readPersistedVectorCount(
-  db: VectorCountDb,
-  virtualTableSql: string,
-  backingRowidsSql: string,
-): { count: number; virtualTableReadable: boolean } {
-  try {
-    const row = db.prepare(virtualTableSql).get() as { c: number };
-    return { count: row.c, virtualTableReadable: true };
-  } catch {
-    // sqlite-vec virtual tables cannot be queried until the extension is
-    // loaded, but their shadow rowid tables remain ordinary SQLite tables.
-    // Count those persisted rows so status never turns "unavailable" into
-    // the much scarier and incorrect "the vector index is empty".
-    try {
-      const row = db.prepare(backingRowidsSql).get() as { c: number };
-      return { count: row.c, virtualTableReadable: false };
-    } catch {
-      return { count: 0, virtualTableReadable: false };
-    }
-  }
 }
 
 function evidenceCaller(
@@ -425,30 +258,12 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       include_expansion: rawIncludeExpansion,
     } = parseResult.data;
 
-    // F256 Phase C: Lazy-init L0 convention graph adapter (shared by coverage + topk).
-    // Created once per request if needed; reads the L0 compiler file from repo root.
-    let _l0Adapter: import('../domains/memory/L0ConventionGraphAdapter.js').L0ConventionGraphAdapter | undefined;
-    async function getL0Adapter() {
-      if (_l0Adapter !== undefined) return _l0Adapter;
-      try {
-        const { L0ConventionGraphAdapter } = await import('../domains/memory/L0ConventionGraphAdapter.js');
-        _l0Adapter = new L0ConventionGraphAdapter(opts.repoRoot ?? process.cwd());
-        return _l0Adapter;
-      } catch {
-        return null;
-      }
-    }
-
     // F200 HW-1: intent=coverage → CoverageSearchService bypass (separate pipeline)
     if (intent === 'coverage') {
       if (scope && !['docs', 'threads', 'all'].includes(scope)) {
         reply.status(400);
         return { error: `Unsupported coverage scope: ${scope}. Use docs, threads, or all.` };
       }
-      if (!opts.evidenceSearchProvider && opts.evidenceStore.initialDocumentIndexPending && scope !== 'threads') {
-        return reply.code(503).send({ error: 'memory_unavailable', reason: 'document_index_initializing' });
-      }
-      const indexAvailable = scope === 'threads' || opts.isProjectIndexAvailable?.() !== false;
       const coverageAbort = new AbortController();
       const abortOnDisconnect = () => {
         coverageAbort.abort(new DOMException('Coverage HTTP client disconnected', 'AbortError'));
@@ -456,63 +271,26 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       request.raw.once('aborted', abortOnDisconnect);
       reply.raw.once('close', abortOnDisconnect);
       try {
-        if (opts.evidenceSearchProvider) {
-          const input: EvidenceCoverageDispatch = {
-            operation: 'search.evidence_coverage',
-            input: {
-              query: q,
-              options: {
-                scope: (scope ?? 'all') as 'docs' | 'threads' | 'all',
-                mode: mode ?? 'hybrid',
-                limit: limit ?? 5,
-                offset: coverageOffset ?? 0,
-              },
+        const input: EvidenceCoverageDispatch = {
+          operation: 'search.evidence_coverage',
+          input: {
+            query: q,
+            options: {
+              scope: (scope ?? 'all') as 'docs' | 'threads' | 'all',
+              mode: mode ?? 'hybrid',
+              limit: limit ?? 5,
+              offset: coverageOffset ?? 0,
             },
-          };
-          const { signal } = coverageAbort;
-          const caller = evidenceCaller(request, signal, invocation);
-          const outcome = await opts.evidenceSearchProvider.attempt(input, caller, signal);
-          await caller.assertCurrent();
-          const result = outcome.status === 'returned' && evidenceCoverageResultSchema.safeParse(outcome.value);
-          return result && result.success
-            ? result.data
-            : reply.code(503).send({ error: 'memory_unavailable', reason: 'evidence_provider_unavailable' });
-        }
-        const { CoverageSearchService } = await import('../domains/memory/CoverageSearchService.js');
-        const l0Adapter = await getL0Adapter();
-        const coverageService = new CoverageSearchService(opts.evidenceStore, l0Adapter, {
-          signal: coverageAbort.signal,
-          getDocumentProjectionDegradeReason: () =>
-            !indexAvailable || opts.isProjectIndexAvailable?.() === false
-              ? 'project_index_unavailable'
-              : publishedIndexDegradeReason(opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.())),
-          onCoverageStageEvent: (event) => {
-            request.log.info(
-              { serviceArea: 'evidence-coverage', coverageStage: event },
-              'Coverage search stage completed',
-            );
           },
-          onCoverageEvent: (event) => {
-            request.log.info(
-              {
-                serviceArea: 'evidence-coverage',
-                coverageId: event.coverageId,
-                totalHits: event.totalHits,
-                directHits: event.directHits,
-                indirectHits: event.indirectHits,
-                conventionGraphUsed: event.conventionGraphUsed,
-              },
-              'Coverage search completed',
-            );
-          },
-        });
-        const coverageResult = await coverageService.search(q, {
-          scope: scope as 'docs' | 'threads' | 'all' | undefined,
-          mode,
-          limit,
-          offset: coverageOffset,
-        });
-        return coverageResult;
+        };
+        const { signal } = coverageAbort;
+        const caller = evidenceCaller(request, signal, invocation);
+        const outcome = await opts.evidenceSearchProvider?.attempt(input, caller, signal);
+        await caller.assertCurrent();
+        const result = outcome?.status === 'returned' && evidenceCoverageResultSchema.safeParse(outcome.value);
+        return result && result.success
+          ? result.data
+          : reply.code(503).send({ error: 'memory_unavailable', reason: 'evidence_provider_unavailable' });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         reply.status(500);
@@ -524,10 +302,10 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
     }
 
     const searchAbort = new AbortController();
-    const searchDeadlineAt = Date.now() + 15_000;
+    const searchDeadlineMs = 15_000;
     const searchTimeout = setTimeout(
       () => searchAbort.abort(new DOMException('Evidence search deadline exceeded', 'TimeoutError')),
-      15_000,
+      searchDeadlineMs,
     );
     const abortTopk = () => {
       if (!reply.raw.writableEnded)
@@ -536,13 +314,12 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
     request.raw.once('aborted', abortTopk);
     reply.raw.once('close', abortTopk);
     const effectiveLimit = limit ?? 5;
-    // F163: freeze flags once per request, compute variant ID
-    const legacyFlags = freezeFlags();
-    let variantId = computeVariantId(legacyFlags);
+    // Preserve the all-off HTTP variant when the owning provider is unavailable.
+    let variantId = 'c120b452986d';
     try {
       const requestUserId = resolveDirectLocalAuthorizationUserId(request);
-      const captureAllowed = !opts.evidenceSearchProvider || requestUserId === opts.publishedOwnerUserId;
-      const salienceCtx: SalienceTaskContext = {
+      const captureAllowed = requestUserId !== null && requestUserId === opts.publishedOwnerUserId;
+      const salienceCtx = {
         activeFeatureIds:
           rawFeatureIds
             ?.split(',')
@@ -563,18 +340,8 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       const searchesProject =
         dimension !== 'global' && (dimension !== 'collection' || requestedCollectionIds.has('project:cat-cafe'));
       const indexAvailable = !searchesProject || opts.isProjectIndexAvailable?.() !== false;
-      const authorizedCollections = (opts.evidenceSearchProvider ? undefined : opts.catalog)
-        ?.list()
-        .filter(
-          (manifest) =>
-            requestedCollectionIds.has(manifest.id) &&
-            (manifest.sensitivity === 'private' || manifest.sensitivity === 'restricted') &&
-            manifest.ownerUserId != null &&
-            manifest.ownerUserId === requestUserId,
-        )
-        .map((manifest) => manifest.id);
       const explain = rawExplain != null;
-      const searchOpts: SearchOptions = {
+      const searchOpts: EvidenceSearchDispatch['input']['options'] = {
         limit: effectiveLimit,
         scope,
         mode,
@@ -585,78 +352,46 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         threadId,
         dimension,
         collections: parsedCollections,
-        authorizedCollections: authorizedCollections ?? [],
         explain,
-        includePullOnly: true,
         includeExpansion: rawIncludeExpansion !== 'false' && rawIncludeExpansion !== '0',
-        signal: searchAbort.signal,
-        deadlineAt: searchDeadlineAt,
+        salience: salienceCtx,
       };
-      let owned: ReturnType<typeof evidenceSearchResultSchema.parse> | undefined;
-      if (opts.evidenceSearchProvider) {
-        const input: EvidenceSearchDispatch = {
-          operation: 'search.evidence',
-          input: {
-            query: q,
-            options: {
-              limit: effectiveLimit,
-              scope,
-              mode,
-              depth,
-              dateFrom,
-              dateTo,
-              contextWindow,
-              threadId,
-              dimension,
-              collections: parsedCollections,
-              explain,
-              includeExpansion: searchOpts.includeExpansion,
-              salience: salienceCtx,
+      const input: EvidenceSearchDispatch = {
+        operation: 'search.evidence',
+        input: { query: q, options: searchOpts },
+      };
+      const { signal } = searchAbort;
+      const caller = evidenceCaller(request, signal, invocation);
+      const outcome = await opts.evidenceSearchProvider?.attempt(input, caller, signal);
+      await caller.assertCurrent();
+      const result = outcome?.status === 'returned' && evidenceSearchResultSchema.safeParse(outcome.value);
+      if (!result || !result.success) {
+        return {
+          results: [],
+          degraded: true,
+          degradeReason: 'memory_unavailable',
+          variantId,
+          expansionMeta: blockedExpansionHealth('search_error'),
+          ...(threadId && {
+            filterExecution: {
+              requestedThreadId: threadId,
+              executedThreadId: threadId,
+              outcome: 'degraded_empty' as const,
             },
-          },
+          }),
         };
-        const { signal } = searchAbort;
-        const caller = evidenceCaller(request, signal, invocation);
-        const outcome = await opts.evidenceSearchProvider.attempt(input, caller, signal);
-        await caller.assertCurrent();
-        const result = outcome.status === 'returned' && evidenceSearchResultSchema.safeParse(outcome.value);
-        if (!result || !result.success)
-          return {
-            results: [],
-            degraded: true,
-            degradeReason: 'memory_unavailable',
-            variantId,
-            expansionMeta: blockedExpansionHealth('search_error'),
-            ...(threadId
-              ? {
-                  filterExecution: {
-                    requestedThreadId: threadId,
-                    executedThreadId: threadId,
-                    outcome: 'degraded_empty' as const,
-                  },
-                }
-              : {}),
-          };
-        owned = result.data;
       }
-      const f163Flags = owned?.governance?.flags ?? legacyFlags;
-      const anyF163Active = Object.values(f163Flags).some((value) => value !== 'off');
-      variantId = owned?.governance?.variantId ?? variantId;
-      if (threadId && captureAllowed) {
+      const resolveResult = result.data;
+      const governance = resolveResult.governance;
+      variantId = governance?.variantId ?? variantId;
+      if (threadId && captureAllowed && governance) {
         const cohort = await opts
-          .recordSearchExperiment?.({ threadId, flags: f163Flags }, searchAbort.signal)
+          .recordSearchExperiment?.({ threadId, flags: governance.flags }, signal)
           ?.catch(() => undefined);
         variantId = cohort?.variantId ?? variantId;
       }
-      const legacy = opts.evidenceSearchProvider
-        ? undefined
-        : await (
-            opts.knowledgeResolver ??
-            new KnowledgeResolver({ projectStore: opts.evidenceStore, repoRoot: opts.repoRoot })
-          ).resolve(q, searchOpts);
-      const resolveResult = owned ?? legacy!;
       const retrievedItems = resolveResult.results;
-      const searchMeta = resolveResult.meta ?? missingResolverMeta(searchOpts);
+      const searchMeta = resolveResult.meta;
       const projectIndexUnavailable =
         searchesProject && (!indexAvailable || opts.isProjectIndexAvailable?.() === false);
       // F263 R11: threadId is a hard result boundary, not a best-effort hint to
@@ -680,16 +415,8 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
           ? blockedExpansionHealth('opt_out')
           : (resolveResult.expansionMeta ?? blockedExpansionHealth('store_unsupported'));
 
-      const salienceResult =
-        !owned && f163Flags.retrievalRerank !== 'off'
-          ? applySalienceRerank(items as EvidenceItem[], salienceCtx)
-          : undefined;
-      const renderedItems = salienceResult && f163Flags.retrievalRerank === 'on' ? salienceResult.items : items;
-      const effectiveBoostSource: BoostSource[] = owned?.governance?.boostSource ?? [
-        f163Flags.authorityBoost === 'off' ? 'legacy' : 'authority_boost',
-        ...(f163Flags.retrievalRerank === 'on' ? ['retrieval_rerank' as const] : []),
-      ];
-      const results: EvidenceResult[] = renderedItems.map((item, index) => {
+      const effectiveBoostSource = governance?.boostSource ?? ['legacy' as const];
+      const results: EvidenceResult[] = items.map((item, index) => {
         const drillDown = sanitizeEvidenceDrillDown(item.drillDown);
         const suggestedAction = buildThreadCrossPostSuggestion(
           extractThreadIdFromEvidenceResult({
@@ -727,22 +454,16 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         };
       });
       // F163 AC-A3: report always_on injection sources in response envelope
-      let injectionSources = owned?.governance?.injectionSources;
-      if (!opts.evidenceSearchProvider && f163Flags.alwaysOnInjection !== 'off') {
-        const evStore = opts.evidenceStore as { queryAlwaysOn?: () => Array<{ anchor: string }> };
-        if (typeof evStore.queryAlwaysOn === 'function') {
-          injectionSources = evStore.queryAlwaysOn().map((d) => d.anchor);
-        }
-      }
+      const injectionSources = governance?.injectionSources;
 
-      if (captureAllowed && anyF163Active) {
+      if (captureAllowed && governance && Object.values(governance.flags).some((value) => value !== 'off')) {
         // F192: the MCP session thread header classifies eval traffic for the health metrics.
         const mcpThreadId = (request.headers['x-cat-cafe-thread-id'] as string | undefined)?.trim();
         const recorded = await opts
           .recordSearchExperiment?.(
             {
               threadId: threadId || undefined,
-              flags: f163Flags,
+              flags: governance.flags,
               capture: {
                 origin: mcpThreadId?.startsWith('thread_eval_') ? 'eval' : 'user',
                 search: {
@@ -760,16 +481,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
                     ]),
                   ),
                 },
-                rerank:
-                  owned?.governance?.rerank ??
-                  (salienceResult
-                    ? {
-                        taskContext: salienceCtx,
-                        before: items.map(({ anchor }) => anchor),
-                        after: salienceResult.items.map(({ anchor }) => anchor),
-                        scores: salienceResult.scores,
-                      }
-                    : undefined),
+                rerank: governance.rerank,
               },
             },
             searchAbort.signal,
@@ -785,7 +497,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         itemCount: g.items.length,
         durationMs: g.durationMs,
       }));
-      const projection = owned?.sourceProjection ?? opts.publishedDocuments?.getStatus(opts.hasPluginProjectIndex?.());
+      const projection = resolveResult.sourceProjection;
       const sourceProjection =
         projection && projectIndexUnavailable ? { ...projection, state: 'pending' as const } : projection;
       const sourceDegradeReason =
@@ -874,19 +586,17 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       backend: 'sqlite' as const,
       healthy: false as const,
       reason,
-      functionalStatus: 'degraded' as FunctionalStatus,
-      configWarnings: [] as ConfigWarning[],
+      functionalStatus: 'degraded' as const,
+      configWarnings: [],
     });
 
     try {
-      const embeddingReady = () => (opts.getEmbeddingService?.() ?? opts.embeddingService)?.isReady() === true;
+      const embeddingReady = () => opts.getEmbeddingService?.()?.isReady() === true;
       const owner = resolveDirectLocalAuthorizationUserId(request, { requireOwnerSession: true });
-      const status = opts.readIndexStatus
-        ? await opts.readIndexStatus({
-            passageEmbeddingReady: embeddingReady(),
-            privateCatalogAccess: owner !== null && owner === opts.publishedOwnerUserId,
-          })
-        : opts.evidenceStore && readEmbeddedIndexStatus(opts.evidenceStore);
+      const status = await opts.readIndexStatus?.({
+        passageEmbeddingReady: embeddingReady(),
+        privateCatalogAccess: owner !== null && owner === opts.publishedOwnerUserId,
+      });
       if (!status) return fatalShape('no_db');
       const {
         generationQuarantined,
@@ -896,33 +606,19 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         embedding_generation,
         ...counts
       } = status;
-      const embeddingGeneration = embedding_generation ?? opts.getEmbeddingGenerationStatus?.();
       const passageVectorsSupported =
         configHealth?.passageVectorsSupported ?? (passageVectorsReadable && embeddingReady() && !generationQuarantined);
-
-      // F188 Phase K (AC-K2): build signals → evaluate config warnings →
-      // derive functionalStatus. Pure compute, no extra DB / fs cost beyond
-      // the docs-root inspection inside detectDocsRootSuspicious.
-      const configWarnings =
-        configHealth?.configWarnings ??
-        evaluateConfigWarnings({
-          dbCounts: counts,
-          embeddingMeta: { embedding_model: counts.embedding_model },
-          embeddingService: { passage_vectors_supported: passageVectorsSupported },
-          catalogSnapshot: { collections: opts.catalog?.list() ?? [] },
-        });
-      const functionalStatus = configHealth?.functionalStatus ?? computeFunctionalStatus(configWarnings);
 
       return {
         backend: 'sqlite',
         healthy: true,
         ...counts,
         passage_vectors_supported: passageVectorsSupported,
-        passage_warmup_active: passage_warmup_active ?? opts.indexBuilder?.isPassageWarmupActive() ?? false,
-        ...(embeddingGeneration && { embedding_generation: embeddingGeneration }),
+        passage_warmup_active: passage_warmup_active ?? false,
+        ...(embedding_generation && { embedding_generation }),
         // F188 Phase K (AC-K1/K3): config health surface.
-        functionalStatus,
-        configWarnings,
+        functionalStatus: configHealth?.functionalStatus ?? 'ok',
+        configWarnings: configHealth?.configWarnings ?? [],
       };
     } catch (error) {
       if (error instanceof MemoryProviderCallError) {
@@ -946,7 +642,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       return { error: 'reindex only allowed from localhost' };
     }
 
-    const { indexBuilder, evidenceSearchProvider } = opts;
+    const { evidenceSearchProvider } = opts;
     const parsed = reindexSchema.safeParse(request.body);
     if (!parsed.success) {
       reply.status(400);
@@ -980,50 +676,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
       }
     }
 
-    if (!indexBuilder) return reply.code(503).send({ error: 'indexBuilder not available' });
-    try {
-      // P1 fix: collect anchors BEFORE incrementalUpdate (deletion would remove them)
-      const preAnchors: string[] = [];
-      const db = (opts.evidenceStore as { getDb?: () => unknown } | undefined)?.getDb?.() as
-        | { prepare: (sql: string) => { all: (...args: unknown[]) => Array<Record<string, unknown>> } }
-        | undefined;
-      if (db) {
-        for (const filePath of parsed.data.paths) {
-          const rows = db
-            .prepare('SELECT anchor FROM evidence_docs WHERE source_path = ?')
-            .all(filePath.replace(/^docs\//, '')) as Array<{ anchor: string }>;
-          for (const { anchor } of rows) {
-            preAnchors.push(anchor);
-          }
-        }
-      }
-
-      await indexBuilder.incrementalUpdate(parsed.data.paths);
-
-      // D-19: Memory invalidation — find dependents of pre-change anchors via edges
-      const invalidated: string[] = [];
-      if (db && preAnchors.length > 0) {
-        for (const anchor of preAnchors) {
-          const deps = db
-            .prepare('SELECT from_anchor FROM edges WHERE to_anchor = ? AND relation IN (?, ?)')
-            .all(anchor, 'related', 'evolved_from') as Array<{ from_anchor: string }>;
-          for (const dep of deps) {
-            if (!invalidated.includes(dep.from_anchor)) {
-              invalidated.push(dep.from_anchor);
-            }
-          }
-        }
-      }
-
-      return {
-        ok: true,
-        paths: parsed.data.paths,
-        invalidated: invalidated.length > 0 ? invalidated : undefined,
-      };
-    } catch (err) {
-      reply.status(500);
-      return { error: 'reindex failed', message: String(err) };
-    }
+    return reply.code(503).send({ error: 'indexBuilder not available' });
   });
 
   // Passage embedding warmup trigger — re-starts background embedding for passages
@@ -1055,9 +708,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         return reply.code(503).send({ error: 'warmup not available' });
       }
     }
-    if (!opts.indexBuilder) return reply.code(503).send({ error: 'warmup not available' });
-    opts.indexBuilder.startPassageEmbeddingWarmup();
-    return { ok: true };
+    return reply.code(503).send({ error: 'warmup not available' });
   });
 
   // F188 Phase A: Full rebuild endpoint (AC-A1)
@@ -1086,34 +737,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         return reply.code(503).send({ error: 'rebuild not available' });
       }
     }
-    if (!opts.indexBuilder || !opts.rebuildJobTracker) {
-      reply.status(503);
-      return { error: 'rebuild not available' };
-    }
-
-    let taskId: string;
-    try {
-      taskId = opts.rebuildJobTracker.create();
-    } catch (e) {
-      reply.status(409);
-      return { error: (e as Error).message };
-    }
-
-    const tracker = opts.rebuildJobTracker;
-    const builder = opts.indexBuilder;
-    setImmediate(() => {
-      builder
-        .rebuild({
-          force: true,
-          onProgress: (phase, percent) => tracker.updateProgress(taskId, phase, percent),
-        })
-        .then(
-          (result) => tracker.complete(taskId, result),
-          (err) => tracker.fail(taskId, String(err)),
-        );
-    });
-
-    return { taskId };
+    return reply.code(503).send({ error: 'rebuild not available' });
   });
 
   // F188 Phase A: Rebuild status endpoint (AC-A2)
@@ -1143,22 +767,6 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
         return reply.code(503).send({ error: 'rebuild not available' });
       }
     }
-    if (!opts.rebuildJobTracker) {
-      reply.status(503);
-      return { error: 'rebuild not available' };
-    }
-    const job = opts.rebuildJobTracker.get(request.params.taskId);
-    if (!job) {
-      reply.status(404);
-      return { error: 'Task not found' };
-    }
-    return job;
+    return reply.code(503).send({ error: 'rebuild not available' });
   });
 };
-
-function missingResolverMeta(options: SearchOptions): SearchExecutionMeta {
-  if (options.depth === 'raw' && (options.mode ?? 'lexical') !== 'lexical') {
-    return { degraded: true, degradeReason: 'raw_lexical_only', effectiveMode: 'lexical' };
-  }
-  return { degraded: false };
-}

@@ -35,13 +35,22 @@ const DEADLINES = {
 // Terminal notifications never queue behind a plugin or block the conversation.
 const MAX_TERMINAL_CALLS = 32;
 
-type LifecycleHookAuthorization = (
+export type LifecycleHookAuthorization = (
   payload: LifecycleHookPayload,
   binding: LifecycleHookBinding,
   signal: AbortSignal,
 ) => boolean | Promise<boolean>;
 
 type LifecycleHookLogger = Pick<import('fastify').FastifyBaseLogger, 'debug' | 'warn'>;
+
+export type AdmittedSessionFragment = SessionInitResult['fragments'][number] & {
+  readonly lifetime: AbortSignal;
+  readonly complete: boolean;
+};
+
+export type ObservedSessionFragment = NonNullable<TurnEndedPayload['observedSessionFragments']>[number] & {
+  readonly lifetime: AbortSignal;
+};
 
 export interface PresentedLifecycleHookFragment {
   readonly invocationId: string;
@@ -56,6 +65,7 @@ export interface PresentedLifecycleHookFragment {
     readonly ref: string;
     readonly expiresAt: number;
     readonly pointerSubject?: string;
+    readonly revalidate?: true;
   };
 }
 
@@ -91,7 +101,10 @@ export class HostTurnLifecycleHooks {
     private readonly log?: LifecycleHookLogger,
   ) {}
 
-  async collectSessionInit(payload: SessionInitPayload, signal?: AbortSignal): Promise<SessionInitResult['fragments']> {
+  async collectSessionInit(
+    payload: SessionInitPayload,
+    signal?: AbortSignal,
+  ): Promise<readonly AdmittedSessionFragment[]> {
     const results: { readonly binding: LifecycleHookBinding; readonly result: SessionInitResult }[] = [];
     for await (const entry of this.#collect('session.init', payload, isSessionInitResult, signal)) {
       results.push(entry);
@@ -101,8 +114,15 @@ export class HostTurnLifecycleHooks {
       binding.lifetime.aborted
         ? []
         : result.fragments
-            .map((fragment) => ({ ...fragment, text: fragment.text.slice(0, fragment.maxChars) }))
-            .filter((fragment) => fragment.text.length > 0),
+            .filter((fragment) => fragment.text.length > 0)
+            .map((fragment) =>
+              Object.freeze({
+                ...fragment,
+                text: fragment.text.slice(0, fragment.maxChars),
+                lifetime: binding.lifetime,
+                complete: fragment.maxChars === undefined || fragment.text.length <= fragment.maxChars,
+              }),
+            ),
     );
   }
 
@@ -137,7 +157,7 @@ export class HostTurnLifecycleHooks {
       if (binding.providerPresentation && result.presentationPlan?.attemptRef === attemptRef) {
         const now = Date.now();
         const refs = new Set<string>();
-        for (const { envelope, validFrom, expiresAt, opaqueRef } of result.presentationPlan.offers) {
+        for (const { envelope, validFrom, expiresAt, opaqueRef, revalidate } of result.presentationPlan.offers) {
           if (!hasRoom()) break;
           const { admission } = envelope;
           if (
@@ -173,6 +193,7 @@ export class HostTurnLifecycleHooks {
               scope: { ownerUserId, threadId, catId, invocationId, sessionEpoch, attemptRef },
               ref: opaqueRef,
               expiresAt,
+              ...(revalidate && { revalidate }),
               ...(presentation === 'pointer' ? { pointerSubject: admission.subjectKey } : {}),
             },
           });
@@ -190,14 +211,12 @@ export class HostTurnLifecycleHooks {
     signal?: AbortSignal,
   ): Promise<boolean> {
     const requests = new Map<LifecycleHookBinding, LifecycleFragmentValidation['fragments'][number][]>();
-    for (const { binding, fragment, receipts } of fragments) {
+    for (const { binding, fragment, receipts, provider } of fragments) {
       if (binding.lifetime.aborted) return false;
-      if (!fragment.presentationKey || !receipts.length) continue;
-      const entry = {
-        id: fragment.id,
-        presentationKey: fragment.presentationKey,
-        opaqueRefs: receipts.map(({ opaqueRef }) => opaqueRef),
-      };
+      const presentationKey = provider?.revalidate ? provider.ref : fragment.presentationKey;
+      const opaqueRefs = provider?.revalidate ? [provider.ref] : receipts.map(({ opaqueRef }) => opaqueRef);
+      if (!presentationKey || !opaqueRefs.length) continue;
+      const entry = { id: fragment.id, presentationKey, opaqueRefs };
       const request = requests.get(binding);
       if (request) request.push(entry);
       else requests.set(binding, [entry]);
@@ -306,8 +325,9 @@ export class HostTurnLifecycleHooks {
   }
 
   emitTurnEnded(
-    payload: Omit<TurnEndedPayload, 'deliveredReceipts'>,
+    payload: Omit<TurnEndedPayload, 'deliveredReceipts' | 'observedSessionFragments'>,
     delivered: readonly PresentedLifecycleHookFragment[] = [],
+    observed: readonly ObservedSessionFragment[] = [],
   ): void {
     for (const binding of this.registry.bindings('turn.ended')) {
       if (this.#activeTerminalCalls >= MAX_TERMINAL_CALLS) {
@@ -317,10 +337,22 @@ export class HostTurnLifecycleHooks {
       const deliveredReceipts = delivered
         .filter((entry) => entry.invocationId === payload.invocationId && entry.binding.lifetime === binding.lifetime)
         .flatMap((entry) => entry.receipts);
+      const observedSessionFragments = observed
+        .filter(({ lifetime }) => lifetime === binding.lifetime)
+        .map(({ id, fingerprint, requestGenerationId, observedAt }) => ({
+          id,
+          fingerprint,
+          requestGenerationId,
+          observedAt,
+        }));
       this.#activeTerminalCalls += 1;
       const deadline = performance.now() + DEADLINES['turn.ended'].totalMs;
       queueMicrotask(() => {
-        void this.#run(binding, { ...payload, deliveredReceipts }, deadline).finally(() => {
+        void this.#run(
+          binding,
+          { ...payload, deliveredReceipts, ...(observedSessionFragments.length && { observedSessionFragments }) },
+          deadline,
+        ).finally(() => {
           this.#activeTerminalCalls -= 1;
         });
       });

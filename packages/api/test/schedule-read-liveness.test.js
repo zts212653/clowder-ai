@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { scheduleRoutes } from '../dist/routes/schedule.js';
 import './helpers/setup-cat-registry.js';
 
 async function fixture(t) {
   const queries = [];
   const db = new Database(':memory:', { verbose: (sql) => queries.push(sql) });
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const ledger = new RunLedger(db);
   const summaries = [];
   const threadTasks = [{ subjectKey: 'pr:repo/app#1', status: 'doing' }];

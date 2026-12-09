@@ -8,6 +8,8 @@ import {
 import {
   type AppendRichAttachmentInput,
   appendRichAttachmentSchema,
+  type PluginRichAttachmentBinding,
+  publishedRichAttachments,
 } from '../../cats/services/stores/message-content/message-rich-attachment.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import { storedMessageSource } from '../../cats/services/stores/message-source.js';
@@ -114,6 +116,7 @@ type PublishedMessage = PluginMessage & {
     readonly threadTitle: string | null;
     readonly sourceDigest: string;
     readonly annotations?: readonly unknown[];
+    readonly richAttachments?: readonly PluginRichAttachmentBinding[];
     readonly attribution: ReturnType<typeof projectPublicMessageAttribution>;
   };
 };
@@ -316,6 +319,7 @@ export function createPluginMessagingHost(input: PluginMessagingHostDeps): Plugi
           ? message.lifecycle.invocationId
           : undefined;
       if (invocationId !== undefined && invocationId !== responseInvocationId) return null;
+      const richAttachments = publishedRichAttachments(message, input.manifest.pluginId);
       return {
         ...projectPluginMessage(message),
         publication: {
@@ -323,6 +327,7 @@ export function createPluginMessagingHost(input: PluginMessagingHostDeps): Plugi
           timelineOrderAt: getTimelineOrderTime(message),
           threadTitle: thread.title ?? null,
           sourceDigest: publishedMessageSourceDigest(message),
+          ...(richAttachments.length && { richAttachments }),
           ...(messageFrom(message).kind === 'user' &&
           message.userId === input.ownerUserId &&
           message.extra?.dynamicSceneEntries?.length

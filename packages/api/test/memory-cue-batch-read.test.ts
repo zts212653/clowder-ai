@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
-import Database from 'better-sqlite3';
+import type { MemoryCueInvocationEntry } from '@clowder-ai/plugin-memory-contract/recall';
 import Fastify from 'fastify';
-import { MemoryCueEpisodeStore } from '../src/domains/memory/cue/MemoryCueEpisodeStore.js';
-import { applyMigrations } from '../src/domains/memory/schema.js';
 import { memoryCueInvocationReadRoutes } from '../src/routes/memory-cue-invocation-read.js';
 
 const OWNER = 'cue-owner';
 const OTHER = 'other-owner';
 const THREAD = 'cue-thread';
 async function fixture(t: TestContext) {
-  const db = new Database(':memory:');
-  applyMigrations(db);
-  const episodes = new MemoryCueEpisodeStore(db);
+  const cues = new Map<string, MemoryCueInvocationEntry>();
   const thread = { id: THREAD, createdBy: OWNER, deletedAt: undefined as number | undefined };
   const parents = new Map(
     Array.from({ length: 101 }, (_, i) => [
@@ -32,25 +28,18 @@ async function fixture(t: TestContext) {
     outcome: 'presented' | 'drilled' | 'applied' | 'dismissed',
     matter = false,
   ): void => {
-    if (outcome !== 'presented') append(invocationId, 'presented', matter);
-    episodes.append({
-      eventId: `event-${++sequence}`,
-      idempotencyKey: `key-${sequence}`,
+    cues.set(invocationId, {
       cueId: `cue-${invocationId}`,
-      opportunityId: `opp-${invocationId}`,
-      scope: { ownerUserId: OWNER, threadId: THREAD, invocationId },
       consumerCatId: 'sonnet',
       resolverFamily: matter ? 'matter' : 'person_entity',
       sourceAnchor: matter ? 'matter:one' : `person:${invocationId}`,
       sourceRevision: 'r1',
-      axis: 'consumption',
-      consumptionOutcome: outcome,
-      occurredAt: sequence,
-      catalogVersion: 1,
-      resolverVersion: 1,
+      status: outcome === 'presented' ? 'presented_unreported' : outcome,
+      invalidationReason: null,
+      presentedAt: ++sequence,
+      lastEventAt: sequence,
       ...(matter
         ? {
-            readOrigin: 'explicit_read' as const,
             readDetails: {
               matterId: 'one',
               pageRevision: 1,
@@ -69,7 +58,12 @@ async function fixture(t: TestContext) {
       request.sessionUserId = String(request.headers['x-test-owner-session']);
   });
   await app.register(memoryCueInvocationReadRoutes, {
-    evidenceDb: db,
+    async readInvocationCues(userId, threadId, invocationId) {
+      assert.equal(userId, OWNER);
+      assert.equal(threadId, THREAD);
+      const cue = cues.get(invocationId);
+      return cue ? [cue] : [];
+    },
     threadStore: { get: async (id: string) => (id === THREAD ? thread : null), list: async () => [thread] },
     invocationRecordStore: { get: async (id: string) => parents.get(id) ?? null },
     turnExecutionStore: { get: async (id: string) => children.get(id) ?? null },
@@ -94,10 +88,7 @@ async function fixture(t: TestContext) {
       };
     },
   });
-  t.after(async () => {
-    await app.close();
-    db.close();
-  });
+  t.after(() => app.close());
   const get = (ids: string[], headers: Record<string, string> = { 'x-cat-cafe-user': OWNER }) =>
     app.inject({
       method: 'GET',

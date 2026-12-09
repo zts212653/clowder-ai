@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { buildConciergeMessageSearchContext } from '../../../dist/domains/concierge/concierge-message-search.js';
-import { MessageSearchAccessError } from '../../../dist/domains/memory/MessageSearchService.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackMemoryRoutes } from '../../../dist/routes/callback-memory-routes.js';
 import { evidenceRoutes } from '../../../dist/routes/evidence.js';
 import {
   createMessageSearchPluginProvider,
+  MessageSearchAccessError,
   MessageSearchProviderUnavailable,
 } from '../../../dist/routes/memory/message-search-provider.js';
 import { registerMemorySearchRoutes } from '../../../dist/routes/memory-search.js';
