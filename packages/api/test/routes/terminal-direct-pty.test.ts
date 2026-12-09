@@ -104,9 +104,11 @@ test('starts, reconnects and explicitly closes an isolated direct PTY session', 
     terminalSocket.once('error', reject);
   });
   const output = new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('PTY output timeout')), 5_000);
+    // Shell startup can overlap other Windows CI tests. Match across PTY chunks.
+    const timer = setTimeout(() => reject(new Error('PTY output timeout')), 15_000);
+    let value = '';
     terminalSocket.on('message', (message) => {
-      const value = message.toString();
+      value = (value + message.toString()).slice(-1_024);
       if (value.includes('direct-pty-42')) {
         clearTimeout(timer);
         resolve(value);
