@@ -131,7 +131,14 @@ export function safeParseDraftContentBlocks(raw: string | undefined): readonly M
 }
 
 export function safeParseLifecycleMetadata(raw: string | undefined): LifecycleStoredMessageMetadata | undefined {
-  if (!raw) return undefined;
+  return parseStoredLifecycle(raw).lifecycle;
+}
+
+export function parseStoredLifecycle(raw: string | undefined): {
+  lifecycle?: LifecycleStoredMessageMetadata;
+  from?: MessageFrom;
+} {
+  if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -158,12 +165,14 @@ export function safeParseLifecycleMetadata(raw: string | undefined): LifecycleSt
         });
       }
     }
-    if (!isLifecycleStoredMessageMetadata(parsed)) return undefined;
+    const legacyFrom = (parsed as { from?: unknown } | null)?.from;
+    const from = isMessageFrom(legacyFrom) ? legacyFrom : undefined;
+    if (!isLifecycleStoredMessageMetadata(parsed)) return { from };
     const { from: _legacyFrom, ...canonical } = parsed as LifecycleStoredMessageMetadata & { from?: unknown };
     void _legacyFrom;
-    return canonical as LifecycleStoredMessageMetadata;
+    return { lifecycle: canonical as LifecycleStoredMessageMetadata, from };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
