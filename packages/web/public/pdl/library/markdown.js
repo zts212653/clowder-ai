@@ -148,9 +148,10 @@ function mdLite(src, progress) {
 
 /* 正文的源数据只在交接时放进惰性 template，进树后成为元素属性，不塞进 HTML 属性。
    壳的生成不解析 Markdown；正文使用当前主题的渲染器，默认解析器可留用已完成的段落。 */
-function mdBody(text, annotations, paras, clamp) {
+function mdBody(text, annotations, paras, clamp, cls) {
   const data = { text: String(text || ''), annotations: annotations || [], paras: paras || [] };
-  return '<div class="prose vw-md' + (clamp ? ' clamp' : '') + '" data-own="markdown"><template>' + h(JSON.stringify(data)) + '</template></div>';
+  const classes = (cls == null ? 'prose vw-md' : cls) + (clamp ? ' clamp' : '');
+  return '<div' + (classes.trim() ? ' class="' + classes.trim() + '"' : '') + ' data-own="markdown"><template>' + h(JSON.stringify(data)) + '</template></div>';
 }
 function mdPlain(text) { return htmlText(mdLite(text)); }
 function mdCut(text, max) { const chars = Array.from(text); return max && chars.length > max ? chars.slice(0, max).join('') + '…' : text; }
