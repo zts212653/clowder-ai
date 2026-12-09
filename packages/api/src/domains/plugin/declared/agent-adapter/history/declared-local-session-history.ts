@@ -23,6 +23,12 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function matchesWorkspacePath(value: unknown, physicalWorkspace: string): boolean {
+  if (typeof value !== 'string' || !isAbsolute(value)) return false;
+  const path = process.platform === 'win32' ? value.replaceAll('/', '\\') : value;
+  return pathsEqual(path, physicalWorkspace);
+}
+
 function parseRecord(line: string) {
   try {
     return asRecord(JSON.parse(line));
@@ -106,8 +112,7 @@ export function createDeclaredLocalSessionHistory(
           matchesAgentAdapterSessionId(pattern, id) &&
           typeof directory === 'string' &&
           isAbsolute(directory) &&
-          typeof workspace === 'string' &&
-          pathsEqual(workspace, cwd)
+          matchesWorkspacePath(workspace, cwd)
         ) {
           result.set(id, resolve(directory));
         }
@@ -137,15 +142,14 @@ export function createDeclaredLocalSessionHistory(
       if (
         record?.[state.id] !== id ||
         record?.[state.archived] !== false ||
-        typeof workspace !== 'string' ||
-        !pathsEqual(workspace, cwd) ||
+        !matchesWorkspacePath(workspace, cwd) ||
         typeof lastActivityAt !== 'number' ||
         !Number.isInteger(lastActivityAt) ||
         lastActivityAt < 0 ||
         (recent !== undefined && typeof recent !== 'string')
       )
         return [];
-      return [{ directory, sessionId: id, projectPath: workspace, lastActivityAt, recent }];
+      return [{ directory, sessionId: id, projectPath: cwd, lastActivityAt, recent }];
     };
     const pending = [...entries];
     const sessions: Awaited<ReturnType<typeof readState>> = [];

@@ -98,6 +98,47 @@ test('the paired Kimi archive lists scoped native history through its verified d
   );
 });
 
+test('Kimi native history matches the selected Windows workspace across path separator spellings', async (t) => {
+  const { service, projectRoot } = await setupBundledKimiMember(t);
+  const root = await realpath(projectRoot);
+  const cwd = join(root, 'workspace');
+  const otherCwd = join(root, 'other');
+  const home = join(root, 'native-home');
+  const id = nativeId(8);
+  const directory = join(home, 'sessions', 'wd_workspace', id);
+  const wireDirectory = join(directory, 'agents', 'main');
+  await Promise.all([mkdir(cwd), mkdir(otherCwd), mkdir(wireDirectory, { recursive: true })]);
+  const nativePath = (path) => (process.platform === 'win32' ? path.replaceAll('\\', '/') : path);
+  await writeFile(
+    join(home, 'session_index.jsonl'),
+    JSON.stringify({ sessionId: id, sessionDir: nativePath(directory), workDir: nativePath(cwd) }),
+  );
+  await writeFile(
+    join(directory, 'state.json'),
+    JSON.stringify({ id, cwd: nativePath(cwd), updatedAt: 8, archived: false }),
+  );
+  await writeFile(
+    join(wireDirectory, 'wire.jsonl'),
+    JSON.stringify({ type: 'turn.prompt', input: [{ type: 'text', text: 'Native Kimi question' }] }),
+  );
+  const previous = process.env.KIMI_CODE_HOME;
+  process.env.KIMI_CODE_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KIMI_CODE_HOME;
+    else process.env.KIMI_CODE_HOME = previous;
+  });
+  const scope = { cwd, invocationId: 'declared-history-native-path-spelling', timeoutMs: 4_000 };
+  const { sessions } = await service.listLocalSessions({ ...scope, limit: 1 });
+  assert.deepEqual(
+    sessions.map(({ sessionId }) => sessionId),
+    [id],
+  );
+  const detail = await service.inspectLocalSession({ ...scope, sessionId: id });
+  assert.equal(detail.projectPath, cwd);
+  assert.equal(detail.firstPrompt, 'Native Kimi question');
+  assert.deepEqual((await service.listLocalSessions({ ...scope, cwd: otherCwd, limit: 1 })).sessions, []);
+});
+
 test('the declarative contract refuses traversal and history projections without an ID pattern', () => {
   const entry = {
     id: 'fixture',
