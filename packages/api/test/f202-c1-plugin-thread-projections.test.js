@@ -289,3 +289,29 @@ test('preferredCats patches reach the owned Host thread, validate before writes,
   const ownerThread = await f.threadStore.create('owner', 'unbound');
   assert.deepEqual((await f.host.update(ownerThread.id, { preferredCats: ['a'] })).preferredCats, ['a']);
 });
+
+test('joining a batch skips known-but-unavailable members instead of rejecting the whole batch', async () => {
+  const f = fixture();
+  const thread = await f.host.create({ title: 'batch', participants: ['a', 'offline'] });
+  const createdCats = await f.host.getCats(thread.id);
+  assert.deepEqual(
+    createdCats.participants.map((cat) => cat.catId),
+    ['a'],
+  );
+  assert.deepEqual(
+    createdCats.notRoutable.map((cat) => cat.catId),
+    ['offline'],
+  );
+
+  await f.host.addParticipants({ threadId: thread.id, catIds: ['b', 'offline'] });
+  const joinedCats = await f.host.getCats(thread.id);
+  assert.deepEqual(
+    joinedCats.participants.map((cat) => cat.catId).sort(),
+    ['a', 'b'],
+  );
+  assert.deepEqual(
+    joinedCats.notRoutable.map((cat) => cat.catId),
+    ['offline'],
+  );
+  await assert.rejects(() => f.host.addParticipants({ threadId: thread.id, catIds: ['unknown'] }), /unknown/);
+});

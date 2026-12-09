@@ -149,7 +149,7 @@ export function projectThreadCats(
   };
 }
 
-export function validatePreferredCats(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+function validateCatIdShape(value: unknown): CatId[] {
   if (
     !Array.isArray(value) ||
     value.length > 50 ||
@@ -158,14 +158,40 @@ export function validatePreferredCats(value: unknown, cats: PluginThreadProjecti
   ) {
     throw new TypeError('preferredCats must be a unique array of canonical cat ids, at most 50');
   }
-  if (value.length === 0) return [];
+  return [...value] as CatId[];
+}
+
+/** Reject ids outside the Host catalog; current availability is a separate, mutable fact. */
+function requireKnownCatIds(ids: CatId[], cats: NonNullable<PluginThreadProjectionDeps['cats']>): CatId[] {
+  const known = new Set(cats.getAllCatIds());
+  if (ids.some((id) => !known.has(id))) throw new TypeError('preferredCats contains an unknown cat');
+  return ids;
+}
+
+export function validatePreferredCats(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+  const ids = validateCatIdShape(value);
+  if (ids.length === 0) return [];
   if (!cats) return projectionUnavailable();
-  const ids = new Set(cats.getAllCatIds());
+  requireKnownCatIds(ids, cats);
   const registered = cats.getRegisteredServices();
-  if (value.some((id) => !ids.has(id) || !cats.isCatAvailable(id) || !registered.has(id))) {
+  if (ids.some((id) => !cats.isCatAvailable(id) || !registered.has(id))) {
     throw new TypeError('preferredCats contains an unknown or unavailable cat');
   }
-  return [...value] as CatId[];
+  return ids;
+}
+
+/**
+ * Membership is stricter than a preference: a cat joins only when the Host can route to it
+ * right now. Known-but-unavailable members are skipped instead of failing the whole batch,
+ * and remain visible in the thread's `notRoutable` projection.
+ */
+export function routableParticipantCatIds(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+  const ids = validateCatIdShape(value);
+  if (ids.length === 0) return [];
+  if (!cats) return projectionUnavailable();
+  requireKnownCatIds(ids, cats);
+  const registered = cats.getRegisteredServices();
+  return ids.filter((id) => cats.isCatAvailable(id) && registered.has(id));
 }
 
 export async function projectThreadMessages(

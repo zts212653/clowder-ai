@@ -35,6 +35,7 @@ import {
   projectThread,
   projectThreadCats,
   projectThreadMessages,
+  routableParticipantCatIds,
   validatePreferredCats,
 } from './plugin-thread-projections.js';
 
@@ -539,7 +540,7 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
         throw new TypeError('Select parentThreadId or projectRef, not both');
       const requestedTitle = title(value.title);
       const participants =
-        value.participants === undefined ? [] : validatePreferredCats(value.participants, input.cats);
+        value.participants === undefined ? [] : routableParticipantCatIds(value.participants, input.cats);
       const parent = value.parentThreadId === undefined ? undefined : await requireThread(value.parentThreadId);
       let project: string | undefined;
       if (value.projectRef !== undefined) {
@@ -591,7 +592,7 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
       )
         throw new TypeError('Expected threadId and catIds');
       const thread = await requireThread(value.threadId);
-      const ids = validatePreferredCats(value.catIds, input.cats);
+      const ids = routableParticipantCatIds(value.catIds, input.cats);
       const missing = ids.filter((id) => !thread.participants.includes(id));
       if (missing.length) await input.threadStore.addParticipants(thread.id, missing);
       return summary(await requireThread(thread.id));
