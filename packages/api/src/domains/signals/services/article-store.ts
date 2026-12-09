@@ -53,7 +53,7 @@ function toEpochMs(value: string): number {
 }
 
 function escapeYamlString(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return JSON.stringify(value).slice(1, -1);
 }
 
 function slugifyTitle(title: string): string {
