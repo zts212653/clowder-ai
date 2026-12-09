@@ -50,9 +50,16 @@ test('a broken repository preserves the Git exit code and diagnostic and is retr
   const marker = join(root, '.git');
   await writeFile(marker, 'gitdir: ./missing\n');
   probe.invalidateGitWorktreeCache(root);
+  const expected = childProcess.spawnSync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: root,
+    env: { ...process.env, LC_ALL: 'C' },
+    encoding: 'utf8',
+  });
+  assert.equal(expected.status, 128);
+  assert.match(expected.stderr, /^fatal:/);
   await assert.rejects(probe.readGitWorktreeListing(root), {
-    code: 128,
-    stderr: /fatal: not a git repository:/,
+    code: expected.status,
+    stderr: expected.stderr,
   });
   await rm(marker);
   assert.deepEqual(await probe.readGitWorktreeListing(root), { kind: 'not-git' });
