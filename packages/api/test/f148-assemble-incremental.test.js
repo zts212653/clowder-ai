@@ -1,6 +1,8 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 import { adaptMessageStore, canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
 
 const { assembleIncrementalContext: assembleIncrementalContextWithoutCapacity } = await import(
@@ -84,26 +86,6 @@ function mockThreadStore(title = 'Test Thread', threadMemory = null) {
   };
 }
 
-/** Mock evidence store */
-function mockEvidenceStore(results = []) {
-  return {
-    search: async () =>
-      results.map((r, i) => ({
-        anchor: `ev-${i}`,
-        kind: 'thread',
-        status: 'active',
-        title: r.title,
-        summary: r.summary,
-        keywords: [],
-      })),
-    upsert: async () => {},
-    deleteByAnchor: async () => {},
-    getByAnchor: async () => null,
-    health: async () => true,
-    initialize: async () => {},
-  };
-}
-
 function buildDeps(messageStore, deliveryCursorStore, options = {}) {
   return {
     services: {},
@@ -112,7 +94,6 @@ function buildDeps(messageStore, deliveryCursorStore, options = {}) {
     },
     messageStore,
     deliveryCursorStore,
-    evidenceStore: options.evidenceStore ?? undefined,
   };
 }
 
@@ -186,7 +167,6 @@ describe('F148: assembleIncrementalContext — smart window integration', () => 
     // Cold path with smart window
     const deps = buildDeps(messageStore, deliveryCursorStore, {
       threadStore: mockThreadStore('Redis Migration'),
-      evidenceStore: mockEvidenceStore([{ title: 'Redis Decision', summary: 'Use cluster mode' }]),
     });
     const coldResult = await assembleIncrementalContext(deps, 'user-1', 'thread-1', 'opus');
     const coldTokens = estimateTokens(coldResult.contextText);
@@ -247,27 +227,44 @@ describe('F148: assembleIncrementalContext — smart window integration', () => 
     assert.ok(result.contextText.includes('search_evidence'), 'should have retrieval hints');
   });
 
-  test('AC-A4: evidence recall fail-open on store error', async () => {
+  test('AC-A4: a failing recall provider leaves the assembled context available', async (t) => {
     const messageStore = adaptMessageStore(new MessageStore());
     const deliveryCursorStore = new DeliveryCursorStore();
     seedMessages(messageStore, 20);
-
-    const errorStore = {
-      search: async () => {
-        throw new Error('DB crashed');
-      },
-      upsert: async () => {},
-      deleteByAnchor: async () => {},
-      getByAnchor: async () => null,
-      health: async () => true,
-      initialize: async () => {},
-    };
-
-    const deps = buildDeps(messageStore, deliveryCursorStore, { evidenceStore: errorStore });
+    const deps = buildDeps(messageStore, deliveryCursorStore);
     const result = await assembleIncrementalContext(deps, 'user-1', 'thread-1', 'opus');
+    assert.ok(result.contextWindowSupplement);
+    const registry = new LifecycleHookRegistry();
+    const invoke = t.mock.fn(async () => {
+      throw new Error('Recall query unavailable');
+    });
+    t.after(
+      registry.register(
+        { pluginId: 'fixture.recall', pluginInstanceId: 'fixture-recall' },
+        [{ type: 'lifecycle-hook', id: 'recall', hook: 'turn.init', method: 'recall', providerPresentation: true }],
+        invoke,
+        new AbortController().signal,
+      ),
+    );
+    const hooks = new HostTurnLifecycleHooks(registry, () => true);
+    const fragments = await hooks.collectTurnInit({
+      ownerUserId: 'user-1',
+      threadId: 'thread-1',
+      catId: 'opus',
+      invocationId: 'turn-1',
+      sessionEpoch: 1,
+      triggerMessage: { id: 'current', text: 'Check Recall', origin: 'human' },
+      recentMessageRefs: [],
+      turnSignals: { contextWindow: result.contextWindowSupplement.signal },
+      presentationBudget: { maxChars: 1000, maxFragments: 1 },
+    });
 
-    // Should still produce context (fail-open)
-    assert.ok(result.contextText.length > 0, 'should have context even when evidence fails');
+    assert.equal(invoke.mock.callCount(), 1);
+    assert.deepEqual(fragments, []);
+    assert.equal(
+      hooks.projectContextWindow(result.contextText, result.contextWindowSupplement, fragments),
+      result.contextText,
+    );
     assert.ok(result_is_smart_window(result), 'should use smart window path');
   });
 
@@ -311,18 +308,16 @@ describe('F148: assembleIncrementalContext — smart window integration', () => 
     assert.ok(result.contextText.includes('truncated'), 'scrubbed content should have truncated marker');
   });
 
-  test('no evidenceStore: cold path works without it', async () => {
+  test('cold path works with no recall provider', async () => {
     const messageStore = adaptMessageStore(new MessageStore());
     const deliveryCursorStore = new DeliveryCursorStore();
     seedMessages(messageStore, 20);
 
-    // No evidenceStore in deps
     const deps = buildDeps(messageStore, deliveryCursorStore);
     const result = await assembleIncrementalContext(deps, 'user-1', 'thread-1', 'opus');
 
     assert.ok(result.contextText.length > 0, 'should produce context');
     assert.ok(result_is_smart_window(result), 'should use smart window path');
-    // No evidence section (since no store)
     assert.ok(!result.contextText.includes('[Related evidence]'), 'should not have evidence section');
   });
 });
@@ -362,16 +357,8 @@ describe('F148 review fixes', () => {
     const deliveryCursorStore = new DeliveryCursorStore();
     seedMessages(messageStore, 30);
 
-    // Large evidence to make fixed content big
-    const bigEvidenceStore = mockEvidenceStore([
-      { title: 'Big Doc 1', summary: 'A'.repeat(200) },
-      { title: 'Big Doc 2', summary: 'B'.repeat(200) },
-      { title: 'Big Doc 3', summary: 'C'.repeat(200) },
-    ]);
-
     const deps = buildDeps(messageStore, deliveryCursorStore, {
       threadStore: mockThreadStore('Test Thread'),
-      evidenceStore: bigEvidenceStore,
     });
 
     // Extremely tight budget — should hit hard cap and return empty
@@ -384,7 +371,7 @@ describe('F148 review fixes', () => {
     );
     assert.ok(tinyResult.degradation, 'hard cap: must report degradation');
 
-    // Moderate budget — should trim evidence + burst but still produce output
+    // Moderate budget can trim the coverage map and burst while preserving context.
     const moderateResult = await assembleIncrementalContext(deps, 'user-1', 'thread-1', 'opus', undefined, undefined, {
       effectiveMaxContextTokens: 300,
     });
@@ -910,23 +897,33 @@ describe('F148 Phase E: coverageMap on IncrementalContextResult', () => {
     for (let i = 0; i < 30; i++) {
       messageStore.append(mockMsg({ content: `msg ${i} about Redis config`, timestamp: baseTs + i * 60_000 }));
     }
-    const evidenceHits = [
-      { title: 'ADR-005: Redis Key Prefix', summary: 'Decision on key prefixing' },
-      { title: 'F088: Chat Gateway', summary: 'Gateway architecture' },
-    ];
     const deps = buildDeps(messageStore, deliveryCursorStore, {
       threadStore: mockThreadStore('Redis Discussion'),
-      evidenceStore: mockEvidenceStore(evidenceHits),
     });
     const result = await assembleIncrementalContext(deps, 'user-1', 'thread-1', 'opus');
     assert.ok(result_is_smart_window(result), 'should use smart window');
     assert.ok(result.coverageMap, 'coverageMap should exist');
+    assert.ok(result.contextWindowSupplement);
+    assert.equal(result.coverageMap.recallPointer.candidateCount, 0);
+    const hooks = new HostTurnLifecycleHooks(new LifecycleHookRegistry(), () => true);
+    const text = hooks.projectContextWindow(result.contextText, result.contextWindowSupplement, [
+      {
+        provider: { pointerSubject: 'unrelated-window' },
+        fragment: { sourceRefs: ['unrelated-ref'] },
+      },
+      {
+        provider: { pointerSubject: result.contextWindowSupplement.signal.subjectKey },
+        fragment: { text: 'ADR-005: Redis Key Prefix', sourceRefs: ['ev-redis', 'ev-gateway'] },
+      },
+    ]);
     // VG-1: exactly 2 — only evidence recall candidates, no tombstone search hints
     assert.strictEqual(
       result.coverageMap.recallPointer.candidateCount,
       2,
       `recall pointer should count exactly 2 candidates, got ${result.coverageMap.recallPointer.candidateCount}`,
     );
+    assert.match(text, /"recallPointer":\{"candidateCount":2\}/);
+    assert.doesNotMatch(text, /ADR-005/);
     // F296 AC-A1: the titles themselves must not survive anywhere in the map.
     assert.ok(
       !JSON.stringify(result.coverageMap).includes('ADR-005'),
@@ -934,14 +931,13 @@ describe('F148 Phase E: coverageMap on IncrementalContextResult', () => {
     );
   });
 
-  test('VG-1: recall pointer counts 0 when no evidence store', async () => {
+  test('VG-1: recall pointer counts 0 before a provider contributes', async () => {
     const messageStore = adaptMessageStore(new MessageStore());
     const deliveryCursorStore = new DeliveryCursorStore();
     const baseTs = Date.now() - 30 * 60_000;
     for (let i = 0; i < 30; i++) {
       messageStore.append(mockMsg({ content: `msg ${i}`, timestamp: baseTs + i * 60_000 }));
     }
-    // No evidence store — recall pointer count must be exactly 0
     const deps = buildDeps(messageStore, deliveryCursorStore, {
       threadStore: mockThreadStore('Test Thread'),
     });
@@ -951,7 +947,7 @@ describe('F148 Phase E: coverageMap on IncrementalContextResult', () => {
     assert.strictEqual(
       result.coverageMap.recallPointer.candidateCount,
       0,
-      `recall pointer should be 0 without evidence store, got ${result.coverageMap.recallPointer.candidateCount}`,
+      `recall pointer should be 0 without a provider, got ${result.coverageMap.recallPointer.candidateCount}`,
     );
   });
 

@@ -37,39 +37,44 @@ function createMockMessageStore() {
 }
 
 describe('F296 B3b production context infrastructure wiring', () => {
-  it('AgentRouter forwards the exact configured owner, hook readiness coordinates, and ledger into InvocationDeps', () => {
+  it('AgentRouter forwards the exact configured owner, hook readiness, and declared lifecycle into InvocationDeps', () => {
     const contextEpochOwner = { resolve: async () => assert.fail('wiring test must not resolve') };
-    const presentationLedger = { reserve: async () => assert.fail('wiring test must not reserve') };
+    const turnLifecycleHooks = { collectTurnInit: async () => assert.fail('wiring test must not invoke hooks') };
     const router = new AgentRouter({
       agentRegistry: new AgentRegistry(),
       registry: createMockRegistry(),
       messageStore: createMockMessageStore(),
       contextEpochOwner,
       hookAuthenticationReady: true,
-      presentationLedger,
+      turnLifecycleHooks,
     });
 
     assert.equal(router.getStrategyDeps().invocationDeps.contextEpochOwner, contextEpochOwner);
     assert.equal(router.getStrategyDeps().invocationDeps.hookAuthenticationReady, true);
-    assert.equal(router.getStrategyDeps().invocationDeps.presentationLedger, presentationLedger);
+    assert.equal(router.getStrategyDeps().invocationDeps.turnLifecycleHooks, turnLifecycleHooks);
   });
 
   it('production composition chooses Redis persistence and supplies the owner to AgentRouter', () => {
     const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 
-    assert.match(source, /if \(redis\) \{\s*contextEpochStore = new RedisContextEpochStore\(redis\);/);
+    assert.match(
+      source,
+      /const contextEpochStore = redis \? new RedisContextEpochStore\(redis\) : new InMemoryContextEpochStore\(\);/,
+    );
     assert.match(
       source,
       /const contextEpochOwner = new ContextEpochOwner\(contextEpochStore\);/,
       'the Redis-backed store must reach the owner through the shared composition binding',
     );
+    const router = source.match(/router = new AgentRouter\(\{[\s\S]+?\n  \}\);/)?.[0];
+    assert.ok(router, 'production AgentRouter composition must exist');
     assert.match(
-      source,
+      router,
       /^\s*contextEpochOwner,\s*$/m,
       'the constructed owner must be passed into AgentRouter rather than remaining dead composition code',
     );
     assert.match(
-      source,
+      router,
       /hookAuthenticationReady:\s*sessionHookAuthenticationReady/,
       'the live invocation-auth readiness resolver must reach provider-bound invocation deps',
     );
@@ -82,16 +87,10 @@ describe('F296 B3b production context infrastructure wiring', () => {
       /buildClaudeCompactionLaunchPlan\(\)/,
       'the #1542 launch plan must be built inside invoke-single-cat as the single carrier truth source',
     );
-    assert.match(source, /new PresentationLedger\(new RedisPresentationLedgerStore\(redis\)\)/);
     assert.match(
       source,
-      /const memoryEpochStore = new InMemoryContextEpochStore\(\);\s*contextEpochStore = memoryEpochStore;\s*presentationLedger = new PresentationLedger\(new InMemoryPresentationLedgerStore\(memoryEpochStore\)\);/,
-      'the no-Redis fallback must share the same epoch owner so its write fence cannot diverge',
+      /const turnLifecycleHooks = new HostTurnLifecycleHooks\(\s*lifecycleHooks,\s*authorizeConversationLifecycle\(\{ threadStore, messageStore \}, privateUserId\),/,
     );
-    assert.match(
-      source,
-      /^\s*presentationLedger,\s*$/m,
-      'the constructed presentation ledger must reach AgentRouter rather than remaining dead composition code',
-    );
+    assert.match(router, /^\s*turnLifecycleHooks,\s*$/m);
   });
 });

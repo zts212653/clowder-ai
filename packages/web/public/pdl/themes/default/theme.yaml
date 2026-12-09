@@ -11182,7 +11182,7 @@ pdl:
                   from:
                     - l: t:memoryOwners.metric.totalDocs
                       v:
-                        of: $.status.evidence.docs_count
+                        of: $.status.totalDocs
                         fmt: num
                     - l: t:memoryOwners.metric.contradictions
                       v:
@@ -11247,10 +11247,9 @@ pdl:
                             - $.status.collectionCount
                             - $.status.archivedCount
                         hitRate:
-                          t: memoryOwners.health.hitRateWindow
+                          t: memoryOwners.health.hitRate
                           args:
                             - $.status.hitRate
-                            - $.status.windowDays
                         drift:
                           text: $.status.replayDrift
                         warning:
@@ -11261,13 +11260,19 @@ pdl:
                               args:
                                 - $.status.staleAnchors
                         usage:
-                          t: memoryOwners.health.value
-                          args:
-                            - of: $.status.searches
-                              fmt: num
-                            - of: $.status.reflections
-                              fmt: num
-                            - $.status.windowDays
+                          parts:
+                            - text:
+                                t: memoryOwners.health.value
+                                args:
+                                  - $.status.searches
+                                  - $.status.reflections
+                            - when: $.status.windowDays
+                              text:
+                                t: memoryOwners.health.recallWindow
+                                args:
+                                  - $.status.recallCount
+                                  - $.status.windowDays
+                          sep: " · "
             - type: head
               variant: detail
               when: $.sdoc
@@ -22804,7 +22809,16 @@ pdl:
                                       hook: t:settingsUi.mcp.tag.readonly
                                       issue: t:settingsUi.rules.segmentMode.issue
                                       tpl: t:settingsUi.mcp.tag.readonly
+                                      plugin-hook:
+                                        of: "@pluginContribution.enabled"
+                                        map:
+                                          "true": t:settingsUi.rules.pluginHookEnabled
+                                          _: t:settingsUi.rules.pluginHookDisabled
                                       _: "@kind"
+                                - text: " · "
+                                  when: "@failed"
+                                - text: t:settingsUi.rules.pluginHookFailure
+                                  when: "@failed"
                                 - text: " · "
                                   when: "@pending"
                                 - text: t:common.effectSession
@@ -22850,6 +22864,7 @@ pdl:
                                         rule: t:settingsUi.rules.segmentKind.rule
                                         hook: t:settingsUi.rules.segmentKind.hook
                                         issue: t:settingsUi.rules.segmentKind.issue
+                                        plugin-hook: t:settingsUi.contribution.kind.lifecycle-hook
                                         tpl: ""
                                         _: "@kind"
                               - type: text
@@ -22859,6 +22874,7 @@ pdl:
                                       of: "@kind"
                                       map:
                                         rule: cat-cafe-skills/refs/shared-rules.md
+                                        plugin-hook: "@source"
                                         _: cat-config.json
                                     mono: true
                               - type: text
@@ -22881,6 +22897,22 @@ pdl:
                                       t: profiles.segment.purpose
                                       args:
                                         - "@name"
+                              - type: text
+                                text:
+                                  t: settingsUi.rules.pluginHookFailureReason
+                                  args:
+                                    - "@pluginContribution.lastFailure.reason"
+                                when: "@failed"
+                              - type: button
+                                label:
+                                  of: "@pluginContribution.enabled"
+                                  map:
+                                    "true": t:settingsUi.rules.disablePluginHook
+                                    _: t:settingsUi.rules.enablePluginHook
+                                act: togglePromptContribution
+                                args:
+                                  id: "@id"
+                                when: "@pluginContribution.canToggle"
                 - type: empty
                   text: t:rules.noSegments
                   when:

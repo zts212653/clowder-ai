@@ -25,12 +25,13 @@ export function profileRelationshipKey(owner: string, catId: string): string {
 }
 
 export function createProfileMemoryProvider(provider: MemoryPluginHost) {
-  const get = (owner: string, memoryId: string) =>
+  const get = (owner: string, memoryId: string, signal?: AbortSignal) =>
     callMemoryOwner(
       provider,
       { operation: 'profile.get', input: { memoryId } },
       profileOutputSchemas['profile.get'],
       owner,
+      { signal },
     );
   return {
     get,
@@ -48,24 +49,20 @@ export function createProfileMemoryProvider(provider: MemoryPluginHost) {
         throw error;
       }
     },
-    async readOpeningIdentity(owner: string, catId: string) {
+    async readOpeningIdentity(owner: string, catId: string, signal?: AbortSignal) {
       const relationshipKey = catRegistry.tryGet(catId)?.config.relationshipKey;
       try {
         const [capsule, corpus, primer] = await Promise.all([
-          get(owner, 'capsule'),
-          get(owner, 'corpus'),
-          relationshipKey ? get(owner, 'primer:' + relationshipKey) : undefined,
+          get(owner, 'capsule', signal),
+          get(owner, 'corpus', signal),
+          relationshipKey ? get(owner, 'primer:' + relationshipKey, signal) : undefined,
         ]);
-        return (
-          [
-            capsule?.content ? renderUserCapsuleSection(capsule.content) : '',
-            renderProfileReadPointers(Boolean(primer), Boolean(corpus)),
-          ]
-            .filter(Boolean)
-            .join('\n\n') || null
-        );
+        return [
+          capsule?.content ? renderUserCapsuleSection(capsule.content) : '',
+          renderProfileReadPointers(Boolean(primer), Boolean(corpus)),
+        ].filter(Boolean);
       } catch (error) {
-        if (error instanceof MemoryProviderCallError) return null;
+        if (error instanceof MemoryProviderCallError) return [];
         throw error;
       }
     },

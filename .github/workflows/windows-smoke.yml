@@ -151,13 +151,12 @@ jobs:
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test test/secret-dsh.test.ts
-      - name: Memory credential scanner regressions
+      - name: Host credential admission and provider output protection
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/secret-scanner.test.js
-          packages/api/test/memory/secret-scanner-review.test.js
-          packages/api/test/memory/secret-scanner-collection.test.js
-          packages/api/test/memory/collection-index-builder-security.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --test --test-timeout=60000
+          test/host-secrets-allowlist.test.js test/secret-provider-output.test.ts
       - name: Windows transcript retention, file sharing and sealing
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -391,11 +390,13 @@ jobs:
         env:
           NODE_ENV: test
           REDIS_URL: redis://127.0.0.1:0
-      - name: Memory repository boundary regressions
+      - name: Library owner admission and plugin package staging
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/flat-scanner-boundaries.test.js
-          packages/api/test/memory/structured-scanner.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=60000
+          test/domains/plugin/library-write-provider.test.js
+          test/domains/plugin/plugin-staging-recovery.test.js
       - name: Windows-relevant tests
         run: |
           node --test packages/api/test/cli-spawn-win.test.js

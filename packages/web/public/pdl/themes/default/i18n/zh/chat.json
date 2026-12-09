@@ -640,10 +640,11 @@
       "libraryHealth": "图书馆健康度",
       "librarySummary": "{0} 个库，{1} 个已归档",
       "searchQuality": "搜索质量",
-      "hitRateWindow": "命中率 {0} · {1} 天",
-      "replayDrift": "重放漂移",
+      "hitRate": "命中率 {0}",
+      "replayDrift": "重放相似度",
       "label": "失效链接",
-      "value": "检索 {0} 次 · 反思 {1} 次 / {2} 天",
+      "value": "检索 {0} 次 · 反思 {1} 次",
+      "recallWindow": "召回 {0} 次 / {1} 天",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {

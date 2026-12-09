@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { type FrozenL0Input, freezeL0Input } from '@cat-cafe/shared/l0-input';
 import {
   isSessionInitResult,
   isTurnInitResult,
@@ -20,13 +21,19 @@ import type {
   LifecycleHookRegistry,
 } from '../../../../../plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 import { dispatchLifecycleNotification } from '../../../../../plugin/declared/lifecycle/dispatch-lifecycle-notification.js';
+import {
+  type PromptHookDiagnostic,
+  recordPromptHookDiagnostic,
+} from '../../../../../plugin/declared/lifecycle/prompt-hook-diagnostics.js';
 import { mapToPresentation } from '../../../session/context/context-presentation.js';
 import { projectInvocationToolObservations } from '../../../tool-usage/invocation-tool-observations.js';
 import { INVOCATION_OBSERVATION_EVENT_WINDOW, type ToolEventLog } from '../../../tool-usage/ToolEventLog.js';
+import type { OpeningIdentityReader } from '../../providers/l0-input-capture.js';
 import type { ContextWindowSupplement } from '../../routing/context-transport.js';
+import { preflightRace } from '../invoke-helpers.js';
 import { isCurrentAdmission, promptGenerationId } from '../provider-presentation-delivery.js';
 
-const DEADLINES = {
+export const TURN_LIFECYCLE_DEADLINES = {
   'session.init': { actionMs: 300, totalMs: 500 },
   'turn.init': { actionMs: 400, totalMs: 600 },
   'turn.ended': { actionMs: 5_000, totalMs: 5_000 },
@@ -34,6 +41,8 @@ const DEADLINES = {
 
 // Terminal notifications never queue behind a plugin or block the conversation.
 const MAX_TERMINAL_CALLS = 32;
+const MAX_SESSION_IDENTITY_FRAGMENT_CHARS = 2_000;
+const MAX_SESSION_IDENTITY_CHARS = 4_000;
 
 export type LifecycleHookAuthorization = (
   payload: LifecycleHookPayload,
@@ -43,10 +52,44 @@ export type LifecycleHookAuthorization = (
 
 type LifecycleHookLogger = Pick<import('fastify').FastifyBaseLogger, 'debug' | 'warn'>;
 
-export type AdmittedSessionFragment = SessionInitResult['fragments'][number] & {
+export type NativeSessionFragment = SessionInitResult['fragments'][number] & {
   readonly lifetime: AbortSignal;
   readonly complete: boolean;
+  readonly observationOnly?: true;
 };
+
+export function projectNativeOpeningL0(input: FrozenL0Input | undefined, fragments?: readonly NativeSessionFragment[]) {
+  const writable = fragments?.filter(({ observationOnly, lifetime }) => !observationOnly && !lifetime.aborted) ?? [];
+  const snapshot =
+    input && writable.length
+      ? freezeL0Input({
+          ...input,
+          variables: {
+            ...input.variables,
+            IDENTITY_BLOCK: [input.variables.IDENTITY_BLOCK, ...writable.map(({ text }) => text)]
+              .filter(Boolean)
+              .join('\n\n'),
+          },
+        })
+      : input;
+  return { snapshot, writable };
+}
+
+/** Tie a cold handoff to writer revocation until the transport acknowledges it. */
+export function holdPendingNativeOpening(writable: readonly NativeSessionFragment[], caller: AbortSignal) {
+  const withdrawal = new AbortController();
+  const lifetimes = new Set(writable.map(({ lifetime }) => lifetime));
+  const listeners = [...lifetimes].map((lifetime) => addAbortListener(lifetime, () => withdrawal.abort()));
+  const release = () => listeners.splice(0).forEach((listener) => listener[Symbol.dispose]());
+  return {
+    signal: AbortSignal.any([caller, withdrawal.signal]),
+    get withdrawn() {
+      return withdrawal.signal.aborted;
+    },
+    release,
+    [Symbol.dispose]: release,
+  };
+}
 
 export type ObservedSessionFragment = NonNullable<TurnEndedPayload['observedSessionFragments']>[number] & {
   readonly lifetime: AbortSignal;
@@ -99,31 +142,80 @@ export class HostTurnLifecycleHooks {
     private readonly registry: LifecycleHookRegistry,
     private readonly authorize: LifecycleHookAuthorization,
     private readonly log?: LifecycleHookLogger,
+    private readonly readOpeningIdentity?: OpeningIdentityReader,
   ) {}
 
-  async collectSessionInit(
+  async collectNativeOpening(payload: SessionInitPayload, caller?: AbortSignal) {
+    let identityRead: ReturnType<OpeningIdentityReader> | undefined;
+    if (payload.scope === 'owner' && !caller?.aborted && this.readOpeningIdentity) {
+      const deadline = AbortSignal.timeout(TURN_LIFECYCLE_DEADLINES['session.init'].actionMs);
+      const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
+      identityRead = preflightRace(
+        this.readOpeningIdentity(payload.ownerUserId, payload.catId, signal),
+        'opening-identity',
+        signal,
+      ).catch(() => {
+        if (!caller?.aborted)
+          this.log?.warn(
+            { catId: payload.catId, threadId: payload.threadId },
+            'Opening identity unavailable during admission',
+          );
+        return [];
+      });
+    }
+    const [identitySections, fragments] = await Promise.all([
+      identityRead,
+      this.#collectSessionInit(payload, caller, identityRead),
+    ]);
+    return { identitySections, fragments };
+  }
+
+  collectSessionInit(payload: SessionInitPayload, signal?: AbortSignal): Promise<readonly NativeSessionFragment[]> {
+    return this.#collectSessionInit(payload, signal);
+  }
+
+  async #collectSessionInit(
     payload: SessionInitPayload,
     signal?: AbortSignal,
-  ): Promise<readonly AdmittedSessionFragment[]> {
+    canonicalIdentitySections?: Promise<readonly string[]>,
+  ): Promise<readonly NativeSessionFragment[]> {
     const results: { readonly binding: LifecycleHookBinding; readonly result: SessionInitResult }[] = [];
     for await (const entry of this.#collect('session.init', payload, isSessionInitResult, signal)) {
       results.push(entry);
     }
+    const canonicalSections = payload.scope === 'owner' ? await canonicalIdentitySections : undefined;
     if (signal?.aborted) return [];
-    return results.flatMap(({ binding, result }) =>
-      binding.lifetime.aborted
-        ? []
-        : result.fragments
-            .filter((fragment) => fragment.text.length > 0)
-            .map((fragment) =>
-              Object.freeze({
-                ...fragment,
-                text: fragment.text.slice(0, fragment.maxChars),
-                lifetime: binding.lifetime,
-                complete: fragment.maxChars === undefined || fragment.text.length <= fragment.maxChars,
-              }),
-            ),
-    );
+    let remainingIdentityChars = MAX_SESSION_IDENTITY_CHARS;
+    return results.flatMap(({ binding, result }) => {
+      if (binding.lifetime.aborted) return [];
+      return result.fragments.flatMap((fragment): NativeSessionFragment | [] => {
+        if (!fragment.text) return [];
+        const { lifetime } = binding;
+        if (fragment.section !== 'identity_context') {
+          const text = fragment.text.slice(0, fragment.maxChars);
+          return Object.freeze({ ...fragment, text, lifetime, complete: text.length === fragment.text.length });
+        }
+        const observationOnly = !binding.sessionIdentityWrite;
+        if (observationOnly && !(binding.catalogVerified && canonicalSections?.includes(fragment.text))) {
+          this.#logFailure(binding, 'unauthorized_section', payload);
+          return [];
+        }
+        const limit = Math.min(
+          MAX_SESSION_IDENTITY_FRAGMENT_CHARS,
+          remainingIdentityChars,
+          fragment.maxChars ?? Infinity,
+        );
+        if (fragment.text.length > limit) {
+          this.#logFailure(binding, 'over_budget', payload);
+          return [];
+        }
+        remainingIdentityChars -= fragment.text.length;
+        const presented = { ...fragment, lifetime, complete: true };
+        return observationOnly
+          ? Object.freeze({ ...presented, observationOnly: true as const })
+          : Object.freeze(presented);
+      });
+    });
   }
 
   async collectTurnInit(
@@ -221,7 +313,7 @@ export class HostTurnLifecycleHooks {
       if (request) request.push(entry);
       else requests.set(binding, [entry]);
     }
-    const deadline = performance.now() + DEADLINES['turn.init'].actionMs;
+    const deadline = performance.now() + TURN_LIFECYCLE_DEADLINES['turn.init'].actionMs;
     const results = await Promise.all(
       [...requests].map(async ([binding, fragments]) => {
         const result = await this.#run(
@@ -263,7 +355,7 @@ export class HostTurnLifecycleHooks {
       if (current) current.refs.push(provider.ref);
       else admitted.set(binding, { scope: provider.scope, refs: [provider.ref] });
     }
-    const deadline = performance.now() + DEADLINES['turn.init'].actionMs;
+    const deadline = performance.now() + TURN_LIFECYCLE_DEADLINES['turn.init'].actionMs;
     await Promise.all(
       [...admitted].map(async ([binding, { scope, refs }]) => {
         const result = await this.#run(
@@ -281,7 +373,7 @@ export class HostTurnLifecycleHooks {
           result !== undefined &&
           (!isTurnProviderSettleResult(result) || result.settledRefs.some((ref) => !refs.includes(ref)))
         )
-          this.#logFailure(binding, 'invalid_result');
+          this.#logFailure(binding, 'invalid_result', scope);
       }),
     );
   }
@@ -331,14 +423,18 @@ export class HostTurnLifecycleHooks {
   ): void {
     for (const binding of this.registry.bindings('turn.ended')) {
       if (this.#activeTerminalCalls >= MAX_TERMINAL_CALLS) {
-        this.#logFailure(binding, 'dispatch_budget');
+        this.#logFailure(binding, 'dispatch_budget', payload);
         continue;
       }
       const deliveredReceipts = delivered
-        .filter((entry) => entry.invocationId === payload.invocationId && entry.binding.lifetime === binding.lifetime)
+        .filter(
+          (entry) =>
+            entry.invocationId === payload.invocationId &&
+            this.registry.ownsActiveLifetime(binding, entry.binding.lifetime),
+        )
         .flatMap((entry) => entry.receipts);
       const observedSessionFragments = observed
-        .filter(({ lifetime }) => lifetime === binding.lifetime)
+        .filter(({ lifetime }) => this.registry.ownsActiveLifetime(binding, lifetime))
         .map(({ id, fingerprint, requestGenerationId, observedAt }) => ({
           id,
           fingerprint,
@@ -346,7 +442,7 @@ export class HostTurnLifecycleHooks {
           observedAt,
         }));
       this.#activeTerminalCalls += 1;
-      const deadline = performance.now() + DEADLINES['turn.ended'].totalMs;
+      const deadline = performance.now() + TURN_LIFECYCLE_DEADLINES['turn.ended'].totalMs;
       queueMicrotask(() => {
         void this.#run(
           binding,
@@ -366,16 +462,20 @@ export class HostTurnLifecycleHooks {
     signal?: AbortSignal,
     forBinding?: (binding: LifecycleHookBinding) => SessionInitPayload | TurnInitPayload,
   ) {
-    const { actionMs, totalMs } = DEADLINES[hook];
+    const { actionMs, totalMs } = TURN_LIFECYCLE_DEADLINES[hook];
     const deadline = performance.now() + totalMs;
     const elapsedByInstance = new Map<string, number>();
     for (const binding of this.registry.bindings(hook)) {
       if ('triggerMessage' in payload && payload.triggerMessage.origin === 'system' && !binding.providerPresentation)
         continue;
       const started = performance.now();
-      if (started >= deadline || signal?.aborted) break;
+      if (signal?.aborted) break;
       const elapsed = elapsedByInstance.get(binding.pluginInstanceId) ?? 0;
-      if (elapsed >= actionMs) continue;
+      if (started >= deadline || elapsed >= actionMs) {
+        if (hook === 'session.init') this.#logFailure(binding, 'dispatch_budget', payload);
+        else if (started >= deadline) break;
+        continue;
+      }
       const output = await this.#run(
         binding,
         forBinding?.(binding) ?? payload,
@@ -384,7 +484,7 @@ export class HostTurnLifecycleHooks {
       );
       elapsedByInstance.set(binding.pluginInstanceId, elapsed + performance.now() - started);
       if (isResult(output)) yield { binding, result: output };
-      else if (output !== undefined) this.#logFailure(binding, 'invalid_result');
+      else if (output !== undefined) this.#logFailure(binding, 'invalid_result', payload);
     }
   }
 
@@ -395,11 +495,27 @@ export class HostTurnLifecycleHooks {
     caller?: AbortSignal,
   ): Promise<unknown> {
     const now = performance.now();
-    const limit = Math.min(binding.timeoutMs ?? Infinity, DEADLINES[binding.hook].actionMs, deadline - now);
-    if (binding.lifetime.aborted || caller?.aborted || limit <= 0) return;
+    const actionDeadline = Math.min(
+      deadline,
+      now + (binding.timeoutMs ?? Infinity),
+      now + TURN_LIFECYCLE_DEADLINES[binding.hook].actionMs,
+    );
+    if (binding.lifetime.aborted || caller?.aborted) return;
+    if (actionDeadline <= now) {
+      this.#logFailure(binding, 'deadline', payload);
+      return;
+    }
     const timerController = new AbortController();
     const signal = AbortSignal.any([binding.lifetime, timerController.signal, ...(caller ? [caller] : [])]);
-    const timer = setTimeout(() => timerController.abort(), Math.ceil(limit));
+    let timer = setTimeout(
+      function expire() {
+        // A timer may run before the monotonic deadline that governs the shared action budget.
+        const remaining = actionDeadline - performance.now();
+        if (remaining > 0) timer = setTimeout(expire, Math.ceil(remaining));
+        else timerController.abort();
+      },
+      Math.ceil(actionDeadline - now),
+    );
     let listener: Disposable | undefined;
     return Promise.race([
       new Promise<never>((_, reject) => {
@@ -408,21 +524,21 @@ export class HostTurnLifecycleHooks {
       (async () => {
         if (!(await this.authorize(payload, binding, signal))) return;
         signal.throwIfAborted();
-        if (performance.now() >= now + limit) return;
+        if (performance.now() >= actionDeadline) return;
         return binding.invoke(structuredClone(payload), signal);
       })(),
     ])
       .then((value) => {
-        if (performance.now() >= now + limit) {
+        if (performance.now() >= actionDeadline) {
           timerController.abort();
-          this.#logFailure(binding, 'deadline');
+          this.#logFailure(binding, 'deadline', payload);
           return;
         }
         return signal.aborted ? undefined : value;
       })
       .catch(() => {
         if (!binding.lifetime.aborted && !caller?.aborted) {
-          this.#logFailure(binding, timerController.signal.aborted ? 'deadline' : 'action_failed');
+          this.#logFailure(binding, timerController.signal.aborted ? 'deadline' : 'action_failed', payload);
         }
       })
       .finally(() => {
@@ -431,10 +547,27 @@ export class HostTurnLifecycleHooks {
       });
   }
 
-  #logFailure(binding: LifecycleHookBinding, reason: string): void {
-    const fields = { hook: binding.hook, pluginId: binding.pluginId, contributionId: binding.contributionId, reason };
-    if (binding.hook === 'turn.ended') this.log?.warn(fields, 'Lifecycle hook skipped');
-    else this.log?.debug(fields, 'Lifecycle hook skipped');
+  #logFailure(
+    binding: LifecycleHookBinding,
+    reason: PromptHookDiagnostic['reason'],
+    scope: Pick<SessionInitPayload, 'ownerUserId' | 'threadId' | 'catId'> &
+      Partial<Pick<SessionInitPayload, 'sessionEpoch'>>,
+  ): void {
+    const { threadId, catId, sessionEpoch } = scope;
+    const fields = {
+      hook: binding.hook,
+      pluginId: binding.pluginId,
+      contributionId: binding.contributionId,
+      reason,
+      threadId,
+      catId,
+      sessionEpoch,
+    };
+    if (binding.hook === 'session.init' || binding.hook === 'turn.init')
+      recordPromptHookDiagnostic(binding, reason, scope.ownerUserId);
+    if (binding.hook === 'turn.ended' || (binding.hook === 'session.init' && reason !== 'unauthorized_section')) {
+      this.log?.warn(fields, 'Lifecycle hook skipped');
+    } else this.log?.debug(fields, 'Lifecycle hook skipped');
   }
 }
 

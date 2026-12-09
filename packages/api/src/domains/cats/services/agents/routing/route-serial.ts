@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { RoutingPreflightDecisionV1 } from '@cat-cafe/shared';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { InvocationServiceScope } from '../invocation/invocation-service-scope.js';
@@ -479,6 +480,7 @@ export async function* routeSerial(
   options: RouteOptions = {},
 ): AsyncIterable<AgentMessage> {
   const invocationServices = new InvocationServiceScope();
+  const routeGroupId = options.parentInvocationId ?? randomUUID();
   // PR-3a: the R of every turn this route admits is the route's to commit until its own terminal
   // commit has run, so no stop or repair path writes it meanwhile (ResponseProducerRegistry).
   const routeResponseProducers = responseProducers.openRouteScope();
@@ -1837,7 +1839,13 @@ export async function* routeSerial(
         ownerAuthProvenance,
         threadId,
         invocationOrigin: resolveInvocationOrigin(options.humanDispositionInvocationOrigin),
+        ownerInput:
+          options.ownerInput ??
+          (options.humanDispositionInvocationOrigin === 'direct_owner' && isRoutingOwnerAttempt(options)
+            ? 'interactive'
+            : undefined),
         routeTopology: 'serial',
+        routeGroupId,
         ...(targetContentBlocks ? { contentBlocks: targetContentBlocks } : {}),
         ...(targetUploadDir ? { uploadDir: targetUploadDir } : {}),
         ...(catSignal ? { signal: catSignal } : {}),

@@ -79,6 +79,7 @@ export interface PluginThreadHost {
     },
   ): Promise<readonly PluginThreadMessage[]>;
   readonly scopedTimeline?: true;
+  readonly historyVisibilityBatch?: true;
   history?(
     threadId: string,
     request: PluginThreadHistoryRequest | PluginThreadTimelineRequest | PluginMessageNavigationRequest,
@@ -356,6 +357,7 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
       ? {
           scopedTimeline: true as const,
           historyVisibility: true as const,
+          historyVisibilityBatch: true as const,
           async history(id, request) {
             requireService();
             if (request?.kind === 'timeline') return readScopedPluginTimeline(threadId(id), request, input);
@@ -363,10 +365,22 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
             const query = parsePluginThreadHistoryRequest(request);
             const unavailable = () => {
               if (query.kind === 'inspect') return { kind: 'inspect', published: false, message: null } as const;
+              if (query.kind === 'visibility') return { kind: 'visibility', states: {} } as const;
               throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', 'thread history is unavailable');
             };
             const caller = currentPluginCallContext(pluginInstanceId);
-            const visibilityCaller = query.kind === 'inspect' && query.visibilityOnly ? caller : undefined;
+            const includesQueuedOwner = query.kind === 'forward' && query.includeQueuedUserMessages;
+            if (
+              includesQueuedOwner &&
+              (caller?.userId !== input.ownerUserId ||
+                caller.threadId !== id ||
+                caller.ownerAuthProvenance !== 'strict' ||
+                caller.readOnlyOpening ||
+                (caller.conversationRead?.threadId && caller.conversationRead.threadId !== id))
+            )
+              return unavailable();
+            const visibilityCaller =
+              query.kind === 'visibility' || (query.kind === 'inspect' && query.visibilityOnly) ? caller : undefined;
             if (
               visibilityCaller &&
               (visibilityCaller.userId !== input.ownerUserId ||
@@ -393,7 +407,7 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
               )
                 return unavailable();
             }
-            const scopedCaller = visibilityCaller ?? foreignCaller;
+            const scopedCaller = includesQueuedOwner ? caller : (visibilityCaller ?? foreignCaller);
             await scopedCaller?.assertCurrent();
             const access = await historyAccess(id, query.kind, foreignCaller?.userId);
             if (!access) return unavailable();

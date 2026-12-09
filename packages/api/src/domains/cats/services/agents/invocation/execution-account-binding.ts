@@ -48,7 +48,7 @@ import { sessionImplementationKey } from '../session-contract/implementation-reg
 import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
-import type { AdmittedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
+import type { NativeSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
 
 /** A Host-admitted, execution-local choice. It never writes the member catalog. */
 export interface ExecutionAccountSelection {
@@ -87,7 +87,8 @@ export interface FrozenExecutionBinding {
   }>;
   readonly executionPreferences?: MemberExecutionPreferences;
   readonly frozenL0Input?: FrozenL0Input;
-  readonly nativeSessionFragments?: readonly AdmittedSessionFragment[];
+  readonly nativeL0Baseline?: FrozenL0Input;
+  readonly nativeSessionFragments?: readonly NativeSessionFragment[];
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
   readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];

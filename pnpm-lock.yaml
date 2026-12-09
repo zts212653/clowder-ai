@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.25>@clowder-ai/plugin-contract': file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz
+  '@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.27>@clowder-ai/plugin-contract': file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz
 
 importers:
 
@@ -67,8 +67,8 @@ importers:
         specifier: workspace:*
         version: link:../agent-contract
       '@clowder-ai/plugin-contract':
-        specifier: file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz
-        version: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz
+        specifier: file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz
+        version: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz
       '@clowder-ai/plugin-contract-033c0':
         specifier: npm:@clowder-ai/plugin-contract@0.3.3-candidate.0
         version: '@clowder-ai/plugin-contract@0.3.3-candidate.0'
@@ -97,8 +97,8 @@ importers:
         specifier: file:vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.65.tgz
         version: file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.65.tgz
       '@clowder-ai/plugin-sdk':
-        specifier: file:vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.25.tgz
-        version: file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.25.tgz
+        specifier: file:vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.27.tgz
+        version: file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.27.tgz
       '@fastify/cookie':
         specifier: '9'
         version: 9.4.0
@@ -1313,14 +1313,14 @@ packages:
     version: 0.3.3-candidate.1
     engines: {node: '>=20.0.0'}
 
-  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz':
-    resolution: {integrity: sha512-Vwm+/VsQ6BfqpHJ5frEZA4RQSnZs1J46oMNKYDUu+5NlOYdjUPUn4qRb4qXNmZ6B/QrhA0MS7/EnxPBDjctz4A==, tarball: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz}
-    version: 0.4.0-candidate.10
+  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz':
+    resolution: {integrity: sha512-J0OwGiULqF/uUvyTRiQTK6Thvb3Y8KiPbmPtGXr+GVk1tZ5bD25Bol1zamklH9FE5hQfOzk7k5Sq1fzzM6zXgg==, tarball: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz}
+    version: 0.4.0-candidate.13
     engines: {node: '>=20.0.0'}
 
   '@clowder-ai/plugin-memory-contract@file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.65.tgz':
     resolution: {integrity: sha512-l2BJvwO5vKugz5sfLk0xgQrDWKVXnWM3dBhtlxi0AKWTd9Ou1QCx7bmFS/cm6mZj4wOOfq4C7SB+bdYrN61NUQ==, tarball: file:packages/api/vendor/clowder-ai-plugin-memory-contract-0.1.0-candidate.65.tgz}
-    version: 0.1.0-candidate.58
+    version: 0.1.0-candidate.65
     engines: {node: '>=20.0.0'}
 
   '@clowder-ai/plugin-sdk@0.1.0-beta.23':
@@ -1331,9 +1331,9 @@ packages:
     resolution: {integrity: sha512-U8mi9/ng4uqSBSC42dj/cGuZ4gqv9EkQ+6CZlKrnRyJkpsnA/W9rgsTcbUXZbikTJwEHGrzdvw+6X7/yLPkoWw==}
     engines: {node: '>=20.0.0'}
 
-  '@clowder-ai/plugin-sdk@file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.25.tgz':
-    resolution: {integrity: sha512-xLU6AohSgaaWMBAkQi12G5d9V0qOijHUx+GEZMfDANN8+DKupu4fUv02TEkl8+7ojOFWeriojT5hvNOFYCQqcQ==, tarball: file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.25.tgz}
-    version: 0.3.0-beta.2-candidate.25
+  '@clowder-ai/plugin-sdk@file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.27.tgz':
+    resolution: {integrity: sha512-6wErRtOCUR1pPrrTklqW9vCnvthQ+F+MgKMVxSOYDKeBQlX7erFe9XH4l0dCPza5jtKgw6PDp+ZnpmIP59WCeQ==, tarball: file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.27.tgz}
+    version: 0.3.0-beta.2-candidate.27
     engines: {node: '>=20.0.0'}
 
   '@codemirror/autocomplete@6.20.1':
@@ -7831,7 +7831,7 @@ snapshots:
       ajv: 8.17.1
       ajv-formats: 3.0.1(ajv@8.17.1)
 
-  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz':
+  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz':
     dependencies:
       ajv: 8.17.1
       ajv-formats: 3.0.1(ajv@8.17.1)
@@ -7848,9 +7848,9 @@ snapshots:
     dependencies:
       '@clowder-ai/plugin-contract': 0.1.0-beta.28
 
-  '@clowder-ai/plugin-sdk@file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.25.tgz':
+  '@clowder-ai/plugin-sdk@file:packages/api/vendor/clowder-ai-plugin-sdk-0.3.0-beta.2-candidate.27.tgz':
     dependencies:
-      '@clowder-ai/plugin-contract': file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz
+      '@clowder-ai/plugin-contract': file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz
 
   '@codemirror/autocomplete@6.20.1':
     dependencies:

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { validateManifest } from '@clowder-ai/plugin-contract';
 import { isTurnProviderSettlePayload } from '@clowder-ai/plugin-contract/lifecycle-hooks';
 import {
   HostTurnLifecycleHooks,
@@ -12,6 +13,7 @@ import {
   admitLifecycleHooks,
   LifecycleHookRegistry,
 } from '../../../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
+import { latestPromptHookDiagnostic } from '../../../dist/domains/plugin/declared/lifecycle/prompt-hook-diagnostics.js';
 
 const turn = {
   invocationId: 'invocation-1',
@@ -33,17 +35,27 @@ const ended = {
   durationMs: 8,
 };
 
+const session = {
+  ownerUserId: turn.ownerUserId,
+  catId: turn.catId,
+  threadId: turn.threadId,
+  sessionEpoch: 1,
+  scope: 'thread',
+  existingFingerprints: {},
+};
+
 function declaration(id, options = {}) {
   return { type: 'lifecycle-hook', hook: 'turn.init', id, method: id, ...options };
 }
 
-function binding(registry, pluginId, declarations, invoke) {
+function binding(registry, pluginId, declarations, invoke, authority) {
   const lifetime = new AbortController();
   const unregister = registry.register(
     { pluginId, pluginInstanceId: `${pluginId}:instance` },
     declarations,
     invoke,
     lifetime.signal,
+    authority,
   );
   return {
     stop() {
@@ -80,10 +92,10 @@ test('collects authorized contributions in a stable order within one presentatio
   const registry = new LifecycleHookRegistry();
   const seen = [];
   for (const [pluginId, priority, offered] of [
-    ['z', 10, '6789'],
+    ['z', -1000, '6789'],
     ['a', 10, '123456'],
     ['denied', 1, 'private'],
-    ['last', 100, 'xyz'],
+    ['zz-last', 100, 'xyz'],
   ]) {
     binding(registry, pluginId, [declaration(pluginId, { priority })], async (_instanceId, method) => {
       seen.push(method);
@@ -92,46 +104,188 @@ test('collects authorized contributions in a stable order within one presentatio
   }
   const hooks = new HostTurnLifecycleHooks(registry, (_payload, candidate) => candidate.pluginId !== 'denied');
   const result = await hooks.collectTurnInit(turn);
-  assert.deepEqual(seen, ['a', 'z', 'last']);
+  assert.deepEqual(seen, ['a', 'z', 'zz-last']);
   assert.deepEqual(
     result.map(({ fragment }) => fragment.text),
     ['123456', 'xyz'],
   );
   assert.deepEqual(
     result.flatMap(({ receipts }) => receipts.map((receipt) => receipt.opaqueRef)),
-    ['a-receipt', 'last-receipt'],
+    ['a-receipt', 'zz-last-receipt'],
   );
 });
 
-test('session init applies each fragment limit and drops invalid output', async () => {
+function openingFragment(id, text, options = {}) {
+  return { id, section: 'identity_context', text, fingerprint: id, ...options };
+}
+
+test('only explicit identity-write permission from a verified catalog activation can add L0 text', async () => {
   const registry = new LifecycleHookRegistry();
-  const session = {
-    ownerUserId: turn.ownerUserId,
-    catId: turn.catId,
-    threadId: turn.threadId,
-    sessionEpoch: 1,
-    scope: 'thread',
-    existingFingerprints: {},
-  };
-  binding(registry, 'invalid', [declaration('invalid', { hook: 'session.init' })], async () => ({
-    fragments: 'invalid',
-  }));
-  binding(registry, 'valid', [declaration('valid', { hook: 'session.init' })], async () => ({
-    fragments: [{ id: 'a', section: 'identity_context', text: 'capsule', fingerprint: 'v1', maxChars: 3 }],
-  }));
+  const runtime = new DeclaredRuntimeContributions({ packages: {}, configuration: {}, lifecycleHooks: registry });
+  for (const [pluginId, kind, permission] of [
+    ['trusted', 'catalog', { sessionIdentityWrite: true }],
+    ['undeclared', 'catalog', {}],
+    ['untrusted', 'local-directory', { sessionIdentityWrite: true }],
+  ]) {
+    const parsed = validateManifest({
+      pluginId: `test.${pluginId}`,
+      version: '0.1.0',
+      contractVersion: '0.4.0-candidate.13',
+      name: pluginId,
+      runtime: { transport: 'builtin', entrypoint: 'index.js', dataDirectory: 'test' },
+      features: [
+        { id: 'opening', name: 'Opening', resources: [], contributions: [{ type: 'lifecycle-hook', id: 'opening' }] },
+      ],
+      contributions: [declaration('opening', { hook: 'session.init' })],
+      ...permission,
+    });
+    assert.equal(parsed.valid, true, JSON.stringify(parsed.errors));
+    await runtime.activate(
+      {
+        instance: { pluginInstanceId: pluginId },
+        packageRecord: { pluginId, provenance: { kind }, manifest: parsed.manifest },
+      },
+      async () => undefined,
+      {
+        exposes: async () => true,
+        invokeLifecycleHook: async () => ({ fragments: [openingFragment(pluginId, 'seed')] }),
+      },
+    );
+  }
   const hooks = new HostTurnLifecycleHooks(registry, () => true);
-  const [admitted] = await hooks.collectSessionInit(session);
-  const { lifetime } = registry.bindings('session.init').find(({ pluginId }) => pluginId === 'valid');
-  assert.deepEqual(admitted, {
-    id: 'a',
-    section: 'identity_context',
-    text: 'cap',
-    fingerprint: 'v1',
-    maxChars: 3,
-    lifetime,
-    complete: false,
+  const admission = await hooks.collectSessionInit(session);
+  assert.deepEqual(
+    admission.map(({ id }) => id),
+    ['trusted'],
+  );
+  for (const binding of registry.bindings('session.init').filter(({ pluginId }) => pluginId !== 'trusted')) {
+    assert.equal(latestPromptHookDiagnostic(binding, session.ownerUserId)?.reason, 'unauthorized_section');
+    assert.equal(latestPromptHookDiagnostic(binding, 'another-owner'), undefined);
+  }
+  await runtime.deactivateAll();
+});
+
+test('drops whole L0 fragments above declared, host per-fragment, and aggregate budgets', async () => {
+  const registry = new LifecycleHookRegistry();
+  const warnings = [];
+  const authority = { catalogVerified: true, sessionIdentityWrite: true };
+  const first = [
+    openingFragment('declared-limit', 'capsule', { maxChars: 3 }),
+    openingFragment('host-limit', 'x'.repeat(2_001)),
+    openingFragment('fits-first', 'y'.repeat(2_000)),
+  ];
+  const second = [openingFragment('fits-second', 'z'.repeat(2_000)), openingFragment('aggregate-limit', 'a')];
+  for (const [pluginId, fragments] of [
+    ['first', first],
+    ['second', second],
+  ]) {
+    binding(
+      registry,
+      pluginId,
+      [declaration(pluginId, { hook: 'session.init' })],
+      async () => ({ fragments }),
+      authority,
+    );
+  }
+  const hooks = new HostTurnLifecycleHooks(registry, () => true, {
+    warn: (diagnostic) => warnings.push(diagnostic),
+    debug() {},
   });
-  assert.equal(Object.isFrozen(admitted), true);
+  const admitted = await hooks.collectSessionInit(session);
+  assert.deepEqual(
+    admitted.map(({ id, text, complete }) => [id, text.length, complete]),
+    [
+      ['fits-first', 2_000, true],
+      ['fits-second', 2_000, true],
+    ],
+  );
+  assert.equal(admitted.every(Object.isFrozen), true);
+  assert.deepEqual(
+    warnings.map(({ pluginId, reason }) => [pluginId, reason]),
+    [
+      ['first', 'over_budget'],
+      ['first', 'over_budget'],
+      ['second', 'over_budget'],
+    ],
+  );
+  assert.equal(
+    warnings.some(({ text }) => text !== undefined),
+    false,
+  );
+});
+
+test('an ungranted catalog hook can only observe an exact complete canonical section for the owner', async () => {
+  const registry = new LifecycleHookRegistry();
+  const canonical = 'First paragraph.\n\nSecond paragraph.';
+  const fragments = [openingFragment('exact', canonical), openingFragment('partial', 'First paragraph.')];
+  binding(registry, 'catalog', [declaration('opening', { hook: 'session.init' })], async () => ({ fragments }), {
+    catalogVerified: true,
+    sessionIdentityWrite: false,
+  });
+  binding(registry, 'local', [declaration('opening', { hook: 'session.init' })], async () => ({ fragments }));
+  const hooks = new HostTurnLifecycleHooks(
+    registry,
+    () => true,
+    undefined,
+    async () => [canonical],
+  );
+  const scoped = await hooks.collectNativeOpening(session);
+  assert.equal(scoped.identitySections, undefined);
+  assert.deepEqual(scoped.fragments, []);
+  assert.deepEqual(await hooks.collectSessionInit({ ...session, scope: 'owner' }), []);
+  const { fragments: observed } = await hooks.collectNativeOpening({ ...session, scope: 'owner' });
+  assert.deepEqual(
+    observed.map(({ id, observationOnly }) => [id, observationOnly]),
+    [['exact', true]],
+  );
+});
+
+test(
+  'native owner identity lookup aborts a stalled reader and leaves the opening usable',
+  { timeout: 2_000 },
+  async () => {
+    const warnings = [];
+    let readSignal;
+    const hooks = new HostTurnLifecycleHooks(
+      new LifecycleHookRegistry(),
+      () => true,
+      { warn: (details) => warnings.push(details), debug() {} },
+      async (_owner, _member, signal) => {
+        readSignal = signal;
+        return new Promise(() => {});
+      },
+    );
+    const opening = await hooks.collectNativeOpening({ ...session, scope: 'owner' });
+    assert.deepEqual(opening, { identitySections: [], fragments: [] });
+    assert.equal(readSignal.aborted, true);
+    assert.deepEqual(warnings, [{ catId: session.catId, threadId: session.threadId }]);
+  },
+);
+
+test('malformed session output fails open with a content-free WARN and owner diagnosis', async () => {
+  const registry = new LifecycleHookRegistry();
+  binding(registry, 'bad-output', [declaration('opening', { hook: 'session.init' })], async () => ({
+    fragments: 'secret',
+  }));
+  const [admittedBinding] = registry.bindings('session.init');
+  const warnings = [];
+  const hooks = new HostTurnLifecycleHooks(registry, () => true, {
+    warn: (diagnostic) => warnings.push(diagnostic),
+    debug() {},
+  });
+  assert.deepEqual(await hooks.collectSessionInit(session), []);
+  assert.deepEqual(warnings, [
+    {
+      hook: 'session.init',
+      pluginId: 'bad-output',
+      contributionId: 'opening',
+      threadId: session.threadId,
+      catId: session.catId,
+      sessionEpoch: 1,
+      reason: 'invalid_result',
+    },
+  ]);
+  assert.equal(latestPromptHookDiagnostic(admittedBinding, session.ownerUserId)?.reason, 'invalid_result');
 });
 
 test('deadline, failure and activation revocation fail open; late results are ignored', async () => {
@@ -187,18 +341,25 @@ test('observed session fragments go only to the same live activation without exp
   const registry = new LifecycleHookRegistry();
   const seen = new Map();
   const onEnded = (pluginId) =>
-    binding(registry, pluginId, [declaration('ended', { hook: 'turn.ended' })], async (_id, _method, payload) => {
-      seen.set(pluginId, payload);
-    });
+    binding(
+      registry,
+      pluginId,
+      [declaration('opening', { hook: 'session.init' }), declaration('ended', { hook: 'turn.ended' })],
+      async (_id, method, payload) => {
+        if (method === 'ended') seen.set(pluginId, payload);
+      },
+    );
   onEnded('first');
   const stopped = onEnded('stopped');
   onEnded('foreign');
-  const [first, old] = ['first', 'stopped'].map((pluginId) =>
-    registry.bindings('turn.ended').find((candidate) => candidate.pluginId === pluginId),
+  onEnded('disabled');
+  const [first, old, disabled] = ['first', 'stopped', 'disabled'].map((pluginId) =>
+    registry.bindings('session.init').find((candidate) => candidate.pluginId === pluginId),
   );
   const receipt = { id: 'identity', fingerprint: 'revision-1', requestGenerationId: randomUUID(), observedAt: 123 };
   stopped.stop();
   onEnded('stopped');
+  assert.equal(registry.setPromptContributionEnabled('disabled', 'opening', false), true);
 
   const hooks = new HostTurnLifecycleHooks(registry, () => true);
   hooks.emitTurnEnded(
@@ -207,6 +368,7 @@ test('observed session fragments go only to the same live activation without exp
     [
       { ...receipt, lifetime: first.lifetime, text: 'private native fixture' },
       { ...receipt, lifetime: old.lifetime },
+      { ...receipt, lifetime: disabled.lifetime },
     ],
   );
 
@@ -214,6 +376,7 @@ test('observed session fragments go only to the same live activation without exp
   assert.deepEqual(seen.get('first').observedSessionFragments, [receipt]);
   assert.equal(seen.get('stopped').observedSessionFragments, undefined);
   assert.equal(seen.get('foreign').observedSessionFragments, undefined);
+  assert.equal(seen.get('disabled').observedSessionFragments, undefined);
 });
 
 test('pre-send validation asks only for opted-in provider offer references on the declaring binding', async () => {
@@ -339,7 +502,18 @@ test('provider acceptance settles live references on their declaring lifecycle a
   assert.equal(calls.length, 1);
 });
 
-test('one plugin cannot reset the session action budget with another declaration', async () => {
+test('session dispatch warns and records bounded action and shared deadline failures', async (t) => {
+  let now = 0;
+  let abortedAt;
+  const schedule = setTimeout;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) =>
+    schedule(() => {
+      // Simulate a timer firing just ahead of its monotonic deadline.
+      now += ms === 300 ? 299.75 : ms;
+      callback();
+    }, 0),
+  );
   const registry = new LifecycleHookRegistry();
   const seen = [];
   binding(
@@ -351,6 +525,13 @@ test('one plugin cannot reset the session action budget with another declaration
     ],
     async (_id, method, _payload, signal) => {
       seen.push(method);
+      signal.addEventListener(
+        'abort',
+        () => {
+          abortedAt = now;
+        },
+        { once: true },
+      );
       await delay(5_000, undefined, { signal });
     },
   );
@@ -358,16 +539,51 @@ test('one plugin cannot reset the session action budget with another declaration
     seen.push(method);
     return { fragments: [] };
   });
-  const hooks = new HostTurnLifecycleHooks(registry, () => true);
-  await hooks.collectSessionInit({
-    ownerUserId: turn.ownerUserId,
-    catId: turn.catId,
-    threadId: turn.threadId,
-    sessionEpoch: 1,
-    scope: 'thread',
-    existingFingerprints: {},
+  let sharedAbortedAt;
+  binding(
+    registry,
+    'third',
+    [declaration('shared', { hook: 'session.init' })],
+    async (_id, method, _payload, signal) => {
+      seen.push(method);
+      signal.addEventListener(
+        'abort',
+        () => {
+          sharedAbortedAt = now;
+        },
+        { once: true },
+      );
+      await delay(5_000, undefined, { signal });
+    },
+  );
+  binding(registry, 'z-last', [declaration('skipped', { hook: 'session.init' })], async (_id, method) => {
+    seen.push(method);
+    return { fragments: [] };
   });
-  assert.deepEqual(seen, ['slow', 'next']);
+  const warnings = [];
+  const hooks = new HostTurnLifecycleHooks(registry, () => true, {
+    warn: (diagnostic) => warnings.push(diagnostic),
+    debug() {},
+  });
+  assert.deepEqual(await hooks.collectSessionInit(session), []);
+  assert.deepEqual(seen, ['slow', 'next', 'shared']);
+  assert.equal(abortedAt, 300.75);
+  assert.equal(sharedAbortedAt, 500.75);
+  const expected = [
+    ['slow', 'deadline'],
+    ['again', 'dispatch_budget'],
+    ['shared', 'deadline'],
+    ['skipped', 'dispatch_budget'],
+  ];
+  assert.deepEqual(
+    warnings.map(({ contributionId, reason }) => [contributionId, reason]),
+    expected,
+  );
+  const outcomes = registry.bindings('session.init').flatMap((binding) => {
+    const status = latestPromptHookDiagnostic(binding, session.ownerUserId);
+    return status ? [[binding.contributionId, status.reason]] : [];
+  });
+  assert.deepEqual(outcomes, expected);
 });
 
 test('runtime contribution revocation aborts an admitted hook before runtime shutdown', async () => {

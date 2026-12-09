@@ -10,16 +10,18 @@ import {
 import { type PluginMessage, projectPluginMessage } from '../plugin-messaging-host.js';
 
 const cursor = z.string().trim().min(1).max(540);
+const messageId = z.string().trim().min(1).max(500);
 const request = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('head') }).strict(),
   z.object({ kind: z.literal('resolve'), cursor }).strict(),
   z
     .object({
       kind: z.literal('inspect'),
-      messageId: z.string().trim().min(1).max(500),
+      messageId,
       visibilityOnly: z.literal(true).optional(),
     })
     .strict(),
+  z.object({ kind: z.literal('visibility'), messageIds: z.array(messageId).min(1).max(128) }).strict(),
   z
     .object({
       kind: z.literal('forward'),
@@ -27,6 +29,7 @@ const request = z.discriminatedUnion('kind', [
       until: cursor.nullish(),
       startedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
       limit: z.number().int().min(1).max(200),
+      includeQueuedUserMessages: z.literal(true).optional(),
     })
     .strict(),
 ]);
@@ -38,22 +41,28 @@ export interface PluginScannedMessage {
   readonly cursor: string;
   readonly timestamp: number;
   readonly textLength: number;
+  readonly ownerAuthored?: true;
   readonly message: PluginMessage | null;
 }
+type MessageVisibility = 'published' | 'queued' | 'recalled';
+
 export type PluginThreadHistoryResult =
+  | { readonly kind: 'visibility'; readonly states: Readonly<Record<string, MessageVisibility>> }
   | { readonly kind: 'head'; readonly cursor: string | null; readonly lastActivityAt: number | null }
   | { readonly kind: 'resolve'; readonly cursor: string | null }
   | {
       readonly kind: 'inspect';
       readonly published: boolean;
-      readonly visibility?: 'published' | 'queued' | 'recalled';
+      readonly visibility?: MessageVisibility;
       readonly authorCatId?: string | null;
       readonly message: PluginMessage | null;
     }
   | { readonly kind: 'forward'; readonly scanned: readonly PluginScannedMessage[]; readonly scanIncomplete: boolean };
 
 export type PluginThreadHistoryStore = Pick<IMessageStore, 'getByThread' | 'getByThreadBefore'> &
-  Partial<Pick<IMessageStore, 'getById' | 'getByThreadAfter' | 'canonicalizeCursor' | 'getLatestVisibleCursor'>>;
+  Partial<
+    Pick<IMessageStore, 'getById' | 'getByIds' | 'getByThreadAfter' | 'canonicalizeCursor' | 'getLatestVisibleCursor'>
+  >;
 
 function hasMessageScope(message: StoredMessage, threadId: string, ownerUserId: string) {
   return (
@@ -76,12 +85,32 @@ function allowsBody(message: StoredMessage, ownerUserId: string) {
   );
 }
 
+function messageVisibility(
+  message: StoredMessage | null | undefined,
+  threadId: string,
+  ownerUserId: string,
+): MessageVisibility | undefined {
+  if (
+    !message ||
+    !hasMessageScope(message, threadId, ownerUserId) ||
+    message.userId !== ownerUserId ||
+    isSystemUserMessage(message) ||
+    message.sourceParseFailure ||
+    message.visibility === 'whisper'
+  )
+    return undefined;
+  if (message.recall && message.deliveryStatus === 'canceled') return 'recalled';
+  if (allowsBody(message, ownerUserId) && isDeliveredMessage(message)) return 'published';
+  if (!message.deletedAt && !message._tombstone && isQueuedOwnerWork(message)) return 'queued';
+}
+
 function projectForwardPage(
   page: readonly StoredMessage[],
   limit: number,
   ownerUserId: string,
   startedAt: number,
   target?: string,
+  includeQueuedUserMessages?: true,
 ): PluginThreadHistoryResult {
   const last = page.at(-1);
   const reachedTarget = target && last && compareCursors(cursorFor(last), target) >= 0;
@@ -92,7 +121,12 @@ function projectForwardPage(
       id: row.id,
       cursor: cursorFor(row),
       timestamp: row.timestamp,
-      textLength: row.content.length,
+      textLength: includeQueuedUserMessages && !isTimelinePublished(row) ? 0 : row.content.length,
+      ...(includeQueuedUserMessages &&
+        row.userId === ownerUserId &&
+        row.catId === null &&
+        !row.source &&
+        !row.sourceParseFailure && { ownerAuthored: true as const }),
       message: row.timestamp >= startedAt && allowsBody(row, ownerUserId) ? projectPluginMessage(row) : null,
     })),
     scanIncomplete: page.length === limit && !reachedTarget,
@@ -132,23 +166,13 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
   ): Promise<PluginThreadHistoryResult> => {
     const message = await getMessage(messageId);
     if (visibilityOnly) {
-      if (
-        !message ||
-        !allowBody ||
-        !hasMessageScope(message, threadId, ownerUserId) ||
-        message.userId !== ownerUserId ||
-        isSystemUserMessage(message) ||
-        message.sourceParseFailure ||
-        message.visibility === 'whisper'
-      )
-        return { kind: 'inspect', published: false, message: null };
-      if (message.recall && message.deliveryStatus === 'canceled')
-        return { kind: 'inspect', published: false, visibility: 'recalled', message: null };
-      if (allowsBody(message, ownerUserId) && isDeliveredMessage(message))
-        return { kind: 'inspect', published: true, visibility: 'published', message: null };
-      if (!message.deletedAt && !message._tombstone && isQueuedOwnerWork(message))
-        return { kind: 'inspect', published: false, visibility: 'queued', message: null };
-      return { kind: 'inspect', published: false, message: null };
+      const visibility = allowBody ? messageVisibility(message, threadId, ownerUserId) : undefined;
+      return {
+        kind: 'inspect',
+        published: visibility === 'published',
+        ...(visibility && { visibility }),
+        message: null,
+      };
     }
     if (!message || !hasMessageScope(message, threadId, readerUserId) || message.deletedAt || message._tombstone)
       return { kind: 'inspect', published: false, message: null };
@@ -176,6 +200,20 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
     if (query.kind === 'resolve') return { kind: 'resolve', cursor: await resolve(threadId, query.cursor) };
     if (query.kind === 'inspect')
       return inspect(threadId, query.messageId, allowBody, query.visibilityOnly, inspectUserId);
+    if (query.kind === 'visibility') {
+      if (!allowBody) return { kind: 'visibility', states: {} };
+      const ids = [...new Set(query.messageIds)];
+      const batch = store.getByIds
+        ? await store.getByIds(ids)
+        : new Map(await Promise.all(ids.map(async (id) => [id, await getMessage(id)] as const)));
+      const states = Object.fromEntries(
+        ids.flatMap((id) => {
+          const state = messageVisibility(batch.get(id), threadId, ownerUserId);
+          return state ? [[id, state] as const] : [];
+        }),
+      );
+      return { kind: 'visibility', states };
+    }
 
     const [position, target] = await Promise.all([boundary(threadId, query.after), boundary(threadId, query.until)]);
     const baseline =
@@ -184,9 +222,17 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
         : undefined;
     const page = await after(threadId, position ?? baseline?.id, query.limit, ownerUserId, {
       unresolvedCursorPolicy: 'empty',
-      includeQueuedCatMessages: true,
-      includeRecalledUserMessages: true,
+      includeQueuedCatMessages: !query.includeQueuedUserMessages,
+      includeRecalledUserMessages: !query.includeQueuedUserMessages,
+      includeQueuedUserMessages: query.includeQueuedUserMessages,
     });
-    return projectForwardPage(page, query.limit, ownerUserId, query.startedAt ?? 0, target);
+    return projectForwardPage(
+      page,
+      query.limit,
+      ownerUserId,
+      query.startedAt ?? 0,
+      target,
+      query.includeQueuedUserMessages,
+    );
   };
 }

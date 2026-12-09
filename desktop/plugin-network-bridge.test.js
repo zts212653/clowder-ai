@@ -57,6 +57,16 @@ test('bridges the canonical catalog through Electron net.fetch on loopback', asy
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1].redirect, 'error');
   assert.equal(calls[0][1].signal.aborted, false);
+
+  const overlay = await request(
+    binding.endpoint,
+    binding.token,
+    'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/host-contracts/0.4.0-candidate.3.json',
+  );
+  assert.equal(overlay.status, 200);
+  assert.equal(await overlay.text(), '{"plugins":[]}');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][1].headers.accept, 'application/json');
 });
 
 test('bridges canonical taxonomy JSON through Electron net.fetch on loopback', async (t) => {
@@ -104,6 +114,12 @@ test('rejects missing credentials and non-plugin destinations before Electron fe
   ]) {
     const forbidden = await request(binding.endpoint, binding.token, target);
     assert.equal(forbidden.status, 403, target);
+  }
+
+  for (const suffix of ['0.4.0-candidate.03.json', '0.4.0-candidate.3.json?ref=next', '0.4.0-debug.3.json']) {
+    const target = `https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/host-contracts/${suffix}`;
+    const forbiddenOverlay = await request(binding.endpoint, binding.token, target);
+    assert.equal(forbiddenOverlay.status, 403);
   }
   assert.equal(calls, 0);
 });

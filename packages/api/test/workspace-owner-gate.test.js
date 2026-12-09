@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -31,6 +31,7 @@ const OWNER_HEADER = { 'x-cat-cafe-user': 'default-user' };
 describe('workspace and project-directory routes answer only the local owner', () => {
   let app;
   let foreignRoot;
+  let fingerprintReads = 0;
   const routes = [];
 
   before(async () => {
@@ -49,7 +50,11 @@ describe('workspace and project-directory routes answer only the local owner', (
     await app.register(projectsRoutes);
     await app.register(mkdirRoute);
     await app.register(projectsBootstrapRoutes, {
-      stateManager: { getState: () => undefined, snooze: () => {} },
+      stateManager: { getState: (projectPath, fingerprint) => ({ projectPath, fingerprint }), snooze: () => {} },
+      async getFingerprint() {
+        fingerprintReads++;
+        return 'current-sha';
+      },
       bootstrapService: { bootstrap: async () => ({}) },
       socketManager: { broadcastToRoom: () => {} },
     });
@@ -153,6 +158,18 @@ describe('workspace and project-directory routes answer only the local owner', (
     assert.deepEqual(await notRefusedWith(403, forwarded), []);
     const browse = await app.inject({ method: 'GET', url: '/api/projects/browse', headers: OWNER_HEADER });
     assert.equal(browse.statusCode, 200);
+  });
+
+  it('awaits the project fingerprint only when the index-state request omits one', async () => {
+    const projectPath = await realpath(foreignRoot);
+    const url = '/api/projects/index-state?projectPath=' + encodeURIComponent(projectPath);
+    const response = await app.inject({ url, headers: OWNER_HEADER });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { projectPath, fingerprint: 'current-sha' });
+    const explicit = await app.inject({ url: url + '&fingerprint=explicit-sha', headers: OWNER_HEADER });
+    assert.equal(explicit.statusCode, 200);
+    assert.deepEqual(explicit.json(), { projectPath, fingerprint: 'explicit-sha' });
+    assert.equal(fingerprintReads, 1);
   });
 
   it('leaves the preview file route to its capability URL', async () => {

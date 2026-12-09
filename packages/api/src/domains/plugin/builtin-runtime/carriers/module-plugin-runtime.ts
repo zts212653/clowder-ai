@@ -188,7 +188,11 @@ export interface ModulePluginRuntimeOptions {
     packageRecord: ExecutablePluginPackageRecord,
     pluginInstanceId: string,
     assertActivation: () => void,
-  ) => Pick<ModulePluginHostShape, 'memoryDatabase' | 'memorySource' | 'memoryData' | 'memoryEmbedding'> | undefined;
+    dataPath: string,
+    signal: AbortSignal,
+  ) => Promise<
+    Pick<ModulePluginHostShape, 'memoryDatabase' | 'memorySource' | 'memoryData' | 'memoryEmbedding'> | undefined
+  >;
   readonly taskStore?: ITaskStore;
   readonly taskOwnerUserId?: string;
   readonly taskThreadStore?: Pick<IThreadStore, 'get'> & Partial<Pick<IThreadStore, 'ensureOwnedThread'>>;
@@ -212,9 +216,10 @@ export interface ModulePluginRuntimeOptions {
     readonly projectPath: string;
   };
   readonly messaging?: {
+    readonly allowOwnerMessageWindowRead?: (record: ExecutablePluginPackageRecord) => boolean;
     readonly publishedSnapshotFence?: import('../../host-surface/conversation/plugin-published-snapshot.js').PublishedSnapshotReadFence;
     readonly messageStore?: Pick<IMessageStore, 'getById'> &
-      Partial<Pick<IMessageStore, 'getByIdempotencyKey' | 'appendRichAttachment'>>;
+      Partial<Pick<IMessageStore, 'getByIdempotencyKey' | 'appendRichAttachment' | 'listOwnerMessageWindowSlice'>>;
     readonly onRichAttachmentPublished?: PluginMessagingHostDeps['onRichAttachmentPublished'];
     readonly readMessageTargets?: (threadId: string, messageId: string) => Promise<readonly string[]>;
     readonly service: MessagingService;
@@ -466,6 +471,9 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         : createUnavailablePluginMessagingSubscriptionHost();
       const messaging = this.options.messaging
         ? createPluginMessagingHost({
+            ...(this.options.messaging.allowOwnerMessageWindowRead?.(packageRecord)
+              ? { ownerMessageWindowRead: true }
+              : {}),
             messageStore: this.options.messaging.messageStore,
             ...(this.options.messaging.onRichAttachmentPublished
               ? { onRichAttachmentPublished: this.options.messaging.onRichAttachmentPublished }
@@ -499,9 +507,17 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         assertActivation,
       );
       assertActivation();
+      const memory = await this.options.memoryHost?.(
+        packageRecord,
+        pluginInstanceId,
+        assertActivation,
+        settingsHost.dataPath,
+        operationActivation.signal,
+      );
+      assertActivation();
       const host: ModulePluginHostShape = {
         ...neutral,
-        ...this.options.memoryHost?.(packageRecord, pluginInstanceId, assertActivation),
+        ...memory,
         pluginInstanceId,
         config: settingsHost.config,
         secrets: settingsHost.secrets,

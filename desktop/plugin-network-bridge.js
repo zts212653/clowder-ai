@@ -6,6 +6,8 @@ const CATALOG_MAX_BYTES = 256 * 1024;
 const PACKAGE_MAX_BYTES = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOST = '127.0.0.1';
+const CONTRACT_CATALOG_PATH =
+  /^\/zts212653\/clowder-ai-plugins\/main\/catalog\/host-contracts\/(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-candidate\.(?:0|[1-9]\d*))?\.json$/;
 
 function targetPolicy(value) {
   let url;
@@ -19,7 +21,8 @@ function targetPolicy(value) {
     url.hostname === 'raw.githubusercontent.com' &&
     (url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/catalog.json' ||
       url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/initial-plugins.json' ||
-      url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/taxonomy.json')
+      url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/taxonomy.json' ||
+      (!url.search && !url.port && CONTRACT_CATALOG_PATH.test(url.pathname)))
   ) {
     return { url, maxBytes: CATALOG_MAX_BYTES };
   }

@@ -354,6 +354,10 @@ test('an independent module receives neutral history through the existing worker
       ],
     );
     assert.ok(matches.every(({ cursor }) => /^v2:\d{16}:/.test(cursor)));
+    assert.deepEqual(await active.actions['audit.readOwnerVisibility'](f.owned.id, [visible.id, hidden.id]), {
+      supported: true,
+      result: { kind: 'visibility', states: { [visible.id]: 'published' } },
+    });
     await active.stop({ reason: 'isolated fixture done' });
   } finally {
     await lease.close();
@@ -654,8 +658,15 @@ test('body-free inspect distinguishes exact owned publication, queued input and 
   const privateMessage = f.append(threadId, 103, 'private body', { visibility: 'whisper' });
   const foreign = f.append(f.foreign.id, 104, 'foreign thread should not be probed');
   const pluginInstanceId = 'fixture-visibility';
+  const batchReads = [];
+  f.messageStore.getByIds = async (ids) => {
+    batchReads.push(ids);
+    return new Map(ids.map((id) => [id, f.messageStore.getById(id)]));
+  };
   const host = createPluginThreadHost({ ...f.adapter, pluginInstanceId });
   assert.equal(host.historyVisibility, true);
+  assert.equal(host.historyVisibilityBatch, true);
+  const batch = (ids, id = threadId) => host.history(id, { kind: 'visibility', messageIds: ids });
   const read = (id, messageId) => host.history(id, { kind: 'inspect', messageId, visibilityOnly: true });
   assert.deepEqual(await read(threadId, own.id), {
     kind: 'inspect',
@@ -669,6 +680,11 @@ test('body-free inspect distinguishes exact owned publication, queued input and 
     message: null,
     visibility: 'queued',
   });
+  assert.deepEqual(await batch([own.id, pending.id, privateMessage.id, foreign.id, 'missing', own.id]), {
+    kind: 'visibility',
+    states: { [own.id]: 'published', [pending.id]: 'queued' },
+  });
+  assert.deepEqual(batchReads, [[own.id, pending.id, privateMessage.id, foreign.id, 'missing']]);
   const recalled = await f.messageStore.recallMessageToComposerDraft(pending.id, {
     ownerUserId,
     threadId,
@@ -696,5 +712,59 @@ test('body-free inspect distinguishes exact owned publication, queued input and 
     async assertCurrent() {},
   };
   assert.deepEqual(await withPluginCallContext(pluginInstanceId, actor, () => read(threadId, pending.id)), unavailable);
+  assert.deepEqual(await batch([own.id, pending.id]), {
+    kind: 'visibility',
+    states: { [own.id]: 'published', [pending.id]: 'recalled' },
+  });
+  const denied = { kind: 'visibility', states: {} };
+  assert.deepEqual(await batch([foreign.id], f.foreign.id), denied);
+  assert.deepEqual(await withPluginCallContext(pluginInstanceId, actor, () => batch([own.id])), denied);
+  assert.equal(batchReads.length, 2);
+  await assert.rejects(batch(Array.from({ length: 129 }, (_, index) => String(index))), /128/);
   assert.equal((await host.history(threadId, { kind: 'inspect', messageId: own.id })).message.id, own.id);
+});
+
+test('scoped owner history can include queued author positions without exposing unpublished bodies', async () => {
+  const f = fixture();
+  const pluginInstanceId = 'queued-history-fixture';
+  const host = createPluginThreadHost({ ...f.adapter, pluginInstanceId });
+  const queued = f.append(f.owned.id, 100, 'queued private text', { deliveryStatus: 'queued' });
+  const delivered = f.append(f.owned.id, 101, 'delivered owner text');
+  const scope = {
+    userId: ownerUserId,
+    catId: 'opus',
+    invocationId: 'queued-opening',
+    threadId: f.owned.id,
+    ownerAuthProvenance: 'strict',
+    conversationRead: { userId: ownerUserId, threadId: f.owned.id },
+    async assertCurrent() {},
+  };
+  const query = { kind: 'forward', limit: 10, includeQueuedUserMessages: true };
+  const ordinary = await host.history(f.owned.id, { kind: 'forward', limit: 10 });
+  assert.deepEqual(
+    ordinary.scanned.map((row) => row.id),
+    [delivered.id],
+  );
+  const read = (caller, id = f.owned.id) =>
+    withPluginCallContext(pluginInstanceId, caller, () => host.history(id, query));
+  const authorized = await read(scope);
+  assert.deepEqual(
+    authorized.scanned.map((row) => row.id),
+    [queued.id, delivered.id],
+  );
+  assert.equal(authorized.scanned[0].ownerAuthored, true);
+  assert.equal(authorized.scanned[0].message, null);
+  assert.equal(authorized.scanned[0].textLength, 0);
+  assert.equal(authorized.scanned[1].ownerAuthored, true);
+  assert.equal(authorized.scanned[1].message?.content, 'delivered owner text');
+  await assert.rejects(host.history(f.owned.id, query), /thread history is unavailable/);
+  const sibling = f.threadStore.create(ownerUserId, 'Sibling timeline');
+  await assert.rejects(read({ ...scope, conversationRead: undefined }, sibling.id), /thread history is unavailable/);
+  await assert.rejects(read({ ...scope, userId: foreignUserId }), /thread history is unavailable/);
+  await assert.rejects(read({ ...scope, ownerAuthProvenance: 'legacy_fallback' }), /thread history is unavailable/);
+  await assert.rejects(read({ ...scope, readOnlyOpening: true }), /thread history is unavailable/);
+  await assert.rejects(
+    read({ ...scope, conversationRead: { userId: ownerUserId, threadId: f.foreign.id } }),
+    /thread history is unavailable/,
+  );
 });

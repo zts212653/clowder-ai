@@ -33,6 +33,7 @@ import { validateDraft } from '../../messaging/contract/validate.js';
 import type { MessagingService } from '../../messaging/messaging-service.js';
 import { resolveTargetResponse } from '../../messaging/target-response/state.js';
 import { currentPluginCallContext } from '../carrier/plugin-call-context.js';
+import { createPluginOwnerMessageWindow } from './conversation/plugin-owner-message-window.js';
 import {
   createPluginPublishedSnapshot,
   type PublishedSnapshotReadFence,
@@ -122,6 +123,7 @@ type PublishedMessage = PluginMessage & {
 };
 
 export interface PluginMessagingHost extends PluginMessagingSubscriptionHost {
+  readOwnerMessageWindow?: ReturnType<typeof createPluginOwnerMessageWindow>;
   appendRichAttachment?(input: AppendRichAttachmentInput): Promise<{ messageId: string; blockId: string } | null>;
   readPublished?(reference: PublishedMessageRef): Promise<PublishedMessage | null>;
   beginPublishedSnapshot?(
@@ -140,9 +142,10 @@ export interface PluginMessagingHostDeps extends PluginSentMessageReadServices {
   readonly pluginInstanceId: string;
   readonly ownerUserId: string;
   readonly manifest: PluginManifest;
+  readonly ownerMessageWindowRead?: true;
   readonly threadStore: IThreadStore;
   readonly messageStore?: Pick<IMessageStore, 'getById'> &
-    Partial<Pick<IMessageStore, 'getByIdempotencyKey' | 'appendRichAttachment'>>;
+    Partial<Pick<IMessageStore, 'getByIdempotencyKey' | 'appendRichAttachment' | 'listOwnerMessageWindowSlice'>>;
   readonly onRichAttachmentPublished?: (message: StoredMessage) => void;
   readonly assertCurrent?: () => void;
   readonly activationSignal?: AbortSignal;
@@ -231,7 +234,9 @@ export function createPluginMessagingHost(input: PluginMessagingHostDeps): Plugi
       fence: input.publishedSnapshotFence,
       scope: () => currentPluginCallContext(input.pluginInstanceId),
     });
+  const readOwnerMessageWindow = createPluginOwnerMessageWindow(input);
   return {
+    ...(readOwnerMessageWindow && { readOwnerMessageWindow }),
     ...(snapshots
       ? {
           beginPublishedSnapshot: snapshots.beginPublishedSnapshot,
