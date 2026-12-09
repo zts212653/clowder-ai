@@ -11,14 +11,14 @@
 .cafe-ghead:hover .cafe-hov, .cafe-ghead:focus-within .cafe-hov,
 .cafe-m:hover .cafe-acts, .cafe-m:focus-within .cafe-acts, .cafe-m.tap-on .cafe-acts,
 .nav-row:hover .nav-pin, .nav-pin:focus-visible, .nav-pin[aria-pressed="true"],
-.lr-head:hover > .lr-aside > .lr-acts, .lr-head:focus-visible > .lr-aside > .lr-acts, .lr-aside > .lr-acts:focus-within, .lr.tap-on > .lr-head > .lr-aside > .lr-acts,
+.lr-head:is(:hover, :focus-visible, :has(> .lr-aside > .lr-aside-swap > .lr-acts:focus-within)) > .lr-aside > .lr-aside-swap > .lr-acts, .lr.tap-on > .lr-head > .lr-aside > .lr-aside-swap > .lr-acts,
 .lr-head:hover > .lr-end > .lr-acts, .lr-head:focus-visible > .lr-end > .lr-acts, .lr-head > .lr-end > .lr-acts:focus-within, .lr.tap-on > .lr-head > .lr-end > .lr-acts {
   visibility: visible; opacity: 1;
   transition: opacity var(--dur-fast) ease var(--reveal-delay), visibility 0s linear var(--reveal-delay), color var(--dur-fast), background var(--dur-fast);
 }
 @starting-style {
-  .cafe-ghead:hover .cafe-hov, .cafe-m:hover .cafe-acts, .nav-row:hover .nav-pin, .lr-head:hover > .lr-end > .lr-acts, .lr-head:hover > .lr-aside > .lr-acts { visibility: hidden; opacity: 0; }
-  [data-swap]:hover .swap-d { opacity: 1; }
+  .cafe-ghead:hover .cafe-hov, .cafe-m:hover .cafe-acts, .nav-row:hover .nav-pin, .lr-head:hover > .lr-end > .lr-acts, .lr-head:hover > .lr-aside > .lr-aside-swap > .lr-acts { visibility: hidden; opacity: 0; }
+  .lr-head:hover > .lr-aside > .lr-aside-swap > .swap-d { opacity: 1; }
 }
 /* 停留期间标题区也晚一点再收回让出的宽度，避免图标压字 */
 .lr-main { flex: 1 1 0%; min-width: min(4em, 100%); display: flex; flex-direction: column; gap: var(--sp-hairline); padding-right: var(--sp-s); transition: padding-right 0s linear var(--reveal-hold); }

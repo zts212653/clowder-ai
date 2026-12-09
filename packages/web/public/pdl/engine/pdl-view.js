@@ -171,16 +171,27 @@ function pdlSourceOf(node, input) {
   if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return { load: 'loading' };
   return VM.plugin(pk, node.sources, input);
 }
-function pdlFrameOf(b, sc, root) {
-  const owner = PDL_VIEWS[PV.viewId] || {}, pk = pv(b.plugin, sc, root) || owner.plugin, node = owner.plugin ? PV.viewId : root.node;
-  if (!pk || !node) return b;
-  pdlPluginNeed(pk);
-  if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return Object.assign({}, b, { src: null, html: null, load: 'loading' });
-  const decl = PDL_VIEWS[node], frame = decl.type === 'frame' ? decl : b, data = node === PV.viewId ? root : pdlSourceOf(decl, sc), value = frame.html || frame.src;
-  const content = value && value.request ? VM.pluginFrame(pk, value, sc, node) : { src: pv(frame.src, data, data), html: pv(frame.html, data, data) };
-  if (content.src) content.src = ioFile(content.src) || content.src;
-  return Object.assign({}, b, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
-}
+const pdlFrameOf = (function () {
+  const granted = new WeakSet();
+  ENGINE_PARTS.pluginFramePopupGranted = function (frame) { return granted.has(frame); };
+  return function (b, sc, root) {
+    const owner = PDL_VIEWS[PV.viewId] || {}, pk = pv(b.plugin, sc, root) || owner.plugin, node = owner.plugin ? PV.viewId : root.node;
+    if (!pk || !node) return b;
+    pdlPluginNeed(pk);
+    if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return Object.assign({}, b, { src: null, html: null, load: 'loading' });
+    const decl = PDL_VIEWS[node], frame = decl.type === 'frame' ? decl : b, data = node === PV.viewId ? root : pdlSourceOf(decl, sc), value = frame.html || frame.src;
+    const content = value && value.request ? Object.assign({ src: null, html: null }, VM.pluginFrame(pk, value, sc, node)) : { src: pv(frame.src, data, data), html: pv(frame.html, data, data) };
+    if (content.src) content.src = ioFile(content.src) || content.src;
+    const resolved = Object.assign({}, b, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
+    if (content.src && value?.request && decl === frame && decl.bridge?.loginPopup === true && plugOn(pk) && URL.canParse(content.src, location.href)) {
+      const url = new URL(content.src, location.href);
+      const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if ((url.protocol === 'https:' || loopback) && url.origin !== location.origin && !url.username && !url.password)
+        granted.add(resolved);
+    }
+    return resolved;
+  };
+})();
 function pdlViewOf(id, root) {
   const v = pdlLoc(PDL_VIEWS[id]); if (!v || !root) return '';
   root = pdlSourceOf(v, root);
@@ -211,7 +222,8 @@ function pvSaidInHead(strong, text) { const msg = pvSay(pvSay(strong) + (text ||
 function pdlView(id) {
   const v = pdlLoc(PDL_VIEWS[id]); if (!v) return '';
   if (v.plugin) { pdlPluginNeed(v.plugin); if (!v.blocks && v.type !== 'frame') return ''; }   /* 插件的视图：第一次画时取回它的子树（延迟加载）；还没取回时只有节点声明，先画空 */
-  const root = v.sources ? pdlSourceOf(v, NAV_CTX ? NAV_CTX.a : {}) : v.plugin && !v.vm ? {} : vmRead(v.vm);   /* 插件视图：数据来自它登记的请求（应用的通用 VM.plugin 去读） */
+  const popupInput = v.plugin && v.popup && S.popOn[v.popup], input = typeof popupInput === 'object' ? popupInput : NAV_CTX?.l.a || {};
+  const root = v.sources ? pdlSourceOf(v, input) : v.plugin && !v.vm ? (v.type === 'frame' ? input : {}) : vmRead(v.vm);   /* 插件视图：数据来自它登记的请求（应用的通用 VM.plugin 去读） */
   if (v.vm && vmFailed(v.vm)) return PV_DRAW.state('error', { text: tc('common.viewError') });   /* 视图模型自己抛错：在这个视图的位置说 */
   if (!root) return v.empty ? PV_DRAW.state('empty', { text: pvText(v.empty, {}, {}) }) : '';
   if (v.type === 'frame') { const prev = PV.viewId; PV.viewId = id; try { return pvBlocks([Object.assign({}, v, { sources: null })], root, root); } finally { PV.viewId = prev; } }

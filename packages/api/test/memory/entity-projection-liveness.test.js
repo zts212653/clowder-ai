@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { channel } from 'node:diagnostics_channel';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -13,12 +12,16 @@ import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { registerEntityProposalDecisionRoutes } from '../../dist/routes/entity-proposal-decision-routes.js';
 import { anchorApproval } from '../approval-hub/helpers.js';
 import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
+import { LINUX_SHARED_TEMP, livenessTempRoot } from '../helpers/liveness-temp-root.js';
+
+const ENTITY_LIVENESS_MIN_SHARED_TEMP_BYTES = 512 * 1024 * 1024;
 
 test(
   '400k high-hit entity approval keeps the isolated Host scheduler ledger and HTTP health live',
   { timeout: 60_000 },
   async (t) => {
-    const root = mkdtempSync(join(tmpdir(), 'entity-publish-scale-'));
+    const tempRoot = livenessTempRoot({ minBytes: ENTITY_LIVENESS_MIN_SHARED_TEMP_BYTES });
+    const root = mkdtempSync(join(tempRoot, 'entity-publish-scale-'));
     const evidencePath = join(root, 'evidence.sqlite');
     const store = new SqliteEvidenceStore(evidencePath);
     const scheduler = await openHostSchedulerDatabase(evidencePath);
@@ -170,6 +173,7 @@ test(
         t.diagnostic(
           JSON.stringify({
             rows: 400_000,
+            storage: tempRoot === LINUX_SHARED_TEMP ? 'linux-tmpfs' : 'system-temp',
             warmupHealthMs,
             healthSamples: health.length,
             healthMaxMs: Math.max(...health),

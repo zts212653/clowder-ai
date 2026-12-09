@@ -300,6 +300,11 @@ function receiveChatData(next) {
         }),
       );
     }
+    const messages = received?.diff.collections.messages;
+    if (messages && S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === received.value.threadId)
+      queueMicrotask(
+        () => void syncQuickStartPreview(messages.added.concat(messages.changed).map((id) => chatMessageIndex.get(id))),
+      );
     if (changed.includes('playback')) {
       const playback = chatDataSnapshot.playback;
       CS.speaking = playback.state === 'loading' || playback.state === 'playing' ? playback.messageId : null;
@@ -339,7 +344,6 @@ function chatFindResults() {
       return { mid: m.id, thread: data.threadId };
     });
 }
-const chatMarkdown = new Map();
 function memoryGroupVM(block, read, threadId, key) {
   const group = block.meta.memoryGroup;
   return {
@@ -481,18 +485,42 @@ function chatMessageVM(x) {
         });
       }),
     });
-  let body = chatMarkdown.get(x.mid);
-  if (!body || body.md !== x.md) {
-    body = msgMd({ md: x.md });
-    chatMarkdown.set(x.mid, body);
-  }
-  return chatOwnerMessageVM(
+  const view = chatOwnerMessageVM(
     Object.assign({}, x, {
-      html: body.html,
       suggestions: x.watcher ? watcherSuggestions(chatDataSnapshot.chat.threadId, x.mid) : [],
       embeds: x.embeds && x.embeds.concat(watcherRoundEmbed(x)),
     }),
   );
+  // Installed themes can bind @html directly or copy rows with Object.assign / spread.
+  // Keep @html enumerable for row clones, memoized per renderer/source, and excluded from JSON projection snapshots.
+  let htmlRenderer;
+  let htmlSrc;
+  let htmlOut;
+  Object.defineProperty(view, 'html', {
+    enumerable: true,
+    configurable: true,
+    get: function () {
+      const md = this.md;
+      if (md == null) return undefined;
+      const renderer = ENGINE_PARTS.md;
+      if (htmlRenderer === renderer && htmlSrc === md) return htmlOut;
+      htmlRenderer = renderer;
+      htmlSrc = md;
+      htmlOut = mdHtml(md);
+      return htmlOut;
+    },
+  });
+  Object.defineProperty(view, 'toJSON', {
+    configurable: true,
+    value: function () {
+      const copy = {};
+      for (const key of Object.keys(this)) {
+        if (key !== 'html') copy[key] = this[key];
+      }
+      return copy;
+    },
+  });
+  return view;
 }
 function cafeTypedItems() {
   const model = chatRead('chatPop');
@@ -597,7 +625,12 @@ function chatAction(name, d, el) {
       return false;
     });
 }
+const THREAD_ROUTE_EVENT = 'catcafe:thread-route-change';
+let newConversationRequested = false;
 let sidebarThreadTiming = null;
+function notifyThreadRoute() {
+  window.dispatchEvent(new Event(THREAD_ROUTE_EVENT));
+}
 function sidebarThreadRouteChanged(event) {
   const timing = sidebarThreadTiming;
   if (!timing) return null;
@@ -610,7 +643,7 @@ function sidebarThreadRouteChanged(event) {
   timing.addressSeen = true;
   return timing;
 }
-window.addEventListener('catcafe:thread-route-change', sidebarThreadRouteChanged);
+window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
 function chatUpdate(port) {
   let streamOnly = false;
@@ -642,13 +675,20 @@ function chatUpdate(port) {
     S.ws.recallPages = 0;
     navStale();
     const target = chatPort.threadId === 'default' ? 'home' : 'chat';
+    const openNewConversation = newConversationRequested && target === 'home';
+    newConversationRequested = false;
+    // A global page moving to the site root clears the host thread coordinate.
+    if (target === 'home' && !openNewConversation && S.route !== 'chat' && ENGINE_PARTS.mainPage(S.route)) {
+      chatDataRender();
+      return;
+    }
     const priorFill = ENGINE_PARTS.deferUnitsFill;
     if (target === 'chat' && S.route === 'chat')
       ENGINE_PARTS.deferUnitsFill = function (id) {
         return id === 'stream:chat';
       };
     try {
-      go(target);
+      go(target, openNewConversation ? { address: true } : undefined);
     } finally {
       ENGINE_PARTS.deferUnitsFill = priorFill;
     }
@@ -845,27 +885,38 @@ window.clowderChat = {
       };
     };
     VM.chatHeader = function () {
+      const held = {};
       return {
         ...chatRead('chatHeader'),
         editing: !!S.renaming,
         panelOpen: !!S.panel,
         get tasksOpen() {
-          const source = projectData('workbench');
-          return source && source.tasks
-            ? source.tasks.filter(function (t) {
-                return t.status !== 'done';
-              }).length
-            : undefined;
+          if (!('tasksOpen' in held)) {
+            const source = projectData('workbench');
+            held.tasksOpen =
+              source && source.tasks
+                ? source.tasks.filter(function (t) {
+                    return t.status !== 'done';
+                  }).length
+                : undefined;
+          }
+          return held.tasksOpen;
         },
         get worksCount() {
-          const source = projectData('reviews');
-          return source && source.artifacts.complete ? source.artifacts.total : undefined;
+          if (!('worksCount' in held)) {
+            const source = projectData('reviews');
+            held.worksCount = source && source.artifacts.complete ? source.artifacts.total : undefined;
+          }
+          return held.worksCount;
         },
         // Someone runs in this conversation: the header's more menu offers stopping the whole conversation.
         get running() {
-          return chatDataSnapshot.chat.executions.some(function (e) {
-            return e.threadId === chatPort.threadId;
-          });
+          if (!('running' in held)) {
+            held.running = chatDataSnapshot.chat.executions.some(function (e) {
+              return e.threadId === chatPort.threadId;
+            });
+          }
+          return held.running;
         },
       };
     };
@@ -895,8 +946,20 @@ window.clowderChat = {
         }),
       };
     }
+    // The model retains only standalone settled rows. Dynamic owner cards get a fresh item and still execute
+    // chatMessageVM's source reads; cached text rows can retain the final markdown projection as well.
+    const chatStreamViews = new WeakMap();
     VM.chatStream = function () {
-      return { items: chatList('chatStreamParts', chatMessageVM).items };
+      return {
+        items: chatList('chatStreamParts', function (item) {
+          let value = chatStreamViews.get(item);
+          if (!value) {
+            value = chatMessageVM(item);
+            chatStreamViews.set(item, value);
+          }
+          return value;
+        }).items,
+      };
     };
     function chatTicks(includeExcerpt) {
       const parts = chatRead('chatTicksParts');
@@ -950,9 +1013,19 @@ window.clowderChat = {
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
     };
+    ENGINE_PARTS.normalizePage = function (route, id) {
+      return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
+    };
+    ENGINE_PARTS.mainPage = function (route) {
+      return ['home', 'works', 'memory'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
+    };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;
     };
+    ENGINE_PARTS.addressTarget = function (route, hash) {
+      return route !== 'chat' && ENGINE_PARTS.mainPage(route) ? '/' + hash : hash;
+    };
+    ENGINE_PARTS.pathnameChanged = notifyThreadRoute;
     PAGES.chat = function () {
       return pdlView('page.chat');
     };
@@ -1174,6 +1247,16 @@ window.clowderChat = {
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
+    A.newConversation = function () {
+      if (chatPort.threadId === 'default') return go('home', { address: true });
+      newConversationRequested = true;
+      // The host's thread action does not push again when the pathname is already root.
+      if (location.pathname === '/') return notifyThreadRoute();
+      return A.thread({ id: 'default' }).then(function (result) {
+        if (result === false) newConversationRequested = false;
+        return result;
+      });
+    };
     ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
       A[name] = function (d) {
         return chatAction(name, d);

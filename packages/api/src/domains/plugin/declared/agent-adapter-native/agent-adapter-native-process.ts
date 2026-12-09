@@ -40,6 +40,23 @@ function formatCliFailureDetail(
   return { ...(code ? { code } : {}), message: normalized };
 }
 
+/** The Worker can fill unused variables in an admitted native launch. */
+export function mergeNativeLaunchEnv<Value extends string | null | undefined>(
+  host: Record<string, Value>,
+  native?: Readonly<Record<string, string>>,
+): Record<string, Value | string> {
+  if (!native) return host;
+  const boundKeys = new Set(
+    Object.entries(host)
+      .filter(([, value]) => value)
+      .map(([key]) => key.toUpperCase()),
+  );
+  return {
+    ...host,
+    ...Object.fromEntries(Object.entries(native).filter(([key]) => !boundKeys.has(key.toUpperCase()))),
+  };
+}
+
 /** The caller derives executable, cwd, argv and the account environment from a Host-approved grant. */
 export function createAgentAdapterNativeProcess(
   approveLaunch: (input: Parameters<NativeRun>[0]) => ApprovedLaunch | Promise<ApprovedLaunch>,

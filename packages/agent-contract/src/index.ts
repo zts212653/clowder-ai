@@ -8,6 +8,7 @@ import type {
   ClientId,
   VoiceConfig,
 } from '@cat-cafe/shared';
+import { CAT_CARRIERS } from '@cat-cafe/shared';
 import { z } from 'zod';
 
 export type {
@@ -472,6 +473,30 @@ export type AgentAccessRoleCard = z.infer<typeof agentAccessRoleCardsSchema>[num
 
 export const agentAccessDetectRequestSchema = z.object({ refresh: z.boolean().optional() }).strict();
 
+export const agentAdapterDiscoveryMetadataSchema = z
+  .object({
+    configuredModel: z.string().max(512).optional(),
+    configuredEffort: z.string().max(512).optional(),
+    configurationMode: z.enum(['native', 'custom']).optional(),
+    requiresSetup: z.boolean().optional(),
+    requiresExplicitModel: z.boolean().optional(),
+    capabilities: z
+      .object({
+        carriers: z.array(z.enum(CAT_CARRIERS)).max(CAT_CARRIERS.length).optional(),
+        serviceTiers: z
+          .array(z.enum(['standard', 'fast']))
+          .max(2)
+          .optional(),
+        effortOptions: z
+          .array(z.object({ label: z.string().max(120), value: z.string().max(512) }).strict())
+          .max(32)
+          .optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
 export const agentAccessDetectionSchema = z.object({
   candidates: z.array(
     z.object({
@@ -499,10 +524,9 @@ export const agentAccessDetectionSchema = z.object({
       dshDesktop: z.boolean().optional(),
       onboardingEligible: z.boolean().optional(),
       env: z.object({ DSH_HOME: z.string().optional() }).optional(),
-      configuredModel: z.string().optional(),
+      ...agentAdapterDiscoveryMetadataSchema.shape,
       modelSource: z.enum(['tool_config', 'tool_recent']).optional(),
       defaultsStatus: z.enum(['configured_only', 'unconfigured', 'session_only']).optional(),
-      configuredEffort: z.string().optional(),
       configuredThinkingEnabled: z.boolean().optional(),
       modelCatalog: z
         .array(

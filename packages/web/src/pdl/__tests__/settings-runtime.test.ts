@@ -241,6 +241,109 @@ async function boot(
   return { dom, w, data, voiceState, get, post, action, errors, port };
 }
 
+it('hands Markdown source to the body component without parsing during message projection', async () => {
+  const { dom, w } = await boot();
+  try {
+    w.eval(`
+      window.sourceMessage = Object.assign({}, chatRead('chatStreamParts').item(1), { md: '**原始正文**\\n\\n后续输出', embeds: [] });
+      window.sourceBefore = JSON.stringify(window.sourceMessage);
+      window.projectionParses = 0;
+      const originalMarkdown = ENGINE_PARTS.md;
+      ENGINE_PARTS.md = function () { window.projectionParses++; return originalMarkdown.apply(this, arguments); };
+      window.projectedMessage = chatMessageVM(window.sourceMessage);
+    `);
+    expect(w.projectedMessage.md).toBe('**原始正文**\n\n后续输出');
+    expect(Object.keys(w.projectedMessage)).toContain('html');
+    expect(JSON.parse(JSON.stringify(w.projectedMessage))).not.toHaveProperty('html');
+    expect(w.projectionParses).toBe(0);
+    expect(w.projectedMessage.html).toContain('<b>原始正文</b>');
+    expect(w.projectionParses).toBe(1);
+    expect(JSON.stringify(w.sourceMessage)).toBe(w.sourceBefore);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('keeps header getter results fixed after host receipts change, including an undefined first value', async () => {
+  const { dom, w } = await boot();
+  try {
+    w.headerWorkbench = fixtureWorkbenchSource();
+    const result = w.eval(`
+      receiveChatData({chat: Object.assign({}, chatDataSnapshot.chat, {executions: []}), project: Object.assign({}, chatDataSnapshot.project, {workbench: Object.assign({}, window.headerWorkbench, {tasks: null}), reviews: Object.assign({}, projectData('reviews'), {artifacts: {complete: false}})})});
+      const before = VM.chatHeader();
+      const first = [before.tasksOpen, before.worksCount, before.running];
+      receiveChatData({chat: Object.assign({}, chatDataSnapshot.chat, {executions: [{threadId: chatPort.threadId}]}), project: Object.assign({}, chatDataSnapshot.project, {workbench: Object.assign({}, projectData('workbench'), {tasks: [{status: 'doing'}]}), reviews: Object.assign({}, projectData('reviews'), {artifacts: {complete: true, total: 7}})})});
+      const after = VM.chatHeader();
+      ({first, held: [before.tasksOpen, before.worksCount, before.running], next: [after.tasksOpen, after.worksCount, after.running]});
+    `);
+    expect(result.first).toEqual([undefined, undefined, false]);
+    expect(result.held).toEqual(result.first);
+    expect(result.next).toEqual([1, 7, true]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('holds quick-start model values in an existing projection without issuing a catalog read', async () => {
+  const { dom, w, action } = await boot();
+  try {
+    action.mockClear();
+    const result = w.eval(`
+      const slot = {
+        id: 'sample-role', roleLabel: 'Sample', selected: true, selectable: true,
+        form: { displayName: 'Sample', defaultModel: 'original', mentionPatterns: '@sample' },
+      };
+      S.nativeSetup = { rows: [{ slot }], detectedRuntimes: [] };
+      projectionNeeded = new Set();
+      const before = VM.nativeSetup().items[0];
+      const first = before.modelInput;
+      slot.form.defaultModel = 'changed';
+      const next = VM.nativeSetup().items[0].modelInput;
+      const catalogs = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
+      projectionNeeded = null;
+      ({ first, held: before.modelInput, next, catalogs });
+    `);
+    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', catalogs: 0 });
+    expect(action.mock.calls.some(([name]) => name === 'qsRuntimeModels')).toBe(false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('tracks push draft edits through the state read by its view without writing server configuration', async () => {
+  const { dom, w, get, post, action } = await boot();
+  const original = get.getMockImplementation()!;
+  get.mockImplementation((name, params) =>
+    name === '/api/push/status'
+      ? Promise.resolve({
+          capability: { enabled: true },
+          delivery: { lastAttemptAt: null, lastHttpStatus: null },
+          subscription: { count: 0, targets: [] },
+          errorHints: [],
+        })
+      : original(name, params),
+  );
+  action.mockImplementation(async (name) =>
+    name === 'pushClientRead' ? { isSupported: true, permission: 'granted', isSubscribed: false } : undefined,
+  );
+  try {
+    w.eval("go('system')");
+    await w.__settled();
+    const result = w.eval(`
+      const reads = new Set(); READ_SCOPES.push(reads);
+      VM.pushDiag(); READ_SCOPES.pop();
+      const before = stateSnap();
+      INPUTS.vp({target: {dataset: {k: 'pub'}, value: 'synthetic-public-key'}});
+      const changed = stateChanged(before, stateSnap());
+      ({covered: changed.some(key => reads.has(key)), value: VM.pushDiag().vapid.pub});
+    `);
+    expect(result).toEqual({ covered: true, value: 'synthetic-public-key' });
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('shows a recoverable status when the connections page fails to render on entry', async () => {
   const { dom, w, get } = await boot();
   const previous = get.getMockImplementation()!;
@@ -1999,7 +2102,9 @@ describe('r136 setting owners through copied views', () => {
   });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
-    action.mockImplementation(async (name) => (name === 'nativeDetect' ? [] : undefined));
+    action.mockImplementation(async (name) =>
+      name === 'nativeDetect' ? { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' } } : undefined,
+    );
     const replay = {
       load: '',
       thread: null,

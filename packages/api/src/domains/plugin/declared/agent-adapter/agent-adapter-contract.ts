@@ -2,6 +2,7 @@ import { CAT_CARRIERS } from '@cat-cafe/shared';
 import {
   AGENT_ADAPTER_OPTIONAL_OPERATIONS,
   agentAccessModelCatalogSchema,
+  agentAdapterDiscoveryMetadataSchema,
   agentAdapterMcpSchema,
 } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ const operation = z.enum([
   'options',
   'account',
   'catalog',
+  'runIsolatedText',
   ...AGENT_ADAPTER_OPTIONAL_OPERATIONS.filter((name) => name !== 'modelCatalog'),
 ]);
 const segment = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -25,7 +27,9 @@ const identity = {
       'Required operations must be present and unique',
     ),
 };
-const singletonAdapter = z.strictObject({ protocolVersion: z.literal(2), ...identity });
+const singletonAdapter = z
+  .strictObject({ protocolVersion: z.literal(2), ...identity })
+  .refine(({ operations }) => !operations.includes('runIsolatedText'), 'Isolated text requires an adapter capability');
 const catalogField = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/i);
 const catalogFields = z.array(catalogField).min(1).max(16);
 const catalogProbe = z.strictObject({
@@ -65,12 +69,22 @@ const adapterEntry = z
         requiredToolsPreflight: z.boolean().optional(),
         resumeFallbackInstructions: z.boolean().optional(),
         mcp: agentAdapterMcpSchema.optional(),
+        isolatedText: z.literal(true).optional(),
+        isolatedTextAuth: z.strictObject({ protocol: z.string().regex(segment) }).optional(),
       })
       .optional(),
   })
   .refine(
     (declaration) => !declaration.catalogProbe || declaration.operations.includes('catalog'),
     'A native catalog probe requires a catalog operation',
+  )
+  .refine(
+    ({ operations, capabilities }) => operations.includes('runIsolatedText') === (capabilities?.isolatedText === true),
+    'Isolated text must declare both the capability and its operation',
+  )
+  .refine(
+    ({ capabilities }) => !capabilities?.isolatedTextAuth || capabilities.isolatedText === true,
+    'Isolated account authority requires the isolated text capability',
   );
 const packageAdapters = z.strictObject({
   protocolVersion: z.literal(2),
@@ -135,14 +149,23 @@ export const agentAdapterDescription = z.strictObject({
     .optional(),
 });
 export const agentAdapterDetection = z.strictObject({
+  ...agentAdapterDiscoveryMetadataSchema.shape,
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),
   version: label.optional(),
   reason: z.string().trim().min(1).max(256).optional(),
 });
 const choice = z.strictObject({ label, value });
+const serviceTiers = z
+  .array(z.enum(['standard', 'fast']))
+  .max(2)
+  .optional();
 export const agentAdapterOptions = z.strictObject({
-  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
+  models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional(), serviceTiers })).max(256),
   effortOptions: z.array(choice).max(32).optional(),
+  configuredModel: agentAdapterDiscoveryMetadataSchema.shape.configuredModel,
+  configuredEffort: agentAdapterDiscoveryMetadataSchema.shape.configuredEffort,
+  thinkingEnabled: z.boolean().optional(),
+  serviceTiers,
 });
 export const agentAdapterCatalog = agentAccessModelCatalogSchema.strict();
 export const agentAdapterAccount = z.strictObject({

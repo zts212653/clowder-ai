@@ -24,7 +24,7 @@ import {
   type StageMessageImages,
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
-import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess, mergeNativeLaunchEnv } from '../agent-adapter-native-process.js';
 import {
   appendClaudePrintSettings,
   buildClaudePrintAccountEnv,
@@ -156,7 +156,7 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
   let launched = false;
   let approvedNativeId: string | undefined;
   const approveLaunch = async (
-    { hostSessionId, args, stdin }: Parameters<NativeRun>[0],
+    { hostSessionId, args, stdin, nativeLaunch }: Parameters<NativeRun>[0],
     stageImages?: StageMessageImages,
   ) => {
     const expected = [
@@ -295,7 +295,7 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
     return {
       command,
       cwd: session.cwd,
-      env: hostEnv,
+      env: mergeNativeLaunchEnv(hostEnv, nativeLaunch?.env),
       ...(token ? { redactRecord: (value: unknown) => redactClaudeLaunchToken(value, token) } : {}),
       onFailure: scope.recordNativeExitDetail,
       ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),

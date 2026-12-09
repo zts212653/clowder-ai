@@ -1661,7 +1661,7 @@ function ChatBinding({
           }
         }
         const sentDraftSignature = draftSignatureOf(input, images, contexts, state.replyToMessage?.id ?? null);
-        await sendHeldDraft({
+        return sendHeldDraft({
           threadId: sentThread,
           owner: session.ownerUserId ?? undefined,
           signature: JSON.stringify([
@@ -1718,7 +1718,6 @@ function ChatBinding({
             if (apiSessionIdentity.getSnapshot() === session) clearSentDraft(sentThread, sentDraftSignature);
           },
         });
-        return;
       }
       case 'stop':
       case 'cafeRunStop': {

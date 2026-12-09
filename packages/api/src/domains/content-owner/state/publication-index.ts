@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { contentKey, readOwnerManifests } from '../manifest-reader.js';
 import type { SourcePublicationBatchLookup } from '../store.js';
 import { isWorkPublicationScope } from '../types.js';
@@ -10,6 +10,8 @@ import type { ProjectContentStateV1 } from './manifest.js';
 export class ContentPublicationIndex {
   private ready?: Promise<void>;
   private readonly directory: string;
+  private readonly preparedThreadBuckets = new Set<string>();
+  private threadBuckets?: { expiresAt: number; contents: Promise<Set<string>> };
 
   constructor(private readonly ownerRoot: string) {
     this.directory = join(dirname(ownerRoot), 'content-owner-index-v1');
@@ -22,7 +24,36 @@ export class ContentPublicationIndex {
 
   async references(ownerUserId: string, threadId: string) {
     await this.initialize();
-    return this.readBucket(this.bucket(ownerUserId, threadId));
+    const bucket = this.bucket(ownerUserId, threadId);
+    const name = basename(bucket);
+    if (!this.preparedThreadBuckets.has(name) && !(await this.nonemptyThreadBuckets()).has(name)) return [];
+    return this.readBucket(bucket);
+  }
+
+  private nonemptyThreadBuckets() {
+    if (!this.threadBuckets || this.threadBuckets.expiresAt <= Date.now()) {
+      // Older ready markers already have these hashed owner/thread directories.
+      // Refresh observes external writers. Local publications update membership immediately.
+      const snapshot = {
+        expiresAt: Infinity,
+        contents: readdir(join(this.directory, 'threads')).then(
+          (names) => {
+            snapshot.expiresAt = Date.now() + 4_000;
+            return new Set(names);
+          },
+          (error: unknown) => {
+            if (isMissing(error)) {
+              snapshot.expiresAt = Date.now() + 4_000;
+              return new Set<string>();
+            }
+            if (this.threadBuckets === snapshot) this.threadBuckets = undefined;
+            throw error;
+          },
+        ),
+      };
+      this.threadBuckets = snapshot;
+    }
+    return this.threadBuckets.contents;
   }
 
   async sourceReferences(inputs: readonly SourcePublicationBatchLookup[]) {
@@ -91,8 +122,11 @@ export class ContentPublicationIndex {
 
   private async add(state: ProjectContentStateV1) {
     const scope = state.publicationScope;
-    if (isWorkPublicationScope(scope))
-      await this.addCandidate(this.bucket(scope.ownerUserId, scope.threadId), state.contentRef);
+    if (isWorkPublicationScope(scope)) {
+      const bucket = this.bucket(scope.ownerUserId, scope.threadId);
+      await this.addCandidate(bucket, state.contentRef);
+      this.preparedThreadBuckets.add(basename(bucket));
+    }
     if (!scope?.ownerUserId) return;
     const keys = [
       ...new Set(

@@ -18,7 +18,7 @@ import { isLocalHumanFileActionRequest } from './media-file-actions.js';
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { CallbackPrincipal } from '@cat-cafe/shared';
@@ -33,7 +33,7 @@ import {
   WORKSPACE_NAVIGATOR_CONSUMER_ID,
 } from '../domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
 import { compareGitStatusEntries, GitStatusReadError, readGitStatus } from '../domains/workspace/git-status.js';
-import { probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
+import { invalidateGitWorktreeCache, probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
 import type { PullRequestChangesDependencies } from '../domains/workspace/pull-request-changes.js';
 import { canonicalLinkedRootId, readLinkedRootState } from '../domains/workspace/roots/workspace-linked-root-store.js';
 import { readWorkspaceFileMetadata } from '../domains/workspace/workspace-file-metadata.js';
@@ -60,6 +60,8 @@ import {
   canonicalWorkspaceIdentityRoot,
   durableIdForCanonicalRoot,
 } from '../domains/workspace/workspace-worktree-identity.js';
+import { validateNewProjectPath } from '../utils/persistent-project-path.js';
+import { pathsEqual } from '../utils/project-path.js';
 import {
   type AgentKeyAuthRegistry,
   type CallbackAuthRegistry,
@@ -297,20 +299,55 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   // GET /api/workspace/worktrees (includes linked roots)
   app.get<{ Querystring: { repoRoot?: string } }>('/api/workspace/worktrees', async (request, reply) => {
     const { repoRoot } = request.query;
+    let canonicalRepoRoot: string | undefined;
     if (repoRoot) {
       if (!isAbsoluteFilesystemPath(repoRoot)) {
         reply.status(400);
         return { error: 'repoRoot must be an absolute path' };
       }
       try {
-        const s = await stat(repoRoot);
+        canonicalRepoRoot = await realpath(repoRoot);
+        const s = await stat(canonicalRepoRoot);
         if (!s.isDirectory()) throw new Error('not a directory');
       } catch {
         reply.status(400);
         return { error: `repoRoot does not exist or is not a directory: ${repoRoot}` };
       }
     }
-    const entries = await listWorktrees(repoRoot || undefined);
+    const owner = workspaceDirectHuman(request, resolveLocalOwnerUserId);
+    const [entries, linked, threads] = await Promise.all([
+      listWorktrees(repoRoot || undefined),
+      getLinkedRootsAsync(),
+      owner ? opts.threadStore?.list(owner) : undefined,
+    ]);
+    const projectPaths = [
+      ...new Set(
+        (threads ?? [])
+          .filter(
+            (thread) =>
+              thread.createdBy === owner &&
+              !thread.deletedAt &&
+              thread.id !== 'default' &&
+              isAbsoluteFilesystemPath(thread.projectPath),
+          )
+          .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+          .map((thread) => thread.projectPath),
+      ),
+    ];
+    const validatedProjects = await Promise.all(projectPaths.map((path) => validateNewProjectPath(path)));
+    if (
+      canonicalRepoRoot &&
+      validatedProjects.some((project) => project.ok && pathsEqual(project.path, canonicalRepoRoot!)) &&
+      !entries.some((entry) => pathsEqual(resolve(entry.root), canonicalRepoRoot!))
+    ) {
+      // Git may list a containing checkout. Preserve the exact selected, authorized project directory.
+      entries.unshift({
+        id: `project_${createHash('sha256').update(canonicalRepoRoot).digest('hex')}`,
+        root: canonicalRepoRoot,
+        branch: 'exported',
+        head: 'nogit',
+      });
+    }
     // Prefix foreign repo worktree IDs with a short hash to prevent cross-repo collision
     if (repoRoot) {
       const prefix = createHash('sha256').update(repoRoot).digest('hex').slice(0, 6);
@@ -320,13 +357,13 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         e.canonicalId = canonicalId;
       }
     }
-    const linked = await getLinkedRootsAsync();
     const rootState = readLinkedRootState();
     const all = await Promise.all(
       [...entries, ...linked].map(async (entry) => {
         const resolvedRoot = await canonicalWorkspaceIdentityRoot(entry);
         return {
           ...entry,
+          sourceKind: entry.head === 'linked' ? ('linked' as const) : ('worktree' as const),
           // Discovery relates a display alias to the existing F063 owner; it grants no filesystem access.
           rootIdentity: resolvedRoot ? durableIdForCanonicalRoot(resolvedRoot) : undefined,
           ...(resolvedRoot
@@ -335,8 +372,23 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         };
       }),
     );
+    const existingRoots = new Set(all.map((entry) => entry.resolvedRoot).filter(Boolean));
+    const projects = validatedProjects.flatMap((project) => {
+      if (!project.ok || existingRoots.has(project.path)) return [];
+      existingRoots.add(project.path);
+      // Selecting a suggestion uses the existing repoRoot registration flow.
+      return [
+        {
+          id: `project_${createHash('sha256').update(project.path).digest('hex')}`,
+          root: project.path,
+          branch: 'exported',
+          head: 'nogit',
+          sourceKind: 'project' as const,
+        },
+      ];
+    });
     registerWorktrees(entries);
-    return { worktrees: all };
+    return { worktrees: [...all, ...projects] };
   });
 
   // GET /api/workspace/tree?worktreeId=&path=&depth=
@@ -683,6 +735,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
     }
     try {
       const entry = await addLinkedRoot(name, rootPath);
+      invalidateGitWorktreeCache();
       return { linked: entry };
     } catch (e) {
       if (e instanceof WorkspaceSecurityError) {
@@ -709,6 +762,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
     try {
       const removed = await removeLinkedRoot(id, epoch);
       if (removed) {
+        invalidateGitWorktreeCache();
         opts.socketEmitToUser?.(userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: userId,
           reason: 'access_revoked',

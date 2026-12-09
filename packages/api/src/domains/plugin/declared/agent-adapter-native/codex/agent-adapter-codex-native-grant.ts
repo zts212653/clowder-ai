@@ -49,7 +49,7 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
-import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess, mergeNativeLaunchEnv } from '../agent-adapter-native-process.js';
 import { matchesOfficialNativeSession } from '../verified-native-session-behavior.js';
 import { captureCodexCliContext } from './agent-adapter-codex-cli-context.js';
 
@@ -538,7 +538,7 @@ export function grantAgentAdapterCodexExec(
   let readNativeUsage: Awaited<ReturnType<typeof captureCodexCliContext>>;
   let servedModel: ReturnType<typeof createCodexServedModelTracker> | undefined;
   const approveLaunch = async (
-    { hostSessionId, args, stdin }: Parameters<NonNullable<AgentAdapterNativeRuntime['run']>>[0],
+    { hostSessionId, args, stdin, nativeLaunch }: Parameters<NonNullable<AgentAdapterNativeRuntime['run']>>[0],
     stageImageArgs: () => Promise<string[]>,
   ) => {
     const prefix = scope.nativeSessionId ? ['exec', 'resume', scope.nativeSessionId] : ['exec'];
@@ -575,6 +575,7 @@ export function grantAgentAdapterCodexExec(
     if (!command) throw new Error('Codex executable is unavailable');
 
     const readOnly = session.firstPartyCli ? options.toolExecutionPolicy?.mode === 'read_only' : true;
+    const speed = resolveCodexSpeedWire(nativeLaunch?.serviceTier);
     const imageArgs = await stageImageArgs();
     const sandboxMode = readOnly ? 'read-only' : (options.codexLaunchPolicy?.sandboxMode ?? 'danger-full-access');
     const approvalPolicy = readOnly ? 'never' : (options.codexLaunchPolicy?.approvalPolicy ?? 'never');
@@ -631,6 +632,9 @@ export function grantAgentAdapterCodexExec(
           '-c',
           instructions,
           ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
+          ...(speed.kind === 'inherit'
+            ? []
+            : ['-c', 'service_tier=' + JSON.stringify(speed.kind === 'standard' ? 'default' : 'fast')]),
           ...(window && window > 0
             ? [
                 '-c',
@@ -775,7 +779,7 @@ export function grantAgentAdapterCodexExec(
           args: hostArgs,
           ...(authKind === 'api_key' ? { executionHome: home } : {}),
         })
-      : baseEnvInput;
+      : mergeNativeLaunchEnv(baseEnvInput, nativeLaunch?.env);
     await options.beforeProviderLaunch?.({
       v: 1,
       message: { body: stdin },
