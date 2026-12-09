@@ -58,7 +58,6 @@ import type { StoreReadOptions } from '../../stores/ports/StoreReadOptions.js';
 import type { ITaskStore } from '../../stores/ports/TaskStore.js';
 import type { IThreadStore, ThreadRoutingPolicyV1 } from '../../stores/ports/ThreadStore.js';
 import { DEFAULT_THREAD_ID } from '../../stores/ports/ThreadStore.js';
-import type { IWorkflowSopStore } from '../../stores/ports/WorkflowSopStore.js';
 import { getTimelineOrderTime } from '../../stores/visibility.js';
 import type {
   AgentMessage,
@@ -505,7 +504,6 @@ export interface AgentRouterOptions {
   /** RFC A79: canonical exact-run situation projection for agent context. */
   threadExecutionSituationSource?: import('../invocation/thread-execution-situation.js').ThreadExecutionSituationSource;
   /** F073 P4: Workflow SOP store for stage hint injection */
-  workflowSopStore?: IWorkflowSopStore;
   /** F070 Phase 3a: Execution digest store for dispatch backflow */
   executionDigestStore?: import('../../../../projects/execution-digest-store.js').ExecutionDigestStore;
   /** F079 Bug 2: Socket manager for real-time vote result broadcast */
@@ -615,7 +613,6 @@ export class AgentRouter {
     | import('../../../../ball-custody/OwnedWaitStatus.js').OwnedWaitStatusReader
     | undefined;
   private threadExecutionSituationSource?: import('../invocation/thread-execution-situation.js').ThreadExecutionSituationSource;
-  private workflowSopStore: IWorkflowSopStore | undefined;
   private executionDigestStore:
     | import('../../../../projects/execution-digest-store.js').ExecutionDigestStore
     | undefined;
@@ -730,7 +727,6 @@ export class AgentRouter {
     this.ordinaryTaskHandoffs = options.ordinaryTaskHandoffs;
     this.ownedWaitStatusReader = options.ownedWaitStatusReader;
     this.threadExecutionSituationSource = options.threadExecutionSituationSource;
-    this.workflowSopStore = options.workflowSopStore;
     this.executionDigestStore = options.executionDigestStore;
     this.socketManager = options.socketManager;
     this.tmuxGateway = options.tmuxGateway;
@@ -1493,7 +1489,6 @@ export class AgentRouter {
         ...(this.sessionSealer ? { sessionSealer: this.sessionSealer } : {}),
         ...(this.taskStore ? { taskStore: this.taskStore } : {}),
         ...(this.ordinaryTaskHandoffs ? { ordinaryTaskHandoffs: this.ordinaryTaskHandoffs } : {}),
-        ...(this.workflowSopStore ? { workflowSopStore: this.workflowSopStore } : {}),
         ...(this.executionDigestStore ? { executionDigestStore: this.executionDigestStore } : {}),
         ...(this.tmuxGateway ? { tmuxGateway: this.tmuxGateway } : {}),
         ...(this.agentPaneRegistry ? { agentPaneRegistry: this.agentPaneRegistry } : {}),

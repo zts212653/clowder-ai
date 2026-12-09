@@ -66,7 +66,6 @@ describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
       'cat_cafe_post_message',
       'cat_cafe_cross_post_message',
       'cat_cafe_get_thread_context',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_get_message',
       'cat_cafe_list_threads',
       // 3 memory (graph and recent are search_evidence groups since F332 F2)
@@ -91,7 +90,6 @@ describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
       const reads = [
         'cat_cafe_get_thread_cats',
         'cat_cafe_get_thread_context',
-        'cat_cafe_get_workflow_sop',
         'cat_cafe_get_message',
         'cat_cafe_list_threads',
         'cat_cafe_search_evidence',

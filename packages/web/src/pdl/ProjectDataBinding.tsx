@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { useWorkspace } from '@/hooks/useWorkspace';
 import type { ChatData } from './chat-models';
 import type { ChatUiState } from './types';
-import { useBoardBindings } from './useBoardBindings';
 import { useCanonBindings } from './useCanonBindings';
 import { useChatOwnerBindings } from './useChatOwnerBindings';
 import { useDesktopUpdateBindings } from './useDesktopUpdateBindings';
@@ -27,6 +26,8 @@ import { useTerminalBindings } from './useTerminalBindings';
 import { useTrashBindings } from './useTrashBindings';
 import { useVoiceBindings } from './useVoiceBindings';
 import { useWorkbenchBindings } from './useWorkbenchBindings';
+
+const EMPTY_REPLAY_SOURCES: readonly { id: string; title: string; threadIds: string[] }[] = [];
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
@@ -76,19 +77,12 @@ export function ProjectDataBinding({
   const chatOwners = useChatOwnerBindings(data, need('project.chatOwners.proposals'), need('project.chatOwners.vote'));
   const general = useGeneralBindings(data.threadId, ui, (source) => need('project.general.' + source));
   const settings = useSettingsBindings();
-  const board = useBoardBindings(data, workbench.state, need('project.board'), [
-    ...new Set(
-      [...needed]
-        .filter((key) => key.startsWith('project.board.docs.'))
-        .map((key) => key.slice('project.board.docs.'.length).split('.')[0]),
-    ),
-  ]);
   const schedule = useScheduleBindings(need('project.schedule'));
   const signals = useSignalBindings(workbench.state, need('project.signals'));
   const team = useTeamBindings(need('project.team'));
   const ops = useOpsBindings(data, workbench.state, need('project.ops'));
   const preview = usePreviewBindings(data, workspace.worktreeId, need('project.preview'));
-  const replay = useReplayBindings(board.replaySources, need('project.replay'));
+  const replay = useReplayBindings(EMPTY_REPLAY_SOURCES, need('project.replay'));
   const reviews = useReviewBindings(
     data.threadId,
     ui,
@@ -120,7 +114,6 @@ export function ProjectDataBinding({
     chatOwners,
     general,
     settings,
-    board,
     schedule,
     signals,
     team,
@@ -217,7 +210,6 @@ export function ProjectDataBinding({
   ]);
   return (
     <>
-      {board.ownerView}
       {need('project.reviews.review') && reviews.reviewId ? (
         <ReviewOwnerBinding
           key={reviews.reviewId}

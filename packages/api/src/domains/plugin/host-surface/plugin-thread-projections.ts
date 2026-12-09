@@ -59,12 +59,6 @@ export interface PluginThreadCats {
 
 export interface PluginThreadProjectionDeps {
   readonly messageStore?: Pick<IMessageStore, 'getByThread' | 'getByThreadBefore'>;
-  readonly backlogStore?: {
-    get(
-      id: string,
-      userId: string,
-    ): { readonly tags: readonly string[] } | null | Promise<{ readonly tags: readonly string[] } | null>;
-  };
   readonly cats?: {
     getAllCatIds(): string[];
     getCatDisplayName(id: string): string;
@@ -87,17 +81,9 @@ export function boundedLimit(value: unknown, maximum: number): number {
 
 export async function projectThread(
   thread: Thread,
-  ownerUserId: string,
-  backlogStore: PluginThreadProjectionDeps['backlogStore'],
+  _ownerUserId: string,
   threadDeepLinkUrl: (threadId: string) => string,
 ): Promise<PluginThreadSummary> {
-  const backlog =
-    thread.backlogItemId && backlogStore ? await backlogStore.get(thread.backlogItemId, ownerUserId) : null;
-  const featureRefs = [
-    ...new Set(
-      (backlog?.tags ?? []).filter((tag) => /^feature:F\d+$/i.test(tag)).map((tag) => tag.slice(8).toUpperCase()),
-    ),
-  ];
   return {
     id: thread.id,
     createdBy: thread.createdBy,
@@ -107,7 +93,7 @@ export async function projectThread(
     createdAt: thread.createdAt,
     lastActiveAt: thread.lastActiveAt,
     preferredCats: [...(thread.preferredCats ?? [])],
-    featureRefs,
+    featureRefs: [],
   };
 }
 

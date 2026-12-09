@@ -157,8 +157,7 @@ async function readOwnerThreadCandidates(input: PluginThreadHostDeps, threadIds:
 
 /** Ordinary Host thread operations; business mappings belong to plugin storage. */
 export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThreadHost {
-  const summary = (thread: Thread) =>
-    projectThread(thread, input.ownerUserId, input.backlogStore, input.threadDeepLinkUrl);
+  const summary = (thread: Thread) => projectThread(thread, input.ownerUserId, input.threadDeepLinkUrl);
   const requireService = () => {
     input.assertCurrent?.();
   };

@@ -1,4 +1,4 @@
-import type { ActiveExecutionProjection, BacklogItem } from '@cat-cafe/shared';
+import type { ActiveExecutionProjection } from '@cat-cafe/shared';
 import { useEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { useWorkspace } from '@/hooks/useWorkspace';
@@ -270,30 +270,10 @@ it.each([
   expect(list).toHaveBeenCalledTimes(attempts);
 });
 
-it('keeps unopened owners idle through boot and a conversation switch, then reads just the demanded board source', async () => {
+it('keeps unopened owners idle through boot and a conversation switch, then reads just the demanded owner source', async () => {
   vi.mocked(apiFetch).mockReset();
-  const items = Array.from(
-    { length: 250 },
-    (_, i) =>
-      ({
-        id: 'item-' + i,
-        title: 'Feature ' + i,
-        tags: ['F' + String(i + 1).padStart(3, '0')],
-        userId: 'owner',
-        summary: '',
-        priority: 'p2',
-        status: 'open',
-        createdBy: 'user',
-        createdAt: 0,
-        updatedAt: 0,
-        audit: [],
-      }) satisfies BacklogItem,
-  );
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     const url = new URL(String(path), 'https://api.test');
-    if (url.pathname === '/api/backlog/items') return Response.json({ items });
-    if (url.pathname === '/api/backlog/feature-doc-detail')
-      return Response.json({ featureId: url.searchParams.get('featureId'), phases: [], dependencies: [] });
     if (url.pathname === '/api/threads') return Response.json({ threads: [] });
     if (url.pathname === '/api/tasks') return Response.json({ tasks: [] });
     throw new Error('Unexpected source read: ' + path);
@@ -341,25 +321,7 @@ it('keeps unopened owners idle through boot and a conversation switch, then read
   data = { ...data, threadId: 'other-thread', messages: [] };
   await act(commit);
   expect(vi.mocked(apiFetch).mock.calls).toEqual([]);
-  needed = new Set(['project.board.items']);
-  await act(commit);
-  await waitFor(() => expect((binding.data.board as { read: { load: string } }).read.load).toBe(''));
-  const calls = vi.mocked(apiFetch).mock.calls.map(([path]) => String(path));
-  expect(calls.map((path) => new URL(path, 'https://api.test').pathname)).toEqual(['/api/backlog/items']);
-  window.clowderChat = {} as unknown as typeof window.clowderChat;
-  needed = new Set(['project.board.items', 'project.board.docs.F001.value']);
-  await act(commit);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe('/api/backlog/feature-doc-detail?featureId=F001');
-  await act(commit);
-  expect(apiFetch).toHaveBeenCalledTimes(2);
-  needed = new Set();
-  await act(commit);
-  needed = new Set(['project.board.items']);
-  await act(commit);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
   needed = new Set(['project.workbench.tasks']);
-  vi.mocked(apiFetch).mockClear();
   await act(commit);
   await waitFor(() => expect((binding.data.workbench as { tasks: unknown }).tasks).toEqual([]));
   expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual(['/api/tasks?threadId=other-thread&kind=work']);

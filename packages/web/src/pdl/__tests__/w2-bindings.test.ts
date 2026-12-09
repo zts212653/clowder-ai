@@ -2,7 +2,6 @@ import type { InvocationTrajectorySummary, ThreadArtifactDTO } from '@cat-cafe/s
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fetchThreadReplayEvents } from '@/lib/story-player/thread-replay-fetcher';
 import { apiFetch } from '@/utils/api-client';
-import { useBoardBindings } from '../useBoardBindings';
 import { useExecutionBindings } from '../useExecutionBindings';
 import { useMemoryBindings } from '../useMemoryBindings';
 import { type MemoryExploreState, useMemoryExploreBindings } from '../useMemoryExploreBindings';
@@ -1064,54 +1063,6 @@ it('aggregates the selected feature lanes into the same replay engine and return
   expect(result.current.project().replayState.source).toBe('thread');
   expect(result.current.project().theater.partial).toBe(false);
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source pdl-test');
-});
-
-it('opens only the self-claim board dialog and writes claim commands to the backlog owner', async () => {
-  const item = {
-    id: 'backlog-owner',
-    title: '[F901] Owner item',
-    summary: 'Actual item',
-    status: 'open',
-    priority: 'p2',
-    tags: ['F901'],
-    createdBy: 'owner',
-    createdAt: 1,
-    updatedAt: 1,
-  };
-  const writes: { path: string; method: string; body: unknown }[] = [];
-  vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
-    const path = new URL(String(raw), 'https://api.test').pathname;
-    if (init?.method && init.method !== 'GET') {
-      writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
-      return response({ ok: true });
-    }
-    if (path === '/api/backlog/items') return response({ items: [item] });
-    if (path === '/api/backlog/self-claim-policy') return response({ scopes: { codex: 'once' } });
-    throw new Error(String(raw));
-  });
-  const state = { boardV: 'list', hbItem: null, hbView: 'sug', depScope: 'all', node: null, zoom: 1, pan: [0, 0] };
-  const { result } = renderHook(() =>
-    useOwnerProjection('board', useBoardBindings(fixtureData(), state, true), { ws: state }),
-  );
-  await waitFor(() => expect(result.current.project().hubPanel.load).toBe(''));
-  await act(async () => {
-    expect(
-      await result.current.action('boardDialog', { kind: 'triage', projectId: 'retired', cardId: 'retired' }),
-    ).toBe(false);
-  });
-  expect(result.current.project().boardDialog).toBeNull();
-  await act(() => result.current.action('boardDialog', { kind: 'hbSelfClaim', k: item.id }));
-  expect(result.current.project().boardDialog).toMatchObject({
-    scopes: { codex: 'once' },
-    args: { kind: 'hbSelfClaim', k: item.id },
-  });
-  const claim = { catId: 'codex', why: 'Owner why', plan: 'Owner plan', requestedPhase: 'research' };
-  await act(() => result.current.action('hbSelfClaim', { id: item.id, body: JSON.stringify(claim) }));
-  await act(() => result.current.action('hbReclaim', { id: item.id }));
-  expect(writes).toEqual([
-    { path: '/api/backlog/items/backlog-owner/self-claim', method: 'POST', body: claim },
-    { path: '/api/backlog/items/backlog-owner/lease/reclaim', method: 'POST', body: {} },
-  ]);
 });
 
 it('keeps memory corrections read only and opens only a verified original approval card', async () => {

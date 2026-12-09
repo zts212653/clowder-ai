@@ -26,7 +26,6 @@ const ALL_FAKE_NAMES = [
   'cat_cafe_cross_post_message',
   'cat_cafe_create_rich_block',
   'cat_cafe_get_thread_context',
-  'cat_cafe_get_workflow_sop',
   'cat_cafe_get_thread_cats',
   'cat_cafe_list_threads',
   'cat_cafe_list_tasks',
@@ -110,7 +109,6 @@ describe('applyReadonlyFilter — env modes', () => {
       'cat_cafe_cross_post_message',
       'cat_cafe_get_thread_context',
       'cat_cafe_get_thread_cats',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_get_message',
       'cat_cafe_list_threads',
       'cat_cafe_list_schedule_templates',
@@ -182,18 +180,17 @@ describe('applyReadonlyFilter — env modes', () => {
 });
 
 describe('DESKTOP_FABLE_PHASE0_ALLOWED_TOOLS — V3 + F231 profile continuity', () => {
-  it('contains exactly 10 tools', () => {
+  it('contains exactly 9 tools', () => {
     // F332 F2: graph and recent browsing are groups of search_evidence, not separate tools.
-    assert.equal(DESKTOP_FABLE_PHASE0_ALLOWED_TOOLS.size, 10, 'F236 adds the workflow-SOP progressive drill');
+    assert.equal(DESKTOP_FABLE_PHASE0_ALLOWED_TOOLS.size, 9, 'S0-3 retires the legacy workflow-SOP drill');
   });
 
-  it('contains 6 collab read/message tools + 3 memory cold-start tools + 1 profile tool', () => {
+  it('contains 5 collab read/message tools + 3 memory cold-start tools + 1 profile tool', () => {
     const expected = [
       // collab
       'cat_cafe_post_message',
       'cat_cafe_cross_post_message',
       'cat_cafe_get_thread_context',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_list_threads',
       'cat_cafe_get_message',
       // memory
@@ -340,7 +337,6 @@ describe('buildCollabTools / buildMemoryTools — real toolset assertions (codex
       'cat_cafe_post_message',
       'cat_cafe_cross_post_message',
       'cat_cafe_get_thread_context',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_list_threads',
       'cat_cafe_get_message',
     ];
@@ -411,10 +407,10 @@ describe('buildCollabTools / buildMemoryTools — real toolset assertions (codex
 // =====================================================================
 
 describe('F238 cloud-pro-phase0 mode — Phase B1a security boundary', () => {
-  it('DESKTOP_CLOUD_PRO_PHASE0_ALLOWED_TOOLS contains exactly 11 tools', () => {
+  it('DESKTOP_CLOUD_PRO_PHASE0_ALLOWED_TOOLS contains exactly 10 tools', () => {
     assert.equal(
       DESKTOP_CLOUD_PRO_PHASE0_ALLOWED_TOOLS.size,
-      11,
+      10,
       'cloud-pro-phase0 includes scoped thread-cat discovery',
     );
   });
@@ -489,7 +485,6 @@ describe('F238 cloud-pro-phase0 mode — Phase B1a security boundary', () => {
       'cat_cafe_post_message',
       'cat_cafe_cross_post_message',
       'cat_cafe_get_thread_context',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_list_threads',
       'cat_cafe_get_message',
     ];

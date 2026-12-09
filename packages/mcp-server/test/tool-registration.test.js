@@ -111,8 +111,6 @@ describe('MCP Server Tool Registration', () => {
     assert.match(threadContextTool.description, /hasMore/);
     assert.match(threadContextTool.description, /nextCursor/);
     assert.match(threadContextTool.description, /single item larger/);
-    assert.match(threadContextTool.description, /oversized workflow SOP/);
-    assert.match(threadContextTool.description, /cat_cafe_get_workflow_sop/);
     assert.match(threadContextTool.description, /richBlocks/);
     assert.match(threadContextTool.description, /richBlocksSummary/);
 
@@ -191,17 +189,6 @@ describe('MCP Server Tool Registration', () => {
     assert.ok(contextTool.inputSchema._def.shape().agentKeyCatId.isOptional());
     assert.ok(Object.keys(listTool.inputSchema.shape).includes('agentKeyCatId'));
     assert.ok(listTool.inputSchema._def.shape().agentKeyCatId.isOptional());
-  });
-
-  test('workflow-SOP drill is callable with callback or agent-key thread identity', async () => {
-    const { createServer } = await import('../dist/index.js');
-    const tool = createServer()._registeredTools.cat_cafe_get_workflow_sop;
-    assert.ok(tool, 'get_workflow_sop tool should exist');
-    const shape = tool.inputSchema._def.shape();
-    assert.equal(shape.threadId.isOptional(), true);
-    assert.equal(shape.agentKeyCatId.isOptional(), true);
-    assert.match(tool.description, /cat_cafe_get_thread_context/);
-    assert.match(tool.description, /resume capsule/i);
   });
 
   test('thread-context description documents the explicit full catch-up path without freshness prompting', async () => {
@@ -299,7 +286,7 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_register_issue_tracking', // mcp-cutover-negative-reference: absence
       'cat_cafe_community_await_external', // mcp-cutover-negative-reference: absence
       'cat_cafe_validate_community_route', // mcp-cutover-negative-reference: absence
-      'cat_cafe_update_workflow',
+      'cat_cafe_update_workflow', // mcp-cutover-negative-reference: absence
       'cat_cafe_multi_mention',
       'cat_cafe_start_vote',
       'cat_cafe_propose_thread',
@@ -331,7 +318,6 @@ describe('MCP Server Tool Registration', () => {
       'cat_cafe_get_message',
       'cat_cafe_get_thread_cats',
       'cat_cafe_get_thread_context',
-      'cat_cafe_get_workflow_sop',
       'cat_cafe_list_events',
       'cat_cafe_list_labels',
       'cat_cafe_list_schedule_templates',
@@ -409,14 +395,6 @@ describe('MCP Server Tool Registration', () => {
     const registered = Object.keys(server._registeredTools);
 
     assert.deepEqual([...registered].sort(), [...EXPECTED_COLLAB_TOOLS].sort());
-  });
-
-  test('cat_cafe_update_workflow exposes optional taskId for deterministic backlog import', async () => {
-    const { createCollabServer } = await import('../dist/collab.js');
-    const tool = createCollabServer()._registeredTools.cat_cafe_update_workflow;
-    assert.ok(tool);
-    const shape = tool.inputSchema._def.shape();
-    assert.equal(shape.taskId.isOptional(), true);
   });
 
   test('createMemoryServer registers only memory tool surface', async () => {

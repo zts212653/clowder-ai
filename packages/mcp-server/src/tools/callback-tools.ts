@@ -36,7 +36,6 @@ import {
   CALLBACK_AUTH_FAILURE_REASONS,
   COGNITIVE_TRANSITIONS,
   custodyAdmissionRequestV1Schema,
-  DEVELOPMENT_SOP_STAGE_IDS,
   dispatchProposedActionInputSchema,
   EVENT_CONFIDENCES,
   EXECUTABLE_ACTION_SUCCESSOR_CONTRACT_DESCRIPTION,
@@ -54,7 +53,6 @@ import {
   normalizeRichBlock,
   PROFILE_UPDATE_TARGET_LAYERS,
   reviewSubjectRefSchema,
-  SOP_DEFINITION_IDS,
   taskFeatureIdSchema,
   VersionBoundContextAttachmentsSchema,
 } from '@cat-cafe/shared';
@@ -593,20 +591,10 @@ export const getThreadContextInputSchema = {
     .describe(
       'Response projection mode. "anchor" (DEFAULT — omit for normal browsing): token-lean previews with drillDown pointers to full content. ' +
         '"full": returns complete message bodies inside a bounded aggregate page; use nextCursor when hasMore=true. A persisted message larger than the page is returned as an honest anchor with a precise drill pointer; a transient queued body without a persisted message anchor remains unseen and says to retry after persistence. ' +
-        'An oversized workflow SOP is likewise returned as an honest anchor that points to cat_cafe_get_workflow_sop instead of overflowing the aggregate envelope. ' +
         'For a complete catch-up, set readIntent="unread" and responseMode="full" with no filters, then follow nextCursor until hasMore=false; only complete bodies may be delivery evidence. ' +
         'The response contextScope names that selection: contextScope="unread_delta" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. Use history or a messageId window to inspect older messages. ' +
         'GOTCHA: anchor previews do not consume queued bodies and cannot prove queued messages were handled.',
     ),
-  agentKeyCatId: agentKeyCatIdSchema,
-};
-
-export const getWorkflowSopInputSchema = {
-  threadId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Thread whose linked canonical workflow SOP should be read. Omit for the current invocation thread.'),
   agentKeyCatId: agentKeyCatIdSchema,
 };
 
@@ -1359,19 +1347,6 @@ export async function handleGetThreadContext(input: {
       ...(input.responseMode ? { responseMode: input.responseMode } : {}),
     },
     { agentKeyCatId: input.agentKeyCatId },
-  );
-}
-
-export async function handleGetWorkflowSop(input: {
-  threadId?: string | undefined;
-  agentKeyCatId?: string | undefined;
-}): Promise<ToolResult> {
-  return callbackGet(
-    '/api/callbacks/get-workflow-sop',
-    {
-      ...(input.threadId ? { threadId: input.threadId } : {}),
-    },
-    agentKeyOptions(input),
   );
 }
 
@@ -2280,99 +2255,6 @@ export async function handleRegisterDeploymentWait(input: {
     policy: { kind: 'none' },
   });
   return withUnknownRegistrationOutcome(result);
-}
-
-export const updateWorkflowInputSchema = {
-  backlogItemId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      'The backlog item ID. Optional — when omitted, server resolves from featureId via thread binding or user backlog scan.',
-    ),
-  taskId: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      'Durable same-thread work task to import into Mission Hub when no backlog item exists. Required only to disambiguate multiple exact relatedFeatureId matches.',
-    ),
-  featureId: z
-    .string()
-    .min(1)
-    .describe('Feature ID (e.g. "F073"). Used as the primary identifier when backlogItemId is omitted.'),
-  sopDefinitionId: z
-    .enum(SOP_DEFINITION_IDS)
-    .optional()
-    .describe('SOP definition id. Defaults to "development" for existing workflows.'),
-  stage: z.enum(DEVELOPMENT_SOP_STAGE_IDS).optional().describe('Current SOP stage'),
-  batonHolder: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Unique handle of the cat currently holding the baton (a valid registered catId)'),
-  nextSkill: z
-    .string()
-    .nullable()
-    .optional()
-    .describe('Suggested skill to load next (e.g. "tdd", "quality-gate"), or null'),
-  resumeCapsule: z
-    .object({
-      goal: z.string().optional().describe('What we are building'),
-      done: z.array(z.string()).optional().describe('What has been completed'),
-      currentFocus: z.string().optional().describe('What we are working on right now'),
-    })
-    .optional()
-    .describe('Resume capsule for cold start / context recovery'),
-  checks: z
-    .object({
-      remoteMainSynced: z.enum(['attested', 'verified', 'unknown']).optional(),
-      qualityGatePassed: z.enum(['attested', 'verified', 'unknown']).optional(),
-      reviewApproved: z.enum(['attested', 'verified', 'unknown']).optional(),
-      visionGuardDone: z.enum(['attested', 'verified', 'unknown']).optional(),
-    })
-    .optional()
-    .describe('SOP checkpoint attestations'),
-  expectedVersion: z
-    .number()
-    .int()
-    .optional()
-    .describe('CAS: reject if current version does not match (for concurrent update safety)'),
-};
-
-export async function handleUpdateWorkflow(input: {
-  backlogItemId?: string | undefined;
-  taskId?: string | undefined;
-  featureId: string;
-  sopDefinitionId?: string | undefined;
-  stage?: string | undefined;
-  batonHolder?: string | undefined;
-  nextSkill?: string | null | undefined;
-  resumeCapsule?: { goal?: string; done?: string[]; currentFocus?: string } | undefined;
-  checks?:
-    | {
-        remoteMainSynced?: string;
-        qualityGatePassed?: string;
-        reviewApproved?: string;
-        visionGuardDone?: string;
-      }
-    | undefined;
-  expectedVersion?: number | undefined;
-  agentKeyCatId?: string | undefined;
-}): Promise<ToolResult> {
-  const body: Record<string, unknown> = {
-    featureId: input.featureId,
-  };
-  if (input.backlogItemId !== undefined) body.backlogItemId = input.backlogItemId;
-  if (input.taskId !== undefined) body.taskId = input.taskId;
-  if (input.sopDefinitionId !== undefined) body.sopDefinitionId = input.sopDefinitionId;
-  if (input.stage !== undefined) body.stage = input.stage;
-  if (input.batonHolder !== undefined) body.batonHolder = input.batonHolder;
-  if (input.nextSkill !== undefined) body.nextSkill = input.nextSkill;
-  if (input.resumeCapsule !== undefined) body.resumeCapsule = input.resumeCapsule;
-  if (input.checks !== undefined) body.checks = input.checks;
-  if (input.expectedVersion !== undefined) body.expectedVersion = input.expectedVersion;
-  return callbackPost('/api/callbacks/update-workflow-sop', body, agentKeyOptions(input));
 }
 
 // ============ Multi-Mention (F086) ============
@@ -3618,7 +3500,7 @@ export const callbackTools = [
       'NOT for: finding features, decisions, plans, lessons, or unknown threads across project knowledge; use search_evidence or list_threads first. ' +
       'Output: a bounded aggregate envelope with threadId, ordered messages, contextScope, hasMore, and nextCursor when continuation is required; anchor mode includes drillDown pointers (and bounded richBlocksSummary when extra.rich blocks exist), while responseMode="full" returns complete bodies (including attached richBlocks such as html_widget, card, checklist, or diff) per ordinary item and includes same-target queued bodies. contextScope="unread_delta" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. ' +
       'When available, situation reports exact lifecycle-backed active runs; situation.complete=false means runtime evidence could not be fully joined, so do not infer execution from recent speech. ' +
-      'GOTCHA: keep the same limit, readIntent and other read arguments when following nextCursor; changing one requires a new read without cursor. Keyword ranking is best-effort over a bounded recent scan; scanCapped=true means older history may contain additional matches. A single item larger than the full-page budget returns an honest anchor with a precise drill pointer, not read evidence; drill an oversized workflow SOP with cat_cafe_get_workflow_sop using the returned threadId. History is the default selection even in full mode; for a complete catch-up, set readIntent="unread" and responseMode="full" without catId/keyword/messageId/before/after filters and follow nextCursor until hasMore=false. Pass threadId only for a different thread; omit it for the current thread.',
+      'GOTCHA: keep the same limit, readIntent and other read arguments when following nextCursor; changing one requires a new read without cursor. Keyword ranking is best-effort over a bounded recent scan; scanCapped=true means older history may contain additional matches. A single item larger than the full-page budget returns an honest anchor with a precise drill pointer, not read evidence. History is the default selection even in full mode; for a complete catch-up, set readIntent="unread" and responseMode="full" without catId/keyword/messageId/before/after filters and follow nextCursor until hasMore=false. Pass threadId only for a different thread; omit it for the current thread.',
     inputSchema: getThreadContextInputSchema,
     handler: handleGetThreadContext,
     governance: {
@@ -3635,36 +3517,6 @@ export const callbackTools = [
         'desktop:cloud-pro-phase0',
         'desktop:live-companion',
       ],
-    },
-  }),
-  defineCanonicalTool({
-    name: 'cat_cafe_get_workflow_sop',
-    description:
-      'Read the complete canonical workflow SOP linked to an owner-visible thread. ' +
-      'Use when: cat_cafe_get_thread_context returns an oversized workflowSop anchor and you need the resume capsule or checks. ' +
-      'NOT for: updating workflow state (use cat_cafe_update_workflow), browsing messages, or guessing a backlog item from a feature ID. ' +
-      'Output: threadId, backlogItemId, and the persisted workflowSop including resumeCapsule, checks, version, and update provenance. ' +
-      'GOTCHA: thread ownership is resolved from callback or agent-key identity; agent-key callers must provide threadId and the matching agentKeyCatId.',
-    inputSchema: getWorkflowSopInputSchema,
-    handler: handleGetWorkflowSop,
-    governance: {
-      implementationExport: 'handleGetWorkflowSop',
-      resourceFamily: 'task-workflow',
-      action: 'read',
-      authority: 'callback-thread',
-      risk: { level: 'read', openWorld: false },
-      runtimeProfiles: [
-        'full',
-        'agent-key',
-        'desktop:fable-phase0',
-        'desktop:cloud-pro-phase0',
-        'desktop:live-companion',
-      ],
-      standaloneReason: {
-        disposition: 'accepted-boundary',
-        kind: 'progressive-disclosure',
-        admissionRef: 'file:docs/features/F236-anchor-first-context-entry.md',
-      },
     },
   }),
   // D15: cat_cafe_search_messages removed — superseded by search_evidence + get_thread_context
@@ -4142,26 +3994,6 @@ export const callbackTools = [
         kind: 'resource-entry',
         admissionRef: 'file:docs/features/F323-runtime-restart-coordination.md',
       },
-    },
-  }),
-  defineTool({
-    name: 'cat_cafe_update_workflow',
-    description:
-      'Update the SOP workflow stage for a Feature (Mission Hub bulletin board). ' +
-      'Use to record current stage, baton holder, resume capsule, and checks. ' +
-      'When no backlog item exists, one same-user same-thread work task with explicit relatedFeatureId is imported deterministically; provide taskId only to disambiguate multiple matches. ' +
-      'This is information sharing, not flow control — cats decide their own actions. ' +
-      'STAGE VALUES: kickoff → impl → quality_gate → [fresh_context] → review → merge → completion. ' +
-      'TIP: Always set resumeCapsule when updating stage — it helps the next cat cold-start.',
-    inputSchema: updateWorkflowInputSchema,
-    handler: handleUpdateWorkflow,
-    governance: {
-      implementationExport: 'handleUpdateWorkflow',
-      resourceFamily: 'task-workflow',
-      action: 'update',
-      authority: 'callback-owner',
-      risk: { level: 'write', openWorld: false },
-      runtimeProfiles: ['full'],
     },
   }),
   defineCanonicalTool({

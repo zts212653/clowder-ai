@@ -388,74 +388,8 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     }
   });
 
-  it('F275 binds an admitted work from strict invocation truth and carries it in callback auth context', async () => {
-    const createCalls = [];
-    const binding = { workId: 'wrk_managed', attemptId: 'wat_managed' };
-    const deps = {
-      ...makeDeps(),
-      registry: {
-        create: async (...args) => {
-          createCalls.push(args);
-          return { invocationId: 'inv-managed', callbackToken: 'tok-managed' };
-        },
-        verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
-      },
-      threadStore: {
-        get: async () => ({ backlogItemId: 'item-managed', createdBy: 'owner-1' }),
-        updateParticipantActivity: async () => {},
-      },
-      workflowSopStore: {
-        bindManagedWorkAttempt: async (ownerUserId, backlogItemId, executorCatId) => {
-          assert.equal(ownerUserId, 'owner-1');
-          assert.equal(backlogItemId, 'item-managed');
-          assert.equal(executorCatId, 'codex');
-          return {
-            admission: {
-              workId: binding.workId,
-              ownerUserId,
-              producerKind: 'workflow_sop_v1',
-              producerRef: backlogItemId,
-              initialAttemptId: binding.attemptId,
-              admittedAt: 1,
-            },
-            attempt: {
-              attemptId: binding.attemptId,
-              workId: binding.workId,
-              attemptNumber: 1,
-              executorCatId,
-              createdAt: 1,
-              executorBoundAt: 2,
-            },
-          };
-        },
-      },
-    };
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke() {
-        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
-      },
-    };
-
-    await collect(
-      invokeSingleCat(deps, {
-        catId: 'codex',
-        service,
-        prompt: 'managed delivery',
-        userId: 'owner-1',
-        ownerAuthProvenance: 'strict',
-        threadId: 'thread-managed',
-        isLastCat: true,
-      }),
-    );
-
-    assert.equal(createCalls.length, 1);
-    assert.deepEqual(createCalls[0][8], binding);
-  });
-
   it('F275 leaves ordinary and non-strict invocations unbound', async () => {
     const createCalls = [];
-    let bindCalls = 0;
     const deps = {
       ...makeDeps(),
       registry: {
@@ -471,12 +405,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
             ? { createdBy: 'owner-1' }
             : { backlogItemId: 'item-managed', createdBy: 'owner-1' },
         updateParticipantActivity: async () => {},
-      },
-      workflowSopStore: {
-        bindManagedWorkAttempt: async () => {
-          bindCalls += 1;
-          throw new Error('non-strict invocation must not reach the bind port');
-        },
       },
     };
     const service = {
@@ -509,7 +437,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       }),
     );
 
-    assert.equal(bindCalls, 0);
     assert.equal(createCalls.length, 2);
     assert.equal(createCalls[0][8], undefined);
     assert.equal(createCalls[1][8], undefined);

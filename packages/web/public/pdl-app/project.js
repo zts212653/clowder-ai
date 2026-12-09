@@ -372,7 +372,6 @@ function bindProject() {
     ['workbench', workbenchModels, ['tasks', 'files', 'git', 'filePage', 'cafeWsRecall']],
     ['home', homeModels, ['live', 'execDetail']],
     ['recentWorks', recentWorksModels, ['recentWorks']],
-    ['board', boardModels, ['hubPanel']],
     ['schedule', scheduleModels, ['schedule']],
     ['terminal', terminalModels, ['terminal']],
     ['preview', previewModels, ['preview']],
@@ -568,7 +567,6 @@ function bindProject() {
     terminal: 'ws.terminal',
     home: 'works.recent',
     live: 'ws.live',
-    board: 'ws.board',
     schedule: 'ws.schedule',
     signals: 'cafe.ws.signals',
     team: 'cafe.ws.team',
@@ -734,10 +732,6 @@ function bindProject() {
     CS.lb = null;
     return A.goThread({ id: d.t });
   };
-  SET_AFTER['ws.hbItem'] = function () {
-    return chatAction('boardSelect');
-  };
-  SET_AFTER['ws.hbView'] = SET_AFTER['ws.hbItem'];
   const openBoardDialog = A.dialog;
   A.dialog = async function (d) {
     if (d.kind === 'vote')
@@ -748,153 +742,7 @@ function bindProject() {
           return A.voteStart(this);
         },
       });
-    if (d.kind === 'hbSelfClaim') return A.hbClaimDialog(d);
     return openBoardDialog(d);
-  };
-  A.hbClaimDialog = async function (d) {
-    await chatAction('boardDialog', Object.assign({}, d, { kind: 'hbSelfClaim' }));
-    const source = projectData('board'),
-      item = source.items.find(function (it) {
-        return it.id === d.k;
-      });
-    return dialog({ kind: 'hbSelfClaim', args: Object.assign({}, d, { title: item.title }) });
-  };
-  VM.hbClaimForm = function () {
-    const source = projectData('board'),
-      req = source.dialog;
-    return {
-      values: {},
-      hasValues: false,
-      cats: projectChatData().cats.map(function (c) {
-        return { id: c.id, name: c.displayName, handle: c.mentionPatterns[0] || '' };
-      }),
-      scope: '',
-      f: req && req.args.f,
-      k: req && req.args.k,
-      title: req
-        ? source.items.find(function (it) {
-            return it.id === req.args.k;
-          }).title
-        : '',
-    };
-  };
-  A.hbClaimSave = function (d) {
-    const values = Object.fromEntries(
-      ['catId', 'why', 'plan', 'requestedPhase'].map(function (k) {
-        return [k, val('claim-' + k)];
-      }),
-    );
-    if (!values.catId || !values.why || !values.plan) {
-      dialog({
-        kind: 'hbSelfClaim',
-        args: Object.assign({}, d, {
-          values: values,
-          hasValues: true,
-          scope: values.catId ? projectData('board').dialog.scopes[values.catId] : '',
-        }),
-      });
-      dlgNeed(S.dialog, ['claim-catId', 'claim-why', 'claim-plan']);
-      return false;
-    }
-    return chatAction('hbSelfClaim', { id: d.k, body: JSON.stringify(values) });
-  };
-  CHANGES.hbClaimCat = function (e) {
-    S.dialog.args.values = {
-      catId: e.target.value,
-      why: val('claim-why'),
-      plan: val('claim-plan'),
-      requestedPhase: val('claim-requestedPhase'),
-    };
-    S.dialog.args.hasValues = true;
-    S.dialog.args.scope = projectData('board').dialog.scopes[e.target.value];
-    render(true);
-  };
-  A.featOpen = function (d) {
-    S.ws.boardV = 'list';
-    S.folds['row:hub'] = d.k;
-    S.ws.hbItem = '';
-    render(true);
-  };
-  ENT.hbItem = {
-    get: function (id) {
-      return boardModels().boardItems.find(function (x) {
-        return x.id === String(id).split('/').pop();
-      });
-    },
-    set: function (item, field, v) {
-      return chatAction('hbLease', { k: item.id, v: v });
-    },
-  };
-  SET_AFTER['ws.zoomBy'] = function (value) {
-    const n = Number(value);
-    S.ws.zoom = n === 0 ? 1 : Math.max(0.3, Math.min(1.5, S.ws.zoom + n * 0.2));
-    if (n === 0) S.ws.pan = [0, 0];
-  };
-  A.wsPan = function (d) {
-    S.ws.pan = [-d.x, -d.y];
-  };
-  A.hbSuggest = function (d) {
-    const item = boardModels().boardItems.find(function (it) {
-      return it.id === d.k;
-    });
-    let dd;
-    dialog({
-      kind: 'hbSuggest',
-      args: { title: item.title },
-      on: function () {
-        return A.hbSuggestSave(Object.assign({}, d, { dialog: dd }));
-      },
-    });
-    dd = S.dialog;
-  };
-  A.hbSuggestSave = function (d) {
-    const selected = val('dlg-cat'),
-      cat = chatRead('members').find(function (m) {
-        return selected === m.id || (m.handle && selected.indexOf(m.handle) >= 0);
-      });
-    if (!cat || !val('dlg-why').trim() || !val('dlg-plan').trim()) {
-      if (d.dialog) {
-        S.dialog = d.dialog;
-        dlgNeed(d.dialog, ['dlg-cat', 'dlg-why', 'dlg-plan']);
-      }
-      return false;
-    }
-    return chatAction('hbSuggest', Object.assign({}, d, { catId: cat.id, why: val('dlg-why'), plan: val('dlg-plan') }));
-  };
-  FORMS.hbSuggestSave = function (form) {
-    return A.hbSuggestSave(actionArgs(form));
-  };
-  A.hbApprove = function (d) {
-    return chatAction('hbApprove', d);
-  };
-  A.hbReject = function (d) {
-    dialog({
-      kind: 'hbReject',
-      on: function () {
-        return chatAction('hbReject', Object.assign({}, d, { note: val('dlg-note') }));
-      },
-    });
-  };
-  A.feat = function () {
-    dialog({ kind: 'feat' });
-  };
-  A.featSave = function () {
-    const values = { title: val('dlg-tt'), summary: val('dlg-s'), priority: val('dlg-p'), tags: val('dlg-g') };
-    if (!values.title || !values.summary) {
-      dialog({ kind: 'feat', args: { values: values, hasValues: true } });
-      dlgNeed(S.dialog, ['dlg-tt', 'dlg-s']);
-      return false;
-    }
-    return chatAction('boardCreate', values);
-  };
-
-  A.wsImportBacklog = function () {
-    dialog({
-      kind: 'wsImportBacklog',
-      on: function () {
-        return chatAction('wsImportBacklog');
-      },
-    });
   };
   CHANGES.opDutySave = function (e) {
     return A.opDutySave(Object.assign({}, e.target.dataset, { v: e.target.value }));
@@ -1901,7 +1749,6 @@ function bindProject() {
     'recallEventsMore',
     'cafeBrakesMore',
     'cafeSvc',
-    'hbReclaim',
     'wsRec',
     'transcriptCorrect',
     'meetingShare',

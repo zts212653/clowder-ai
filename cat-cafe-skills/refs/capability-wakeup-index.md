@@ -194,17 +194,6 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 
 **Best practice**：`memory-search-best-practices` skill（多刀 recall coverage 8 类题型 recipe）
 
-### 14. `cat_cafe_update_workflow` — 推 SOP 告示牌
-
-**坏直觉**：阶段进度只在聊天里说 "我做完 X 进 Y"
-**场景 trigger**：
-- feature 推进到新 stage
-- 想给下一棒猫看到当前 stage 状态
-- 想给operator Hub visibility
-
-**用法**：推 stage → 告示牌更新 → Mission Control panel 反映
-**Schema 真相源**：F203 #748 SopDefinition (`sop-definitions/development.yaml`)
-
 ---
 
 ### 15. `context-self-management` — context 自管理（handoff vs 压缩，F225 软层）

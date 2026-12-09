@@ -20,7 +20,7 @@
     },
     {
       "id": "redis",
-      "match": "^(?:test/approval\\-hub/approval\\-publication\\-redis\\-contract\\.test\\.js|test/approval\\-hub/redis\\-dispatch\\-proposal\\-store\\.test\\.js|test/approval\\-hub/redis\\-entity\\-proposal\\-dedup\\.test\\.js|test/dossier\\-distillation\\-redis\\-store\\.test\\.js|test/dossier\\-observation\\-redis\\-store\\.test\\.js|test/f254\\-freshness\\-closure\\-redis\\-store\\.test\\.js|test/f254\\-freshness\\-supplement\\-redis\\-store\\.test\\.js|test/f254\\-output\\-commit\\-redis\\-race\\.test\\.js|test/issue1371\\-redis\\-convergence\\.test\\.js|test/person\\-memory\\-redis\\-store\\.test\\.js|test/plugin\\-messaging\\-redis\\-event\\-fencing\\.test\\.js|test/plugin\\-messaging\\-redis\\-snapshot\\.test\\.js|test/plugin\\-messaging\\-redis\\-stores\\.test\\.js|test/redis\\-action\\-successor\\-lease\\-store\\.test\\.js|test/redis\\-action\\-successor\\-task\\-lifecycle\\.test\\.js|test/redis\\-backlog\\-store\\.test\\.js|test/redis\\-concierge\\-config\\-store\\.test\\.js|test/redis\\-connector\\-binding\\-store\\.test\\.js|test/redis\\-grounding\\-sample\\-store\\.test\\.js|test/redis\\-invocation\\-record\\-store\\.test\\.js|test/redis\\-label\\-store\\.test\\.js|test/redis\\-limb\\-pairing\\-persistence\\.test\\.js|test/redis\\-message\\-delivery\\-atomicity\\.test\\.js|test/redis\\-message\\-delivery\\-contracts\\.test\\.js|test/redis\\-message\\-store\\.test\\.js|test/redis\\-profile\\-update\\-proposal\\-store\\.test\\.js|test/redis\\-proposal\\-store\\-finalize\\.test\\.js|test/redis\\-proposal\\-withdraw\\.test\\.js|test/redis\\-read\\-state\\-store\\.test\\.js|test/redis\\-runtime\\-interaction\\-store\\.test\\.js|test/redis\\-runtime\\-session\\-store\\.test\\.js|test/redis\\-session\\-chain\\-store\\.test\\.js|test/redis\\-session\\-handoff\\-disposition\\.test\\.js|test/redis\\-session\\-handoff\\-proposal\\-store\\.test\\.js|test/redis\\-summary\\-store\\.test\\.js|test/redis\\-task\\-progress\\-store\\.test\\.js|test/redis\\-task\\-store\\.test\\.js|test/redis\\-taste\\-proposal\\-recovery\\.test\\.js|test/redis\\-test\\-db\\-namespace\\.test\\.js|test/redis\\-thread\\-store\\.test\\.js|test/redis\\-tip\\-telemetry\\-sink\\.test\\.js|test/redis\\-turn\\-execution\\-store\\.test\\.js|test/redis\\-unread\\-summary\\-visibility\\-cursor\\.test\\.js|test/stores/redis\\-frustration\\-issue\\-store\\-window\\.test\\.js)$",
+      "match": "^(?:test/approval\\-hub/approval\\-publication\\-redis\\-contract\\.test\\.js|test/approval\\-hub/redis\\-dispatch\\-proposal\\-store\\.test\\.js|test/approval\\-hub/redis\\-entity\\-proposal\\-dedup\\.test\\.js|test/dossier\\-distillation\\-redis\\-store\\.test\\.js|test/dossier\\-observation\\-redis\\-store\\.test\\.js|test/f254\\-freshness\\-closure\\-redis\\-store\\.test\\.js|test/f254\\-freshness\\-supplement\\-redis\\-store\\.test\\.js|test/f254\\-output\\-commit\\-redis\\-race\\.test\\.js|test/issue1371\\-redis\\-convergence\\.test\\.js|test/person\\-memory\\-redis\\-store\\.test\\.js|test/plugin\\-messaging\\-redis\\-event\\-fencing\\.test\\.js|test/plugin\\-messaging\\-redis\\-snapshot\\.test\\.js|test/plugin\\-messaging\\-redis\\-stores\\.test\\.js|test/redis\\-action\\-successor\\-lease\\-store\\.test\\.js|test/redis\\-action\\-successor\\-task\\-lifecycle\\.test\\.js|test/redis\\-concierge\\-config\\-store\\.test\\.js|test/redis\\-connector\\-binding\\-store\\.test\\.js|test/redis\\-grounding\\-sample\\-store\\.test\\.js|test/redis\\-invocation\\-record\\-store\\.test\\.js|test/redis\\-label\\-store\\.test\\.js|test/redis\\-limb\\-pairing\\-persistence\\.test\\.js|test/redis\\-message\\-delivery\\-atomicity\\.test\\.js|test/redis\\-message\\-delivery\\-contracts\\.test\\.js|test/redis\\-message\\-store\\.test\\.js|test/redis\\-profile\\-update\\-proposal\\-store\\.test\\.js|test/redis\\-proposal\\-store\\-finalize\\.test\\.js|test/redis\\-proposal\\-withdraw\\.test\\.js|test/redis\\-read\\-state\\-store\\.test\\.js|test/redis\\-runtime\\-interaction\\-store\\.test\\.js|test/redis\\-runtime\\-session\\-store\\.test\\.js|test/redis\\-session\\-chain\\-store\\.test\\.js|test/redis\\-session\\-handoff\\-disposition\\.test\\.js|test/redis\\-session\\-handoff\\-proposal\\-store\\.test\\.js|test/redis\\-summary\\-store\\.test\\.js|test/redis\\-task\\-progress\\-store\\.test\\.js|test/redis\\-task\\-store\\.test\\.js|test/redis\\-taste\\-proposal\\-recovery\\.test\\.js|test/redis\\-test\\-db\\-namespace\\.test\\.js|test/redis\\-thread\\-store\\.test\\.js|test/redis\\-tip\\-telemetry\\-sink\\.test\\.js|test/redis\\-turn\\-execution\\-store\\.test\\.js|test/redis\\-unread\\-summary\\-visibility\\-cursor\\.test\\.js|test/stores/redis\\-frustration\\-issue\\-store\\-window\\.test\\.js)$",
       "category": "source_only",
       "reason": "The exact retained suites require an explicitly isolated Redis service; current public CI declares no Redis service and shard children deny shared Redis. Eleven mock/codec/portable tests are re-admitted; the omitted source restore script is separated.",
       "owner": "@zts212653",
@@ -31,7 +31,7 @@
         "sourceHead": "f4d3fd786e4bdc976e57fcad437c5e1e0d388986",
         "publicHead": "15e1f96703b76d4b84b7b6483f86a7fdd9746b92",
         "status": "resource_contract",
-        "matchedFileCount": 41,
+        "matchedFileCount": 40,
         "matchedFilesHash": "e79d256449dd65051f25f7825fe8d3b3f9168d2bdeb656e57b683b285bc1cdaf"
       },
       "publicAudit": {
@@ -39,8 +39,8 @@
         "sourceHead": "adc163d5e51c40951ca219af3997f6753ab7a54b",
         "publicHead": "3c0aa0c2da08e4bfae487bb4a829a17ce2001e1d",
         "status": "resource_contract",
-        "matchedFileCount": 42,
-        "matchedFilesHash": "d99c055022a81ad1a1398ec392614fdd91014d262118bcfd99ec4dc2f28a48fe"
+        "matchedFileCount": 41,
+        "matchedFilesHash": "24d26c3575db02ab55ed02ea539de3f7d529c3b8be6cf3c9eb9e3a1a29a011b2"
       },
       "publicAuditHistory": [
         {
@@ -72,6 +72,7 @@
           "test/redis-community-projector.test.js",
           "test/redis-f168-phase-b-awaiting-external.test.js",
           "test/redis-pr-tracking-store.test.js",
+          "test/redis-backlog-store.test.js",
           "test/redis-repo-comment-cursor.test.js",
           "test/signal-intake/redis-signal-intake.test.js"
         ]
@@ -118,31 +119,6 @@
         "status": "source_dependency_failure",
         "matchedFileCount": 1,
         "matchedFilesHash": "731eb5cde8e5819a75d4a80984f4723e8e23a1750333f15c8bf75d4ae9dc4e16"
-      }
-    },
-    {
-      "id": "workflow-sop-store",
-      "match": "workflow-sop-store",
-      "category": "source_only",
-      "reason": "The exact public test remains a RedisWorkflowSopStore resource contract: without the explicit isolated Redis service it skips its whole suite, so it supplies no public CI coverage.",
-      "owner": "@zts212653",
-      "introducedBy": "78f3bc57c",
-      "expiresOn": "2027-12-31",
-      "audit": {
-        "reviewedOn": "2026-09-09",
-        "sourceHead": "6bffad45ecb50e6cbe1f11ae897358a54ef5ff39",
-        "publicHead": "6b6fbbaa863ced704081f0ddc718d797b619f8c2",
-        "status": "resource_contract",
-        "matchedFileCount": 1,
-        "matchedFilesHash": "f2bb4b4bfdab922a8169ff8df9d041e0d694b636be18fa81ce58850ba264e0c8"
-      },
-      "publicAudit": {
-        "reviewedOn": "2026-09-09",
-        "sourceHead": "6bffad45ecb50e6cbe1f11ae897358a54ef5ff39",
-        "publicHead": "6b6fbbaa863ced704081f0ddc718d797b619f8c2",
-        "status": "resource_contract",
-        "matchedFileCount": 1,
-        "matchedFilesHash": "f2bb4b4bfdab922a8169ff8df9d041e0d694b636be18fa81ce58850ba264e0c8"
       }
     },
     {

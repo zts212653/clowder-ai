@@ -1550,16 +1550,18 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(port.needed).not.toHaveBeenCalled();
       expect(port.get).not.toHaveBeenCalled();
-      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      w.eval("ENGINE_PARTS.openTab('panel','schedule')");
       await w.__settled();
       expect(
-        port.needed.mock.calls.flatMap(([diff]) => diff.added).some((source) => source.startsWith('project.board')),
+        port.needed.mock.calls.flatMap(([diff]) => diff.added).some((source) => source.startsWith('project.schedule')),
       ).toBe(true);
       port.needed.mockClear();
-      w.eval("A.tab({op:'close',r:'panel',k:'board'})");
+      w.eval("A.tab({op:'close',r:'panel',k:'schedule'})");
       await w.__settled();
       expect(
-        port.needed.mock.calls.flatMap(([diff]) => diff.removed).some((source) => source.startsWith('project.board')),
+        port.needed.mock.calls
+          .flatMap(([diff]) => diff.removed)
+          .some((source) => source.startsWith('project.schedule')),
       ).toBe(true);
       port.needed.mockClear();
       w.eval("ENGINE_PARTS.openTab('panel','tasks')");
@@ -9198,22 +9200,6 @@ it('uses the r135 library form values and Mission Hub suggestion fields through 
       undefined,
     );
     w.eval('CS.modal=null;render(true)');
-    const suggest = w.document.createElement('form');
-    suggest.id = 'suggest-form';
-    suggest.dataset.k = 'owner-item';
-    suggest.innerHTML =
-      '<input id="dlg-cat"><input id="dlg-why" value="Owner reason"><input id="dlg-plan" value="Owner plan">';
-    w.document.body.append(suggest);
-    for (const selected of ['codex', 'Codex @codex']) {
-      w.document.getElementById('dlg-cat').value = selected;
-      await w.eval("FORMS.hbSuggestSave(document.getElementById('suggest-form'))");
-      expect(action).toHaveBeenCalledWith(
-        'hbSuggest',
-        { k: 'owner-item', catId: 'codex', why: 'Owner reason', plan: 'Owner plan' },
-        undefined,
-      );
-    }
-    suggest.remove();
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
@@ -9374,7 +9360,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       ['exec', 'ws.exec', 'Codex'],
       ['mem', 'cafe.memory', 'Owner person'],
       ['home', 'works.recent', 'Owner recent work'],
-      ['board', 'ws.board', 'Owner backlog feature'],
       ['schedule', 'ws.schedule', 'Owner dated work'],
     ]) {
       w.eval('ENGINE_PARTS.openTab("panel",' + JSON.stringify(panel) + ');render(true)');

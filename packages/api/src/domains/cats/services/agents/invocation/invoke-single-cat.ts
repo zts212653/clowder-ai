@@ -1242,8 +1242,6 @@ export interface InvocationDeps {
   readonly transcriptReader?: import('../../session/TranscriptReader.js').TranscriptReader;
   /** F065: Task store for bootstrap task snapshot injection */
   readonly taskStore?: import('../../stores/ports/TaskStore.js').ITaskStore;
-  /** F073 P4: Workflow SOP store for SOP stage hint injection */
-  readonly workflowSopStore?: import('../../stores/ports/WorkflowSopStore.js').IWorkflowSopStore;
   /** F070 Phase 3a: Execution digest store for dispatch backflow */
   readonly executionDigestStore?: import('../../../../projects/execution-digest-store.js').ExecutionDigestStore;
   /** F089 Phase 2: tmux gateway for agent-in-pane execution */
@@ -1852,7 +1850,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     threadId,
     executorCatId: catId,
     threadStore,
-    ...(deps.workflowSopStore ? { workflowSopStore: deps.workflowSopStore } : {}),
   });
 
   reportSlowPreparation('managed_work_binding', managedWorkStartedAt);
