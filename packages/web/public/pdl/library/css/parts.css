@@ -93,7 +93,7 @@
 .cafe-link:hover { text-decoration: underline; }
 .cafe-navbar { display: flex; align-items: center; gap: var(--sp-hair); padding: var(--sp-m) 0 0; }
 .cafe-navbar > .cells { --cells-pad: 0px; flex: 1; gap: var(--sp-hair); align-items: center; }
-.cafe-navbar [data-ckey="group"] { min-inline-size: max-content; }
+.cafe-navbar [data-ckey="group"] > .cafe-drop { flex: none; max-width: none; }
 :is([data-pop="navFind"] #navFindT, [data-pop="navTags"] #navTagsList) { max-height: min(60vh, 420px); min-height: 0; overflow-y: auto; }
 .cafe-drop { height: var(--ctl-s); padding: 0 var(--sp-s); border: 0; background: none; border-radius: var(--r-s); color: var(--fg-muted); font-size: var(--fs-s); display: inline-flex; align-items: center; gap: var(--sp-xs); cursor: pointer; white-space: nowrap; max-width: var(--span-2); overflow: hidden; }
 .cafe-drop > .ic { flex: none; }   /* 名字放不下时省略（.cafe-ellip），箭头不被挤掉 */
