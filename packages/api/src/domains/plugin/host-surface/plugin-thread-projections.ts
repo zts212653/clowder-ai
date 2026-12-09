@@ -149,14 +149,14 @@ export function projectThreadCats(
   };
 }
 
-function validateCatIdShape(value: unknown): CatId[] {
+function validateCatIdShape(value: unknown, field: 'preferredCats' | 'catIds'): CatId[] {
   if (
     !Array.isArray(value) ||
     value.length > 50 ||
     value.some((id) => typeof id !== 'string') ||
     new Set(value).size !== value.length
   ) {
-    throw new TypeError('preferredCats must be a unique array of canonical cat ids, at most 50');
+    throw new TypeError(`${field} must be a unique array of canonical cat ids, at most 50`);
   }
   return [...value] as CatId[];
 }
@@ -173,7 +173,7 @@ function requireKnownCatIds(
 }
 
 export function validatePreferredCats(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
-  const ids = validateCatIdShape(value);
+  const ids = validateCatIdShape(value, 'preferredCats');
   if (ids.length === 0) return [];
   if (!cats) return projectionUnavailable();
   requireKnownCatIds(ids, cats, 'preferredCats');
@@ -191,7 +191,7 @@ export function validatePreferredCats(value: unknown, cats: PluginThreadProjecti
  * intentional successful no-op; callers must read that projection to surface the skip.
  */
 export function routableParticipantCatIds(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
-  const ids = validateCatIdShape(value);
+  const ids = validateCatIdShape(value, 'catIds');
   if (ids.length === 0) return [];
   if (!cats) return projectionUnavailable();
   requireKnownCatIds(ids, cats, 'catIds');

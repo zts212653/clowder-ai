@@ -314,4 +314,8 @@ test('joining a batch skips known-but-unavailable members instead of rejecting t
     () => f.host.addParticipants({ threadId: thread.id, catIds: ['unknown'] }),
     /catIds contains an unknown cat/,
   );
+  await assert.rejects(
+    () => f.host.addParticipants({ threadId: thread.id, catIds: null }),
+    /catIds must be a unique array/,
+  );
 });
