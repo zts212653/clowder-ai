@@ -4,7 +4,8 @@ import { kernelPath, unfoldedJoin } from './lib/shell-directory.mjs';
 import { fetchTargetText } from './native-effect-git-fetch.mjs';
 import { shellWords } from './native-effect-shell-tokenizer.mjs';
 
-const RUNTIME_COMPONENT = /(^|[/\s'"=])cat-cafe-runtime(?:\/|[\s'";&|()<>{}\n]|$)/i;
+// Windows paths reach this classifier with backslashes; keep both separators equivalent.
+const RUNTIME_COMPONENT = /(^|[/\\\s'"=])cat-cafe-runtime(?:[/\\]|[\s'";&|()<>{}\n]|$)/i;
 const RUNTIME_BRANCH = /(^|[\s'"=:/])runtime\/main-sync(?:[\s'";&|()<>{}]|$)/i;
 const REDIS_6399 =
   /(?:\b(?:redis-cli|redis-server|lsof|localhost|127\.0\.0\.1)\b[^\n;&|]*\b6399\b|\b6399\b[^\n;&|]*\b(?:redis|lsof|kill)\b)/i;
