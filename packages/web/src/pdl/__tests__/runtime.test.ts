@@ -1827,6 +1827,42 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('hides a tooltip through pointer and keyboard input without closing a reopened tooltip', async () => {
+    const { dom, w } = await boot();
+    try {
+      await w.__settled();
+      const trigger = w.document.createElement('button');
+      trigger.dataset.tip = 'Tooltip hot path';
+      w.document.body.appendChild(trigger);
+      w.tooltipTrigger = trigger;
+      w.eval('tipShow(window.tooltipTrigger)');
+      const tip = w.document.querySelector('.ui-tip');
+      const hidePopover = vi.spyOn(tip, 'hidePopover');
+      const anchor = tip.style.getPropertyValue('--u-anchor');
+      const finishFrame = () =>
+        new Promise<void>((resolve) => w.requestAnimationFrame(() => w.setTimeout(resolve, 0)));
+
+      trigger.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      w.eval('tipShow(window.tooltipTrigger)');
+      await finishFrame();
+      expect(tip.classList.contains('on')).toBe(true);
+      expect(tip.style.getPropertyValue('--u-anchor')).toBe(anchor);
+      expect(tip.textContent).toBe('Tooltip hot path');
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      trigger.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+      await finishFrame();
+      expect(hidePopover).toHaveBeenCalledOnce();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('r3b36 work more uses the held work source and ready widget HTML', async () => {
     const reviews = contentRuntimeReviews(),
       widget = {
