@@ -27,7 +27,7 @@ import { useTrashBindings } from './useTrashBindings';
 import { useVoiceBindings } from './useVoiceBindings';
 import { useWorkbenchBindings } from './useWorkbenchBindings';
 
-const EMPTY_REPLAY_SOURCES: readonly { id: string; title: string; threadIds: string[] }[] = [];
+const EMPTY_REPLAY_SOURCES: readonly never[] = [];
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
