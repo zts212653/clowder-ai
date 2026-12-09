@@ -1,6 +1,6 @@
-import { decodePullRequestChangesTarget } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  parsePullRequestChangesQuery,
   type PullRequestChangesDependencies,
   PullRequestChangesReadError,
   readPullRequestChanges,
@@ -16,8 +16,7 @@ export function registerWorkspacePullRequestChangesRoutes(
     reply.header('Cache-Control', 'private, no-store');
     if (!workspaceDirectHuman(request, resolveUserId))
       return reply.status(401).send({ error: { code: 'identity_required' } });
-    const target =
-      typeof request.query.target === 'string' ? decodePullRequestChangesTarget(request.query.target) : null;
+    const target = parsePullRequestChangesQuery(request.query.target);
     if (!target) return reply.status(400).send({ error: { code: 'invalid_target' } });
     try {
       return await readPullRequestChanges(target, dependencies);

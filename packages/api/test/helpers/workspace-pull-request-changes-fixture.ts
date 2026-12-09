@@ -17,8 +17,13 @@ export const targetKey = encodeURIComponent(
 export const metadata = () => ({
   number: 7,
   changed_files: 1,
-  base: { sha: baseSha, repo: { full_name: 'owner/repo' } },
-  head: { sha: headSha, repo: { full_name: 'fork/repo' } },
+  additions: 3,
+  deletions: 1,
+  state: 'open',
+  draft: true,
+  merged: false,
+  base: { sha: baseSha, ref: 'next', repo: { full_name: 'owner/repo' } },
+  head: { sha: headSha, ref: 'feature', repo: { full_name: 'fork/repo' } },
 });
 export const file = (filename = 'src/main.ts', extra = {}) => ({
   filename,

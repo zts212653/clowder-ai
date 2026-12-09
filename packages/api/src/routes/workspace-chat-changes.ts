@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { decodePullRequestChangesTarget } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import {
+  parsePullRequestChangesQuery,
   type PullRequestChangesDependencies,
   PullRequestChangesReadError,
   readPullRequestChanges,
@@ -28,8 +28,7 @@ export function registerChatChanges(
   }
   app.get<{ Querystring: { target?: string } }>('/api/workspace/chat-pull-request-changes', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    const target =
-      typeof request.query.target === 'string' ? decodePullRequestChangesTarget(request.query.target) : null;
+    const target = parsePullRequestChangesQuery(request.query.target);
     if (!target) return reply.code(400).send({ error: { code: 'invalid_target' } });
     if (!(await owned(request, target.threadId))) return reply.code(403).send({ error: { code: 'permission_denied' } });
     try {

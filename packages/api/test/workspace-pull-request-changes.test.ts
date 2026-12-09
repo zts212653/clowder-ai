@@ -31,6 +31,16 @@ test('reads the precise PR base and frozen comparison, accepting a fork head wit
     assert.equal(data.target.repoFullName, 'owner/repo');
     assert.equal(data.target.prNumber, 7);
     assert.deepEqual(data.comparison, { baseSha, headSha, mergeBaseSha });
+    assert.deepEqual(data.pullRequest, {
+      state: 'OPEN',
+      isDraft: true,
+      headSha,
+      baseRef: 'next',
+      headRef: 'feature',
+      additions: 3,
+      deletions: 1,
+      url: 'https://github.com/owner/repo/pull/7',
+    });
     assert.equal(data.completeness, 'complete');
     assert.match(data.diff, /\+pull-request/);
     assert.equal(data.changedFiles[0].path, 'src/main.ts');
