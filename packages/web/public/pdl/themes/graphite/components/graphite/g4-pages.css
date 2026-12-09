@@ -84,14 +84,22 @@
 /* 小按钮：12、26 高 */
 :root[data-look="graphite"] .btn.btn-sm:not(.btn-icon) { font-size: var(--fs-s); height: 26px; }
 
-/* ── 待办浮层 ── */
-/* 标题和右边的按钮对齐在一条中线上（默认标题贴着上沿） */
+/* ── 待办（整页，版心见 g2-shell.css） ── */
+/* 标题和右边的按钮对齐在一条中线上（默认标题贴着上沿）；标题和别的页面标题同一档 */
 :root[data-look="graphite"] .ws-dhead { align-items: center; }
-/* 标题、小标签、每一行的字在同一条左边线上（默认三样各缩进各的）；行的底色比字宽出 8 */
-:root[data-look="graphite"] .inbox .vw-scrollbox { padding-inline: 0; }
-:root[data-look="graphite"] .inbox .lr-section-label { height: 24px; margin: 12px 0 0; }
-:root[data-look="graphite"] .inbox .group { margin-inline: -8px; }
-:root[data-look="graphite"] .inbox .lr-head { padding-inline: 8px; }
+:root[data-look="graphite"] .inbox .ws-dhead { min-height: 28px; }
+:root[data-look="graphite"] .inbox .ws-h { font-size: var(--fs-title); }
+/* 标题、小标签、每一行的字在同一条左边线上（默认三样各缩进各的）。行的底色比字宽出 12（和整页里的列表一样）：
+   滚动的那一层会裁掉伸出去的部分，所以它自己先往外让 12，再用内边距把内容放回原位 */
+:root[data-look="graphite"] .inbox .vw-scrollbox { margin-inline: -12px; padding-inline: 12px; padding-bottom: 120px; }
+:root[data-look="graphite"] .inbox .lr-section-label { height: 24px; margin: 16px 0 2px; }
+:root[data-look="graphite"] .inbox .lr-section-label:first-child { margin-top: 12px; }
+:root[data-look="graphite"] .inbox .group > .lr { border-radius: 8px; }
+:root[data-look="graphite"] .inbox .lr-head { padding-inline: 12px; }
+/* 提到你的那句话在这一页可以读到两行（默认截成一行，要点进去才看得到后半句） */
+:root[data-look="graphite"] .inbox .lr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+/* 行尾的操作在这一页是主操作（同意、拒绝、完成），一直在；默认主题把所有行尾操作都留到指到才出。次要的那几个仍然指到才出，见 g9-reveal.css */
+:root[data-look="graphite"] .inbox .lr-acts { opacity: 1; visibility: visible; }
 /* 行首那一格是空的时候（不显示），后面的字不该还留着和它之间的那一段间距 */
 :root[data-look="graphite"] .lr > .lr-head > .lr-lead:empty + * { margin-inline-start: 0; }
 

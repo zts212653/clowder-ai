@@ -46,6 +46,21 @@ pdl:
       - ""
       - yn-home
       - t:workbench.panels.operationsHelp
+  popups:
+    inbox:
+      view: cafe.inbox.float
+      when: s.inboxOpen
+      at: center
+      exit:
+        - x
+        - esc
+      drag: false
+      close: close
+      closeArgs:
+        path: s.inboxOpen
+      demo:
+        - act: inboxToggle
+      within: main
   views:
     ynOpsQuota:
       vm: ynOpsQuota

@@ -74,8 +74,15 @@ const panel = (id, key) => {
   if (!entry?.includes(`t:${key}`)) throw new Error(`The default theme's ${id} panel no longer uses ${key}`);
   return entry;
 };
+// The inbox is a page in graphite: the same popup, laid over the main region instead of floating beside its
+// entry. It keeps the popup's own way out (the close button, Esc, going somewhere else).
+const popup = (id, change) => {
+  if (!base.popups[id]) throw new Error(`The default theme no longer has the ${id} popup`);
+  return { ...inline(base.popups[id]), ...change };
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
+  popups: { inbox: popup('inbox', { at: 'center', within: 'main', drag: false }) },
   views: {
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',

@@ -88,11 +88,16 @@
 .g-shell .cafe-mini { opacity: .35; transition: opacity var(--dur-fast); }
 .g-shell .cafe-mini:hover { opacity: 1; }
 
-/* 待办的入口从窄栏底部挪到了侧栏上面：浮层改成贴着入口往下展开（默认是往上） */
-/* （浮层画在 .app 外面，前缀用根节点上的 data-look） */
-/* 高度：默认按「往上展开」算好了一个固定值，往下展开时会一直顶到窗口底边。限在入口以下那一段里，底下留一段边距 */
-:root[data-look="graphite"] .inbox { position-area: right span-bottom; max-block-size: calc(100% - var(--sp-l)); }
-/* 手机宽度：入口在抽屉里，贴着入口摆会把浮层卡在抽屉上、右边和下边贴死。改成四边留白的整屏浮层 */
-@media (max-width: 640px) {
-  :root[data-look="graphite"] .inbox { position-area: none; inset: var(--sp-s); width: auto; height: auto; max-block-size: none; margin: 0; }
-}
+/* 待办是一整页：还是同一个弹层，落点从「贴着入口」改成了铺在主区上（theme.yaml 的 popups.inbox），
+   所以侧栏和工作台都还在、还能点；关掉它（右上角、Esc，或者去别的页面）就回到原来那一页。
+   版心、上边距和别的页面一样（.page：最宽 768、四周 24）。弹层画在 .app 外面，前缀用根节点上的 data-look */
+:root[data-look="graphite"] .pop-host[data-pop="inbox"] { padding: 0; align-items: stretch; justify-items: stretch; }
+:root[data-look="graphite"] .inbox { position: static; inline-size: auto; block-size: auto; max-block-size: none; margin: 0; padding: 24px 24px 0; border-radius: 0; box-shadow: none; background: var(--bg-page); }
+:root[data-look="graphite"] .pop-host[data-pop="inbox"] { bottom: anchor(bottom); }   /* 铺到主区的底：默认给停在底部的输入框让出位置，待办是整页，不让 */
+:root[data-look="graphite"] .inbox > .float-body { inline-size: 100%; max-inline-size: 768px; margin-inline: auto; }
+/* 待办开着的时候，侧栏里「当前」的只有待办这一项：被它盖住的那个对话、那个页面入口不再画成选中 */
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .cafe-trow.selected,
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] { background: none; }
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .cafe-trow.selected .lr-title,
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] { color: var(--fg); font-weight: 400; }
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] > svg { color: inherit; }
