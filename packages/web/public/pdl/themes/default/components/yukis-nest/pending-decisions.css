@@ -280,10 +280,6 @@ input[type="file"].input:hover::-webkit-file-upload-button {
  * ========================================================================== */
 
 /* 分组标题行：发丝底边区分层级，与底色半透明融合 */
-/* Keep paging beside the list controls; hide the native duplicate only then. */
-.nav:has(.cafe-navbar [data-act="sidebarLoadEarlier"]) > .nav-foot:has([data-act="sidebarLoadEarlier"]) {
-  display: none;
-}
 .nav .gsec > .gsec-h > .cafe-ghead {
   margin-top: var(--sp-l);
   margin-bottom: 4px;

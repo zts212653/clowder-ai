@@ -190,9 +190,8 @@
  "sidebarHistory": {
   "markAllRead": "全部标为已读",
   "earlier": "展开更早会话",
-  "collapsed": "还有 {0} 条更早会话未展开",
-  "expandAll": "展开全部历史",
-  "loading": "正在加载…",
+  "showCount": "展开其余 {0} 条更早会话",
+  "loading": "正在加载更早会话…",
   "failed": "会话列表加载失败。",
   "empty": "暂无会话。",
   "refreshing": "正在更新会话列表…",

@@ -639,10 +639,27 @@ export function useWorkbenchBindings(
           state.current.qMode === 'name' ? 'filename' : state.current.qMode === 'content' ? 'content' : 'all',
         );
         return true;
-      case 'worktree': {
-        const { useChatStore } = await import('@/stores/chatStore');
+      case 'worktree':
         useChatStore.getState().setWorkspaceWorktreeId(args.v);
         return true;
+      case 'workspaceRootSelect':
+        if (args.root) return workspace.fetchWorktrees({ projectRoot: args.root });
+        if (!workspace.worktrees.some((entry) => entry.id === args.id)) return false;
+        useChatStore.getState().setWorkspaceWorktreeId(args.id);
+        return true;
+      case 'workspaceRootAdd': {
+        const { linked } = await write<{ linked: { id: string } }>('/api/workspace/linked-roots', {
+          name: args.name,
+          path: args.path,
+        });
+        return workspace.fetchWorktrees({ id: linked.id });
+      }
+      case 'workspaceRootRemove': {
+        const entry = workspace.worktrees.find((root) => root.id === args.id);
+        if (!entry?.removable || entry.connectionEpoch === undefined) return false;
+        const query = new URLSearchParams({ id: entry.id, expectedEpoch: String(entry.connectionEpoch) });
+        await request('/api/workspace/linked-roots?' + query, { method: 'DELETE' });
+        return workspace.fetchWorktrees();
       }
       case 'fileAction': {
         const op = args.op;
@@ -707,8 +724,8 @@ export function useWorkbenchBindings(
       }
       case 'refresh':
         if (args.k === 'files') {
-          await workspace.fetchTree();
-          return true;
+          const [ready] = await Promise.all([workspace.fetchWorktrees(), workspace.fetchTree()]);
+          return ready;
         }
         if (args.k === 'tasks') {
           const result = await request<{ tasks: TaskItem[] }>(
@@ -750,6 +767,8 @@ export function useWorkbenchBindings(
       workspace: {
         worktreeId: workspace.worktreeId,
         worktrees: workspace.worktrees,
+        projectRoots: workspace.projectRoots,
+        rootsError: workspace.worktreesError,
         tree: workspace.tree,
         loading: workspace.loading,
         error: workspace.error,
@@ -777,6 +796,8 @@ export function useWorkbenchBindings(
       fileSearch.error,
       workspace.worktreeId,
       workspace.worktrees,
+      workspace.projectRoots,
+      workspace.worktreesError,
       workspace.tree,
       workspace.loading,
       workspace.error,

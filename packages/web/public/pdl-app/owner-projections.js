@@ -1856,8 +1856,7 @@
   globalThis.memorySelectionMatches = memorySelectionMatches;
   function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {
     const m = CS.m,
-      // 会议 has no reader yet (the theme shows it as not connected): it reads as an empty category, not a failure.
-      cat = !browsing && raw.detail ? raw.detail.family : m.cat,
+      cat = !browsing && raw.detail ? raw.detail.family : Object.hasOwn(raw.reads, m.cat) ? m.cat : 'person',
       read = raw.reads[cat] ?? {},
       page = read.data,
       entries = page?.entries ?? page?.events ?? [],
@@ -2025,12 +2024,15 @@
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:
-        selected && !matches ? (raw.error ? 'error' : 'loading') : read.loading ? 'loading' : read.error ? 'error' : '',
-      cats: Object.keys(paths).map((v) => ({
-        v,
-        active: cat === v,
-        count: (raw.reads[v]?.data?.entries ?? raw.reads[v]?.data?.events ?? []).length,
-      })),
+        selected && !matches ? (raw.error ? 'error' : 'loading') : read.error ? 'error' : read.loading ? 'loading' : '',
+      cats: Object.keys(paths).map((v) => {
+        const part = raw.reads[v];
+        return {
+          v,
+          active: cat === v,
+          count: part?.error || part?.loading ? undefined : (part?.data?.entries ?? part?.data?.events ?? []).length,
+        };
+      }),
       items: (selected && !matches ? [] : entries)
         .filter((r) => !m.q || JSON.stringify(r).toLowerCase().includes(m.q.toLowerCase()))
         .sort((a, b) =>

@@ -554,6 +554,7 @@ pdl:
       view: nav.find
       when: cs.navFind
       at: trigger
+      topLayer: true
       exit:
         - outside
         - esc
@@ -564,6 +565,19 @@ pdl:
         path: cs.navFind
       demo:
         - act: searchOpen
+    navTags:
+      view: nav.tags
+      when: cs.navTags
+      at: trigger
+      topLayer: true
+      exit:
+        - outside
+        - esc
+        - pick
+      drag: false
+      close: close
+      closeArgs:
+        path: cs.navTags
     memberCard:
       view: member.card.popup
       when: cs.memberCard
@@ -652,15 +666,12 @@ pdl:
       display: row
       label: t:entryLayout.slot.conversationSidebar
       accepts: "*"
-      opens:
-        anchor: main
-        as: cover
       kids:
         - id: home
           title: t:workbench.route.new
           icon: newchat
           open:
-            page: home
+            action: newConversation
           essential: true
         - id: memory
           title: t:common.memory
@@ -1553,6 +1564,7 @@ pdl:
             when:
               - $.menuPinned
               - "!$.narrow"
+              - $.closed
           handle:
             icon: tabLeft
             label: t:frame.workbench
@@ -1663,7 +1675,7 @@ pdl:
                     - panel.tools
   spaces:
     cafe:
-      home: chat
+      home: home
       start: true
       threadView: chat
       routes:
@@ -9273,8 +9285,6 @@ pdl:
                             meeting: t:memoryOwners.category.meeting
                             _: "@v"
                         count: "@count"
-                    - v: meeting
-                      label: t:memoryOwners.category.meeting
                   value: $.all.cat
                   act: set
                   args:
@@ -14196,6 +14206,28 @@ pdl:
           from: $.list.items
           row: signal.item
           empty: t:wsSignals.list.noArticles
+    panels.topbar:
+      vm: panelToggles
+      bare: true
+      blocks:
+        - type: toolbar
+          when: $.shown
+          items:
+            - type: button
+              iconOnly: true
+              icon: panelLeft
+              variant: panel-toggle
+              label: t:chatHeader.openList
+              act: topbarToggleNav
+              pressed: $.navExpanded
+            - type: grow
+            - type: button
+              iconOnly: true
+              icon: panelRight
+              variant: panel-toggle
+              label: t:frame.workbench
+              act: topbarToggleWorkbench
+              pressed: $.workbenchExpanded
     chat.header:
       vm: ynChatHeader
       bare: true
@@ -16993,7 +17025,11 @@ pdl:
               items:
                 - type: button
                   primary: true
-                  label: t:composerPop.useFolder
+                  label:
+                    of: $.browse.linking
+                    map:
+                      "true": t:wsFiles.addFolder
+                      _: t:composerPop.useFolder
                   act: cafeUseFolder
                   disabled: $.browse.noPick
                   tip:
@@ -17076,21 +17112,70 @@ pdl:
                     args:
                       - $.matches
                   act: cafeSearchOrg
+            - type: notice
+              text: t:chat.sidebar.searchFailed
+              tone: warn
+              when: $.failed
+            - type: text
+              text: t:common.loading
+              when: $.searching
             - type: list
               id: navFindT
-              when: $.q
+              scroll: true
+              when: $.showItems
               from: $.items
-              item:
-                search: true
-                threadRef:
-                  t: chat.threadRef
-                  args:
-                    - "@id"
+              row:
+                layout: two
+                key: "@id"
+                title: "@title"
+                sub: "@projectName"
+                cols:
+                  - v:
+                      of: "@time"
+                      fmt: ago
                 act: thread
                 args:
                   id: "@id"
-              row: thread.row
               empty: t:classify.noMatch
+    nav.tags:
+      vm: navTags
+      bare: true
+      blocks:
+        - type: pop
+          label: t:common.tags
+          pos:
+            span: 6
+          blocks:
+            - type: search
+              id: nav-tag-q
+              placeholder: t:chat.sidebar.tags.search
+              label: t:chat.sidebar.tags.search
+              value: $.q
+              input: navTagQ
+              wide: true
+            - type: list
+              id: navTagsList
+              scroll: true
+              from: $.items
+              row:
+                layout: line
+                key: "@id"
+                title: "@name"
+                cur: "@on"
+                lead:
+                  - icon: check
+                    when: "@on"
+                act: navTagPick
+                args:
+                  id: "@id"
+              empty: t:classify.noMatch
+            - type: toolbar
+              items:
+                - type: button
+                  label: t:chat.sidebar.tags.manageTags
+                  act: modal
+                  args:
+                    v: tags
     nav.threads:
       vm: navThreads
       loading: t:common.loading
@@ -21073,55 +21158,18 @@ pdl:
                 - key: tag
                   move: nav.cafe.bar
                   control:
-                    type: component
-                    use: dropBtn
-                    props:
-                      label:
-                        of: $.hasTag
-                        map:
-                          "true":
-                            t: chat.sidebar.tagFilter
-                            args:
-                              - of: $.tagName
-                                map:
-                                  __none: t:threadRow.unassigned
-                                  _: $.tagName
-                          "false": t:common.tags
-                          _: $.hasTag
-                      pressed: $.tag
-                      items:
-                        - label: t:composerPop.options.allThreads
-                          act: set
+                    type: button
+                    icon: down
+                    label:
+                      of: $.hasTag
+                      map:
+                        "true":
+                          t: chat.sidebar.tagFilter
                           args:
-                            path: cs.tag
-                            v: ""
-                            cast: "null"
-                          cur: $.noTag
-                        - label:
-                            t: chat.sidebar.tags.unclassifiedCount
-                            args:
-                              - $.untagged
-                          act: fold
-                          args:
-                            path: cs.tag
-                            v: __none
-                          cur: $.untaggedOn
-                        - from: $.tags
-                          item:
-                            label:
-                              t: chat.tagCount
-                              args:
-                                - "@name"
-                                - "@n"
-                            act: fold
-                            args:
-                              path: cs.tag
-                              v: "@id"
-                            cur: "@on"
-                        - label: t:chat.sidebar.tags.manageTags
-                          act: modal
-                          args:
-                            v: tags
+                            - $.tagName
+                        _: t:common.tags
+                    pressed: $.hasTag
+                    act: navTagsToggle
                 - key: tagClear
                   when: $.tag
                   control:
@@ -21158,17 +21206,6 @@ pdl:
                     args:
                       path: cs.projAll
                       v: "0"
-                - key: earlier
-                  move: nav.cafe.bar
-                  anchor: end
-                  when: $.hasEarlier
-                  control:
-                    type: button
-                    iconOnly: true
-                    icon: history
-                    label: t:sidebarHistory.earlier
-                    tip: 查看更早会话
-                    act: sidebarLoadEarlier
                 - key: locate
                   move: nav.cafe.bar
                   anchor: end
@@ -26806,34 +26843,36 @@ pdl:
       vm: files
       blocks:
         - type: toolbar
+          id: workspace-roots
           items:
             - type: picker
               icon: folder
-              label:
-                of: $.wt.root
-                fmt: basename
-              tip:
-                t: wsGit.worktree.tip
-                args:
-                  - $.wt.root
-                  - $.wt.branch
-                  - $.wt.head
+              label: $.rootLabel
+              tip: $.rootTip
               items:
                 - scope: t:wsGit.worktrees
-                - from: $.wt.worktrees
+                - from: $.projectRoots
+                  item:
+                    label: "@label"
+                    sub: "@root"
+                    act: wsRootChoose
+                    args:
+                      id: "@id"
+                      root: "@selectionRoot"
+                    cur: "@current"
+                - from: $.removableRoots
                   item:
                     label:
-                      t: wsGit.worktree.option
+                      t: wsFiles.removeFolder
                       args:
-                        - of: "@root"
-                          fmt: basename
-                        - "@branch"
-                    act: set
+                        - "@name"
+                    sub: "@root"
+                    act: wsRootRemove
+                    danger: true
                     args:
-                      path: wc.wt
-                      v: "@id"
-                    cur: "@current"
-            - type: grow
+                      id: "@id"
+                - label: t:wsFiles.addFolder
+                  act: wsRootBrowse
             - type: button
               iconOnly: true
               icon: plus
@@ -26858,6 +26897,10 @@ pdl:
               act: refresh
               args:
                 k: files
+        - type: notice
+          text: $.rootsError
+          tone: warn
+          when: $.rootsError
         - type: toolbar
           items:
             - type: search

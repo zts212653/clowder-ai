@@ -620,7 +620,12 @@ function chatAction(name, d, el) {
       return false;
     });
 }
+const THREAD_ROUTE_EVENT = 'catcafe:thread-route-change';
+let newConversationRequested = false;
 let sidebarThreadTiming = null;
+function notifyThreadRoute() {
+  window.dispatchEvent(new Event(THREAD_ROUTE_EVENT));
+}
 function sidebarThreadRouteChanged(event) {
   const timing = sidebarThreadTiming;
   if (!timing) return null;
@@ -633,7 +638,7 @@ function sidebarThreadRouteChanged(event) {
   timing.addressSeen = true;
   return timing;
 }
-window.addEventListener('catcafe:thread-route-change', sidebarThreadRouteChanged);
+window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
 function chatUpdate(port) {
   let streamOnly = false;
@@ -665,13 +670,20 @@ function chatUpdate(port) {
     S.ws.recallPages = 0;
     navStale();
     const target = chatPort.threadId === 'default' ? 'home' : 'chat';
+    const openNewConversation = newConversationRequested && target === 'home';
+    newConversationRequested = false;
+    // A global page moving to the site root clears the host thread coordinate.
+    if (target === 'home' && !openNewConversation && S.route !== 'chat' && ENGINE_PARTS.mainPage(S.route)) {
+      chatDataRender();
+      return;
+    }
     const priorFill = ENGINE_PARTS.deferUnitsFill;
     if (target === 'chat' && S.route === 'chat')
       ENGINE_PARTS.deferUnitsFill = function (id) {
         return id === 'stream:chat';
       };
     try {
-      go(target);
+      go(target, openNewConversation ? { address: true } : undefined);
     } finally {
       ENGINE_PARTS.deferUnitsFill = priorFill;
     }
@@ -996,9 +1008,19 @@ window.clowderChat = {
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
     };
+    ENGINE_PARTS.normalizePage = function (route, id) {
+      return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
+    };
+    ENGINE_PARTS.mainPage = function (route) {
+      return ['home', 'works', 'memory'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
+    };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;
     };
+    ENGINE_PARTS.addressTarget = function (route, hash) {
+      return route !== 'chat' && ENGINE_PARTS.mainPage(route) ? '/' + hash : hash;
+    };
+    ENGINE_PARTS.pathnameChanged = notifyThreadRoute;
     PAGES.chat = function () {
       return pdlView('page.chat');
     };
@@ -1220,6 +1242,16 @@ window.clowderChat = {
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
+    A.newConversation = function () {
+      if (chatPort.threadId === 'default') return go('home', { address: true });
+      newConversationRequested = true;
+      // The host's thread action does not push again when the pathname is already root.
+      if (location.pathname === '/') return notifyThreadRoute();
+      return A.thread({ id: 'default' }).then(function (result) {
+        if (result === false) newConversationRequested = false;
+        return result;
+      });
+    };
     ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
       A[name] = function (d) {
         return chatAction(name, d);

@@ -16,6 +16,11 @@ import { artifactRoundRequestSource } from '@/components/content-review/artifact
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
+import {
+  getThreadIdFromPathname,
+  pushThreadRouteWithHistory,
+  subscribeBrowserThreadRoute,
+} from '@/components/ThreadSidebar/thread-navigation';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { parseThemeManifest } from '../../../../api/src/domains/console-themes/packages';
@@ -3233,6 +3238,418 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  async function closeUxFixture(dom: { window: Window }) {
+    const { window } = dom;
+    // Close after the frame callbacks finish rather than from the middle of jsdom's frame dispatch.
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => setImmediate(resolve)));
+    window.close();
+  }
+
+  it('keeps legacy default-chat navigation on the single home page', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threadId = 'default';
+    });
+    try {
+      w.eval("go('chat-default')");
+      expect(w.location.hash).toBe('#home');
+      expect(w.eval('navDepth(ctPages())')).toBe(1);
+      expect(w.document.querySelector('[data-act="back"]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  function subscribeFixtureThreadAddress(w: Window, publish: (threadId: string) => void) {
+    vi.stubGlobal('window', w);
+    const dispose = subscribeBrowserThreadRoute(() => publish(getThreadIdFromPathname(w.location.pathname)));
+    return () => {
+      dispose();
+      vi.unstubAllGlobals();
+    };
+  }
+
+  it('replaces a kept conversation with a default-bound Home even when the browser path is already root', async () => {
+    const { dom, w, data, port, push } = await boot();
+    let hostThreadId = port.threadId;
+    const release = subscribeFixtureThreadAddress(w, (id) => {
+      hostThreadId = id;
+    });
+    try {
+      expect(w.location.pathname).toBe('/');
+      expect(port.threadId).toBe('pdl-test');
+      expect(w.location.hash).toBe('#chat-pdl-test');
+      const document: Document = w.document;
+      document.querySelector<HTMLButtonElement>('[data-entry="home"]')!.click();
+      expect(hostThreadId).toBe('default');
+      expect(w.eval('S.route')).toBe('chat');
+      data.threadId = port.threadId = hostThreadId;
+      push();
+      const home = document.querySelector('[data-view="cafe.home"]');
+      expect(w.location.hash).toBe('#home');
+      expect(home).not.toBeNull();
+      expect(Boolean(home?.querySelector('[data-act="back"]'))).toBe(false);
+      expect(w.eval('navDepth(ctPages())')).toBe(1);
+    } finally {
+      release();
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('updates the host thread when global navigation replaces the path and reopens the same conversation', async () => {
+    const { dom, w, data, port, push } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (fixture, window) => {
+        const action = fixture.action;
+        fixture.action = (name, args, element) => {
+          if (name === 'thread') {
+            pushThreadRouteWithHistory(args.id, {
+              history: window.history,
+              location: window.location,
+              dispatchEvent: (event) => window.dispatchEvent(new window.Event(event.type)),
+            });
+          }
+          return action(name, args, element);
+        };
+      },
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
+    const release = subscribeFixtureThreadAddress(w, (id) => {
+      if (id !== port.threadId) {
+        data.threadId = port.threadId = id;
+        push();
+      }
+    });
+    try {
+      for (const [open, target] of [
+        ["go('works', { address: true })", 'works'],
+        ["go('memory', { address: true })", 'memory'],
+        ["spaceOpen('settings')", 'members'],
+      ]) {
+        expect(w.location.pathname).toBe('/thread/pdl-test');
+        w.eval(open);
+        await vi.waitFor(() => expect(port.threadId).toBe('default'));
+        expect(w.location.pathname + w.location.hash).toBe('/#' + target);
+        expect(w.eval('S.route')).toBe(target);
+        await w.eval("A.thread({id:'pdl-test'})");
+        expect(port.threadId).toBe('pdl-test');
+        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
+        expect(w.eval('S.route')).toBe('chat');
+      }
+      await w.eval('A.newConversation()');
+      expect(port.threadId).toBe('default');
+      expect(w.location.pathname + w.location.hash).toBe('/#home');
+    } finally {
+      release();
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('opens sidebar search without expanding the sidebar and queries matches only after typing', async () => {
+    const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = vi.fn(async (path, params) =>
+        path === '/api/threads' && params?.q === 'archived'
+          ? {
+              threads: [
+                { id: 'thread_owned_archived', title: 'Archived thread', projectPath: 'C:/work', lastActiveAt: 1 },
+              ],
+            }
+          : get(path, params),
+      );
+    });
+    try {
+      w.clowderChat.pushSidebar({ ...w.eval('sidebarData()'), hasOlderThreads: true, olderThreadCount: 176 });
+      action.mockClear();
+      w.eval('A.searchOpen()');
+      expect(action).not.toHaveBeenCalledWith('sidebarLoadEarlier', expect.anything(), undefined);
+      expect(port.get).not.toHaveBeenCalledWith('/api/threads', expect.objectContaining({ q: expect.anything() }));
+      const input = w.document.querySelector('#nav-q') as HTMLInputElement;
+      input.value = 'archived';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await vi.waitFor(() => expect(w.eval('VM.navFind().items.map((t) => t.title)')).toEqual(['Archived thread']));
+      expect(w.eval('sidebarData().hasOlderThreads')).toBe(true);
+      const result = w.document.querySelector('[data-pop="navFind"] [data-act="thread"]');
+      expect(result?.textContent).toContain('Archived thread');
+      expect(result?.textContent).not.toContain('thread_owned_archived');
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('preserves whole-feature and backlog matches on the folded history search', async () => {
+    const older = { id: 'title-match', title: 'Repair F 00123', projectPath: '/work', lastActiveAt: 5 };
+    const unrelated = { ...older, id: 'longer-number', title: 'Next F1234' };
+    const linked = { ...older, id: 'board-match', title: 'Delivery', backlogItemId: 'card-123', lastActiveAt: 4 };
+    const { dom, w, action, port } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      { sidebarOwner: { preferences: { groups: [] }, labels: [] } },
+      (fixture) => {
+        const get = fixture.get;
+        fixture.get = vi.fn(async (path, params) => {
+          if (path !== '/api/threads') return get(path, params);
+          if (params?.backlogItemIds === 'card-123') return { threads: [linked] };
+          return { threads: params?.q === '123' ? [older, unrelated] : [unrelated] };
+        });
+      },
+      {},
+      { board: { items: [{ id: 'card-123', title: 'Original planning item', tags: ['F00123'] }] } },
+    );
+    try {
+      const snapshot = w.eval('sidebarData()');
+      const recent = snapshot.threads[0];
+      w.clowderChat.pushSidebar({
+        ...snapshot,
+        threads: Array.from({ length: 32 }, (_, i) => ({ ...recent, id: 'recent-' + i })),
+        hasOlderThreads: true,
+        olderThreadCount: 176,
+      });
+      action.mockClear();
+      w.eval('A.searchOpen()');
+      const input = w.document.querySelector('#nav-q') as HTMLInputElement;
+      input.value = 'F123';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await vi.waitFor(() =>
+        expect(w.eval('VM.navFind().items.map((t) => t.id)')).toEqual(['title-match', 'board-match']),
+      );
+      expect(port.get).toHaveBeenCalledWith('/api/threads', { view: 'sidebar', q: '123' }, expect.anything());
+      expect(port.get).toHaveBeenCalledWith(
+        '/api/threads',
+        { view: 'sidebar', backlogItemIds: 'card-123' },
+        expect.anything(),
+      );
+      await w.eval('A.cafeSearchOrg()');
+      expect(w.eval('CS.modal.sel')).toEqual({ 'title-match': true, 'board-match': true });
+      expect(action).not.toHaveBeenCalledWith('sidebarLoadEarlier', expect.anything(), undefined);
+      expect(w.eval('sidebarData().threads.length')).toBe(32);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('closes the inbox when moving to another main page', async () => {
+    const { dom, w } = await boot();
+    try {
+      w.eval('A.inboxToggle()');
+      expect(w.eval('S.inboxOpen')).toBe(true);
+      w.eval("go('works', { address: true })");
+      expect(w.eval('S.inboxOpen')).toBe(false);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  const preferencesPath = '/api/config/console-themes';
+  const themePackPath = '/api/console-themes/packages/test-overlay';
+  const configurePanelTheme = (port: FixtureApi) => {
+    const get = port.get;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (pathname === themePackPath)
+        return { ...((await get(pathname, params)) as object), pdl: { layout: { shellHeader: 'panels.topbar' } } };
+      return get(pathname, params);
+    };
+  };
+
+  it('keeps the opt-in panel switches symmetric and publishes a global address', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      configurePanelTheme,
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
+    try {
+      const document: Document = w.document;
+      const container = () => document.querySelector('.app > .app-topbar')!;
+      const left = () => container().querySelector<HTMLButtonElement>('[data-act="topbarToggleNav"]')!;
+      const right = () => container().querySelector<HTMLButtonElement>('[data-act="topbarToggleWorkbench"]')!;
+      expect(left().getAttribute('aria-pressed')).toBe('true');
+      expect(right().getAttribute('aria-pressed')).toBe('false');
+      expect(document.querySelectorAll('[data-act="topbarToggleNav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-act="topbarToggleWorkbench"]')).toHaveLength(1);
+      left().click();
+      right().click();
+      await w.__settled();
+      expect(left().getAttribute('aria-pressed')).toBe('false');
+      expect(right().getAttribute('aria-pressed')).toBe('true');
+      w.eval('window.innerWidth = 840');
+      left().click();
+      await w.__settled();
+      expect(left().getAttribute('aria-pressed')).toBe('true');
+      expect(document.querySelector('.app')?.classList.contains('nav-open')).toBe(true);
+      expect(w.eval("ENGINE_PARTS.mainPage('members')")).toBe(true);
+      w.eval("go('works', { address: true })");
+      expect(w.location.pathname + w.location.hash).toBe('/#works');
+      w.eval("go('memory', { address: true })");
+      expect(w.location.pathname + w.location.hash).toBe('/#memory');
+      w.eval("spaceOpen('settings')");
+      expect(w.location.pathname + w.location.hash).toBe('/#members');
+      expect(w.eval("ENGINE_PARTS.mainPage('work')")).toBe(false);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('does not enable the shell header in a theme without the opt-in', async () => {
+    const { dom, w, errors } = await boot(
+      undefined,
+      (data) => {
+        data.threadId = 'default';
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (pathname, params) =>
+          pathname === preferencesPath
+            ? { themes: { active: 'pkg:test-overlay', customs: [] } }
+            : get(pathname, params);
+      },
+    );
+    try {
+      w.eval("go('home')");
+      expect(w.eval('PACK_LOADED')).toBe('test-overlay');
+      expect(w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(0);
+      expect(w.document.querySelector('[data-view="cafe.home"] .nav-toggle')).not.toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('restores the default panel controls after uninstalling the opt-in theme', async () => {
+    let active = 'pkg:test-overlay';
+    let installed = true;
+    const readTheme = vi.fn();
+    const open = () =>
+      boot(
+        undefined,
+        undefined,
+        undefined,
+        {},
+        (port) => {
+          configurePanelTheme(port);
+          const { get, post } = port;
+          port.get = async (pathname, params) => {
+            if (pathname === preferencesPath) return { themes: { active, customs: [] } };
+            if (pathname === themePackPath) readTheme();
+            if (pathname === '/api/console-themes/packages' && !installed)
+              return { packages: (await builtinThemes.list()).filter((pack) => pack.id !== 'test-overlay') };
+            return get(pathname, params);
+          };
+          port.post = async (pathname, params, body) => {
+            if (pathname === themePackPath && params.method === 'DELETE') installed = false;
+            else if (pathname === preferencesPath) active = (body as { themes: { active: string } }).themes.active;
+            else return post(pathname, params, body);
+          };
+        },
+        {},
+        ownerData(),
+        'thread/pdl-test',
+      );
+
+    const optedIn = await open();
+    const reload = vi.fn();
+    optedIn.dom.virtualConsole.removeAllListeners('jsdomError');
+    optedIn.dom.virtualConsole.on('jsdomError', reload);
+    try {
+      expect(optedIn.w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(1);
+      expect(optedIn.w.eval('PACK_LOADED')).toBe('test-overlay');
+      await optedIn.w.eval("ENT.themePack.remove(PACK_LIST.find((pack) => pack.id === 'test-overlay'))");
+      await optedIn.w.eval('THEMES_WRITE');
+      expect(installed).toBe(false);
+      expect(active).toBe('sys:1');
+      expect(reload).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: 'Not implemented: navigation to another Document' }),
+      );
+      expect(optedIn.errors).not.toHaveBeenCalled();
+    } finally {
+      await closeUxFixture(optedIn.dom);
+    }
+
+    // Uninstall reloads the real console with the saved default selection. JSDOM emulates that with a fresh document.
+    const { dom, w, errors } = await open();
+    try {
+      expect(w.eval('PDL_THEME.id')).toBe('default');
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(readTheme).toHaveBeenCalledTimes(1);
+      expect(w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(0);
+      expect(w.document.querySelector('.main-col .nav-toggle[data-path="s.navOpen"]')).not.toBeNull();
+      expect(w.document.querySelector('.rt-handle[data-act="wsReopen"]')).not.toBeNull();
+      expect(w.eval("rtCfg('panel').stripe.pinned")).toBe(true);
+      w.eval("pathSet('cs.navHidden', true); render(true)");
+      expect(w.document.querySelector('.main-col .cafe-expand[data-path="cs.navHidden"]')).not.toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('shows authorized project suggestions as registered-root actions and keeps link management scoped', async () => {
+    const bench = fixtureWorkbenchSource();
+    const { dom, w, action } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      undefined,
+      {},
+      {
+        workbench: {
+          ...bench,
+          workspace: {
+            ...bench.workspace,
+            worktreeId: 'worktree',
+            worktrees: [
+              { id: 'worktree', root: 'C:/projects/current-project', sourceKind: 'worktree' },
+              { id: 'connected', root: 'C:/connected', sourceKind: 'linked', removable: true },
+            ],
+            projectRoots: [
+              { id: 'worktree', root: 'C:/projects/current-project', sourceKind: 'worktree' },
+              { id: 'suggestion', root: 'C:/projects/other', sourceKind: 'project' },
+              { id: 'connected', root: 'C:/connected', sourceKind: 'linked', removable: true },
+            ],
+          },
+        },
+      },
+    );
+    try {
+      const model = () => w.eval('VM.files()');
+      expect(model().removableRoots.map((root: { id: string }) => root.id)).toEqual(['connected']);
+      expect(model().rootLabel).toBe('current-project');
+      w.eval("A.wsTool({k:'files'})");
+      const trigger = w.document.querySelector('#workspace-roots button.target[data-menu]');
+      expect(trigger?.textContent).toBe('current-project');
+      expect(trigger?.getAttribute('data-tip')).toBe('C:/projects/current-project');
+      trigger.click();
+      const choose = w.document.querySelector('[data-act="wsRootChoose"][data-id="suggestion"]');
+      expect(Boolean(choose)).toBe(true);
+      expect(Boolean(w.document.querySelector('[data-act="wsRootBrowse"]'))).toBe(true);
+      choose.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'workspaceRootSelect',
+          { id: 'suggestion', root: 'C:/projects/other' },
+          undefined,
+        ),
+      );
+      await w.eval("A.wsRootRemove({id:'connected'})");
+      expect(action).toHaveBeenCalledWith('workspaceRootRemove', { id: 'connected' }, undefined);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('submits the selected inbox decisions through their existing native writer without local history mutations', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
@@ -10192,7 +10609,7 @@ it('keeps display-math delimiters literal inside a streamed code fence', async (
   const { dom, w, data, push } = await boot();
   try {
     const open = '```text\nintro\n$$\nx + y\n$$\n';
-    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const body = (): Element | null => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
     data.messages[1] = { ...data.messages[1], content: open, isStreaming: true };
     push();
     await w.__settled();

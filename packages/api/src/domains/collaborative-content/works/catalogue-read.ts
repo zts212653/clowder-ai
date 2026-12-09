@@ -38,6 +38,7 @@ export async function withWorkCatalogueRead<T>(
   const timing = createWorkCatalogueReadTiming(observer);
   let outcome: 'success' | 'failed' = 'failed';
   const catalogues = new Map<string | undefined, Promise<RetainedMediaHead[]>>();
+  const participating = new Set<string | undefined>();
   const catalogueFor = (threadId?: string) => {
     let catalogue = catalogues.get(threadId);
     if (!catalogue) {
@@ -75,6 +76,7 @@ export async function withWorkCatalogueRead<T>(
         ),
       );
       const candidates = heads.filter((head) => visible.has(head.contentRef) && head.committedBy.kind === 'cat');
+      candidates.forEach((head) => participating.add(head.publicationScope.threadId));
       if (candidates.some((head) => !Number.isFinite(Date.parse(head.committedAt))))
         throw new MediaOwnerError('media_unavailable');
       candidates.sort(
@@ -100,6 +102,7 @@ export async function withWorkCatalogueRead<T>(
       await timing.measure('admission', () => deps.authorize({ principal, permission: 'read' }));
       timing.counts.pages++;
       const heads = await catalogueFor(threadFilter);
+      participating.add(threadFilter);
       const visible = await timing.measure('visibility', () => visibleHeads(deps, heads, principal, threadFilter));
       const snapshot = `sha256:${createHash('sha256').update(JSON.stringify(visible)).digest('hex')}`;
       if ((after && !expectedSnapshot) || (expectedSnapshot && expectedSnapshot !== snapshot))
@@ -120,13 +123,23 @@ export async function withWorkCatalogueRead<T>(
   };
   try {
     const result = await consume(reader);
-    for (const [threadId, catalogue] of catalogues) {
-      if (
-        JSON.stringify(await catalogue) !==
-        JSON.stringify(await timing.measure('manifestValidation', () => readHeads(deps.owner, ownerUserId, threadId)))
-      )
-        throw new MediaOwnerError('publication_changed');
-    }
+    const pending = participating.values();
+    const validation = await Promise.allSettled(
+      Array.from({ length: Math.min(4, participating.size) }, async () => {
+        for (const threadId of pending) {
+          if (
+            JSON.stringify(await catalogueFor(threadId)) !==
+            JSON.stringify(
+              await timing.measure('manifestValidation', () => readHeads(deps.owner, ownerUserId, threadId)),
+            )
+          )
+            throw new MediaOwnerError('publication_changed');
+        }
+      }),
+    );
+    validation.forEach((result) => {
+      if (result.status === 'rejected') throw result.reason;
+    });
     await timing.measure('finalAuthorization', async () => {
       for (const { principal, scope } of returned) await deps.authorize({ principal, permission: 'read', scope });
     });

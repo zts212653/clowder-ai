@@ -65,6 +65,7 @@
   },
   "chat": {
     "sidebar": {
+      "searchFailed": "无法搜索更早的对话",
       "tip": "切换对话的分组方式",
       "tagFilter": "标签 · {0}",
       "expandProjects": "展开全部项目",
@@ -86,9 +87,11 @@
         "collapseSidebar": "收起侧栏"
       },
       "grouping": {
+        "unnamed": "未命名分组",
         "group": "分组方式"
       },
       "tags": {
+        "search": "搜索标签",
         "unclassifiedCount": "未分类 ({0})",
         "manageTags": "管理标签…"
       },
