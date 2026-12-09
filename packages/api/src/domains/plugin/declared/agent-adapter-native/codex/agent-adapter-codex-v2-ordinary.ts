@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, runtimeProviderInteractionRequestSchema, type SessionRecord } from '@cat-cafe/shared';
-import { z } from 'zod';
 import {
   invocationPluginMcpHttpPaths,
   recordInvocationPluginMcpIssue,
@@ -13,7 +12,7 @@ import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-l
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-accounts/codex-ordinary-native-profile.js';
-import { loadMcpClient, loadMcpHttp } from '../../../../../utils/lazy-mcp-sdk.js';
+import { loadMcpClient, loadMcpHttp, loadMcpTypes } from '../../../../../utils/lazy-mcp-sdk.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
@@ -31,7 +30,6 @@ import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
-import { validateMcpToolsSchema } from '../../mcp-schema-admission.js';
 import {
   codexV2OAuthNativeId,
   codexV2OAuthReceipt,
@@ -308,44 +306,33 @@ export async function planOrdinaryCodexProcess(
           headers['x-invocation-id'] !== scope.execution.invocationId ||
           !headers['x-callback-token'] ||
           (isPlugin
-            ? target.pathname + target.search !== pluginPath ||
-              !/^\/api\/plugin-mcp\/[^/?#]+\/[^/?#]+\?shared=1&activation=[A-Za-z0-9-]+$/.test(pluginPath)
+            ? target.pathname + target.search !== pluginPath
             : target.pathname !== '/api/member-mcp/mcp' || target.searchParams.get('shared') !== '1')
         )
           rejected('MCP server is outside the admitted Host gateway');
-        const mcpSignal = AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]);
+        const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]), timeout: mcpTimeoutMs };
         const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
         const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
         const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
         try {
-          try {
-            await client.connect(transport, { signal: mcpSignal, timeout: mcpTimeoutMs });
-            const page = isPlugin
-              ? validateMcpToolsSchema(
-                  await client.request({ method: 'tools/list' }, z.unknown(), {
-                    signal: mcpSignal,
-                    timeout: mcpTimeoutMs,
-                  }),
-                )
-              : await client.listTools(undefined, { signal: mcpSignal, timeout: mcpTimeoutMs });
-            if (!page || page.nextCursor) {
-              if (!isPlugin) rejected('ordinary MCP inventory exceeds the current grant');
-              disabledPluginNames.add(name);
-              recordInvocationPluginMcpIssue(name, page ? 'plugin_activation_unavailable' : 'tool_schema_invalid');
-              return undefined;
-            }
-            if (isPlugin && !page.tools.length) {
-              disabledPluginNames.add(name);
-              recordInvocationPluginMcpIssue(name, 'plugin_activation_unavailable');
-              return undefined;
-            }
-            return { name, approvalMode: 'approve' as const, toolNames: page.tools.map(({ name }) => name) };
-          } catch (error) {
-            if (!isPlugin || signal.aborted) throw error;
+          await client.connect(transport, options);
+          const page = await client.listTools(undefined, options);
+          if (page.nextCursor) rejected('ordinary MCP inventory exceeds the current grant');
+          if (isPlugin && !page.tools.length) {
             disabledPluginNames.add(name);
-            recordInvocationPluginMcpIssue(name, 'plugin_activation_unavailable');
             return undefined;
           }
+          return { name, approvalMode: 'approve' as const, toolNames: page.tools.map(({ name }) => name) };
+        } catch (error) {
+          if (!isPlugin || signal.aborted) throw error;
+          const { McpError, ErrorCode } = await loadMcpTypes();
+          disabledPluginNames.add(name);
+          const invalidSchema =
+            error instanceof McpError &&
+            error.code === ErrorCode.InternalError &&
+            error.message === 'MCP error -32603: Plugin MCP tool schema invalid';
+          recordInvocationPluginMcpIssue(name, invalidSchema ? 'tool_schema_invalid' : 'plugin_activation_unavailable');
+          return undefined;
         } finally {
           await client.close().catch((error: unknown) => {
             if (!isPlugin) throw error;

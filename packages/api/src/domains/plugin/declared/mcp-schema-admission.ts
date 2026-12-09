@@ -1,24 +1,33 @@
+import { createRequire } from 'node:module';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
+import { Ajv } from 'ajv';
+import type { FormatsPlugin } from 'ajv-formats';
 import { z } from 'zod';
 import type { SharedMcpFactory } from './shared-mcp-factory.js';
+
+const addFormats = createRequire(import.meta.url)('ajv-formats') as FormatsPlugin;
+const ajv = new Ajv({ strict: false, validateSchema: false, allErrors: true, addUsedSchema: false });
+addFormats(ajv);
+const validator = new AjvJsonSchemaValidator(ajv);
 
 export function validateMcpToolsSchema(page: unknown) {
   const parsed = ListToolsResultSchema.safeParse(page);
   if (!parsed.success) return undefined;
-  const validator = new AjvJsonSchemaValidator();
-  const invalid = parsed.data.tools.some((tool) => {
-    try {
-      validator.getValidator(tool.inputSchema);
-      if (tool.outputSchema) validator.getValidator(tool.outputSchema);
-      return false;
-    } catch {
-      return true;
-    }
-  });
-  return invalid ? undefined : parsed.data;
+  try {
+    parsed.data.tools.forEach(({ inputSchema, outputSchema }) => {
+      validator.getValidator(inputSchema);
+      if (outputSchema) validator.getValidator(outputSchema);
+    });
+    return parsed.data;
+  } catch {
+    return undefined;
+  } finally {
+    // Release this page's compiled schemas while keeping Ajv's built-in schemas.
+    ajv.removeSchema();
+  }
 }
 
 /** Read definitions at the existing activation boundary, without a business-action client. */

@@ -23,6 +23,11 @@ export function guardPluginToolsListTransport(transport: Transport): Transport {
   const listRequestIds = new Set<RequestId>();
   return new Proxy(transport, {
     get(target, property) {
+      if (property === 'close')
+        return () => {
+          listRequestIds.clear();
+          return target.close();
+        };
       if (property === 'send')
         return async (message: JSONRPCMessage, options?: TransportSendOptions) => {
           if (

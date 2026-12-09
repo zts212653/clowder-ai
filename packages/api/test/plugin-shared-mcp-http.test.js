@@ -77,29 +77,30 @@ test('a Collective installation without a binding projection keeps shared HTTP a
   assert.equal(f.calls.length, 1);
 });
 
-test('dynamic tools/list schemas fail closed at the shared HTTP boundary', async (t) => {
+test('dynamic tools/list rejects malformed input and output schemas with reused IDs', async (t) => {
   const dynamic = (client) => {
     const tools = new Server({ name: 'dynamic-fixture', version: '1' }, { capabilities: { tools: {} } });
     tools.setRequestHandler(ListToolsRequestSchema, async () => client.invoke('fixture.tools.list', {}));
     return tools;
   };
-  const f = await sharedPluginFixture('fixture', { ordinary: dynamic }, async () => ({
-    tools: [
-      {
-        name: 'invalid',
-        inputSchema: { type: 'object', properties: { value: { type: 'string', pattern: '[' } } },
-      },
-    ],
-  }));
+  const schema = { $id: 'urn:fixture:tool-schema', type: 'object' };
+  const valid = { name: 'fixture_tool', inputSchema: schema };
+  let tool = valid;
+  const f = await sharedPluginFixture('fixture', { ordinary: dynamic }, async () => ({ tools: [tool] }));
   t.after(() => f.close());
   const path = await f.path();
-  const response = await f.rpc('a', path, 'tools/list');
-  assert.equal(response.status, 200);
-  assert.equal(response.body.error?.code, -32603);
-  assert.equal(response.body.result, undefined);
+  assert.deepEqual((await f.rpc('a', path, 'tools/list')).body.result.tools, [valid]);
+  const malformed = { ...schema, properties: { value: { type: 'string', pattern: '[' } } };
+  for (const field of ['inputSchema', 'outputSchema']) {
+    tool = { ...valid, [field]: malformed };
+    const response = await f.rpc('a', path, 'tools/list');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.error, { code: -32603, message: 'Plugin MCP tool schema invalid' });
+    assert.equal(response.body.result, undefined);
+  }
 });
 
-test('a same-ID server request cannot consume the dynamic tools/list response guard', async () => {
+test('the dynamic tools/list guard preserves same-ID response tracking and resets it on close', async () => {
   const outgoing = [];
   const transport = guardPluginToolsListTransport({
     start: async () => {},
@@ -123,6 +124,14 @@ test('a same-ID server request cannot consume the dynamic tools/list response gu
   });
   assert.equal(outgoing[0].method, 'sampling/createMessage');
   assert.equal(outgoing[1].error.code, -32603);
+
+  transport.onmessage({ jsonrpc: '2.0', id: 'pending-list', method: 'tools/list' });
+  await transport.close();
+  await transport.start();
+  transport.onmessage({ jsonrpc: '2.0', id: 'pending-list', method: 'tools/call' });
+  const callResponse = { jsonrpc: '2.0', id: 'pending-list', result: { content: [] } };
+  await transport.send(callResponse);
+  assert.equal(outgoing[2], callResponse);
 });
 
 test('HTTP uses canonical member grants, independent callers/projects, and contribution-owned tools', async () => {

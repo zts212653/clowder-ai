@@ -171,7 +171,6 @@ async function ordinaryPluginFixture(t, fault = '') {
   const { randomUUID } = await import('node:crypto');
   const { mkdir } = await import('node:fs/promises');
   const { createServer } = await import('node:http');
-  const { dirname, resolve } = await import('node:path');
   const { captureCodexOrdinaryNativeProfile } = await import(
     '../src/config/native-accounts/codex-ordinary-native-profile.js'
   );
@@ -182,10 +181,7 @@ async function ordinaryPluginFixture(t, fault = '') {
   const { invocationPluginMcpIssues, withInvocationPluginMcpView } = await import(
     '../src/config/capabilities/invocation-plugin-mcp-view.js'
   );
-  const verifyRoot = resolve('../../.tmp-verify');
-  await mkdir(verifyRoot, { recursive: true });
-  const root = await mkdtemp(join(verifyRoot, 'ordinary-plugin-mcp-'));
-  assert.equal(dirname(root), verifyRoot);
+  const root = await mkdtemp(join(tmpdir(), 'ordinary-plugin-mcp-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, '.codex');
   await mkdir(home);
@@ -218,6 +214,14 @@ async function ordinaryPluginFixture(t, fault = '') {
       if (fault === '401' || fault === '500') return res.writeHead(Number(fault)).end();
       if (fault === 'timeout') return;
       if (fault === 'unreachable') return req.socket.destroy();
+      if (fault === 'schema' || fault === 'internal')
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            error: { code: -32603, message: fault === 'schema' ? 'Plugin MCP tool schema invalid' : 'Internal error' },
+          }),
+        );
     }
     if (body.method === 'tools/list' && !optional && fault === 'member') return res.writeHead(500).end();
     const tool = { name: optional ? 'fixture_tool' : 'member_tool', inputSchema: { type: 'object' } };
@@ -232,17 +236,7 @@ async function ordinaryPluginFixture(t, fault = '') {
           ? { content: [{ type: 'text', text: JSON.stringify(body.params.arguments) }] }
           : optional && fault === 'empty'
             ? { tools: [] }
-            : optional && fault === 'schema'
-              ? {
-                  tools: [{ ...tool, inputSchema: { type: 'object', properties: { value: { type: 'unsupported' } } } }],
-                }
-              : optional && fault === 'output-schema'
-                ? {
-                    tools: [
-                      { ...tool, outputSchema: { type: 'object', properties: { value: { type: 'unsupported' } } } },
-                    ],
-                  }
-                : { tools: [tool], ...(optional && fault === 'pagination' ? { nextCursor: 'another-page' } : {}) };
+            : { tools: [tool], ...(optional && fault === 'pagination' ? { nextCursor: 'another-page' } : {}) };
     res
       .writeHead(200, { 'Content-Type': 'application/json' })
       .end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
@@ -360,7 +354,7 @@ test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps
 });
 
 test('optional plugin inventory failures disable only that plugin while the member gateway starts', async (t) => {
-  for (const fault of ['401', '500', 'unreachable', 'empty', 'schema', 'output-schema', 'pagination', 'timeout']) {
+  for (const fault of ['401', '500', 'unreachable', 'empty', 'schema', 'internal', 'pagination', 'timeout']) {
     await t.test(fault, async (t) => {
       const fixture = await ordinaryPluginFixture(t, fault);
       const { codexConfigObjectFromArgs } = await import(
@@ -375,14 +369,9 @@ test('optional plugin inventory failures disable only that plugin while the memb
         args: ['disabled-shim'],
         enabled: false,
       });
-      assert.deepEqual(issues, [
-        {
-          pluginId: fixture.pluginId,
-          capabilityId: fixture.capabilityId,
-          reasonCode:
-            fault === 'schema' || fault === 'output-schema' ? 'tool_schema_invalid' : 'plugin_activation_unavailable',
-        },
-      ]);
+      const { pluginId, capabilityId } = fixture;
+      const reasonCode = fault === 'schema' ? 'tool_schema_invalid' : 'plugin_activation_unavailable';
+      assert.deepEqual(issues, fault === 'empty' ? [] : [{ pluginId, capabilityId, reasonCode }]);
       assert.equal(
         fixture.calls.filter(({ path, method }) => path === fixture.sharedHttpPath && method === 'tools/list').length,
         1,
