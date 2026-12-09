@@ -34,8 +34,10 @@ const MISSING_WORKSPACE_LINK_LIMIT = 1_024;
 const missingWorkspaceLinks = new Map<string, number>();
 const RECENT_WORKS_VIEW_TTL_MS = 5_000;
 const RECENT_WORKS_VIEW_LIMIT = 128;
-type RecentWorksView = GlobalArtifactsResponse & { complete: boolean; historyPending?: true };
-const recentWorksViews = new Map<string, { userId: string; expiresAt: number; value: RecentWorksView }>();
+const recentWorkScans = new Map<
+  string,
+  { userId: string; source: IMessageStore; expiresAt: number; value: RecentGlobalWorkScanResult }
+>();
 const threadSources = new WeakMap<IThreadStore, number>();
 let nextThreadSource = 0;
 let linkGeneration = 0;
@@ -44,11 +46,11 @@ let viewGeneration = 0;
 export function invalidateRecentWorksViewCache(userId?: string): void {
   viewGeneration += 1;
   if (!userId) {
-    recentWorksViews.clear();
+    recentWorkScans.clear();
     return;
   }
-  for (const [key, entry] of recentWorksViews) {
-    if (entry.userId === userId) recentWorksViews.delete(key);
+  for (const [key, entry] of recentWorkScans) {
+    if (entry.userId === userId) recentWorkScans.delete(key);
   }
 }
 
@@ -144,42 +146,6 @@ export async function readRecentWorksView(
     invalidateRecentWorksViewCache();
   }
   const startedAtGeneration = viewGeneration;
-  let threadSource = threadSources.get(input.threadStore);
-  if (threadSource === undefined) {
-    threadSource = ++nextThreadSource;
-    threadSources.set(input.threadStore, threadSource);
-  }
-  const key = JSON.stringify([threadSource, input.userId, input.projectId, input.limit]);
-  const cached = input.cacheView ? recentWorksViews.get(key) : undefined;
-  if (cached && cached.expiresAt > Date.now()) {
-    recentWorksViews.delete(key);
-    recentWorksViews.set(key, cached);
-    return { ...cached.value, artifacts: [...cached.value.artifacts] };
-  }
-  if (cached) recentWorksViews.delete(key);
-  const result = await readRecentWorksViewUncached(input);
-  if (
-    input.cacheView &&
-    !result.historyPending &&
-    viewGeneration === startedAtGeneration &&
-    workspaceLinkArtifactGeneration() === currentLinkGeneration
-  ) {
-    if (recentWorksViews.size >= RECENT_WORKS_VIEW_LIMIT) {
-      const oldest = recentWorksViews.keys().next();
-      if (!oldest.done) recentWorksViews.delete(oldest.value);
-    }
-    recentWorksViews.set(key, {
-      userId: input.userId,
-      expiresAt: Date.now() + RECENT_WORKS_VIEW_TTL_MS,
-      value: result,
-    });
-  }
-  return result;
-}
-
-async function readRecentWorksViewUncached(
-  input: RecentWorksViewInput,
-): Promise<GlobalArtifactsResponse & { complete: boolean; historyPending?: true }> {
   const started = performance.now();
   const initialGitProbes = gitWorktreeProbeCount();
   const timing = {
@@ -238,9 +204,53 @@ async function readRecentWorksViewUncached(
   const scanInput = { userId: input.userId, threadTitles, readLinked };
   const initialScan = measure('recentScanMs', async () => {
     if (!input.messageStore) return;
-    return input.projectId === undefined
+    // Cache only message discovery. Each request still checks canonical Work manifests,
+    // accepted file receipts and lineage against their current owners.
+    let threadSource = threadSources.get(input.threadStore);
+    if (threadSource === undefined) {
+      threadSource = ++nextThreadSource;
+      threadSources.set(input.threadStore, threadSource);
+    }
+    const key = JSON.stringify([
+      threadSource,
+      input.userId,
+      input.projectId,
+      input.limit,
+      Boolean(readLinked),
+      [...threadTitles],
+    ]);
+    const cached = input.cacheView ? recentWorkScans.get(key) : undefined;
+    if (cached) {
+      recentWorkScans.delete(key);
+      if (cached.source === input.messageStore && cached.expiresAt > Date.now()) {
+        recentWorkScans.set(key, cached);
+        return cached.value;
+      }
+    }
+    const scan = await (input.projectId === undefined
       ? collectRecentGlobalWorkCandidates({ ...scanInput, store: input.messageStore, limit: input.limit })
-      : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore });
+      : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore }));
+    if (
+      input.cacheView &&
+      scan.complete &&
+      viewGeneration === startedAtGeneration &&
+      workspaceLinkArtifactGeneration() === currentLinkGeneration
+    ) {
+      if (recentWorkScans.size >= RECENT_WORKS_VIEW_LIMIT) {
+        const oldest = recentWorkScans.keys().next();
+        if (!oldest.done) recentWorkScans.delete(oldest.value);
+      }
+      recentWorkScans.set(key, {
+        userId: input.userId,
+        source: input.messageStore,
+        expiresAt: Date.now() + RECENT_WORKS_VIEW_TTL_MS,
+        value: {
+          ...scan,
+          messages: scan.messages.filter((message) => message.extra?.systemKind === 'content_modification_receipt'),
+        },
+      });
+    }
+    return scan;
   }).catch(() => undefined);
   const availability = checkRecentWorksAvailability();
   // Expand the top window when family collapse leaves too few cards or a selected revision is stale.
