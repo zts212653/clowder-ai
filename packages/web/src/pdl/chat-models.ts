@@ -929,6 +929,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           : null,
         actsCtx: {
           mid: message.id,
+          threadId: data.threadId,
+          messageId: message.id,
+          blockId: work?.blockId,
           i,
           copy: message.content,
           fromMember: from.kind === 'agent',

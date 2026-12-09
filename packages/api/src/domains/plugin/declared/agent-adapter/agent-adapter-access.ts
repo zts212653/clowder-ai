@@ -1,4 +1,6 @@
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
+import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterNativeRuntime,
   agentAdapterLocalSessionListSchema,
@@ -25,12 +27,15 @@ import {
   agentAdapterActionName,
   agentAdapterEntries,
 } from './agent-adapter-contract.js';
+import type { IsolatedAgentAdapterLauncher } from './agent-adapter-isolated-text.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterV2SessionProvider,
 } from './agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
+import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
+import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export type Ref = { pluginId: string; contributionId: string };
 
@@ -115,6 +120,8 @@ export function createAgentAdapterV2Access(
   >,
   resolveTransport?: ResolveAgentAdapterV2Transport,
   createNativeSession?: typeof createUnifiedSessionGrant,
+  launchIsolatedText?: IsolatedAgentAdapterLauncher,
+  isolatedTextProjectRoot?: string,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
@@ -304,6 +311,16 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
+        const isolatedAuth = capabilities?.isolatedTextAuth;
+        const getIsolatedAccount =
+          isolatedAuth && isolatedTextProjectRoot && 'clientId' in entry && isVerifiedAgentArchive(admission, entry)
+            ? (catId: string) => {
+                const role = catRegistry.tryGet(catId)?.config;
+                return role?.clientId === entry.clientId
+                  ? resolveIsolatedTextAccount(isolatedTextProjectRoot, role, isolatedAuth.protocol)
+                  : undefined;
+              }
+            : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -407,6 +424,53 @@ export function createAgentAdapterV2Access(
               },
             };
             const registeredProvider = Object.assign(provider, {
+              ...(launchIsolatedText &&
+              capabilities?.isolatedText === true &&
+              entry.operations.includes('runIsolatedText')
+                ? {
+                    prepareIsolatedText: (): ReturnType<
+                      NonNullable<HostSessionImplementation['prepareIsolatedText']>
+                    > => {
+                      if (lifetime.aborted || discoveryLifetime.signal.aborted) return undefined;
+                      let account: ReturnType<typeof resolveIsolatedTextAccount>;
+                      try {
+                        assertPortableMemberAccess(catId, ref);
+                        account = getIsolatedAccount?.(catId);
+                        if (isolatedAuth && !account) return undefined;
+                      } catch {
+                        return undefined;
+                      }
+                      const action = agentAdapterActionName(declaration, entry, 'runIsolatedText');
+                      return async (text, { signal: requested, assertCurrent }) => {
+                        const signal = AbortSignal.any([lifetime, discoveryLifetime.signal, requested]);
+                        const admitted = await active(ref);
+                        if (!admitted || admitted.lifetime !== lifetime) return undefined;
+                        const assertLaunchCurrent = async () => {
+                          signal.throwIfAborted();
+                          await assertCurrent();
+                          assertPortableMemberAccess(catId, ref);
+                          if (getIsolatedAccount && !isDeepStrictEqual(getIsolatedAccount(catId), account))
+                            throw new HostProviderLaunchRejected('Isolated adapter account changed');
+                          const current = await active(ref);
+                          if (
+                            current?.lifetime !== lifetime ||
+                            current.instance.lifecycleRevision !== admitted.instance.lifecycleRevision
+                          )
+                            throw new HostProviderLaunchRejected('Isolated adapter activation changed');
+                          signal.throwIfAborted();
+                        };
+                        return launchIsolatedText(
+                          admission.packageRecord,
+                          action,
+                          text,
+                          signal,
+                          assertLaunchCurrent,
+                          account,
+                        );
+                      };
+                    },
+                  }
+                : {}),
               mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
               nativeControl: nativeControlPorts(
                 entry.operations,

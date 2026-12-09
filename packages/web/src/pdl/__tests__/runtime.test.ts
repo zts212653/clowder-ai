@@ -1088,11 +1088,13 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       w.eval(`
         PDL_VIEWS['test.guarded']={plugin:'test-guard',type:'frame'};
+        S.plugins['test-guard']={installed:true,on:true};
         PDL_PLUGIN_REQ['test-guard']={frame:{path:'frame'}};
-        pushProjectData({'plugin:test-guard/frame':{load:'',value:{html:'<p>Draft</p>'}}});
+        pushProjectData({'plugin:test-guard/frame/test.guarded':{load:'',value:{html:'<p>Draft</p>'}}});
       `);
       const frame = w.document.createElement('iframe');
       frame.dataset.frameKey = 'test.guarded';
+      frame.srcdoc = '<p>Draft</p>';
       const region = w.document.createElement('div');
       region.append(frame);
       w.document.body.append(region);
@@ -1101,7 +1103,9 @@ describe('unmodified runtime and project chat bindings', () => {
       const nonce = w.eval("VM.pluginFrame('test-guard',{request:'frame'},{},'test.guarded').name");
       const message = (type: string, value?: boolean) => {
         w.testMessage = { channel: 'clowder-plugin-ui/v1', nonce, type, value, requestId: 1 };
-        w.eval('A.pluginFrameMessage(window.testMessage,window.testFrame)');
+        w.eval(
+          "A.pluginFrameMessage(window.testMessage,window.testFrame,{origin:'null',source:window.testFrame.contentWindow})",
+        );
       };
       const ask = () => w.eval('LEAVE_ASK[LEAVE_ASK.length-1]([window.testRegion])');
       message('close.guard', true);
@@ -5017,6 +5021,38 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens a declared plugin frame from a route and reads its declared request', async () => {
+    const pluginId = 'dev.frame-projection';
+    const route = 'frame-projection';
+    const view = { type: 'frame', route, src: { request: 'document' } };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins')
+          return {
+            plugins: [{ pluginId, displayName: 'Projection', artifact: 'installed', intent: 'enabled', actions: {} }],
+          };
+        if (path === `/api/plugin-manager/pdl/${pluginId}/index`)
+          return { fragment: { views: { 'projection.frame': view } } };
+        if (path === `/api/plugin-manager/pdl/${pluginId}`)
+          return { views: { 'projection.frame': view }, requests: { document: { path: 'document' } } };
+        if (path === `/api/plugins/${pluginId}/document`) return { html: '<p>Declared projection</p>' };
+        return original(path, params);
+      };
+    });
+    try {
+      await vi.waitFor(() => expect(w.eval("!!PDL_VIEWS['projection.frame']")).toBe(true));
+      w.eval(`go('${route}')`);
+      const lookup = () => w.document.querySelector('iframe[data-frame-key="projection.frame"]');
+      await vi.waitFor(() => expect(lookup()?.getAttribute('srcdoc') ?? '').toContain('<p>Declared projection</p>'));
+      const frame = lookup();
+      expect(frame?.getAttribute('src')).toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('re-registers a plugin package when it is updated and removes it when it is uninstalled', async () => {
     const plugin = {
       pluginId: 'dev.pdl-tool',
