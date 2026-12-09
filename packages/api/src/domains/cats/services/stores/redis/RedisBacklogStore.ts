@@ -944,12 +944,16 @@ export class RedisBacklogStore implements IBacklogStore {
     if (item.pendingThreadId) result.pendingThreadId = item.pendingThreadId;
     if (item.kickoffMessageId) result.kickoffMessageId = item.kickoffMessageId;
     if (item.projectId) result.projectId = item.projectId;
+    if (item.dependencies) result.dependencies = JSON.stringify(item.dependencies);
     return result;
   }
 
   private hydrateItem(data: Record<string, string>): BacklogItem {
     const suggestion = data.suggestion
       ? this.parseJson(data.suggestion, null as BacklogItem['suggestion'] | null)
+      : null;
+    const dependencies = data.dependencies
+      ? this.parseJson(data.dependencies, null as BacklogItem['dependencies'] | null)
       : null;
     const lease = data.lease ? this.parseJson(data.lease, null as BacklogLease | null) : null;
     const approvedAt = data.approvedAt ? Number.parseInt(data.approvedAt, 10) : null;
@@ -967,6 +971,7 @@ export class RedisBacklogStore implements IBacklogStore {
       updatedAt: Number.parseInt(data.updatedAt ?? '0', 10),
       audit: this.parseJson(data.audit, []),
       ...(suggestion ? { suggestion } : {}),
+      ...(dependencies ? { dependencies } : {}),
       ...(lease ? { lease } : {}),
       ...(data.dispatchedThreadId ? { dispatchedThreadId: data.dispatchedThreadId } : {}),
       ...(data.dispatchedThreadPhase ? { dispatchedThreadPhase: data.dispatchedThreadPhase as ThreadPhase } : {}),
