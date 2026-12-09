@@ -1783,6 +1783,50 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the latest cached conversation messages before filling older history in small batches', async () => {
+    const { dom, w, port, data, action, errors } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'cached-thread' });
+    });
+    try {
+      await w.__settled();
+      action.mockImplementation(async (name, args) => {
+        if (name !== 'thread') return;
+        data.threadId = port.threadId = args.id;
+        data.messages = Array.from({ length: 64 }, (_, index) => ({
+          id: 'cached-' + index,
+          type: 'user',
+          content: 'Cached history entry ' + index,
+          timestamp: Date.now() + index,
+        }));
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      });
+      w.eval(`
+        window.historyBatchSizes = [];
+        const drawHistory = render;
+        render = function (keep) {
+          drawHistory(keep);
+          window.historyBatchSizes.push(document.querySelectorAll('#stream .cafe-m[data-mid^="cached-"]').length);
+        };
+      `);
+      await w.eval("A.thread({id: 'cached-thread'})");
+      const stream = w.document.getElementById('stream');
+      expect(w.historyBatchSizes).toEqual([6]);
+      expect(stream.querySelector('[data-mid="cached-63"]')).not.toBeNull();
+      expect(stream.querySelector('[data-mid="cached-0"]')).toBeNull();
+
+      await w.__settled();
+      const batches: number[] = w.historyBatchSizes;
+      expect(stream.querySelector('[data-mid="cached-0"]')).not.toBeNull();
+      expect(batches.at(-1)).toBe(64);
+      expect(batches.slice(1).every((size, index) => size - batches[index] <= 12)).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('r3b36 work more uses the held work source and ready widget HTML', async () => {
     const reviews = contentRuntimeReviews(),
       widget = {
