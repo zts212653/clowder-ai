@@ -1065,6 +1065,46 @@ it('aggregates the selected feature lanes into the same replay engine and return
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source pdl-test');
 });
 
+it('loads feature replay sources independently from /api/feat-trajectory/feats when board is retired', async () => {
+  vi.mocked(fetchThreadReplayEvents).mockImplementation(async (id) => ({
+    events: [
+      {
+        v: 1,
+        t: id === 'lane-a' ? 1000 : 2000,
+        threadId: id,
+        catId: 'codex',
+        sessionId: 'session-' + id,
+        cliSessionId: 'cli-' + id,
+        eventNo: 0,
+        event: { type: 'assistant', content: 'Trajectory ' + id },
+      },
+    ],
+    partial: false,
+  }));
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/feat-trajectory/feats') {
+      return response({ feats: ['F252', 'F901'], total: 2, lastCollectedAt: 1000 });
+    }
+    expect(path).toBe('/api/story/feat:F901/rendering');
+    return response({ lanes: [{ threadId: 'lane-a' }, { threadId: 'lane-b' }] });
+  });
+  const { result } = renderHook(() => useOwnerProjection('replay', useReplayBindings('trajectory', true)));
+  await waitFor(() =>
+    expect(result.current.project().theater.rp.sources.map((s: { v: string }) => s.v)).toEqual([
+      'thread',
+      'F252',
+      'F901',
+    ]),
+  );
+  await act(() => result.current.action('replayOpen', { id: 'pdl-test' }));
+  await waitFor(() => expect(result.current.project().theater.load).toBe(''));
+  await act(() => result.current.action('rpSource', { v: 'F901' }));
+  await waitFor(() => expect(result.current.project().theater.player?.time.count).toBe(1));
+  await act(() => result.current.action('rpSeek', { v: '1' }));
+  expect(JSON.stringify(result.current.project().theater.items)).toContain('Trajectory lane-a');
+  expect(JSON.stringify(result.current.project().theater.items)).toContain('Trajectory lane-b');
+});
+
 it('keeps memory corrections read only and opens only a verified original approval card', async () => {
   const revision = `sha256:${'a'.repeat(64)}`;
   const proposal = {

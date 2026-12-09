@@ -27,8 +27,6 @@ import { useTrashBindings } from './useTrashBindings';
 import { useVoiceBindings } from './useVoiceBindings';
 import { useWorkbenchBindings } from './useWorkbenchBindings';
 
-const EMPTY_REPLAY_SOURCES: readonly never[] = [];
-
 export interface ProjectBindings {
   data: Record<string, unknown>;
   workbench: ReturnType<typeof useWorkbenchBindings>;
@@ -82,7 +80,7 @@ export function ProjectDataBinding({
   const team = useTeamBindings(need('project.team'));
   const ops = useOpsBindings(data, workbench.state, need('project.ops'));
   const preview = usePreviewBindings(data, workspace.worktreeId, need('project.preview'));
-  const replay = useReplayBindings(EMPTY_REPLAY_SOURCES, need('project.replay'));
+  const replay = useReplayBindings('trajectory', need('project.replay'));
   const reviews = useReviewBindings(
     data.threadId,
     ui,
