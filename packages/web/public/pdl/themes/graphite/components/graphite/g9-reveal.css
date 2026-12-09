@@ -59,13 +59,9 @@
   .g-shell .row:is(:hover, :focus-within) > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
 
   /* ── 工作台首页 ── */
-  /* 入口卡片只留图标和名字；那句说明指到卡片时在它下面出来（不占位置，卡片因此矮一截） */
-  .g-shell .yn-empty-item { position: relative; }
-  .g-shell .yn-empty-item .yn-empty-desc { position: absolute; z-index: var(--z-raised); top: calc(100% + 4px); left: 0; box-sizing: border-box; max-width: 100%; padding: 4px 8px; border-radius: var(--r-s);
-    background: var(--bg-raised); box-shadow: var(--yn-shadow-pill); color: var(--fg-muted); white-space: normal; text-align: left; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast); }
-  .g-shell .yn-empty-item:is(:hover, :focus-visible) .yn-empty-desc { opacity: 1; }
-  /* 指着的那张卡片整个抬一层：默认主题让它悬停时上移 1px，这会把说明圈在卡片自己的层里，被下一行的卡片盖住 */
-  .g-shell .yn-empty-item:is(:hover, :focus-visible) { z-index: var(--z-raised); }
+  /* 入口只留图标和名字；那句说明指到这一行（或键盘走到它）时出现在行尾，位置一直留着 */
+  :root[data-look="graphite"] .yn-empty-item .yn-empty-desc { opacity: 0; transition: opacity var(--dur-fast); }
+  :root[data-look="graphite"] .yn-empty-item:is(:hover, :focus-visible) .yn-empty-desc { opacity: 1; }
 
   /* ── 待办 ── */
   /* 每一行的主操作（同意、拒绝、完成；这一行只有一个操作时就是它）一直在；「回到原处」「不再提醒」指到这一行才出，

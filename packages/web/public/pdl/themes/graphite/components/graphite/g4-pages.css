@@ -133,6 +133,28 @@
 .g-shell :is(.lr-head[data-id="pkg:graphite"], .lr.selected > .lr-head[data-act="pdlThemeUse"]) .theme-dot { --u-background: var(--accent) !important; }
 
 /* ── 工作台 ── */
+/* 首页的入口是一列安静的行：图标、名字，和侧栏里的一行同一个样子。默认主题把每个入口画成一张带图标徽章的卡片，
+   十七张卡片排成一面墙。那句说明指到这一行时出现在行尾（见 g9-reveal.css）。工作台拉宽、铺满时分成两三列 */
+:root[data-look="graphite"] .yn-empty { gap: 12px; }
+:root[data-look="graphite"] .yn-empty-sec { gap: 2px; }
+:root[data-look="graphite"] .yn-empty-label { display: flex; align-items: center; height: 24px; padding: 0; font-size: var(--fs-xs); font-weight: 400; letter-spacing: 0; color: var(--fg-muted); }
+/* 行自己有 8 的内边距（指到时那块底色比字宽出一圈），整列往外让出这 8：图标落在小标签的左边线上 */
+:root[data-look="graphite"] .yn-empty-list { grid-template-columns: minmax(0, 1fr); gap: 0 16px; width: auto; margin-inline: -8px; }
+@container yn-cards (min-width: 640px) { :root[data-look="graphite"] .yn-empty-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container yn-cards (min-width: 1000px) { :root[data-look="graphite"] .yn-empty-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+:root[data-look="graphite"] :is(.yn-empty-item, .yn-empty-manage) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; height: 32px; min-height: 0; padding: 0 8px; border-radius: 6px; background: none; box-shadow: none; translate: none; scale: none; }
+:root[data-look="graphite"] :is(.yn-empty-item, .yn-empty-manage):is(:hover, :focus-visible) { background: var(--bg-hover); box-shadow: none; translate: none; }
+:root[data-look="graphite"] .yn-empty-item::after { content: none; }
+:root[data-look="graphite"] .yn-empty-item .yn-empty-ic { width: 16px; height: 16px; border-radius: 0; background: none; box-shadow: none; color: var(--fg-muted); }
+:root[data-look="graphite"] .yn-empty-item:is(:hover, :focus-visible) .yn-empty-ic { color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-ic > .ic { width: 16px; height: 16px; }
+:root[data-look="graphite"] .yn-empty-main { flex: 1 1 auto; flex-direction: row; align-items: baseline; gap: 12px; }
+:root[data-look="graphite"] .yn-empty-title { flex: none; font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-desc { flex: 1 1 0; min-width: 0; text-align: end; font-size: var(--fs-s); letter-spacing: 0; color: var(--fg-muted); }
+/* 「管理工具…」是这一列的最后一行，不是另一种胶囊按钮 */
+:root[data-look="graphite"] .yn-empty-foot { padding: 0; margin-inline: -8px; }
+:root[data-look="graphite"] .yn-empty-manage { width: 100%; font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-manage > .ic { width: 16px; height: 16px; color: var(--fg-muted); }
 /* 猫粮面板里的图：柱子和比例条是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明）。
    「高频工具」的图例写着「蓝 原生 / 黄 扩展」，条和「原生」的标记都得真是蓝的 */
 .g-shell :is(.group.bars, #yn-sec-top-tools) { --yn-blue: var(--g-chart-blue); }
