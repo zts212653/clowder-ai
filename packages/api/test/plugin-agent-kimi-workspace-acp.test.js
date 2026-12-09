@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/invocation/native-session/member-execution-preferences.js';
+import { createRequestGenerationRecorder } from '../dist/domains/cats/services/agents/invocation/request-generation-recorder.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { kimiAdapter as ref } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import './helpers/setup-cat-registry.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { readWindowsJobNamesLinkedToSync } from '../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecordsSync } from '../dist/utils/windows-job-owner.js';
+import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
@@ -66,15 +71,26 @@ test(
     const bin = join(root, 'bin');
     const home = join(root, 'native-home');
     const work = join(root, 'workspace');
-    const state = join(root, 'host-state');
-    for (const dir of [bin, home, work, state]) await mkdir(dir);
+    // The provider nests hashed profile and workspace directories below this root.
+    const stateParent = await realpath(tmpdir());
+    const state = await mkdtemp(join(stateParent, 'ks-'));
+    let member;
+    t.after(async () => {
+      try {
+        await member?.releaseAll('test finished');
+      } finally {
+        assert.equal(dirname(state), stateParent);
+        await rm(state, { recursive: true, force: true, maxRetries: 3 });
+      }
+    });
+    for (const dir of [bin, home, work]) await mkdir(dir);
     await writeFile(join(home, 'config.toml'), 'default_model = "owned-kimi-model"\n');
-    const script = join(bin, 'native-kimi-fixture.cjs');
+    const script = join(bin, 'native-kimi-fixture.js');
     await writeFile(script, fixtureSource);
     const shim = join(bin, process.platform === 'win32' ? 'kimi.cmd' : 'kimi');
     const shimSource =
       process.platform === 'win32'
-        ? '@echo off\r\n"' + process.execPath + '" "%~dp0native-kimi-fixture.cjs" %*\r\n'
+        ? '@node "%~dp0\\native-kimi-fixture.js" %*\r\n'
         : '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n';
     await writeFile(shim, shimSource, { mode: 0o700 });
     for (const [key, value] of [
@@ -106,8 +122,13 @@ test(
       agentProvider: 'plugin:official.agent-kimi/kimi',
       executionApproval: 'ask_user',
     });
-    const member = new RegisteredSessionAgentService({ catId, ref, registry });
-    t.after(() => member.releaseAll('test finished'));
+    member = new RegisteredSessionAgentService({ catId, ref, registry });
+    const owner = { catId, threadId: 'owner-thread', userId: 'owner' };
+    const sessionChainStore = new SessionChainStore();
+    const session = sessionChainStore.create(owner);
+    const transcriptWriter = new TranscriptWriter({ dataDir: state });
+    const preparedInvocations = new Set();
+    let approvalFailure;
     const decisions = [];
     const windowsJobs = new Map();
     const assertRetired = async (job) => {
@@ -118,7 +139,7 @@ test(
     };
     let allow = false;
     const launch = {
-      hostSessionId: 'durable-owned-fixture',
+      hostSessionId: session.id,
       workingDirectory: work,
       systemPrompt: 'Kimi approved workspace fixture',
       executionAccountProjectRoot: root,
@@ -131,40 +152,102 @@ test(
         executionApproval: 'ask_user',
       }),
       signal: t.signal,
-      auditContext: { catId, threadId: 'owner-thread', userId: 'owner', invocationId: 'approved-invocation' },
       runtimeInteractionPort: {
         async request(prompt) {
-          decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description).args });
-          if (process.platform === 'win32') {
-            const { invocationId } = prompt.owner;
-            const names = readWindowsJobNamesLinkedToSync(invocationId, state);
-            assert.equal(names?.length, 1);
-            const { records, invalidPaths } = readWindowsJobOwnerRecordsSync(state);
-            assert.deepEqual(invalidPaths, []);
-            const record = records.find(({ jobName }) => jobName === names[0]);
-            assert.ok(record, 'the active execution references its durable Job owner');
-            const evidence = await queryWindowsJobStopEvidence(record);
-            assert.equal(evidence.verdict, 'present', evidence.reason);
-            assert.ok(evidence.activeProcesses >= 3, 'the Job owns the host and provider tree');
-            const descendantPid = Number(await readFile(join(home, 'descendant-pid'), 'utf8'));
-            assert.ok(descendantPid > 0);
-            assert.equal(process.kill(descendantPid, 0), true);
-            windowsJobs.set(invocationId, { record, descendantPid });
+          try {
+            assert.ok(
+              preparedInvocations.has(prompt.owner.invocationId),
+              'record native input before requesting approval',
+            );
+            decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description).args });
+            if (process.platform === 'win32') {
+              const { invocationId } = prompt.owner;
+              const names = readWindowsJobNamesLinkedToSync(invocationId, state);
+              assert.ok(names?.length);
+              const { records, invalidPaths } = readWindowsJobOwnerRecordsSync(state);
+              assert.deepEqual(invalidPaths, []);
+              const linked = records.filter(({ jobName }) => names.includes(jobName));
+              assert.equal(linked.length, names.length, 'each Job link names its durable owner');
+              const observed = await Promise.all(
+                linked.map(async (record) => ({ record, evidence: await queryWindowsJobStopEvidence(record) })),
+              );
+              assert.ok(
+                observed.every(({ evidence }) => evidence.verdict === 'present' || evidence.verdict === 'absent'),
+              );
+              const active = observed.filter(({ evidence }) => evidence.verdict === 'present');
+              assert.equal(active.length, 1, 'only the provider Job may be live when approval is requested');
+              const [{ record, evidence }] = active;
+              assert.ok(evidence.activeProcesses >= 3, 'the Job owns the host and provider tree');
+              const descendantPid = Number(await readFile(join(home, 'descendant-pid'), 'utf8'));
+              assert.ok(descendantPid > 0);
+              assert.equal(process.kill(descendantPid, 0), true);
+              windowsJobs.set(invocationId, { record, descendantPid });
+            }
+            return { kind: 'decision', decisionId: allow ? 'allow_once' : 'reject_once' };
+          } catch (error) {
+            approvalFailure = error;
+            throw error;
           }
-          return { kind: 'decision', decisionId: allow ? 'allow_once' : 'reject_once' };
         },
       },
     };
     const input = { path: 'created.txt', content: 'exact bytes' };
-    const invoke = (invocationId, sessionId) =>
-      Array.fromAsync(
-        member.invoke(JSON.stringify(input), {
-          ...launch,
-          auditContext: { ...launch.auditContext, invocationId },
-          invocationId,
-          ...(sessionId ? { sessionId } : {}),
+    const invoke = async (
+      invocationId,
+      sessionId,
+      payload = input,
+      executionPreferences = launch.executionPreferences,
+    ) => {
+      const prompt = JSON.stringify(payload);
+      const recorder = createRequestGenerationRecorder({
+        ...owner,
+        invocationId,
+        transcriptWriter,
+        sessionChainStore,
+        snapshot: () => ({
+          continuity: { capability: 'unknown', compactionRefs: [] },
+          messageSourceRefs: [],
+          nativeInstructionSourceRefs: [],
+          presentations: [],
         }),
+      });
+      const scope =
+        process.platform === 'win32'
+          ? await createWindowsProviderHostScope({
+              dataDir: state,
+              execution: { ...owner, executionId: invocationId, invocationId },
+            })
+          : undefined;
+      const iterator = bindWindowsProviderHostScope(
+        () =>
+          member
+            .invoke(prompt, {
+              ...launch,
+              auditContext: { ...owner, invocationId },
+              invocationId,
+              executionPreferences,
+              async beforeProviderLaunch(request) {
+                assert.equal(request.message.body, prompt);
+                await recorder.recordPrepared(request, { attempt: 1 });
+                preparedInvocations.add(invocationId);
+              },
+              ...(sessionId ? { sessionId } : {}),
+            })
+            [Symbol.asyncIterator](),
+        scope,
       );
+      try {
+        const messages = await Array.fromAsync({ [Symbol.asyncIterator]: () => iterator });
+        assert.ifError(approvalFailure);
+        return messages;
+      } finally {
+        await iterator.return?.();
+        if (scope) {
+          assert.equal(await scope.close(), true);
+          scope.clearEvidence();
+        }
+      }
+    };
     const declined = await invoke('initial-deny');
     assert.equal(declined.at(-1)?.errorCode, undefined, declined.find(({ type }) => type === 'error')?.error);
     const oldId = declined.at(-1)?.metadata?.sessionId;
@@ -198,15 +281,10 @@ test(
       assert.notEqual(resumedJob.record.jobName, originalJob.record.jobName, 'cold resume owns a new Job');
     }
     const afterRevocation = { path: 'revoked.txt', content: 'never write' };
-    const revoked = await Array.fromAsync(
-      member.invoke(JSON.stringify(afterRevocation), {
-        ...launch,
-        sessionId: oldId,
-        invocationId: 'revoked-workspace-grant',
-        auditContext: { ...launch.auditContext, invocationId: 'revoked-workspace-grant' },
-        executionPreferences: { ...launch.executionPreferences, workspaceWriteApproval: undefined },
-      }),
-    );
+    const revoked = await invoke('revoked-workspace-grant', oldId, afterRevocation, {
+      ...launch.executionPreferences,
+      workspaceWriteApproval: undefined,
+    });
     assert.ok(revoked.at(-1)?.errorCode, 'an ACP session cannot keep approved tools after revocation');
     await assert.rejects(readFile(join(work, afterRevocation.path)), { code: 'ENOENT' });
     assert.equal(decisions.length, 3);
