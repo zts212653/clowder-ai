@@ -7,6 +7,7 @@ import type {
   IndexedSession,
   InvocationIndexRequest,
   InvocationIndexResponse,
+  InvocationListBoundary,
   SessionIndexInput,
 } from './transcript-invocation-index-types.js';
 import {
@@ -94,9 +95,20 @@ export class TranscriptInvocationReader {
     return { result, snapshots };
   }
 
-  async list(sessions: readonly IndexedSession[], limit: number, signal?: AbortSignal) {
-    const { result } = await this.read(sessions, { kind: 'list', limit }, signal);
-    return { invocations: result.invocations, total: result.total };
+  async list(
+    sessions: readonly IndexedSession[],
+    limit: number,
+    signal?: AbortSignal,
+    before?: InvocationListBoundary,
+  ) {
+    const { result } = await this.read(sessions, { kind: 'list', limit: limit + 1, before }, signal);
+    const invocations = result.invocations.slice(0, limit);
+    const last = invocations.at(-1);
+    const nextCursor =
+      last && result.invocations.length > limit
+        ? Buffer.from(JSON.stringify([last.startedAt, last.invocationId, last.sessionId])).toString('base64url')
+        : undefined;
+    return { invocations, total: result.total, ...(nextCursor ? { nextCursor } : {}) };
   }
 
   async readFiles(session: IndexedSession, signal?: AbortSignal, observer?: TranscriptReadObserver) {

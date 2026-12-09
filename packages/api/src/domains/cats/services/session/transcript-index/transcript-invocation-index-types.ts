@@ -43,10 +43,12 @@ export interface IndexedInvocationPage {
   summary?: InvocationTrajectorySummary;
 }
 
+export type InvocationListBoundary = Pick<InvocationTrajectorySummary, 'startedAt' | 'invocationId' | 'sessionId'>;
+
 export interface InvocationIndexRequest {
   sessions: SessionIndexInput[];
   query:
-    | { kind: 'list'; limit: number }
+    | { kind: 'list'; limit: number; before?: InvocationListBoundary }
     | { kind: 'invocation'; invocationId: string; cursor?: number; limit?: number; generationEvidenceOnly?: boolean }
     | { kind: 'events'; cursor?: number; limit: number }
     | { kind: 'transcriptEvents'; cursor?: number; limit?: number }

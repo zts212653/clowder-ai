@@ -17,19 +17,28 @@ import type {
   InvocationIndexDiagnostics,
   InvocationIndexRequest,
   InvocationIndexResponse,
+  InvocationListBoundary,
   SessionIndexInput,
 } from './transcript-invocation-index-types.js';
 import { type IndexedSource, updateTranscriptSourceIndex } from './transcript-invocation-source-index.js';
 
-const compare = (a: InvocationTrajectorySummary, b: InvocationTrajectorySummary) =>
-  b.startedAt - a.startedAt || a.invocationId.localeCompare(b.invocationId);
+const compare = (a: InvocationListBoundary, b: InvocationListBoundary) =>
+  b.startedAt - a.startedAt || a.invocationId.localeCompare(b.invocationId) || a.sessionId.localeCompare(b.sessionId);
 
-function collectLatest(db: Database.Database, limit: number, output: InvocationIndexResponse): void {
+function collectLatest(
+  db: Database.Database,
+  { limit, before }: Extract<InvocationIndexRequest['query'], { kind: 'list' }>,
+  output: InvocationIndexResponse,
+): void {
   output.total += (db.prepare('SELECT COUNT(*) AS count FROM summaries').get() as { count: number }).count;
-  for (const row of db.prepare('SELECT projection FROM summaries ORDER BY started_at DESC').iterate() as Iterable<{
-    projection: string;
-  }>) {
+  const rows = before
+    ? db
+        .prepare('SELECT projection FROM summaries WHERE started_at <= ? ORDER BY started_at DESC')
+        .iterate(before.startedAt)
+    : db.prepare('SELECT projection FROM summaries ORDER BY started_at DESC').iterate();
+  for (const row of rows as Iterable<{ projection: string }>) {
     const summary = JSON.parse(row.projection) as InvocationTrajectorySummary;
+    if (before && compare(summary, before) <= 0) continue;
     const last = output.invocations.at(-1);
     if (output.invocations.length === limit && last && summary.startedAt < last.startedAt) break;
     output.invocations.push(summary);
@@ -196,7 +205,7 @@ async function readSessionIndex(
         sources.map((source) => source.signature),
         output.diagnostics,
       );
-      if (query.kind === 'list') collectLatest(db, query.limit, output);
+      if (query.kind === 'list') collectLatest(db, query, output);
       else output.pages.push(await readEventPage(db, input, sources, query, output.diagnostics));
     }
     db.exec('COMMIT');

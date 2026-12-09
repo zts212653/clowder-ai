@@ -89,8 +89,8 @@ export async function sessionTranscriptRoutes(
 
   registerInvocationTrajectoryRoutes(app, {
     stores: { invocationRecordStore, turnExecutionStore, sessionChainStore, threadStore },
-    listInvocationSummaries: async (sessions, limit, userId, signal) => {
-      const page = await invocationReader.list(sessions, limit, signal);
+    listInvocationSummaries: async (sessions, limit, userId, signal, before) => {
+      const page = await invocationReader.list(sessions, limit, signal, before);
       const invocations = await Promise.all(
         page.invocations.map(async (summary) => {
           const session = await sessionChainStore.get(summary.sessionId);

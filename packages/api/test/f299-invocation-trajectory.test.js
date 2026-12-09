@@ -773,6 +773,40 @@ describe('F299 active and sealed invocation routes', () => {
     assert.deepEqual([...new Set(search.json().hits.map((hit) => hit.sessionId))], [ownerSession.id]);
   });
 
+  it('pages authorized invocations without skipping or repeating a run', async () => {
+    const { sessionChainStore, transcriptWriter } = await setup();
+    const record = await sessionChainStore.create({
+      threadId: 'thread-f299',
+      catId: 'codex-sol',
+      userId: 'user-f299',
+      cliSessionId: 'cli-paged',
+    });
+    const info = {
+      sessionId: record.id,
+      threadId: record.threadId,
+      catId: record.catId,
+      seq: record.seq,
+    };
+    transcriptWriter.appendEvent(info, { type: 'status', content: 'first run' }, 'run-a');
+    transcriptWriter.appendEvent(info, { type: 'status', content: 'another run' }, 'run-b');
+    const headers = { 'x-cat-cafe-user': 'user-f299' };
+    const path = '/api/threads/thread-f299/invocations?limit=1';
+    const first = await app.inject({ method: 'GET', url: path, headers });
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.json().invocations.length, 1);
+    assert.ok(first.json().nextCursor);
+    const second = await app.inject({ method: 'GET', url: path + '&cursor=' + first.json().nextCursor, headers });
+    assert.equal(second.statusCode, 200);
+    assert.deepEqual([first.json().invocations[0].invocationId, second.json().invocations[0].invocationId].sort(), [
+      'run-a',
+      'run-b',
+    ]);
+    assert.equal(second.json().total, 2);
+    assert.equal(second.json().nextCursor, undefined);
+    const malformed = await app.inject({ method: 'GET', url: path + '&cursor=malformed', headers });
+    assert.equal(malformed.statusCode, 400);
+  });
+
   it('lists and drills an active invocation from the existing writer buffer', async () => {
     const { sessionChainStore, transcriptWriter } = await setup();
     const record = await sessionChainStore.create({
