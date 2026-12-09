@@ -1,18 +1,12 @@
 import { callbackEvidenceResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import { rankToMatchRank } from '../domains/memory/f163-types.js';
-import type { IEvidenceStore } from '../domains/memory/interfaces.js';
-import { MessageSearchService } from '../domains/memory/MessageSearchService.js';
-import { relevanceEvidence } from '../domains/memory/relevance-evidence.js';
 import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 import { assertCallbackResponseOpen } from './callback-message-search-answer-publication.js';
 import { registerCallbackMessageSearchAnswerRoutes } from './callback-message-search-answer-routes.js';
 import { registerCallbackRecallMetrics } from './callback-recall-metrics.js';
-import { mapKindToSourceType } from './evidence-helpers.js';
 import type { MessageSearchReader } from './memory/message-search-provider.js';
 import { type MatterRouteProvider, registerCallbackMatterMemoryRoutes } from './memory-matter-routes.js';
 import { executeMessageSearch, messageSearchQuerySchema, toMessageSearchInput } from './message-search-handler.js';
@@ -29,10 +23,8 @@ interface CallbackMemoryRoutesDeps {
     'isLatest' | 'verify'
   >;
   messageSearchService?: MessageSearchReader;
-  messageStore?: Pick<IMessageStore, 'getById'>;
   threadStore?: Pick<IThreadStore, 'get' | 'list'>;
   documentSearch?: Pick<MemoryPluginHost, 'attempt'>;
-  evidenceStore?: IEvidenceStore;
   reflectMemory?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['reflect'];
 }
 
@@ -64,15 +56,6 @@ export async function registerCallbackMemoryRoutes(
     registry: deps.registry,
     cloudReturnGrantStore: deps.cloudReturnGrantStore,
   });
-  const messageSearchService =
-    deps.messageSearchService ??
-    (deps.evidenceStore && deps.messageStore && deps.threadStore
-      ? new MessageSearchService({
-          evidenceStore: deps.evidenceStore,
-          messageStore: deps.messageStore,
-          threadStore: deps.threadStore,
-        })
-      : undefined);
   app.get('/api/callbacks/search-evidence', async (request, reply) => {
     // Persistent agents have no invocation or trigger message. Only the message
     // query consumes their verified, user-bound principal; legacy reads retain
@@ -97,7 +80,7 @@ export async function registerCallbackMemoryRoutes(
       if (!authenticated) return;
       const messageId = record?.originTriggerMessageId ?? record?.a2aTriggerMessageId;
       return executeMessageSearch(
-        messageSearchService,
+        deps.messageSearchService,
         toMessageSearchInput(parsed.data),
         {
           userId: authenticated.userId,
@@ -143,25 +126,7 @@ export async function registerCallbackMemoryRoutes(
       const value = result.status === 'returned' && callbackEvidenceResultSchema.safeParse(result.value);
       return value && value.success ? value.data : degradedEvidence;
     }
-    if (!deps.evidenceStore) return degradedEvidence;
-    try {
-      const items = await deps.evidenceStore.search(q, { limit: limit ?? 5, includePullOnly: true });
-      const results = items.map((item, index) => ({
-        title: item.title,
-        anchor: item.anchor,
-        snippet: item.summary ?? '',
-        matchRank: rankToMatchRank(index),
-        rank: index + 1,
-        relevance: relevanceEvidence(item, q),
-        ...(item.retrievalScore != null ? { retrievalScore: item.retrievalScore } : {}),
-        sourceType: mapKindToSourceType(item.kind),
-        ...(item.authority ? { authority: item.authority } : {}),
-        ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
-      }));
-      return { results, degraded: false };
-    } catch {
-      return degradedEvidence;
-    }
+    return degradedEvidence;
   });
 
   app.post('/api/callbacks/reflect', async (request, reply) => {

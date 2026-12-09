@@ -5,19 +5,23 @@ import {
   canReadConversationSourceThread,
   readInvocationSourceAccess,
 } from '../../domains/cats/services/session/source/conversation-source-access.js';
-import { MessageSearchAccessError, type MessageSearchPrincipal } from '../../domains/memory/MessageSearchService.js';
-import type { MessageSearchExecutionContext } from '../../domains/memory/message-search-lifetime.js';
+import type { Viewer } from '../../domains/cats/services/stores/visibility.js';
 import type { PluginInvocationOutcome } from '../../domains/plugin/carrier/host-invocation.js';
 import type { PluginCallContext } from '../../domains/plugin/carrier/plugin-call-context.js';
 
-export type MessageSearchCaller = MessageSearchPrincipal & {
+export interface MessageSearchCaller {
+  userId: string;
+  viewer: Viewer;
+  /** Bound by authenticated invocation or ingress. */
+  source?: { threadId: string; messageId: string };
+  publicReply?: boolean;
   authority?: Partial<Pick<PluginCallContext, 'invocationId' | 'threadId' | 'ownerAuthProvenance' | 'assertCurrent'>>;
-};
+}
 export interface MessageSearchReader {
   search(
     input: MessageSearchInput,
     principal: MessageSearchCaller,
-    execution?: MessageSearchExecutionContext,
+    execution?: { signal?: AbortSignal; deadlineAt?: number; onTrace?: (trace: Record<string, unknown>) => void },
   ): Promise<MessageSearchResponse>;
 }
 
@@ -28,6 +32,14 @@ type MessageSearchTransport = {
     signal?: AbortSignal,
   ): Promise<PluginInvocationOutcome>;
 };
+
+export class MessageSearchAccessError extends Error {
+  readonly statusCode = 403;
+}
+
+export class MessageSelectionError extends Error {
+  readonly statusCode = 409;
+}
 
 export class MessageSearchProviderUnavailable extends Error {
   constructor() {

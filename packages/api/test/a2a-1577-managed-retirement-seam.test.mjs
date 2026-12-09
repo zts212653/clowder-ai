@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { ManagedCommandWakeRecoveryEngine } from '../src/domains/ball-custody/ManagedCommandWakeRecoveryEngine.js';
 import { createManagedCommandWakeCarrierAdapter } from '../src/domains/ball-custody/managed-command-wake-carrier-adapter.js';
-import { applyMigrations } from '../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../src/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { createPersistedQueueFixture } from './helpers/persisted-queue-fixture.js';
 
 function task(id, catId = 'opus') {
@@ -44,7 +44,7 @@ function task(id, catId = 'opus') {
 function harness(t) {
   const root = mkdtempSync(join(tmpdir(), 'a2a-c6-retirement-'));
   const db = new Database(join(root, 'scheduler.sqlite'));
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const tasks = new DynamicTaskStore(db);
   const f = createPersistedQueueFixture();
   const unregistered = [];

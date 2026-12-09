@@ -584,12 +584,11 @@ async function memoryRelease(h, version, bytes) {
   return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
 }
 
-test('rejects unknown official Memory archives and directories before inventory mutation', async () => {
+test('requires catalog authority to install or replace official Memory', async () => {
   const h = await harness();
   const admission = new LocalPluginPackageAdmission({
     inventory: h.inventory,
     packagesRoot: h.packagesRoot,
-    memoryProvider: { drainForRollback: async () => assert.fail('unverified archive must not drain Memory') },
   });
   const current = await memoryRelease(h, '0.1.0-candidate.44');
   await current.installer.install('official.memory', current.fence);
@@ -612,178 +611,13 @@ test('rejects unknown official Memory archives and directories before inventory 
     { kind: 'local-archive', path: archivePath },
     { kind: 'local-directory', path: directory },
   ]) {
-    await assert.rejects(admission.install(source), { code: 'UNVERIFIED_OFFICIAL_PREDECESSOR' });
+    await assert.rejects(admission.install(source), { code: 'INVENTORY_REJECTED' });
     assert.deepEqual(await h.store.snapshot(), before);
   }
   await assert.rejects(access(join(h.packagesRoot, packageDirectoryName(prior.fence.packageDigest))), {
     code: 'ENOENT',
   });
 });
-
-const officialPredecessorPath = process.env.CAT_CAFE_TEST_OFFICIAL_MEMORY_PREDECESSOR_ARCHIVE;
-for (const priorLocalRecord of [false, true]) {
-  test(
-    `verified .43 archive restores catalog authority (historical local record: ${priorLocalRecord})`,
-    { skip: !officialPredecessorPath },
-    async () => {
-      const h = await harness();
-      let drains = 0;
-      const admission = new LocalPluginPackageAdmission({
-        inventory: h.inventory,
-        packagesRoot: h.packagesRoot,
-        memoryProvider: {
-          drainForRollback: async (restore) => {
-            drains += 1;
-            return restore();
-          },
-        },
-      });
-      const old = await memoryRelease(h, '0.1.0-candidate.43', await readFile(officialPredecessorPath));
-      const newer = await memoryRelease(h, '0.1.0-candidate.44');
-      if (priorLocalRecord) {
-        await old.installer.install('official.memory', old.fence, (candidate) =>
-          h.inventory.installPackage({
-            ...candidate,
-            provenance: { kind: 'local-archive', packageName: '@clowder-ai/memory-plugin' },
-          }),
-        );
-      }
-      const beforeUpgrade = await h.store.snapshot();
-      const installed = await newer.installer.install('official.memory', newer.fence, (candidate) =>
-        admission.admitVerifiedCatalogCandidate(beforeUpgrade, candidate),
-      );
-      const beforeOffer = await h.store.snapshot();
-      const prior = beforeOffer.packages.find(({ packageDigest }) => packageDigest === old.fence.packageDigest);
-      assert.equal(prior?.provenance.kind, priorLocalRecord ? 'local-archive' : undefined);
-
-      const source = { kind: 'local-archive', path: officialPredecessorPath };
-      let confirmation;
-      await assert.rejects(admission.install(source), (error) => {
-        assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
-        confirmation = error.replacement.confirmation;
-        return true;
-      });
-      assert.equal(confirmation.pluginInstanceId, installed.pluginInstanceId);
-      assert.equal(confirmation.currentPackageDigest, installed.packageDigest);
-      assert.equal(confirmation.candidatePackageDigest, old.fence.packageDigest);
-      assert.equal(drains, 0);
-      assert.deepEqual(await h.store.snapshot(), beforeOffer);
-      assert.equal(
-        (await admission.install(source, { replacement: confirmation })).pluginInstanceId,
-        installed.pluginInstanceId,
-      );
-
-      const after = await h.store.snapshot();
-      assert.equal(drains, 1);
-      assert.equal(after.instances[0].packageDigest, old.fence.packageDigest);
-      assert.equal(
-        isAdmittedMemoryPackage(after.packages.find(({ packageDigest }) => packageDigest === old.fence.packageDigest)),
-        true,
-      );
-    },
-  );
-}
-
-async function verifyRetainedMemoryRollback(installedVersion, priorVersion) {
-  const h = await harness();
-  const calls = [];
-  const lifecycle = new ExternalPluginLifecycleService({
-    store: h.store,
-    supervisor: {
-      stop: async (id) => calls.push(['stop', id]),
-      start: async (id) => calls.push(['start', id]),
-    },
-  });
-  const admission = new LocalPluginPackageAdmission({
-    inventory: h.inventory,
-    packagesRoot: h.packagesRoot,
-    lifecycle,
-  });
-  const old = await memoryRelease(h, priorVersion);
-  const newer = await memoryRelease(h, installedVersion);
-  const first = await old.installer.install('official.memory', old.fence);
-  assert.equal(await admission.retainedRelease('official.memory'), undefined);
-  const original = await h.store.snapshot();
-  await newer.installer.install('official.memory', newer.fence, (candidate) =>
-    admission.admitVerifiedCatalogCandidate(original, candidate),
-  );
-  await h.store.transaction((tx) =>
-    tx.instances.put({
-      ...tx.instances.get(first.pluginInstanceId),
-      activationState: 'enabled',
-      runtimeState: 'healthy',
-      configReadiness: 'ready',
-    }),
-  );
-  const before = await h.store.snapshot();
-  await assert.rejects(
-    old.installer.install('official.memory', old.fence, (candidate) =>
-      admission.admitVerifiedCatalogCandidate(before, candidate),
-    ),
-    { code: 'UPDATE_NOT_NEWER' },
-  );
-  assert.deepEqual(await admission.retainedRelease('official.memory'), old.fence);
-  assert.equal(await admission.retainedRelease('dev.other'), undefined);
-  let offer;
-  await assert.rejects(admission.rollbackRetainedMemory(old.fence), (error) => {
-    assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
-    offer = error.replacement;
-    return true;
-  });
-  assert.equal(offer.currentVersion, newer.fence.version);
-  assert.equal(offer.candidateVersion, old.fence.version);
-  assert.equal(offer.confirmation.pluginInstanceId, first.pluginInstanceId);
-  assert.deepEqual(await h.store.snapshot(), before);
-  await assert.rejects(
-    admission.rollbackRetainedMemory(old.fence, {
-      ...offer.confirmation,
-      expectedLifecycleRevision: offer.confirmation.expectedLifecycleRevision + 1,
-    }),
-    { code: 'STALE_ARCHIVE_REPLACEMENT' },
-  );
-  const archivePath = join(h.packagesRoot, packageDirectoryName(old.fence.packageDigest), 'package.tgz');
-  await writeFile(archivePath, Buffer.from('wrong archived bytes'));
-  await assert.rejects(admission.rollbackRetainedMemory(old.fence, offer.confirmation), {
-    code: 'INVALID_PACKAGE_ARCHIVE',
-  });
-  assert.deepEqual(await h.store.snapshot(), before);
-  assert.deepEqual(calls, []);
-  await writeFile(archivePath, old.bytes);
-
-  assert.deepEqual(await admission.rollbackRetainedMemory(old.fence, offer.confirmation), first);
-  assert.equal(await admission.retainedRelease('official.memory'), undefined);
-  const after = await h.store.snapshot();
-  assert.equal(after.instances.length, 1);
-  assert.equal(after.instances[0].packageDigest, old.fence.packageDigest);
-  assert.equal(after.instances[0].activationState, 'enabled');
-  assert.ok(after.instances[0].lifecycleRevision > before.instances[0].lifecycleRevision);
-  assert.deepEqual(calls, [
-    ['stop', first.pluginInstanceId],
-    ['start', first.pluginInstanceId],
-  ]);
-}
-
-for (const [installedVersion, priorVersion] of [
-  ['0.1.0-candidate.23', '0.1.0-candidate.22'],
-  ['0.1.0-candidate.25', '0.1.0-candidate.24'],
-  ['0.1.0-candidate.28', '0.1.0-candidate.27'],
-  ['0.1.0-candidate.29', '0.1.0-candidate.28'],
-  ['0.1.0-candidate.30', '0.1.0-candidate.29'],
-  ['0.1.0-candidate.31', '0.1.0-candidate.30'],
-  ['0.1.0-candidate.32', '0.1.0-candidate.31'],
-  ['0.1.0-candidate.33', '0.1.0-candidate.32'],
-  ['0.1.0-candidate.34', '0.1.0-candidate.33'],
-  ['0.1.0-candidate.35', '0.1.0-candidate.34'],
-  ['0.1.0-candidate.36', '0.1.0-candidate.35'],
-  ['0.1.0-candidate.37', '0.1.0-candidate.36'],
-  ['0.1.0-candidate.41', '0.1.0-candidate.37'],
-  ['0.1.0-candidate.42', '0.1.0-candidate.41'],
-  ['0.1.0-candidate.43', '0.1.0-candidate.42'],
-  ['0.1.0-candidate.44', '0.1.0-candidate.43'],
-]) {
-  test(`confirmed memory rollback ${installedVersion} to ${priorVersion} keeps the same instance`, () =>
-    verifyRetainedMemoryRollback(installedVersion, priorVersion));
-}
 
 for (const origin of ['catalog', 'local']) {
   for (const failOld of [false, true]) {

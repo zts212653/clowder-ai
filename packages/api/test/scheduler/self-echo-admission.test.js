@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { EmissionStore } from '../../dist/infrastructure/scheduler/EmissionStore.js';
 import { executeTaskPipeline } from '../../dist/infrastructure/scheduler/execute-pipeline.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { createMainHealthTemplate } from '../../dist/infrastructure/scheduler/templates/main-health.js';
 import { createPresentLoopTemplate } from '../../dist/infrastructure/scheduler/templates/present-loop.js';
 import { reminderTemplate } from '../../dist/infrastructure/scheduler/templates/reminder.js';
@@ -30,7 +30,7 @@ describe('scheduler self-echo admission boundary', () => {
   beforeEach((t) => {
     t.mock.timers.enable({ apis: ['Date'], now: START });
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     emissionStore = new EmissionStore(db);
     delivered = [];

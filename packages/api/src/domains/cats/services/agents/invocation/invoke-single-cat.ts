@@ -199,10 +199,11 @@ import {
 } from './invocation-capacity-snapshot.js';
 import {
   type HostTurnLifecycleHooks,
+  type ObservedSessionFragment,
   observeLifecyclePrompt,
   type PresentedLifecycleHookFragment,
 } from './lifecycle/turn-lifecycle-hooks.js';
-import { projectLifecycleTrigger } from './lifecycle/turn-lifecycle-trigger.js';
+import { projectLifecycleContextEntry, projectLifecycleTrigger } from './lifecycle/turn-lifecycle-trigger.js';
 import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-binding.js';
 import { projectNativeGoalMessage } from './native-goal-observation.js';
 import { promptGenerationId } from './provider-presentation-delivery.js';
@@ -1406,14 +1407,18 @@ export async function prepareInvocationExecutionBinding(
             },
       )
     : undefined;
-  const identityContext = opening?.filter(({ section }) => section === 'identity_context').map(({ text }) => text);
+  const nativeSessionFragments = capturedL0
+    ? opening?.filter(({ section, lifetime }) => section === 'identity_context' && !lifetime.aborted)
+    : undefined;
   const frozenL0Input =
-    capturedL0 && identityContext?.length
+    capturedL0 && nativeSessionFragments?.length
       ? freezeL0Input({
           ...capturedL0,
           variables: {
             ...capturedL0.variables,
-            IDENTITY_BLOCK: [capturedL0.variables.IDENTITY_BLOCK, ...identityContext].filter(Boolean).join('\n\n'),
+            IDENTITY_BLOCK: [capturedL0.variables.IDENTITY_BLOCK, ...nativeSessionFragments.map(({ text }) => text)]
+              .filter(Boolean)
+              .join('\n\n'),
           },
         })
       : capturedL0;
@@ -1424,6 +1429,7 @@ export async function prepareInvocationExecutionBinding(
     ...(implementation ? { implementation } : {}),
     threadPreferences,
     ...(frozenL0Input ? { frozenL0Input } : {}),
+    ...(nativeSessionFragments?.length && { nativeSessionFragments: Object.freeze(nativeSessionFragments) }),
   };
   return Object.freeze({
     ...prepared,
@@ -2146,6 +2152,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     | undefined;
   const deliveredHookFragments = new Set<PresentedLifecycleHookFragment>();
+  const observedSessionFragments: ObservedSessionFragment[] = [];
   const confirmHookPrompt = async (requestGenerationId: string, body?: string): Promise<void> => {
     const observed = observeLifecyclePrompt(submittedHookPrompt, requestGenerationId, body);
     if (!observed) return;
@@ -3787,6 +3794,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           });
           if (!trigger) return [];
           lifecycleTriggerId = trigger.message.id;
+          const contextEntry =
+            !params.liveCompanion &&
+            source?.catId === null &&
+            !source.source &&
+            trigger.message.origin === 'human' &&
+            trigger.message.id === params.executionCausal?.triggerMessageId
+              ? projectLifecycleContextEntry({ userId, catId, threadId }, contextEpochDecision)
+              : undefined;
           preparedHookScope = {
             ...actor,
             invocationId,
@@ -3796,6 +3811,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             turnSignals: {
               routeOrigin: params.invocationOrigin,
               routeTopology: params.routeTopology,
+              ...(contextEntry && { contextEntry }),
               continuityOptionalTokenBudget: params.continuityOptionalTokenBudget?.(),
               contextWindow: contextWindow?.signal,
               ...(trigger.connectorId ? { connectorId: trigger.connectorId } : {}),
@@ -3892,6 +3908,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             catId,
             transcriptWriter: durableTranscriptWriter,
             sessionChainStore: deps.sessionChainStore,
+            sessionFragments: frozenExecutionBinding.nativeSessionFragments,
+            onSessionFragmentsObserved: (fragments) => observedSessionFragments.push(...fragments),
             snapshot: () => {
               const presentations = requestGenerationPresentations(preparedHookFragments);
               const messageSourceRefs = requestGenerationMessageSourceRefs({
@@ -5820,8 +5838,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   const body = 'body' in message ? message.body : undefined;
                   if (
                     preparedHookFragments.some(
-                      ({ fragment, receipts }) =>
-                        fragment.presentationKey && receipts.length && !body?.includes(fragment.text),
+                      ({ fragment, receipts, provider }) =>
+                        (provider?.revalidate || (fragment.presentationKey && receipts.length)) &&
+                        !body?.includes(fragment.text),
                     )
                   )
                     throw new Error('lifecycle_contribution_prepared_prompt_not_exact');
@@ -7185,6 +7204,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           durationMs: finalDurationMs,
         },
         [...deliveredHookFragments],
+        observedSessionFragments,
       );
     }
     const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete;

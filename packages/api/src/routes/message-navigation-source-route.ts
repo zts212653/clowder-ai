@@ -1,9 +1,9 @@
 import { messageNavigationSourceResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MessageSearchAccessError, type MessageSearchService } from '../domains/memory/MessageSearchService.js';
 import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
+import { MessageSearchAccessError, type MessageSearchCaller } from './memory/message-search-provider.js';
 
 const sourceSchema = z
   .object({
@@ -14,7 +14,14 @@ const sourceSchema = z
   })
   .refine((input) => (!input.contentRevision && input.contextCount === undefined) || !!input.messageId);
 
-export type MessageNavigationSource = Pick<MessageSearchService, 'resolveNavigationReference'>;
+export interface MessageNavigationSource {
+  resolveNavigationReference(
+    ref: { threadId: string; messageId?: string; contentRevision?: string },
+    principal: MessageSearchCaller,
+    contextCount?: number,
+    signal?: AbortSignal,
+  ): Promise<Extract<z.infer<typeof messageNavigationSourceResultSchema>, { status: 'available' }> | null>;
+}
 
 export function createMessageNavigationPluginReader(provider: MemoryPluginHost): MessageNavigationSource {
   return {

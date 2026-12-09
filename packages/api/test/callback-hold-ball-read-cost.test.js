@@ -7,7 +7,9 @@ await import('tsx/esm');
 const { HoldQuotaStore } = await import('../src/domains/ball-custody/hold-quota-store.js');
 const { InvocationRegistry } = await import('../src/domains/cats/services/agents/invocation/InvocationRegistry.js');
 const { ThreadStore } = await import('../src/domains/cats/services/stores/ports/ThreadStore.js');
-const { applyMigrations } = await import('../src/domains/memory/schema.js');
+const { initializeHostSchedulerSchema } = await import(
+  '../src/infrastructure/scheduler/schema/host-scheduler-schema.js'
+);
 const { DynamicTaskStore } = await import('../src/infrastructure/scheduler/DynamicTaskStore.js');
 const { countHydratedRows, definition, history } = await import('./helpers/dynamic-task-read-cost-fixture.js');
 
@@ -17,7 +19,7 @@ const { callbacksRoutes } = await import(`../${target}/routes/callbacks.js`);
 for (const registrationFails of [false, true]) {
   test(`hold replacement reads only its thread/cat definitions; registration failure=${registrationFails}`, async (t) => {
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     t.after(() => db.close());
     const store = new DynamicTaskStore(db);
     history(store);

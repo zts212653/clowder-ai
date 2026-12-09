@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type RichBlock, richBlockSchema } from '@cat-cafe/shared';
 import { z } from 'zod';
+import { legacyMessageSearchAnswerAttachment } from '../message-search-answer-binding.js';
 import type { StoredMessage } from '../ports/MessageStore.js';
 import { canQuoteInPublicReply, isTimelinePublished } from '../visibility.js';
 import { canonicalMessageValue } from './message-public-attribution.js';
@@ -34,6 +35,18 @@ export const pluginRichAttachmentBindingSchema = z.object({
   ...attachmentCoordinates,
 });
 export type PluginRichAttachmentBinding = Readonly<z.infer<typeof pluginRichAttachmentBindingSchema>>;
+
+export function publishedRichAttachments(
+  message: StoredMessage,
+  pluginId: string,
+): readonly PluginRichAttachmentBinding[] {
+  const attachments = message.extra?.richAttachments?.filter((binding) => binding.pluginId === pluginId) ?? [];
+  if (pluginId === 'official.memory') {
+    const historical = legacyMessageSearchAnswerAttachment(message);
+    if (historical && !attachments.some(({ blockId }) => blockId === historical.blockId)) attachments.push(historical);
+  }
+  return attachments;
+}
 
 export const appendRichAttachmentSchema = z
   .object({

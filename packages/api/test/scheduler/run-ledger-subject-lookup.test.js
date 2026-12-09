@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { migrateSchedulerFixture, rejectSchemaCommit } from '../helpers/scheduler-migration-fixture.js';
 
 function record(ledger, taskId, subject, sequence) {
   ledger.record({
@@ -22,7 +22,7 @@ function record(ledger, taskId, subject, sequence) {
 test('exact subject lookup seeks both keys without scanning other tasks or sorting history', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const plan = db
     .prepare(`EXPLAIN QUERY PLAN SELECT * FROM task_run_ledger
     WHERE task_id = ? AND subject_key = ? ORDER BY id DESC LIMIT ?`)
@@ -41,7 +41,7 @@ test('bulk membership is one covering lookup and preserves exact task/subject pa
   const queries = [];
   const db = new Database(':memory:', { verbose: (sql) => queries.push(sql) });
   t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const ledger = new RunLedger(db);
   db.transaction(() => {
     for (let i = 0; i < 2000; i += 1) record(ledger, 'busy', 'shared', i);
@@ -69,7 +69,7 @@ test('bulk membership is one covering lookup and preserves exact task/subject pa
 test('task-wide latest-run reads keep their own index instead of sorting every subject history', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const plan = db
     .prepare(`EXPLAIN QUERY PLAN SELECT * FROM task_run_ledger
     WHERE task_id = ? ORDER BY id DESC LIMIT ?`)
@@ -86,32 +86,33 @@ test('task-wide latest-run reads keep their own index instead of sorting every s
 
 test('V50 upgrade is atomic, restart-safe, and preserves every canonical run', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-subject-index-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = join(root, 'ledger.sqlite');
   let db = new Database(path);
-  applyMigrations(db);
+  t.after(() => {
+    if (db.open) db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  migrateSchedulerFixture(db);
   const ledger = new RunLedger(db);
   record(ledger, 'kept', 'pr:a/b#1', 1);
   record(ledger, 'kept', 'pr:a/b#1', 2);
-  db.exec('DROP INDEX IF EXISTS idx_run_ledger_task_subject; DELETE FROM schema_version WHERE version >= 50');
+  db.exec('DROP INDEX IF EXISTS idx_run_ledger_task_subject; PRAGMA user_version = 0');
   const before = db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all();
-  db.exec(`CREATE TRIGGER reject_v50 BEFORE INSERT ON schema_version WHEN NEW.version = 50
-    BEGIN SELECT RAISE(ABORT, 'injected v50 failure'); END`);
-  assert.throws(() => applyMigrations(db), /injected v50 failure/);
+  const restoreSchemaCommit = rejectSchemaCommit(db, 'injected v50 failure');
+  assert.throws(() => migrateSchedulerFixture(db), /injected v50 failure/);
   assert.equal(
     db.prepare("SELECT name FROM sqlite_master WHERE name = 'idx_run_ledger_task_subject'").get(),
     undefined,
   );
-  assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_version').get().version, 49);
+  assert.equal(db.pragma('user_version', { simple: true }), 0);
   assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all(), before);
-  db.exec('DROP TRIGGER reject_v50');
-  applyMigrations(db);
+  restoreSchemaCommit();
+  migrateSchedulerFixture(db);
   db.close();
   db = new Database(path);
-  t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all(), before);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_version WHERE version = 50').get().count, 1);
+  assert.equal(db.pragma('user_version', { simple: true }), 1);
   assert.deepEqual(
     new RunLedger(db).queryBySubject('kept', 'pr:a/b#1', 2).map((row) => row.duration_ms),
     [2, 1],

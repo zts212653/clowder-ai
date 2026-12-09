@@ -2,7 +2,6 @@ import { type EntityMemoryOwnerAction, entityMemoryOwnerActionSchema } from '@ca
 import type { EntityMemoryRecord } from '@clowder-ai/plugin-memory-contract/entity';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import type { FastifyPluginAsync } from 'fastify';
-import type { EntityMemoryLifecycleService } from '../domains/memory/entity/EntityMemoryLifecycleService.js';
 import {
   callMemoryOwner,
   type MemoryPluginHost,
@@ -17,7 +16,6 @@ export interface EntityMemoryOwnerRoutesOptions {
   ownerUserId: string;
   provider: MemoryPluginHost;
   ownerActionProvider?: Pick<MemoryPluginHost, 'attempt'>;
-  lifecycle?: Pick<EntityMemoryLifecycleService, 'executeOwnerAction'>;
   proposalStore: Pick<ReturnType<typeof createEntityProposalReader>, 'listByTarget'>;
   sourceReaders: EntityMemorySourceReaders;
 }
@@ -106,28 +104,23 @@ export const entityMemoryOwnerRoutes: FastifyPluginAsync<EntityMemoryOwnerRoutes
       if (!owner || owner !== opts.ownerUserId) return reply.status(403).send({ error: 'invalid_action' });
       const body = entityMemoryOwnerActionSchema.safeParse(request.body);
       if (!body.success) return reply.status(400).send({ error: 'invalid_request', details: body.error.issues });
+      if (!opts.ownerActionProvider) return reply.status(503).send({ error: 'mutation_unavailable' });
       try {
-        if (opts.ownerActionProvider) {
-          const result = await callMemoryOwner(
-            opts.ownerActionProvider,
-            { operation: 'entity.owner_action', input: { entityId: request.params.entityId, command: body.data } },
-            entityOutputSchemas['entity.owner_action'],
-            owner,
-            {
-              privateOwnerAccess: true,
-              browserAuthority: 'confirmed',
-              assertCurrent: () => {
-                if (request.raw.aborted || reply.raw.destroyed) throw new Error('Entity action request closed');
-                request.assertSessionCurrent?.();
-              },
+        const result = await callMemoryOwner(
+          opts.ownerActionProvider,
+          { operation: 'entity.owner_action', input: { entityId: request.params.entityId, command: body.data } },
+          entityOutputSchemas['entity.owner_action'],
+          owner,
+          {
+            privateOwnerAccess: true,
+            browserAuthority: 'confirmed',
+            assertCurrent: () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Entity action request closed');
+              request.assertSessionCurrent?.();
             },
-          );
-          return 'error' in result ? reply.status(ownerMemoryActionHttpStatus(result.error)).send(result) : result;
-        }
-        if (!opts.lifecycle) return reply.status(503).send({ error: 'mutation_unavailable' });
-        const result = await opts.lifecycle.executeOwnerAction(owner, request.params.entityId, body.data);
-        if (!('error' in result)) return result;
-        return reply.status(ownerMemoryActionHttpStatus(result.error)).send(result);
+          },
+        );
+        return 'error' in result ? reply.status(ownerMemoryActionHttpStatus(result.error)).send(result) : result;
       } catch (error) {
         request.log.warn({ err: error }, '[F321] Owner Entity mutation unavailable');
         return reply.status(503).send({ error: 'mutation_unavailable' });

@@ -128,6 +128,7 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
     messageId: string,
     allowBody: boolean,
     visibilityOnly?: true,
+    readerUserId = ownerUserId,
   ): Promise<PluginThreadHistoryResult> => {
     const message = await getMessage(messageId);
     if (visibilityOnly) {
@@ -149,13 +150,13 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
         return { kind: 'inspect', published: false, visibility: 'queued', message: null };
       return { kind: 'inspect', published: false, message: null };
     }
-    if (!message || !hasMessageScope(message, threadId, ownerUserId) || message.deletedAt || message._tombstone)
+    if (!message || !hasMessageScope(message, threadId, readerUserId) || message.deletedAt || message._tombstone)
       return { kind: 'inspect', published: false, message: null };
     return {
       kind: 'inspect',
       published: isDeliveredMessage(message),
-      ...(allowBody && message.userId === ownerUserId && { authorCatId: message.catId }),
-      message: allowBody && allowsBody(message, ownerUserId) ? projectPluginMessage(message) : null,
+      ...(allowBody && message.userId === readerUserId && { authorCatId: message.catId }),
+      message: allowBody && allowsBody(message, readerUserId) ? projectPluginMessage(message) : null,
     };
   };
 
@@ -163,6 +164,7 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
     threadId: string,
     query: PluginThreadHistoryRequest,
     allowBody: boolean,
+    inspectUserId?: string,
   ): Promise<PluginThreadHistoryResult> => {
     if (query.kind === 'head') {
       const [current, recent] = await Promise.all([
@@ -172,7 +174,8 @@ export function createPluginThreadHistory(store: PluginThreadHistoryStore, owner
       return { kind: 'head', cursor: current?.cursor ?? null, lastActivityAt: recent[0]?.timestamp ?? null };
     }
     if (query.kind === 'resolve') return { kind: 'resolve', cursor: await resolve(threadId, query.cursor) };
-    if (query.kind === 'inspect') return inspect(threadId, query.messageId, allowBody, query.visibilityOnly);
+    if (query.kind === 'inspect')
+      return inspect(threadId, query.messageId, allowBody, query.visibilityOnly, inspectUserId);
 
     const [position, target] = await Promise.all([boundary(threadId, query.after), boundary(threadId, query.until)]);
     const baseline =

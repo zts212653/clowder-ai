@@ -209,54 +209,6 @@
       "sites": ["packages/api/src/domains/limb/LimbPresenceManager.ts#LimbPresenceManager.start.timer"]
     },
     {
-      "id": "exempt:domains/memory/DailyContextReflectionTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/DailyContextReflectionTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Scheduled reflection creates memory work; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/memory/DailyContextReflectionTaskSpec.ts#createDailyContextReflectionTaskSpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/DeferredPersonMemoryDailyTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/DeferredPersonMemoryDailyTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Deferred person memory judgment has its own source/approval boundary; scheduled judgment is not wait recovery.",
-      "sites": [
-        "packages/api/src/domains/memory/DeferredPersonMemoryDailyTaskSpec.ts#createDeferredPersonMemoryDailyTaskSpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/PublishedDocumentIndex.ts",
-      "owner": "packages/api/src/domains/memory/PublishedDocumentIndex.ts",
-      "state": "exempt",
-      "reason": "Reconciles published Git documents into the memory-owned derived search index and checkpoint; it does not select historical wait/wake duties or admit/replay executions.",
-      "sites": ["packages/api/src/domains/memory/PublishedDocumentIndex.ts#PublishedDocumentIndex.start.timer"]
-    },
-    {
-      "id": "exempt:domains/memory/SummaryCompactionTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/SummaryCompactionTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Memory summary maintenance creates compaction work under memory owner; not a pending wake.",
-      "sites": [
-        "packages/api/src/domains/memory/SummaryCompactionTaskSpec.ts#createSummaryCompactionTaskSpec.trigger:interval"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/knowledge-discovery.ts",
-      "owner": "packages/api/src/domains/memory/knowledge-discovery.ts",
-      "state": "exempt",
-      "reason": "Enforces one active discovery read's original absolute deadline (15 seconds by default). Early timer wakes re-arm only the remaining delay; deadline expiry cancels the owned read, and abort or completion clears the latest timer in finally. It does not enumerate historical work or admit recovery/wake retries.",
-      "sites": ["packages/api/src/domains/memory/knowledge-discovery.ts#withinDiscoveryLifetime.expire.timer"]
-    },
-    {
-      "id": "exempt:domains/memory/thread-index-startup.ts",
-      "owner": "packages/api/src/domains/memory/thread-index-startup.ts",
-      "state": "exempt",
-      "reason": "Incremental memory index catch-up belongs to memory owner; no execution admission or wake replay.",
-      "sites": ["packages/api/src/domains/memory/thread-index-startup.ts#registerThreadIndexCatchUp.start.scheduled"]
-    },
-    {
       "id": "exempt:domains/plugin/content-editor-runtime/runtime.ts",
       "owner": "packages/api/src/domains/plugin/content-editor-runtime/runtime.ts",
       "state": "exempt",
@@ -427,13 +379,6 @@
       ]
     },
     {
-      "id": "exempt:luna-curation-setup.ts",
-      "owner": "packages/api/src/luna-curation-setup.ts",
-      "state": "exempt",
-      "reason": "Knowledge curation creates scheduled work; it is not wait/wake recovery.",
-      "sites": ["packages/api/src/luna-curation-setup.ts#registerLunaCuration.trigger:interval"]
-    },
-    {
       "id": "exempt:main.dailyTimer",
       "owner": "packages/api/src/index.ts",
       "state": "exempt",
@@ -517,14 +462,6 @@
         "packages/api/test/domains/plugin/message-admission-delivery.test.js",
         "packages/api/test/issue1292-queue-redis.test.js"
       ]
-    },
-    {
-      "id": "memory-event-outbox",
-      "owner": "memory",
-      "state": "indexed",
-      "reason": "The Host scheduler database owns durable pending event intents. The attempted-at index yields a bounded batch, and memory writers accept replay by the original coordinate.",
-      "sites": ["packages/api/src/domains/memory/memory-event-outbox.ts#MemoryEventOutbox.start.#timer"],
-      "storeAudit": ["packages/api/test/memory/memory-event-outbox.test.js"]
     },
     {
       "id": "managed-command-wake",

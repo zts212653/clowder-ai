@@ -20,7 +20,6 @@ import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
 import type { EntrustedWorkChangeReason } from '../growing/EntrustedWorkLifecycleService.js';
 import type { LimbRegistry } from '../limb/LimbRegistry.js';
-import type { IEmbeddingService } from '../memory/interfaces.js';
 import { MessagingLedger } from '../messaging/ledger.js';
 import {
   buildDeliveryPresentation,
@@ -44,6 +43,7 @@ import { FileOutboundMediaStore } from '../messaging/outbound-media/store.js';
 import { createMessagingStores } from '../messaging/stores/factory.js';
 import type { MessagingStores } from '../messaging/stores/ports.js';
 import { createSubscriptionDelivery, type SubscriptionDelivery } from '../messaging/subscription-delivery.js';
+import type { IEmbeddingService } from '../services/EmbeddingService.js';
 import {
   type BundledPluginRuntime,
   BundledPluginRuntimeCarrier,
@@ -929,7 +929,10 @@ export function createDormantPluginRuntimeComposition(
                 : undefined,
           publicReply: true,
           ...(hook === 'turn.init' ? { ownerAuthProvenance: 'strict' as const } : {}),
-          ...(hook === 'session.sealed' || hook === 'message.admitted' || hook === 'invocation.observed'
+          ...(hook === 'turn.init' ||
+          hook === 'session.sealed' ||
+          hook === 'message.admitted' ||
+          hook === 'invocation.observed'
             ? { conversationRead: { userId: payload.ownerUserId, threadId: payload.threadId } }
             : {}),
           signal,
@@ -1331,7 +1334,6 @@ export function createPluginManagerRuntimeComposition(
     inventory: options.runtime.inventory,
     lifecycle: options.runtime.lifecycle,
     reconcileConfiguration: (pluginId, instanceId) => configuration.reconcile(pluginId, instanceId),
-    ...(options.runtime.memoryProvider ? { memoryProvider: options.runtime.memoryProvider } : {}),
     packagesRoot: options.runtime.paths.packagesRoot,
     ...(options.runtime.contract === undefined ? {} : { validateManifest: options.runtime.contract.validateManifest }),
     quarantine: quarantines,
@@ -1396,16 +1398,8 @@ export function createPluginManagerRuntimeComposition(
     configuration,
     quarantine: new PluginPackageQuarantineManagerAdapter(quarantines),
     installer: {
-      retainedRelease: (pluginId) => localAdmission.retainedRelease(pluginId),
       install: async ({ request, candidate }) => {
         if ('expectedVersion' in request) {
-          if (request.rollback) {
-            const restored = await localAdmission.rollbackRetainedMemory(
-              { version: request.expectedVersion, packageDigest: request.expectedDigest },
-              request.rollback.confirmation,
-            );
-            return { pluginId: request.source.catalogId, pluginInstanceId: restored.pluginInstanceId };
-          }
           if (!candidate) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', 'Catalog plugin is unavailable');
           // Capture current identity and lifecycle before preparation; all sources share the same fenced rollback.
           const inventoryAtRequest = await options.runtime.inventoryStore.snapshot({ pluginId: candidate.pluginId });

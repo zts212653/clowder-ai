@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations, CURRENT_SCHEMA_VERSION } from '../../dist/domains/memory/schema.js';
+import { migrateSchedulerFixture } from '../helpers/scheduler-migration-fixture.js';
 
 it('upgrades v77 persisted schedule records without losing checkpoints, indexes, or append-only audit guards', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'schedule-migration-'));
@@ -13,12 +13,10 @@ it('upgrades v77 persisted schedule records without losing checkpoints, indexes,
   let db = new Database(file);
   // Retain all pre-v78 tables/repair fences, then restore only the historical
   // schedule tables this migration changes. A version number alone is not a v77 database.
-  applyMigrations(db);
-  db.exec(
-    'DROP TABLE schedule_mutation_proposals; DROP TABLE schedule_mutation_audit; DELETE FROM schema_version WHERE version >= 78;',
-  );
+  migrateSchedulerFixture(db);
+  db.exec('DROP TABLE schedule_mutation_proposals; DROP TABLE schedule_mutation_audit; PRAGMA user_version = 0;');
   db.exec(readFileSync(new URL('./fixtures/schema-v77-schedule.sql', import.meta.url), 'utf8'));
-  assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 77);
+  assert.equal(db.pragma('user_version', { simple: true }), 0);
   db.prepare(`INSERT INTO schedule_mutation_proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     'old-proposal',
     'owner',
@@ -58,11 +56,11 @@ it('upgrades v77 persisted schedule records without losing checkpoints, indexes,
   db.close();
   db = new Database(file);
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     assert.deepEqual(db.prepare('SELECT * FROM schedule_mutation_proposals').all(), records);
     assert.deepEqual(db.prepare('SELECT * FROM schedule_mutation_audit').all(), audits);
     assert.deepEqual(schemas(), schemaBefore);
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, CURRENT_SCHEMA_VERSION);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     assert.throws(() => db.exec("UPDATE schedule_mutation_audit SET detail_json = '{}'"), /append-only/);
     assert.throws(() => db.exec('DELETE FROM schedule_mutation_audit'), /append-only/);
     db.exec("UPDATE schedule_mutation_proposals SET mutation_kind = 'update'");
@@ -76,7 +74,7 @@ it('upgrades v77 persisted schedule records without losing checkpoints, indexes,
       '{}',
       3,
     );
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM schedule_mutation_audit').get().n, 2);
     assert.throws(() => db.exec("UPDATE schedule_mutation_proposals SET mutation_kind = 'other'"), /CHECK/);
   } finally {

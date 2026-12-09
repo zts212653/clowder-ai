@@ -350,44 +350,54 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   });
 
   it('F321 keeps unrelated private Profile content behind the authenticated pull entry', async () => {
-    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
-    const dataDir = await mkdtemp(join(tmpdir(), 'f321-pull-only-'));
-    try {
-      const repository = new FileProfileRepository({ dataDir, relationshipKeyForCat: () => 'maine-coon' });
-      for (const path of [
-        repository.primerPath(repository.scope('user-1', 'codex')),
-        repository.corpusPath('user-1'),
-      ]) {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, 'PRIVATE_UNRELATED_PROFILE_PAYLOAD');
-      }
-      const prompts = [];
-      const service = {
-        async *invoke(prompt) {
-          prompts.push(prompt);
-          yield { type: 'done', catId: 'codex', timestamp: Date.now() };
-        },
-      };
-      await collect(
-        invokeSingleCat(
-          { ...makeDeps(), profileRepository: repository },
-          {
-            catId: 'codex',
-            service,
-            prompt: '17乘19是多少？',
-            userId: 'user-1',
-            ownerAuthProvenance: 'strict',
-            threadId: 'thread-f321-pull',
-            isLastCat: true,
+    const { HostTurnLifecycleHooks } = await import(
+      '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js'
+    );
+    const { LifecycleHookRegistry } = await import(
+      '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js'
+    );
+    const registry = new LifecycleHookRegistry();
+    const lifetime = new AbortController();
+    const sourceText = 'PRIVATE_UNRELATED_PROFILE_PAYLOAD';
+    const readPointer = 'cat_cafe_read_memory ref={kind:"profile",layer:"corpus"}';
+    registry.register(
+      { pluginId: 'fixture.scope', pluginInstanceId: 'fixture:profile' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [
+          { id: 'read-reference', section: 'reference_directory', text: readPointer, fingerprint: 'fixture-v1' },
+        ],
+      }),
+      lifetime.signal,
+    );
+    const turnLifecycleHooks = new HostTurnLifecycleHooks(
+      registry,
+      ({ ownerUserId, catId, threadId }) =>
+        ownerUserId === 'user-1' && catId === 'codex' && threadId === 'thread-f321-pull',
+    );
+    const prompts = [];
+    await collect(
+      invokeSingleCat(
+        { ...makeDeps(), turnLifecycleHooks },
+        {
+          catId: 'codex',
+          prompt: '17乘19是多少？',
+          userId: 'user-1',
+          ownerAuthProvenance: 'strict',
+          threadId: 'thread-f321-pull',
+          isLastCat: true,
+          service: {
+            async *invoke(prompt) {
+              prompts.push(prompt);
+              yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+            },
           },
-        ),
-      );
-      assert.equal(prompts.length, 1);
-      assert.doesNotMatch(prompts[0], /PRIVATE_UNRELATED_PROFILE_PAYLOAD|当前关系档案/);
-      assert.equal(repository.readCorpus('user-1').content, 'PRIVATE_UNRELATED_PROFILE_PAYLOAD');
-    } finally {
-      await rm(dataDir, { recursive: true, force: true });
-    }
+        },
+      ),
+    );
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes(readPointer));
+    assert.ok(!prompts[0].includes(sourceText));
   });
 
   it('F275 binds an admitted work from strict invocation truth and carries it in callback auth context', async () => {

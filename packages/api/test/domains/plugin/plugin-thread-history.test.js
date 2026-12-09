@@ -56,6 +56,53 @@ function fixture() {
   };
 }
 
+test('strict invocation reads only originally public exact owner messages under its granted history scope', async () => {
+  const f = fixture();
+  const instanceId = 'scoped-history-fixture';
+  const host = createPluginThreadHost({ ...f.adapter, pluginInstanceId: instanceId });
+  const second = { userId: foreignUserId, from: { kind: 'user', userId: foreignUserId } };
+  const shared = f.append('default', 100, 'current owner source', second);
+  const other = f.append('default', 101, 'configured owner source');
+  const sibling = f.append(f.foreign.id, 102, 'same owner historical source', second);
+  const whisper = f.append(f.foreign.id, 103, 'originally private even after disclosure', {
+    ...second,
+    visibility: 'whisper',
+    whisperTo: ['opus'],
+    revealedAt: 104,
+  });
+  const scope = {
+    ...second,
+    catId: 'opus',
+    invocationId: 'turn',
+    threadId: 'default',
+    ownerAuthProvenance: 'strict',
+    publicReply: true,
+    conversationRead: { userId: foreignUserId, threadId: 'default' },
+    async assertCurrent() {},
+  };
+  const inspect = (row, caller = scope, visibilityOnly) =>
+    withPluginCallContext(instanceId, caller, () =>
+      host.history(row.threadId, { kind: 'inspect', messageId: row.id, ...(visibilityOnly && { visibilityOnly }) }),
+    );
+  const historyScope = { ...scope, conversationRead: { ...scope.conversationRead, inspectOwnerHistory: true } };
+  const miss = { kind: 'inspect', published: false, message: null };
+  assert.equal((await inspect(shared)).message?.id, shared.id);
+  assert.deepEqual(await inspect(other), miss);
+  assert.deepEqual(await inspect(sibling), miss);
+  assert.equal((await inspect(sibling, historyScope)).message?.id, sibling.id);
+  assert.equal((await inspect(whisper, historyScope)).message, null);
+  assert.deepEqual(await inspect(other, historyScope), miss);
+  assert.deepEqual(await inspect(shared, { ...scope, ownerAuthProvenance: 'compatibility_fallback' }), miss);
+  assert.deepEqual(await inspect(shared, { ...scope, readOnlyOpening: true }), miss);
+  assert.deepEqual(await inspect(shared, { ...scope, catId: 'user' }), miss);
+  assert.deepEqual(await inspect(shared, { ...scope, conversationRead: undefined }), miss);
+  assert.deepEqual(await inspect(shared, scope, true), miss);
+  await assert.rejects(
+    withPluginCallContext(instanceId, scope, () => host.history('default', { kind: 'head' })),
+    /thread history is unavailable/,
+  );
+});
+
 test('message navigation exposes only a live browser destination under the current owner scope', async () => {
   const f = fixture();
   const pluginInstanceId = 'navigation-fixture';

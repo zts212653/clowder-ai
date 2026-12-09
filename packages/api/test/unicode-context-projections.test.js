@@ -7,7 +7,6 @@ import { extractDecisionSignals } from '../dist/domains/cats/services/session/ex
 import { projectInvocationTrajectories } from '../dist/domains/cats/services/session/InvocationTrajectoryProjector.js';
 import { formatEventsHandoff } from '../dist/domains/cats/services/session/TranscriptFormatter.js';
 import { compactTranscriptEvent } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-compact-event.js';
-import { projectThreadMessageSummary } from '../dist/domains/memory/thread-summary-projection.js';
 
 function assertValidText(text) {
   assert.ok(text.isWellFormed(), 'bounded prompt text must not contain lone UTF-16 surrogates');
@@ -27,16 +26,6 @@ test('transcript handoff key messages preserve Unicode at unit 80', () => {
   ]);
   assertValidText(summary.keyMessages[0]);
   assert.equal(summary.keyMessages[0], 'a'.repeat(79));
-});
-
-test('thread summaries stay well formed at their 3000-unit cap', () => {
-  const summary = projectThreadMessageSummary(
-    [{ id: 'm', content: `${'a'.repeat(2997 - '[user] '.length - 1)}😼tail` }],
-    new Set(),
-  );
-  assertValidText(summary);
-  assert.ok(summary.length <= 3000);
-  assert.ok(summary.endsWith('...'));
 });
 
 test('decision signals do not persist half an emoji into thread memory', () => {

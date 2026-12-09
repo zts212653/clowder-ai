@@ -1,4 +1,5 @@
 import { type MessageSearchAnswerBinding, messageSearchAnswerBindingSchema, type RichBlock } from '@cat-cafe/shared';
+import type { PluginRichAttachmentBinding } from './message-content/message-rich-attachment.js';
 import type { StoredMessage } from './ports/MessageStore.js';
 
 export interface MessageSearchAnswerAttachment {
@@ -40,6 +41,20 @@ export function matchesMessageSearchAnswer(message: StoredMessage, binding: Mess
     )
   );
 }
+/** Project a previously persisted answer binding onto the current read-only attachment contract. */
+export function legacyMessageSearchAnswerAttachment(message: StoredMessage): PluginRichAttachmentBinding | undefined {
+  const parsed = messageSearchAnswerBindingSchema.safeParse(message.extra?.messageSearchAnswer);
+  if (!parsed.success || !matchesMessageSearchAnswer(message, parsed.data)) return undefined;
+  const { blockId, publicationRef, responseDigest, forwardedFromMessageId } = parsed.data;
+  return {
+    pluginId: 'official.memory',
+    blockId,
+    reference: publicationRef,
+    referenceRevision: responseDigest,
+    ...(forwardedFromMessageId && { sourceMessageId: forwardedFromMessageId }),
+  };
+}
+
 /** Ordinary extra/rich writers preserve this existing Host-owned ref, never mint it. */
 export function preserveMessageSearchAnswerBlock(
   extra: StoredMessage['extra'],

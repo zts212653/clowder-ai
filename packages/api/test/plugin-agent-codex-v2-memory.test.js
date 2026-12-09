@@ -5,12 +5,12 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
-import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   planCodexV2WatcherProcess,
   readCodexV2WatcherScope,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
+import { ownerSystemThreadId } from '../dist/domains/plugin/host-surface/conversation/owner-system-thread.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 const pluginId = 'official.agent-codex';
@@ -54,7 +54,7 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
   const owner = {
     userId: 'private-owner',
     catId,
-    threadId: memoryOperationsThreadId('private-owner'),
+    threadId: ownerSystemThreadId('private-owner', 'memory_ops'),
     invocationId: 'private-invocation',
     executionId: 'private-job',
   };

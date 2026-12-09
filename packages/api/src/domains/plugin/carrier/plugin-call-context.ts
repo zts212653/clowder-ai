@@ -26,8 +26,13 @@ export interface PluginCallContext {
     readonly sessionBindingDigest: string;
     readonly csrfVerificationDigest: string;
   };
-  /** Host-issued live timeline grant. Explicit user binding is reserved for authenticated search dispatch. */
-  readonly conversationRead?: { readonly threadId?: string; readonly userId?: string };
+  /** Host-issued conversation grant, bound to the authenticated user and request. */
+  readonly conversationRead?: {
+    readonly threadId?: string;
+    readonly userId?: string;
+    /** Read exact originally public sources in this user's other accessible threads. */
+    readonly inspectOwnerHistory?: true;
+  };
   /** Exact managed channel authorized by this Host-owned request. */
   readonly managedThreadChannel?: string;
   /** Latest invocation as determined by the verified callback registry. */

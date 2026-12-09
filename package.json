@@ -182,7 +182,7 @@
   },
   "pnpm": {
     "overrides": {
-      "@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.25>@clowder-ai/plugin-contract": "file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.8.tgz"
+      "@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.25>@clowder-ai/plugin-contract": "file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.10.tgz"
     }
   }
 }

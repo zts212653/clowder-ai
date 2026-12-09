@@ -1,12 +1,12 @@
 import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput } from '@cat-cafe/shared';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { MessageSearchAccessError } from '../domains/memory/MessageSearchService.js';
-import { MessageSelectionError } from '../domains/memory/message-selected-quote.js';
 import {
+  MessageSearchAccessError,
   type MessageSearchCaller,
   MessageSearchProviderUnavailable,
   type MessageSearchReader,
+  MessageSelectionError,
 } from './memory/message-search-provider.js';
 
 const dateOnly = z

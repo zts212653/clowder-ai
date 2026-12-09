@@ -1,27 +1,60 @@
 import type { MatterReadDetails } from '@cat-cafe/shared';
 import {
-  MATTER_DIRECTORY_UNAVAILABLE,
   type MatterDispatchInput,
   matterBusinessFailureSchema,
   matterOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/matter';
 import type { z } from 'zod';
-import type { ReadMatterDrill } from '../domains/memory/cue/MemoryCueSourceReader.js';
-import { MatterMemoryError } from '../domains/memory/matters/matter-source.js';
+import type { ConversationSourceActor } from '../domains/cats/services/session/source/conversation-source-access.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
   callMemoryOwner,
   type MemoryPluginHost,
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
-import type { MatterRouteProvider } from './memory-matter-routes.js';
 
-export async function readMatterOpeningPrompt(provider: MemoryPluginHost, caller: PluginCallContext) {
-  const outcome = await provider.attempt({ operation: 'matter.opening', input: {} }, caller);
-  if (outcome.status === 'failed') return MATTER_DIRECTORY_UNAVAILABLE;
-  const response = matterOutputSchemas['matter.opening'].safeParse(outcome.value);
-  return response.success ? response.data : MATTER_DIRECTORY_UNAVAILABLE;
+type MatterInput<Op extends MatterDispatchInput['operation']> = Extract<
+  MatterDispatchInput,
+  { operation: Op }
+>['input'];
+type MatterOutput<Op extends keyof typeof matterOutputSchemas> = Promise<z.infer<(typeof matterOutputSchemas)[Op]>>;
+type MatterFailure = z.infer<typeof matterBusinessFailureSchema>;
+type MatterScope = { ownerUserId: string; threadId: string; invocationId: string };
+export type MatterActor = ConversationSourceActor & { invocation?: { threadId: string; triggerMessageId?: string } };
+
+export class MatterRouteError extends Error {
+  constructor(
+    readonly code: MatterFailure['code'],
+    readonly detail?: MatterFailure['detail'],
+  ) {
+    super(code);
+  }
 }
+
+export type MatterRouteProvider = (caller: PluginCallContext) => {
+  catalog(
+    actor: MatterActor,
+    input?: MatterInput<'matter.catalog'> & { threadId?: string },
+  ): MatterOutput<'matter.catalog'>;
+  read(
+    actor: MatterActor,
+    matterId: string,
+    options?: MatterInput<'matter.read'>['options'],
+  ): MatterOutput<'matter.read'>;
+  readForInvocation(
+    scope: MatterScope,
+    catId: string,
+    matterId: string,
+    options?: MatterInput<'matter.read_for_invocation'>['options'],
+  ): MatterOutput<'matter.read_for_invocation'>;
+  selectSource(actor: MatterActor, input: MatterInput<'matter.select_source'>): MatterOutput<'matter.select_source'>;
+  write(actor: MatterActor, input: MatterInput<'matter.write'>): MatterOutput<'matter.write'>;
+  writeSnapshot(
+    actor: MatterActor,
+    matterId: string,
+    ref: MatterInput<'matter.write_snapshot'>['ref'],
+  ): MatterOutput<'matter.write_snapshot'>;
+};
 
 export function createMatterCueReadProvider(provider: MemoryPluginHost) {
   async function attemptReceipt(
@@ -38,16 +71,16 @@ export function createMatterCueReadProvider(provider: MemoryPluginHost) {
     const receipt = matterOutputSchemas['matter.read_receipt'].safeParse(outcome.value);
     return receipt.success ? receipt.data : undefined;
   }
-  const readMatterDrill: ReadMatterDrill = async (scope, catId, details) => {
+  const readMatterDrill = async (scope: MatterScope, catId: string, details: MatterReadDetails) => {
     const { ownerUserId: userId, threadId, invocationId } = scope;
     const read = await attemptReceipt({ userId, catId, threadId, invocationId }, details);
     // A temporary provider failure cannot invalidate an existing source.
     if (!read) throw new MemoryProviderCallError('unknown');
     return read.status === 'current'
-      ? { status: 'ok', payload: read.page }
+      ? { status: 'ok' as const, payload: read.page }
       : {
-          status: 'not_available',
-          invalidationReason: read.status === 'changed' ? 'source_corrected' : 'scope_revoked',
+          status: 'not_available' as const,
+          invalidationReason: read.status === 'changed' ? ('source_corrected' as const) : ('scope_revoked' as const),
         };
   };
   return {
@@ -75,7 +108,7 @@ export function createMatterRouteProvider(
       const response = schema.safeParse(outcome.value);
       if (response.success) return response.data;
       const failure = matterBusinessFailureSchema.safeParse(outcome.value);
-      if (failure.success) throw new MatterMemoryError(failure.data.code, failure.data.detail);
+      if (failure.success) throw new MatterRouteError(failure.data.code, failure.data.detail);
       throw new MemoryProviderCallError('unknown');
     }
 

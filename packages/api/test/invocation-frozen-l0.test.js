@@ -104,6 +104,18 @@ test('admission fences a role registry change while resolving the thread workspa
 
 test('a native invocation carries immutable L0 bytes that survive later role edits', async (t) => {
   const { all, catId, member } = fixture(t);
+  const admission = new AbortController().signal;
+  const opening = [
+    { id: 'capsule-fixture', text: 'PLUGIN_OPENING_CAPSULE_FIXTURE', section: 'identity_context' },
+    {
+      id: 'pointer-fixture',
+      text: 'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
+      section: 'identity_context',
+    },
+    { id: 'references-fixture', text: 'REFERENCE_ONLY_FIXTURE', section: 'reference_directory' },
+  ].map((fragment) =>
+    Object.freeze({ ...fragment, fingerprint: 'test-revision', lifetime: admission, complete: true }),
+  );
   const binding = await prepareInvocationExecutionBinding(
     {
       apiUrl: 'http://127.0.0.1:13004',
@@ -113,14 +125,7 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
           assert.equal(ownerUserId, 'isolated-owner');
           assert.equal(member, catId);
           assert.equal(scope, 'owner');
-          return [
-            { id: 'capsule-fixture', text: 'PLUGIN_OPENING_CAPSULE_FIXTURE', section: 'identity_context' },
-            {
-              id: 'pointer-fixture',
-              text: 'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
-              section: 'identity_context',
-            },
-          ];
+          return opening;
         },
       },
     },
@@ -140,8 +145,10 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
   assert.match(body, /PLUGIN_OPENING_CAPSULE_FIXTURE/);
   assert.match(body, /cat-cafe-profile:\/\/relationship\/current/);
   assert.match(body, /cat-cafe-profile:\/\/corpus\/current/);
-  assert.doesNotMatch(body, /later role/);
+  assert.doesNotMatch(body, /later role|REFERENCE_ONLY_FIXTURE/);
   assert.equal(Object.isFrozen(binding.frozenL0Input), true);
+  assert.equal(Object.isFrozen(binding.nativeSessionFragments), true);
+  assert.deepEqual(binding.nativeSessionFragments, opening.slice(0, 2));
 });
 
 test('a stopped Memory provider omits the Capsule even when the historical file is present', async (t) => {

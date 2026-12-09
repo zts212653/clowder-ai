@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { entityMemoryOwnerRoutes } from '../../../dist/routes/entity-memory-owner.js';
 import { eventsRoutes } from '../../../dist/routes/events.js';
-import { personMemoryOwnerReadRoutes } from '../../../dist/routes/person-memory-owner-read.js';
+import { peopleOwnerPluginRoutes } from '../../../dist/routes/memory/people-owner-plugin-routes.js';
 
 const ownerUserId = 'memory-owner-proxy';
 
@@ -25,7 +25,6 @@ test('event source route dispatches the plugin operation with owner scope and ma
   const calls = [];
   let enabled = true;
   await app.register(eventsRoutes, {
-    eventMemoryStore: {},
     eventPageProvider: {
       async attempt(command, caller) {
         await caller.assertCurrent();
@@ -77,6 +76,72 @@ test('event source route dispatches the plugin operation with owner scope and ma
   );
 });
 
+test('Event teleport validates the owner-scoped stored coordinate and disables without broadcasting', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  installSession(app);
+  const clock = 1000;
+  const entry = {
+    eventId: 'event-1',
+    ownerUserId,
+    status: 'active',
+    updatedAt: clock,
+    timestamp: clock,
+    type: 'human-brake',
+    trigger: 'human_brake',
+    cat: 'codex',
+    threadId: 'thread-1',
+    messageId: 'message-1',
+    summary: 'A stored coordinate',
+    cognitiveTransition: null,
+    relatedHarness: null,
+    confidence: 'high',
+  };
+  const calls = [],
+    emissions = [];
+  let enabled = true;
+  await app.register(eventsRoutes, {
+    eventPageProvider: {
+      async attempt(command, caller, signal) {
+        await caller.assertCurrent();
+        assert.ok(signal instanceof AbortSignal);
+        calls.push([command, caller.userId]);
+        return enabled
+          ? { status: 'returned', value: caller.userId === ownerUserId ? [entry] : [] }
+          : { status: 'failed', effect: 'not_started' };
+      },
+    },
+    socketEmit: (...args) => emissions.push(args),
+  });
+  const send = (user) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/memory/teleport',
+      headers: user ? { 'x-fixture-owner': user } : {},
+      payload: { threadId: 'thread-1', messageId: 'message-1' },
+    });
+  assert.equal((await send()).statusCode, 401);
+  assert.equal(calls.length, 0);
+  assert.equal((await send('other-owner')).statusCode, 404);
+  assert.equal(emissions.length, 0);
+  const valid = await send(ownerUserId);
+  assert.equal(valid.statusCode, 200);
+  assert.deepEqual(valid.json(), { ok: true, threadId: 'thread-1', messageId: 'message-1' });
+  assert.deepEqual(calls[1], [
+    {
+      operation: 'event.by_coordinate',
+      input: { threadId: 'thread-1', messageId: 'message-1' },
+    },
+    ownerUserId,
+  ]);
+  assert.deepEqual(emissions[0].slice(0, 1), ['thread:teleport']);
+  assert.equal(emissions[0][1].messageId, 'message-1');
+  assert.equal(emissions[0][2], 'workspace:global');
+  enabled = false;
+  assert.equal((await send(ownerUserId)).statusCode, 503);
+  assert.equal(emissions.length, 1);
+});
+
 test('entity list and detail routes use the plugin-backed owner store', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
@@ -98,8 +163,6 @@ test('entity list and detail routes use the plugin-backed owner store', async (t
   await app.register(entityMemoryOwnerRoutes, {
     ownerUserId,
     provider: {
-      canUseHostMemory: () => false,
-      isReady: () => false,
       attempt: async (command, caller) => {
         await caller.assertCurrent();
         calls.push({ command, caller });
@@ -191,7 +254,7 @@ test('Event owner mutation keeps authentication, idempotency conflicts and unava
   const calls = [];
   let enabled = true;
   await app.register(eventsRoutes, {
-    eventMemoryStore: {},
+    eventPageProvider: { attempt: async () => ({ status: 'failed', effect: 'not_started' }) },
     ownerAction: {
       ownerUserId,
       provider: {
@@ -243,10 +306,9 @@ test('People routes preserve owner checks and unavailable responses through plug
   installSession(app);
   const calls = [];
   let enabled = true;
-  await app.register(personMemoryOwnerReadRoutes, {
+  await app.register(peopleOwnerPluginRoutes, {
     ownerUserId,
-    store: null,
-    ownerReadProvider: {
+    provider: {
       async attempt(command, caller) {
         await caller.assertCurrent();
         calls.push({ command, caller });

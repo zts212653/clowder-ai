@@ -120,9 +120,18 @@ test('session init applies each fragment limit and drops invalid output', async 
     fragments: [{ id: 'a', section: 'identity_context', text: 'capsule', fingerprint: 'v1', maxChars: 3 }],
   }));
   const hooks = new HostTurnLifecycleHooks(registry, () => true);
-  assert.deepEqual(await hooks.collectSessionInit(session), [
-    { id: 'a', section: 'identity_context', text: 'cap', fingerprint: 'v1', maxChars: 3 },
-  ]);
+  const [admitted] = await hooks.collectSessionInit(session);
+  const { lifetime } = registry.bindings('session.init').find(({ pluginId }) => pluginId === 'valid');
+  assert.deepEqual(admitted, {
+    id: 'a',
+    section: 'identity_context',
+    text: 'cap',
+    fingerprint: 'v1',
+    maxChars: 3,
+    lifetime,
+    complete: false,
+  });
+  assert.equal(Object.isFrozen(admitted), true);
 });
 
 test('deadline, failure and activation revocation fail open; late results are ignored', async () => {
@@ -172,6 +181,123 @@ test('turn ended is detached and receives only delivered receipts for the origin
   assert.deepEqual(delivered, {});
   await delay(10);
   assert.deepEqual(delivered, { first: ['first-receipt'], second: [] });
+});
+
+test('observed session fragments go only to the same live activation without exposing their native text', async () => {
+  const registry = new LifecycleHookRegistry();
+  const seen = new Map();
+  const onEnded = (pluginId) =>
+    binding(registry, pluginId, [declaration('ended', { hook: 'turn.ended' })], async (_id, _method, payload) => {
+      seen.set(pluginId, payload);
+    });
+  onEnded('first');
+  const stopped = onEnded('stopped');
+  onEnded('foreign');
+  const [first, old] = ['first', 'stopped'].map((pluginId) =>
+    registry.bindings('turn.ended').find((candidate) => candidate.pluginId === pluginId),
+  );
+  const receipt = { id: 'identity', fingerprint: 'revision-1', requestGenerationId: randomUUID(), observedAt: 123 };
+  stopped.stop();
+  onEnded('stopped');
+
+  const hooks = new HostTurnLifecycleHooks(registry, () => true);
+  hooks.emitTurnEnded(
+    ended,
+    [],
+    [
+      { ...receipt, lifetime: first.lifetime, text: 'private native fixture' },
+      { ...receipt, lifetime: old.lifetime },
+    ],
+  );
+
+  await delay(5);
+  assert.deepEqual(seen.get('first').observedSessionFragments, [receipt]);
+  assert.equal(seen.get('stopped').observedSessionFragments, undefined);
+  assert.equal(seen.get('foreign').observedSessionFragments, undefined);
+});
+
+test('pre-send validation asks only for opted-in provider offer references on the declaring binding', async () => {
+  const registry = new LifecycleHookRegistry();
+  const validated = [];
+  let sourceCurrent = true;
+  const current = binding(
+    registry,
+    'offer-owner',
+    [declaration('offers', { providerPresentation: true })],
+    async (_instanceId, _method, payload) => {
+      const check = payload.turnSignals?.lifecycleValidation;
+      if (check) {
+        validated.push(check.fragments);
+        return { fragments: sourceCurrent ? [{ id: 'recheck', tier: 'context', text: 'still eligible' }] : [] };
+      }
+      const validFrom = Date.now();
+      const expiresAt = validFrom + 10_000;
+      const asOf = { kind: 'as_of', value: validFrom };
+      const { ownerUserId, threadId, invocationId } = payload;
+      return {
+        fragments: [],
+        presentationPlan: {
+          attemptRef: payload.presentation.attemptRef,
+          omitted: [],
+          offers: ['recheck', 'ordinary'].map((opaqueRef) => ({
+            opaqueRef,
+            ...(opaqueRef === 'recheck' && { revalidate: true }),
+            validFrom,
+            expiresAt,
+            envelope: {
+              candidate: {
+                subjectKey: opaqueRef,
+                asOf,
+                sourceTier: 'T2',
+                requested: 'pointer',
+                epistemicCeiling: 'pointer',
+              },
+              segments: { pointer: 'safe pointer' },
+              admission: {
+                opportunityId: opaqueRef,
+                opportunityKind: 'recall',
+                producerOwner: 'fixture.provider',
+                consumerScope: { kind: 'invocation', ownerUserId, threadId, invocationId },
+                entryVersion: 'fixture-v1',
+                subjectKey: opaqueRef,
+                asOf,
+                sourceRefs: ['fixture-source'],
+                eligibleSurfaces: ['dynamic_context', 'pointer'],
+                presentationPolicyRef: 'fixture',
+                tokenBudget: 30,
+                expiresAt,
+                dedupeKey: opaqueRef,
+                invalidators: [{ owner: 'fixture.provider', ref: 'fixture-source' }],
+                epistemicCeiling: 'pointer',
+              },
+            },
+          })),
+        },
+      };
+    },
+  );
+  const hooks = new HostTurnLifecycleHooks(registry, () => true);
+  const payload = { ...turn, presentationBudget: { maxChars: 100, maxFragments: 2 } };
+  const offered = await hooks.collectTurnInit(payload);
+  assert.deepEqual(
+    offered.map(({ fragment }) => fragment.id),
+    ['recheck', 'ordinary'],
+  );
+  assert.deepEqual(
+    offered.flatMap(({ receipts }) => receipts),
+    [],
+  );
+  assert.equal(await hooks.revalidateTurnInit(payload, offered.slice(1)), true);
+  assert.deepEqual(validated, []);
+  assert.equal(await hooks.revalidateTurnInit(payload, offered), true);
+  const expected = [{ id: 'recheck', presentationKey: 'recheck', opaqueRefs: ['recheck'] }];
+  assert.deepEqual(validated, [expected]);
+  sourceCurrent = false;
+  assert.equal(await hooks.revalidateTurnInit(payload, offered), false);
+  assert.deepEqual(validated, [expected, expected]);
+  current.stop();
+  assert.equal(await hooks.revalidateTurnInit(payload, offered), false);
+  assert.deepEqual(validated, [expected, expected]);
 });
 
 test('provider acceptance settles live references on their declaring lifecycle action', async () => {

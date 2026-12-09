@@ -8,44 +8,93 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { evidenceRoutes } from '../dist/routes/evidence.js';
-
-/** Create a mock IEvidenceStore */
-function createMockEvidenceStore(overrides = {}) {
-  return {
-    search: async () => [],
-    health: async () => true,
-    initialize: async () => {},
-    upsert: async () => {},
-    deleteByAnchor: async () => {},
-    getByAnchor: async () => null,
-    ...overrides,
-  };
-}
+import { blockedExpansionHealth } from '../dist/routes/evidence-helpers.js';
 
 describe('GET /api/evidence/search', () => {
   let app;
 
-  async function setup(storeOverrides = {}, routeOverrides = {}) {
+  async function setup(searchFixture = {}, routeOptions = {}) {
     app = Fastify();
-    const evidenceStore = createMockEvidenceStore(storeOverrides);
-    await app.register(evidenceRoutes, { evidenceStore, ...routeOverrides });
+    await app.register(evidenceRoutes, {
+      evidenceSearchProvider: {
+        async attempt(command, caller, signal) {
+          assert.equal(caller.signal, signal);
+          const { query, options } = command.input;
+          if (command.operation === 'search.evidence_coverage') {
+            const { threads = [], docs = [], degraded } = await searchFixture.coverage(options, signal);
+            const scopes = options.scope === 'all' ? ['docs', 'threads'] : [options.scope];
+            return {
+              status: 'returned',
+              value: {
+                query,
+                totalHits: docs.length + threads.length,
+                matrix: [],
+                gaps: [],
+                bySource: {
+                  docs: { count: docs.length, cap: options.limit },
+                  threads: { count: threads.length, cap: options.limit },
+                  conventionGraph: { count: 0, cap: 0 },
+                },
+                ...(degraded && { degraded }),
+                contract: {
+                  requested: options,
+                  executed: { scopes, mode: options.mode, limit: options.limit },
+                  latency: {
+                    budgetMs: 15_000,
+                    elapsedMs: 1,
+                    timedOut: false,
+                    eventLoopLagMaxMs: 0,
+                    abortPropagated: false,
+                  },
+                  response: {
+                    budgetChars: 24_000,
+                    serializedChars: 0,
+                    truncated: false,
+                    omittedItems: 0,
+                    oversizeItems: 0,
+                    hasMore: false,
+                  },
+                },
+              },
+            };
+          }
+          assert.equal(command.operation, 'search.evidence');
+          const {
+            items = [],
+            meta = { degraded: false },
+            expansionMeta,
+          } = searchFixture.searchWithMeta
+            ? await searchFixture.searchWithMeta(query, options)
+            : {
+                items: (await searchFixture.search?.(query, options)) ?? [],
+                expansionMeta: searchFixture.expansionMeta,
+              };
+          return {
+            status: 'returned',
+            value: {
+              query,
+              resolverVersion: 'fixture-plugin',
+              sources: ['project'],
+              meta,
+              results: items.slice(0, options.limit),
+              expansionMeta,
+            },
+          };
+        },
+      },
+      ...routeOptions,
+    });
     await app.ready();
   }
 
   it('marks only document coverage degraded while the project index writer is unavailable', async () => {
     const thread = { anchor: 'thread-needle', kind: 'thread', status: 'active', title: 'Needle thread' };
-    await setup(
-      {
-        searchWithMeta: async (_query, options) => ({
-          items: options.scope === 'threads' ? [thread] : [],
-          meta: { degraded: false },
-        }),
-      },
-      {
-        isProjectIndexAvailable: () => false,
-        publishedDocuments: { getStatus: () => ({ state: 'up_to_date' }) },
-      },
-    );
+    await setup({
+      coverage: async ({ scope }) => ({
+        threads: scope === 'docs' ? [] : [thread],
+        ...(scope !== 'threads' && { degraded: [{ source: 'docs', reason: 'project_index_unavailable' }] }),
+      }),
+    });
     try {
       const query = '/api/evidence/search?q=needle&intent=coverage';
       const docs = await app.inject(`${query}&scope=docs`);
@@ -70,26 +119,20 @@ describe('GET /api/evidence/search', () => {
 
   it('fails closed when a resolver returns evidence outside the exact thread filter', async () => {
     let resolverOptions;
-    const knowledgeResolver = {
-      resolve: async (_query, options) => {
+    await setup({
+      search: async (_query, options) => {
         resolverOptions = options;
-        return {
-          query: 'needle',
-          sources: ['project'],
-          results: [
-            {
-              anchor: 'thread-thread_other',
-              kind: 'thread',
-              status: 'active',
-              title: 'Unrelated historical thread',
-              summary: 'This result must not escape an exact thread filter.',
-              updatedAt: '2026-07-15T00:00:00Z',
-            },
-          ],
-        };
+        return [
+          {
+            anchor: 'thread-thread_other',
+            kind: 'thread',
+            status: 'active',
+            title: 'Unrelated historical thread',
+            updatedAt: '2026-07-15T00:00:00Z',
+          },
+        ];
       },
-    };
-    await setup({}, { knowledgeResolver });
+    });
 
     const res = await app.inject({
       method: 'GET',
@@ -108,7 +151,6 @@ describe('GET /api/evidence/search', () => {
   });
 
   it('does not emit unscoped expansion hints for an exact thread search', async () => {
-    let expansionSearches = 0;
     const target = {
       anchor: 'thread-thread_target',
       kind: 'thread',
@@ -118,29 +160,7 @@ describe('GET /api/evidence/search', () => {
       keywords: ['global-noise'],
       updatedAt: '2026-07-15T00:00:00Z',
     };
-    const knowledgeResolver = {
-      resolve: async () => ({ query: 'needle', sources: ['project'], results: [target] }),
-    };
-    await setup(
-      {
-        searchWithMeta: async () => {
-          expansionSearches += 1;
-          return {
-            items: [
-              {
-                anchor: 'F167',
-                kind: 'feature',
-                status: 'active',
-                title: 'Unscoped related direction',
-                updatedAt: '2026-07-15T00:00:00Z',
-              },
-            ],
-            meta: { degraded: false },
-          };
-        },
-      },
-      { knowledgeResolver },
-    );
+    await setup({ search: async () => [target] });
 
     const res = await app.inject({
       method: 'GET',
@@ -154,7 +174,6 @@ describe('GET /api/evidence/search', () => {
       ['thread-thread_target'],
     );
     assert.equal(body.expansionHints, undefined, 'exact thread responses must not contain global related directions');
-    assert.equal(expansionSearches, 0, 'thread filter must stop unscoped expansion searches');
     assert.equal(body.filterExecution.outcome, 'matched');
     assert.equal(body.expansionMeta?.eligible, false);
     assert.equal(body.expansionMeta?.gateReason, 'exact_thread_filter');
@@ -162,7 +181,7 @@ describe('GET /api/evidence/search', () => {
   });
 
   it('records an explicit no-results gate in the expansion health funnel', async () => {
-    await setup({ searchWithMeta: async () => ({ items: [], meta: { degraded: false } }) });
+    await setup({ expansionMeta: blockedExpansionHealth('no_results') });
 
     const res = await app.inject({ method: 'GET', url: '/api/evidence/search?q=missing' });
 
@@ -176,26 +195,21 @@ describe('GET /api/evidence/search', () => {
   });
 
   it('records expansion failures instead of swallowing the health-funnel dropout', async () => {
-    let calls = 0;
     await setup({
-      searchWithMeta: async () => {
-        calls += 1;
-        if (calls === 1) {
-          return {
-            items: [
-              {
-                anchor: 'F256',
-                kind: 'feature',
-                status: 'active',
-                title: 'Memory Search Strategy',
-                keywords: ['F256'],
-                updatedAt: '2026-08-04T00:00:00Z',
-              },
-            ],
-            meta: { degraded: false },
-          };
-        }
-        throw new Error('expansion sub-search failed');
+      search: async () => [
+        {
+          anchor: 'F256',
+          kind: 'feature',
+          status: 'active',
+          title: 'Memory Search Strategy',
+          updatedAt: '2026-08-04T00:00:00Z',
+        },
+      ],
+      expansionMeta: {
+        ...blockedExpansionHealth('search_error'),
+        gateReason: 'expansion_error',
+        eligible: true,
+        attempted: true,
       },
     });
 
@@ -210,7 +224,7 @@ describe('GET /api/evidence/search', () => {
     assert.equal(body.expansionMeta?.presented, 0);
   });
 
-  it('returns results from evidence store', async () => {
+  it('returns results from the plugin', async () => {
     await setup({
       search: async () => [
         {
@@ -257,21 +271,6 @@ describe('GET /api/evidence/search', () => {
     assert.equal(body.results[1].matchRank, 'high');
     assert.equal(body.results[1].updatedAt, '2026-01-01T00:00:00Z');
     assert.equal(body.results[1].authority, 'candidate');
-  });
-
-  it('explicitly opts the manual search surface into pull-only candidates', async () => {
-    let receivedOptions;
-    await setup({
-      search: async (_query, options) => {
-        receivedOptions = options;
-        return [];
-      },
-    });
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/search?q=reflection' });
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(receivedOptions.includePullOnly, true);
   });
 
   it('attaches suggested cross-post action for non-current thread hits', async () => {
@@ -439,7 +438,7 @@ describe('GET /api/evidence/search', () => {
     }
   });
 
-  it('passes query and limit to evidence store', async () => {
+  it('passes query and limit to the plugin', async () => {
     let capturedArgs;
     await setup({
       search: async (query, opts) => {
@@ -577,18 +576,20 @@ describe('GET /api/evidence/search', () => {
     assert.equal(body.effectiveMode, 'lexical');
   });
 
-  it('returns raw_lexical_only when legacy stores lack searchWithMeta for raw semantic', async () => {
+  it('preserves the raw lexical-only fallback reported by the owning plugin', async () => {
     await setup({
-      search: async () => [
-        {
-          anchor: 'thread-legacy',
-          kind: 'thread',
-          status: 'active',
-          title: 'Legacy thread hit',
-          summary: 'Legacy store lexical-only result',
-          updatedAt: '2026-01-01T00:00:00Z',
-        },
-      ],
+      searchWithMeta: async () => ({
+        items: [
+          {
+            anchor: 'thread-legacy',
+            kind: 'thread',
+            status: 'active',
+            title: 'Legacy thread hit',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        meta: { degraded: true, degradeReason: 'raw_lexical_only', effectiveMode: 'lexical' },
+      }),
     });
 
     const res = await app.inject({
@@ -686,9 +687,9 @@ describe('GET /api/evidence/search', () => {
   it('F263: coverage honors scope and mode while using a fixed bounded candidate envelope', async () => {
     const calls = [];
     await setup({
-      searchWithMeta: async (_query, options) => {
-        calls.push(options);
-        return { items: [], meta: { degraded: false } };
+      coverage: async (options, signal) => {
+        calls.push({ options, signal });
+        return {};
       },
     });
 
@@ -699,13 +700,10 @@ describe('GET /api/evidence/search', () => {
 
     assert.equal(res.statusCode, 200);
     assert.deepEqual(
-      calls.map((options) => options.scope),
-      ['threads'],
+      calls.map(({ options }) => options),
+      [{ scope: 'threads', mode: 'hybrid', limit: 15, offset: 0 }],
     );
-    assert.equal(calls[0].limit, 50, 'coverage discovery must use one fixed bounded candidate envelope');
-    assert.equal(calls[0].mode, 'hybrid');
-    assert.ok(calls[0].signal instanceof AbortSignal, 'route coverage must propagate a cancellation signal');
-    assert.ok(Number.isFinite(calls[0].deadlineAt), 'route coverage must propagate an absolute deadline');
+    assert.ok(calls[0].signal instanceof AbortSignal);
     assert.deepEqual(res.json().contract.executed.scopes, ['threads']);
     assert.equal(res.json().contract.latency.budgetMs, 15_000);
     assert.equal(typeof res.json().contract.latency.eventLoopLagMaxMs, 'number');
@@ -894,194 +892,6 @@ describe('GET /api/evidence/search', () => {
 });
 
 // ── GET /api/evidence/status (AC-D8) ──────────────────────────────────
-describe('GET /api/evidence/status', () => {
-  it('returns status with doc/edge counts from store with getDb()', async () => {
-    const app = Fastify();
-    const mockDb = {
-      prepare: (sql) => ({
-        get: () => {
-          if (sql.includes('evidence_docs') && sql.includes('count')) return { c: 42 };
-          if (sql.includes('edges') && sql.includes('count')) return { c: 10 };
-          if (sql.includes('max(updated_at)')) return { t: '2026-03-17T00:00:00Z' };
-          return {};
-        },
-      }),
-    };
-    const evidenceStore = {
-      ...createMockEvidenceStore(),
-      getDb: () => mockDb,
-    };
-    await app.register(evidenceRoutes, { evidenceStore });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.backend, 'sqlite');
-    assert.equal(body.healthy, true);
-    assert.equal(body.docs_count, 42);
-    assert.equal(body.edges_count, 10);
-    assert.equal(body.last_rebuild_at, '2026-03-17T00:00:00Z');
-  });
-
-  it('returns healthy=false when getDb is unavailable', async () => {
-    const app = Fastify();
-    const evidenceStore = createMockEvidenceStore(); // no getDb
-    await app.register(evidenceRoutes, { evidenceStore });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.backend, 'sqlite');
-    assert.equal(body.healthy, false);
-    assert.equal(body.reason, 'no_db');
-  });
-
-  it('returns healthy=false on query error', async () => {
-    const app = Fastify();
-    const evidenceStore = {
-      ...createMockEvidenceStore(),
-      getDb: () => ({
-        prepare: () => {
-          throw new Error('db locked');
-        },
-      }),
-    };
-    await app.register(evidenceRoutes, { evidenceStore });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.backend, 'sqlite');
-    assert.equal(body.healthy, false);
-    assert.equal(body.reason, 'query_error');
-  });
-
-  it('exposes passage_vectors_count for embedding warm-up (F209)', async () => {
-    const app = Fastify();
-    const mockDb = {
-      prepare: (sql) => ({
-        get: () => {
-          if (sql.includes('passage_vectors')) return { c: 2368 };
-          if (sql.includes('evidence_passages')) return { c: 8608 };
-          if (sql.includes("kind = 'thread'")) return { c: 12 };
-          if (sql.includes('evidence_docs') && sql.includes('count')) return { c: 42 };
-          if (sql.includes('edges')) return { c: 10 };
-          if (sql.includes('max(updated_at)')) return { t: '2026-05-25T00:00:00Z' };
-          if (sql.includes('embedding_meta')) return { value: 'test-model' };
-          return {};
-        },
-      }),
-    };
-    const evidenceStore = { ...createMockEvidenceStore(), getDb: () => mockDb };
-    await app.register(evidenceRoutes, { evidenceStore, embeddingService: { isReady: () => true } });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.passages_count, 8608);
-    assert.equal(body.passage_vectors_count, 2368, 'status should expose embedded passage-vector count');
-    assert.equal(body.passage_vectors_supported, true, 'vec table present → supported');
-  });
-
-  it('reports passage_vectors_supported=false when embedding is disabled even if vec table exists (F209)', async () => {
-    const app = Fastify();
-    const mockDb = {
-      prepare: (sql) => ({
-        get: () => {
-          if (sql.includes('passage_vectors')) return { c: 2368 };
-          if (sql.includes('evidence_passages')) return { c: 8608 };
-          if (sql.includes("kind = 'thread'")) return { c: 12 };
-          if (sql.includes('evidence_docs') && sql.includes('count')) return { c: 42 };
-          if (sql.includes('edges')) return { c: 10 };
-          if (sql.includes('max(updated_at)')) return { t: '2026-05-25T00:00:00Z' };
-          if (sql.includes('embedding_meta')) return { value: 'test-model' };
-          return {};
-        },
-      }),
-    };
-    const evidenceStore = { ...createMockEvidenceStore(), getDb: () => mockDb };
-    await app.register(evidenceRoutes, { evidenceStore });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.passages_count, 8608);
-    assert.equal(body.passage_vectors_count, 2368);
-    assert.equal(body.passage_vectors_supported, false, 'vec table alone is not runtime embedding support');
-  });
-
-  it('reports passage_vectors_supported=false when embedding service is not ready even if vec table exists (F209)', async () => {
-    const app = Fastify();
-    const mockDb = {
-      prepare: (sql) => ({
-        get: () => {
-          if (sql.includes('passage_vectors')) return { c: 2368 };
-          if (sql.includes('evidence_passages')) return { c: 8608 };
-          if (sql.includes("kind = 'thread'")) return { c: 12 };
-          if (sql.includes('evidence_docs') && sql.includes('count')) return { c: 42 };
-          if (sql.includes('edges')) return { c: 10 };
-          if (sql.includes('max(updated_at)')) return { t: '2026-05-25T00:00:00Z' };
-          if (sql.includes('embedding_meta')) return { value: 'test-model' };
-          return {};
-        },
-      }),
-    };
-    const evidenceStore = { ...createMockEvidenceStore(), getDb: () => mockDb };
-    await app.register(evidenceRoutes, { evidenceStore, embeddingService: { isReady: () => false } });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.passages_count, 8608);
-    assert.equal(body.passage_vectors_count, 2368);
-    assert.equal(body.passage_vectors_supported, false, 'embedding service must be ready to support warm-up');
-  });
-
-  it('reports passage_vectors_supported=false when the vec table is absent (F209 — codex P2)', async () => {
-    const app = Fastify();
-    const mockDb = {
-      prepare: (sql) => {
-        if (sql.includes('passage_vectors')) {
-          return {
-            get: () => {
-              throw new Error('no such table: passage_vectors');
-            },
-          };
-        }
-        return {
-          get: () => {
-            if (sql.includes('evidence_passages')) return { c: 8608 };
-            if (sql.includes("kind = 'thread'")) return { c: 12 };
-            if (sql.includes('evidence_docs') && sql.includes('count')) return { c: 42 };
-            if (sql.includes('edges')) return { c: 10 };
-            if (sql.includes('max(updated_at)')) return { t: '2026-05-25T00:00:00Z' };
-            if (sql.includes('embedding_meta')) return { value: 'test-model' };
-            return {};
-          },
-        };
-      },
-    };
-    const evidenceStore = { ...createMockEvidenceStore(), getDb: () => mockDb };
-    await app.register(evidenceRoutes, { evidenceStore });
-    await app.ready();
-
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.healthy, true, 'missing vec table must not break status');
-    assert.equal(body.passages_count, 8608);
-    assert.equal(body.passage_vectors_supported, false, 'missing vec table → unsupported, not 0-and-warming');
-    assert.equal(body.passage_vectors_count, 0);
-  });
-});
-
-// ── POST /api/evidence/reindex (AC-D11/D12/D19) ──────────────────
 describe('POST /api/evidence/reindex', () => {
   it('routes incremental writes to the private provider only for the direct owner and keeps stop typed', async (t) => {
     const app = Fastify();
@@ -1091,7 +901,6 @@ describe('POST /api/evidence/reindex', () => {
     const attempts = [];
     let enabled = true;
     await app.register(evidenceRoutes, {
-      evidenceStore: createMockEvidenceStore(),
       publishedOwnerUserId: owner,
       evidenceSearchProvider: {
         async attempt(command, caller, signal) {
@@ -1101,11 +910,6 @@ describe('POST /api/evidence/reindex', () => {
             status: 'returned',
             value: { docsIndexed: 1, docsSkipped: 0, durationMs: 4, invalidated: ['fixture-dependent'] },
           };
-        },
-      },
-      indexBuilder: {
-        async incrementalUpdate() {
-          assert.fail('private maintenance fell back to the embedded writer');
         },
       },
     });
@@ -1135,41 +939,9 @@ describe('POST /api/evidence/reindex', () => {
     assert.equal(attempts.length, 2);
   });
 
-  it('calls incrementalUpdate and returns ok', async () => {
-    const app = Fastify();
-    let capturedPaths;
-    const mockIndexBuilder = {
-      incrementalUpdate: async (paths) => {
-        capturedPaths = paths;
-      },
-      rebuild: async () => ({ docsIndexed: 0, docsSkipped: 0, durationMs: 0 }),
-      checkConsistency: async () => ({ ok: true, docCount: 0, ftsCount: 0, mismatches: [] }),
-    };
-    const evidenceStore = createMockEvidenceStore();
-    await app.register(evidenceRoutes, { evidenceStore, indexBuilder: mockIndexBuilder });
-    await app.ready();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/evidence/reindex',
-      payload: { paths: ['docs/features/F042.md'] },
-      remoteAddress: '127.0.0.1',
-    });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.ok, true);
-    assert.deepEqual(capturedPaths, ['docs/features/F042.md']);
-  });
-
   it('returns 400 for invalid body', async () => {
     const app = Fastify();
-    const mockIndexBuilder = {
-      incrementalUpdate: async () => {},
-      rebuild: async () => ({ docsIndexed: 0, docsSkipped: 0, durationMs: 0 }),
-      checkConsistency: async () => ({ ok: true, docCount: 0, ftsCount: 0, mismatches: [] }),
-    };
-    const evidenceStore = createMockEvidenceStore();
-    await app.register(evidenceRoutes, { evidenceStore, indexBuilder: mockIndexBuilder });
+    await app.register(evidenceRoutes);
     await app.ready();
 
     const res = await app.inject({
@@ -1181,10 +953,9 @@ describe('POST /api/evidence/reindex', () => {
     assert.equal(res.statusCode, 400);
   });
 
-  it('returns 503 when indexBuilder unavailable', async () => {
+  it('returns 503 when the index provider is unavailable', async () => {
     const app = Fastify();
-    const evidenceStore = createMockEvidenceStore();
-    await app.register(evidenceRoutes, { evidenceStore }); // no indexBuilder
+    await app.register(evidenceRoutes);
     await app.ready();
 
     const res = await app.inject({

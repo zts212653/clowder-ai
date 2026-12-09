@@ -183,6 +183,8 @@ export function initializeHostSchedulerSchema(db: Database.Database): void {
   if (!proposalsSchema.includes("'update'")) migrateScheduleParameterUpdates(db);
 
   db.exec(RUN_LEDGER_STATS_SCHEMA);
+  // A pre-split snapshot can carry an older partial index predicate.
+  db.exec('DROP INDEX IF EXISTS idx_dynamic_managed_candidates');
   db.exec(MANAGED_COMMAND_CANDIDATE_INDEX);
   db.exec(SCHEDULE_LIST_INDEX);
   installManagedCommandRecoverySchema(db);

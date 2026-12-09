@@ -21,6 +21,14 @@ test('F299 official Codex CLI awaits the durable request before starting the nat
   let prepared;
   let generation;
   const deliveries = [];
+  const fragment = {
+    id: 'profile-capsule',
+    fingerprint: 'sha256:opening-fixture',
+    section: 'identity_context',
+    text: '## 主人画像\n\n先讲结果。',
+    complete: true,
+    lifetime: new AbortController().signal,
+  };
   const recorder = createRequestGenerationRecorder({
     invocationId: 'codex-opening-invocation',
     threadId: 'codex-opening-thread',
@@ -38,10 +46,8 @@ test('F299 official Codex CLI awaits the durable request before starting the nat
         seq: 0,
       }),
     },
-    profileRepository: {
-      readCapsule: () => ({ content: '先讲结果。', revision: 'sha256:opening-fixture' }),
-    },
-    onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
+    sessionFragments: [fragment],
+    onSessionFragmentsObserved: (receipts) => deliveries.push(...receipts),
     snapshot: () => ({
       continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
       messageSourceRefs: [],
@@ -108,6 +114,6 @@ test('F299 official Codex CLI awaits the durable request before starting the nat
   assert.equal(deliveries.length, 0, 'preparation is not observed delivery');
   await recorder.recordObserved(generation, { evidenceRef: 'native-thread' });
   assert.equal(deliveries.length, 1);
-  assert.equal(deliveries[0].sourceRevision, 'sha256:opening-fixture');
-  assert.equal(deliveries[0].consumerCatId, 'codex-astra');
+  assert.equal(deliveries[0].fingerprint, fragment.fingerprint);
+  assert.equal(deliveries[0].requestGenerationId, generation.requestGenerationId);
 });
