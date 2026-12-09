@@ -58,3 +58,5 @@
 .g-shell .yn-pending-pill :is(.yn-stale-tag, .yn-stepper, .yn-decide-btn) { font-size: var(--fs-xs); }
 .g-shell .yn-pending-pill > .dot { background: var(--warn); }
 .g-shell .yn-decide-btn { background: none; box-shadow: none; color: var(--fg-strong); font-weight: 500; }
+/* 输入框窄的时候默认主题把项目名限在四分之一宽；石墨的工具行中间是空的，放得下就写全，真挤了它自己会省略 */
+.g-shell [data-cells="composer.bar"] [data-ckey="bar.proj"] > .target { max-width: none; }

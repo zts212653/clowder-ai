@@ -65,6 +65,7 @@ pdl:
       view: nav.find
       when: cs.navFind
       at: center
+      topLayer: true
       exit:
         - outside
         - esc
@@ -754,15 +755,12 @@ pdl:
       display: row
       label: t:entryLayout.slot.conversationSidebar
       accepts: "*"
-      opens:
-        anchor: main
-        as: cover
       kids:
         - id: home
           title: t:workbench.route.new
           icon: newchat
           open:
-            page: home
+            action: newConversation
           essential: true
         - id: inbox
           title: t:inbox.title

@@ -52,6 +52,12 @@
 .g-shell .nav .cafe-ghead .cafe-glead:has(.n:not(:empty)) > svg { display: none; }
 .g-shell .nav .cafe-ghead .cafe-glead > svg { color: var(--fg-faint); }
 
+/* 列表末尾的「展开其余 N 条更早会话」：一行灰字，字和对话标题同一条左边线（箭头落在行首置顶按钮那一格），不画分隔线 */
+.g-shell .nav .nav-earlier { justify-content: flex-start; gap: 4px; min-height: 30px; margin-block-start: 8px; padding: 0 8px 0 17px; border: 0; border-radius: 6px; font-size: var(--fs-s); }
+
+/* 默认主题给侧栏的滚动条一直留着位置（6px）。右边距让出这 6，行的右边线才和侧栏头、侧栏底的按钮是同一条 */
+.g-shell .nav > .nav-scroll { padding-inline-end: calc(var(--sp-s) - 6px); }
+
 /* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
 .g-shell .nav .cafe-trow { border-radius: 6px; }
 .g-shell .nav .cafe-trow.selected { background: var(--bg-selected); box-shadow: none; }
@@ -63,9 +69,20 @@
 .g-shell .nav .cafe-trow .lr-aside-d { align-self: center; display: flex; align-items: center; height: auto; }
 .g-shell .nav .cafe-trow .lr-aside-b { line-height: 1; }
 .g-shell .nav .cafe-trow .lr-main { position: relative; }
-/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留） */
-.g-shell .nav .cafe-trow :is(.lr-sub, .yn-lr-sub) { display: none; }
+/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留）。选择器照着默认主题那条「副行单占一行」的写全，才盖得过它 */
+.g-shell .nav .cafe-trow > .lr-head > .lr-main > :is(.lr-sub, .yn-lr-sub) { display: none; }
 .g-shell .nav .cafe-trow .lr-aside-t { display: none; }
+/* 行尾：角标和操作叠在同一格里，谁出现谁占位（默认主题在窄侧栏里把它们上下叠成两层，那是给两行高的行用的）。
+   时间不显示，所以平时这一格只有角标那么宽，没有角标就不占宽度，标题能写多长写多长；
+   指到这一行、键盘走进这一行、或它的菜单开着时，操作出现、角标让位 */
+.g-shell .nav .cafe-trow .lr-aside { display: grid; align-items: center; justify-items: end; }
+.g-shell .nav .cafe-trow .lr-aside > * { grid-area: 1 / 1; }
+.g-shell .nav .cafe-trow .lr-aside-swap { min-height: 0; }
+.g-shell .nav .cafe-trow .lr-aside-swap > .lr-acts.swap { display: none; }
+.g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-swap > .lr-acts.swap,
+.g-shell .nav .cafe-trow.tap-on .lr-aside-swap > .lr-acts.swap { display: flex; }
+.g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-b,
+.g-shell .nav .cafe-trow.tap-on .lr-aside-b { opacity: 0; }
 /* 行首的置顶按钮：默认贴在两行高的行的左上角；一行高的行里放到行首那一格的正中 */
 .g-shell .nav .cafe-trow > .lr-pre { top: 50%; left: 8px; translate: 0 -50%; }
 .g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) > .lr-head::before { content: ""; position: absolute; left: 8px; top: 50%; translate: 0 -50%; border-radius: 50%; pointer-events: none; }

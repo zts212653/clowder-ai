@@ -16,6 +16,7 @@
     });
     return out;
   }
+  /* 「新对话」走默认主题给这个入口声明的动作（newConversation，连地址一起换回首页）：只换页的话顶栏还留着上一个对话的名字 */
   function item(act, args, lead, text, trail) {
     return '<button type="button" class="g-pal-item"' + actAttrs(act, args) + '>' + lead + '<span class="g-pal-t">' + h(text || '') + '</span>' + (trail ? '<span class="g-pal-when">' + h(trail) + '</span>' : '') + '</button>';
   }
@@ -27,7 +28,7 @@
     const go = GO.map(function (x) { return { ref: x[0], icon: x[1], label: tc(x[2]) }; }).filter(function (x) { return !q || x.label.toLowerCase().indexOf(q) >= 0; });
     const rows = found.map(function (t) { return item('thread', { id: t.id }, '', t.title, [t.project, t.time ? FORMATS.ago(t.time) : ''].filter(Boolean).join(' · ')); }).join('') +
       (found.length && go.length ? '<div class="g-pal-sep"></div>' : '') +
-      go.map(function (x) { return item('open', { ref: x.ref }, icon(x.icon), x.label, ''); }).join('') +
+      go.map(function (x) { return x.ref === 'home' && typeof A.newConversation === 'function' ? item('newConversation', {}, icon(x.icon), x.label, '') : item('open', { ref: x.ref }, icon(x.icon), x.label, ''); }).join('') +
       (vm.matches ? '<div class="g-pal-sep"></div>' + item('cafeSearchOrg', {}, '', tc('search.scope.orgLabel', vm.matches), '') : '');
     const find = tc('graphite.palette.find');
     return '<div role="dialog" class="g-pal" aria-label="' + h(tc('common.search')) + '"><div class="g-pal-in">' + icon('search') +
