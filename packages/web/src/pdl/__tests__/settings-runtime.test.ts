@@ -253,7 +253,8 @@ it('hands Markdown source to the body component without parsing during message p
       window.projectedMessage = chatMessageVM(window.sourceMessage);
     `);
     expect(w.projectedMessage.md).toBe('**原始正文**\n\n后续输出');
-    expect(Object.keys(w.projectedMessage)).not.toContain('html');
+    expect(Object.keys(w.projectedMessage)).toContain('html');
+    expect(JSON.parse(JSON.stringify(w.projectedMessage))).not.toHaveProperty('html');
     expect(w.projectionParses).toBe(0);
     expect(w.projectedMessage.html).toContain('<b>原始正文</b>');
     expect(w.projectionParses).toBe(1);
