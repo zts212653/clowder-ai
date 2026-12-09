@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readServiceConfigFile, resolveServiceConfigPath } from '../../../runtime/services/service-config-core.mjs';
-import { readEmbeddingDeployment } from '../../config/embedding-generation-config.js';
+import { readEmbeddingDeployment } from '../../config/embedding/embedding-generation-config.js';
 import type { ServiceConfig } from './service-manifest.js';
 
 function resolveConfigPath(): string {

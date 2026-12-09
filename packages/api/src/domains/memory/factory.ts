@@ -97,6 +97,7 @@ export interface MemoryConfig {
   memoryRoot?: string;
   /** F186: External collection data directory (default: ~/.cat-cafe) */
   dataDir?: string;
+  legacyLibraryWritersRetired?: true;
   /** F209 Phase B.1: explicit entity seed file (default: config/entity-seeds.json). */
   entitySeedPath?: string;
   /** F209 Phase B.1: one-way F032 roster → entity registry mirror (default: true). */
@@ -288,7 +289,7 @@ export async function createMemoryServices(config: MemoryConfig): Promise<Memory
   await registerPrivateAndExternalCollections({
     catalog,
     stores,
-    externalManifests: externals,
+    externalManifests: config.legacyLibraryWritersRetired ? [] : externals,
     dataDir,
     memoryRoot: config.memoryRoot,
     privateUserId: config.privateUserId,

@@ -16,7 +16,7 @@ export function fixtureMatterDrill(matters, pluginCalls = [], state = {}) {
     async attempt({ operation, input }, caller) {
       pluginCalls.push({ operation, caller });
       if (state.pluginDisabled) return { status: 'failed', effect: 'unknown' };
-      const value = await matters.readReceipt(caller.userId, caller.catId, input, caller.memoryPublicReply);
+      const value = await matters.readReceipt(caller.userId, caller.catId, input, caller.publicReply);
       return { status: 'returned', value };
     },
   }).readMatterDrill;

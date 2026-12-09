@@ -1083,6 +1083,58 @@ describe('GET /api/evidence/status', () => {
 
 // ── POST /api/evidence/reindex (AC-D11/D12/D19) ──────────────────
 describe('POST /api/evidence/reindex', () => {
+  it('routes incremental writes to the private provider only for the direct owner and keeps stop typed', async (t) => {
+    const app = Fastify();
+    t.after(() => app.close());
+    const owner = 'evidence-fixture-owner';
+    const paths = ['docs/features/F042.md'];
+    const attempts = [];
+    let enabled = true;
+    await app.register(evidenceRoutes, {
+      evidenceStore: createMockEvidenceStore(),
+      publishedOwnerUserId: owner,
+      evidenceSearchProvider: {
+        async attempt(command, caller, signal) {
+          attempts.push({ command, userId: caller.userId, provenance: caller.ownerAuthProvenance, signal });
+          if (!enabled) return { status: 'failed', effect: 'not_started', error: new Error('fixture stopped') };
+          return {
+            status: 'returned',
+            value: { docsIndexed: 1, docsSkipped: 0, durationMs: 4, invalidated: ['fixture-dependent'] },
+          };
+        },
+      },
+      indexBuilder: {
+        async incrementalUpdate() {
+          assert.fail('private maintenance fell back to the embedded writer');
+        },
+      },
+    });
+    const call = (headers, remoteAddress = '127.0.0.1', payload = { paths }) =>
+      app.inject({ method: 'POST', url: '/api/evidence/reindex', payload, remoteAddress, headers });
+
+    assert.equal((await call({})).statusCode, 403);
+    assert.equal((await call({ 'x-cat-cafe-user': 'other-owner' })).statusCode, 403);
+    assert.equal((await call({ 'x-cat-cafe-user': owner, origin: 'http://localhost:3003' })).statusCode, 403);
+    assert.equal((await call({ 'x-cat-cafe-user': owner }, '192.0.2.1')).statusCode, 403);
+    assert.equal((await call({ 'x-cat-cafe-user': owner, 'x-forwarded-for': '192.0.2.1' })).statusCode, 403);
+    assert.equal((await call({ 'x-cat-cafe-user': owner }, '127.0.0.1', { paths: [] })).statusCode, 400);
+    assert.deepEqual(attempts, []);
+
+    const response = await call({ 'x-cat-cafe-user': owner });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { ok: true, paths, invalidated: ['fixture-dependent'] });
+    assert.equal(attempts.length, 1);
+    assert.deepEqual(attempts[0].command, { operation: 'index.project.documents', input: { kind: 'reindex', paths } });
+    assert.equal(attempts[0].userId, owner);
+    assert.equal(attempts[0].provenance, 'strict');
+    assert.ok(attempts[0].signal instanceof AbortSignal);
+
+    enabled = false;
+    const stopped = await call({ 'x-cat-cafe-user': owner });
+    assert.equal(stopped.statusCode, 503);
+    assert.equal(attempts.length, 2);
+  });
+
   it('calls incrementalUpdate and returns ok', async () => {
     const app = Fastify();
     let capturedPaths;

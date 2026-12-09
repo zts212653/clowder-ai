@@ -6,7 +6,8 @@ import {
   personForgetRequestIdSchema,
   personIdSchema,
 } from '@cat-cafe/shared';
-import type { FastifyPluginAsync } from 'fastify';
+import { peopleOutputSchemas } from '@clowder-ai/plugin-memory-contract/people';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { OwnerMemoryActionService } from '../domains/memory/people/OwnerMemoryActionService.js';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../domains/memory/people/PersonMemoryOwnerReadService.js';
 import type { PersonMemoryStore } from '../domains/memory/people/PersonMemoryStore.js';
 import { readMemoryUsage } from '../domains/memory/read-usage/MemoryReadUsageReader.js';
+import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { projectMemoryUsageThreads } from './memory-usage-threads.js';
 import { authorizeOwnerBrowserAction, ownerMemoryActionHttpStatus } from './owner-memory-browser-auth.js';
@@ -107,11 +109,33 @@ export interface PersonMemoryOwnerReadRouteDeps
     PersonMemoryOwnerDeferredDeps {
   readEvidenceDb?: import('better-sqlite3').Database;
   ownerUserId: string;
+  deferredProvider?: Pick<
+    import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost,
+    'attempt'
+  >;
+  ownerReadProvider?: Pick<MemoryPluginHost, 'attempt'>;
   store: PersonMemoryStore | null;
 }
 
 function unavailableList() {
   return { readStatus: 'unavailable' as const, entries: [], error: 'Person memory unavailable' };
+}
+
+function requestScope(request: FastifyRequest, reply: FastifyReply) {
+  return {
+    privateOwnerAccess: true,
+    assertCurrent: () => {
+      if (request.raw.aborted || reply.raw.destroyed) throw new Error('People request closed');
+      request.assertSessionCurrent?.();
+    },
+  };
+}
+
+function sendOwnerReadError(reply: FastifyReply, error: string) {
+  if (error === 'Owner required') return reply.code(403).send({ error });
+  if (error === 'not_available') return reply.code(404).send({ error });
+  if (error === 'Revision changed') return reply.code(409).send({ error });
+  return reply.code(503).send({ error: 'Person memory unavailable' });
 }
 
 export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerReadRouteDeps> = async (app, deps) => {
@@ -143,7 +167,10 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
   });
 
   registerPersonMemoryProposalForgetRoutes(app, deps);
-  registerPersonMemoryOwnerDeferredRoutes(app, deps);
+  if (deps.deferredProvider) {
+    const { registerPeopleDeferredBrowser } = await import('./memory/people-deferred-plugin-routes.js');
+    registerPeopleDeferredBrowser(app, deps.deferredProvider, deps.ownerUserId);
+  } else registerPersonMemoryOwnerDeferredRoutes(app, deps);
 
   app.get<{ Params: { personId: string }; Querystring: { revision?: string } }>(
     '/api/memory/people/:personId/usage',
@@ -152,8 +179,18 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
       if (!params.success) return reply.code(404).send({ error: 'not_available' });
       if (!request.query.revision || !ownerActionRevisionSchema.safeParse(request.query.revision).success)
         return reply.code(400).send({ error: 'Revision required' });
-      if (!service || !deps.readEvidenceDb) return reply.code(503).send({ error: 'usage_unavailable' });
       try {
+        if (deps.ownerReadProvider) {
+          const value = await callMemoryOwner(
+            deps.ownerReadProvider,
+            { operation: 'people.owner.usage', input: { ...params.data, revision: request.query.revision } },
+            peopleOutputSchemas['people.owner.usage'],
+            deps.ownerUserId,
+            requestScope(request, reply),
+          );
+          return 'error' in value ? sendOwnerReadError(reply, value.error) : value;
+        }
+        if (!service || !deps.readEvidenceDb) return reply.code(503).send({ error: 'usage_unavailable' });
         const result = await service.readDetail(deps.ownerUserId, params.data.personId);
         if (result.status !== 'ready') return reply.code(404).send({ error: 'not_available' });
         if (result.detail.personRevision !== request.query.revision)
@@ -177,10 +214,22 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
   );
 
   app.get('/api/memory/people', async (request, reply) => {
-    if (!service) return reply.code(503).send(unavailableList());
     const query = listQuerySchema.safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_request', details: query.error.issues });
     try {
+      if (deps.ownerReadProvider) {
+        const value = await callMemoryOwner(
+          deps.ownerReadProvider,
+          { operation: 'people.owner.list', input: query.data },
+          peopleOutputSchemas['people.owner.list'],
+          deps.ownerUserId,
+          requestScope(request, reply),
+        );
+        return value.readStatus === 'ready'
+          ? value
+          : reply.code(value.error === 'Owner required' ? 403 : 503).send(value);
+      }
+      if (!service) return reply.code(503).send(unavailableList());
       return await service.list(deps.ownerUserId, {
         limit: query.data.limit ?? 20,
         offset: query.data.offset ?? 0,
@@ -192,7 +241,6 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
   });
 
   app.get('/api/memory/people/:personId', async (request, reply) => {
-    if (!service) return reply.code(503).send({ error: 'Person memory unavailable' });
     const params = personParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(404).send({ error: 'not_available' });
     try {
@@ -201,6 +249,17 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
         .strict()
         .safeParse(request.query);
       if (!query.success) return reply.code(400).send({ error: 'invalid_request' });
+      if (deps.ownerReadProvider) {
+        const value = await callMemoryOwner(
+          deps.ownerReadProvider,
+          { operation: 'people.owner.get', input: { ...params.data, ...query.data } },
+          peopleOutputSchemas['people.owner.get'],
+          deps.ownerUserId,
+          requestScope(request, reply),
+        );
+        return 'error' in value ? sendOwnerReadError(reply, value.error) : value;
+      }
+      if (!service) return reply.code(503).send({ error: 'Person memory unavailable' });
       const result = await service.readDetail(deps.ownerUserId, params.data.personId, query.data.deliveryRevision);
       if (result.status === 'version_changed') return reply.code(409).send({ error: 'Revision changed' });
       if (result.status === 'not_available') return reply.code(404).send({ error: 'not_available' });
@@ -212,12 +271,22 @@ export const personMemoryOwnerReadRoutes: FastifyPluginAsync<PersonMemoryOwnerRe
   });
 
   app.get('/api/memory/people/:personId/source', async (request, reply) => {
-    if (!service) return reply.code(503).send({ status: 'unavailable', sources: [] });
     const params = personParamsSchema.safeParse(request.params);
     const query = sourceQuerySchema.safeParse(request.query);
     if (!params.success) return reply.code(404).send({ error: 'not_available' });
     if (!query.success) return reply.code(400).send({ error: 'invalid_request', details: query.error.issues });
     try {
+      if (deps.ownerReadProvider) {
+        const value = await callMemoryOwner(
+          deps.ownerReadProvider,
+          { operation: 'people.owner.source', input: { ...params.data, ...query.data } },
+          peopleOutputSchemas['people.owner.source'],
+          deps.ownerUserId,
+          requestScope(request, reply),
+        );
+        return 'error' in value ? sendOwnerReadError(reply, value.error) : value;
+      }
+      if (!service) return reply.code(503).send({ status: 'unavailable', sources: [] });
       const result = await service.readSource(deps.ownerUserId, params.data.personId, query.data, (reason) =>
         request.log.info({ reason }, '[F276] Owner person source rejected'),
       );

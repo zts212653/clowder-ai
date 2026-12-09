@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { MatterSourceCoordinate, MatterSourceInput, MessageFrom, QuoteContextAttachment } from '@cat-cafe/shared';
 import {
-  canReadMemorySourceThread as canReadMatterThread,
-  type MemorySourceActor,
-  type MemorySourceReaders,
-  readMemorySourceMessage as readMatterMessage,
-} from '../../cats/services/session/memory/memory-source-access.js';
+  type ConversationSourceActor,
+  type ConversationSourceReaders,
+  canReadConversationSourceThread as canReadMatterThread,
+  readConversationSourceMessage as readMatterMessage,
+} from '../../cats/services/session/source/conversation-source-access.js';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
 
 export { canReadMatterThread, readMatterMessage };
-export type MatterSourceReaders = MemorySourceReaders;
+export type MatterSourceReaders = ConversationSourceReaders;
 
-export interface MatterActor extends MemorySourceActor {
+export interface MatterActor extends ConversationSourceActor {
   /** Bound by authenticated callback state, never accepted in the model's payload. */
   invocation?: { threadId: string; triggerMessageId?: string };
 }

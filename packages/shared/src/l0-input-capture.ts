@@ -53,30 +53,45 @@ export function resolveRelationshipKey(config: Pick<CatConfig, 'relationshipKey'
   return config.relationshipKey;
 }
 
-export function resolveUserCapsule(profileDir: string, relationshipKey: string, openingCapsule?: string | null) {
+export function renderProfileReadPointers(primer: boolean, corpus: boolean) {
   const entries = [
-    [
-      relationshipPrimerRelativePath(relationshipKey),
-      `关系轨迹: ${CURRENT_RELATIONSHIP_PROFILE_URI}（cat_cafe_read_memory ref={kind:"profile",layer:"primer"} 按需读）`,
-    ],
-    [
-      profileCorpusRelativePath(),
-      `共享事实: ${CURRENT_CORPUS_PROFILE_URI}（cat_cafe_read_memory ref={kind:"profile",layer:"corpus"} 按需读）`,
-    ],
-  ].flatMap(([path, entry]) => {
+    ...(primer
+      ? [
+          '关系轨迹: ' +
+            CURRENT_RELATIONSHIP_PROFILE_URI +
+            '（cat_cafe_read_memory ref={kind:"profile",layer:"primer"} 按需读）',
+        ]
+      : []),
+    ...(corpus
+      ? [
+          '共享事实: ' +
+            CURRENT_CORPUS_PROFILE_URI +
+            '（cat_cafe_read_memory ref={kind:"profile",layer:"corpus"} 按需读）',
+        ]
+      : []),
+  ];
+  if (!entries.length) return '';
+  entries.push(
+    '读源走本轮绑定的 ' +
+      resolvePromptTemplateVariables().PRODUCT_DISPLAY_NAME +
+      ' 连接；勿用独立 App 的同名工具替代。',
+  );
+  return entries.join('\n');
+}
+
+export function resolveUserCapsule(profileDir: string, relationshipKey: string, openingCapsule?: string | null) {
+  const readable = (path: string) => {
     try {
-      accessSync(resolve(profileDir, path!));
-      return [entry!];
+      accessSync(resolve(profileDir, path));
+      return true;
     } catch {
-      return [];
+      return false;
     }
-  });
-  const pointers = entries.length
-    ? [
-        ...entries,
-        `读源走本轮绑定的 ${resolvePromptTemplateVariables().PRODUCT_DISPLAY_NAME} 连接；勿用独立 App 的同名工具替代。`,
-      ].join('\n')
-    : '';
+  };
+  const pointers = renderProfileReadPointers(
+    readable(relationshipPrimerRelativePath(relationshipKey)),
+    readable(profileCorpusRelativePath()),
+  );
   let raw = openingCapsule;
   if (raw === undefined) {
     try {
@@ -158,6 +173,7 @@ export function captureFrozenL0Input(
         dossierRoot?: string;
         profileDir?: string;
         openingCapsule?: string | null;
+        openingIdentity?: string | null;
         governanceText?: string;
         projection: 'owner' | 'collective-work';
       }
@@ -196,8 +212,7 @@ export function captureFrozenL0Input(
       },
     });
   }
-  if ((projection === 'owner' && !input.profileDir) || input.governanceText === undefined)
-    throw new Error('Owner L0 profile/governance sources are required');
+  if (input.governanceText === undefined) throw new Error('Owner L0 governance source is required');
   const config = input.member;
   const dossierRoot = input.dossierRoot ?? input.installRoot;
   const dossier = loadDossierProfiles(dossierRoot);
@@ -257,9 +272,15 @@ export function captureFrozenL0Input(
       IDENTITY_BLOCK: identityLines.join('\n'),
       // Home Work retains home identity/rules, excluding the entire owner capsule slot and its source reads.
       USER_CAPSULE:
-        projection === 'owner' && input.profileDir
-          ? resolveUserCapsule(input.profileDir, resolveRelationshipKey(config, catId), input.openingCapsule)
-          : '',
+        projection !== 'owner'
+          ? ''
+          : input.openingIdentity !== undefined
+            ? (input.openingIdentity ?? '')
+            : input.profileDir
+              ? resolveUserCapsule(input.profileDir, resolveRelationshipKey(config, catId), input.openingCapsule)
+              : input.openingCapsule
+                ? renderUserCapsuleSection(input.openingCapsule)
+                : '',
       TEAMMATE_ROSTER: rows.length
         ? ['## 队友名册', '| 猫猫 | @mention · 当前模型 | 路由边界 |', '|------|---------|------|', ...rows].join('\n')
         : '（无其他可用队友）',

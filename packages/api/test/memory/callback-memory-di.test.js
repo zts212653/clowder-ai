@@ -1,5 +1,5 @@
 /**
- * F102 Phase B: Route DI — callback-memory-routes accepts IEvidenceStore/IReflectionService
+ * F102 Phase B: Route DI — compatibility evidence and the Plugin reflect reader.
  * (IMarkerQueue left with the retain-memory route, 2026-11-09 memory entry subtraction)
  * Tests the new SQLite-backed path for callback memory routes.
  */
@@ -131,19 +131,16 @@ describe('callback-memory-routes DI (IEvidenceStore path)', () => {
     assert.equal(body.results[0].sourceType, 'architecture');
   });
 
-  it('reflect delegates to IReflectionService and includes dispositionMode', async () => {
-    let reflectQuery;
-    const mockReflection = {
-      reflect: async (q) => {
-        reflectQuery = q;
-        return 'Reflected insight about architecture';
-      },
-    };
+  it('reflect forwards the authenticated invocation and includes dispositionMode', async () => {
+    let received;
 
     app = Fastify();
     registerAuthHook(app, createMockRegistry());
     await registerFn(app, {
-      reflectionService: mockReflection,
+      async reflectMemory(query, actor) {
+        received = { query, invocationId: actor.invocationId, userId: actor.userId };
+        return { reflection: 'Reflected insight about architecture', degraded: false, dispositionMode: 'off' };
+      },
     });
     await app.ready();
 
@@ -160,7 +157,7 @@ describe('callback-memory-routes DI (IEvidenceStore path)', () => {
     const body = res.json();
     assert.equal(body.reflection, 'Reflected insight about architecture');
     assert.equal(body.degraded, false);
-    assert.equal(reflectQuery, 'What patterns do we use?');
+    assert.deepEqual(received, { query: 'What patterns do we use?', invocationId: 'inv-1', userId: 'user-1' });
     // P1-2: DI path must include dispositionMode for schema consistency
     assert.ok('dispositionMode' in body, 'DI reflect must include dispositionMode');
   });

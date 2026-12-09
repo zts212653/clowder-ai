@@ -39,7 +39,12 @@ import {
   buildAcpSpawnLogFields,
 } from './AcpClient.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
-import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import {
+  type AcpPromptInput,
+  type AcpPromptStreamOptions,
+  acknowledgeAcpPrompt,
+  toAcpPromptContent,
+} from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
@@ -307,7 +312,7 @@ export class AcpHttpStreamClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+    options?: AcpPromptStreamOptions,
   ): AsyncGenerator<AcpSessionUpdate, AcpStopReason> {
     this.promptFinalResponses.delete(sessionId);
     const prompt = toAcpPromptContent(input, this.promptCapabilities);
@@ -623,6 +628,9 @@ export class AcpHttpStreamClient {
       while (queue.length > 0) yield queue.shift()!;
       await streamPromise; // Ensure cleanup
       if (promptError) throw promptError;
+      if (stopReason === 'end_turn' && finalResponseReceived && options?.onAccepted) {
+        await acknowledgeAcpPrompt(prompt, id, options.onAccepted);
+      }
       return stopReason;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);

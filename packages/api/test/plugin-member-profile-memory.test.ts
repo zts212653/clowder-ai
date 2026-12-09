@@ -27,7 +27,14 @@ async function fixture(t: TestContext) {
     catId: 'codex',
     assertCurrent: async () => {},
   };
-  return { repository, scope, port: createMemberProfileMemory(repository), put };
+  return {
+    repository,
+    scope,
+    port: createMemberProfileMemory(async (owner, layer, catId) =>
+      layer === 'corpus' ? repository.readCorpus(owner) : repository.readPrimer(repository.scope(owner, catId)),
+    ),
+    put,
+  };
 }
 
 test('approved references resolve the actual owner corpus and this member relationship snapshot', async (t) => {

@@ -44,6 +44,7 @@ export interface IndexedInvocationPage {
 }
 
 export interface InvocationIndexRequest {
+  readonly ephemeralIndex?: true;
   sessions: SessionIndexInput[];
   query:
     | { kind: 'list'; limit: number }

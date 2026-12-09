@@ -154,6 +154,18 @@ test('freezing an external task retains the existing Host workflow overlay sourc
   );
 });
 
+test('owner invocation captures governance without resolving the legacy local owner context', async (t) => {
+  const root = isolate(t);
+  const catId = 'codex';
+  const catConfig = catRegistry.getOrThrow(catId).config;
+  const frozenInput = captureInvocationL0Input({ catId, catConfig, userId: 'isolated-owner' });
+  const body = await compileL0ViaSubprocess({ catId, cwd: root, frozenInput, requireFrozenInput: true });
+
+  assert.equal(frozenInput.variables.USER_CAPSULE, '');
+  assert.match(body, /@codex/);
+  assert.doesNotMatch(body, /主人画像/);
+});
+
 test('public native capture renders without consulting owner catalog, profile or workflow data', async (t) => {
   const root = isolate(t);
   process.env.CAT_TEMPLATE_PATH = join(root, 'absent-owner-catalog.json');

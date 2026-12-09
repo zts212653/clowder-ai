@@ -6,6 +6,7 @@ import {
   ownerTruthRefV1Schema,
   type RecallScopeV1,
 } from '@cat-cafe/shared';
+import { cueHandleIssuer } from '@clowder-ai/plugin-memory-contract/cue';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -33,6 +34,7 @@ import { TASTE_TASK_BUNDLE_SOURCE_ANCHOR_PREFIX } from '../domains/memory/cue/Ta
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
 import { memoryCueOutcomeReadyOrReply } from './callback-memory-cue-outcome-response.js';
 import { registerCallbackWorkPreparation, type WorkPreparationCallback } from './callback-work-preparation.js';
+import type { createCuePluginCallback } from './memory/cue-callback-routes.js';
 
 const drillBodySchema = z
   .object({
@@ -288,9 +290,20 @@ async function verifyApplicationEvidence(input: {
   return false;
 }
 
-export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: CallbackMemoryCueDeps): void {
-  registerCallbackWorkPreparation(app, deps.preparation, deps.now);
+export function registerCallbackMemoryCueRoutes(
+  app: FastifyInstance,
+  deps: CallbackMemoryCueDeps,
+  pluginCallback?: ReturnType<typeof createCuePluginCallback>,
+): void {
+  if (pluginCallback) {
+    app.post('/api/callbacks/memory-cues/prepare', (request, reply) => pluginCallback('prepare', request, reply));
+  } else {
+    registerCallbackWorkPreparation(app, deps.preparation, deps.now);
+  }
   app.post('/api/callbacks/memory-cues/drill', async (request, reply) => {
+    const handle = (request.body as { handle?: unknown } | null)?.handle;
+    if (pluginCallback && typeof handle === 'string' && cueHandleIssuer(handle.trim()) === 'plugin')
+      return pluginCallback('drill', request, reply);
     const auth = requireCallbackAuth(request, reply);
     if (!auth) return;
     const body = drillBodySchema.safeParse(request.body);
@@ -339,6 +352,9 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
   });
 
   app.post('/api/callbacks/memory-cues/outcome', async (request, reply) => {
+    const handle = (request.body as { handle?: unknown } | null)?.handle;
+    if (pluginCallback && typeof handle === 'string' && cueHandleIssuer(handle.trim()) === 'plugin')
+      return pluginCallback('outcome', request, reply);
     const auth = requireCallbackAuth(request, reply);
     if (!auth) return;
     const body = outcomeBodySchema.safeParse(request.body);

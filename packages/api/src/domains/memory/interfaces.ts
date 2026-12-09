@@ -496,53 +496,9 @@ export interface IKnowledgeResolver {
 
 // ── Phase C: Embedding / Vector types ─────────────────────────────
 
-export interface EmbedConfig {
-  embedMode: 'off' | 'shadow' | 'on';
-  embedModel: string;
-  embedDim: number;
-  maxModelMemMb: number;
-  embedTimeoutMs: number;
-  generationId?: import('./vector-generation-tables.js').VectorGenerationId;
-  representationFingerprint?: string;
-  embedModelRev?: string;
-  embedUrl?: string;
-  queryInstruction?: string;
-}
-
-export interface EmbedModelInfo {
-  modelId: string;
-  modelRev: string;
-  dim: number;
-  generationId?: import('./vector-generation-tables.js').VectorGenerationId;
-  representationFingerprint?: string;
-  queryInstruction?: string;
-}
-
-export interface IEmbeddingService {
-  load(signal?: AbortSignal): Promise<void>;
-  embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
-  isReady(): boolean;
-  reprobeIfNeeded(signal?: AbortSignal): Promise<void>;
-  getModelInfo(): EmbedModelInfo;
-  dispose(): void;
-  /** Lifecycle may retain the loaded G0 endpoint for non-index consumers. */
-  pinLoadedEndpoint?(): void;
-}
-
-const VALID_EMBED_MODES = new Set(['off', 'shadow', 'on']);
-
-export function resolveEmbedConfig(partial?: Partial<EmbedConfig>): EmbedConfig {
-  const mode = partial?.embedMode ?? 'off';
-  if (!VALID_EMBED_MODES.has(mode)) throw new Error(`Invalid embedMode: ${mode}`);
-  // The scripted sidecar is the runtime authority for the concrete model
-  // after /health responds. Until then this sentinel keeps local config free
-  // of stale TypeScript-side model whitelists.
-  const model = partial?.embedModel ?? 'unknown';
-  return {
-    embedMode: mode as EmbedConfig['embedMode'],
-    embedModel: model,
-    embedDim: partial?.embedDim ?? 768, // LL-034: 768 is sweet spot for CJK bilingual; 256 too low
-    maxModelMemMb: partial?.maxModelMemMb ?? 800,
-    embedTimeoutMs: partial?.embedTimeoutMs ?? 3000,
-  };
-}
+export {
+  type EmbeddingRuntimeConfig as EmbedConfig,
+  type EmbedModelInfo,
+  type IEmbeddingService,
+  resolveEmbedConfig,
+} from '../services/EmbeddingService.js';

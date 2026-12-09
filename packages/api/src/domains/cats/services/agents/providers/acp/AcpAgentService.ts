@@ -44,6 +44,7 @@ import type {
   AgentServiceOptions,
   MessageMetadata,
   PreparedProviderRequestV1,
+  ProviderRequestGenerationCommitV1,
 } from '../../../types.js';
 import { agentServiceGeneration } from '../../registry/AgentRegistry.js';
 import {
@@ -65,7 +66,7 @@ import {
 } from './acp-credential-file.js';
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from './acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from './acp-image-input.js';
-import { AcpImageInputError, type AcpPromptInput } from './acp-prompt-content.js';
+import { AcpImageInputError, type AcpPromptInput, type AcpPromptStreamOptions } from './acp-prompt-content.js';
 import { callbackEnvDiagnostic, materializeSessionMcpServers, supportsHttpMcpTransport } from './acp-session-env.js';
 import { settlePendingAcpRecalls } from './acp-tool-events.js';
 import { AcpSessionBindingError } from './active-session-cache.js';
@@ -119,7 +120,7 @@ interface PromptStreamClient {
   promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+    options?: AcpPromptStreamOptions,
   ): AsyncGenerator<AcpSessionUpdate, unknown>;
 }
 
@@ -420,11 +421,12 @@ export class AcpAgentService implements AgentService {
     client: PromptStreamClient,
     sessionId: string,
     prompt: AcpPromptInput,
-    opts: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+    opts: AcpPromptStreamOptions,
     ctx: Record<string, unknown>,
     signal?: AbortSignal,
     hooks?: {
-      beforeAttempt?: (attempt: number) => Promise<void>;
+      beforeAttempt?: (attempt: number) => Promise<ProviderRequestGenerationCommitV1 | undefined>;
+      onAccepted?: AgentServiceOptions['onProviderInputDelivered'];
       onAttemptStart?: () => void;
       onBackoff?: (attempt: number, delayMs: number) => void;
       onAbandoned?: () => void;
@@ -433,11 +435,21 @@ export class AcpAgentService implements AgentService {
     const delays = this.agentBusyRetryDelaysMs;
     for (let attempt = 0; ; attempt++) {
       let yieldedEvents = 0;
-      await hooks?.beforeAttempt?.(attempt);
+      const request = await hooks?.beforeAttempt?.(attempt);
       signal?.throwIfAborted();
       hooks?.onAttemptStart?.();
       try {
-        const stream = client.promptStream(sessionId, prompt, opts);
+        const onAccepted = hooks?.onAccepted;
+        const stream = client.promptStream(sessionId, prompt, {
+          ...opts,
+          ...(request && onAccepted
+            ? {
+                onAccepted: ({ requestId, body }) => {
+                  if (!signal?.aborted) return onAccepted({ request, body, deliveryId: 'acp_prompt:' + requestId });
+                },
+              }
+            : {}),
+        });
         let yielding = false;
         try {
           while (true) {
@@ -688,7 +700,7 @@ export class AcpAgentService implements AgentService {
       promptStream(
         sessionId: string,
         input: AcpPromptInput,
-        options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+        options?: AcpPromptStreamOptions,
       ): AsyncGenerator<import('./types.js').AcpSessionUpdate>;
       onCapacity(fn: (signal: AcpCapacitySignal) => void): void;
       offCapacity(fn: (signal: AcpCapacitySignal) => void): void;
@@ -1094,13 +1106,9 @@ export class AcpAgentService implements AgentService {
       const restoresResumeIdentity = resumeDisposition === 'load_failed_fresh' || resumeDisposition === 'sealed_fresh';
       const fallbackSystemPrompt =
         restoresResumeIdentity && options?.resumeFallbackSystemPrompt ? options.resumeFallbackSystemPrompt : undefined;
-      const effectivePrompt = agy
-        ? prompt
-        : options?.systemPrompt
-          ? `${options.systemPrompt}\n\n${prompt}`
-          : fallbackSystemPrompt
-            ? `${fallbackSystemPrompt}\n\n${prompt}`
-            : prompt;
+      const identity = agy ? undefined : options?.systemPrompt || fallbackSystemPrompt;
+      const carrierPrefix = identity ? identity + '\n\n' : undefined;
+      const effectivePrompt = (carrierPrefix ?? '') + prompt;
 
       // Window 4: onAbort listener covers the duration of promptStream
       // Kimi's cause must be a record appended after this boundary, not a clock guess.
@@ -1122,7 +1130,8 @@ export class AcpAgentService implements AgentService {
           const preparedRequest: PreparedProviderRequestV1 = Object.freeze({
             v: 1,
             ...(busyAttempt > 0 ? { boundaryReason: 'provider_busy' as const } : {}),
-            message: Object.freeze({ body: effectivePrompt }),
+            inputDeliveryEvidence: 'transport_ack',
+            message: Object.freeze({ body: effectivePrompt, ...(carrierPrefix ? { carrierPrefix } : {}) }),
             nativeInstructions: Object.freeze(
               agy ? [{ body: agy.body, injectionDecision: 'antigravity_native_system_append' }] : [],
             ),
@@ -1135,8 +1144,9 @@ export class AcpAgentService implements AgentService {
             tools: declaredUnknownToolSurface(sessionMcpServers),
             providerNativeVisibility: 'unknown' as const,
           });
-          await options?.beforeProviderLaunch?.(preparedRequest);
+          return await options?.beforeProviderLaunch?.(preparedRequest);
         },
+        onAccepted: options?.onProviderInputDelivered,
         onAttemptStart: () => {
           promptPhase = 'active_unacknowledged';
         },
@@ -1347,11 +1357,9 @@ export class AcpAgentService implements AgentService {
           }
 
           // Build effective prompt with system prompt (fresh session has no memory)
-          const retryPrompt = options?.systemPrompt
-            ? `${options.systemPrompt}\n\n${prompt}`
-            : options?.resumeFallbackSystemPrompt
-              ? `${options.resumeFallbackSystemPrompt}\n\n${prompt}`
-              : prompt;
+          const retryIdentity = options?.systemPrompt || options?.resumeFallbackSystemPrompt;
+          const retryCarrierPrefix = retryIdentity ? retryIdentity + '\n\n' : undefined;
+          const retryPrompt = (retryCarrierPrefix ?? '') + prompt;
 
           acpState = createAcpSessionState();
           const retryState = acpState;
@@ -1375,7 +1383,11 @@ export class AcpAgentService implements AgentService {
                 const preparedRequest: PreparedProviderRequestV1 = Object.freeze({
                   v: 1,
                   boundaryReason: busyAttempt > 0 ? 'provider_busy' : 'missing_session',
-                  message: Object.freeze({ body: retryPrompt }),
+                  inputDeliveryEvidence: 'transport_ack',
+                  message: Object.freeze({
+                    body: retryPrompt,
+                    ...(retryCarrierPrefix ? { carrierPrefix: retryCarrierPrefix } : {}),
+                  }),
                   nativeInstructions: Object.freeze([]),
                   runtime: Object.freeze({
                     provider: this.providerName,
@@ -1386,7 +1398,7 @@ export class AcpAgentService implements AgentService {
                   tools: declaredUnknownToolSurface(retryConfig.mcpServers),
                   providerNativeVisibility: 'unknown' as const,
                 });
-                await options?.beforeProviderLaunch?.(preparedRequest);
+                return await options?.beforeProviderLaunch?.(preparedRequest);
               },
             },
           )) {

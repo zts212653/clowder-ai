@@ -23,6 +23,7 @@ import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js'
 import { knowledgeWriteOwner } from './memory-write-owner.js';
 
 interface KnowledgeFeedDeps {
+  readLibrary?: ReturnType<typeof import('./memory/library-read-provider.js').libraryReadProvider>;
   ownerUserId?: string;
   markerQueue: IMarkerQueue;
   db: Database.Database;
@@ -37,7 +38,8 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
   const requireOwner = { preHandler: knowledgeWriteOwner(deps) };
 
   // GET /api/knowledge/feed — List candidates grouped by status
-  app.get('/api/knowledge/feed', async (_req, reply) => {
+  app.get('/api/knowledge/feed', async (request, reply) => {
+    if (deps.readLibrary) return deps.readLibrary({ operation: 'knowledge.feed', input: {} }, request, reply);
     try {
       const allMarkers = await markerQueue.list();
 
@@ -217,7 +219,8 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
   });
 
   // GET /api/knowledge/stats — Quick stats for badge display
-  app.get('/api/knowledge/stats', async () => {
+  app.get('/api/knowledge/stats', async (request, reply) => {
+    if (deps.readLibrary) return deps.readLibrary({ operation: 'knowledge.stats', input: {} }, request, reply);
     try {
       const allMarkers = await markerQueue.list();
       const pending = allMarkers.filter(

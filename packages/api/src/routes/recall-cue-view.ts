@@ -172,7 +172,16 @@ export function recallCueViewReader(
 ) {
   const cache = new Map<string, Promise<RecallCandidateView>>();
   return async (cue: RecallCueCoordinate): Promise<RecallSourceView> => {
-    const key = JSON.stringify([cue.resolver_family, cue.source_anchor, cue.source_revision, cue.consumer_cat_id]);
+    const invocationBound =
+      cue.resolver_family === 'matter' ||
+      (ownerMessages.readCueDisplay && (cue.resolver_family === 'event' || cue.resolver_family === 'thread_overview'));
+    const key = JSON.stringify([
+      cue.resolver_family,
+      cue.source_anchor,
+      cue.source_revision,
+      cue.consumer_cat_id,
+      ...(invocationBound ? [cue.invocation_id, cue.cue_id] : []),
+    ]);
     let pending = cache.get(key);
     if (!pending) {
       pending = readCueMetadata(cue, scope, readCandidate, sourceReader, profileMemoryStore, ownerMessages);

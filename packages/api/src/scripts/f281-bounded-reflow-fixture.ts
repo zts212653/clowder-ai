@@ -199,10 +199,7 @@ async function runFixture(redis: RedisClient): Promise<Record<string, unknown>> 
 
   const registry = new ProactiveCandidateRegistryResolver({
     entityRegistry: { resolveExactAlias: () => [] },
-    entityProposalStore: {
-      listPending: async () => [],
-      listSettledByUser: async () => [],
-    },
+    findEntityProposal: async () => null,
     personMemoryStore: store,
   });
   const proofResolver = new PersonMemoryDispositionProofResolver(redis);

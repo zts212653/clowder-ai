@@ -75,6 +75,7 @@ export function attachMessageSearchAnswerExtra(
     message.from.catId !== input.catId
   )
     return null;
+  if (message.extra?.richAttachments?.some((entry) => entry.blockId === parsed.data.blockId)) return null;
   if (message.extra?.messageSearchAnswer && !sameAnswerBinding(message.extra.messageSearchAnswer, parsed.data))
     return null;
   return {
@@ -101,6 +102,7 @@ local extraRaw=redis.call('HGET',KEYS[1],'extra')
 local extra={}
 if extraRaw and extraRaw ~= '' then extra=cjson.decode(extraRaw) end
 local binding=cjson.decode(ARGV[4])
+for _,entry in ipairs(extra.richAttachments or {}) do if entry.blockId == binding.blockId then return 0 end end
 local current=extra.messageSearchAnswer
 if current and (current.publicationRef ~= binding.publicationRef or current.blockId ~= binding.blockId or current.responseDigest ~= binding.responseDigest or current.forwardedFromMessageId ~= binding.forwardedFromMessageId) then return 0 end
 local blocks={}

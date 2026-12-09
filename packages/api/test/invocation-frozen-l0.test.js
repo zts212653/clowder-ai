@@ -8,7 +8,6 @@ import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
-import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
 import { promptInjectionPreviewRoutes } from '../dist/routes/prompt-injection-preview.js';
 
 function fixture(t) {
@@ -47,12 +46,7 @@ test('scoped SDK admission retains runtime without reading ambient MCP or owner 
       resolveInvocationPluginMcpView: () => {
         throw new Error('ambient MCP read');
       },
-      readOpeningCapsule: async () => assert.fail('scoped admission read the owner Capsule'),
-      profileRepository: {
-        profileDir: () => {
-          throw new Error('owner profile read');
-        },
-      },
+      turnLifecycleHooks: { collectSessionInit: async () => assert.fail('scoped admission opened owner context') },
     },
     {
       catId,
@@ -114,12 +108,23 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
     {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
-      readOpeningCapsule: async (owner) => {
-        assert.equal(owner, 'isolated-owner');
-        return 'PLUGIN_OPENING_CAPSULE_FIXTURE';
+      turnLifecycleHooks: {
+        async collectSessionInit({ ownerUserId, catId: member, scope }) {
+          assert.equal(ownerUserId, 'isolated-owner');
+          assert.equal(member, catId);
+          assert.equal(scope, 'owner');
+          return [
+            { id: 'capsule-fixture', text: 'PLUGIN_OPENING_CAPSULE_FIXTURE', section: 'identity_context' },
+            {
+              id: 'pointer-fixture',
+              text: 'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
+              section: 'identity_context',
+            },
+          ];
+        },
       },
     },
-    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
+    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', ownerAuthProvenance: 'strict', service },
   );
   assert.ok(binding.frozenL0Input);
   catRegistry.reset();
@@ -133,35 +138,37 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
   });
   assert.match(body, /角色：captured role/);
   assert.match(body, /PLUGIN_OPENING_CAPSULE_FIXTURE/);
+  assert.match(body, /cat-cafe-profile:\/\/relationship\/current/);
+  assert.match(body, /cat-cafe-profile:\/\/corpus\/current/);
   assert.doesNotMatch(body, /later role/);
   assert.equal(Object.isFrozen(binding.frozenL0Input), true);
 });
 
 test('a stopped Memory provider omits the Capsule even when the historical file is present', async (t) => {
   const { catId } = fixture(t);
-  const profileRepository = new FileProfileRepository({ dataDir: process.env.CAT_CAFE_DATA_DIR });
-  const path = profileRepository.legacyCapsulePath('isolated-owner');
+  const path = join(process.env.CAT_CAFE_DATA_DIR, 'profiles', 'isolated-owner', 'operator-capsule.md');
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, 'DISK_ONLY_CAPSULE_FIXTURE');
   const binding = await prepareInvocationExecutionBinding(
     {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
-      profileRepository,
-      readOpeningCapsule: async () => null,
+      turnLifecycleHooks: { collectSessionInit: async () => [] },
     },
     { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
   );
   assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, '');
+  assert.doesNotMatch(JSON.stringify(binding.frozenL0Input), /DISK_ONLY_CAPSULE_FIXTURE/);
 });
 
 test('compiled preview renders the owner Capsule and omits retired world context', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
   await app.register(promptInjectionPreviewRoutes, {
-    readOpeningCapsule: async (owner) => {
+    readOpeningIdentity: async (owner, catId) => {
       assert.equal(owner, 'preview-owner');
-      return 'PREVIEW_OPENING_CAPSULE_FIXTURE';
+      assert.equal(catId, 'codex');
+      return 'PREVIEW_OPENING_CAPSULE_FIXTURE\ncat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current';
     },
   });
   const response = await app.inject({
@@ -172,6 +179,8 @@ test('compiled preview renders the owner Capsule and omits retired world context
   const preview = response.json();
   assert.equal(preview.isNativeL0, true);
   assert.match(preview.systemPrompt, /PREVIEW_OPENING_CAPSULE_FIXTURE/);
+  assert.match(preview.systemPrompt, /cat-cafe-profile:\/\/relationship\/current/);
+  assert.match(preview.systemPrompt, /cat-cafe-profile:\/\/corpus\/current/);
   assert.doesNotMatch(preview.dynamicContext, /\[D18\]/);
 });
 

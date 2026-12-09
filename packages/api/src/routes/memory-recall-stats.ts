@@ -7,7 +7,7 @@ export type RecallStatsReader = (input: MemoryRecallStatsRequest['input']) => Pr
 
 /** Same recall_events ledger units, bounded by canonical owner visibility and both time boundaries. */
 export async function readMemoryRecallStats(
-  db: Database.Database,
+  db: Database.Database | undefined,
   owner: string,
   store: NonNullable<RecallSourceReaders['threadStore']>,
   days: number,
@@ -18,6 +18,7 @@ export async function readMemoryRecallStats(
   const from = to - days * 86400000;
   const threadIds = [...threads.keys()];
   if (readStats) return { days, from, to, rows: await readStats({ threadIds, from, to }) };
+  if (!db) throw new Error('Recall stats reader unavailable');
   const rows = db
     .prepare(`SELECT source, COALESCE(push_surface, tool_name) AS surface,
     COUNT(*) AS presented, SUM(inspected) AS inspected,

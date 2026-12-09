@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { initializeHostSchedulerSchema } from './host-scheduler-schema.js';
+import { initializeHostSchedulerSchema } from './schema/host-scheduler-schema.js';
 
 const SCHEDULER_PRAGMAS = `
 PRAGMA journal_mode = WAL;

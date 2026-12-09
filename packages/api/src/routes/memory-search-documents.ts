@@ -57,7 +57,9 @@ export async function searchMemoryDocuments(
   query: MemorySearchQuery,
   execution: SearchExecution,
 ): Promise<MemorySearchGroup> {
-  const manifests = opts.catalog.list();
+  const { catalog, stores } = opts;
+  if (!catalog || !stores) return { type: 'documents', status: 'unavailable', results: [], hasMore: false };
+  const manifests = catalog.list();
   const visible = visibleMemoryCollections(manifests, privateUserId).filter(
     (m) => m.status !== 'archived' && m.status !== 'blocked',
   );
@@ -65,7 +67,7 @@ export async function searchMemoryDocuments(
   let degraded = false;
   const sources: KnowledgeDiscoverySource<DocumentCandidate, MemorySearchGroup['results'][number]>[] = [];
   for (const manifest of visible) {
-    const store = opts.stores.get(manifest.id);
+    const store = stores.get(manifest.id);
     if (!store) {
       partial = true;
       continue;
@@ -129,7 +131,7 @@ export async function searchMemoryDocuments(
       key: (row) => row.id,
       tolerateError: true,
       revalidate: async (row) => {
-        const currentManifest = visibleMemoryCollections(opts.catalog.list(), privateUserId).find(
+        const currentManifest = visibleMemoryCollections(catalog.list(), privateUserId).find(
           (item) => item.id === manifest.id,
         );
         if (

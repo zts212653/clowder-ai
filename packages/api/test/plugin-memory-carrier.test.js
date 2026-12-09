@@ -14,7 +14,6 @@ import {
   MEMORY_HOST_REQUIRED_OPERATIONS,
   MemoryPluginHost,
 } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { transientMemoryThreadKvBacking } from '../dist/domains/plugin/host-surface/memory/memory-thread-kv.js';
 import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
@@ -33,7 +32,6 @@ test('the Manager updates a memory worker and restores the previous worker with 
   const threads = new ThreadStore();
   const evidenceDbPath = join(projectRoot, 'evidence.sqlite');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: join(projectRoot, 'data') });
-  const kvBacking = transientMemoryThreadKvBacking();
   const openRuntime = () => {
     const provider = new MemoryPluginHost();
     return {
@@ -43,7 +41,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
         messageStore: new MessageStore(),
         threadStore: threads,
         threadOwnerUserId: 'owner',
-        memory: { provider, evidenceDbPath, data: memoryData, kvBacking },
+        memory: { provider, evidenceDbPath, data: memoryData },
       }),
     };
   };
@@ -72,21 +70,28 @@ test('the Manager updates a memory worker and restores the previous worker with 
       extraFiles: {
         'package.json': JSON.stringify({ name: packageName, version, type: 'module' }),
         'dist/entrypoint.js': `
+          import { mkdir, readFile, writeFile } from 'node:fs/promises';
+          import { join } from 'node:path';
           export default {create() {return {async start(host) {
             if (host.memoryDatabase.canonicalPath !== ${JSON.stringify(evidenceDbPath)}) throw Error('wrong database');
             if (host.memoryData.eventDbPath !== ${JSON.stringify(memoryData.eventDbPath)}) throw Error('wrong event store');
             if (host.memoryData.globalDbPath !== ${JSON.stringify(memoryData.globalDbPath)}) throw Error('wrong global store');
             if (!host.dataPath || host.memoryData.dataDir === host.dataPath) throw Error('deployment paths must stay canonical');
+            const path = join(host.dataPath, 'fixture-thread-kv.json');
+            await mkdir(host.dataPath, { recursive: true });
             return {actions: {
               'memory.describe'() { return ${JSON.stringify(descriptor)}; },
               async 'memory.dispatch'({operation, input}) {
                 const {threadRef, key, value, updatedBy} = input;
-                if (operation === 'kv.get') return JSON.parse(await host.memoryThreadKv.get(threadRef, key));
+                const records = await readFile(path, 'utf8').then(JSON.parse, error => {
+                  if (error.code === 'ENOENT') return {};
+                  throw error;
+                });
+                const field = JSON.stringify([threadRef, key]);
+                if (operation === 'kv.get') return records[field] ?? null;
                 const entry = { key, value, updatedBy, threadId: threadRef, updatedAt: 5 };
-                const expected = await host.memoryThreadKv.list(threadRef);
-                if (!await host.memoryThreadKv.compareAndSet(threadRef, expected, {set: {key, value: JSON.stringify(entry)}})) {
-                  throw Error('unexpected test contention');
-                }
+                records[field] = entry;
+                await writeFile(path, JSON.stringify(records));
                 return entry;
               },
             }, async stop(){}};

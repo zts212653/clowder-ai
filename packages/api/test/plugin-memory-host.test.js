@@ -12,7 +12,10 @@ import {
   MemoryPluginHost,
 } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { createMemorySourceHost } from '../dist/domains/plugin/host-surface/memory/memory-source-host.js';
-import { createProjectIndexProvider } from '../dist/domains/plugin/host-surface/memory/project-index-provider.js';
+import {
+  createProjectBootstrapProvider,
+  createProjectIndexProvider,
+} from '../dist/domains/plugin/host-surface/memory/project-index-provider.js';
 import { eventsRoutes } from '../dist/routes/events.js';
 import { evidenceRoutes } from '../dist/routes/evidence.js';
 import { memoryRoutes } from '../dist/routes/memory.js';
@@ -118,10 +121,12 @@ test('a plugin call that never settles during stop keeps host writes refused —
   // resolves as long as the in-flight plugin call is unsettled; once it settles, takeover completes.
   const provider = new MemoryPluginHost();
   const hangingCall = Promise.withResolvers();
+  const startedCall = Promise.withResolvers();
   await provider.admit(admission, {
     exposes: async () => true,
     async attempt(_id, method) {
       if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
+      startedCall.resolve(currentPluginCallContext(pluginInstanceId)?.signal);
       return hangingCall.promise;
     },
   });
@@ -138,7 +143,11 @@ test('a plugin call that never settles during stop keeps host writes refused —
     assertCurrent: async () => {},
   };
   const inFlight = provider.attempt(request, caller);
+  const signal = await startedCall.promise;
+  assert.ok(signal);
+  assert.equal(signal.aborted, false);
   provider.beginStop(pluginInstanceId);
+  assert.equal(signal.aborted, true);
   assert.equal(provider.canUseHostMemory(), false, 'host memory is already fenced at beginStop');
 
   let stopSettled = false;
@@ -156,7 +165,7 @@ test('a plugin call that never settles during stop keeps host writes refused —
 
   // When the plugin call finally settles, the drain completes and the host resumes.
   hangingCall.resolve({ status: 'returned', value: 'settled' });
-  assert.deepEqual(await inFlight, { status: 'returned', value: 'settled' });
+  assert.deepEqual(await inFlight, { status: 'failed', effect: 'unknown', error: signal.reason });
   await stopping;
   assert.equal(stopSettled, true);
   assert.equal(provider.canUseHostMemory(), true, 'host resumes only after the last plugin write settles');
@@ -246,27 +255,83 @@ test('recall timeline rejects a row outside the threads authorized for that read
   );
 });
 
-test('project index writes run as the owner that authorized the Host operation', async () => {
+test('project index snooze runs as the owner that authorized it', async () => {
   const provider = new MemoryPluginHost();
   const state = createProjectIndexProvider(provider);
   const writes = [];
+  const snoozedUntil = '2026-12-17T00:00:00.000Z';
   await provider.admit(admission, {
     exposes: async () => true,
     async attempt(instanceId, method, request) {
       if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
       assert.equal(currentPluginCallContext(instanceId)?.userId, 'project-owner');
       writes.push(request);
-      return { status: 'returned', value: request.operation === 'index.project.claim' ? true : null };
+      return { status: 'returned', value: snoozedUntil };
     },
   });
   provider.markReady(pluginInstanceId);
   const projectPath = '/fixture-project';
-  assert.equal(await state.claim(projectPath, 'revision-a', 'project-owner'), true);
-  await state.markReady(projectPath, 5, '{}', 'project-owner');
-  assert.deepEqual(writes, [
-    { operation: 'index.project.claim', input: { projectPath, fingerprint: 'revision-a' } },
-    { operation: 'index.project.settle', input: { projectPath, status: 'ready', docsIndexed: 5, summaryJson: '{}' } },
-  ]);
+  assert.equal(await state.snoozeForOwner(projectPath, 'project-owner'), snoozedUntil);
+  assert.deepEqual(writes, [{ operation: 'index.project.snooze', input: { projectPath } }]);
+});
+
+test('Expedition forwards scoped progress once and preserves the plugin result', async () => {
+  const provider = new MemoryPluginHost();
+  const service = createProjectBootstrapProvider(provider);
+  const firstProgress = Promise.withResolvers();
+  const completion = Promise.withResolvers();
+  const phases = ['scanning', 'extracting', 'indexing', 'summarizing'].map((phase, phaseIndex) => ({
+    phase,
+    phaseIndex,
+    totalPhases: 4,
+    docsProcessed: phaseIndex === 3 ? 1 : 0,
+    docsTotal: phaseIndex >= 2 ? 1 : 0,
+    elapsedMs: phaseIndex,
+  }));
+  const requests = [];
+  await provider.admit(admission, {
+    exposes: async () => true,
+    async attempt(instanceId, method, request) {
+      if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
+      const context = currentPluginCallContext(instanceId);
+      assert.equal(context?.userId, 'project-owner');
+      assert.equal(context?.ownerAuthProvenance, 'strict');
+      requests.push(request);
+      if (request.operation === 'index.project.bootstrap') return completion.promise;
+      assert.equal(request.operation, 'index.project.bootstrap.progress');
+      assert.equal(request.input.runId, requests[0].input.runId);
+      return { status: 'returned', value: phases.slice(0, 2) };
+    },
+  });
+  provider.markReady(pluginInstanceId);
+  const emitted = [];
+  const run = service.bootstrap('/fixture-project', {
+    ownerUserId: 'project-owner',
+    onProgress: (progress) => {
+      emitted.push(progress);
+      if (emitted.length === 2) firstProgress.resolve();
+    },
+  });
+  await firstProgress.promise;
+  assert.deepEqual(emitted, phases.slice(0, 2));
+  const result = {
+    status: 'ready',
+    docsIndexed: 1,
+    durationMs: 3,
+    progress: phases,
+    summary: {
+      projectName: 'fixture-project',
+      techStack: [],
+      dirStructure: [],
+      coreModules: [],
+      docsList: [],
+      tierCoverage: { derived: 1 },
+      kindCoverage: { decision: 1 },
+    },
+  };
+  completion.resolve({ status: 'returned', value: result });
+  assert.deepEqual(await run, result);
+  assert.deepEqual(emitted, phases);
 });
 
 test('evidence status uses the current plugin projection and reports a disabled provider', async (t) => {
@@ -403,8 +468,13 @@ test('Matter uses the verified callback actor and validates plugin replies at th
   app.addHook('preHandler', async (request) => {
     if (request.headers['x-test-verified'] === 'yes') request.callbackAuth = actor;
   });
-  registerCallbackMatterMemoryRoutes(app, createMatterRouteProvider(provider));
+  const changed = [];
+  registerCallbackMatterMemoryRoutes(
+    app,
+    createMatterRouteProvider(provider, (userId) => changed.push(userId)),
+  );
   const headers = { 'x-test-verified': 'yes', 'x-cat-cafe-user': 'spoofed-owner' };
+  let writeResult = { outcome: 'applied' };
   const catalog = () => app.inject({ url: '/api/callbacks/memory-matters?limit=2', headers });
   assert.deepEqual((await catalog()).json(), { error: 'matter_memory_unavailable', effect: 'not_started' });
   assert.match(await readMatterOpeningPrompt(provider, actor), /当前目录不可用/);
@@ -423,7 +493,7 @@ test('Matter uses the verified callback actor and validates plugin replies at th
       const value = {
         'matter.catalog': { items: [], unexpected: 'stripped' },
         'matter.read_for_invocation': { status: 'rejected', code: 'stale_revision' },
-        'matter.write': { outcome: 'applied' },
+        'matter.write': writeResult,
         'matter.opening': 'Directory from the memory plugin',
       }[request.operation];
       return { status: 'returned', value };
@@ -434,16 +504,28 @@ test('Matter uses the verified callback actor and validates plugin replies at th
   const stale = await app.inject({ url: '/api/callbacks/memory-matters/matter-1', headers });
   assert.equal(stale.statusCode, 409);
   assert.equal(stale.json().error, 'stale_revision');
-  const write = await app.inject({
-    method: 'POST',
-    url: '/api/callbacks/memory-matters/write',
-    headers,
-    payload: { operation: 'create', requestId: 'new-request', title: 'New matter', summary: 'Test data' },
-  });
-  assert.equal(write.statusCode, 503);
-  assert.deepEqual(write.json(), { error: 'matter_memory_unavailable', effect: 'unknown' });
+  const write = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/callbacks/memory-matters/write',
+      headers,
+      payload: { operation: 'create', requestId: 'new-request', title: 'New matter', summary: 'Test data' },
+    });
+  const invalid = await write();
+  assert.equal(invalid.statusCode, 503);
+  assert.deepEqual(invalid.json(), { error: 'matter_memory_unavailable', effect: 'unknown' });
+  assert.deepEqual(changed, []);
+  writeResult = { outcome: 'applied', matter: { matterId: 'matter-1', revision: 1, status: 'active' } };
+  assert.equal((await write()).statusCode, 201);
+  assert.deepEqual(changed, ['owner']);
   assert.equal(await readMatterOpeningPrompt(provider, actor), 'Directory from the memory plugin');
-  assert.deepEqual(history, ['matter.catalog', 'matter.read_for_invocation', 'matter.write', 'matter.opening']);
+  assert.deepEqual(history, [
+    'matter.catalog',
+    'matter.read_for_invocation',
+    'matter.write',
+    'matter.write',
+    'matter.opening',
+  ]);
 });
 
 test('an action can detect replacement of the same instance while its request is in flight', async () => {
@@ -515,7 +597,7 @@ test('memory source coordinates and public reply policy are bound to the current
     metadata: { providerModel: 'private' },
   });
   const port = createMemorySourceHost({ pluginInstanceId, messageStore, threadStore, assertActivation() {} });
-  const read = (userId, memoryPublicReply = false) =>
+  const read = (userId, publicReply = false) =>
     withPluginCallContext(
       pluginInstanceId,
       {
@@ -525,7 +607,7 @@ test('memory source coordinates and public reply policy are bound to the current
         invocationId: 'call',
         assertCurrent: async () => {},
         originTriggerMessageId: message.id,
-        memoryPublicReply,
+        publicReply,
       },
       async () => ({
         message: await port.readMessage(thread.id, message.id),
@@ -577,7 +659,8 @@ test('memory dispatch binds embedding to the dispatched search and its Host canc
     exposes: async () => true,
     async attempt(instanceId, method) {
       if (method === 'memory.describe') return { status: 'returned', value: supportedDescriptor() };
-      observed.push(currentPluginCallContext(instanceId)?.memorySearch);
+      const scope = currentPluginCallContext(instanceId);
+      observed.push({ search: scope?.memorySearch, signal: scope?.signal });
       return { status: 'returned', value: null };
     },
   });
@@ -590,14 +673,19 @@ test('memory dispatch binds embedding to the dispatched search and its Host canc
     assertCurrent: async () => {},
     memorySearch: { query: 'an unrelated query' },
   };
-  const { signal } = new AbortController();
+  const controller = new AbortController();
   await provider.attempt(
     { operation: 'search.query', input: { query: '  evidence query  ', options: {} } },
     caller,
-    signal,
+    controller.signal,
   );
   await provider.attempt({ operation: 'kv.get', input: { threadRef: 'thread', key: 'one' } }, caller);
-  assert.deepEqual(observed, [{ query: 'evidence query', signal }, undefined]);
+  assert.equal(observed[0].search.query, 'evidence query');
+  assert.equal(observed[0].search.signal, observed[0].signal);
+  assert.equal(observed[0].signal.aborted, false);
+  controller.abort();
+  assert.equal(observed[0].signal.aborted, true);
+  assert.equal(observed[1].search, undefined);
 });
 
 test('workbench search validates the response and binds query cancellation to the approved plugin', async () => {
@@ -606,6 +694,7 @@ test('workbench search validates the response and binds query cancellation to th
   const controller = new AbortController();
   const hit = { anchor: 'D1', kind: 'architecture', sourcePath: 'design.md', sourceHash: 'source' };
   let value = { hits: [{ ...hit, snippet: 'use only canonical document text' }], degraded: true };
+  let boundSearchSignal;
   await provider.admit(admission, {
     exposes: async () => true,
     async attempt(instanceId, method, request) {
@@ -614,7 +703,10 @@ test('workbench search validates the response and binds query cancellation to th
       assert.deepEqual(request, { operation: 'search.query', input });
       const caller = currentPluginCallContext(instanceId);
       assert.equal(caller?.userId, 'owner');
-      assert.deepEqual(caller?.memorySearch, { query: input.query, signal: controller.signal });
+      assert.equal(caller?.memorySearch?.query, input.query);
+      assert.ok(caller?.signal);
+      assert.equal(caller.memorySearch.signal, caller.signal);
+      boundSearchSignal = caller.signal;
       return { status: 'returned', value };
     },
   });
@@ -623,5 +715,6 @@ test('workbench search validates the response and binds query cancellation to th
   value = { hits: [{ anchor: 12 }], degraded: false };
   await assert.rejects(provider.searchDocuments(input, 'owner', controller.signal), /memory_unavailable/);
   controller.abort();
+  assert.equal(boundSearchSignal?.aborted, true);
   await assert.rejects(async () => provider.searchDocuments(input, 'owner', controller.signal), { name: 'AbortError' });
 });

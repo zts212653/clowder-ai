@@ -1,20 +1,28 @@
 import type { RecallScopeV1 } from '@cat-cafe/shared';
+import type { PeopleRecallDisplayResult } from '@clowder-ai/plugin-memory-contract/people';
 import { eventMemoryRevision } from '../domains/memory/EventMemoryStore.js';
 import type { EventMemoryPort } from '../domains/memory/event/event-memory-port.js';
-import type { PersonMemoryOwnerReadService } from '../domains/memory/people/PersonMemoryOwnerReadService.js';
 import type { TasteMemoryLifecycleStore } from '../domains/memory/taste/TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader } from '../domains/memory/taste/TasteMemoryReader.js';
 import { sourcePathFromTasteAnchor } from '../domains/memory/taste/taste-memory-identity.js';
 import type { TasteRepository } from '../domains/taste/services/TasteRepository.js';
 import { type EventMemorySourceReaders, readEventMemorySource } from './event-memory-source.js';
+import type { CueSourceDisplayReader } from './memory/cue-source-display-provider.js';
+import type { RecallPeopleDisplayReader } from './memory/people-recall-display-provider.js';
+import type { TasteCueDisplayReader } from './memory/taste-cue-display-provider.js';
 import type { RecallCandidateView } from './recall-candidate-view.js';
 import type { RecallCueCoordinate } from './recall-cue-view.js';
 import { recallMemoryHref } from './recall-memory-href.js';
 import { tasteMemoryId } from './taste-browse-model.js';
 import { readTasteSource, type TasteSourceReaders } from './taste-browse-source.js';
 
+export { createRecallPeopleDisplayReader } from './memory/people-recall-display-provider.js';
+
 export interface RecallOwnerMessageSources {
-  personDeliveryReader?: PersonMemoryOwnerReadService['readDelivery'];
+  readPersonDisplay?: RecallPeopleDisplayReader;
+  personDeliveryReader?: (owner: string, personId: string, revision: string) => Promise<PeopleRecallDisplayResult>;
+  readTasteDisplay?: TasteCueDisplayReader;
+  readCueDisplay?: CueSourceDisplayReader;
   tasteSources?: {
     ownerUserId: string;
     repository: TasteRepository;
@@ -27,6 +35,7 @@ export interface RecallOwnerMessageSources {
     sourceReaders: EventMemorySourceReaders;
   };
 }
+type Scope = Pick<RecallScopeV1, 'ownerUserId' | 'threadId'>;
 function name(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 240) : undefined;
 }
@@ -45,17 +54,18 @@ function unavailable(
   };
 }
 
-type Scope = Omit<RecallScopeV1, 'invocationId'>;
 async function readPersonView(
   cue: RecallCueCoordinate,
   scope: Scope,
-  readDelivery: RecallOwnerMessageSources['personDeliveryReader'],
+  sources: RecallOwnerMessageSources,
 ): Promise<RecallCandidateView> {
-  if (!readDelivery || !cue.source_anchor.startsWith('person-memory:')) return unavailable(cue);
+  if (!cue.source_anchor.startsWith('person-memory:')) return unavailable(cue);
   const personId = cue.source_anchor.slice('person-memory:'.length);
-  const read = await readDelivery(scope.ownerUserId, personId, cue.source_revision);
-  if (read.status !== 'ready')
-    return unavailable(cue, read.status === 'version_changed' ? 'source_corrected' : undefined);
+  const read = sources.readPersonDisplay
+    ? await sources.readPersonDisplay({ kind: 'delivery', personId, revision: cue.source_revision }, scope)
+    : await sources.personDeliveryReader?.(scope.ownerUserId, personId, cue.source_revision);
+  if (read?.status !== 'ready')
+    return unavailable(cue, read?.status === 'version_changed' ? 'source_corrected' : undefined);
   const href = read.message ? messageHref(read.message.threadId, read.message.messageId) : null;
   return {
     kind: 'person_entity',
@@ -65,6 +75,28 @@ async function readPersonView(
     memoryHref: recallMemoryHref('person', personId, cue.source_revision, scope.threadId),
   };
 }
+async function readPluginTasteView(
+  cue: RecallCueCoordinate,
+  scope: Scope,
+  read: TasteCueDisplayReader,
+): Promise<RecallCandidateView> {
+  const view = await read(
+    { kind: 'metadata', anchor: cue.source_anchor, revision: cue.source_revision },
+    { ...scope, invocationId: cue.invocation_id },
+  );
+  if (view.status !== 'ready')
+    return unavailable(cue, view.status === 'not_available' ? view.invalidationReason : undefined);
+  if (!view.memoryId) return { kind: 'taste', href: null, ...(view.title ? { title: view.title } : {}) };
+  const href = view.message ? messageHref(view.message.threadId, view.message.messageId) : null;
+  return {
+    kind: 'taste',
+    title: view.title,
+    href,
+    messageHref: href,
+    memoryHref: recallMemoryHref('taste', view.memoryId, cue.source_revision, scope.threadId),
+  };
+}
+
 async function readTasteView(
   cue: RecallCueCoordinate,
   scope: Scope,
@@ -125,9 +157,34 @@ export async function readOwnerMessageView(
   sources: RecallOwnerMessageSources,
 ): Promise<RecallCandidateView | null> {
   try {
-    if (cue.resolver_family === 'person_entity') return await readPersonView(cue, scope, sources.personDeliveryReader);
+    if (cue.resolver_family === 'person_entity') return await readPersonView(cue, scope, sources);
+    if (cue.resolver_family === 'taste' && sources.readTasteDisplay)
+      return await readPluginTasteView(cue, scope, sources.readTasteDisplay);
     if (cue.resolver_family === 'taste' && sources.tasteSources)
       return await readTasteView(cue, scope, sources.tasteSources);
+    const family = cue.resolver_family;
+    if ((family === 'event' || family === 'matter' || family === 'thread_overview') && sources.readCueDisplay) {
+      const view = await sources.readCueDisplay(
+        {
+          kind: 'metadata',
+          family,
+          anchor: cue.source_anchor,
+          revision: cue.source_revision,
+          cueId: cue.cue_id,
+          consumerCatId: cue.consumer_cat_id,
+        },
+        { ...scope, invocationId: cue.invocation_id },
+      );
+      if (view.status === 'metadata') return view.view;
+      const reason = view.status === 'not_available' ? view.invalidationReason : undefined;
+      return unavailable(
+        cue,
+        reason === 'source_corrected' ||
+          (family === 'event' && (reason === 'scope_revoked' || reason === 'source_forgotten'))
+          ? reason
+          : undefined,
+      );
+    }
     if (cue.resolver_family === 'event' && sources.eventSources)
       return await readEventView(cue, scope, sources.eventSources);
     return null;

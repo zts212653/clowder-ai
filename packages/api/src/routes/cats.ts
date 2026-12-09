@@ -1045,7 +1045,7 @@ async function cleanupBlockedMcpForAllProjects(projectRoot: string, deletedCatId
 
 interface CatsRoutesOptions {
   connectionCheckRedis?: RedisClient;
-  readOpeningCapsule?: import('../domains/cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader;
+  readOpeningIdentity?: import('../domains/cats/services/agents/providers/l0-input-capture.js').OpeningIdentityReader;
   resolvePluginMcpView?: () => Promise<
     import('../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpView | undefined
   >;
@@ -1077,7 +1077,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       return await auditL0Budget({
         projectRoot: resolveProjectRoot(),
         userId,
-        readOpeningCapsule: opts.readOpeningCapsule,
+        readOpeningIdentity: opts.readOpeningIdentity,
       });
     } catch {
       // Sources can contain private member data. Do not put errors or prompt bytes in the response.

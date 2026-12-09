@@ -11,7 +11,6 @@ import { AgentKeyRegistry } from '../dist/domains/cats/services/agents/agent-key
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisThreadStore } from '../dist/domains/cats/services/stores/redis/RedisThreadStore.js';
-import { createConciergeMessageSearch } from '../dist/domains/concierge/concierge-message-search.js';
 import { extractConciergeActions } from '../dist/domains/concierge/concierge-reply-validator.js';
 import {
   buildConciergeSearchContext,
@@ -215,13 +214,13 @@ async function runMessageSearchJourney() {
     const concierge = await buildConciergeSearchContext({
       userMessage: query,
       threadId: foreground.id,
-      messageSearch: createConciergeMessageSearch({
-        evidenceStore,
-        messageStore,
-        threadStore,
-        userId: 'owner',
-        source: { threadId: foreground.id, messageId: question.id },
-      }),
+      messageSearch: (input) =>
+        service.search(input, {
+          userId: 'owner',
+          viewer: { type: 'user' },
+          publicReply: true,
+          source: { threadId: foreground.id, messageId: question.id },
+        }),
     });
     assert.deepEqual(
       concierge.handles.map((handle) => handle.anchor.messageId),

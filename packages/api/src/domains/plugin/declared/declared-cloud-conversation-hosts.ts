@@ -3,7 +3,7 @@ import type { PluginInvocationOutcome } from '../carrier/host-invocation.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import type { CloudConversationHostLease, CloudConversationHostRegistry } from './cloud-conversation-host-registry.js';
-import type { LifecycleHookInvoker } from './declared-lifecycle-hooks.js';
+import type { LifecycleHookInvoker } from './lifecycle/declared-lifecycle-hooks.js';
 
 /**
  * F202 W2-3 h3b — the `cloud-conversation-host` contribution, activated like every other runtime

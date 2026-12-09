@@ -534,6 +534,7 @@ export interface ThreadsRoutesOptions {
   labelStore?: ILabelStore;
   /** F102: keep thread evidence search in sync after title-only updates */
   indexBuilder?: ThreadIndexBuilder;
+  observeThreadIndex?: import('../domains/plugin/host-surface/memory/thread-index-observer.js').ThreadIndexObserver;
   /** F232: active session lookup for pre-seal file artifact visibility. */
   sessionChainStore?: ISessionChainStore;
   /** F232: in-memory transcript buffer reader for pre-seal file artifact visibility. */
@@ -1458,7 +1459,10 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     if (title !== undefined) {
       await threadStore.updateTitle(id, title);
       try {
-        opts.indexBuilder?.markThreadDirty(id);
+        const owner = resolveStrictUserId(request);
+        if (opts.observeThreadIndex) {
+          if (owner) await opts.observeThreadIndex({ threadId: id, userId: owner });
+        } else opts.indexBuilder?.markThreadDirty(id);
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
       }
@@ -1468,8 +1472,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     if (backlogItemId !== undefined) {
       await threadStore.updateBacklogItem(id, backlogItemId);
       try {
-        opts.indexBuilder?.markThreadDirty(id);
-        await opts.indexBuilder?.flushDirtyThreads?.();
+        const owner = resolveStrictUserId(request);
+        if (opts.observeThreadIndex) {
+          if (owner) await opts.observeThreadIndex({ threadId: id, userId: owner, immediate: true });
+        } else {
+          opts.indexBuilder?.markThreadDirty(id);
+          await opts.indexBuilder?.flushDirtyThreads?.();
+        }
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after Feature update');
       }

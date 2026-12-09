@@ -19,7 +19,13 @@ const TEST_POOL_KEY = { projectPath: '/tmp', providerProfile: 'test' };
  * Fake ACP client: resumed sessions stream `resumedEvents`, fresh sessions
  * stream `freshEvents`. Text-only events keep the transformer path simple.
  */
-function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failNewSession = false } = {}) {
+function makeClient({
+  resumedEvents = [],
+  freshEvents = [],
+  onFreshPrompt,
+  failNewSession = false,
+  acknowledgeFresh = false,
+} = {}) {
   const client = {
     newSessionCalls: 0,
     newSessionMcpServers: [],
@@ -41,7 +47,7 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
     cancelSession(sessionId) {
       client.cancelledSessions.push(sessionId);
     },
-    async *promptStream(sessionId, text) {
+    async *promptStream(sessionId, text, options) {
       client.prompts.push({ sessionId, text });
       const isFresh = sessionId.startsWith('fresh-');
       if (isFresh) onFreshPrompt?.();
@@ -51,6 +57,10 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
           sessionId,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } },
         };
+      }
+      if (isFresh && acknowledgeFresh) {
+        await options.onAccepted?.({ requestId: 'fixture-fresh', body: text });
+        return 'end_turn';
       }
     },
     onCapacity() {},
@@ -144,6 +154,43 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
       freshNames,
       'retry telemetry must describe the session that actually starts',
     );
+  });
+
+  it('ACP resume retry acknowledges only the accepted generation and its prefixed wire text', async () => {
+    const client = makeClient({ freshEvents: ['retry reply'], acknowledgeFresh: true });
+    const adapter = makeAdapter(makePool(client));
+    const prepared = [];
+    const receipts = [];
+    const prompt = 'exact voice text';
+    for await (const _ of adapter.invoke(prompt, {
+      sessionId: 'sess-dead',
+      resumeFallbackSystemPrompt: 'fixture identity',
+      beforeProviderLaunch: async (value) => {
+        prepared.push(value);
+        return {
+          requestGenerationId: 'fixture-generation-' + prepared.length,
+          generationOrdinal: prepared.length,
+          sessionId: prepared.length === 1 ? 'sess-dead' : 'fresh-1',
+        };
+      },
+      onProviderInputDelivered: (receipt) => {
+        receipts.push(receipt);
+      },
+    })) {
+      // Drain both attempts.
+    }
+
+    assert.equal(prepared.length, 2);
+    assert.equal(prepared[1].inputDeliveryEvidence, 'transport_ack');
+    assert.equal(prepared[1].message.carrierPrefix, 'fixture identity\n\n');
+    assert.equal(prepared[1].message.body, 'fixture identity\n\n' + prompt);
+    assert.deepEqual(receipts, [
+      {
+        request: { requestGenerationId: 'fixture-generation-2', generationOrdinal: 2, sessionId: 'fresh-1' },
+        body: prepared[1].message.body,
+        deliveryId: 'acp_prompt:fixture-fresh',
+      },
+    ]);
   });
 
   it('P1-2: abort during retry cancels the fresh session, not the dead resumed one', async () => {

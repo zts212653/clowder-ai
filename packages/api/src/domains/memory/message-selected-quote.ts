@@ -1,15 +1,16 @@
-import { createHash } from 'node:crypto';
 import {
   type MessageSearchResult,
   type MessageSourceSelection,
   resolveSharedMarkdownSelection,
   type SelectedMessageSource,
 } from '@cat-cafe/shared';
+import { publishedMessageSourceDigest as selectedSourceDigest } from '../cats/services/stores/message-content/message-public-attribution.js';
 import { storedMessageSource } from '../cats/services/stores/message-source.js';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
-import { projectMessageSearchSpeaker } from './message-search-projection.js';
 import { selectedMessageContext, selectedMessageHeadings } from './message-selected-context.js';
 import { type MessageSourceTextPart, messageSourceParts } from './message-source-parts.js';
+
+export { selectedSourceDigest };
 
 export interface AdmittedSelectedSource {
   message: StoredMessage;
@@ -21,36 +22,6 @@ export type SelectedSourceReader = (ref: {
 }) => Promise<AdmittedSelectedSource | null>;
 export class MessageSelectionError extends Error {
   readonly statusCode = 409;
-}
-
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  return value;
-}
-
-/** Text-only search revisions do not cover a changed quote source, publisher or paired comment. */
-export function selectedSourceDigest(message: StoredMessage): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify(
-        canonical({
-          content: message.content,
-          blocks: message.contentBlocks,
-          from: message.from,
-          catId: message.catId,
-          source: storedMessageSource(message),
-          attribution: projectMessageSearchSpeaker(message),
-          timestamp: message.timestamp,
-        }),
-      ),
-    )
-    .digest('hex');
 }
 
 function boundary(text: string, at: number): boolean {

@@ -3,10 +3,9 @@ import type { InvocationQueue } from '../domains/cats/services/agents/invocation
 import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import type { IIndexBuilder } from '../domains/memory/interfaces.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
-import { createRecallMessageHandler } from './composer-draft-recall-handler.js';
+import { createRecallMessageHandler, type RecallIndexWriter } from './composer-draft-recall-handler.js';
 import {
   composerDraftClearSchema,
   composerDraftPutSchema,
@@ -20,10 +19,7 @@ export interface ComposerDraftRecallRoutesOptions {
   socketManager: SocketManager;
   invocationQueue?: InvocationQueue;
   queueProcessor?: Pick<QueueProcessor, 'unregisterEntryCompleteHook' | 'registerCallerDispatchQueueWithdrawal'>;
-  indexBuilder?: Pick<
-    IIndexBuilder,
-    'suppressMessagePassage' | 'releaseMessagePassageSuppression' | 'finalizeMessagePassageSuppression'
-  >;
+  recallIndex?: RecallIndexWriter;
 }
 
 export const composerDraftRecallRoutes: FastifyPluginAsync<ComposerDraftRecallRoutesOptions> = async (app, opts) => {
@@ -84,14 +80,13 @@ export const composerDraftRecallRoutes: FastifyPluginAsync<ComposerDraftRecallRo
     return { cleared: true, revision: result.revision };
   });
 
-  if (opts.invocationQueue && opts.indexBuilder && opts.threadStore) {
+  if (opts.invocationQueue && opts.threadStore) {
     app.post<{ Params: { id: string } }>(
       '/api/messages/:id/recall',
       createRecallMessageHandler(
         {
           ...opts,
           invocationQueue: opts.invocationQueue,
-          indexBuilder: opts.indexBuilder,
           threadStore: opts.threadStore,
         },
         requireStrictOwner,

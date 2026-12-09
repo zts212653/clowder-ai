@@ -13,7 +13,13 @@ import {
   type EventMemoryOwnerAction,
   eventMemoryOwnerActionSchema,
 } from '@cat-cafe/shared';
-import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
+import {
+  type EventPageDispatch,
+  eventOwnerActionResultSchemas,
+  eventPageResultSchemas,
+} from '@clowder-ai/plugin-memory-contract/proposals';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { loadCompiledGovernanceL0Sync } from '../domains/cats/services/context/governance-l0.js';
 import { loadStagingBody } from '../domains/cats/services/context/StagingContent.js';
@@ -23,18 +29,21 @@ import type { EventMemoryCorrectionProposalStore } from '../domains/memory/event
 import { EventMemoryLifecycleService } from '../domains/memory/event/EventMemoryLifecycleService.js';
 import { toEventMemoryCorrectionProposalView } from '../domains/memory/event/event-memory-correction-proposal-view.js';
 import type { EventMemoryPort } from '../domains/memory/event/event-memory-port.js';
-import type { BackfillMessageSource, BackfillThreadSource } from '../domains/memory/event-backfill.js';
-import { runCorpusBackfill } from '../domains/memory/event-backfill.js';
 import type { MagicWordMeaning } from '../domains/memory/magic-word-meanings.js';
 import { parseMagicWordMeanings } from '../domains/memory/magic-word-meanings.js';
 import type { OwnerMemoryActionCoordinator } from '../domains/memory/owner/OwnerMemoryActionCoordinator.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  callMemoryOwner,
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import type { AgentKeyAuthRegistry, CallbackAuthRegistry } from './callback-auth-prehandler.js';
 import { registerCallbackAuthHook } from './callback-auth-prehandler.js';
-import { finishEventRead, registerEventMemoryUsage } from './event-memory-read-usage.js';
+import { eventViewAcknowledgement, finishEventRead, registerEventMemoryUsage } from './event-memory-read-usage.js';
 import { type EventMemorySourceReaders, readEventMemorySource } from './event-memory-source.js';
 import { authorizeOwnerBrowserAction, ownerMemoryActionHttpStatus } from './owner-memory-browser-auth.js';
+import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
 
 /**
  * F227 (砚砚 P1): Event Memory routes expose stored events + broadcast teleport
@@ -61,11 +70,19 @@ function ownerUserIdOf(request: FastifyRequest): string | null {
 // F227 Task 8 (AC-A5): magic-word meanings come from their injected governance
 // sources (compiled L0 + ADR-038 staging), never a hardcoded meaning table.
 // Static + small → lazy-load once and cache.
+function readMagicWordGovernance() {
+  try {
+    return loadCompiledGovernanceL0Sync().content + '\n' + loadStagingBody();
+  } catch {
+    return '';
+  }
+}
+
 let cachedMagicWordMeanings: MagicWordMeaning[] | null = null;
 function getMagicWordMeanings(): MagicWordMeaning[] {
   if (cachedMagicWordMeanings) return cachedMagicWordMeanings;
   try {
-    const parsed = parseMagicWordMeanings(`${loadCompiledGovernanceL0Sync().content}\n${loadStagingBody()}`);
+    const parsed = parseMagicWordMeanings(readMagicWordGovernance());
     cachedMagicWordMeanings = [...new Map(parsed.map((meaning) => [meaning.word, meaning])).values()];
   } catch {
     cachedMagicWordMeanings = []; // missing/uncompilable governance → graceful empty (popover shows nothing)
@@ -90,6 +107,8 @@ const listSchema = z.object({
 export interface EventsRoutesOptions {
   readEvidenceDb?: import('better-sqlite3').Database;
   eventMemoryStore: EventMemoryPort;
+  eventPageProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  ownerAction?: { ownerUserId: string; provider: Pick<MemoryPluginHost, 'attempt'> };
   lifecycleService?: EventMemoryLifecycleService;
   ownerActionCoordinator?: OwnerMemoryActionCoordinator;
   correctionProposalStore?: EventMemoryCorrectionProposalStore;
@@ -100,11 +119,38 @@ export interface EventsRoutesOptions {
    * cover us — register our own in this plugin's scope. */
   callbackRegistry?: CallbackAuthRegistry;
   agentKeyRegistry?: AgentKeyAuthRegistry;
-  /** F227 Task 7: corpus sources for the historical backfill route (optional —
-   * GET/teleport work without them). Structurally satisfied by IThreadStore /
-   * IMessageStore. */
-  threadStore?: BackfillThreadSource & EventMemorySourceReaders['threadStore'];
-  messageStore?: BackfillMessageSource & EventMemorySourceReaders['messageStore'];
+  /** Thread navigation for usage and optional legacy source reads. */
+  threadStore?: EventMemorySourceReaders['threadStore'];
+  messageStore?: EventMemorySourceReaders['messageStore'];
+}
+
+async function runEventPage(
+  provider: Pick<MemoryPluginHost, 'attempt'>,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  userId: string,
+  command: EventPageDispatch,
+) {
+  const acknowledgement = 'acknowledgement' in command.input ? command.input.acknowledgement : undefined;
+  const actor = acknowledgement?.principal;
+  const outcome = await provider.attempt(command, {
+    userId,
+    catId: actor?.catId ?? 'user',
+    threadId: actor?.kind === 'invocation' ? actor.threadId : 'default',
+    invocationId: actor?.kind === 'invocation' ? actor.invocationId : (actor?.agentKeyId ?? request.id),
+    assertCurrent: async () => {
+      if (request.raw.aborted || reply.raw.destroyed) throw new Error('Event view request closed');
+      request.assertSessionCurrent?.();
+    },
+  });
+  if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
+  const result = eventPageResultSchemas[command.operation].safeParse(outcome.value);
+  if (!result.success) throw new MemoryProviderCallError('unknown');
+  if ('error' in result.data) {
+    const { status, ...body } = result.data;
+    return reply.code(status).send(body);
+  }
+  return result.data;
 }
 
 export interface EventsListResponse {
@@ -222,6 +268,16 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       return { error: 'Invalid query parameters', details: parsed.error.issues };
     }
 
+    if (opts.eventPageProvider)
+      return runEventPage(opts.eventPageProvider, request, reply, owner, {
+        operation: 'event.view.list',
+        input: {
+          filters: parsed.data,
+          callbackEnvelope: Boolean(request.callbackPrincipal),
+          acknowledgement: eventViewAcknowledgement(request),
+        },
+      });
+
     // Owner scope is server-enforced (cloud-review P1): callers only ever see their own
     // events; `ownerUserId` is appended LAST so a client-supplied value can't widen it.
     const limit = parsed.data.limit ?? 50;
@@ -251,6 +307,16 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
     if (!isAuthenticated(request)) return reply.status(401).send({ error: 'auth required' });
     const owner = ownerUserIdOf(request);
     if (!owner) return reply.status(403).send({ error: 'owner scope required' });
+    if (opts.eventPageProvider)
+      return runEventPage(opts.eventPageProvider, request, reply, owner, {
+        operation: 'event.view.detail',
+        input: {
+          eventId: request.params.eventId,
+          charOffset: request.query.charOffset,
+          revision: request.query.revision,
+          acknowledgement: eventViewAcknowledgement(request),
+        },
+      });
     const event = await opts.eventMemoryStore.getEvent(request.params.eventId, owner);
     if (!event || event.ownerUserId !== owner) return reply.status(404).send({ error: 'Event not found' });
     const correctionProposals = await listEventCorrections(opts.correctionProposalStore, owner, event.eventId);
@@ -293,6 +359,11 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       const owner = resolveSessionUserId(request);
       if (!owner) return reply.status(401).send({ error: 'Session required' });
       if (!request.query.revision) return reply.status(400).send({ error: 'Revision required' });
+      if (opts.eventPageProvider)
+        return runEventPage(opts.eventPageProvider, request, reply, owner, {
+          operation: 'event.view.source',
+          input: { eventId: request.params.eventId, revision: request.query.revision },
+        });
       if (!sourceReaders) return reply.status(503).send({ error: 'Source reader unavailable' });
       const event = await opts.eventMemoryStore.getEvent(request.params.eventId, owner);
       if (!event || event.ownerUserId !== owner) return reply.status(404).send({ error: 'Event not found' });
@@ -310,10 +381,35 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       if (!browserAuth) return reply.status(403).send({ error: 'invalid_action' });
       const owner = resolveSessionUserId(request);
       if (!owner) return reply.status(403).send({ error: 'invalid_action' });
-      if (!lifecycleService) return reply.status(503).send({ error: 'mutation_unavailable' });
       const body = eventMemoryOwnerActionSchema.safeParse(request.body);
       if (!body.success) return reply.status(400).send({ error: 'invalid_request', details: body.error.issues });
       try {
+        if (opts.ownerAction) {
+          if (owner !== opts.ownerAction.ownerUserId) return reply.status(403).send({ error: 'invalid_action' });
+          const result = await callMemoryOwner(
+            opts.ownerAction.provider,
+            {
+              operation: 'event.owner_action',
+              input: {
+                eventId: request.params.eventId,
+                command: body.data,
+                updatedAt: Date.now(),
+              },
+            },
+            eventOwnerActionResultSchemas['event.owner_action'],
+            owner,
+            {
+              privateOwnerAccess: true,
+              browserAuthority: 'confirmed',
+              assertCurrent: () => {
+                if (request.raw.aborted || reply.raw.destroyed) throw new Error('Event action request closed');
+                request.assertSessionCurrent?.();
+              },
+            },
+          );
+          return 'error' in result ? reply.status(ownerMemoryActionHttpStatus(result.error)).send(result) : result;
+        }
+        if (!lifecycleService) return reply.status(503).send({ error: 'mutation_unavailable' });
         const result = await lifecycleService.executeOwnerAction(owner, request.params.eventId, body.data);
         if (!('error' in result)) return result;
         return reply.status(ownerMemoryActionHttpStatus(result.error)).send(result);
@@ -331,7 +427,26 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       reply.status(401);
       return { error: 'auth required' };
     }
-    return { magicWords: getMagicWordMeanings() };
+    if (!opts.eventPageProvider) return { magicWords: getMagicWordMeanings() };
+    const owner = ownerUserIdOf(request);
+    if (!owner) return reply.code(403).send({ error: 'owner scope required' });
+    const lifetime = requestLifetime(request, reply);
+    try {
+      return await callMemoryOwner(
+        opts.eventPageProvider,
+        { operation: 'event.magic_word_meanings', input: { governanceContent: readMagicWordGovernance() } },
+        eventOutputSchemas['event.magic_word_meanings'],
+        owner,
+        {
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5_000)]),
+          assertCurrent: request.assertSessionCurrent,
+        },
+      );
+    } catch {
+      return reply.code(503).send({ error: 'memory_unavailable' });
+    } finally {
+      lifetime.close();
+    }
   });
 
   // F227 Task 4: generic teleport — POST /api/memory/teleport → socket thread:teleport.
@@ -375,7 +490,7 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       reply.status(401);
       return { error: 'auth required' };
     }
-    if (!opts.threadStore || !opts.messageStore) {
+    if (!opts.eventPageProvider) {
       reply.status(501);
       return { error: 'backfill not configured' };
     }
@@ -384,10 +499,32 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       reply.status(403);
       return { error: 'owner scope required' };
     }
-    const result = await runCorpusBackfill(opts.threadStore, opts.messageStore, opts.eventMemoryStore, {
-      userId: owner,
-    });
-    return { ok: true, ...result };
+    const actor = resolveSessionUserId(request) ? undefined : request.callbackPrincipal;
+    const lifetime = requestLifetime(request, reply);
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5_000)]);
+    try {
+      const outcome = await opts.eventPageProvider.attempt(
+        { operation: 'event.backfill', input: { governanceContent: readMagicWordGovernance() } },
+        {
+          userId: owner,
+          catId: actor?.catId ?? 'user',
+          threadId: actor?.kind === 'invocation' ? actor.threadId : 'default',
+          invocationId: actor?.kind === 'invocation' ? actor.invocationId : (actor?.agentKeyId ?? request.id),
+          signal,
+          assertCurrent: async () => {
+            signal.throwIfAborted();
+            request.assertSessionCurrent?.();
+          },
+        },
+        signal,
+      );
+      if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
+      const parsed = eventOutputSchemas['event.backfill'].safeParse(outcome.value);
+      if (!parsed.success) throw new MemoryProviderCallError('unknown');
+      return { ok: true, ...parsed.data };
+    } finally {
+      lifetime.close();
+    }
   });
 };
 

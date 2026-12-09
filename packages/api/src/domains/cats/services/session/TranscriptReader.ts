@@ -94,16 +94,20 @@ export class TranscriptReader {
     catId: string,
     cursor?: { eventNo: number },
     limit = 50,
+    signal?: AbortSignal,
+    ephemeralIndex?: true,
   ): Promise<ReadEventsResult> {
+    signal?.throwIfAborted();
     const sessionDir = this.sessionDir(threadId, catId, sessionId);
     const jsonlPath = join(sessionDir, 'events.jsonl');
 
     // Check if transcript exists
     if (!(await this.hasCompleteArchive(sessionId, threadId, catId))) {
       if (!(await this.hasRecoverableTranscript(sessionDir))) return { events: [], total: 0 };
-      return new TranscriptInvocationReader(this).readTranscriptEvents(
+      return new TranscriptInvocationReader(this, undefined, ephemeralIndex).readTranscriptEvents(
         { id: sessionId, threadId, catId, seq: 0, status: 'sealed' },
         { cursor: cursor?.eventNo, limit },
+        signal,
       );
     }
 
@@ -116,11 +120,12 @@ export class TranscriptReader {
     let lineNo = 0;
 
     const rl = createInterface({
-      input: createReadStream(jsonlPath, 'utf-8'),
+      input: createReadStream(jsonlPath, { encoding: 'utf-8', signal }),
       crlfDelay: Infinity,
     });
 
     for await (const line of rl) {
+      signal?.throwIfAborted();
       if (line.trim().length === 0) continue;
       if (lineNo >= startEventNo && events.length < limit) {
         try {

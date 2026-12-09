@@ -27,7 +27,12 @@ import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-superv
 import { clearWindowsJobOwner, type WindowsJobOwnerRecord } from '../../../../../../utils/windows-job-owner.js';
 import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
-import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import {
+  type AcpPromptInput,
+  type AcpPromptStreamOptions,
+  acknowledgeAcpPrompt,
+  toAcpPromptContent,
+} from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { describeDshResumeFailure } from './dsh/dsh-resume-failure.js';
 import {
@@ -926,10 +931,7 @@ export class AcpClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: {
-      timeoutMs?: number;
-      idleWarningMs?: number;
-      idleStallMs?: number;
+    options?: AcpPromptStreamOptions & {
       initialIdleStallMs?: number;
       onCancelQueued?: () => void;
       onTerminalUsage?: (usage: Readonly<Record<string, number>>) => void;
@@ -1253,6 +1255,9 @@ export class AcpClient {
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (this.failedProviderSessions.has(sessionId))
           throw new AcpProtocolError(-32000, 'AGY ACP provider execution failed (session-scoped stderr diagnostic)');
+      }
+      if (stopReason === 'end_turn' && options?.onAccepted && this.hasPromptFinalResponse(sessionId)) {
+        await acknowledgeAcpPrompt(prompt, promptRequestId, options.onAccepted);
       }
       return stopReason;
     } finally {

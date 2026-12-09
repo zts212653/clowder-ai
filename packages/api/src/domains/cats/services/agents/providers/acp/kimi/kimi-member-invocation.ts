@@ -136,8 +136,9 @@ export async function* invokeKimiMember(input: {
       timestamp: Date.now(),
     };
     await assertSource();
-    await beforeProviderLaunch?.({
+    const request = await beforeProviderLaunch?.({
       v: 1,
+      inputDeliveryEvidence: 'transport_ack',
       message: { body: input.prompt },
       nativeInstructions: [{ body: identity, injectionDecision: 'kimi_scoped_native_system' }],
       runtime: { provider: 'kimi', carrier: 'acp', model: account.model, protocol: 'acp' },
@@ -146,7 +147,19 @@ export async function* invokeKimiMember(input: {
     });
     await assertSource();
     const state = createAcpSessionState();
-    const stream = client.promptStream(session.sessionId, input.prompt, { idleStallMs: 0, timeoutMs: 0 });
+    const onProviderInputDelivered = options.onProviderInputDelivered;
+    const stream = client.promptStream(session.sessionId, input.prompt, {
+      idleStallMs: 0,
+      timeoutMs: 0,
+      ...(request && onProviderInputDelivered
+        ? {
+            onAccepted: ({ requestId, body }) => {
+              if (!signal.aborted)
+                return onProviderInputDelivered({ request, body, deliveryId: 'acp_prompt:' + requestId });
+            },
+          }
+        : {}),
+    });
     try {
       while (true) {
         const next = await stream.next();

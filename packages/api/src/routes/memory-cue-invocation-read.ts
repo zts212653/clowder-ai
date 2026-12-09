@@ -13,14 +13,15 @@ import { memoryInvocationAccess } from './memory-invocation-access.js';
 import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 import { withRecallMetricsSignal } from './recall-metrics-request.js';
 
-export interface MemoryCueInvocationReadOptions {
+export type MemoryCueInvocationReadOptions = {
   readMatterReceipt?: ReturnType<typeof createMatterCueReadProvider>['readMatterReceipt'];
-  evidenceDb: Database.Database;
-  readInvocationCues?: CueInvocationReader;
   threadStore?: Pick<IThreadStore, 'get' | 'list'>;
   invocationRecordStore?: Pick<IInvocationRecordStore, 'get'>;
   turnExecutionStore?: Pick<ITurnExecutionStore, 'get'>;
-}
+} & (
+  | { readInvocationCues: CueInvocationReader; evidenceDb?: never }
+  | { readInvocationCues?: never; evidenceDb: Database.Database }
+);
 
 /** F321 A1: owner-readable projection over F287's content-free event ledger. */
 export const memoryCueInvocationReadRoutes: FastifyPluginAsync<MemoryCueInvocationReadOptions> = async (app, opts) => {

@@ -7,7 +7,6 @@ import { compileL0ViaSubprocess } from '../../cats/services/agents/providers/l0-
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { SessionImplementationRegistry } from '../../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../cats/services/agents/session-contract/registered-session-agent-service.js';
-import type { FileProfileRepository } from '../../cats/services/profile/ProfileRepository.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
@@ -40,7 +39,7 @@ export function createRootMemberSessions(deps: {
   readonly messages: IMessageStore;
   readonly readMessageTargets: (threadId: string, messageId: string) => Promise<readonly string[]>;
   readonly turns: ITurnExecutionStore;
-  readonly profiles: FileProfileRepository;
+  readonly profiles: Parameters<typeof createMemberProfileMemory>[0];
   pluginRuntime(): DormantPluginRuntimeComposition;
   invocationDeps(): InvocationDeps;
 }) {

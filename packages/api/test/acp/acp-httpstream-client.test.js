@@ -272,7 +272,7 @@ describe('AcpHttpStreamClient', () => {
             },
           })}\n`,
         );
-        res.end();
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 'unrelated-request', result: { stopReason: 'end_turn' } }) + '\n');
         return undefined;
       }
       return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'not found' } };
@@ -294,17 +294,58 @@ describe('AcpHttpStreamClient', () => {
     await client.initialize();
     const session = await client.newSession();
     const events = [];
+    const receipts = [];
     let caught = null;
     try {
-      for await (const event of client.promptStream(session.sessionId, 'hello')) events.push(event);
+      for await (const event of client.promptStream(session.sessionId, 'hello', {
+        onAccepted: (receipt) => {
+          receipts.push(receipt);
+        },
+      }))
+        events.push(event);
     } catch (err) {
       caught = err;
     }
 
+    assert.deepEqual(receipts, []);
     assert.equal(events.length, 1);
     assert.equal(events[0].update.sessionUpdate, 'agent_message_chunk');
     assert.ok(caught, 'Expected truncated prompt stream to reject');
     assert.match(caught.message, /closed before final prompt response/);
+  });
+
+  it('ACP HTTP transport acknowledgement carries the exact sent text and matching request ID', async () => {
+    let snapshot;
+    server = await startJsonRpcServer((request) => {
+      if (request.method === 'initialize') return { jsonrpc: '2.0', id: request.id, result: INIT_RESULT };
+      if (request.method === 'session/prompt') {
+        snapshot = request;
+        return { jsonrpc: '2.0', id: request.id, result: { stopReason: 'end_turn' } };
+      }
+    });
+    const { child, agentStdout } = createMockChild();
+    const port = serverPort(server);
+    client = new AcpHttpStreamClient({
+      command: 'fake-http-acp',
+      args: [],
+      cwd: '/tmp',
+      spawnFn: () => {
+        setImmediate(() => agentStdout.write('Listening on port ' + port + '\n'));
+        return child;
+      },
+      portDiscoveryTimeoutMs: 500,
+    });
+    await client.initialize();
+    const receipts = [];
+    const body = 'identity\n\nexact voice text \u{1f642}  ';
+    const stream = client.promptStream('ack-http', body, {
+      onAccepted: (receipt) => {
+        receipts.push(receipt);
+      },
+    });
+    assert.deepEqual(await stream.next(), { done: true, value: 'end_turn' });
+    assert.deepEqual(snapshot.params.prompt, [{ type: 'text', text: body }]);
+    assert.deepEqual(receipts, [{ requestId: snapshot.id, body }]);
   });
 
   it('denies id-bearing permission requests when no approval handler is installed', async () => {

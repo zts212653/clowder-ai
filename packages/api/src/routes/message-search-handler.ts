@@ -1,12 +1,13 @@
 import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput } from '@cat-cafe/shared';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
-import {
-  MessageSearchAccessError,
-  type MessageSearchPrincipal,
-  type MessageSearchService,
-} from '../domains/memory/MessageSearchService.js';
+import { MessageSearchAccessError } from '../domains/memory/MessageSearchService.js';
 import { MessageSelectionError } from '../domains/memory/message-selected-quote.js';
+import {
+  type MessageSearchCaller,
+  MessageSearchProviderUnavailable,
+  type MessageSearchReader,
+} from './memory/message-search-provider.js';
 
 const dateOnly = z
   .string()
@@ -52,9 +53,9 @@ export function toMessageSearchInput(query: z.infer<typeof messageSearchQuerySch
 }
 
 export async function executeMessageSearch(
-  service: MessageSearchService | undefined,
+  service: MessageSearchReader | undefined,
   input: MessageSearchInput,
-  principal: MessageSearchPrincipal,
+  principal: MessageSearchCaller,
   reply: FastifyReply,
 ) {
   if (!service) {
@@ -83,6 +84,7 @@ export async function executeMessageSearchOperation<T>(
     if (!reply.raw.writableEnded)
       controller.abort(new DOMException('Message search client disconnected', 'AbortError'));
   };
+  reply.request.raw.once('aborted', disconnect);
   reply.raw.once('close', disconnect);
   try {
     return await run({
@@ -108,6 +110,10 @@ export async function executeMessageSearchOperation<T>(
       reply.status(error.statusCode);
       return { error: error.message, code: 'MESSAGE_SEARCH_ACCESS_DENIED' };
     }
+    if (error instanceof MessageSearchProviderUnavailable) {
+      reply.status(503);
+      return { error: 'Message search unavailable', degraded: true, degradeReason: 'message_search_unavailable' };
+    }
     reply.log.warn({ err: error }, 'Message search unavailable');
     reply.status(503);
     return {
@@ -118,6 +124,7 @@ export async function executeMessageSearchOperation<T>(
     };
   } finally {
     clearTimeout(timeout);
+    reply.request.raw.removeListener('aborted', disconnect);
     reply.raw.removeListener('close', disconnect);
   }
 }
