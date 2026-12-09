@@ -5,9 +5,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import {
-  parsePullRequestChangesQuery,
   type PullRequestChangesDependencies,
   PullRequestChangesReadError,
+  parsePullRequestChangesQuery,
   readPullRequestChanges,
 } from '../domains/workspace/pull-request-changes.js';
 import { getWorktreeRoot, isDenylisted } from '../domains/workspace/workspace-security.js';

@@ -217,3 +217,17 @@ test('retains a truncated hunk as unavailable patch rather than claiming a compl
     await f.close();
   }
 });
+
+test('distinguishes a merged PR from one that closed without a merge', async () => {
+  for (const [merged, state] of [[true, 'MERGED'], [false, 'CLOSED']] as const) {
+    const f = await fixture({ pull: { ...metadata(), state: 'closed', draft: false, merged } });
+    try {
+      const response = await f.read();
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().pullRequest.state, state);
+      assert.equal(response.json().pullRequest.isDraft, false);
+    } finally {
+      await f.close();
+    }
+  }
+});

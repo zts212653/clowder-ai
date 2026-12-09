@@ -23,20 +23,16 @@ test('resolves Windows shell in pwsh, PowerShell, then cmd priority order', () =
 
   existing.delete('C:\\PowerShell\\pwsh.exe');
   assert.deepEqual(
-    resolveTerminalShell(
-      'win32',
-      { PATH: 'C:\\PowerShell', COMSPEC: 'C:\\Windows\\System32\\cmd.exe' },
-      (path) => existing.has(path),
+    resolveTerminalShell('win32', { PATH: 'C:\\PowerShell', COMSPEC: 'C:\\Windows\\System32\\cmd.exe' }, (path) =>
+      existing.has(path),
     ),
     { file: 'C:\\PowerShell\\powershell.exe', args: ['-NoLogo'] },
   );
 
   existing.clear();
   assert.deepEqual(
-    resolveTerminalShell(
-      'win32',
-      { PATH: 'C:\\PowerShell', COMSPEC: 'C:\\Windows\\System32\\cmd.exe' },
-      (path) => existing.has(path),
+    resolveTerminalShell('win32', { PATH: 'C:\\PowerShell', COMSPEC: 'C:\\Windows\\System32\\cmd.exe' }, (path) =>
+      existing.has(path),
     ),
     { file: 'C:\\Windows\\System32\\cmd.exe', args: [] },
   );
@@ -117,9 +113,8 @@ test('starts, reconnects and explicitly closes an isolated direct PTY session', 
       }
     });
   });
-  const command = process.platform === 'win32'
-    ? "Write-Output ('direct-pty-' + (6 * 7))\r"
-    : "printf 'direct-pty-42\\n'\n";
+  const command =
+    process.platform === 'win32' ? "Write-Output ('direct-pty-' + (6 * 7))\r" : "printf 'direct-pty-42\\n'\n";
   terminalSocket.send(JSON.stringify({ type: 'input', data: command }));
   assert.match(await output, /direct-pty-42/);
   const closedSocket = new Promise<void>((resolve) => terminalSocket.once('close', resolve));

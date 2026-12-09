@@ -4,8 +4,8 @@ import { isOriginAllowed, resolveFrontendCorsOrigins } from '../config/frontend-
 import type { PortDiscoveryService } from '../domains/preview/port-discovery.js';
 import type { AgentPaneRegistry } from '../domains/terminal/agent-pane-registry.js';
 import { readAgentSessions } from '../domains/terminal/agent-sessions-reader.js';
-import { resolveTerminalShell } from '../domains/terminal/shell.js';
 import { TerminalSessionStore } from '../domains/terminal/session-store.js';
+import { resolveTerminalShell } from '../domains/terminal/shell.js';
 import type { TmuxGateway } from '../domains/terminal/tmux-gateway.js';
 import { getWorktreeRoot } from '../domains/workspace/workspace-security.js';
 import { resolveUserId } from '../utils/request-identity.js';

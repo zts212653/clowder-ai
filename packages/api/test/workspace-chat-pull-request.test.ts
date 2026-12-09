@@ -53,7 +53,7 @@ test('explicit remote PR uses the existing diff reader only after owner/thread a
     });
     const result = await app.inject({
       method: 'GET',
-      url: '/api/workspace/chat-pull-request-changes?' + query,
+      url: `/api/workspace/chat-pull-request-changes?${query}`,
       headers: { 'x-cat-cafe-user': 'owner' },
     });
     assert.equal(result.statusCode, 200, result.body);

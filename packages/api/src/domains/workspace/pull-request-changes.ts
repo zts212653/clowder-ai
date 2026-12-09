@@ -1,8 +1,8 @@
 import {
   decodePullRequestChangesTarget,
-  parsePullRequestChangesTarget,
   type PullRequestChangesData,
   type PullRequestChangesTarget,
+  parsePullRequestChangesTarget,
 } from '@cat-cafe/shared';
 import { buildGhCliEnv } from '../../infrastructure/github/gh-cli-env.js';
 import { executeGitHubProcess } from '../../infrastructure/github/gh-process.js';
