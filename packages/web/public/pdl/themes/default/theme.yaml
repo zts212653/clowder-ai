@@ -29644,9 +29644,32 @@ pdl:
                       act: openUrl
             - type: search
               id: ext-q
-              placeholder: t:ext.searchPlaceholder
+              placeholder: t:pluginTaxonomy.searchPlaceholder
               value: $.q
               input: extQ
+            - type: seg
+              variant: tabs
+              value: $.category
+              act: set
+              args:
+                path: extCategory
+              options:
+                - v: all
+                  label: t:pluginTaxonomy.category.all
+                - v: bundled
+                  label: t:pluginTaxonomy.category.bundled
+                - v: core
+                  label: t:pluginTaxonomy.category.core
+                - v: workspace
+                  label: t:pluginTaxonomy.category.workspace
+                - v: connector
+                  label: t:pluginTaxonomy.category.connector
+                - v: agent
+                  label: t:pluginTaxonomy.category.agent
+                - v: media
+                  label: t:pluginTaxonomy.category.media
+                - v: other
+                  label: t:pluginTaxonomy.category.other
             - type: list
               id: ext
               scroll: true
@@ -29662,9 +29685,13 @@ pdl:
                     _: "@kind"
               row: cap.item
               empty:
-                t: capabilities.ext.emptyText
-                args:
-                  - $.q
+                of: $.q
+                map:
+                  "": t:pluginTaxonomy.noMatches
+                  _:
+                    t: capabilities.ext.emptyText
+                    args:
+                      - $.q
           right:
             - type: empty
               icon: puzzle
@@ -29713,6 +29740,10 @@ pdl:
                   title: $.sel.name
                   meta:
                     - chips: "@tags"
+                    - chips: $.sel.taxonomyBadges
+                      each:
+                        chip: "@"
+                      when: $.sel.taxonomyBadges
                     - text: $.sel.version
                       when: $.sel.version
                     - control:
@@ -29742,6 +29773,10 @@ pdl:
                       when:
                         - $.sel.canInstall
                         - "!$.sel.installLabel"
+                    - type: button
+                      label: t:common.install
+                      disabled: true
+                      when: $.sel.platformBlocked
                     - type: button
                       primary: true
                       label: t:ext.needAct.update
@@ -29813,6 +29848,10 @@ pdl:
                       config: t:ext.need.config
                       update: t:ext.need.update
                       _: $.sel.need
+            - type: notice
+              tone: warn
+              text: t:pluginTaxonomy.unsupported
+              when: $.sel.platformUnsupported
             - type: notice
               tone: warn
               text: $.sel.mutationError
@@ -35282,6 +35321,10 @@ pdl:
           when: "@trustIs.verified"
       sub:
         - text:
+            of: "@marketSummary"
+            fmt: localized
+          when: "@marketSummary"
+        - text:
             of: "@skill"
             map:
               "true":
@@ -35290,12 +35333,19 @@ pdl:
               _:
                 of: "@desc"
                 fmt: localized
-          when: "@desc"
+          when:
+            - "@desc"
+            - "!@marketSummary"
         - text: t:list.noDesc
           when:
             - "@mcp"
             - "!@desc"
       subLines: 2
+      meta:
+        - chips: "@taxonomyBadges"
+          each:
+            chip: "@"
+          when: "@taxonomyBadges"
       tone:
         - when: "@selected"
           value: selected
@@ -35327,6 +35377,11 @@ pdl:
             when:
               - "@plugin"
               - "@canInstall"
+          - control:
+              type: button
+              label: t:common.install
+              disabled: true
+            when: "@platformBlocked"
           - control:
               type: button
               label: t:ext.needAct.update

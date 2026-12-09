@@ -3417,3 +3417,92 @@ it('clears a set optional secret field via pcfOp clear and saves null without ex
     dom.window.close();
   }
 });
+
+it('filters the plugin marketplace by metadata and blocks unsupported installs', async () => {
+  const source = { kind: 'catalog', trust: 'official' };
+  const actions = { install: true, setEnabled: false, uninstall: false, blockingReasons: [] };
+  const workspace = {
+    pluginId: 'fixture.preview',
+    displayName: 'Preview fixture',
+    source,
+    artifact: 'absent',
+    actions,
+    category: 'workspace',
+    bundled: true,
+    setupLevel: 'zero-config',
+    capabilityTags: ['document-preview'],
+    platforms: ['win32', 'darwin', 'linux'],
+    platformSupported: true,
+    summaryZh: '快速预览表格和文档',
+    keywords: ['spreadsheet'],
+    description: { default: 'Preview documents and spreadsheets' },
+  };
+  const connector = {
+    ...workspace,
+    pluginId: 'fixture.messages',
+    displayName: 'Messages fixture',
+    bundled: false,
+    category: 'connector',
+    setupLevel: 'requires-config',
+    capabilityTags: ['messaging'],
+    platforms: ['darwin'],
+    platformSupported: false,
+    summaryZh: '接收桌面消息',
+    keywords: ['messenger'],
+    description: { default: 'Read desktop messages' },
+  };
+  const { dom, w, action, errors } = await boot([workspace, connector]);
+  try {
+    w.eval("S.lang = 'zh'; go('ext')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
+    const row = (id: string) => page().querySelector(`[data-page="extItem-${id}"]`)?.closest('.lr');
+    const category = (id: string) =>
+      page().querySelector<HTMLButtonElement>(`[data-path="extCategory"][data-v="${id}"]`)!;
+    const query = async (value: string) => {
+      const search = page().querySelector<HTMLInputElement>('#ext-q')!;
+      search.value = value;
+      search.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+    };
+
+    expect(page().querySelectorAll('[data-path="extCategory"]')).toHaveLength(8);
+    expect(row(workspace.pluginId)?.textContent).toContain('快速预览表格和文档');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档与协作');
+    expect(row(workspace.pluginId)?.textContent).toContain('开箱即用');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档预览');
+    expect(row(connector.pluginId)?.textContent).toContain('仅 macOS · 当前系统不支持');
+    expect(row(connector.pluginId)?.querySelector('button:disabled')).toBeTruthy();
+    expect(row(connector.pluginId)?.querySelector('[data-act="install"]')).toBeNull();
+
+    for (const value of ['spreadsheet', '预览表格', '文档预览', 'document-preview']) {
+      await query(value);
+      expect(row(workspace.pluginId)).toBeTruthy();
+      expect(row(connector.pluginId)).toBeUndefined();
+    }
+    await query('');
+    category('bundled').click();
+    await w.__settled();
+    expect(category('bundled').getAttribute('aria-pressed')).toBe('true');
+    expect(row(workspace.pluginId)).toBeTruthy();
+    expect(row(connector.pluginId)).toBeUndefined();
+
+    category('connector').click();
+    await w.__settled();
+    expect(row(workspace.pluginId)).toBeUndefined();
+    expect(row(connector.pluginId)).toBeTruthy();
+    expect(page().querySelectorAll('button:disabled')).toHaveLength(2);
+    w.eval("A.install({ k: 'fixture.messages' })");
+    expect(action.mock.calls.some(([name]) => name === 'settingsPluginInstall')).toBe(false);
+
+    w.eval("S.lang = 'en'; render(true)");
+    await w.__settled();
+    expect(row(connector.pluginId)?.textContent).toContain('Only macOS · Unsupported on this system');
+    expect(row(connector.pluginId)?.textContent).toContain('Read desktop messages');
+    expect(category('connector').textContent).toContain('Messaging');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});

@@ -1,4 +1,43 @@
 {
+  "pluginTaxonomy": {
+    "searchPlaceholder": "Search plugins by name, purpose, or tag",
+    "noMatches": "No plugins match this category.",
+    "category": {
+      "all": "All",
+      "bundled": "Bundled",
+      "core": "Core & productivity",
+      "workspace": "Docs & collaboration",
+      "connector": "Messaging",
+      "agent": "Agent engines",
+      "media": "Media & creation",
+      "other": "Desktop & extras"
+    },
+    "setup": {
+      "zero-config": "Ready to use",
+      "requires-config": "Credentials required",
+      "requires-cli": "Local CLI required"
+    },
+    "capability": {
+      "panel": "Panel",
+      "document-preview": "Document preview",
+      "agent-tools": "Agent tools",
+      "messaging": "Messaging",
+      "memory": "Memory",
+      "desktop-overlay": "Desktop overlay",
+      "workflow": "Workflow",
+      "media": "Media",
+      "browser-bridge": "Browser bridge"
+    },
+    "platform": {
+      "win32": "Windows",
+      "darwin": "macOS",
+      "linux": "Linux"
+    },
+    "allPlatforms": "All platforms",
+    "onlyPlatform": "Only {0}",
+    "unsupportedWithPlatforms": "{0} · Unsupported on this system",
+    "unsupported": "Unsupported on this system"
+  },
   "member": {
     "availability": {
       "label": {
