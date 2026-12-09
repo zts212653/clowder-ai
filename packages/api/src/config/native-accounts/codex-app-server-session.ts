@@ -35,7 +35,7 @@ import {
   hasCodexAppServerBinding,
 } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
-import { withSelectedCodexControlAccount } from '../../routes/local-session-readers.js';
+import { withScopedCodexControlProcess, withSelectedCodexControlAccount } from '../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
 import { sameCodexAccountProxyEnvironment } from '../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../utils/windows-provider-host.js';
@@ -74,7 +74,7 @@ type TurnState = {
 };
 type RegisteredTurns = RetainedAgentSessions<TurnState>;
 
-function codexWatcherModesFor(catId: string) {
+function watcherModesFor(catId: string) {
   if (ordinaryCodexRole(catId)) return { bounded: true as const };
   const role = catRegistry.tryGet(catId)?.config;
   if (
@@ -492,6 +492,17 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
         );
       },
     });
+    const withHistoryProcessFor: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>>['withHistoryProcessFor'] = (
+      { catId, scope, plan, packageRoot, signal },
+      run,
+    ) =>
+      withScopedCodexControlProcess(
+        catRegistry.tryGet(catId)?.config ?? rejected('Codex history role is unavailable'),
+        scope,
+        { plan, packageRoot },
+        signal,
+        run,
+      );
     return Object.assign(transport, {
       contextIdentity: { provider: declaration.clientId, carrier },
       sessionLifetime: 'turn' as const,
@@ -528,12 +539,13 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
         ? {
             watcherPanelFor: (catId: string) =>
               catRegistry.tryGet(catId)?.config.provider !== 'openai-chatgpt-pro' &&
-              codexWatcherModesFor(catId)?.bounded
+              watcherModesFor(catId)?.bounded
                 ? (true as const)
                 : undefined,
           }
         : {}),
-      ...(supportsWatcher ? { codexWatcherModesFor } : {}),
+      ...(supportsWatcher ? { watcherModesFor } : {}),
+      withHistoryProcessFor,
       ...(supportsMemoryCuration
         ? { memoryCurationFor: (catId: string) => (ordinaryCodexRole(catId) ? (true as const) : undefined) }
         : {}),

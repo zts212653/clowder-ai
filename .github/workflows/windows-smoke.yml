@@ -170,11 +170,11 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test --test-timeout=60000 --test-name-pattern="managed layout"
           test/codex-managed-layout-diagnostic.test.ts
-      - name: Plugin native auth link diagnostic
+      - name: Plugin native account isolation
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
-          test/f320-plugin-account.test.ts
+          node --import tsx --test --test-timeout=60000
+          test/f320-api-auth-consumers.test.ts
       - name: Workspace root cold-store, HTTP and persistence regressions
         run: node packages/api/scripts/test-workspace-roots.mjs
       - name: Windows workspace path compatibility regression

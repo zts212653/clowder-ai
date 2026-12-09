@@ -1325,8 +1325,7 @@ export interface AgentService {
   readonly mcpSchemaDelivery?: import('@clowder-ai/agent-contract').AgentAdapterMcpSchemaDelivery;
   /** This implementation receives Host instructions separately from the user prompt. */
   readonly usesSessionInstructions?: boolean;
-  /** Present only for an approved Codex plugin transport. */
-  readonly codexWatcherModes?: { readonly bounded?: true; readonly panel?: true };
+  readonly watcherModes?: { readonly bounded?: true; readonly panel?: true };
   readonly watcherPanel?: true;
   readonly liveCompanion?: true;
   readonly memoryCuration?: true;

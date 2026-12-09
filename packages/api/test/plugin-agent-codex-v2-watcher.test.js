@@ -57,8 +57,8 @@ test(
       ],
     ]) {
       const transport = select(candidate, adapter, () => assert.fail('denied action reached the Worker'));
-      assert.deepEqual(transport?.codexWatcherModesFor?.(catId), expected);
-      assert.equal(transport?.codexWatcherModesFor?.('missing-member'), undefined);
+      assert.deepEqual(transport?.watcherModesFor?.(catId), expected);
+      assert.equal(transport?.watcherModesFor?.('missing-member'), undefined);
       assert.equal(transport?.watcherPanelFor?.(catId), candidate === admission ? true : undefined);
       assert.equal(transport?.watcherPanelFor?.('missing-member'), undefined);
       if (!transport) continue;

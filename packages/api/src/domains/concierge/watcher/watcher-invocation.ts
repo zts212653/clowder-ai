@@ -208,7 +208,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
       source,
       scopeEnv,
       signal,
-      service.codexWatcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
+      service.watcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
     );
     const { workspace, binding, callbackEnv } = launch;
     const pluginOptions = await capturePluginWatcherOptions(
@@ -328,7 +328,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
           run.committed ? undefined : 'watcher_checkpoint_not_committed',
         )
         .catch(() => undefined);
-    if (!service.codexWatcherModes?.bounded && (!recovery || run.nativeTurnAdmitted || run.recoveredIdle))
+    if (!service.watcherModes?.bounded && (!recovery || run.nativeTurnAdmitted || run.recoveredIdle))
       await Promise.resolve(owners.executions.recordProviderTeardown(auth.invocationId, Date.now())).catch(
         () => undefined,
       );
@@ -352,7 +352,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
         status: 'canceled',
         endedAt: Date.now(),
         terminalReason: 'watcher_control_stopped',
-        ...(!service.codexWatcherModes?.bounded ? { providerTeardownAt: Date.now() } : {}),
+        ...(!service.watcherModes?.bounded ? { providerTeardownAt: Date.now() } : {}),
       });
       await owners.executions.markResponseSettled(auth.invocationId, {
         kind: 'no_response',

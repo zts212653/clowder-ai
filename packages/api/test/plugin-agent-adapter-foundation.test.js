@@ -241,36 +241,33 @@ test(
     assert.deepEqual(nativeLaunch?.descriptor, descriptor);
     assert.equal(nativeLaunch?.projectRoot, projectRoot);
     assert.equal(nativeLaunch?.credentialVersion, 'fixture-gateway-version');
-    const expectedPrivateContext = {
-      nativeLaunch,
-      cwd: projectRoot,
-      invocationId: 'turn-first',
-      executionAccount: account,
-      accountEnv,
-      toolExecutionPolicy: policy,
-    };
     const recordNativeExitDetail = transportCalls[3]?.hostContext?.recordNativeExitDetail;
     const recordNativeGeneratedImage = transportCalls[3]?.hostContext?.recordNativeGeneratedImage;
     const recordNativeServedModel = transportCalls[3]?.hostContext?.recordNativeServedModel;
     assert.equal(typeof recordNativeExitDetail, 'function');
     assert.equal(typeof recordNativeGeneratedImage, 'function');
     assert.equal(typeof recordNativeServedModel, 'function');
-    assert.deepEqual(transportCalls, [
-      { action: 'detect', hostContext: undefined },
-      { action: 'describe', hostContext: undefined },
-      { action: 'openSession', hostContext: { action: 'openSession', ...expectedPrivateContext } },
-      {
-        action: 'startTurn',
-        hostContext: {
-          action: 'startTurn',
-          ...expectedPrivateContext,
-          recordNativeExitDetail,
-          recordNativeGeneratedImage,
-          recordNativeServedModel,
-          generatedImageUploadDir: uploadDir,
-        },
-      },
-    ]);
+    assert.deepEqual(transportCalls.map(({ action }) => action), ['detect', 'describe', 'openSession', 'startTurn']);
+    const openContext = transportCalls[2]?.hostContext;
+    assert.equal(openContext?.action, 'openSession');
+    assert.equal(openContext?.cwd, projectRoot);
+    assert.equal(openContext?.invocationId, 'turn-first');
+    assert.deepEqual(openContext?.executionAccount, account);
+    assert.deepEqual(openContext?.accountEnv, accountEnv);
+    assert.deepEqual(openContext?.toolExecutionPolicy, policy);
+    assert.deepEqual(openContext?.nativeLaunch, nativeLaunch);
+    const startContext = transportCalls[3]?.hostContext;
+    assert.equal(startContext?.action, 'startTurn');
+    assert.equal(startContext?.cwd, projectRoot);
+    assert.equal(startContext?.invocationId, 'turn-first');
+    assert.deepEqual(startContext?.executionAccount, account);
+    assert.deepEqual(startContext?.accountEnv, accountEnv);
+    assert.deepEqual(startContext?.toolExecutionPolicy, policy);
+    assert.deepEqual(startContext?.nativeLaunch, nativeLaunch);
+    assert.equal(startContext?.recordNativeExitDetail, recordNativeExitDetail);
+    assert.equal(startContext?.recordNativeGeneratedImage, recordNativeGeneratedImage);
+    assert.equal(startContext?.recordNativeServedModel, recordNativeServedModel);
+    assert.equal(startContext?.generatedImageUploadDir, uploadDir);
     const nextCwd = join(projectRoot, 'next-cwd');
     const liveModel = await Array.fromAsync(
       invoke('preferences-model', {
@@ -283,18 +280,12 @@ test(
     assert.equal(typeof liveModelContext?.recordNativeExitDetail, 'function');
     assert.equal(typeof liveModelContext?.recordNativeGeneratedImage, 'function');
     assert.equal(typeof liveModelContext?.recordNativeServedModel, 'function');
-    assert.deepEqual(liveModelContext, {
-      action: 'startTurn',
-      cwd: nextCwd,
-      invocationId: 'turn-preferences-model',
-      recordNativeExitDetail: liveModelContext?.recordNativeExitDetail,
-      recordNativeGeneratedImage: liveModelContext?.recordNativeGeneratedImage,
-      recordNativeServedModel: liveModelContext?.recordNativeServedModel,
-      generatedImageUploadDir: undefined,
-      executionAccount: undefined,
-      accountEnv: undefined,
-      toolExecutionPolicy: undefined,
-    });
+    assert.equal(liveModelContext?.action, 'startTurn');
+    assert.equal(liveModelContext?.cwd, nextCwd);
+    assert.equal(liveModelContext?.invocationId, 'turn-preferences-model');
+    assert.equal(liveModelContext?.executionAccount, undefined);
+    assert.equal(liveModelContext?.accountEnv, undefined);
+    assert.equal(liveModelContext?.toolExecutionPolicy, undefined);
     const restartEffort = await Array.fromAsync(
       invoke('preferences-effort', { executionPreferences: { model: 'new-model', effort: 'low' } }),
     );

@@ -1,5 +1,9 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  readAgentServedModelObservation,
+  retainAgentDiagnosticLine,
+} from '../domains/plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { codexAccountProxyEnvironment, sameCodexAccountProxyEnvironment } from '../utils/codex-network-environment.js';
 import {
   type RuntimeProviderProfile,
@@ -7,7 +11,7 @@ import {
   validateRuntimeProviderBinding,
 } from './account-resolver.js';
 import { inspectCodexLogin, readCodexAccountIdentity, sameCodexIdentity } from './codex-account-identity.js';
-import type { CodexAccountLaunchDescriptor } from './codex-account-launch.js';
+import type { CodexAccountAuthMode, CodexAccountLaunchDescriptor } from './codex-account-launch.js';
 import {
   CODEX_API_DEFAULT_BASE_URL,
   codexApiSharesConversationState,
@@ -15,6 +19,7 @@ import {
   resolveCodexAccountLaunch,
   resolveCodexApiExecutionHome,
 } from './codex-account-launch.js';
+import type { CodexLaunchPolicy } from './codex-cli.js';
 import { withoutUnreviewedCodexEnvironment } from './codex-env-namespace.js';
 import {
   codexCliConfig,
@@ -322,6 +327,7 @@ export function captureCodexCliAccount({
   projectRoot,
   model,
   isolatedProfile = false,
+  servedModelObservation,
 }: {
   descriptor?: CodexAccountLaunchDescriptor;
   account: RuntimeProviderProfile | null;
@@ -330,6 +336,7 @@ export function captureCodexCliAccount({
   projectRoot: string;
   model?: string;
   isolatedProfile?: boolean;
+  servedModelObservation?: CodexLaunchPolicy['servedModelObservation'];
 }) {
   const api = descriptor?.authMode === 'api_key';
   const baseUrl = account?.baseUrl || (isolatedProfile ? CODEX_API_DEFAULT_BASE_URL : undefined);
@@ -397,5 +404,40 @@ export function captureCodexCliAccount({
       });
       return { env, databasePath: env.CODEX_SQLITE_HOME };
     },
+    ...(servedModelObservation && {
+      observeDiagnostics(workspace: string, readOnly: boolean) {
+        if (api || servedModelObservation === 'off') return;
+        const args = [
+          ...(readOnly ? ['--ignore-user-config'] : []),
+          ...(descriptor?.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : []),
+        ];
+        try {
+          const { config } = readCodexLaunchProjection(path, workspace, args);
+          if (
+            (config.model_provider !== undefined && config.model_provider !== 'openai') ||
+            config.openai_base_url !== undefined ||
+            config.chatgpt_base_url !== undefined
+          )
+            return;
+        } catch {
+          return;
+        }
+        let latest: ReturnType<typeof readAgentServedModelObservation>;
+        return {
+          env: { CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' },
+          onLine(line: string) {
+            latest = readAgentServedModelObservation(line) ?? latest;
+          },
+          retainLine: retainAgentDiagnosticLine,
+          result(nativeSessionId: string) {
+            if (
+              latest?.facts.carrier === 'exec' &&
+              (!latest.nativeSessionId || latest.nativeSessionId === nativeSessionId)
+            )
+              return latest.facts;
+          },
+        };
+      },
+    }),
   };
 }

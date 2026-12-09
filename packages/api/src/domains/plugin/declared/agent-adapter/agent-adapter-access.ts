@@ -3,6 +3,8 @@ import { addAbortListener } from 'node:events';
 import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterEntry,
+  type AgentAdapterControlProcess,
+  type AgentAdapterLaunchPlan,
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
   agentAdapterActionName,
@@ -14,7 +16,6 @@ import {
 import { captureProviderMcpConfig } from '../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
-import { withScopedCodexControlProcess } from '../../../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import {
   type HostSessionImplementation,
@@ -29,7 +30,6 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
-import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
@@ -81,7 +81,6 @@ function nativeControlPorts(
       : undefined,
   };
 }
-
 interface TransportInvoke
   extends Pick<
     HostSessionImplementation,
@@ -91,7 +90,7 @@ interface TransportInvoke
     | 'usesSessionInstructions'
     | 'supportsToolExecutionPolicy'
   > {
-  readonly codexWatcherModesFor?: (catId: string) => HostSessionImplementation['codexWatcherModes'];
+  readonly watcherModesFor?: (catId: string) => HostSessionImplementation['watcherModes'];
   readonly watcherPanelFor?: (catId: string) => true | undefined;
   readonly negotiatesInitialReadReceipt?: true;
   readonly liveCompanionFor?: (catId: string) => true | undefined;
@@ -100,6 +99,16 @@ interface TransportInvoke
   readonly startTurnDeadlineAtWorker?: true;
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
   readonly nativeControlFor?: (catId: string) => HostSessionImplementation['nativeControl'];
+  readonly withHistoryProcessFor?: <Result>(
+    input: {
+      catId: string;
+      scope: LocalSessionReadInput;
+      plan: AgentAdapterLaunchPlan;
+      packageRoot: string;
+      signal: AbortSignal;
+    },
+    run: (control: AgentAdapterControlProcess) => Promise<Result>,
+  ) => Promise<Result>;
   readonly acceptsNativeImages?: true;
   (
     action: AgentAdapterOperation,
@@ -124,6 +133,7 @@ export type SelectedTransport = {
   signal?: AbortSignal;
   catalogFromConfig?: true;
   withAccount?(account: AgentAdapterAccountScope): TransportInvoke;
+  withHistoryProcessFor?: TransportInvoke['withHistoryProcessFor'];
 };
 export type CallOptions = {
   lifetime?: AbortSignal;
@@ -187,7 +197,7 @@ export function createAgentAdapterV2Access(
     if (!current.entry.operations.includes(action))
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare this operation');
     const registration = discoveryTransport(ref, current.lifetime);
-    if (nativeSessionPluginIds.has(ref.pluginId) && !registration)
+    if ('clientId' in current.entry && current.packageRecord?.provenance?.kind === 'catalog' && !registration)
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Official Agent contribution is not registered');
     const nativeLaunch = hostContext?.nativeLaunch;
     const capabilities = 'capabilities' in current.entry ? current.entry.capabilities : undefined;
@@ -212,7 +222,7 @@ export function createAgentAdapterV2Access(
         ? !capabilities?.watcher ||
           !watcher.bounded ||
           watcher.panel ||
-          !registration?.transport.codexWatcherModesFor?.(nativeLaunch.catId)?.bounded
+          !registration?.transport.watcherModesFor?.(nativeLaunch.catId)?.bounded
         : !capabilities?.watcherPanel ||
           !watcher.panel ||
           watcher.bounded ||
@@ -305,8 +315,10 @@ export function createAgentAdapterV2Access(
       const declaration = runtime.agentAdapterV2(instance.pluginInstanceId, instance.packageDigest);
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
-      const nativeIdentity = nativeSessionPluginIds.has(instance.pluginId);
       const entries = agentAdapterEntries(declaration);
+      const nativeIdentity = entries.some(
+        (entry) => 'clientId' in entry && isVerifiedAgentArchive(admission, entry),
+      );
       const shipped =
         admission.packageRecord.provenance?.kind === 'catalog' &&
         admission.packageRecord.provenance.dependencyClosure === 'shipped';
@@ -476,7 +488,7 @@ export function createAgentAdapterV2Access(
           windowsProviderHosts,
           usesSessionInstructions,
           supportsToolExecutionPolicy,
-          codexWatcherModesFor,
+          watcherModesFor,
           watcherPanelFor,
           liveCompanionFor,
           memoryCurationFor,
@@ -576,6 +588,9 @@ export function createAgentAdapterV2Access(
                   }
                   return transport(action, params, signal, nativeIdentity ? context : undefined);
                 }),
+              ...(nativeTransport?.withHistoryProcessFor && {
+                withHistoryProcessFor: nativeTransport.withHistoryProcessFor,
+              }),
             };
             const readLocalHistory = (
               action: 'listLocalSessions' | 'inspectLocalSession',
@@ -619,6 +634,7 @@ export function createAgentAdapterV2Access(
               };
               const historyControl =
                 shipped &&
+                verifiedCatalog &&
                 memberPlans?.find(
                   ({ action: operation, executable }) =>
                     operation === action &&
@@ -639,13 +655,16 @@ export function createAgentAdapterV2Access(
                 historyTransport = {
                   transport: (method, input, signal) => invokeModule(method, input, signal, { localSessions }),
                 };
-              } else if (role && packageRoot && historyControl) {
+              } else if (packageRoot && historyControl && sessionTransport.withHistoryProcessFor && verifiedCatalog) {
                 const declared = { plan: historyControl, packageRoot };
                 historyTransport = {
                   transport: (method, input, signal) =>
                     invokeModule(method, input, signal, {
                       withControlProcess: (requested, run) =>
-                        withScopedCodexControlProcess(role, historyScope, declared, requested, run),
+                        sessionTransport.withHistoryProcessFor?.(
+                          { catId, scope: historyScope, ...declared, signal: requested },
+                          run,
+                        ) ?? Promise.reject(new HostProviderLaunchRejected('Native history process is unavailable')),
                     }),
                 };
               } else if (plannedTransport && memberPlans?.some((plan) => plan.action === action)) {
@@ -798,8 +817,8 @@ export function createAgentAdapterV2Access(
               (sessionLifetime === 'turn' && windowsProviderHosts === true)
                 ? { windowsProviderHosts: true as const }
                 : {}),
-              get codexWatcherModes() {
-                return codexWatcherModesFor?.(catId);
+              get watcherModes() {
+                return watcherModesFor?.(catId);
               },
               get watcherPanel() {
                 return 'capabilities' in entry && entry.capabilities?.watcherPanel

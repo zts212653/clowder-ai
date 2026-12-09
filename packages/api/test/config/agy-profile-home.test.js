@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync }
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { resolveAgyProfileHome } from '../dist/config/native-accounts/agy-profile-home.js';
+import { resolveAgyProfileHome } from '../../dist/config/native-accounts/agy-profile-home.js';
 
 test('saved AGY login and quota resolve the same isolated member profile', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-profile-home-')));

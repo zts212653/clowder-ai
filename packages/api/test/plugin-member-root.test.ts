@@ -321,6 +321,7 @@ test('production Root creates a protected thread using canonical profiles and ex
   assert.equal(await readFile(accounts, 'utf8'), before);
   assert.equal(modelStarts, 0);
   assert.ok(!JSON.stringify(session).includes('APPROVED_OWNER_HISTORY'));
+  codex.state.windowsProviderHosts = undefined;
   codex.lifetime.abort();
   const expired = await readResources('expired-official-source');
   assert.equal(expired.available, false);

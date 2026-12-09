@@ -167,7 +167,7 @@ export async function capturePluginWatcherOptions(
   const { workspace, binding } = launch;
   const mode = policy.mode;
   if (mode !== 'watcher' && mode !== 'watcher_panel') throw new Error('watcher_tool_policy_mismatch');
-  if (!(mode === 'watcher' ? service.codexWatcherModes?.bounded : service.watcherPanel)) return {};
+  if (!(mode === 'watcher' ? service.watcherModes?.bounded : service.watcherPanel)) return {};
   const { codexOrdinaryNativeProfile } =
     (await service.captureInvocationOptions?.({
       signal,
@@ -206,7 +206,7 @@ export async function* invokeWatcherProvider(
 ) {
   const owner = options.auditContext;
   options.signal?.throwIfAborted();
-  const processOwned = service.windowsProviderHosts && (service.codexWatcherModes?.bounded || service.watcherPanel);
+  const processOwned = service.windowsProviderHosts && (service.watcherModes?.bounded || service.watcherPanel);
   const scope = processOwned
     ? process.platform === 'win32'
       ? await createWindowsProviderHostScope({ execution: owner })

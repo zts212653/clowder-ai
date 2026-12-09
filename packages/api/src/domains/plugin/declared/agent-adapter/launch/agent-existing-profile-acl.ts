@@ -3,7 +3,7 @@ import { existsSync, type Stats } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../../../config/acp-bootstrap/acp-bootstrap-windows-volume.js';
-import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
+import { getWin32LocalGroupSid, windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
 import { powershellArgs } from '../../../../../utils/windows-job-native.js';
 
 const inspect = String.raw`
@@ -15,34 +15,6 @@ $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $trusted = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
 $parentOwners = $trusted + @('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 $aclCache = @{}
-$profileReader = $null
-
-function Get-ProfileReader {
-  if ($null -eq $script:profileReader) {
-    Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-using System.Security.Principal;
-public static class AgentLocalProfileReader {
-  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-  static extern bool LookupAccountName(string server, string name, byte[] sid, ref uint sidLen,
-    System.Text.StringBuilder domain, ref uint domainLen, out int use);
-  public static string GetSid() {
-    string machine = Environment.MachineName, name = machine + @"\CodexSandboxUsers";
-    var domain = new System.Text.StringBuilder(256);
-    var sid = new byte[68];
-    uint sidLen = (uint)sid.Length, domainLen = (uint)domain.Capacity;
-    int use;
-    return LookupAccountName(null, name, sid, ref sidLen, domain, ref domainLen, out use) && use == 4 &&
-      String.Equals(domain.ToString(), machine, StringComparison.OrdinalIgnoreCase)
-      ? new SecurityIdentifier(sid, 0).Value : "";
-  }
-}
-'@
-    $script:profileReader = [AgentLocalProfileReader]::GetSid()
-  }
-  $script:profileReader
-}
 function Get-AclMetadata([string] $path, [bool] $directory, [bool] $optional = $false) {
   if ($aclCache.ContainsKey($path)) { return $aclCache[$path] }
   try {
@@ -101,7 +73,7 @@ function Assert-ProfileAcl($entry, [bool] $allowExplicitGroup) {
   foreach ($rule in $entry.entries) {
     $inheritanceOk = if ($allowExplicitGroup) { ($rule.flags -band 3) -eq 3 } else { $rule.flags -band 16 }
     if (($rule.rights -band (-bnot 0x1200A9)) -or ($rule.flags -band 12) -or
-        (-not $request.allowLocalReader) -or ($rule.sid -ne (Get-ProfileReader)) -or
+        (-not $request.localReadOnlyGroupSid) -or ($rule.sid -ne $request.localReadOnlyGroupSid) -or
         -not $inheritanceOk) {
       throw 'Profile private ACL'
     }
@@ -173,6 +145,7 @@ type ProfileInspection = {
   workspaceConfigDirectory: string;
   workspaceFiles: readonly string[];
   allowLocalReader: boolean;
+  localReadOnlyGroup?: string | undefined;
 };
 
 async function inspectPosixWorkspaceSettings({
@@ -257,6 +230,9 @@ export async function inspectAgentExistingProfile(input: ProfileInspection, sign
     signal?.throwIfAborted();
     return inspectPosixWorkspaceSettings(input);
   }
+  const { localReadOnlyGroup, ...request } = input;
+  const localReadOnlyGroupSid =
+    request.allowLocalReader && localReadOnlyGroup ? await getWin32LocalGroupSid(localReadOnlyGroup, signal) : null;
   const policy = await new Promise<string>((resolve) => {
     const child = execFile(
       windowsPowerShellPath(),
@@ -269,7 +245,7 @@ export async function inspectAgentExistingProfile(input: ProfileInspection, sign
       },
     );
     child.stdin?.on('error', () => {});
-    child.stdin?.end(JSON.stringify(input));
+    child.stdin?.end(JSON.stringify({ ...request, localReadOnlyGroupSid }));
   });
   signal?.throwIfAborted();
   if (policy === 'workspace_unsafe' || policy === 'profile_not_private' || policy === 'profile_acl_probe_timeout')

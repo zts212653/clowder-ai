@@ -29,7 +29,7 @@ export function createRootCodexMemberFixture() {
     assert.fail('member resource reads do not launch a provider');
   }, lifetime.signal);
   const sessionImplementations = new SessionImplementationRegistry();
-  sessionImplementations.register(codexAdapter, () => ({
+  const unregister = sessionImplementations.register(codexAdapter, () => ({
     ...registered,
     get windowsProviderHosts() {
       return state.windowsProviderHosts;
@@ -46,6 +46,7 @@ export function createRootCodexMemberFixture() {
     sessionImplementations,
     lifetime,
     state,
+    unregister,
     async readCurrentAuthority(pluginId: string) {
       assert.equal(pluginId, codexAdapter.pluginId);
       const { digest, version, provenance } = state;

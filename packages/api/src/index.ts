@@ -4032,7 +4032,7 @@ async function initializeApi(
   const { watcherPanelMemberSupported } = await import('./domains/concierge/watcher/panel/watcher-panel-member.js');
   const watcherMemberService = (catId: string) => router.getStrategyDeps().services[catId];
   const watcherSingleCapability = (catId: string) =>
-    watcherMemberService(catId)?.codexWatcherModes?.bounded
+    watcherMemberService(catId)?.watcherModes?.bounded
       ? router.boundedWatcherSessionCapability(catId)
       : ({ supported: false, reason: '此成员暂未启用支持有界守望的 Codex 插件' } as const);
   await app.register((await import('./routes/watcher.js')).watcherRoutes, {
@@ -4159,7 +4159,7 @@ async function initializeApi(
     apiUrl: `http://127.0.0.1:${PORT}`,
     service: (catId) => {
       const service = watcherMemberService(catId);
-      return service?.codexWatcherModes?.bounded ? service : undefined;
+      return service?.watcherModes?.bounded ? service : undefined;
     },
     capability: watcherSingleCapability,
     report: (error, threadId) =>

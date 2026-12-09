@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { agentAdapterDeclaration, agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
+import { ensureCatRegistryPopulated } from '../../helpers/agent-registry-helpers.js';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
@@ -20,6 +21,7 @@ import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
   materializeAgentLaunchArguments,
+  openAgentNativeProfile,
   readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
@@ -57,9 +59,42 @@ test('only the catalog admission can grant a declared native process for the cur
     }).success,
     false,
   );
+  const existingProfile = {
+    homeEnvironment: 'CLAUDE_HOME',
+    homeDirectory: '.claude',
+    profileFiles: [],
+    userFiles: [],
+    workspaceConfigDirectory: '.claude',
+    workspaceFiles: [],
+    stateDirectory: 'claude-profile',
+    allowLocalReader: true,
+  };
+  assert.equal(
+    agentAdapterLaunchPlanSchema.safeParse({
+      ...node,
+      executable: {
+        source: 'packageNode',
+        command: 'helper.mjs',
+        nativeInput: { existingProfile: { ...existingProfile, localReadOnlyGroup: 'CodexSandboxUsers' } },
+      },
+    }).success,
+    true,
+  );
+  assert.equal(
+    agentAdapterLaunchPlanSchema.safeParse({
+      ...node,
+      executable: {
+        source: 'packageNode',
+        command: 'helper.mjs',
+        nativeInput: { existingProfile: { ...existingProfile, localReadOnlyGroup: '$(Get-LocalGroup)' } },
+      },
+    }).success,
+    false,
+  );
 });
 
 test('declared native controls bind an exact workspace, source and target', async (t) => {
+  await ensureCatRegistryPopulated();
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'declared-rotation-')));
   const other = await mkdtemp(join(tmpdir(), 'declared-rotation-other-'));
   t.after(() => Promise.all([workspace, other].map((path) => rm(path, { recursive: true, force: true }))));
@@ -421,6 +456,28 @@ test('session.input is read-only, binds workspace and executable, and rejects a 
   await assert.rejects(captureAgentLaunchInput(node, scope), /workspace is outside/);
   await writeFile(join(outside, 'hook.mjs'), '');
   await assert.rejects(readAgentAssetPaths([{ id: 'hook', path: 'workspace/hook.mjs' }], root), /declared source/);
+});
+
+test('native profiles normalize the data root and reject linked profile directories', async (t) => {
+  const root = await createAgentLaunchHome();
+  const alias = join(dirname(root), `agent-data-alias-${randomUUID()}`);
+  const previous = process.env.CAT_CAFE_DATA_DIR;
+  await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  process.env.CAT_CAFE_DATA_DIR = alias;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previous;
+    await Promise.all([rm(alias, { recursive: true, force: true }), rm(root, { recursive: true, force: true })]);
+  });
+
+  const profile = await openAgentNativeProfile(['profile-alias-fixture'], { directory: 'profiles' });
+  assert.equal(dirname(dirname(profile)), root);
+  const linked = join(root, 'linked-profiles');
+  await symlink(dirname(profile), linked, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(
+    openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }),
+    /linked/,
+  );
 });
 
 test('an unknown catalog agent reports executable presence via its declared detect action', async (t) => {
@@ -1317,6 +1374,7 @@ test('declared detect excludes ambient runtime options and observes caller abort
 });
 
 test('a signed history plan projects only one physical database into its private helper', async (t) => {
+  await ensureCatRegistryPopulated();
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'agent-native-history-fixture-')));
   t.after(() => rm(fixture, { recursive: true, force: true }));
   const nativeRoot = join(fixture, 'native');
@@ -1374,6 +1432,7 @@ test('a signed history plan projects only one physical database into its private
     packageDigest: instance.packageDigest,
     packageRoot,
     plans: [plan],
+    fileResources: [{ id: 'history', root: 'profile', path: '.native', access: 'directory', suffix: '.db' }],
     managedProfile: { scope: 'member', implementation: 'fixture/history' },
     readAuthority: async () => ({ instance, lifetime: t.signal }),
     assertMember: () => {},

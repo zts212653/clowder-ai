@@ -79,8 +79,8 @@ describe('F296 B3b production context infrastructure wiring', () => {
     );
     assert.match(
       invokeSource,
-      /buildClaudeCompactionLaunchPlan\(\)/,
-      'the #1542 launch plan must be built inside invoke-single-cat as the single carrier truth source',
+      /async recordCompactionCarrier\(identity: string\)\s*\{\s*await deps\.registry\.setExpectedCompactionCarrier\(invocationId, identity\);\s*compactionCarrierReady = true;/,
+      'the current invocation must persist the admitted launch carrier before marking it ready',
     );
     assert.match(source, /new PresentationLedger\(new RedisPresentationLedgerStore\(redis\)\)/);
     assert.match(

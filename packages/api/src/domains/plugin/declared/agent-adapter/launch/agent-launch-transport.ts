@@ -873,6 +873,7 @@ export function createAgentLaunchTransport({
                   workspaceConfigDirectory: existingProfile.workspaceConfigDirectory,
                   workspaceFiles: existingProfile.workspaceFiles,
                   allowLocalReader: existingProfile.allowLocalReader === true,
+                  localReadOnlyGroup: existingProfile.localReadOnlyGroup,
                 },
                 processSignal,
               );

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import Fastify from 'fastify';
 import { resolveForClient } from '../src/config/account-resolver.js';
@@ -24,6 +24,15 @@ afterEach(() => {
 });
 
 test('AGY accounts own independent official login directories; saving never binds a member or copies tokens', async () => {
+  const runtime = join(root, 'runtime');
+  const scripts = join(runtime, 'packages', 'api', 'dist', 'scripts');
+  const bin = join(root, 'bin');
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(scripts, 'agy-account-login.js'), '');
+  writeFileSync(join(bin, process.platform === 'win32' ? 'agy.cmd' : 'agy'), '', { mode: 0o700 });
+  process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
+  process.env.PATH = bin + delimiter + process.env.PATH;
   const app = Fastify();
   await app.register(accountsRoutes);
   try {
@@ -43,7 +52,7 @@ test('AGY accounts own independent official login directories; saving never bind
     assert.equal(av.agy?.storage, 'cli_file');
     assert.notEqual(av.agy.credentialHome, bv.agy.credentialHome);
     assert.equal(av.agyLoginStatus, 'not_logged_in');
-    assert.ok(av.agyLoginCommand.includes('agy:account:login'));
+    assert.ok(av.agyLoginCommand?.includes('agy-account-login.js'));
     if (process.platform === 'win32')
       assert.ok(areWin32DirectoriesAclPrivate([av.agy.credentialHome, bv.agy.credentialHome]));
     else assert.equal(lstatSync(av.agy.credentialHome).mode & 0o077, 0);

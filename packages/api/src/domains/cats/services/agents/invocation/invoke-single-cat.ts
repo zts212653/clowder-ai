@@ -91,7 +91,6 @@ import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.j
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
 import { captureCodexCliAccount } from '../../../../../config/codex-account-environment.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
-import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { parseOpenCodeModel, resolveEffectiveOpenCodeModel } from '../../../../../config/opencode-model.js';
 import { shouldTakeAction } from '../../../../../config/session-strategy.js';
 import { assertSafeTestConfigRoot } from '../../../../../config/test-config-write-guard.js';
@@ -156,10 +155,6 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
-import {
-  readAgentServedModelObservation,
-  retainAgentDiagnosticLine,
-} from '../../../../plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import {
   classifyRoutingDispatchFailure,
@@ -4351,6 +4346,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             projectRoot,
             model: frozenExecutionBinding.executionPreferences?.model,
             isolatedProfile: isScopedMember,
+            servedModelObservation: frozenExecutionBinding.codexLaunchPolicy.servedModelObservation,
           })
         : undefined;
     const executionAccount = frozenExecutionBinding.executionAccount;
@@ -4425,50 +4421,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(accountEnv ? { accountEnv } : {}),
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
       ...(resolvedAccount?.agy ? { nativeFileAccount: resolvedAccount.agy } : {}),
-      ...(nativeAccountHome
-        ? {
-            nativeAccountHome: {
-              ...nativeAccountHome,
-              observeDiagnostics(cwd: string, readOnly: boolean) {
-                if (
-                  codexAccountLaunch?.authMode === 'api_key' ||
-                  frozenExecutionBinding.codexLaunchPolicy?.servedModelObservation === 'off'
-                )
-                  return;
-                const args = [
-                  ...(readOnly ? ['--ignore-user-config'] : []),
-                  ...(codexAccountLaunch?.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : []),
-                ];
-                try {
-                  const { config } = readCodexLaunchProjection(nativeAccountHome.path, cwd, args);
-                  if (
-                    (config.model_provider !== undefined && config.model_provider !== 'openai') ||
-                    config.openai_base_url !== undefined ||
-                    config.chatgpt_base_url !== undefined
-                  )
-                    return;
-                } catch {
-                  return;
-                }
-                let latest: ReturnType<typeof readAgentServedModelObservation>;
-                return {
-                  env: { CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' },
-                  onLine(line: string) {
-                    latest = readAgentServedModelObservation(line) ?? latest;
-                  },
-                  retainLine: retainAgentDiagnosticLine,
-                  result(nativeSessionId: string) {
-                    if (
-                      latest?.facts.carrier === 'exec' &&
-                      (!latest.nativeSessionId || latest.nativeSessionId === nativeSessionId)
-                    )
-                      return latest.facts;
-                  },
-                };
-              },
-            },
-          }
-        : {}),
+      ...(nativeAccountHome ? { nativeAccountHome } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       ...(service.usesSessionInstructions ? { systemPrompt: openCodeL0Instructions ?? params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),

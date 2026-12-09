@@ -3,7 +3,6 @@ import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { isDeepStrictEqual } from 'node:util';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
@@ -63,24 +62,6 @@ export function requiresBoundNativeProfile(pluginId: string, entry: AgentAdapter
     declared?.some((plan) => plan.requiresNativeProfile === true) === true ||
     bundled?.some((plan) => plan.requiresNativeProfile === true) === true
   );
-}
-
-/** Native-profile ports grant only the launch plans frozen in the bundled producer receipt. */
-export function boundNativeProfileLaunchPlans(pluginId: string, entry: AgentAdapterEntry) {
-  if (
-    !('launchPlan' in entry) ||
-    !entry.launchPlan?.every(
-      ({ requiresNativeProfile, action, executable }) =>
-        requiresNativeProfile ||
-        action === 'detect' ||
-        action === 'catalog' ||
-        ((action === 'listLocalSessions' || action === 'inspectLocalSession') &&
-          executable.source === 'packageNode' &&
-          executable.nativeInput?.accountHistoryControl),
-    )
-  )
-    return;
-  if (isDeepStrictEqual(bundledLaunchPlans(pluginId, entry.id), entry.launchPlan)) return entry.launchPlan;
 }
 
 type LaunchScope = {
@@ -189,13 +170,46 @@ export async function requirePrivateLaunchDirectory(
   return path;
 }
 
+async function physicalAgentDataRoot() {
+  const dataRoot = resolveCatCafeDataRoot();
+  await mkdir(dataRoot, { recursive: true });
+  const physical = await realpath(dataRoot);
+  if (!(await lstat(physical)).isDirectory()) refuse('Agent profile data root is unsafe');
+  return physical;
+}
+
+async function ensurePrivateAgentProfileDirectory(root: string, relativePath: string) {
+  const directories: string[] = [];
+  let parent = root;
+  for (const part of relativePath.split('/')) {
+    const directory = resolve(parent, part);
+    if (pathsEqual(directory, parent) || !isPathUnderRoots(directory, [parent]))
+      refuse('Agent profile directory is outside its private data root');
+    const existing = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!existing) {
+      if (process.platform === 'win32') createWin32PrivateDirectory(directory);
+      else
+        await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'EEXIST') throw error;
+        });
+    }
+    const entry = existing ?? (await lstat(directory));
+    if (!entry.isDirectory() || !pathsEqual(directory, await realpath(directory)))
+      refuse('Agent profile directory is linked');
+    directories.push(directory);
+    parent = directory;
+  }
+  if (!isPrivateDirectorySecure(directories)) refuse('Agent profile directory is not private');
+  return parent;
+}
+
 export async function openAgentNativeProfile(
   identity: readonly (string | undefined)[],
   legacy?: { directory: string; profileDirectory?: string; role?: string; privateContainer?: true },
 ): Promise<string> {
-  const dataRoot = resolve(resolveCatCafeDataRoot());
-  await mkdir(dataRoot, { recursive: true });
-  if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
+  const dataRoot = await physicalAgentDataRoot();
   const digest = agentProfileKey(identity);
   if (legacy?.role && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
     refuse('Agent profile role path is invalid');
@@ -204,34 +218,22 @@ export async function openAgentNativeProfile(
     : (legacy?.directory ?? 'agent-runtime-profiles');
   const root = legacy?.privateContainer
     ? await openAgentAccountProfile({ path: resolve(dataRoot, parent), create: true })
-    : await ensureAgentProfileDirectory(dataRoot, parent);
-  const path = resolve(root, legacy?.role ?? digest);
-  if (process.platform === 'win32') createWin32PrivateDirectory(path);
-  else await mkdir(path, { recursive: true, mode: 0o700 });
-  return requirePrivateLaunchDirectory(path);
+    : await ensurePrivateAgentProfileDirectory(dataRoot, parent);
+  return ensurePrivateAgentProfileDirectory(root, legacy?.role ?? digest);
 }
 
 /** Adopt the member's existing profile without rekeying its native history. */
 export async function openAgentAccountProfile(profile: { path: string; create?: true }): Promise<string> {
   const { path, create } = profile;
   if (!isAbsolute(path)) refuse('Agent account profile must be absolute');
-  const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-    return undefined;
-  });
-  if (!existing) {
-    if (!create) refuse('Agent account profile is unavailable');
-    const dataRoot = resolve(resolveCatCafeDataRoot());
-    if (!isPathUnderRoots(path, [dataRoot]) || pathsEqual(path, dataRoot))
-      refuse('Agent account profile is outside its private data root');
-    await mkdir(dataRoot, { recursive: true });
-    if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
-    const parent = relative(dataRoot, dirname(path));
-    if (parent) await ensureAgentProfileDirectory(dataRoot, parent.split(sep).join('/'));
-    if (process.platform === 'win32') createWin32PrivateDirectory(path);
-    else await mkdir(path, { recursive: true, mode: 0o700 });
-  }
-  return requirePrivateLaunchDirectory(path, undefined, existing);
+  if (!create) return requirePrivateLaunchDirectory(path);
+  const dataRoot = resolveCatCafeDataRoot();
+  const physicalRoot = await physicalAgentDataRoot();
+  const parentRoot = isPathUnderRoots(path, [physicalRoot]) ? physicalRoot : dataRoot;
+  if (!isPathUnderRoots(path, [parentRoot]) || pathsEqual(path, parentRoot))
+    refuse('Agent account profile is outside its private data root');
+  const physicalPath = resolve(physicalRoot, relative(parentRoot, path));
+  return ensurePrivateAgentProfileDirectory(physicalRoot, relative(physicalRoot, physicalPath).split(sep).join('/'));
 }
 
 export async function releaseAgentLaunchHome(home: string, base = tmpdir()): Promise<void> {

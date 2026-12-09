@@ -220,7 +220,7 @@ test('one torn managed account leaves settings readable and the native member av
       labelStore: { list: async () => [] },
       turnExecutionStore: new InMemoryTurnExecutionStore(),
       capability: (catId) =>
-        transport.codexWatcherModesFor(catId)?.bounded
+        transport.watcherModesFor(catId)?.bounded
           ? { supported: true, mechanism: 'native_revert', maxWorkingContextTokens: 30000, toolPolicy: 'watcher' }
           : { supported: false, reason: 'unavailable in test' },
     });

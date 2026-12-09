@@ -11,7 +11,7 @@ export interface HostSessionImplementation extends AgentSessionProvider {
   readonly sessionLifetime?: 'turn';
   readonly windowsProviderHosts?: true;
   readonly windowsProviderHostForTurn?: AgentService['windowsProviderHostForTurn'];
-  readonly codexWatcherModes?: AgentService['codexWatcherModes'];
+  readonly watcherModes?: AgentService['watcherModes'];
   readonly watcherPanel?: true;
   readonly liveCompanion?: true;
   readonly memoryCuration?: true;

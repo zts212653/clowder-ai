@@ -11,6 +11,7 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
+import { getWin32LocalGroupSid as resolveWin32LocalGroupSid } from '../../dist/config/win32-fs-security.js';
 import { inspectAgentExistingProfile } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-existing-profile-acl.js';
 import { findDshAdapterDesktop } from '../../dist/utils/dsh-desktop-launch.js';
 import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
@@ -115,6 +116,61 @@ test('Windows separates profile ACL verdicts from failed checks', { skip: proces
       'profile_acl_probe_failed',
       'profile_acl_probe_failed',
     ]);
+  } finally {
+    exec.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Windows local group SID resolution caches the local group result', { skip: process.platform !== 'win32' }, async (t) => {
+  const exec = t.mock.method(childProcess, 'execFile', (_command, _args, _options, callback) => {
+    queueMicrotask(() => callback(null, 'S-1-5-21-1-2-3-1001', ''));
+    return {};
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await resolveWin32LocalGroupSid('S1-2-Fixture-Group'), 'S-1-5-21-1-2-3-1001');
+    assert.equal(await resolveWin32LocalGroupSid('s1-2-fixture-group'), 'S-1-5-21-1-2-3-1001');
+    assert.equal(exec.mock.callCount(), 1);
+  } finally {
+    exec.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Windows existing-profile inspection passes a resolved group SID to the ACL probe', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const requests = [];
+  let call = 0;
+  const exec = t.mock.method(childProcess, 'execFile', (_command, _args, _options, callback) => {
+    call += 1;
+    const result = {
+      stdin: {
+        on() {},
+        end(body) {
+          requests.push(JSON.parse(body));
+        },
+      },
+    };
+    queueMicrotask(() => callback(null, call === 1 ? 'S-1-5-21-1-2-3-1002' : 'profile_not_private', ''));
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(
+      await inspectAgentExistingProfile({
+        profile: 'profile',
+        profileFiles: [],
+        cwd: 'workspace',
+        workspaceConfigDirectory: '.adapter',
+        workspaceFiles: [],
+        allowLocalReader: true,
+        localReadOnlyGroup: 'S1-2-ACL-Fixture',
+      }),
+      'profile_not_private',
+    );
+    assert.equal(requests[0]?.localReadOnlyGroupSid, 'S-1-5-21-1-2-3-1002');
   } finally {
     exec.mock.restore();
     syncBuiltinESMExports();

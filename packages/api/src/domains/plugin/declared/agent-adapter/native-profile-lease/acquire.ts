@@ -170,13 +170,16 @@ export async function waitForNativeProfileLease(
     readonly layout: NativeProfileLeaseLayout;
   },
 ) {
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
+    : AbortSignal.timeout(30_000);
   for (;;) {
-    input.signal?.throwIfAborted();
+    signal.throwIfAborted();
     try {
-      return await acquireNativeProfileTurnAsync(home, input.layout, input.invocationId, input, input.signal);
+      return await acquireNativeProfileTurnAsync(home, input.layout, input.invocationId, input, signal);
     } catch (error) {
       if (!(error instanceof NativeProfileBusyError)) throw error;
-      await delay(250, undefined, { signal: input.signal });
+      await delay(250, undefined, { signal });
     }
   }
 }

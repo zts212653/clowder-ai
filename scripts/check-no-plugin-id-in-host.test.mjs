@@ -14,6 +14,13 @@ const names = agentNames({
   ],
 });
 const scan = (contents) => findAgentNames(path, contents, names, '2026-12-08');
+const scanNeutral = (contents) =>
+  findAgentNames(
+    'packages/api/src/domains/plugin/declared/agent-adapter/transport.ts',
+    contents,
+    names,
+    '2026-12-08',
+  );
 
 test('scans production source and leaves test fixtures free to name adapters', () => {
   assert.equal(isProductionSource('packages/web/src/pdl/member-actions.ts'), true);
@@ -58,4 +65,19 @@ test('requires a valid unexpired issue exception on the preceding line', () => {
   assert.match(scan(`${directive}2026-12-08\n${source}`).issues[0], /expired exception/);
   assert.match(scan(`${directive}2026-02-30\n${source}`).issues[0], /invalid exception/);
   assert.match(scan(`${directive}2026-12-09\nconst other = 1;`).issues[0], /unused exception/);
+});
+
+test('ratchets vendor keywords in the neutral adapter directory without flagging generic providers', () => {
+  const current = scanNeutral("const adapter = 'codex';\nconst source = 'provider';\nconst runtime = 'acp';");
+  assert.deepEqual(current.findings, [{ line: 1, key: 'vendor keyword codex' }]);
+  assert.deepEqual(newAgentNames('neutral.ts', current, { findings: [] }), ['neutral.ts:1 vendor keyword codex']);
+  assert.deepEqual(
+    newAgentNames('neutral.ts', current, { findings: [{ line: 1, key: 'vendor keyword codex' }] }),
+    [],
+  );
+  assert.deepEqual(
+    findAgentNames('packages/api/src/domains/plugin/other/codex.ts', "const adapter = 'codex';", names, '2026-12-08')
+      .findings,
+    [],
+  );
 });

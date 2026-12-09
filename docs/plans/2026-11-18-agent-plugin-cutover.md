@@ -93,3 +93,17 @@ created: 2026-11-18
 | F-OE-04 · 三套 `session-provider` 与重复会话接线 | 单一 Provider 覆盖现有载体的授权、启动、续接和停止。存量原生 ID、取消和两代声明兼容用例通过，旧实现无生产调用者后删除 | [#1647 · 统一会话与动态注册](https://github.com/zts212653/clowder-ai/issues/1647) · [#2286 · S1-2](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 · S1-2 收口前 |
 | F-OE-05 · Plugin 内重复的 ACP 帧、工具事件、stdin/stdout | 配对七包基线稳定后，AGY、DSH、Kimi、OpenCode 迁至插件仓共享 ACP 工具包。四包回放的帧、错误、工具、用量语义保持一致，七包独立离线打包通过后删除重复实现 | [#2286 · S1-2 Plugin ACP 工具包子项](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 关闭前独立合入 Plugin 清理 PR |
 | F-WP-G · 白皮书人工门禁 | [#2298](https://github.com/zts212653/clowder-ai/pull/2298) 的模板和结构守卫先进入 `next`。派生插件标识与棘轮检查在 Lint 覆盖新增、移除及有到期日的豁免，稳定后撤销同口径人工核对 | [#2286 · S0-1 / 第 5 章 CI 门禁子项](https://github.com/zts212653/clowder-ai/issues/2286) | S0-1 完成结构守卫，Stage 1 关闭前撤销对应人工门禁 |
+
+### S1-2 新增 `config/` 过渡桥接
+
+Host PR #2347 相对 `origin/next` 在 `packages/api/src/config/` 新增 30 个文件、4,569 行。其中 `cat-account-binding.ts` 的成员身份判断和 `win32-fs-security.ts` 的私有目录 ACL 共 28 行，属于 Host 安全底座。下表登记其余 28 个过渡文件、4,541 行及同一功能的既有文件改动。各项在 [#2286 第 1.4 节过渡债务台账](https://github.com/zts212653/clowder-ai/issues/2286) 追踪，退场前需保持旧成员配置、原生会话和授权结果可读。客户端 RPC、参数渲染与原生配置写入分别由官方插件 helper 承担。
+
+| 暂留范围与 Host 依赖 | 退场触发条件 | 清理追踪 Issue | 最迟清理里程碑 |
+| --- | --- | --- | --- |
+| `config/acp-bootstrap/*`（1,115 行），含已保存第三方 ACP 命令的私有工作目录和 Windows DSH Desktop 同卷启动审计 | 通用声明式启动覆盖第三方 ACP 与 DSH Desktop，旧配置读回、原地升级和 Windows Job `absent` 回归通过后删除专属启动审计和目录编排 | [#2286 · ACP 启动过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/capabilities/agent-mcp/*`（1,346 行）及现有 `capabilities/{managed-mcp-config,mcp-config-adapters,member-mcp-families}.ts` 改动，承接 Host `capabilities.json`、成员 MCP 与调用回调凭据 | 插件与第三方 ACP 通过中立 MCP 清单和凭据槽获取原有能力；旧配置读回、停用和卸载回归通过后删除旧 resolver，仅保留 Host 来源与凭据边界 | [#2286 · MCP 来源过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/native-accounts/codex-{app-server-session,gateway-session,managed-app-server-scope,ordinary-launch,restricted-app-server-profile,app-server-history-owner}.ts`（1,389 行）及现有 `codex-{account-environment,account-launch,execution-account}.ts` 改动，承接 F320 已保存账号、旧 App Server UUID、Watcher/Live 和 Job 生命周期 | 通用声明式会话接管四种启动、控制与历史读回，旧 OAuth/网关真实会话续接及 Job `absent` 实机通过后删除具名桥接 | [#2286 · Codex F320 过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/codex-native-repl-admission.ts`（57 行），承接旧 Node REPL 审批及用户同意记录 | 插件经通用权限回流取得等效审批，存量同意记录读回通过后删除该适配 | [#2286 · 原生工具审批过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/native-accounts/{agy-login-environment,agy-private-keychain,agy-profile-home}.ts`（367 行）及现有 `agy-{account,quota-identity}.ts`、`native-accounts/agy-quota-terminal.ts` 改动，接通已保存登录 Profile 和账号配额 | 官方插件通过既有受控终端与凭据接口完成登录、额度读取，存量 Profile、macOS Keychain 和账号绑定回归通过后删除具名登录桥接 | [#2286 · AGY F320 过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/native-accounts/kimi-member-preparation.ts`（100 行），承接注册期 L0 编译、已保存 ACP OAuth 账号选择 | 中立成员注册接口能从已启用声明冻结账号和指令输入；原生账号、L0 与 scoped member 权限回归通过后删除具名准备逻辑 | [#2286 · Kimi F320 过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |
+| `config/account-environment-templates.ts`（167 行），承接 F161 老账号 `envVars` 模板与第三方 ACP 凭据映射 | 声明式账号变量映射覆盖第三方 ACP 且旧成员环境变量回归通过后移除内置客户端映射 | [#2286 · F161 环境映射过渡](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 结束前 |

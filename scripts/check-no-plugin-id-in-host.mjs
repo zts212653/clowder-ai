@@ -9,6 +9,8 @@ const manifestPath = 'packages/api/src/domains/plugin/bundled-agent-archive-inpu
 const sourceRoots = ['packages/api/src', 'packages/shared/src', 'packages/web/src', 'packages/web/public/pdl-app'];
 const sourceFile = /\.[cm]?[jt]sx?$/;
 const exception = /^\s*\/\/ host-agent-id-exception: #[1-9]\d* expires (\d{4}-\d{2}-\d{2})\s*$/;
+const neutralAdapterDirectory = 'packages/api/src/domains/plugin/declared/agent-adapter/';
+const neutralAdapterVendor = /\b(codex|claude|kimi|agy|opencode|deepseek|dsh)\b/gi;
 
 export function isProductionSource(path) {
   return sourceFile.test(path) && !/(?:^|\/)__(?:tests|fixtures)__\/|\.(?:test|spec)\.[^.]+$/.test(path);
@@ -70,12 +72,15 @@ export function findAgentNames(path, contents, { plugins, clients }, date) {
   });
 
   const findings = [];
+  const addFinding = (line, key) => {
+    if (exemptions.has(line)) exemptions.set(line, true);
+    else findings.push({ line, key });
+  };
   if ([...plugins, ...clients].some((name) => contents.includes(name))) {
     const file = ts.createSourceFile(path, contents, ts.ScriptTarget.Latest, true);
     function add(node, kind, value) {
       const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-      if (exemptions.has(line)) exemptions.set(line, true);
-      else findings.push({ line, key: `${kind} ${value}` });
+      addFinding(line, `${kind} ${value}`);
     }
     function visit(node) {
       if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
@@ -90,6 +95,12 @@ export function findAgentNames(path, contents, { plugins, clients }, date) {
       ts.forEachChild(node, visit);
     }
     visit(file);
+  }
+  if (path.replaceAll('\\', '/').startsWith(neutralAdapterDirectory)) {
+    lines.forEach((line, index) => {
+      for (const match of line.matchAll(neutralAdapterVendor))
+        addFinding(index + 1, `vendor keyword ${match[0].toLowerCase()}`);
+    });
   }
   for (const [line, used] of exemptions) {
     if (!used) issues.push(`${path}:${line - 1} unused exception`);

@@ -122,8 +122,8 @@ export class RegisteredSessionAgentService implements AgentService {
     const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
     return this.toolPolicySupport({ source, service: source?.hostService?.() });
   }
-  get codexWatcherModes(): AgentService['codexWatcherModes'] {
-    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.codexWatcherModes;
+  get watcherModes(): AgentService['watcherModes'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.watcherModes;
   }
   get watcherPanel(): AgentService['watcherPanel'] {
     return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.watcherPanel;
@@ -132,7 +132,7 @@ export class RegisteredSessionAgentService implements AgentService {
     return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.liveCompanion;
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
-    if (this.codexWatcherModes?.bounded) return approvedBoundedWatcherCapability;
+    if (this.watcherModes?.bounded) return approvedBoundedWatcherCapability;
     const service = this.hostService();
     return service?.boundedWatcherSessionCapability?.bind(service);
   }
@@ -283,11 +283,11 @@ export class RegisteredSessionAgentService implements AgentService {
         source?.captureInvocationOptions ??
         this.input.nativePreparation?.captureInvocationOptions,
       supportsToolExecutionPolicy: this.toolPolicySupport(binding),
-      codexWatcherModes: source?.codexWatcherModes,
+      watcherModes: source?.watcherModes,
       watcherPanel: source?.watcherPanel,
       liveCompanion: source?.liveCompanion,
       memoryCuration: source?.memoryCuration,
-      boundedWatcherSessionCapability: source?.codexWatcherModes?.bounded
+      boundedWatcherSessionCapability: source?.watcherModes?.bounded
         ? approvedBoundedWatcherCapability
         : service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount:
@@ -369,7 +369,7 @@ export class RegisteredSessionAgentService implements AgentService {
       };
     }
     const watcherAuthorized =
-      (toolPolicy?.mode === 'watcher' && source?.codexWatcherModes?.bounded && options?.boundedWatcher) ||
+      (toolPolicy?.mode === 'watcher' && source?.watcherModes?.bounded && options?.boundedWatcher) ||
       (toolPolicy?.mode === 'watcher_panel' && source?.watcherPanel && options?.panelWatcher);
     const failure = this.bindingFailure(binding);
     if (failure) {
