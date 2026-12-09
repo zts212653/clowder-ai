@@ -11,6 +11,7 @@ import {
   FilesystemBuiltinPluginPackageMaterializer,
   publishPluginPackageArchive,
 } from '../dist/domains/plugin/index.js';
+import { installEnvironment } from '../dist/domains/plugin/manager/package-assets/builtin-package-materializer.js';
 
 const execFileAsync = promisify(execFile);
 const roots = [];
@@ -135,6 +136,38 @@ test('materializes a verified builtin package with a closed, script-free npm dep
   const rootDir = materialized.rootDir;
   await materialized.release();
   await assert.rejects(stat(rootDir), (error) => error?.code === 'ENOENT');
+});
+
+test('registry-only dependency installs keep only the Windows runtime and proxy allowlist', () => {
+  const names = ['SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HTTPS_PROXY', 'NPM_TOKEN', 'npm_config_registry'];
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    process.env.SystemRoot = 'C:\\Windows';
+    process.env.ComSpec = 'C:\\Windows\\System32\\cmd.exe';
+    process.env.TEMP = 'C:\\Temp';
+    process.env.TMP = 'C:\\Temp';
+    process.env.HTTPS_PROXY = 'http://proxy.example:8080';
+    process.env.NPM_TOKEN = 'host-secret';
+    process.env.npm_config_registry = 'https://mirror.example/';
+
+    const registryOnly = installEnvironment('/srv/plugin', true);
+    assert.equal(registryOnly.SystemRoot, 'C:\\Windows');
+    assert.equal(registryOnly.ComSpec, 'C:\\Windows\\System32\\cmd.exe');
+    assert.equal(registryOnly.TEMP, 'C:\\Temp');
+    assert.equal(registryOnly.TMP, 'C:\\Temp');
+    assert.equal(registryOnly.HTTPS_PROXY, 'http://proxy.example:8080');
+    assert.equal(registryOnly.npm_config_registry, 'https://registry.npmjs.org/');
+    assert.equal('NPM_TOKEN' in registryOnly, false);
+
+    const ownerSource = installEnvironment('/srv/plugin', false);
+    assert.equal(ownerSource.NPM_TOKEN, 'host-secret');
+    assert.equal(ownerSource.npm_config_registry, 'https://mirror.example/');
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test('rejects non-registry dependency specs before invoking npm', async () => {
