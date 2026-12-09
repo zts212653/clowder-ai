@@ -1181,7 +1181,7 @@ export interface AgentServiceOptions {
     readonly path: string;
     readonly create?: true;
     assertCurrent?(): void;
-    prepareEnvironment?(): { env: Record<string, string | null>; databasePath?: string };
+    prepareEnvironment?(profileHome?: string): { env: Record<string, string | null>; databasePath?: string };
     observeDiagnostics?(
       cwd: string,
       readOnly: boolean,

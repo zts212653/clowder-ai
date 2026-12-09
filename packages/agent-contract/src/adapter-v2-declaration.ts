@@ -443,7 +443,10 @@ export const agentAdapterDetection = z.strictObject({
   ...agentAdapterDiscoveryMetadataSchema.shape,
 });
 const choice = z.strictObject({ label, value });
-const serviceTiers = z.array(z.enum(['standard', 'fast'])).max(2).optional();
+const serviceTiers = z
+  .array(z.enum(['standard', 'fast']))
+  .max(2)
+  .optional();
 export const agentAdapterOptions = z.strictObject({
   models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional(), serviceTiers })).max(256),
   configuredModel: agentAdapterDiscoveryMetadataSchema.shape.configuredModel,

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { AGENT_ADAPTER_FILE } from '@clowder-ai/agent-contract';
 import { preflightAgentAdapterActivation } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-activation-preflight.js';
+import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
 
 test('candidate Agent actions are checked in a Worker without the live Host or parent environment', async (t) => {
   const parent = resolve(tmpdir());
@@ -83,7 +84,18 @@ test('only an admitted official contribution may leave a Host-owned fork out of 
     packageDigest: `sha512-${Buffer.alloc(64, 1).toString('base64')}`,
     provenance: { kind: 'catalog', catalogId: 'official.agent-opencode', packageName: '@clowder-ai/agent-opencode' },
   };
-  const adapter = { id: 'opencode', clientId: 'opencode', carriers: ['acp'], operations: [...operations, 'fork'] };
+  const { declaration } = officialAgentArchiveFixture(archive.pluginId, 'opencode');
+  const forkPlan = declaration.launchPlan.find(({ action }) => action === 'fork');
+  assert.ok(forkPlan);
+  const adapter = {
+    id: declaration.id,
+    clientId: declaration.clientId,
+    carriers: declaration.carriers,
+    operations: [...operations, 'fork'],
+    nativeControls: declaration.nativeControls,
+    profileScope: declaration.profileScope,
+    launchPlan: [{ ...forkPlan, carrier: undefined }],
+  };
   const declare = (entry) =>
     writeFile(join(rootDir, AGENT_ADAPTER_FILE), JSON.stringify({ protocolVersion: 2, adapters: [entry] }));
   await writeFile(
@@ -101,6 +113,11 @@ test('only an admitted official contribution may leave a Host-owned fork out of 
       message: 'Agent adapter lacks declared operation opencode.fork',
     },
   );
+  await declare({ ...adapter, launchPlan: undefined, profileScope: undefined });
+  await assert.rejects(preflightAgentAdapterActivation(located, archive), {
+    code: 'INVALID_ENTRYPOINT',
+    message: 'Agent adapter lacks declared operation opencode.fork',
+  });
   await declare({ ...adapter, carriers: ['cli'] });
   await assert.rejects(preflightAgentAdapterActivation(located, archive), {
     code: 'INVALID_ENTRYPOINT',

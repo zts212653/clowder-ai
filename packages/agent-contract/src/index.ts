@@ -12,8 +12,6 @@ import {
 import { z } from 'zod';
 import { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
 
-export { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
-
 export type {
   AgentAdapterDescription,
   AgentAdapterDetection,
@@ -30,6 +28,7 @@ export {
   parseAgentAdapterQuota,
   parseAgentAdapterV1Declaration,
 } from './adapter-declaration.js';
+export { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
 export {
   type AgentAdapterLaunchPlan,
   agentAdapterLaunchPlanSchema,

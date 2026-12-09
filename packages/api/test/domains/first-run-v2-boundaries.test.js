@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentAdapterDetection, agentAdapterOptions } from '@clowder-ai/agent-contract';
 import { projectAgentAdapterPorts } from '../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import {
-  agentAdapterDetection,
-  agentAdapterOptions,
-} from '@clowder-ai/agent-contract';
 
 test('V2 adapter results accept optional public native metadata and reject credential fields', () => {
   const evidence = {

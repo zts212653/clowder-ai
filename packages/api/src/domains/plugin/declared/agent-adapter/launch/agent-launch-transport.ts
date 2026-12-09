@@ -45,7 +45,6 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { admitNativeHistoryFiles } from '../history/admit-native-history-files.js';
 import { startAgentApprovalBridge } from '../agent-approval-bridge.js';
 import {
   createAgentFilePorts,
@@ -53,6 +52,7 @@ import {
   readAgentDirectoryEnvironment,
 } from '../agent-file-resources.js';
 import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
+import { admitNativeHistoryFiles } from '../history/admit-native-history-files.js';
 import { captureAgentSessionFileAppend } from '../history/agent-session-file-append.js';
 import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
@@ -355,7 +355,7 @@ export function createAgentLaunchTransport({
       const home = await realpath(path);
       const file = join(home, configuration.identityFile);
       const stat = await lstat(file, { bigint: true });
-      if (!pathsEqual(path, home) || !stat.isFile() || !pathsEqual(file, await realpath(file)))
+      if (!pathsEqual(path, home) || !stat.isFile() || stat.nlink !== 1n || !pathsEqual(file, await realpath(file)))
         throw new HostProviderLaunchRejected('Agent native configuration is linked');
       nativeConfigurationHome = home;
       nativeConfigurationRevision = createHash('sha256')
@@ -569,7 +569,9 @@ export function createAgentLaunchTransport({
         nativeBinding = nativeSessionId;
       });
     }
-    const accountLaunch = useFrozenAccount ? context.nativeAccountHome?.prepareEnvironment?.() : undefined;
+    const accountLaunch = useFrozenAccount
+      ? context.nativeAccountHome?.prepareEnvironment?.(isolatedProfile ? undefined : sessionHome)
+      : undefined;
     const diagnostics = capturesHistory
       ? context.nativeAccountHome?.observeDiagnostics?.(workspace, mode === 'read_only')
       : undefined;

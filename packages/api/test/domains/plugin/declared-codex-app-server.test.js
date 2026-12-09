@@ -141,7 +141,12 @@ test(
         return worker.actions['codex-app-server.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
       },
     });
-    assert.deepEqual(version, { status: 'ready', version: '0.173.0' });
+    assert.deepEqual(version, {
+      status: 'login-required',
+      version: '0.173.0',
+      configurationMode: 'native',
+      requiresSetup: true,
+    });
     const invocationId = 'fixture-app-server';
     const opening = createAgentOpeningProcess({
       signal: t.signal,
@@ -327,7 +332,7 @@ test(
         return worker.actions['codex.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
       },
     });
-    assert.deepEqual(cliVersion, { status: 'ready', version: '0.173.0' });
+    assert.deepEqual(cliVersion, { status: 'login-required', version: '0.173.0', configurationMode: 'custom' });
     const historyPlan = cli.launchPlan.find(({ action }) => action === 'listLocalSessions');
     assert.equal(historyPlan.executable.nativeInput.accountHistoryControl, true);
     const history = await worker.actions['codex.listLocalSessions'](

@@ -207,19 +207,16 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
 
 export async function openAgentNativeProfile(
   identity: readonly (string | undefined)[],
-  legacy?: { directory: string; profileDirectory?: string; role?: string; privateContainer?: true },
+  legacy?: { directory: string; profileDirectory?: string; role?: string },
 ): Promise<string> {
   const dataRoot = await physicalAgentDataRoot();
   const digest = agentProfileKey(identity);
   if (legacy?.role && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
     refuse('Agent profile role path is invalid');
-  const parent = legacy?.role
-    ? [legacy.directory, digest, legacy.profileDirectory].filter(Boolean).join('/')
-    : (legacy?.directory ?? 'agent-runtime-profiles');
-  const root = legacy?.privateContainer
-    ? await openAgentAccountProfile({ path: resolve(dataRoot, parent), create: true })
-    : await ensurePrivateAgentProfileDirectory(dataRoot, parent);
-  return ensurePrivateAgentProfileDirectory(root, legacy?.role ?? digest);
+  const path = legacy?.role
+    ? [legacy.directory, digest, legacy.profileDirectory, legacy.role].filter(Boolean).join('/')
+    : `${legacy?.directory ?? 'agent-runtime-profiles'}/${digest}`;
+  return ensurePrivateAgentProfileDirectory(dataRoot, path);
 }
 
 /** Adopt the member's existing profile without rekeying its native history. */
@@ -262,8 +259,17 @@ async function resolvePlanExecutable({ source, command }: AgentAdapterLaunchPlan
 async function resolveAgentPackageFile(path: string, packageRoot?: string): Promise<string | undefined> {
   if (!packageRoot) return;
   const root = await realpath(packageRoot);
+  if (!pathsEqual(packageRoot, root)) {
+    if (process.platform !== 'win32' || !isAbsolute(packageRoot)) return;
+    // Realpath expands DOS short names. Verify the original path component by
+    // component so a junction or other link cannot redirect the package root.
+    for (let directory = packageRoot; ; directory = dirname(directory)) {
+      if (!(await lstat(directory)).isDirectory()) return;
+      if (dirname(directory) === directory) break;
+    }
+  }
   const candidate = resolve(root, path);
-  if (pathsEqual(packageRoot, root) && isPathUnderRoots(candidate, [root])) return candidate;
+  if (isPathUnderRoots(candidate, [root])) return candidate;
 }
 
 export async function readAgentAssetPaths(

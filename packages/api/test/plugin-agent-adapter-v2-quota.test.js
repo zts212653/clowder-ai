@@ -33,11 +33,19 @@ function registerQuotaFixture(invoke) {
     ],
   };
   const activation = new AbortController();
+  const packageRecord = {
+    pluginId: ref.pluginId,
+    packageDigest: instance.packageDigest,
+    packageState: 'installed',
+    version: '1.0.0',
+    provenance: { kind: 'local-archive' },
+  };
+  const admission = { instance, packageRecord };
   const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => ({ instance }) },
+    { readCurrentAuthority: async () => admission },
     { agentAdapterV2: () => declaration, operationActivationSignal: () => activation.signal, invoke },
   );
-  access.registerSession({ instance }, new SessionImplementationRegistry());
+  access.registerSession(admission, new SessionImplementationRegistry());
   return (options) => access.quota(ref, options);
 }
 

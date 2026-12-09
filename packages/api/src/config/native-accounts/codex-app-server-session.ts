@@ -538,8 +538,7 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       ...(supportsPanel
         ? {
             watcherPanelFor: (catId: string) =>
-              catRegistry.tryGet(catId)?.config.provider !== 'openai-chatgpt-pro' &&
-              watcherModesFor(catId)?.bounded
+              catRegistry.tryGet(catId)?.config.provider !== 'openai-chatgpt-pro' && watcherModesFor(catId)?.bounded
                 ? (true as const)
                 : undefined,
           }

@@ -2,9 +2,12 @@ import { execFile } from 'node:child_process';
 import { existsSync, type Stats } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../../../config/acp-bootstrap/acp-bootstrap-windows-volume.js';
-import { getWin32LocalGroupSid, windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
-import { powershellArgs } from '../../../../../utils/windows-job-native.js';
+import {
+  getWin32LocalGroupSid,
+  windowsPowerShellEnv,
+  windowsPowerShellPath,
+} from '../../../../../config/win32-fs-security.js';
+import { powershellArgs, WINDOWS_VOLUME_INTEROP } from '../../../../../utils/windows-job-native.js';
 
 const inspect = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -50,10 +53,10 @@ function Get-AclMetadata([string] $path, [bool] $directory, [bool] $optional = $
   $entry
 }
 function Assert-VolumeRoot([string] $path) {
-  if (-not ('AcpVolumeIdentity' -as [type])) {
-    ${WINDOWS_VOLUME_IDENTITY_SCRIPT}
+  if (-not ('ClowderVolumeIdentity' -as [type])) {
+    ${WINDOWS_VOLUME_INTEROP}
   }
-  if (-not [AcpVolumeIdentity]::IsRoot($path)) { throw 'Volume root' }
+  if (-not [ClowderVolumeIdentity]::IsRoot($path)) { throw 'Volume root' }
 }
 function Get-ParentMetadata([string] $path, [bool] $workspace = $false) {
   $dir = [IO.DirectoryInfo]::new($path).Parent
@@ -106,6 +109,7 @@ try {
     $repo = $repo.Parent
   }
   $hasSettings = $false
+  $settingsPaths = @()
   $writable = $false
   $script:needsLock = $false
   foreach ($workspace in $scopes) {
@@ -122,17 +126,20 @@ try {
     if ($null -ne $dir) {
       if ($dir.owner -notin $trusted -or ($dir.outside -band 0xD0156)) { $writable = $true }
       foreach ($file in $request.workspaceFiles) {
-        $settings = Get-AclMetadata ([IO.Path]::Combine($configuration, $file)) $false $true
+        $settingsPath = [IO.Path]::Combine($configuration, $file)
+        $settings = Get-AclMetadata $settingsPath $false $true
         if ($null -ne $settings) {
           $hasSettings = $true
+          $settingsPaths += $settingsPath
           if ($settings.owner -notin $trusted -or ($settings.outside -band 0xD0116)) { $writable = $true }
         }
       }
     }
   }
   if (($writable -or $needsLock) -and $hasSettings) { throw 'Workspace settings' }
-  if ($needsLock) { Assert-VolumeRoot $working.Root.FullName; [Console]::Out.Write('user_locked') }
-  elseif ($writable) { [Console]::Out.Write('user') } else { [Console]::Out.Write('user,project,local') }
+  if ($needsLock) { Assert-VolumeRoot $working.Root.FullName; [Console]::Out.WriteLine('user_locked') }
+  elseif ($writable) { [Console]::Out.WriteLine('user') } else { [Console]::Out.WriteLine('user,project,local') }
+  foreach ($path in $settingsPaths) { [Console]::Out.WriteLine($path) }
 } catch {
   [Console]::Out.Write('workspace_unsafe')
 }
@@ -174,7 +181,7 @@ async function inspectPosixWorkspaceSettings({
     });
     if (info === null) return true;
     if (!info || !isUserOwned(info) || (info.mode & 0o077) !== 0) return false;
-    if (directory ? !info.isDirectory() : !info.isFile()) return false;
+    if (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1) return false;
     return (await realpath(target)) === target;
   };
   if (!(await checkAncestors(profile)) || !(await isPrivateEntry(profile, true, false))) {
@@ -212,7 +219,7 @@ async function inspectPosixWorkspaceSettings({
       for (const name of workspaceFiles) {
         const settings = await lstat(join(configuration, name)).catch(() => undefined);
         if (!settings) continue;
-        if (!settings.isFile()) return 'workspace_unsafe';
+        if (!settings.isFile() || settings.nlink !== 1) return 'workspace_unsafe';
         hasSettings = true;
         writable ||= !isTrustedOwner(settings) || isWritableByOthers(settings);
       }
@@ -233,11 +240,18 @@ export async function inspectAgentExistingProfile(input: ProfileInspection, sign
   const { localReadOnlyGroup, ...request } = input;
   const localReadOnlyGroupSid =
     request.allowLocalReader && localReadOnlyGroup ? await getWin32LocalGroupSid(localReadOnlyGroup, signal) : null;
-  const policy = await new Promise<string>((resolve) => {
+  const result = await new Promise<string>((resolve) => {
     const child = execFile(
       windowsPowerShellPath(),
       powershellArgs(inspect),
-      { env: windowsPowerShellEnv(), encoding: 'utf8', timeout: 10_000, maxBuffer: 8192, windowsHide: true, signal },
+      {
+        env: windowsPowerShellEnv(),
+        encoding: 'utf8',
+        timeout: 10_000,
+        maxBuffer: 64 * 1024,
+        windowsHide: true,
+        signal,
+      },
       (error, stdout) => {
         if (!error) return resolve(stdout.trim());
         const timedOut = error.killed && error.signal === 'SIGTERM' && error.code === null;
@@ -248,6 +262,7 @@ export async function inspectAgentExistingProfile(input: ProfileInspection, sign
     child.stdin?.end(JSON.stringify({ ...request, localReadOnlyGroupSid }));
   });
   signal?.throwIfAborted();
+  const [policy, ...settingsPaths] = result.split(/\r?\n/);
   if (policy === 'workspace_unsafe' || policy === 'profile_not_private' || policy === 'profile_acl_probe_timeout')
     return policy;
   if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local')
@@ -260,9 +275,11 @@ export async function inspectAgentExistingProfile(input: ProfileInspection, sign
         }),
       ),
     );
-    if (files.some((file) => file && file.nlink !== 1)) return 'profile_not_private';
+    if (files.some((file) => file && (!file.isFile() || file.nlink !== 1))) return 'profile_not_private';
   } catch {
     return 'profile_not_private';
   }
+  const settings = await Promise.all(settingsPaths.map((path) => lstat(path).catch(() => undefined)));
+  if (settings.some((file) => !file?.isFile() || file.nlink !== 1)) return 'workspace_unsafe';
   return policy;
 }

@@ -3,8 +3,8 @@ import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import {
-  type AgentAdapterEntry,
   type AgentAdapterControlProcess,
+  type AgentAdapterEntry,
   type AgentAdapterLaunchPlan,
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
@@ -31,12 +31,12 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
-import type { IsolatedAgentAdapterLauncher } from './agent-adapter-isolated-text.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
   nativeAcpFacts,
 } from '../agent-adapter-session-provider.js';
+import type { IsolatedAgentAdapterLauncher } from './agent-adapter-isolated-text.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
 import { createAgentFilePorts } from './agent-file-resources.js';
 import {
@@ -44,9 +44,10 @@ import {
   createDeclaredCatalogReader,
   createDeclaredConfigCatalogReader,
 } from './declared-catalog-reader.js';
+import { createDeclaredNativeControls } from './declared-native-controls.js';
 import { captureDeclaredHistoryFile } from './history/declared-history-snapshot.js';
 import { createDeclaredLocalSessionHistory } from './history/declared-local-session-history.js';
-import { createDeclaredNativeControls } from './declared-native-controls.js';
+import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import {
   admitsAgentLaunchPlans,
   createAgentLaunchInspection,
@@ -57,7 +58,6 @@ import { openDeclaredAgentConnection } from './launch/agent-opening-process.js';
 import { captureDeclaredWorkspaceMcp } from './launch/agent-workspace-config-lease.js';
 import { declaredDiscoveryProcess } from './launch/declared-discovery-process.js';
 import { freezeAcpInvocationOptions } from './launch/frozen-acp-invocation-options.js';
-import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
@@ -321,9 +321,7 @@ export function createAgentAdapterV2Access(
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
       const entries = agentAdapterEntries(declaration);
-      const nativeIdentity = entries.some(
-        (entry) => 'clientId' in entry && isVerifiedAgentArchive(admission, entry),
-      );
+      const nativeIdentity = entries.some((entry) => 'clientId' in entry && isVerifiedAgentArchive(admission, entry));
       const shipped =
         admission.packageRecord.provenance?.kind === 'catalog' &&
         admission.packageRecord.provenance.dependencyClosure === 'shipped';

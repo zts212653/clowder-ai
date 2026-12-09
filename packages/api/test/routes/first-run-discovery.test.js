@@ -66,6 +66,7 @@ test('an enabled adapter publishes its setup and runtime choices, which disappea
       id: ref,
       label: 'Local Fixture',
       clientId: 'acp',
+      memberCarriers: ['cli'],
       installed: true,
       models: [],
       ...metadata,

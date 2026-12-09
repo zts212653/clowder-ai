@@ -106,7 +106,10 @@ export const agentAdapterLaunchPlanSchema = z
                 workspaceFiles: z.array(packagePath).max(8),
                 stateDirectory: planId,
                 allowLocalReader: z.literal(true).optional(),
-                localReadOnlyGroup: z.string().regex(/^[\w.-](?:[\w. -]{0,126}[\w.-])?$/).optional(),
+                localReadOnlyGroup: z
+                  .string()
+                  .regex(/^[\w.-](?:[\w. -]{0,126}[\w.-])?$/)
+                  .optional(),
               })
               .optional(),
             fileAccount: z.literal(true).optional(),

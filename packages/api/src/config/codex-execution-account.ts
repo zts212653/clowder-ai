@@ -42,7 +42,7 @@ export function codexGatewayProfileIdentity(
   return [catId, durableSessionId, accountRevision, credentialVersion, cwd];
 }
 
-export const codexGatewayLegacyProfile = { directory: 'codex-v2-canary', privateContainer: true } as const;
+export const codexGatewayLegacyProfile = { directory: 'codex-v2-canary' } as const;
 
 export function codexGatewayProfileInput(
   cwd: string,

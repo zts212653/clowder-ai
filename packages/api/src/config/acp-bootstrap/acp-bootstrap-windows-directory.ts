@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
+import { WINDOWS_VOLUME_INTEROP } from '../../utils/windows-job-native.js';
 import { isTrustedHostCompatibilityEnabled } from '../trusted-host-compatibility.js';
 import { windowsAcpBootstrapError } from './acp-bootstrap-windows-error.js';
-import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from './acp-bootstrap-windows-volume.js';
 
 // Windows PowerShell 5.1 uses .NET Framework's atomic ACL creation overload.
 // https://learn.microsoft.com/dotnet/api/system.io.directory.createdirectory?view=netframework-4.8.1
@@ -14,7 +14,7 @@ try {
   [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
   [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-  ${WINDOWS_VOLUME_IDENTITY_SCRIPT}
+  ${WINDOWS_VOLUME_INTEROP}
   $sidType = [System.Security.Principal.SecurityIdentifier]
   $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
   $trusted = @($user.Value, 'S-1-5-18', 'S-1-5-32-544')
@@ -93,7 +93,7 @@ try {
     $parent = [System.IO.Directory]::GetParent($path)
     while ($null -ne $parent) {
       Assert-Directory $parent.FullName
-      if ($null -eq $parent.Parent -and -not [AcpVolumeIdentity]::IsRoot($parent.FullName)) {
+      if ($null -eq $parent.Parent -and -not [ClowderVolumeIdentity]::IsRoot($parent.FullName)) {
         Fail 'PARENT_VOLUME' 'ACP bootstrap parent is not a verified local NTFS volume root' $parent.FullName
       }
       if ($request.trustedHostCompatibility) {

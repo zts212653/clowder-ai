@@ -393,14 +393,14 @@ export function captureCodexCliAccount({
           throw new Error('Codex gateway account is unavailable');
       }
     },
-    prepareEnvironment() {
+    prepareEnvironment(profileHome?: string) {
       if (!descriptor) return { env: {} };
       const env = finalizeCodexAccountEnvironment(descriptor, {
         env: { HOME: homedir(), ...accountEnv, ...proxy },
         selectedApiEnv: api && isolatedProfile ? { ...accountEnv, OPENAI_BASE_URL: baseUrl ?? null } : accountEnv,
         args: descriptor.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : [],
         cwd,
-        ...(api && { executionHome: path }),
+        ...(api && { executionHome: profileHome ?? path }),
       });
       return { env, databasePath: env.CODEX_SQLITE_HOME };
     },

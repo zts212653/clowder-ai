@@ -345,7 +345,9 @@ export function projectLegacyNativeLaunch(options: NonNullable<OpenSessionInput[
         : {}),
       credentialVersion: options.codexGatewayCredentialVersion,
       ...(options.codexImportedHistory ? { codexImportedHistory: options.codexImportedHistory } : {}),
-      ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
+      ...(options.codexOrdinaryNativeProfile && options.recoveryAnchor
+        ? { recoveryAnchor: options.recoveryAnchor }
+        : {}),
     },
   };
 }

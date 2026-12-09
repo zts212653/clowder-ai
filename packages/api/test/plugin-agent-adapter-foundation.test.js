@@ -247,7 +247,10 @@ test(
     assert.equal(typeof recordNativeExitDetail, 'function');
     assert.equal(typeof recordNativeGeneratedImage, 'function');
     assert.equal(typeof recordNativeServedModel, 'function');
-    assert.deepEqual(transportCalls.map(({ action }) => action), ['detect', 'describe', 'openSession', 'startTurn']);
+    assert.deepEqual(
+      transportCalls.map(({ action }) => action),
+      ['detect', 'describe', 'openSession', 'startTurn'],
+    );
     const openContext = transportCalls[2]?.hostContext;
     assert.equal(openContext?.action, 'openSession');
     assert.equal(openContext?.cwd, projectRoot);

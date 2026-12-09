@@ -1826,6 +1826,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let invocationMcpCredentialFile: string | undefined;
   let invocationHasAuthoritativeUsage = false;
   let invocationPolicyRecordId: string | undefined;
+  let initialRuntimeBinding: Pick<SessionRecord, 'id' | 'cliSessionId'> | undefined;
   let invocationPolicyPersistenceReady = false;
   let invocationPolicyExecutionPersisted = false;
   const hasContinuityBootstrap = Boolean(params.contextPromptFactory || params.rebuildPromptAfterSessionSeal);
@@ -5086,13 +5087,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         } else if (deps.sessionChainStore) {
           try {
             const existing = await deps.sessionChainStore.getActive(catId, threadId, userId);
+            const exactOwner = requiresStrictSavedResume && invocationPolicyRecordId !== undefined;
+            if (exactOwner && existing?.id !== invocationPolicyRecordId)
+              throw new SessionRuntimeIdBindingConflictError();
             if (existing) {
               if (!existing.cliSessionId) {
-                const bound = await requireManagedSessionRuntimeIdBinding(
-                  deps.sessionChainStore,
-                  existing.id,
-                  msg.sessionId,
-                );
+                const bound = exactOwner
+                  ? await deps.sessionChainStore.bindCliSessionIdIfUnbound(existing.id, msg.sessionId)
+                  : await requireManagedSessionRuntimeIdBinding(deps.sessionChainStore, existing.id, msg.sessionId);
+                if (!bound) throw new SessionRuntimeIdBindingConflictError();
+                if (exactOwner) initialRuntimeBinding = { id: bound.id, cliSessionId: msg.sessionId };
                 sessionRuntimeBindingAccepted = true;
                 await deps.sessionChainStore.update(bound.id, {
                   ...sessionWorkspaceBinding,
@@ -6032,10 +6036,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         providerSessionStore && logicalSessionId
           ? async () => {
               signal.throwIfAborted();
+              // A native adapter can publish its first binding after preparing
+              // input and before writing it. Accept only our committed ID on
+              // the same logical owner, even on later currentness checks.
+              const runtimeId =
+                expectedCliSessionId ??
+                (initialRuntimeBinding?.id === logicalSessionId ? initialRuntimeBinding.cliSessionId : undefined);
               const identityHolds = await preflightRace(
-                Promise.resolve().then(() =>
-                  providerSessionStore.isActiveOwnerSession(logicalSessionId, expectedCliSessionId),
-                ),
+                Promise.resolve().then(() => providerSessionStore.isActiveOwnerSession(logicalSessionId, runtimeId)),
                 'sessionIdentity.providerEntry',
                 signal,
               );

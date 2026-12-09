@@ -6,7 +6,6 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { agentAdapterDeclaration, agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
-import { ensureCatRegistryPopulated } from '../../helpers/agent-registry-helpers.js';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
@@ -27,6 +26,7 @@ import {
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
+import { ensureCatRegistryPopulated } from '../../helpers/agent-registry-helpers.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
   id: 'fixture',
@@ -456,6 +456,7 @@ test('session.input is read-only, binds workspace and executable, and rejects a 
   await assert.rejects(captureAgentLaunchInput(node, scope), /workspace is outside/);
   await writeFile(join(outside, 'hook.mjs'), '');
   await assert.rejects(readAgentAssetPaths([{ id: 'hook', path: 'workspace/hook.mjs' }], root), /declared source/);
+  await assert.rejects(readAgentAssetPaths([{ id: 'hook', path: 'hook.mjs' }], workspace), /declared package/);
 });
 
 test('native profiles normalize the data root and reject linked profile directories', async (t) => {
@@ -474,10 +475,7 @@ test('native profiles normalize the data root and reject linked profile director
   assert.equal(dirname(dirname(profile)), root);
   const linked = join(root, 'linked-profiles');
   await symlink(dirname(profile), linked, process.platform === 'win32' ? 'junction' : 'dir');
-  await assert.rejects(
-    openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }),
-    /linked/,
-  );
+  await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
 });
 
 test('an unknown catalog agent reports executable presence via its declared detect action', async (t) => {
