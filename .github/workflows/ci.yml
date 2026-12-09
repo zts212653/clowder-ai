@@ -176,13 +176,13 @@ jobs:
           --test --test-concurrency=2
           test/plugin-member-runtime.test.ts
           test/scoped-member-invocation.test.ts
-          test/native-member-frozen-l0.test.js
-          test/kimi-scoped-native.test.ts
+          test/acp/native-member-frozen-l0.test.js
+          test/acp/kimi-native-member-account.test.ts
           test/plugin-member-router.test.ts
           test/plugin-member-execution.test.ts
           test/plugin-member-settlement-recovery.test.ts
-          test/plugin-member-root-codex.test.ts
-          test/codex-plugin-native-launch.test.js
+          test/plugin-member-root.test.ts
+          test/domains/plugin/plugin-agent-codex-app-server-transport.test.js
       - name: Owner-confirmed plugin feedback and private-context suppression
         if: needs.changes.outputs.run_api_build == 'true'
         run: pnpm --filter @cat-cafe/api test:plugin-feedback

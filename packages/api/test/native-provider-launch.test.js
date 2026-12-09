@@ -58,6 +58,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
       'await Array.fromAsync(process.stdin);',
       "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
       `send({ type: 'thread.started', thread_id: ${JSON.stringify(nativeId)} });`,
+      "send({ type: 'turn.started' });",
       "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'fixture' } });",
       "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } });",
     ].join('\n'),

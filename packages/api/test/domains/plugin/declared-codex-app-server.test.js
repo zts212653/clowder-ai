@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import sharp from 'sharp';
@@ -81,6 +83,14 @@ test(
         'const send = (event) => console.log(JSON.stringify(event));',
         'for await (const line of createInterface({input: process.stdin})) {',
         '  const {id, method, params} = JSON.parse(line);',
+        "  if (method === 'fixture/observe-served-model') {",
+        "    console.error('TRACE codex_api::sse::responses: SSE event: ' + JSON.stringify({type:'response.completed',response:{id:'fixture-response',model:'observed-model',prompt_cache_key:thread,private:'unpublished upstream data'}}));",
+        '    continue;',
+        '  }',
+        "  if (method === 'fixture/complete-turn') {",
+        "    send({method:'turn/completed',params:{threadId:thread,turn:{id:'turn',status:'completed'}}});",
+        '    continue;',
+        '  }',
         '  if (id === undefined) continue;',
         '  const respond = (result) => send({id, result});',
         "  if (method === 'initialize') respond({userAgent:'codex/0.173.0'});",
@@ -114,8 +124,6 @@ test(
         "    await writeFile(savedPath, Buffer.from(image, 'base64'));",
         "    send({method:'item/completed',params:{threadId:thread,turnId:'stale-turn',item:{type:'imageGeneration',id:'generated-item',status:'completed',savedPath,result:'YQ=='}}});",
         "    send({method:'item/completed',params:{threadId:thread,turnId:'turn',item:{type:'imageGeneration',id:'generated-item',status:'completed',savedPath,result:image}}});",
-        "    console.error('TRACE codex_api::sse::responses: SSE event: ' + JSON.stringify({type:'response.completed',response:{id:'fixture-response',model:'observed-model',prompt_cache_key:thread,private:'unpublished upstream data'}}));",
-        "    send({method:'turn/completed',params:{threadId:thread,turn:{id:'turn',status:'completed'}}});",
         "  } else send({id,error:{code:-32601,message:'unexpected fixture method'}});",
         '}',
       ].join('\n'),
@@ -169,7 +177,30 @@ test(
           },
         ),
     });
-    const openProcess = projectAgentAdapterProcess(opening.ports.openProcess, t.signal, t.signal);
+    const openProcess = projectAgentAdapterProcess(
+      async (...args) => {
+        const child = await opening.ports.openProcess(...args);
+        return {
+          ...child,
+          stdout: (async function* () {
+            // Preserve the real diagnostic forwarding while ordering the
+            // fixture's terminal RPC after the diagnostic pipe is observed.
+            for await (const line of createInterface({ input: Readable.from(child.stdout) })) {
+              yield Buffer.from(line + '\n');
+              const result = line.startsWith('{') ? JSON.parse(line).result : undefined;
+              const method = line.startsWith('agent-adapter:served-model:')
+                ? 'fixture/complete-turn'
+                : result?.turn?.status === 'inProgress'
+                  ? 'fixture/observe-served-model'
+                  : undefined;
+              if (method) await child.write(Buffer.from(JSON.stringify({ method }) + '\n'));
+            }
+          })(),
+        };
+      },
+      t.signal,
+      t.signal,
+    );
     const { stageProfileFile } = createAgentFilePorts(
       adapter.nativeFileResources,
       { profile: nativeHome },
