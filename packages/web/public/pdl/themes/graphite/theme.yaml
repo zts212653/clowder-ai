@@ -169,6 +169,44 @@ pdl:
       args:
         k: signals
         v: "@id"
+    signal.activity:
+      layout: two
+      title: "@title"
+      sub:
+        parts:
+          - parts:
+              - text: "@source"
+                when: "@source"
+              - lit: " · "
+                when: "@source"
+              - of: "@time"
+                fmt: stamp
+            sep: ""
+      act: wsSub
+      args:
+        k: signals
+        v: "@id"
+      cols:
+        - w: auto
+          v:
+            parts:
+              - chips: "@acts"
+                each:
+                  chip:
+                    t: workbench.timelineAct
+                    args:
+                      - "@kind"
+                      - "@who"
+              - control:
+                  type: button
+                  iconOnly: true
+                  icon: jump
+                  label: t:wsCommunity.openThread
+                  act: goThread
+                  args:
+                    id: "@thread"
+            sep: ""
+        - control: []
   views:
     chat.header:
       vm: ynChatHeader

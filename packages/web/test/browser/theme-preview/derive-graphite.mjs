@@ -95,20 +95,30 @@ const chatHeader = () => {
 };
 // A signal's row reads: its title, then where it came from and when (12/03 16:00); its tier is a short mark at the
 // row's very end (T1), after the row's menu. The default row spells the tier out in the sub line and prints the timestamp as it is stored.
+const signalWhere = () => ({
+  parts: [
+    { text: '@source', when: '@source' },
+    { lit: ' · ', when: '@source' },
+    { of: '@time', fmt: 'stamp' },
+  ],
+  sep: '',
+});
 const signalRow = () => {
   const row = inline(base.rows['signal.item']);
   const lead = row.sub?.parts?.[0];
   if (!lead || !JSON.stringify(lead).includes('wsSignals.tier') || !Array.isArray(row.cols))
     throw new Error("The default theme's signal.item row no longer starts its sub line with source, time and tier");
-  row.sub.parts[0] = {
-    parts: [
-      { text: '@source', when: '@source' },
-      { lit: ' · ', when: '@source' },
-      { of: '@time', fmt: 'stamp' },
-    ],
-    sep: '',
-  };
+  row.sub.parts[0] = signalWhere();
   row.cols.splice(1, 0, { v: { parts: ['T', '@tier'], sep: '' }, w: 'auto' });
+  return row;
+};
+// The study timeline's rows say the same two things in the same order and the same time format.
+const signalActivityRow = () => {
+  const row = inline(base.rows['signal.activity']);
+  const lead = row.sub?.parts?.[0];
+  if (!lead || JSON.stringify(lead.parts) !== JSON.stringify(['@time', ' · ', '@source']))
+    throw new Error("The default theme's signal.activity row no longer reads time, then source");
+  row.sub.parts[0] = signalWhere();
   return row;
 };
 const palette = () => {
@@ -125,7 +135,7 @@ const delta = {
     // component (g5-palette.js) that reads the same view model and adds what to offer before anything is typed.
     navFind: popup('navFind', { at: 'center' }),
   },
-  rows: { 'signal.item': signalRow() },
+  rows: { 'signal.item': signalRow(), 'signal.activity': signalActivityRow() },
   views: {
     'chat.header': chatHeader(),
     'nav.find': palette(),
