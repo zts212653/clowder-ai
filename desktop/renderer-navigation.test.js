@@ -45,7 +45,52 @@ test('retains navigation, trusted downloads and current preview-origin boundarie
   assert.equal(external.length, 0);
   origins = new Set([...origins, 'http://localhost:4200']);
   assert.deepEqual(popup({ url: 'http://localhost:4200/preview' }), { action: 'deny' });
-  popup({ url: 'javascript:alert(1)' });
+  assert.deepEqual(popup({ url: 'javascript:alert(1)' }), { action: 'deny' });
   await new Promise(setImmediate);
   assert.deepEqual(external, ['http://localhost:4200/preview']);
+
+  // The Collective auth flows need a real opener window; arbitrary popups and untrusted
+  // frames still take the external-browser or deny path.
+  assert.deepEqual(
+    popup({ url: 'about:blank', frameName: 'collective-human-auth', referrer: { url: 'https://evil.example/' } }),
+    { action: 'deny' },
+  );
+  assert.deepEqual(
+    popup({ url: 'about:blank', frameName: 'ordinary', referrer: { url: 'http://localhost:5201/collective' } }),
+    { action: 'deny' },
+  );
+  assert.deepEqual(
+    popup({ url: 'about:blank', frameName: 'collective-provider-setup', referrer: { url: 'http://localhost:5201/' } }),
+    {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      },
+    },
+  );
+
+  const childContents = new EventEmitter();
+  let childPopup;
+  childContents.setWindowOpenHandler = (handler) => {
+    childPopup = handler;
+  };
+  webContents.emit(
+    'did-create-window',
+    { webContents: childContents },
+    { referrer: { url: 'http://localhost:5201/' } },
+  );
+  const navigateChild = (event, url) => {
+    let prevented = false;
+    childContents.emit(event, {
+      url,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    return prevented;
+  };
+  assert.equal(navigateChild('will-navigate', 'https://github.com/login/oauth/authorize'), false);
+  assert.equal(navigateChild('will-redirect', 'http://localhost:5201/?providerConfigured=1'), false);
+  assert.equal(navigateChild('will-navigate', 'https://evil.example/'), true);
+  assert.deepEqual(childPopup({ url: 'https://github.com/' }), { action: 'deny' });
 });
