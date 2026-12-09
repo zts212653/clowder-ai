@@ -5085,18 +5085,31 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             // Best-effort — don't break the invocation chain
           }
         } else if (deps.sessionChainStore) {
+          const freshBoundary =
+            !sessionId && !msg.ephemeralSession && frozenExecutionBinding.implementation && service.requestNativeFork
+              ? hostExecutionBoundary
+              : undefined;
           try {
             const existing = await deps.sessionChainStore.getActive(catId, threadId, userId);
             const exactOwner = requiresStrictSavedResume && invocationPolicyRecordId !== undefined;
-            if (exactOwner && existing?.id !== invocationPolicyRecordId)
+            if ((exactOwner || freshBoundary) && existing?.id !== invocationPolicyRecordId)
               throw new SessionRuntimeIdBindingConflictError();
             if (existing) {
+              if (
+                freshBoundary &&
+                existing.cliSessionId &&
+                (existing.cliSessionId !== msg.sessionId ||
+                  initialRuntimeBinding?.id !== existing.id ||
+                  initialRuntimeBinding.cliSessionId !== msg.sessionId)
+              )
+                throw new SessionRuntimeIdBindingConflictError();
               if (!existing.cliSessionId) {
-                const bound = exactOwner
-                  ? await deps.sessionChainStore.bindCliSessionIdIfUnbound(existing.id, msg.sessionId)
-                  : await requireManagedSessionRuntimeIdBinding(deps.sessionChainStore, existing.id, msg.sessionId);
+                const bound =
+                  exactOwner || freshBoundary
+                    ? await deps.sessionChainStore.bindCliSessionIdIfUnbound(existing.id, msg.sessionId, freshBoundary)
+                    : await requireManagedSessionRuntimeIdBinding(deps.sessionChainStore, existing.id, msg.sessionId);
                 if (!bound) throw new SessionRuntimeIdBindingConflictError();
-                if (exactOwner) initialRuntimeBinding = { id: bound.id, cliSessionId: msg.sessionId };
+                if (exactOwner || freshBoundary) initialRuntimeBinding = { id: bound.id, cliSessionId: msg.sessionId };
                 sessionRuntimeBindingAccepted = true;
                 await deps.sessionChainStore.update(bound.id, {
                   ...sessionWorkspaceBinding,
@@ -5448,7 +5461,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               }
             }
           } catch (err) {
-            if (err instanceof SessionRuntimeIdBindingConflictError || err instanceof SessionRolloverCommitError) {
+            if (
+              freshBoundary ||
+              err instanceof SessionRuntimeIdBindingConflictError ||
+              err instanceof SessionRolloverCommitError
+            ) {
               throw err;
             }
             // Best-effort — don't break the invocation chain

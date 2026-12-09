@@ -1676,6 +1676,79 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     );
   });
 
+  it('persists the frozen execution boundary only for a newly opened fork-capable session', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const { invokeSingleCat: invokeSingleCatRaw } = await import(
+      '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
+    );
+    const sessionChainStore = new SessionChainStore();
+    const userId = 'user1';
+    const catId = 'opus';
+    const legacyThread = 'thread-legacy-native-fork';
+    const claimFailures = new Map([
+      ['thread-store-failed-fork', { announced: 'store-error-runtime', error: 'fixture_claim_failure' }],
+      ['thread-raced-native-fork', { announced: 'losing-runtime', claimed: 'winning-runtime' }],
+      ['thread-raced-same-id-fork', { announced: 'other-path-runtime', claimed: 'other-path-runtime' }],
+    ]);
+    sessionChainStore.create({ catId, threadId: legacyThread, userId, cliSessionId: 'legacy-runtime' });
+    const bindFirst = sessionChainStore.bindCliSessionIdIfUnbound.bind(sessionChainStore);
+    sessionChainStore.bindCliSessionIdIfUnbound = (id, runtimeId, boundary) => {
+      if (runtimeId === 'store-error-runtime') throw new Error('fixture_claim_failure');
+      return bindFirst(id, runtimeId, boundary);
+    };
+    let seenAfterInit;
+    let requestedResume;
+    const inputReached = new Set();
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      implementationSnapshot: () => ({ key: 'fixture:fork-capable', generation: '1' }),
+      async requestNativeFork() {},
+      async *invoke(_prompt, options) {
+        requestedResume = options.sessionId;
+        const threadId = options.auditContext.threadId;
+        const failure = claimFailures.get(threadId);
+        if (failure?.claimed) {
+          const owner = sessionChainStore.getActive(catId, threadId, userId);
+          sessionChainStore.bindCliSessionId(owner.id, failure.claimed);
+        }
+        const sessionId = options.sessionId ?? failure?.announced ?? 'fresh-runtime';
+        const init = { type: 'session_init', catId, sessionId, timestamp: Date.now() };
+        yield init;
+        if (!options.sessionId && !failure) yield init;
+        inputReached.add(threadId);
+        seenAfterInit = sessionChainStore.getByCliSessionId(sessionId)?.hostExecutionBoundary;
+        yield { type: 'done', catId, timestamp: Date.now() };
+      },
+    };
+    const run = (threadId) =>
+      collect(
+        invokeSingleCatRaw(
+          { ...makeDeps(), sessionChainStore },
+          {
+            catId,
+            service,
+            prompt: 'test',
+            userId,
+            threadId,
+            isLastCat: true,
+          },
+        ),
+      );
+
+    await run('thread-fresh-native-fork');
+    assert.equal(seenAfterInit?.implementationKey, 'fixture:fork-capable');
+    assert.equal(inputReached.has('thread-fresh-native-fork'), true);
+    await run(legacyThread);
+    assert.equal(requestedResume, 'legacy-runtime');
+    assert.equal(sessionChainStore.getByCliSessionId('legacy-runtime')?.hostExecutionBoundary, undefined);
+    for (const [threadId, { claimed, error: expected = 'session_runtime_id_binding_conflict' }] of claimFailures) {
+      const events = await run(threadId);
+      assert.equal(inputReached.has(threadId), false);
+      assert.ok(events.some(({ type, error }) => type === 'error' && String(error).includes(expected)));
+      assert.equal(sessionChainStore.getActive(catId, threadId, userId)?.cliSessionId, claimed);
+    }
+  });
+
   it('#1329 fails closed before provider launch when logical session creation fails', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const sessionChainStore = new SessionChainStore();

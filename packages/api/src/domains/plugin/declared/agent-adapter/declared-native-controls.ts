@@ -11,7 +11,7 @@ import {
   matchesAgentAdapterSessionId,
 } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
-import { pathsEqual } from '../../../../utils/project-path.js';
+import { pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import {
   createWindowsProviderHostScope,
   withWindowsProviderHostScope,
@@ -95,6 +95,9 @@ export function createDeclaredNativeControls(input: {
       boundary.workspaceRoot,
       ...(target?.workingDirectory ? [target.workingDirectory] : []),
     ]);
+    const profileProjectRoot = await validateProjectPath(boundary.projectRoot);
+    if (!profileProjectRoot || !pathsEqual(profileProjectRoot, boundary.projectRoot))
+      throw new ExecutionAdmissionConflict('Native control project is outside its admitted scope');
     return {
       action,
       cwd,
@@ -103,7 +106,7 @@ export function createDeclaredNativeControls(input: {
       model: role.defaultModel,
       nativeSessionId: sessionId,
       profileOwner: { userId: scope.userId, threadId: scope.source.threadId },
-      profileProjectRoot: boundary.projectRoot,
+      profileProjectRoot,
       controlAccountRef: boundary.accountRef ?? undefined,
       controlSourceSession: scope.source.durableSessionId,
       ...(target && { controlTarget: { threadId: target.threadId, durableSessionId: target.durableSessionId } }),

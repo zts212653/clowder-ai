@@ -99,7 +99,7 @@ test('only the catalog admission can grant a declared native process for the cur
 
 test('declared native controls bind an exact workspace, source and target', async (t) => {
   await ensureCatRegistryPopulated();
-  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'declared-rotation-')));
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'Declared-Rotation-')));
   const other = await mkdtemp(join(tmpdir(), 'declared-rotation-other-'));
   t.after(() => Promise.all([workspace, other].map((path) => rm(path, { recursive: true, force: true }))));
   const role = catRegistry.tryGet('opus')?.config;
@@ -112,7 +112,7 @@ test('declared native controls bind an exact workspace, source and target', asyn
     carrier: role.carrier ?? 'undeclared',
     accountRef: role.accountRef ?? null,
     workspaceRoot: workspace,
-    projectRoot: workspace,
+    projectRoot: process.platform === 'win32' ? workspace.toLowerCase() : workspace,
     implementationKey,
     implementationGeneration: 'fixture',
   };
@@ -143,6 +143,7 @@ test('declared native controls bind an exact workspace, source and target', asyn
       calls++;
       assert.equal(params.sessionId, sessionId);
       assert.equal(context.controlSourceSession, 'source-durable');
+      assert.equal(context.profileProjectRoot, workspace);
       if (action === 'fork') {
         assert.deepEqual(context.controlTarget, { threadId: 'target', durableSessionId: 'target-durable' });
         return { sourceRuntimeSessionId: sessionId, forkedRuntimeSessionId: 'forked' };
