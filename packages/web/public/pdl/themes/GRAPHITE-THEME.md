@@ -22,17 +22,21 @@
 | 外壳 | 窄栏 + 侧栏 + 主区 | 只有侧栏；窄栏上的待办、设置并进侧栏，作品入口常显 |
 | 收起侧栏、窄屏 | 窄栏留着，靠它上面的入口换页 | 只剩主区；每个页头最前面有把侧栏叫回来的按钮 |
 | 设置的入口 | 十一项平铺，行上可固定到窄栏 | 分成团队 / 协作 / 系统三组，第一行回到对话 |
+| 侧栏底 | 一行「回收站」 | 一排成员头像（在跑的外面有一圈，点一下去这只猫的成员页）；回收站收成同一行右端的图标，鼠标进侧栏才出 |
+| 对话顶栏 | 只有标题 | 标题前面是它所在的项目，读起来像一条路径（reading-notes / 年份筛选）；不属于项目的对话只有标题，手机宽度只留标题 |
 | 对话行 | 两行，带参与者和状态短语 | 一行标题；在跑的前面转一圈，等你决定的前面一个点，行尾的件数是警示色；指到这一行时行首让给置顶按钮 |
 | 项目分组 | 条数和箭头常显 | 展开着的分组悬停才出箭头和操作；折叠着的一直带条数和箭头 |
 | 消息 | 带竖条的气泡、句柄、时间 | 小头像加名字，正文不描边；时间、召回、轨迹悬停才出 |
+| 消息下面的工具统计 | 「工具调用 成功 2 · 失败 0 · 子代理 0」 | 「用了 2 次工具」；有失败、有子代理时才接着说 |
 | 新对话页 | 问候语 + 输入框 + 最近的作品 | 只有一个输入框，摆在主区中间；对话名点进输入框才出现（输入框往上长，打字的那一行不动）；下面两个入口是一行居中的灰字；「最近的作品」不出现 |
 | 输入框的工具行 | 添加、项目 … 话筒、发给谁、发送 | 「发给谁」紧挨着发送键；话筒和「建好后置顶」悬停才出，位置排在中间空白的右端，不显示时不留空格 |
 | 字号和字重 | 按零件各定各的：一页上能碰到六七种字号、十几种字重 | 六档字号（标签 11 · 次要 12 · 控件 12.5 · 一行的名字 13 · 读的字 14 · 页面标题 15），三档字重（400 / 500 / 600） |
 | 整页里的列表和设置行 | 装在卡片里 | 平铺在纸面上，行间一条细线，指到的那一行垫一块圆角底色；行里的字和页面标题左对齐 |
-| 待办浮层 | 列表装在卡片里，标题、小标签、行各缩进各的 | 列表平铺，三样在同一条左边线上 |
+| 待办 | 入口旁边弹出来的一个浮层，列表装在卡片里，标题、小标签、行各缩进各的 | 铺在主区上的一整页（侧栏留着，版心和别的页一样宽），列表平铺、三样在同一条左边线上；「同意 / 拒绝 / 完成」一直在，「回到原处」「不再提醒」指到那一行才出；开着的时候侧栏里「当前」的只有待办；换对话、换页面时自己收起 |
 | 空的对话 | 欢迎语 + 三张提示卡 | 只有输入框 |
 | 设置页 | 每行一个问号，只读行带「只读 / 需重启」 | 这些指到那一行（或键盘走进那一行）才出；标记排在数值前面，数值始终贴右 |
-| 工作台首页 | 每个入口一句说明 | 只留图标和名字，说明指到才出 |
+| 工作台首页 | 一面卡片墙，每个入口一张卡、一句说明 | 一列安静的行：图标、名字，说明指到才出在行尾；面板拉宽了自己分成两三列 |
+| 工作台面板里的列表 | 行、小标签、工具条各缩进各的 | 行里第一样东西（头像、状态、勾选框、标题）和上面的筛选、搜索框、小标签落在同一条左边线上；各账号的猫粮不垫底色 |
 | 主题页 | 可选三栏 / 两栏、背景图 | 这两项不出现；以前在别的主题下选过的两栏、壁纸也不带进来（存着的值不动，换回去原样恢复） |
 | 分段、筛选胶囊 | 两种样子：分段有底槽，胶囊描边，选中是蓝色 | 同一种安静的标签：平时一行灰字，选中的那个垫一块底色、字重一档；菜单里选中的那一项同理 |
 | 工具行里的下拉 | 一直带底色 | 平时就是一行字加箭头，指到才有底色 |
@@ -49,7 +53,7 @@
 1. **色板**（`theme.yaml` 的 `pdl.tokens`）：把石墨的颜色填进默认主题自己的变量名。默认主题的样式直接生效，绝大多数页面只靠这一层就成立。
 2. **样式**（`components/graphite/*.css`）：挂在默认主题的类名上。`.app` 上有 `g-shell` 这个类，规则都以它开头；画在 `.app` 外面的浮层（待办、菜单）用 `:root[data-look="graphite"]`。
 3. **文案**（`i18n/<语言>/graphite.json`）：同名的键盖过默认主题的。顶层键是命名空间（`chat`、`workbench`……），不是默认主题的文件名。
-4. **结构**（`theme.yaml` 里 `# >>> derived` 到 `# <<< derived` 之间）：布局树、插槽、视图只能整条替换，这一段由脚本从默认主题的声明推出来，**不要手改**。工作台面板的标题和说明是装载默认主题时就取成字符串的，文案覆盖盖不到（[#2334](https://github.com/zts212653/clowder-ai/issues/2334)），要改得在这一段把那一条面板再声明一遍。
+4. **结构**（`theme.yaml` 里 `# >>> derived` 到 `# <<< derived` 之间）：布局树、插槽、视图只能整条替换，这一段由脚本从默认主题的声明推出来，**不要手改**。工作台面板的标题和说明是装载默认主题时就取成字符串的，文案覆盖盖不到（[#2334](https://github.com/zts212653/clowder-ai/issues/2334)），要改得在这一段把那一条面板再声明一遍。弹层（`popups`）同样按键替换：待办就是把默认主题的那个浮层重新声明成铺在主区上（`at: center`、`within: main`），内容和出口都还是它的。
 5. **脚本**（`components/graphite/*.js`）：只有上面四种都够不着时才用。
 
 ## 文件
@@ -60,12 +64,15 @@
 | `graphite/components/graphite/g1-base.js` | 给 `.app` 加 `g-shell`，字体和圆角档位，正文字号默认 14；拦掉以前选过的壁纸和两栏布局 |
 | `graphite/components/graphite/g1-portrait.js` | 自带的卡通头像按品种换成照片 |
 | `graphite/components/graphite/g1-catfood.js` | 默认主题脚本里拼出来的「额度」换成「猫粮」 |
+| `graphite/components/graphite/g1-inbox.js` | 待办是整页：换对话、换页面时把它收起 |
+| `graphite/components/graphite/g1-crew.js` | 侧栏底下的那排猫 |
+| `graphite/components/graphite/g1-wording.js` | 跟着数字变的几句话（消息下面的工具统计） |
 | `graphite/components/graphite/g1-navback.js` | 每个页头都带上「打开列表 / 展开侧栏」（没有窄栏之后把侧栏叫回来的入口） |
 | `graphite/components/graphite/g0-snap.css` | 默认主题样式里零碎的字重（430、470、520…）和半档字号归到石墨的档位上。**推导脚本生成，不要手改** |
 | `graphite/components/graphite/g0-type.css` | 哪类字用哪一档：标题、名字、控件、标签、读的字各自的字号、字重和灰度 |
-| `graphite/components/graphite/g2-shell.css` | 侧栏、对话行、主区顶栏 |
+| `graphite/components/graphite/g2-shell.css` | 侧栏、对话行、侧栏底、主区顶栏、待办整页的版心 |
 | `graphite/components/graphite/g3-chat.css` | 消息、输入框、浮在消息上面的小胶囊 |
-| `graphite/components/graphite/g4-pages.css` | 新对话页、悬停和焦点的反馈、头像、身份色、整页的节奏和平铺的列表、下拉和按钮、待办浮层、分段和筛选胶囊、设置页、工作台面板 |
+| `graphite/components/graphite/g4-pages.css` | 新对话页、悬停和焦点的反馈、头像、身份色、整页的节奏和平铺的列表、下拉和按钮、待办、分段和筛选胶囊、设置页、工作台首页和面板里的列表 |
 | `graphite/components/graphite/g9-reveal.css` | 所有「常态隐藏、悬停才出」的规则 |
 | `graphite/i18n/` | 改过的文案 |
 | `graphite/assets/`、`graphite/licenses/` | Geist 字体（OFL-1.1）和八张头像 |
@@ -74,7 +81,7 @@
 
 ## 改它的规矩
 
-- **悬停显现只写在 `g9-reveal.css`。** 整份规则包在 `@media (hover: hover)` 里，触屏上照常显示；用透明度藏（位置留着，出现时版面不跳）；键盘走到它、或它处在按下 / 展开状态时一直显示。每加一处，先写藏，再写什么时候出——「什么时候出」里要有键盘的那一条（`:focus-visible` 或 `:focus-within`）。藏之前先问：这一页上还有别的入口做同一件事吗？没有就不藏。唯一的例外是工作台首页入口卡片的说明：它出现时浮在卡片下面、不占位置。藏着的东西如果夹在两个看得见的按钮中间，把它的位置排到空白那一头去（输入框里的话筒就是这样），不然不显示的时候中间像缺了一块。「点进去才出」的不算悬停显现（新对话页的对话名：点进输入框才出现，触屏上一样），跟着它所在的零件写。
+- **悬停显现只写在 `g9-reveal.css`。** 整份规则包在 `@media (hover: hover)` 里，触屏上照常显示；用透明度藏（位置留着，出现时版面不跳）；键盘走到它、或它处在按下 / 展开状态时一直显示。每加一处，先写藏，再写什么时候出——「什么时候出」里要有键盘的那一条（`:focus-visible` 或 `:focus-within`）。藏之前先问：这一页上还有别的入口做同一件事吗？没有就不藏。藏着的东西如果夹在两个看得见的按钮中间，把它的位置排到空白那一头去（输入框里的话筒就是这样），不然不显示的时候中间像缺了一块。「点进去才出」的不算悬停显现（新对话页的对话名：点进输入框才出现，触屏上一样），跟着它所在的零件写。
 - **不重写默认主题已有的样式**，只写差别。能改变量就不写规则。
 - **`--yn-blue` 跟着墨色走**（它在默认主题里标的是选中、按下、勾选）。默认主题拿它画状态或数据的地方，在那一处把变量改回该有的颜色，不去压那条规则：在跑的消息前面的点用 `--info`（`g3-chat.css`），Token 趋势图的柱子、「高频工具」的比例条用 `--g-chart-blue`（`g4-pages.css`）。以后看到石墨里哪块本该有颜色的东西成了黑白，先查它是不是用了这个变量。
 - **`--name-1..6` 是同一种灰，`--tint-1..6` 是六种颜色。** 名字色给文字上色，石墨不要；色调是标签的颜色（色点、新建标签的默认颜色），得分得开。默认主题还拿色调当头像的底色，在 `.avatar` 上压回 `--g-av-bg`；消息刻度和回放时间线靠颜色认人，在那里把名字色改成色调（都在 `g4-pages.css`）。
@@ -99,9 +106,14 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 脚本管不到的这几样要自己过一遍：
 
 - 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-pin` `.lr-sub` `.yn-run-phrase` `.yn-trow-pending` `.badge.count` `.msg-meta-start` `.vw-meta` `.mention` `.cafe-latest` `.cnote` `.cafe-mini` `.rp-scrub` `.cafe-people` `.cells-flex` `.picker-value` `.avatar` `.avatar.run` `.group` `.group.bars` `.chip` `.btn-icon` `.yn-empty-item` `.yn-empty-desc` `.theme-dot` `.inbox` `.page` `.page-title` `.section-title` `.lr-section-label` `.lr-title` `.row-title` `.seg` `.ctabs` `.select` `.select-wrap` `.toolbar` `.notice` `.ws-dhead` `.vw-scrollbox` `.ws-fold` `.ws-fold-h` `.ws-chip-t` `.input-title` `.ta-wrap` `.citem` `.send`，以及 `#st-layout`、`#yn-sec-top-tools`、`#yn-sec-monitored`、`#yn-sec-standby`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-act="searchOpen"]`、`[data-act="pdlThemeUse"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
+- 待办整页、工作台首页、面板列表、侧栏底、顶栏的项目名另外用到的：`.pop-host[data-pop="inbox"]` `.float-body` `.ws-h` `.lr-acts` `.lr-head` `.nav-foot` `.stack` `.yn-empty` `.yn-empty-sec` `.yn-empty-label` `.yn-empty-list` `.yn-empty-ic` `.yn-empty-main` `.yn-empty-title` `.yn-empty-foot` `.yn-empty-manage` `.panel-body` `.group.lr-list` `.tk-st` `.cafe-check` `.vw-label` `.vw-para`，按钮上的 `data-act="cafeIbDone"`，顶栏那几格的 `data-ckey`（`project`、`title`），以及 `#yn-sec-standby`、`[data-view="ynOpsQuota"]`。
 - 文案的键（`i18n/zh/graphite.json` 里那些）。
 - `g1-catfood.js` 接的两个视图模型：`VM.ynOpsQuota`、`VM.ynTeamLedger`，和它认的三个说法（实时额度、额度池、额度探测）。默认主题的脚本换了说法，这里要跟着加。
 - `g1-base.js` 接的两处状态：壁纸的地址函数 `bgUrl`（`.app` 上的 `bg-shell` 只从它来）和 `S.layout`（`layout-two` 只从它来）。默认主题换了取法的话，旧偏好会重新漏进来：在本机存一个两栏加壁纸的偏好再进石墨看一眼。
+- `g1-inbox.js` 接的 `NAV_RESET`（引擎「换地方时收起弹出来的东西」的钩子表）和状态 `S.inboxOpen`。推导脚本里待办弹层认的是 `popups.inbox`，默认主题没有这一条了脚本会报错。
+- `g1-crew.js` 接的侧栏外壳函数 `navShell`（认 `scrollId` 是 `cafe-nav-scroll` 的那一个，往它的页脚位 `foot` 里放），头像 `whoAva`，名单 `WHO_DATA.members()`。
+- `g1-wording.js` 接的三个文案键 `chatMessage.process.sum` / `text` / `subagentCountSuffix`，和它们在片段 `CHAT_META` 里的拼法（先后、中间不另加分隔）。默认主题改了拼法，这句话会多出或少掉一个「 · 」：找一条带工具调用的消息看一眼。
+- 推导脚本给顶栏加项目名时认的：`chat.header` 里的标题按钮（`type: button`、`variant: title`）和 `$.projectIndex.name` / `$.projectIndex.noProject`，认不到会报错。
 - `g1-navback.js` 接的页头函数 `pageHead`，用到 `btn`、`CS.navHidden`，以及按钮的两个类名 `.nav-toggle`、`.cafe-expand` 和状态类 `.cafe-hidden`、`.nav-open`。
 
 ## 预览
@@ -120,10 +132,12 @@ node test/browser/theme-preview/serve.mjs --theme graphite --web 5183 --api 3183
 
 - **主题列表里石墨的色点**：包没有地方声明自己的色点，列表给的是默认配色的强调色。用着石墨时样式把它改成墨色；用着别的主题时，列表里石墨那一行仍是默认配色的颜色。
 - **默认配色里已有一个也叫 `graphite` 的**（蓝色强调），和这个包同名不同物。
-- **消息下面的「工具调用 成功 N · 失败 N · 子代理 N」**保留默认主题的说法：它由三句拼成，没法只在有失败时才显示失败数；要改得整条替换四种消息的声明。
 - **账号服务商回传的原话**（「5小时使用限额」）不改。
 - **手机宽度下在抽屉里点的是当前这个对话时，抽屉不会自己收起**（换到别的对话或页面会收）：默认主题也是这样，没有动。
 - **同一品种的几个型号用的是同一张照片**（比如同是布偶猫的几个模型），头像上分不开，要看名字。怎么区分还没有定。
 - **宿主弹出的几句提示仍叫「额度」**（刷新用量失败之类，在 `src/pdl/quota-refresh.ts`）：主题包改不到。
 - **设置里的高阶项没有再折深一层**：现在是团队 / 协作 / 系统三组、系统排最后，能力画像、协作规则、系统配置和工作台里的运维、管理工具都在第一层能看到。
-- 石墨在旧底包上单独设计过的版式没有搬过来：功能看板与依赖全景、信号的批量处理、运维治理、命令面板、侧栏底部的猫、待办和作品的整页。这几处现在是默认主题的版式换了色板。
+- 石墨在旧底包上单独设计过的几块版式没有搬过来：功能看板与依赖全景、信号的批量处理、运维治理、命令面板。这几处是默认主题的版式换了色板、对过左边线；要搬得各写一份视图，量和再做一个小主题差不多。
+- **工作台顶上**用的是默认主题的标签条（开过的工具各一个标签），没有搬旧底包固定的五个标签。
+- **侧栏底的猫只有头像和在跑的那一圈**：旧底包上每只猫外面还有一圈猫粮余量、悬停出名片。成员的猫粮要等运维面板读过才有数，侧栏不为它单独去读。
+- **记忆、日程仍从工作台打开**，没有搬成侧栏里的整页。
