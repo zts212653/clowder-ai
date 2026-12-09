@@ -7045,6 +7045,32 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('draws a two-row Works toolbar and distinct actions for an empty conversation and filtered results', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const section = doc.createElement('div');
+      w.eval(`const priorWorks = VM.works;
+        VM.works = function () {
+          return Object.assign({}, priorWorks(), { load: '', emptyThread: !S.wkQ, filteredEmpty: !!S.wkQ, items: [] });
+        };`);
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.querySelectorAll('#ws-works-toolbar, #ws-works-filters')).toHaveLength(2);
+      expect(section.querySelectorAll('#ws-works-toolbar > .btn-icon')).toHaveLength(2);
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).not.toBeNull();
+      expect(section.textContent).toContain('这条对话还没有作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).toBeNull();
+
+      w.eval("S.wkQ='no matching works'");
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.textContent).toContain('没有符合条件的作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).not.toBeNull();
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('opens the existing all-works page with its global owner and reuses the current work controls', async () => {
     const reading = { page: false, q: '', f: 'all', view: 'list', scope: 'thread', group: 'none', cat: '' };
     const reviews = contentRuntimeReviews();

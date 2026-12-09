@@ -26502,14 +26502,15 @@ pdl:
       vm: works
       blocks:
         - type: toolbar
+          id: ws-works-toolbar
           items:
             - type: seg
               value: $.scope
               options:
                 - v: thread
-                  label: t:works.scope.label
+                  label: t:works.compactThread
                 - v: global
-                  label: t:works.scope.allThreads
+                  label: t:common.all
               act: wsView
               args:
                 k: works-t
@@ -26524,17 +26525,34 @@ pdl:
               on:
                 enter: worksFind
                 esc: worksFindCancel
-            - type: seg
-              value: $.layout
-              options:
-                - v: list
-                  label: t:common.viewMode.list
-                - v: cards
-                  label: t:common.viewMode.cards
+            - type: button
+              iconOnly: true
+              icon: rows2
+              label: t:common.viewMode.list
+              pressed:
+                of: $.layout
+                map:
+                  list: true
+                  _: false
               act: set
               args:
                 path: ws.wk.view
+                v: list
+            - type: button
+              iconOnly: true
+              icon: grid
+              label: t:common.viewMode.cards
+              pressed:
+                of: $.layout
+                map:
+                  cards: true
+                  _: false
+              act: set
+              args:
+                path: ws.wk.view
+                v: cards
         - type: toolbar
+          id: ws-works-filters
           items:
             - type: seg
               variant: tabs
@@ -26600,21 +26618,41 @@ pdl:
                 map:
                   global: true
                   _: false
+        - type: empty
+          when: $.emptyThread
+          text: t:works.emptyThread
+          action:
+            type: button
+            primary: true
+            label: t:works.showAllThreads
+            act: wsView
+            args:
+              k: works-t
+              v: global
+        - type: empty
+          when: $.filteredEmpty
+          text: t:works.noMatch
+          action:
+            type: button
+            label: t:works.resetFilters
+            act: worksResetFilters
         - type: box
           when:
-            of: $.scope
-            map:
-              global:
-                of: $.groupVal
-                map:
-                  none: true
-                  _:
-                    of: $.items.length
-                    gte: 1
-                    map:
-                      "true": false
-                      _: true
-              _: true
+            - "!$.emptyThread"
+            - "!$.filteredEmpty"
+            - of: $.scope
+              map:
+                global:
+                  of: $.groupVal
+                  map:
+                    none: true
+                    _:
+                      of: $.items.length
+                      gte: 1
+                      map:
+                        "true": false
+                        _: true
+                _: true
           blocks:
             - type: list
               id: works

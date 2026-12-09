@@ -35,6 +35,10 @@
     }
   },
   "works": {
+    "emptyThread": "This conversation has no works yet.",
+    "showAllThreads": "View works from all conversations",
+    "resetFilters": "Reset filters",
+    "compactThread": "This chat",
     "load": {
       "loading": "Loading works…"
     },
