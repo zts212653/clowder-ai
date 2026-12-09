@@ -220,10 +220,11 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
     }
     if (name === 'replayOpen') {
       const nextThread = args.id;
-      if (thread === nextThread && source === 'thread') retry((count) => count + 1);
-      replayAbort.current?.abort();
-      setThread(nextThread);
-      setSource('thread');
+      if (thread !== nextThread || source !== 'thread') {
+        replayAbort.current?.abort();
+        setThread(nextThread);
+        setSource('thread');
+      }
       setThreadStoryId(args.storyId || null);
       return true;
     }
@@ -303,6 +304,8 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       replayAbort.current?.abort();
       replayAbort.current = null;
       request.current++;
+      setThread(null);
+      setThreadStoryId(null);
       setRead((s) => ({ ...s, engine: pause(s.engine), typingMs: null }));
       return true;
     }

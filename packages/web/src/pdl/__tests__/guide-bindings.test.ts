@@ -52,3 +52,23 @@ it('aborts a background conversation replay when the theater closes', async () =
   await act(() => result.current.action('replayClose', {}));
   expect(signal?.aborted).toBe(true);
 });
+
+it('does not restart a replay for duplicate opens or a closed surface on reconnect', async () => {
+  const reads: [string, AbortSignal | undefined][] = [];
+  vi.mocked(fetchThreadReplayEvents).mockImplementation((threadId, options) => {
+    reads.push([threadId, options?.signal]);
+    return new Promise(() => {});
+  });
+  let generation = 1;
+  const { result, rerender } = renderHook(() => useReplayBindings(undefined, generation));
+  await act(() => result.current.action('replayOpen', { id: 'thread-a' }));
+  await act(() => result.current.action('replayOpen', { id: 'thread-a' }));
+  await act(() => result.current.action('replayClose', {}));
+  generation++;
+  await act(rerender);
+  await act(() => result.current.action('replayOpen', { id: 'thread-b' }));
+
+  expect(reads.map(([thread]) => thread)).toEqual(['thread-a', 'thread-b']);
+  expect(reads[0][1]?.aborted).toBe(true);
+  expect(reads[1][1]?.aborted).toBe(false);
+});
