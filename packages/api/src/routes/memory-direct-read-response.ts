@@ -13,6 +13,16 @@ function withoutReadId(value: unknown): unknown {
   return parameters;
 }
 
+export function memoryDirectReadRequestSemantics(request: FastifyRequest) {
+  return {
+    method: request.method,
+    route: request.routeOptions.url,
+    params: request.params,
+    body: withoutReadId(request.body),
+    query: withoutReadId(request.query),
+  };
+}
+
 /** The read accepts its observation before committing delivery-dependent effects such as drill budget. */
 export async function deliverMemoryDirectRead<T extends object>(
   request: FastifyRequest,
@@ -27,13 +37,7 @@ export async function deliverMemoryDirectRead<T extends object>(
     observation = { ...(requestId ? { readRequestId: requestId } : {}), usageRecorded: false };
     if (!requestId || !db) return;
     try {
-      recordMemoryDirectRead(db, principal, requestId, items, {
-        method: request.method,
-        route: request.routeOptions.url,
-        params: request.params,
-        body: withoutReadId(request.body),
-        query: withoutReadId(request.query),
-      });
+      recordMemoryDirectRead(db, principal, requestId, items, memoryDirectReadRequestSemantics(request));
       observation.usageRecorded = true;
     } catch (error) {
       if (error instanceof MemoryDirectReadConflict) throw error;

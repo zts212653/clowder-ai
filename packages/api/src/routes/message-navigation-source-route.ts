@@ -1,6 +1,8 @@
+import { messageNavigationSourceResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MessageSearchAccessError, type MessageSearchService } from '../domains/memory/MessageSearchService.js';
+import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const sourceSchema = z
@@ -12,7 +14,26 @@ const sourceSchema = z
   })
   .refine((input) => (!input.contentRevision && input.contextCount === undefined) || !!input.messageId);
 
-export function registerMessageNavigationSourceRoute(app: FastifyInstance, service?: MessageSearchService) {
+export type MessageNavigationSource = Pick<MessageSearchService, 'resolveNavigationReference'>;
+
+export function createMessageNavigationPluginReader(provider: MemoryPluginHost): MessageNavigationSource {
+  return {
+    async resolveNavigationReference(ref, principal, contextCount, signal) {
+      const { threadId } = ref;
+      const result = await callMemoryOwner(
+        provider,
+        { operation: 'search.navigation_source', input: { ...ref, contextCount } },
+        messageNavigationSourceResultSchema,
+        principal.userId,
+        { threadId, conversationRead: { threadId }, signal },
+      );
+      if (result.status === 'forbidden') throw new MessageSearchAccessError('Source is not accessible');
+      return result.status === 'available' ? result : null;
+    },
+  };
+}
+
+export function registerMessageNavigationSourceRoute(app: FastifyInstance, service?: MessageNavigationSource) {
   app.get('/api/evidence/navigation-source', async (request, reply) => {
     const parsed = sourceSchema.safeParse(request.query);
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid source coordinates' });

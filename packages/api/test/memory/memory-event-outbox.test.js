@@ -5,8 +5,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { MemoryEventOutbox } from '../../dist/domains/memory/memory-event-outbox.js';
+import {
+  completeMessageAdmissionTransfer,
+  createMessageAdmissionTransfer,
+} from '../../dist/infrastructure/scheduler/legacy/adopt-message-admission-journal.js';
 
-test('committed event intents survive an unavailable writer and a lost acknowledgement', async (t) => {
+test('legacy recall retries after the magic admission transfer and retains its sources', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'memory-event-outbox-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'scheduler.sqlite');
@@ -33,11 +37,19 @@ test('committed event intents survive an unavailable writer and a lost acknowled
   let db = new Database(path);
   let outbox = new MemoryEventOutbox(db, (error) => errors.push(error.message));
   const count = () => db.prepare('SELECT COUNT(*) FROM memory_event_outbox').pluck().get();
-  outbox.enqueue(magic);
-  outbox.enqueue(magic);
+  db.prepare('INSERT INTO memory_event_outbox (id, payload) VALUES (?, ?)').run('magic', JSON.stringify(magic));
+  const staged = [];
+  const transfer = await completeMessageAdmissionTransfer(
+    createMessageAdmissionTransfer(db, (entries) => staged.push(...entries)),
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    staged.map(({ messageId }) => messageId),
+    [magic.event.messageId],
+  );
   outbox.enqueue(recall);
   assert.equal(count(), 2);
-  outbox.start(async () => {
+  outbox.start(transfer, async () => {
     throw new Error('worker unavailable before delivery');
   });
   await outbox.flush();
@@ -49,21 +61,21 @@ test('committed event intents survive an unavailable writer and a lost acknowled
   outbox = new MemoryEventOutbox(db, (error) => errors.push(error.message));
   const receipts = new Map();
   try {
-    outbox.start(async (intent) => {
+    outbox.start(transfer, async (intent) => {
       const replayed = receipts.has(intent.kind);
       receipts.set(intent.kind, intent);
-      if (intent.kind === 'magic_word' && !replayed) throw new Error('worker committed but reply was lost');
+      if (!replayed) throw new Error('worker committed but reply was lost');
     });
     await outbox.flush();
-    assert.equal(count(), 1);
+    assert.equal(count(), 2);
     await outbox.flush();
-    assert.equal(count(), 0);
-    assert.deepEqual([...receipts.values()], [magic, recall]);
-    assert.deepEqual(errors, [
-      'worker unavailable before delivery',
-      'worker unavailable before delivery',
-      'worker committed but reply was lost',
-    ]);
+    assert.equal(count(), 1);
+    assert.deepEqual([...receipts.values()], [recall]);
+    assert.equal(
+      db.prepare('SELECT payload FROM memory_event_outbox WHERE id = ?').pluck().get('magic'),
+      JSON.stringify(magic),
+    );
+    assert.deepEqual(errors, ['worker unavailable before delivery', 'worker committed but reply was lost']);
   } finally {
     await outbox.close();
     db.close();

@@ -4,6 +4,7 @@ import type Database from 'better-sqlite3';
 import type { Thread } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import type { MemoryCueSourceReader } from '../domains/memory/cue/MemoryCueSourceReader.js';
+import type { createRecallThreadSourceProjection } from './memory/recall-thread-events-provider.js';
 import { type RecallCueCoordinate, type RecallSourceView, recallCueViewReader } from './recall-cue-view.js';
 import type { RecallOwnerMessageSources } from './recall-owner-message-view.js';
 
@@ -43,7 +44,12 @@ export interface RecallCandidateView {
 }
 
 /** Display metadata only. Private names go through the existing owner-scoped reader. */
-export function recallCandidateViewReader(db: Database.Database, userId: string, readers: RecallSourceReaders = {}) {
+export function recallCandidateViewReader(
+  db: Database.Database,
+  userId: string,
+  readers: RecallSourceReaders = {},
+  threadId?: string,
+) {
   const statement = readers.readDocumentCandidate
     ? undefined
     : db.prepare<[string, ...string[]], MemoryRecallCandidate>(`SELECT title, kind FROM evidence_docs WHERE anchor = ?
@@ -70,6 +76,11 @@ export function recallCandidateViewReader(db: Database.Database, userId: string,
   };
   const readPerson = async (id: string): Promise<RecallCandidateView> => {
     const unavailable = { kind: 'person_entity', href: null };
+    if (readers.readPersonDisplay) {
+      if (!threadId) return unavailable;
+      const read = await readers.readPersonDisplay({ kind: 'label', personId: id }, { ownerUserId: userId, threadId });
+      return read.status === 'ready' ? { title: read.displayName, ...unavailable } : unavailable;
+    }
     if (!/^person_[A-Za-z0-9_-]+$/.test(id)) return unavailable;
     const person = await readers.personMemoryStore?.getPerson(userId, id);
     if (!person || person.ownerUserId !== userId || person.status !== 'active') return unavailable;
@@ -110,13 +121,14 @@ export async function readRecallSourceViews(
   cueInvocationIds: string[],
   readers: RecallSourceReaders,
   includeMatter = true,
+  privateSourceProjection?: ReturnType<typeof createRecallThreadSourceProjection>,
 ) {
   const anchors = new Set(
     rows.flatMap((row) =>
       (JSON.parse(row.candidates_json || '[]') as Array<{ anchor: string }>).map((item) => item.anchor),
     ),
   );
-  const read = recallCandidateViewReader(db, userId, readers);
+  const read = recallCandidateViewReader(db, userId, readers, threadId);
   const views: RecallSourceView[] = [];
   const unique = [...anchors];
   for (let offset = 0; offset < unique.length; offset += 4) {
@@ -127,14 +139,20 @@ export async function readRecallSourceViews(
     );
   }
   if (cueInvocationIds.length) {
+    const witnessColumn = privateSourceProjection
+      ? ", MAX(CASE WHEN axis = 'consumption' AND consumption_outcome = 'presented' THEN 1 ELSE 0 END) AS presented"
+      : '';
     const cues = db
       .prepare(`SELECT invocation_id, cue_id, resolver_family, source_anchor,
-      source_revision, consumer_cat_id FROM memory_cue_events
+      source_revision, consumer_cat_id${witnessColumn}
+      FROM memory_cue_events
       WHERE owner_user_id = ? AND thread_id = ? AND invocation_id IN (${cueInvocationIds.map(() => '?').join(',')})
       AND (? = 1 OR resolver_family != 'matter')
       GROUP BY invocation_id, cue_id, resolver_family, source_anchor, source_revision, consumer_cat_id
       ORDER BY MAX(occurred_at) DESC, invocation_id DESC, cue_id DESC LIMIT 200`)
-      .all(userId, threadId, ...cueInvocationIds, includeMatter ? 1 : 0) as RecallCueCoordinate[];
+      .all(userId, threadId, ...cueInvocationIds, includeMatter ? 1 : 0) as Array<
+      RecallCueCoordinate & { presented?: number }
+    >;
     const readCue = recallCueViewReader(
       { ownerUserId: userId, threadId },
       read,
@@ -143,8 +161,24 @@ export async function readRecallSourceViews(
       readers,
     );
     for (let offset = 0; offset < cues.length; offset += 4) {
-      views.push(...(await Promise.all(cues.slice(offset, offset + 4).map(readCue))));
+      views.push(
+        ...(await Promise.all(
+          cues.slice(offset, offset + 4).map(async (cue) => {
+            const view = await privateSourceProjection?.read(cue);
+            return view
+              ? {
+                  ...view,
+                  anchor: cue.source_anchor,
+                  invocationId: cue.invocation_id,
+                  cueId: cue.cue_id,
+                  sourceRevision: cue.source_revision,
+                }
+              : readCue(cue);
+          }),
+        )),
+      );
     }
   }
+  await privateSourceProjection?.additionalViews(views, cueInvocationIds);
   return views;
 }

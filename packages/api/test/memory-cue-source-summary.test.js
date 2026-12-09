@@ -34,12 +34,24 @@ describe('F321 A1b: source-anchor cue summary', () => {
     sequence = 0;
     const { applyMigrations } = await import('../dist/domains/memory/schema.js');
     const { MemoryCueEpisodeStore } = await import('../dist/domains/memory/cue/MemoryCueEpisodeStore.js');
+    const { MemoryCueSourceSummaryReader } = await import('../dist/domains/memory/cue/MemoryCueSourceSummaryReader.js');
     const { memoryCueSourceSummaryRoutes } = await import('../dist/routes/memory-cue-source-summary.js');
     db = new Database(':memory:');
     applyMigrations(db);
     store = new MemoryCueEpisodeStore(db);
     app = Fastify({ logger: false });
-    await app.register(memoryCueSourceSummaryRoutes, { evidenceDb: db });
+    const summary = new MemoryCueSourceSummaryReader(db);
+    await app.register(memoryCueSourceSummaryRoutes, {
+      provider: {
+        async attempt(command, caller) {
+          await caller.assertCurrent();
+          assert.equal(caller.memoryPrivateOwnerAccess, true);
+          assert.equal(command.operation, 'cue.source_summary');
+          const { resolverFamily, sourceAnchor } = command.input;
+          return { status: 'returned', value: summary.summarize(caller.userId, resolverFamily, sourceAnchor.trim()) };
+        },
+      },
+    });
     await app.ready();
   });
 

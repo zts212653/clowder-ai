@@ -3,7 +3,7 @@ import { type CatId, catRegistry, type NativeSessionBinding } from '@cat-cafe/sh
 import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
 import {
   captureInvocationL0Input,
-  type OpeningCapsuleReader,
+  type OpeningIdentityReader,
 } from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../domains/cats/services/agents/registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict } from '../domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
@@ -18,7 +18,7 @@ import { nativeControlScope } from './native-session-target.js';
 
 interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
   readonly enabled: boolean;
-  readonly readOpeningCapsule?: OpeningCapsuleReader;
+  readonly readOpeningIdentity?: OpeningIdentityReader;
   readonly agentRegistry: AgentRegistry;
   readonly contextEpochOwner: ContextEpochOwner;
   readonly deliveryCursorStore: Pick<DeliveryCursorStore, 'getCursor' | 'getSeenCursor'>;
@@ -63,7 +63,7 @@ async function handleNativeCompaction(
           catId: target.catId,
           userId: target.userId,
           catConfig: catRegistry.getOrThrow(target.catId).config,
-          openingCapsule: (await options.readOpeningCapsule?.(target.userId)) ?? null,
+          openingIdentity: await options.readOpeningIdentity?.(target.userId, target.catId),
         })
       : undefined;
     // Evidence canary, not a transactional guard: observeCompaction commits the

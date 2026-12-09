@@ -17,6 +17,7 @@ describe('F287 owner-authenticated memory cue callbacks', () => {
   let handles;
   let now;
   let readCalls;
+  let pluginCalls;
   let richBlockKinds;
   let ownedSeedApplications;
   let sourceStates;
@@ -29,6 +30,7 @@ describe('F287 owner-authenticated memory cue callbacks', () => {
 
     now = 1_000;
     readCalls = [];
+    pluginCalls = [];
     richBlockKinds = new Set();
     ownedSeedApplications = new Set();
     sourceStates = new Map();
@@ -58,77 +60,98 @@ describe('F287 owner-authenticated memory cue callbacks', () => {
         expiresAt: 10_000,
       };
     });
-    registerCallbackMemoryCueRoutes(app, {
-      episodeStore,
-      handles,
-      now: () => now,
-      sourceReader: {
-        async read(input) {
-          readCalls.push(input);
-          const sourceState = sourceStates.get(input.anchor);
-          if (sourceState instanceof Error) throw sourceState;
-          if (sourceState) return sourceState;
-          if (input.anchor.startsWith('taste-vignette:')) {
-            return {
-              status: 'ok',
-              payload: {
-                triggerKey: 'ELI5',
-                applicationContract: {
-                  v: 1,
-                  tool: 'cat_cafe_create_rich_block',
-                  requiredRichBlockKind: 'html_widget',
-                  plainMarkdownSatisfies: false,
+    registerCallbackMemoryCueRoutes(
+      app,
+      {
+        episodeStore,
+        handles,
+        now: () => now,
+        sourceReader: {
+          async read(input) {
+            readCalls.push(input);
+            const sourceState = sourceStates.get(input.anchor);
+            if (sourceState instanceof Error) throw sourceState;
+            if (sourceState) return sourceState;
+            if (input.anchor.startsWith('taste-vignette:')) {
+              return {
+                status: 'ok',
+                payload: {
+                  triggerKey: 'ELI5',
+                  applicationContract: {
+                    v: 1,
+                    tool: 'cat_cafe_create_rich_block',
+                    requiredRichBlockKind: 'html_widget',
+                    plainMarkdownSatisfies: false,
+                  },
+                  vignette: { quotes: ['approved Taste'], scene: 'Render an HTML explanation.' },
                 },
-                vignette: { quotes: ['approved Taste'], scene: 'Render an HTML explanation.' },
-              },
-            };
-          }
-          if (input.anchor.startsWith('owned-seed:')) {
-            const [, , seedId] = input.anchor.split(':');
+              };
+            }
+            if (input.anchor.startsWith('owned-seed:')) {
+              const [, , seedId] = input.anchor.split(':');
+              return {
+                status: 'ok',
+                payload: {
+                  seedId,
+                  claim: 'private seed body',
+                  sourceKind: 'originated',
+                  sourceRunId: 'dreamrun-source',
+                  sourceRevision: input.expectedRevision,
+                  authority: 'producing_cat_private_hypothesis',
+                  allowedUse: 'present_loop_private_intent_or_silence',
+                },
+              };
+            }
+            const invalidationReason = {
+              'person:corrected': 'source_corrected',
+              'person:forgotten': 'source_forgotten',
+              'person:deleted': 'source_forgotten',
+              'person:superseded': 'superseded',
+              'person:private': 'scope_revoked',
+            }[input.anchor];
+            if (invalidationReason) return { status: 'not_available', invalidationReason };
             return {
               status: 'ok',
-              payload: {
-                seedId,
-                claim: 'private seed body',
-                sourceKind: 'originated',
-                sourceRunId: 'dreamrun-source',
-                sourceRevision: input.expectedRevision,
-                authority: 'producing_cat_private_hypothesis',
-                allowedUse: 'present_loop_private_intent_or_silence',
-              },
+              payload: { kind: input.family, anchor: input.anchor, body: 'canonical owner-visible source' },
             };
-          }
-          const invalidationReason = {
-            'person:corrected': 'source_corrected',
-            'person:forgotten': 'source_forgotten',
-            'person:deleted': 'source_forgotten',
-            'person:superseded': 'superseded',
-            'person:private': 'scope_revoked',
-          }[input.anchor];
-          if (invalidationReason) return { status: 'not_available', invalidationReason };
-          return {
-            status: 'ok',
-            payload: { kind: input.family, anchor: input.anchor, body: 'canonical owner-visible source' },
-          };
+          },
+        },
+        applicationEvidence: {
+          hasRichBlock({ kind }) {
+            return richBlockKinds.has(kind);
+          },
+          hasOwnedSeedIntent(input) {
+            return ownedSeedApplications.has(
+              [input.ownerUserId, input.catId, input.invocationId, input.seedId].join('\0'),
+            );
+          },
         },
       },
-      applicationEvidence: {
-        hasRichBlock({ kind }) {
-          return richBlockKinds.has(kind);
-        },
-        hasOwnedSeedIntent(input) {
-          return ownedSeedApplications.has(
-            [input.ownerUserId, input.catId, input.invocationId, input.seedId].join('\0'),
-          );
-        },
+      async (kind, _request, reply) => {
+        pluginCalls.push(kind);
+        return reply.code(503).send({ error: 'memory_unavailable' });
       },
-    });
+    );
     await app.ready();
   });
 
   afterEach(async () => {
     await app.close();
     db.close();
+  });
+
+  it('uses the plugin for new preparation and plugin handles with no legacy retry', async () => {
+    const cases = [
+      ['prepare', { activity: 'html', query: 'example' }],
+      ['drill', { handle: 'mchp1.test', requestId: 'r-drill' }],
+      ['outcome', { handle: 'mchp1.test', requestId: 'r-outcome', outcome: 'dismissed' }],
+    ];
+    for (const [kind, payload] of cases) {
+      const response = await app.inject({ method: 'POST', url: '/api/callbacks/memory-cues/' + kind, payload });
+      assert.equal(response.statusCode, 503);
+    }
+    assert.deepEqual(pluginCalls, ['prepare', 'drill', 'outcome']);
+    assert.deepEqual(readCalls, []);
   });
 
   function coordinate(overrides = {}) {

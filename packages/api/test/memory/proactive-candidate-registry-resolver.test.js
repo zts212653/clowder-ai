@@ -3,19 +3,6 @@ import { describe, it } from 'node:test';
 
 const ownerUserId = 'owner-1';
 
-function entityProposal(overrides = {}) {
-  return {
-    proposalId: 'entity-proposal-1',
-    status: 'pending',
-    canonicalName: 'Alden',
-    aliases: ['Alden K.'],
-    visibilityScope: 'workspace',
-    ownerUserId,
-    createdAt: 10,
-    ...overrides,
-  };
-}
-
 function personCandidate(overrides = {}) {
   return {
     candidateId: 'person_candidate_alden',
@@ -33,10 +20,7 @@ function deps(overrides = {}) {
     entityRegistry: {
       resolveExactAlias: () => [],
     },
-    entityProposalStore: {
-      listPending: () => [],
-      listSettledByUser: () => [],
-    },
+    findEntityProposal: async () => null,
     personMemoryStore: {
       resolveActivePersonByAlias: async () => ({ status: 'not_available' }),
       resolvePendingCandidateBySubject: async () => null,
@@ -208,12 +192,9 @@ describe('ProactiveCandidateRegistryResolver', () => {
     );
     const f260 = new ProactiveCandidateRegistryResolver(
       deps({
-        entityProposalStore: {
-          listPending: () => [
-            entityProposal({ proposalId: 'entity-proposal-short', canonicalName: 'Al', aliases: [] }),
-            entityProposal({ proposalId: 'entity-proposal-alden' }),
-          ],
-          listSettledByUser: () => [],
+        async findEntityProposal(owner, phrase, status) {
+          assert.deepEqual([owner, phrase, status], [ownerUserId, 'ＡＬＤＥＮ', 'pending']);
+          return 'entity-proposal-alden';
         },
       }),
     );
@@ -245,14 +226,9 @@ describe('ProactiveCandidateRegistryResolver', () => {
     );
     const f260 = new ProactiveCandidateRegistryResolver(
       deps({
-        entityProposalStore: {
-          listPending: () => [],
-          listSettledByUser: () => [
-            entityProposal({
-              proposalId: 'entity-proposal-rejected',
-              status: 'rejected',
-            }),
-          ],
+        async findEntityProposal(owner, phrase, status) {
+          assert.deepEqual([owner, phrase], [ownerUserId, 'Alden']);
+          return status === 'rejected' ? 'entity-proposal-rejected' : null;
         },
       }),
     );
@@ -291,11 +267,8 @@ describe('ProactiveCandidateRegistryResolver', () => {
 
     const unavailable = new ProactiveCandidateRegistryResolver(
       deps({
-        entityProposalStore: {
-          listPending: () => {
-            throw new Error('producer unavailable');
-          },
-          listSettledByUser: () => [],
+        async findEntityProposal() {
+          throw new Error('producer unavailable');
         },
       }),
     );

@@ -18,6 +18,7 @@ const hasSourceStagingContent = existsSync(
 
 import { afterEach, before, beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
 import {
   ACTIVE_WORK_CONTEXT_DECISION,
   COMPACTION_CONTINUATION_TRIGGER,
@@ -25,6 +26,7 @@ import {
 import { agentServiceGeneration } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 import { openCodeDirectMcpContract } from './helpers/direct-mcp-contract.js';
 import { declareKnownHostSessionFixture } from './helpers/known-host-session-fixture.js';
 
@@ -7340,34 +7342,107 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(sessionRecordCreated, true, 'should create SessionRecord when sessionChain enabled');
   });
 
-  it('F317 Live follow-ups retain the accepted output fence and exact rejected receipts without repeating bootstrap nudges', async () => {
-    const activeRecord = {
-      id: 'sr-live-input',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-live-input',
+  function lifecycleDeliveryFixture(threadId, validate = () => true) {
+    const registry = new LifecycleHookRegistry();
+    const ending = Promise.withResolvers();
+    const validations = [];
+    const text = '[admitted fixture]knowledge source[/admitted fixture]';
+    const source = {
+      id: 'source',
+      threadId,
       userId: 'u1',
+      from: { kind: 'user', userId: 'u1' },
+      content: 'User source',
+      timestamp: 1,
+      mentions: [],
     };
-    const durable = [];
-    let confirmations = 0;
-    const prepared = (body, injectionDecision) => ({
-      v: 1,
-      message: { body, ...(injectionDecision ? { injectionDecision } : {}) },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
+    const content = {
+      fragments: [{ id: 'fragment', tier: 'hint', text, presentationKey: 'source-revision' }],
+      receipts: [{ hookId: 'fragment', opaqueRef: 'receipt' }],
+    };
+    const controller = new AbortController();
+    registry.register(
+      { pluginId: 'dev.fixture.lifecycle-delivery', pluginInstanceId: 'fixture-instance' },
+      [
+        { type: 'lifecycle-hook', id: 'init', hook: 'turn.init', method: 'fixture.init' },
+        { type: 'lifecycle-hook', id: 'ended', hook: 'turn.ended', method: 'fixture.ended' },
+      ],
+      async (_instanceId, method, input) => {
+        if (method === 'fixture.ended') {
+          ending.resolve(input.deliveredReceipts);
+          return;
+        }
+        const validation = input.turnSignals?.lifecycleValidation;
+        if (!validation) return content;
+        validations.push(validation.fragments);
+        return validate() ? content : { fragments: [] };
+      },
+      controller.signal,
+    );
+    const active = { id: 'sr-lifecycle-delivery', seq: 0, status: 'active', catId: 'opus', threadId, userId: 'u1' };
+    return {
+      deps: {
+        ...makeDeps(),
+        turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
+        messageStore: { getById: async (id) => (id === source.id ? source : null) },
+        sessionChainStore: {
+          getChain: async () => [active],
+          getActive: async () => active,
+          get: async () => active,
+          create: async () => active,
+          update: async () => active,
+        },
+      },
+      params: {
+        catId: 'opus',
+        prompt: 'test',
+        userId: 'u1',
+        threadId,
+        isLastCat: true,
+        ownerAuthProvenance: 'strict',
+        executionCausal: { triggerMessageId: source.id },
+      },
+      durable: [],
+      text,
+      validations,
+      validateRef: [{ id: 'fragment', presentationKey: 'source-revision', opaqueRefs: ['receipt'] }],
+      receipts: content.receipts,
+      ending,
+    };
+  }
+
+  const lifecycleRequest = (body, boundaryReason) => ({
+    v: 1,
+    ...(boundaryReason ? { boundaryReason } : {}),
+    message: { body },
+    nativeInstructions: [],
+    runtime: { provider: 'openai', carrier: 'app_server' },
+    tools: { finalSurface: 'unknown' },
+    providerNativeVisibility: 'unknown',
+  });
+
+  function captureLifecycleGenerations(fixture) {
+    return {
+      appendEvent() {},
+      appendDurableEvent: async (_session, event) => {
+        fixture.durable.push(event);
+      },
+      keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
+    };
+  }
+
+  it('F317 Live follow-ups retain the accepted output fence and exact rejected receipts without repeating bootstrap contributions', async () => {
+    const fixture = lifecycleDeliveryFixture('thread-live-input');
     const service = {
       l0CompilerFn: dummyL0CompilerFn,
       async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
+        assert.ok(prompt.includes(fixture.text));
+        await options.beforeProviderLaunch(lifecycleRequest(prompt));
         yield { type: 'text', catId: 'opus', content: 'bootstrap accepted', timestamp: Date.now() };
         for (const outcome of ['rejected', 'accepted', 'cancelled', 'accepted']) {
-          const request = await options.beforeProviderLaunch(
-            prepared('follow-up without nudge', 'app_server_live_typed_input'),
-          );
+          const prepared = lifecycleRequest('follow-up without bootstrap contribution');
+          prepared.message.injectionDecision = 'app_server_live_typed_input';
+          const request = await options.beforeProviderLaunch(prepared);
           await options.onLiveInputOutcome({
             request,
             outcome,
@@ -7380,47 +7455,8 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     };
     const messages = await collect(
       invokeSingleCat(
-        {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
-          transcriptWriter: {
-            appendEvent() {},
-            appendDurableEvent: async (_session, event) => {
-              durable.push(event);
-            },
-            keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
-          },
-        },
-        {
-          catId: 'opus',
-          service,
-          prompt: 'test',
-          userId: 'u1',
-          threadId: activeRecord.threadId,
-          isLastCat: true,
-          liveCompanion: {},
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
-            },
-          },
-        },
+        { ...fixture.deps, transcriptWriter: captureLifecycleGenerations(fixture) },
+        { ...fixture.params, service, liveCompanion: {} },
       ),
     );
     assert.equal(
@@ -7428,9 +7464,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       5,
       JSON.stringify(messages.filter((message) => message.type === 'error')),
     );
-    assert.equal(confirmations, 1, 'bootstrap nudge is confirmed once, never invented in a follow-up');
+    assert.deepEqual(fixture.validations, [fixture.validateRef]);
+    assert.deepEqual(await fixture.ending.promise, fixture.receipts);
     assert.deepEqual(
-      durable
+      fixture.durable
         .filter((event) => event.type === 'request_generation_terminal')
         .map((event) => [event.generationOrdinal, event.outcome]),
       [
@@ -7444,40 +7481,20 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   });
 
   for (const contextOnly of ['capacity recovery', 'native compaction']) {
-    it(`${contextOnly} skips already-delivered nudges and records the exact continuation`, async () => {
-      // A capacity-recovery request carries an empty body by design (turn/start
-      // sends input: []), so it can never contain the nudge promptContext. Before
-      // the dedicated boundary, recovery generations were tagged provider_fallback
-      // and died on entity_nudge_prepared_prompt_not_exact — the exact failure
-      // seen live on invocation 0d676739-4949-4b8c-8fa4-afd362b90110.
-      const activeRecord = {
-        id: 'sr-capacity-recovery-nudge',
-        seq: 0,
-        status: 'active',
-        catId: 'opus',
-        threadId: 'thread-capacity-recovery-nudge',
-        userId: 'u1',
-      };
-      const durable = [];
-      let confirmations = 0;
-      const prepared = (body, boundaryReason) => ({
-        v: 1,
-        ...(boundaryReason ? { boundaryReason } : {}),
-        message: { body },
-        nativeInstructions: [],
-        runtime: { provider: 'openai', carrier: 'app_server' },
-        tools: { finalSurface: 'unknown' },
-        providerNativeVisibility: 'unknown',
-      });
+    it(`${contextOnly} skips already-delivered contributions and records the exact continuation`, async () => {
+      const fixture = lifecycleDeliveryFixture('thread-capacity-recovery-nudge');
+      const reason = contextOnly === 'capacity recovery' ? 'provider_capacity_recovery' : 'provider_continuation';
       const service = {
         l0CompilerFn: dummyL0CompilerFn,
         async *invoke(prompt, options) {
-          await options.beforeProviderLaunch(prepared(prompt));
+          assert.ok(prompt.includes(fixture.text));
+          await options.beforeProviderLaunch(lifecycleRequest(prompt));
+          yield { type: 'text', catId: 'opus', content: 'bootstrap accepted', timestamp: Date.now() };
           const continuation =
-            contextOnly === 'capacity recovery'
-              ? prepared('', 'provider_capacity_recovery')
+            reason === 'provider_capacity_recovery'
+              ? lifecycleRequest('', reason)
               : {
-                  ...prepared(COMPACTION_CONTINUATION_TRIGGER, 'provider_continuation'),
+                  ...lifecycleRequest(COMPACTION_CONTINUATION_TRIGGER, reason),
                   message: {
                     body: COMPACTION_CONTINUATION_TRIGGER,
                     injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
@@ -7486,7 +7503,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
                     {
                       body: 'Fixture active work context',
                       injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
-                      sourceRefs: [{ owner: 'message', ref: activeRecord.threadId + ':source' }],
+                      sourceRefs: [{ owner: 'message', ref: fixture.params.threadId + ':source' }],
                     },
                   ],
                 };
@@ -7497,217 +7514,76 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       };
       const messages = await collect(
         invokeSingleCat(
-          {
-            ...makeDeps(),
-            sessionChainStore: {
-              getChain: async () => [activeRecord],
-              getActive: async () => activeRecord,
-              get: async () => activeRecord,
-              create: async () => activeRecord,
-              update: async () => activeRecord,
-            },
-            transcriptWriter: {
-              appendEvent() {},
-              appendDurableEvent: async (_session, event) => {
-                durable.push(event);
-              },
-              keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
-            },
-          },
-          {
-            catId: 'opus',
-            service,
-            prompt: 'test',
-            userId: 'u1',
-            threadId: activeRecord.threadId,
-            isLastCat: true,
-            entityNudgePresentation: {
-              sourceMessageId: 'source',
-              candidates: {},
-              service: {
-                preparePresentation: () => ({
-                  result: { nudges: [] },
-                  renderedNudges: [{}],
-                  isCurrent: () => true,
-                  promptContext: '[entity-nudge]known source[/entity-nudge]',
-                  confirmAssembled: () => {
-                    confirmations++;
-                  },
-                }),
-              },
-            },
-          },
+          { ...fixture.deps, transcriptWriter: captureLifecycleGenerations(fixture) },
+          { ...fixture.params, service },
         ),
       );
       assert.equal(
         messages.some((message) => message.type === 'error'),
         false,
-        JSON.stringify(messages.filter((message) => message.type === 'error')),
       );
-      assert.equal(confirmations, 1, 'the recovery generation must not re-confirm an already-delivered nudge');
-      const firstTerminal = durable.find((event) => event.type === 'request_generation_terminal');
-      assert.equal(
-        firstTerminal?.reason,
-        contextOnly === 'capacity recovery' ? 'provider_capacity_recovery' : 'provider_continuation',
-        'the previous generation records the actual context-only continuation boundary',
-      );
+      assert.deepEqual(fixture.validations, [fixture.validateRef]);
+      assert.deepEqual(await fixture.ending.promise, fixture.receipts);
+      const terminal = fixture.durable.find((event) => event.type === 'request_generation_terminal');
+      assert.equal(terminal?.reason, reason);
     });
   }
 
-  it('non-recovery prepared requests that drop the entity nudge stay fail-closed', async () => {
-    // The exemption is scoped to provider_capacity_recovery only: Claude carrier
-    // fallback reuses provider_fallback and may still carry a real body, so a
-    // fallback generation that drops the nudge must keep failing closed.
-    const activeRecord = {
-      id: 'sr-fallback-nudge-strict',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-fallback-nudge-strict',
-      userId: 'u1',
-    };
-    let confirmations = 0;
-    const prepared = (body, boundaryReason) => ({
-      v: 1,
-      ...(boundaryReason ? { boundaryReason } : {}),
-      message: { body },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
+  for (const [title, reason] of [
+    ['non-recovery prepared requests that drop a contribution stay fail-closed', 'provider_fallback'],
+    [
+      'a capacity-recovery label on a non-empty body that drops a contribution stays fail-closed',
+      'provider_capacity_recovery',
+    ],
+  ]) {
+    it(title, async () => {
+      const fixture = lifecycleDeliveryFixture('thread-fallback-nudge-strict');
+      const service = {
+        l0CompilerFn: dummyL0CompilerFn,
+        async *invoke(prompt, options) {
+          await options.beforeProviderLaunch(lifecycleRequest(prompt));
+          await options.beforeProviderLaunch(lifecycleRequest('ordinary body without the contribution', reason));
+          yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
+          yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+        },
+      };
+      const messages = await collect(invokeSingleCat(fixture.deps, { ...fixture.params, service }));
+      assert.match(
+        messages.find((message) => message.type === 'error')?.error ?? '',
+        /lifecycle_contribution_prepared_prompt_not_exact/,
+      );
+      assert.equal(
+        messages.some((message) => message.type === 'text'),
+        false,
+      );
+      assert.deepEqual(fixture.validations, [fixture.validateRef]);
+      assert.deepEqual(await fixture.ending.promise, []);
     });
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
-        await options.beforeProviderLaunch(prepared('fallback body without the nudge', 'provider_fallback'));
-        yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
-        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
-      },
-    };
-    const messages = await collect(
-      invokeSingleCat(
-        {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
-        },
-        {
-          catId: 'opus',
-          service,
-          prompt: 'test',
-          userId: 'u1',
-          threadId: activeRecord.threadId,
-          isLastCat: true,
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
-            },
-          },
-        },
-      ),
-    );
-    const error = messages.find((message) => message.type === 'error');
-    assert.match(error?.error ?? '', /entity_nudge_prepared_prompt_not_exact/);
-    assert.equal(
-      messages.some((message) => message.type === 'text' && message.content === 'must not escape'),
-      false,
-    );
-    assert.equal(confirmations, 1, 'only the exact first generation may be confirmed');
-  });
+  }
 
-  it('a capacity-recovery label on a non-empty body that drops the nudge stays fail-closed', async () => {
-    // The exemption covers the empty-body recovery shape only. A carrier that
-    // misuses provider_capacity_recovery on a real body must fall back to the
-    // strict check instead of inheriting the skip.
-    const activeRecord = {
-      id: 'sr-mislabeled-recovery-nudge',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-mislabeled-recovery-nudge',
-      userId: 'u1',
-    };
-    let confirmations = 0;
-    const prepared = (body, boundaryReason) => ({
-      v: 1,
-      ...(boundaryReason ? { boundaryReason } : {}),
-      message: { body },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
+  it('rebuilds the primary request after its contributed source is withdrawn before delivery', async () => {
+    const fixture = lifecycleDeliveryFixture('thread-withdrawn-lifecycle', () => false);
+    const preparedPrompts = [];
     const service = {
       l0CompilerFn: dummyL0CompilerFn,
       async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
-        await options.beforeProviderLaunch(
-          prepared('mislabeled recovery body without the nudge', 'provider_capacity_recovery'),
-        );
-        yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
+        preparedPrompts.push(prompt);
+        await options.beforeProviderLaunch(lifecycleRequest(prompt));
+        yield { type: 'text', catId: 'opus', content: 'recovered without the withdrawn source', timestamp: Date.now() };
         yield { type: 'done', catId: 'opus', timestamp: Date.now() };
       },
     };
-    const messages = await collect(
-      invokeSingleCat(
-        {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
-        },
-        {
-          catId: 'opus',
-          service,
-          prompt: 'test',
-          userId: 'u1',
-          threadId: activeRecord.threadId,
-          isLastCat: true,
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
-            },
-          },
-        },
-      ),
-    );
-    const error = messages.find((message) => message.type === 'error');
-    assert.match(error?.error ?? '', /entity_nudge_prepared_prompt_not_exact/);
+    const messages = await collect(invokeSingleCat(fixture.deps, { ...fixture.params, service }));
     assert.equal(
-      messages.some((message) => message.type === 'text' && message.content === 'must not escape'),
+      messages.some((message) => message.type === 'error'),
       false,
     );
-    assert.equal(confirmations, 1, 'only the exact first generation may be confirmed');
+    assert.equal(messages.filter((message) => message.type === 'text').length, 1);
+    assert.equal(preparedPrompts.length, 2);
+    assert.ok(preparedPrompts[0].includes(fixture.text));
+    assert.ok(!preparedPrompts[1].includes(fixture.text));
+    assert.deepEqual(fixture.validations, [fixture.validateRef]);
+    assert.deepEqual(await fixture.ending.promise, []);
   });
 
   it('F299 rejects substantive output when a provider bypasses the durable request-generation fence', async () => {
@@ -10925,7 +10801,9 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
 
   it('F325 freezes native L0 independently from resumed dynamic context and preserves tool policy', async (t) => {
     const { renderFrozenL0Input } = await import('@cat-cafe/shared/l0-input');
-    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
+    const { prepareInvocationExecutionBinding } = await import(
+      '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
+    );
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { toolExecutionPolicyDenial } = await import(
       '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js'
@@ -10933,10 +10811,20 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     const workspace = await realpath(await mkdtemp(join(tmpdir(), 'f325-native-route-l0-')));
     t.after(() => rm(workspace, { recursive: true, force: true }));
     const identity = 'F325-CANONICAL-NATIVE-L0';
-    const profileRepository = new FileProfileRepository({ dataDir: workspace });
-    const capsule = profileRepository.capsulePath('user1');
-    await mkdir(dirname(capsule), { recursive: true });
-    await writeFile(capsule, identity);
+    const reference = 'F325-REFERENCE-DIRECTORY-ONLY';
+    const hooks = new LifecycleHookRegistry();
+    const lifecycle = new AbortController();
+    hooks.register(
+      { pluginId: 'dev.fixture.opening', pluginInstanceId: 'opening-instance' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [
+          { id: 'identity', section: 'identity_context', text: identity, fingerprint: 'stable-identity' },
+          { id: 'references', section: 'reference_directory', text: reference, fingerprint: 'stable-references' },
+        ],
+      }),
+      lifecycle.signal,
+    );
     const dynamicPack = 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0';
     const nativeId = 'f325-native-route-session';
     const nativeEpochStore = new InMemoryContextEpochStore();
@@ -10963,12 +10851,18 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       }),
       async *invokeWithContinuityPreflight(preflight, options) {
         const { sessionId, frozenL0Input, toolExecutionPolicy } = options;
-        calls.push({ sessionId, l0: renderFrozenL0Input(frozenL0Input), toolExecutionPolicy });
         const runtimeSessionId = sessionId ?? nativeId;
-        await preflight.settle({
+        const input = await preflight.settle({
           evidence: sessionId
             ? { kind: 'resumed', requestedRuntimeSessionId: sessionId, runtimeSessionId }
             : { kind: 'started', runtimeSessionId },
+        });
+        calls.push({
+          sessionId,
+          l0: renderFrozenL0Input(frozenL0Input),
+          l0Digest: frozenL0Input.inputDigest,
+          prompt: input.prompt,
+          toolExecutionPolicy,
         });
         yield {
           type: 'session_init',
@@ -10999,8 +10893,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         get: async () => ({ projectPath: workspace, createdBy: 'user1' }),
         updateParticipantActivity: async () => {},
       },
-      profileRepository,
-      readOpeningCapsule: async (userId) => profileRepository.readCapsule(userId)?.content ?? null,
+      turnLifecycleHooks: new HostTurnLifecycleHooks(
+        hooks,
+        ({ ownerUserId, threadId }) => ownerUserId === 'user1' && threadId === 'thread-native-route-l0',
+      ),
     };
     let storedSession;
     deps.sessionManager = {
@@ -11015,6 +10911,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       service,
       prompt: 'Read the current task.',
       userId: 'user1',
+      ownerAuthProvenance: 'strict',
       threadId: 'thread-native-route-l0',
       isLastCat: true,
       toolExecutionPolicy: { mode: 'read_only' },
@@ -11034,8 +10931,17 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       calls.map(({ sessionId }) => sessionId),
       [undefined, nativeId],
     );
-    for (const { l0, toolExecutionPolicy } of calls) {
+    assert.ok(calls[0].prompt.includes(reference));
+    assert.equal(calls[0].l0Digest, calls[1].l0Digest);
+    const compatible = await prepareInvocationExecutionBinding(deps, {
+      ...params,
+      ownerAuthProvenance: 'compatibility_fallback',
+    });
+    assert.ok(!renderFrozenL0Input(compatible.frozenL0Input).includes(identity));
+    for (const { l0, prompt, toolExecutionPolicy } of calls) {
       assert.ok(l0.includes(identity));
+      assert.ok(!l0.includes(reference));
+      assert.ok(!prompt.includes(identity));
       assert.ok(!l0.includes(dynamicPack));
       assert.deepEqual(toolExecutionPolicy, { mode: 'read_only' });
     }

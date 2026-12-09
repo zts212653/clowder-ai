@@ -21,9 +21,11 @@ import { sessionImplementationKey } from '../cats/services/agents/session-contra
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
 import type { AgentServiceOptions } from '../cats/services/types.js';
 import { resolveRuntimeMemberSessionRef } from '../plugin/declared/agent-adapter-official-clients.js';
-import { lunaReadOnlyToolPolicy } from './curation/LunaNativeRun.js';
+import type { DetachedMemberRunProfile } from '../plugin/member-sessions/detached/detached-runs.js';
+import { lunaReadOnlyToolPolicy, runLunaNative } from './curation/LunaNativeRun.js';
 import { invokeLunaPlugin, type LunaPluginExecution } from './curation/LunaPluginExecution.js';
 import type { CurationProvider } from './LunaCurationClient.js';
+import { LUNA_CURATION_PROMPT_VERSION } from './luna-curation-prompt.js';
 
 export function resolveRuntimeCurationProvider(
   projectRoot: string,
@@ -32,15 +34,27 @@ export function resolveRuntimeCurationProvider(
   background?: LunaPluginExecution,
   readOpeningCapsule?: CurationProvider['readOpeningCapsule'],
 ): CurationProvider {
+  return resolveDetachedNativeProvider(projectRoot, catId, agents, background, readOpeningCapsule, async () => {
+    const preference = readCurationPreference(projectRoot, process.env, readUserPreferencesStrict);
+    if (!preference.enabled || preference.curatorCatId !== catId) throw new Error('curation_member_binding_changed');
+  });
+}
+
+function resolveDetachedNativeProvider(
+  projectRoot: string,
+  catId: string,
+  agents: AgentRegistry,
+  background: LunaPluginExecution | undefined,
+  readOpeningCapsule: CurationProvider['readOpeningCapsule'],
+  assertAuthority: () => Promise<void>,
+): CurationProvider {
   const { registered, service } = registeredCurator(catId, agents);
   if (!background) throw new Error('curation_background_session_unavailable');
   const binding = resolveCurationBinding(projectRoot, catId, true);
   const frozenRole = structuredClone(binding.catConfig);
   const assertBindingCurrent = async () => {
-    const preference = readCurationPreference(projectRoot, process.env, readUserPreferencesStrict);
+    await assertAuthority();
     if (
-      !preference.enabled ||
-      preference.curatorCatId !== catId ||
       !isCatAvailable(catId) ||
       !isDeepStrictEqual(catRegistry.tryGet(catId)?.config, frozenRole) ||
       agents.get(catId) !== registered
@@ -58,6 +72,63 @@ export function resolveRuntimeCurationProvider(
     service: {
       invoke: (prompt, opts) =>
         invokeLunaPlugin(background, frozenRole.id, service, prompt, opts ?? {}, assertBindingCurrent),
+    },
+  };
+}
+
+/** Adapter for the existing approved read-only transport. The package owns selection and prompts. */
+export function createScheduledMemberProvider(options: {
+  readonly projectRoot: string;
+  readonly agents: AgentRegistry;
+  readonly executions: LunaPluginExecution['executions'];
+}): Omit<DetachedMemberRunProfile, 'schedules'> {
+  const { projectRoot, agents, executions } = options;
+  return {
+    async describe(catId) {
+      return {
+        modelLabel: catRegistry.tryGet(catId)?.config.displayName ?? catId,
+        available: canSelectLunaCurator(projectRoot, catId, agents),
+      };
+    },
+    resolve(ownerUserId, { threadId, catId }, assertCurrent) {
+      const provider = resolveDetachedNativeProvider(
+        projectRoot,
+        catId,
+        agents,
+        { purpose: 'summarize', ownerUserId, sourceThreadId: threadId, executions },
+        undefined,
+        assertCurrent,
+      );
+      const account = provider.accountIdentity ?? provider.options?.codexAccountLaunch?.accountRevision ?? 'legacy';
+      return {
+        identity: [catId, provider.model, account, LUNA_CURATION_PROMPT_VERSION, projectRoot].join(':'),
+        modelId: provider.model,
+        async run({ openingContext, ...draft }, signal) {
+          const { text, success, modelId, sessionId, usage } = await runLunaNative({
+            ...draft,
+            provider: { ...provider, readOpeningCapsule: async () => openingContext ?? null },
+            userId: ownerUserId,
+            workingDirectory: projectRoot,
+            signal,
+          });
+          return {
+            text,
+            success,
+            modelId,
+            ...(sessionId ? { sessionId } : {}),
+            ...(usage
+              ? {
+                  usage: {
+                    inputTokens: usage.inputTokens,
+                    outputTokens: usage.outputTokens,
+                    totalTokens: usage.totalTokens,
+                    cacheReadTokens: usage.cacheReadTokens,
+                  },
+                }
+              : {}),
+          };
+        },
+      };
     },
   };
 }

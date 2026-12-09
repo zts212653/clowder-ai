@@ -12,6 +12,7 @@ import type {
 } from '../src/domains/memory/interfaces.js';
 import { SqliteEvidenceStore } from '../src/domains/memory/SqliteEvidenceStore.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import type { MemorySearchSources } from '../src/routes/memory-search-types.js';
 import { createTasteBrowseFixture } from './helpers/taste-browse-fixture.js';
 
 let f: Awaited<ReturnType<typeof fixture>>;
@@ -72,6 +73,8 @@ async function fixture() {
     [];
   let pluginFailure = false;
   let embeddedDocumentsAvailable = false;
+  let tasteUnavailable = false;
+  const taste = createTasteBrowseFixture({ canonicalRoot: () => root, approvalLockKey: () => 'unused' });
   const searchSources = {
     canSearchEmbeddedProjectDocuments: () => embeddedDocumentsAvailable,
     searchProjectDocuments: async (
@@ -89,7 +92,13 @@ async function fixture() {
         degraded: false,
       };
     },
-    tasteBrowse: createTasteBrowseFixture({ canonicalRoot: () => root, approvalLockKey: () => 'unused' }),
+    tasteBrowse: {
+      search: ((owner, privateAccess, input, scope) => {
+        if (tasteUnavailable) throw new Error('memory_unavailable');
+        assert.ok(scope.signal instanceof AbortSignal);
+        return taste.search(owner, privateAccess, input);
+      }) satisfies NonNullable<MemorySearchSources['tasteBrowse']>['search'],
+    },
     messageSearchService: {
       search: async (_input: unknown, principal: { userId: string }) => {
         calls.push({ owner: principal.userId });
@@ -150,6 +159,9 @@ async function fixture() {
         url: `/api/memory/search${query}`,
         headers: { 'x-test-session': 'owner' },
       }),
+    failTaste: () => {
+      tasteUnavailable = true;
+    },
     failDocs: () => {
       documentFailure = true;
     },
@@ -343,6 +355,21 @@ test('remote document readers reject resolved Taste namespaces and preserve ordi
   assert.equal(publicDetail.statusCode, 200);
   assert.match(publicDetail.json().content, /真实文档原文/);
   console.log(JSON.stringify({ resolvedTasteGuard: { sources: sources.length, caseInsensitive } }));
+});
+
+test('an unavailable Taste plugin keeps mixed search and returns no fabricated empty matches', async () => {
+  f.failTaste();
+  const mixed = await f.get();
+  assert.equal(mixed.statusCode, 200);
+  const result = mixed.json();
+  assert.equal(result.readStatus, 'partial');
+  assert.deepEqual(result.groups[0], { type: 'memory', status: 'unavailable', results: [], hasMore: false });
+  assert.equal(result.groups[1].status, 'ready');
+  assert.equal(result.groups[2].status, 'partial');
+
+  const taste = await f.get('?q=搜索&type=memory');
+  assert.equal(taste.statusCode, 200);
+  assert.equal(taste.json().readStatus, 'unavailable');
 });
 
 test('one unavailable source preserves the other sources and cannot claim a verified empty search', async () => {

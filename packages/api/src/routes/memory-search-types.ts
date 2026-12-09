@@ -1,7 +1,7 @@
 import type { CollectionManifest, IEvidenceStore, SearchOptions } from '../domains/memory/interfaces.js';
-import type { MessageSearchService } from '../domains/memory/MessageSearchService.js';
 import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { createTasteBrowseProvider } from '../domains/plugin/host-surface/memory/taste-browse-provider.js';
+import type { MessageSearchReader } from './memory/message-search-provider.js';
 
 export type MemorySearchType = 'memory' | 'documents' | 'conversations';
 export interface MemorySearchQuery {
@@ -11,15 +11,17 @@ export interface MemorySearchQuery {
   limit: number;
 }
 export interface MemorySearchSources {
+  pageDocumentsProvider?: Pick<MemoryPluginHost, 'attempt'>;
   searchProjectDocuments?: MemoryPluginHost['searchDocuments'];
+  readLibrary?: ReturnType<typeof import('./memory/library-read-provider.js').libraryReadProvider>;
   canSearchEmbeddedProjectDocuments?: () => boolean;
-  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'list'>;
-  messageSearchService?: Pick<MessageSearchService, 'search'>;
+  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'search'>;
+  messageSearchService?: MessageSearchReader;
 }
 export interface MemorySearchOptions extends MemorySearchSources {
   ownerUserId: string;
-  catalog: { list(): CollectionManifest[] };
-  stores: ReadonlyMap<string, IEvidenceStore>;
+  catalog?: { list(): CollectionManifest[] };
+  stores?: ReadonlyMap<string, IEvidenceStore>;
 }
 export interface MemorySearchResult {
   id: string;

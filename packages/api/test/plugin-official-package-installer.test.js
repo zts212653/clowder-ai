@@ -10,7 +10,7 @@ import {
   HostInventoryControlPlane,
   MemoryPluginInventoryStore,
   OfficialPluginPackageInstaller,
-  PLUGIN_CONTRACT_PACKAGE_VERSION,
+  PLUGIN_MANIFEST_CONTRACT_MAX_VERSION,
   packageDirectoryName,
 } from '../dist/domains/plugin/index.js';
 import {
@@ -54,7 +54,7 @@ test('installs only the exact catalog artifact and admits schemas from those byt
 test('installs a package declaring the contract implemented by this Host', async () => {
   const packageManifest = manifest({
     // A plugin may explicitly require the protocol implemented by this build.
-    contractVersion: PLUGIN_CONTRACT_PACKAGE_VERSION,
+    contractVersion: PLUGIN_MANIFEST_CONTRACT_MAX_VERSION,
   });
   const archive = await packageArchive({ packageManifest });
   const entry = catalogEntry(archive.integrity);
@@ -62,7 +62,7 @@ test('installs a package declaring the contract implemented by this Host', async
 
   await installer.install(entry.catalogId, releaseFence(entry));
 
-  assert.equal((await store.snapshot()).packages[0].contractVersion, PLUGIN_CONTRACT_PACKAGE_VERSION);
+  assert.equal((await store.snapshot()).packages[0].contractVersion, PLUGIN_MANIFEST_CONTRACT_MAX_VERSION);
 });
 
 for (const contractVersion of [
@@ -89,7 +89,7 @@ for (const contractVersion of [
   });
 }
 
-for (const contractVersion of ['0.1.0-beta.12', '0.4.0-candidate.3', '0.4.0', '0.4.1']) {
+for (const contractVersion of ['0.1.0-beta.12', '0.4.0-candidate.4', '0.4.0', '0.4.1']) {
   test(`quarantines ${contractVersion} outside the Host supported contract range`, async () => {
     const packageManifest = manifest({ contractVersion });
     const archive = await packageArchive({ packageManifest });

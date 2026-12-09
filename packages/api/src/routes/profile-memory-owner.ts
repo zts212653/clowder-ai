@@ -1,6 +1,7 @@
 import {
   type ProfileMemoryOwnerAction,
   type ProfileMemoryOwnerEntry,
+  type ProfileMemoryProposalView,
   profileMemoryOwnerActionSchema,
 } from '@cat-cafe/shared';
 import {
@@ -9,25 +10,38 @@ import {
   relationshipPrimerRelativePath,
 } from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
-import type { ProfileMemoryEntry } from '@clowder-ai/plugin-memory-contract/profile';
-import type { FastifyPluginAsync } from 'fastify';
+import { type ProfileMemoryEntry, profileOwnerActionResultSchema } from '@clowder-ai/plugin-memory-contract/profile';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { clearL0CacheOwner } from '../domains/cats/services/agents/providers/l0-compiler.js';
 import type { IProfileUpdateProposalStore } from '../domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import type { ProfileMemoryLifecycleService } from '../domains/memory/profile/ProfileMemoryLifecycleService.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  callMemoryOwner,
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { createProfileMemoryProvider } from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { authorizeOwnerBrowserAction, ownerMemoryActionHttpStatus } from './owner-memory-browser-auth.js';
 import { readProfileMemoryProposals } from './profile-memory-proposals.js';
 import { type ProfileMemorySourceReaders, projectProfileMemorySource } from './profile-memory-source.js';
 
-export interface ProfileMemoryOwnerRoutesOptions {
+type ReadProfileProposals = (
+  owner: string,
+  targetPath: string,
+  assertCurrent: () => void,
+) => Promise<ProfileMemoryProposalView[]>;
+export type ProfileMemoryOwnerRoutesOptions = {
   ownerUserId: string;
   store: Pick<ReturnType<typeof createProfileMemoryProvider>, 'list' | 'get' | 'provenance' | 'usage'>;
   lifecycle?: Pick<ProfileMemoryLifecycleService, 'executeOwnerAction'>;
-  proposalStore: Pick<IProfileUpdateProposalStore, 'listByTarget'>;
+  ownerActionProvider?: Pick<MemoryPluginHost, 'attempt'>;
   sourceReaders: ProfileMemorySourceReaders;
-}
+} & (
+  | { readProposals: ReadProfileProposals; proposalStore?: never }
+  | { readProposals?: never; proposalStore: Pick<IProfileUpdateProposalStore, 'listByTarget'> }
+);
 
 export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRoutesOptions> = async (app, opts) => {
   app.setErrorHandler((error, _request, reply) => {
@@ -35,19 +49,27 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
     return reply.send(error);
   });
 
+  function proposalsFor(request: FastifyRequest, reply: FastifyReply, owner: string, targetPath: string) {
+    if (!opts.readProposals) return readProfileMemoryProposals(owner, targetPath, opts.proposalStore);
+    return opts.readProposals(owner, targetPath, () => {
+      if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile request closed');
+      request.assertSessionCurrent?.();
+    });
+  }
+
   app.get('/api/memory/profile', async (request, reply) => {
     const owner = authorizeRead(request, reply, opts.ownerUserId);
     if (!owner) return;
     const entries = await Promise.all(
       (await opts.store.list(owner)).map(async (entry) =>
-        projectEntry(entry, await readProfileMemoryProposals(owner, proposalTarget(entry), opts.proposalStore)),
+        projectEntry(entry, await proposalsFor(request, reply, owner, proposalTarget(entry))),
       ),
     );
     const capsuleSetup = entries.some((entry) => entry.id === 'capsule')
       ? undefined
       : {
           revision: profileRevisionOf(''),
-          proposals: await readProfileMemoryProposals(owner, PROFILE_CAPSULE_RELATIVE_PATH, opts.proposalStore),
+          proposals: await proposalsFor(request, reply, owner, PROFILE_CAPSULE_RELATIVE_PATH),
         };
     return { readStatus: 'ready', entries, ...(capsuleSetup ? { capsuleSetup } : {}) };
   });
@@ -61,7 +83,7 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
       const entry = await opts.store.get(owner, request.params.memoryId);
       if (!entry) return reply.status(404).send({ error: 'Profile memory not found' });
       if (entry.revision !== request.query.revision) return reply.status(409).send({ error: 'Revision changed' });
-      return projectEntry(entry, await readProfileMemoryProposals(owner, proposalTarget(entry), opts.proposalStore));
+      return projectEntry(entry, await proposalsFor(request, reply, owner, proposalTarget(entry)));
     },
   );
 
@@ -123,14 +145,33 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
       if (!authorizeOwnerBrowserAction(request)) return reply.status(403).send({ error: 'invalid_action' });
       const owner = resolveSessionUserId(request);
       if (!owner || owner !== opts.ownerUserId) return reply.status(403).send({ error: 'invalid_action' });
-      if (!opts.lifecycle) return reply.status(503).send({ error: 'mutation_unavailable' });
+      if (!opts.lifecycle && !opts.ownerActionProvider)
+        return reply.status(503).send({ error: 'mutation_unavailable' });
       const body = profileMemoryOwnerActionSchema.safeParse(request.body);
       if (!body.success) return reply.status(400).send({ error: 'invalid_request', details: body.error.issues });
       try {
-        const result = await opts.lifecycle.executeOwnerAction(owner, request.params.memoryId, body.data);
+        const result = opts.ownerActionProvider
+          ? await callMemoryOwner(
+              opts.ownerActionProvider,
+              { operation: 'profile.owner_action', input: { memoryId: request.params.memoryId, command: body.data } },
+              profileOwnerActionResultSchema,
+              owner,
+              {
+                privateOwnerAccess: true,
+                browserAuthority: 'confirmed',
+                assertCurrent: () => {
+                  if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile request closed');
+                  request.assertSessionCurrent?.();
+                },
+              },
+            )
+          : await opts.lifecycle!.executeOwnerAction(owner, request.params.memoryId, body.data);
+        if (opts.ownerActionProvider && (!('error' in result) || result.error === 'mutation_unavailable'))
+          clearL0CacheOwner(owner);
         if (!('error' in result)) return result;
         return reply.status(ownerMemoryActionHttpStatus(result.error)).send(result);
       } catch (error) {
+        if (error instanceof MemoryProviderCallError && error.effect !== 'not_started') clearL0CacheOwner(owner);
         request.log.warn({ err: error }, '[F321] Owner Profile mutation unavailable');
         return reply.status(503).send({ error: 'mutation_unavailable' });
       }

@@ -50,7 +50,7 @@ export interface MemoryCueRuntime {
   contextSourceAdmission?: ContextSourceAdmission;
   sourceReader: MemoryCueSourceReader;
   profileOpportunitySource: ProfileMemoryCueSource;
-  eventOpportunitySource: EventMemoryCueSource;
+  eventOpportunitySource?: EventMemoryCueSource;
   threadOverviewOpportunitySource?: ThreadOverviewMemoryCueSource;
 }
 
@@ -69,13 +69,13 @@ export function createMemoryCueRuntime(input: {
   contextSourceOpportunityStore?: ContextSourceOpportunityStore;
   contextSourceAuthorization?: Omit<ConstructorParameters<typeof ContextSourceAdmission>[0], 'store' | 'messages'>;
   episodeStore: MemoryCueEpisodeStore;
-  handles: MemoryCueDrillHandleService;
+  handles?: MemoryCueDrillHandleService;
   evidenceStore: Pick<IEvidenceStore, 'getByAnchor'>;
   messageStore: Pick<IMessageStore, 'getById'>;
-  eventStore: Pick<EventMemoryPort, 'listEvents' | 'getEvent'>;
+  eventStore?: Pick<EventMemoryPort, 'listEvents' | 'getEvent'>;
   entityRegistry: Pick<EntityRegistryStore, 'isCurrentVisibleRevision'>;
   personRecall?: PersonMemoryRecallService;
-  tasteRepository: TasteRepository;
+  tasteRepository?: TasteRepository;
   tasteLifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>;
   ownerUserId: string;
   profileRepository: import('../../cats/services/profile/ProfileRepository.js').FileProfileRepository;
@@ -87,7 +87,9 @@ export function createMemoryCueRuntime(input: {
     ? new PersonMemoryCueSource({ recall: input.personRecall, messageStore: input.messageStore })
     : null;
   const operationalSource = new CanonicalOperationalPrecedentCueSource(input.evidenceStore);
-  const tasteSource = new CanonicalTasteMemoryCueSource(input.tasteRepository, input.ownerUserId, input.tasteLifecycle);
+  const tasteSource = input.tasteRepository
+    ? new CanonicalTasteMemoryCueSource(input.tasteRepository, input.ownerUserId, input.tasteLifecycle)
+    : undefined;
   const primerSource = new PrimerMemoryCueSource(input.profileRepository);
   const contextProjectSource = input.contextProjectDiscovery
     ? new ContextProjectCueSource({
@@ -100,12 +102,14 @@ export function createMemoryCueRuntime(input: {
     repository: input.profileRepository,
     episodeStore: input.episodeStore,
   });
-  const eventSource = new EventMemoryCueSource({
-    ownerUserId: input.ownerUserId,
-    eventStore: input.eventStore,
-    messageStore: input.messageStore,
-    episodeStore: input.episodeStore,
-  });
+  const eventSource = input.eventStore
+    ? new EventMemoryCueSource({
+        ownerUserId: input.ownerUserId,
+        eventStore: input.eventStore,
+        messageStore: input.messageStore,
+        episodeStore: input.episodeStore,
+      })
+    : undefined;
   const decisionSource = new DecisionMemoryCueSource({
     projectDocsRoot: input.projectDocsRoot,
     ...(input.publishedProjectSource ? { publishedSource: input.publishedProjectSource } : {}),
@@ -122,9 +126,9 @@ export function createMemoryCueRuntime(input: {
   const registry = new MemoryCueResolverRegistry([
     new PersonEntityCueResolver(personSource ?? { resolve: async () => null }, input.entityRegistry),
     new OperationalPrecedentCueResolver(operationalSource),
-    new TasteCueResolver(tasteSource),
+    ...(tasteSource ? [new TasteCueResolver(tasteSource)] : []),
     new ProfileCueResolver(profileSource, primerSource),
-    new EventCueResolver(eventSource),
+    ...(eventSource ? [new EventCueResolver(eventSource)] : []),
     new DecisionCueResolver(decisionSource),
     new ProjectKnowledgeCueResolver(projectKnowledgeSource, contextProjectSource, input.messageStore),
     new CatOwnedSeedCueResolver(catOwnedSeedSource),
@@ -139,22 +143,24 @@ export function createMemoryCueRuntime(input: {
           store: input.contextSourceOpportunityStore,
         })
       : undefined;
-  const preparation = input.workPreparation
-    ? new WorkPreparationService({
-        authority: input.workPreparation.authority,
-        store: input.workPreparation.store,
-        episodes: input.episodeStore,
-        handles: input.handles,
-        logger: input.workPreparation.logger,
-        sources: new OwnerPreparationSources({
-          project: contextProjectSource,
-          messages: input.workPreparation.messages,
-          matters: input.matterDiscovery,
-          readMatterDrill: input.readMatterDrill,
-          taste: tasteSource,
-        }),
-      })
-    : undefined;
+  const { handles } = input;
+  const preparation =
+    input.workPreparation && handles && tasteSource
+      ? new WorkPreparationService({
+          authority: input.workPreparation.authority,
+          store: input.workPreparation.store,
+          episodes: input.episodeStore,
+          handles,
+          logger: input.workPreparation.logger,
+          sources: new OwnerPreparationSources({
+            project: contextProjectSource,
+            messages: input.workPreparation.messages,
+            matters: input.matterDiscovery,
+            readMatterDrill: input.readMatterDrill,
+            taste: tasteSource,
+          }),
+        })
+      : undefined;
   const runtime: MemoryCueRuntime = {
     ...(preparation ? { preparation } : {}),
     ...(contextSourceAdmission ? { contextSourceAdmission } : {}),
@@ -172,10 +178,13 @@ export function createMemoryCueRuntime(input: {
             confirmation.generationId,
           );
       },
-      createDrillHandle: (coordinate) => input.handles.issue(coordinate),
+      createDrillHandle: (coordinate) => {
+        if (!handles) throw new Error('Legacy cue handle issuance unavailable');
+        return handles.issue(coordinate);
+      },
     }),
     profileOpportunitySource: profileSource,
-    eventOpportunitySource: eventSource,
+    ...(eventSource ? { eventOpportunitySource: eventSource } : {}),
     ...(input.threadOverviewSource ? { threadOverviewOpportunitySource: input.threadOverviewSource } : {}),
     sourceReader: {
       async read(request) {
@@ -282,6 +291,7 @@ export function createMemoryCueRuntime(input: {
           });
         }
         if (request.family === 'event') {
+          if (!eventSource) return { status: 'not_available' as const };
           return eventSource.read({
             ownerUserId: request.scope.ownerUserId,
             threadId: request.scope.threadId,
@@ -300,6 +310,7 @@ export function createMemoryCueRuntime(input: {
             expectedRevision: request.expectedRevision,
           });
         }
+        if (!tasteSource) return { status: 'not_available' as const };
         return tasteSource.read({
           ownerUserId: request.scope.ownerUserId,
           anchor: request.anchor,

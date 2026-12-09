@@ -432,13 +432,6 @@
       "sites": ["packages/api/src/index.ts#initializeApi.dailyTimer"]
     },
     {
-      "id": "exempt:main.dirtyFlushTimer",
-      "owner": "packages/api/src/index.ts",
-      "state": "exempt",
-      "reason": "Flushes current memory-index dirty state; no recovery lifecycle.",
-      "sites": ["packages/api/src/index.ts#initializeApi.dirtyFlushTimer"]
-    },
-    {
       "id": "exempt:routes/audio-controller-lease.ts",
       "owner": "packages/api/src/routes/audio-controller-lease.ts",
       "state": "exempt",
@@ -501,6 +494,19 @@
       "storeAudit": [
         "packages/api/test/redis-invocation-owner-recovery.test.js",
         "packages/api/test/f1843-invocation-owner-health.test.js"
+      ]
+    },
+    {
+      "id": "message-admission-delivery",
+      "owner": "plugin-kernel",
+      "state": "indexed",
+      "reason": "The atomic Queue admission retains a scoped canonical message coordinate; due-index reads are bounded and acknowledge after activation-scoped delivery.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/lifecycle/message-admission-delivery.ts#createMessageAdmissionDelivery.timer"
+      ],
+      "storeAudit": [
+        "packages/api/test/domains/plugin/message-admission-delivery.test.js",
+        "packages/api/test/issue1292-queue-redis.test.js"
       ]
     },
     {

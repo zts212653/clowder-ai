@@ -1,3 +1,4 @@
+import type { ReflectionOutputRecord } from '@clowder-ai/plugin-memory-contract/governance';
 import type { FastifyInstance } from 'fastify';
 import type { DynamicTaskStore } from '../../infrastructure/scheduler/DynamicTaskStore.js';
 import type { TaskRunnerV2 } from '../../infrastructure/scheduler/TaskRunnerV2.js';
@@ -19,6 +20,7 @@ import {
   type ProactiveCanonicalMessageBroadcaster,
   ProactiveRelationshipService,
 } from './ProactiveRelationshipService.js';
+import type { F255PendingCueSink } from './private-seed-contract.js';
 import { DEFAULT_AWAKENED_LEASE_MS } from './store-config.js';
 
 interface TemplateRegistrar {
@@ -42,6 +44,7 @@ export interface BootstrapAutoDreamOptions {
   >;
   messageStore: Pick<IMessageStore, 'append' | 'getById' | 'getByIdempotencyKey' | 'getByThread'>;
   proactiveBroadcaster: ProactiveCanonicalMessageBroadcaster;
+  reflectionCueFeed?: ReflectionCueFeed;
   awakenedLeaseMs?: number;
 }
 
@@ -52,6 +55,7 @@ export interface BootstrapAutoDreamResult {
   catLifeSettingsService: CatLifeSettingsService;
   startupProactiveReconciliation: { reconciled: number; failed: number };
   startupLifeReconciliation: { reconciled: number; disabledOrphans: number; failed: number };
+  reconcileReflectionCues(catId: string): Promise<void>;
 }
 
 export async function bootstrapAutoDream(options: BootstrapAutoDreamOptions): Promise<BootstrapAutoDreamResult> {
@@ -69,11 +73,19 @@ export async function bootstrapAutoDream(options: BootstrapAutoDreamOptions): Pr
     broadcaster: options.proactiveBroadcaster,
   });
   const startupProactiveReconciliation = await proactiveRelationshipService.reconcilePending(ownerUserId);
+  const { reflectionCueFeed } = options;
+  const reconcileReflectionCues = async (catId: string) => {
+    if (!reflectionCueFeed) return;
+    await reconcileReflectionCueFeed(reflectionCueFeed, services.store, ownerUserId, catId).catch((error) => {
+      options.app.log.warn({ err: error, catId }, 'Auto-Dream reflection cues remain pending');
+    });
+  };
   const presentLoopService = new PresentLoopService(
     services.store,
     services.projector,
     ownerUserId,
     proactiveRelationshipService,
+    reconcileReflectionCues,
   );
   options.templateRegistry.register(createPresentLoopTemplate({ service: presentLoopService }));
   const catLifeSettingsService = new CatLifeSettingsService({
@@ -108,6 +120,7 @@ export async function bootstrapAutoDream(options: BootstrapAutoDreamOptions): Pr
     catLifeSettingsService,
     startupProactiveReconciliation,
     startupLifeReconciliation,
+    reconcileReflectionCues,
   };
 }
 
@@ -119,4 +132,49 @@ export function resolvePresentLoopLeaseMs(raw: string | undefined): number {
     throw new Error('CAT_CAFE_F255_AWAKENED_LEASE_MS must be a positive finite number');
   }
   return leaseMs;
+}
+
+export interface ReflectionCueFeed {
+  pending(catId: string, signal: AbortSignal): Promise<ReflectionOutputRecord[]>;
+  delivered(
+    outputId: string,
+    catId: string,
+    projectionRef: string,
+    deliveredAt: string,
+    signal: AbortSignal,
+  ): Promise<unknown>;
+}
+
+/** Auto-Dream imports private ledger entries using its own idempotency key. */
+async function reconcileReflectionCueFeed(
+  feed: ReflectionCueFeed,
+  sink: F255PendingCueSink,
+  ownerUserId: string,
+  catId: string,
+) {
+  const signal = AbortSignal.timeout(5_000);
+  const pending = await feed.pending(catId, signal);
+  const settled = await Promise.allSettled(
+    pending.map(async (output) => {
+      signal.throwIfAborted();
+      if (output.kind !== 'desire_cue' || output.ownerUserId !== ownerUserId || output.catId !== catId)
+        throw new Error('Reflection cue scope mismatch');
+      const { eventAt: _eventAt, ...sourceRef } = output.sourceRef;
+      const { cueId } = await sink.ingestPendingCue({
+        outputId: output.outputId,
+        ownerUserId,
+        catId,
+        kind: output.kind,
+        normalizedClaim: output.normalizedClaim,
+        reason: output.reason,
+        sourceRef,
+        producer: output.producer,
+        createdAt: output.createdAt,
+      });
+      signal.throwIfAborted();
+      await feed.delivered(output.outputId, catId, cueId, new Date().toISOString(), signal);
+    }),
+  );
+  const failed = settled.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
 }

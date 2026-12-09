@@ -42,6 +42,7 @@ import {
 } from '../domains/cats/services/context/MessageSelectionResolver.js';
 import type { AgentRouter } from '../domains/cats/services/index.js';
 import { cursorFor } from '../domains/cats/services/stores/cursor.js';
+import type { MessageAdmission } from '../domains/cats/services/stores/message-admission.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import { storedMessageSource } from '../domains/cats/services/stores/message-source.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
@@ -158,58 +159,10 @@ export interface MessagesRoutesOptions {
     messageStore?: IMessageStore;
     socketManager?: SocketManager;
   };
-  /** F192 Phase G AC-G12 / F227 归一: callback when magic words detected in a user
-   * message. messageId is the stored user-message id — the Event Memory teleport
-   * coordinate. */
-  atomicMemoryEvents?: boolean;
-  onMagicWordDetected?: (
-    hits: Array<{ word: string }>,
-    threadId: string,
-    catId: string | null,
-    messageId: string,
-    ownerUserId: string,
-    messageExcerpt?: string,
-  ) => void | Promise<void>;
+  inputAdmissions?: { active(): boolean; committed(entry: MessageAdmission): void };
 }
 
 const log = createModuleLogger('routes/messages');
-
-/**
- * F192 Phase G AC-G12: detect magic words in user message content.
- * Called after the durable Queue source record exists. Await the Host outbox,
- * not plugin delivery, before acknowledging the message.
- */
-async function tryDetectMagicWords(
-  content: string | null | undefined,
-  threadId: string,
-  targetCats: string[],
-  messageId: string | null | undefined,
-  ownerUserId: string | null | undefined,
-  onMagicWordDetected?: MessagesRoutesOptions['onMagicWordDetected'],
-): Promise<void> {
-  // F227 归一: messageId is the Event Memory teleport coordinate — never guess it
-  // from thread/time. If it is unavailable, skip rather than store a
-  // coordinate-less event.
-  if (!onMagicWordDetected || !content || !messageId) return;
-  // F227 (cloud-review P1 / 砚砚): the live write must carry the authenticated owner —
-  // skip + report rather than store an unscoped event (no unknown/default fallback).
-  if (!ownerUserId) {
-    log.warn({ threadId, messageId }, 'magic-word event skipped: message has no owner userId');
-    return;
-  }
-  try {
-    const { detectMagicWords } = await import('../domains/memory/event/magic-word-detector.js');
-    const hits = detectMagicWords(content);
-    if (hits.length > 0) {
-      // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
-      // Event summary carries 原话 context, not just the magic word itself.
-      const excerpt = content.length > 200 ? `${content.slice(0, 200)}…` : content;
-      await onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
-    }
-  } catch (error) {
-    log.error({ err: error, threadId, messageId }, 'could not persist the committed message event intent');
-  }
-}
 
 export async function tryAutoCancelPendingHolds(
   threadId: string,
@@ -739,10 +692,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
 
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
-      if (opts.atomicMemoryEvents) {
-        const { detectMagicWords } = await import('../domains/memory/event/magic-word-detector.js');
-        sourceMessageInput.memoryEventWords = detectMagicWords(content).map(({ word }) => word);
-      }
+      if (opts.inputAdmissions?.active()) sourceMessageInput.recordAdmission = true;
       return observeMessageSend(
         request.log,
         reply.raw,
@@ -832,19 +782,17 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             );
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
-          if (!opts.atomicMemoryEvents && !enqueueResult.deduped && storedUserMessageId) {
-            // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
-            await tryDetectMagicWords(
-              content,
-              resolvedThreadId,
-              targetCats,
-              storedUserMessageId,
-              userId,
-              opts.onMagicWordDetected,
-            );
-          }
-
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);
+          if (sourceMessageInput.recordAdmission && !enqueueResult.deduped && storedUserMessageId) {
+            const winner = admittedEntries[0];
+            opts.inputAdmissions?.committed({
+              ownerUserId: userId,
+              threadId: resolvedThreadId,
+              messageId: storedUserMessageId,
+              catId: (winner && queueEntryTargetCats(winner)[0]) || 'unknown',
+              timestamp: enqueueResult.message.timestamp,
+            });
+          }
           // Common send signals Queue progress; HTTP acknowledges durable admission only.
           const admittedInvocationQueue = admissionQueue;
           const admittedEntryStillQueued =

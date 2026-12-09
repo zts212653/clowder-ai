@@ -110,7 +110,7 @@ test('remember uses all eight original submit routes, original publication and n
     receiptStore: deferred,
     registryResolver: new ProactiveCandidateRegistryResolver({
       entityRegistry: new EntityRegistryStore(evidence.getDb()),
-      entityProposalStore: entity,
+      findEntityProposal: async () => null,
       personMemoryStore: person,
     }),
   });

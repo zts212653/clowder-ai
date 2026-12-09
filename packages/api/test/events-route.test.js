@@ -408,83 +408,89 @@ describe('Event Memory routes — auth gate (F227 砚砚 P1)', () => {
 });
 
 describe('POST /api/memory/events/backfill (F227 PR-2 Task 7)', () => {
-  const threadStore = { list: () => [{ id: 't1' }] };
-  function makeMessageStore() {
-    const corpus = {
-      t1: [
-        {
-          id: 'a',
-          threadId: 't1',
-          content: '这是脚手架 @opus',
-          timestamp: 100,
-          catId: null,
-          userId: 'default-user',
-          mentions: ['opus'],
-        },
-        {
-          id: 'b',
-          threadId: 't1',
-          content: '今天天气不错',
-          timestamp: 200,
-          catId: null,
-          userId: 'default-user',
-          mentions: [],
-        },
-      ],
-    };
-    return {
-      getByThreadAfter: (threadId, afterId, limit) => {
-        const all = corpus[threadId] ?? [];
-        const start = afterId ? all.findIndex((m) => m.id === afterId) + 1 : 0;
-        // backfill loads the whole thread (no limit) — mirror RedisMessageStore (undefined = all)
-        return limit == null ? all.slice(start) : all.slice(start, start + limit);
-      },
-    };
-  }
-
-  it('backfills graded events from the corpus (authenticated)', async () => {
-    const store = new EventMemoryStore(':memory:');
-    await store.initialize();
+  it('forwards authenticated browser and callback backfill under their exact scope, returning 503 when disabled', async (t) => {
     const app = Fastify();
+    t.after(() => app.close());
     app.addHook('onRequest', async (req) => {
-      req.sessionUserId = 'default-user';
+      if (req.headers['x-fixture-session']) req.sessionUserId = 'browser-owner';
     });
-    await app.register(eventsRoutes, { eventMemoryStore: store, threadStore, messageStore: makeMessageStore() });
-    await app.ready();
-
-    const res = await app.inject({ method: 'POST', url: '/api/memory/events/backfill' });
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.ok, true);
-    assert.equal(body.scanned, 2);
-    assert.equal(body.marked, 1); // 脚手架 only; 天气 has no magic word
-
-    const events = store.listEvents();
-    assert.equal(events.length, 1);
-    assert.equal(events[0].type, '脚手架');
-    assert.equal(events[0].confidence, 'high');
-    await app.close();
+    const calls = [];
+    let enabled = true;
+    const stats = { scanned: 2, marked: 1, skipped: 0, failed: 0 };
+    await app.register(eventsRoutes, {
+      eventMemoryStore: {},
+      callbackRegistry: {
+        async verify(invocationId, token) {
+          if (invocationId !== 'backfill-invocation' || token !== 'backfill-token')
+            return { ok: false, reason: 'invalid_token' };
+          return {
+            ok: true,
+            record: { invocationId, userId: 'callback-owner', catId: 'opus', threadId: 'active-thread' },
+          };
+        },
+      },
+      eventPageProvider: {
+        async attempt(command, caller, signal) {
+          await caller.assertCurrent();
+          assert.equal(caller.signal, signal);
+          assert.equal(signal.aborted, false);
+          calls.push({ command, caller });
+          return enabled ? { status: 'returned', value: stats } : { status: 'failed', effect: 'not_started' };
+        },
+      },
+    });
+    const url = '/api/memory/events/backfill';
+    const post = (headers, payload) => app.inject({ method: 'POST', url, headers, payload });
+    const callbackHeaders = { 'x-invocation-id': 'backfill-invocation', 'x-callback-token': 'backfill-token' };
+    assert.equal((await post({ ...callbackHeaders, 'x-callback-token': 'wrong' })).statusCode, 401);
+    assert.equal(calls.length, 0);
+    const browser = await post({ 'x-fixture-session': '1' });
+    assert.equal(browser.statusCode, 200);
+    assert.deepEqual(browser.json(), { ok: true, ...stats });
+    assert.equal(calls[0].caller.userId, 'browser-owner');
+    assert.equal(calls[0].caller.catId, 'user');
+    const callback = await post(callbackHeaders, { governanceContent: 'untrusted governance override' });
+    assert.equal(callback.statusCode, 200);
+    assert.deepEqual(callback.json(), { ok: true, ...stats });
+    const { command, caller } = calls[1];
+    assert.equal(command.operation, 'event.backfill');
+    assert.equal(typeof command.input.governanceContent, 'string');
+    assert.doesNotMatch(JSON.stringify(command), /untrusted governance override|backfill-token/);
+    assert.deepEqual(
+      [caller.userId, caller.catId, caller.threadId, caller.invocationId],
+      ['callback-owner', 'opus', 'active-thread', 'backfill-invocation'],
+    );
+    const legacy = await post({}, { invocationId: 'backfill-invocation', callbackToken: 'backfill-token' });
+    assert.equal(legacy.statusCode, 200);
+    assert.equal(calls[2].caller.userId, 'callback-owner');
+    enabled = false;
+    const disabled = await post(callbackHeaders);
+    assert.equal(disabled.statusCode, 503);
+    assert.deepEqual(disabled.json(), { error: 'memory_unavailable', effect: 'not_started' });
   });
 
   it('rejects an unauthenticated backfill with 401', async () => {
     const store = new EventMemoryStore(':memory:');
     await store.initialize();
     const app = Fastify();
-    await app.register(eventsRoutes, { eventMemoryStore: store, threadStore, messageStore: makeMessageStore() });
+    await app.register(eventsRoutes, {
+      eventMemoryStore: store,
+      eventPageProvider: { attempt: () => assert.fail('unauthenticated request tried backfill') },
+    });
     await app.ready();
     const res = await app.inject({ method: 'POST', url: '/api/memory/events/backfill' });
     assert.equal(res.statusCode, 401);
     await app.close();
   });
 
-  it('returns 501 when corpus sources are not configured', async () => {
+  it('returns 501 when the backfill provider is not configured', async () => {
     const store = new EventMemoryStore(':memory:');
     await store.initialize();
     const app = Fastify();
     app.addHook('onRequest', async (req) => {
       req.sessionUserId = 'default-user';
     });
-    await app.register(eventsRoutes, { eventMemoryStore: store }); // no threadStore/messageStore
+    await app.register(eventsRoutes, { eventMemoryStore: store });
     await app.ready();
     const res = await app.inject({ method: 'POST', url: '/api/memory/events/backfill' });
     assert.equal(res.statusCode, 501);

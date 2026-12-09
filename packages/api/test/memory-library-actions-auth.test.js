@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { LibraryCatalog } from '../dist/domains/memory/LibraryCatalog.js';
 import { knowledgeFeedRoutes } from '../dist/routes/knowledge-feed.js';
 import { libraryRoutes } from '../dist/routes/library.js';
 import { memoryLibraryFeed } from '../dist/routes/memory-library-read.js';
@@ -84,7 +83,10 @@ test('configured library writers require the owner session before touching store
     },
   };
   await knowledgeFeedRoutes(app, { markerQueue: queue, db, ownerUserId: 'owner' });
-  await app.register(libraryRoutes, { catalog: new LibraryCatalog(), stores: new Map(), privateOwnerUserId: 'owner' });
+  await app.register(libraryRoutes, {
+    privateOwnerUserId: 'owner',
+    libraryWriteProvider: { attempt: async () => assert.fail('Unauthenticated Library request reached the provider') },
+  });
   await app.ready();
   try {
     for (const url of [

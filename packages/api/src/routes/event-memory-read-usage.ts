@@ -1,13 +1,36 @@
+import { eventReadUsageResultSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eventMemoryRevision } from '../domains/memory/EventMemoryStore.js';
 import type { MemoryReadItem } from '../domains/memory/read-usage/MemoryDirectReadEvidence.js';
 import { readMemoryUsage } from '../domains/memory/read-usage/MemoryReadUsageReader.js';
+import { callMemoryOwner } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import type { EventsRoutesOptions } from './events.js';
-import { finishMemoryDirectRead } from './memory-direct-read-response.js';
+import { finishMemoryDirectRead, memoryDirectReadRequestSemantics } from './memory-direct-read-response.js';
 import { projectMemoryUsageThreads } from './memory-usage-threads.js';
+
+export function eventViewAcknowledgement(request: FastifyRequest) {
+  const principal = request.callbackPrincipal;
+  if (!principal || resolveSessionUserId(request)) return undefined;
+  const { kind, catId, userId } = principal;
+  return {
+    principal:
+      kind === 'invocation'
+        ? {
+            kind,
+            catId,
+            userId,
+            invocationId: principal.invocationId,
+            threadId: principal.threadId,
+            parentInvocationId: principal.parentInvocationId,
+          }
+        : { kind, catId, userId, agentKeyId: principal.agentKeyId },
+    readRequestId: (request.query as { readRequestId?: unknown }).readRequestId,
+    requestSemantics: memoryDirectReadRequestSemantics(request),
+  };
+}
 
 export function finishEventRead<T extends object>(
   request: FastifyRequest,
@@ -47,6 +70,27 @@ export function registerEventMemoryUsage(app: FastifyInstance, opts: EventsRoute
       const revision = request.query.revision;
       if (!revision || !/^sha256:[a-f0-9]{64}$/.test(revision))
         return reply.code(400).send({ error: 'Revision required' });
+      if (opts.eventPageProvider) {
+        try {
+          const usage = await callMemoryOwner(
+            opts.eventPageProvider,
+            { operation: 'event.read_usage', input: { eventId: request.params.eventId, revision } },
+            eventReadUsageResultSchema,
+            owner,
+            {
+              assertCurrent: () => {
+                if (request.raw.aborted || reply.raw.destroyed) throw new Error('Event usage request closed');
+                request.assertSessionCurrent?.();
+              },
+            },
+          );
+          if ('error' in usage) return reply.code(usage.status).send({ error: usage.error });
+          return await projectMemoryUsageThreads(usage, owner, opts.threadStore);
+        } catch (error) {
+          request.log.warn({ err: error }, 'Event usage unavailable');
+          return reply.code(503).send({ error: 'usage_unavailable' });
+        }
+      }
       const event = await opts.eventMemoryStore.getEvent(request.params.eventId, owner);
       if (!event || event.ownerUserId !== owner) return reply.code(404).send({ error: 'not_available' });
       if (eventMemoryRevision(event) !== revision) return reply.code(409).send({ error: 'Revision changed' });

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HostTurnLifecycleHooks } from '../../../dist/domains/cats/services/agents/invocation/turn-lifecycle-hooks.js';
+import { isTurnProviderSettlePayload } from '@clowder-ai/plugin-contract/lifecycle-hooks';
+import {
+  HostTurnLifecycleHooks,
+  observeLifecyclePrompt,
+} from '../../../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
+import { DeclaredRuntimeContributions } from '../../../dist/domains/plugin/declared/declared-runtime-contributions.js';
 import {
   admitLifecycleHooks,
   LifecycleHookRegistry,
-} from '../../../dist/domains/plugin/declared/declared-lifecycle-hooks.js';
-import { DeclaredRuntimeContributions } from '../../../dist/domains/plugin/declared/declared-runtime-contributions.js';
+} from '../../../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 
 const turn = {
   invocationId: 'invocation-1',
@@ -167,6 +172,45 @@ test('turn ended is detached and receives only delivered receipts for the origin
   assert.deepEqual(delivered, {});
   await delay(10);
   assert.deepEqual(delivered, { first: ['first-receipt'], second: [] });
+});
+
+test('provider acceptance settles live references on their declaring lifecycle action', async () => {
+  const registry = new LifecycleHookRegistry();
+  const calls = [];
+  const hook = declaration('opening', { providerPresentation: true });
+  const plugin = binding(registry, 'first', [hook], async (_id, method, payload) => {
+    calls.push({ method, payload });
+    return { settledRefs: payload.deliveredRefs };
+  });
+  const [entry] = registry.bindings('turn.init');
+  const hooks = new HostTurnLifecycleHooks(registry, () => true);
+  const { ownerUserId, threadId, catId, invocationId, sessionEpoch } = turn;
+  const scope = { ownerUserId, threadId, catId, invocationId, sessionEpoch, attemptRef: 'attempt' };
+  const now = Date.now();
+  const fragments = [
+    { binding: entry, provider: { scope, ref: 'delivered', expiresAt: now + 10_000 } },
+    { binding: entry, provider: { scope, ref: 'expired', expiresAt: now - 1 } },
+    { binding: entry },
+  ];
+  const requestGenerationId = randomUUID();
+  const body = 'accepted provider input';
+  const submission = { requestGenerationId, body, needsTransportAck: true, fragments };
+  assert.equal(observeLifecyclePrompt(submission, requestGenerationId), null);
+  assert.equal(observeLifecyclePrompt(submission, requestGenerationId, 'different prompt'), null);
+  assert.equal(observeLifecyclePrompt(submission, randomUUID(), body), null);
+  const { delivery: accepted } = observeLifecyclePrompt(submission, requestGenerationId, body);
+  assert.equal(accepted.generationId, 'sha256:' + createHash('sha256').update(body).digest('hex'));
+  await hooks.settleProviderDelivery(fragments, accepted);
+  assert.deepEqual(calls, [
+    {
+      method: 'opening',
+      payload: { ...scope, phase: 'settle_presentation', deliveredRefs: ['delivered'], delivery: accepted },
+    },
+  ]);
+  assert.equal(isTurnProviderSettlePayload(calls[0].payload), true);
+  plugin.stop();
+  await hooks.settleProviderDelivery(fragments, accepted);
+  assert.equal(calls.length, 1);
 });
 
 test('one plugin cannot reset the session action budget with another declaration', async () => {

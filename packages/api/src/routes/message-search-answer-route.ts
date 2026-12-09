@@ -1,10 +1,35 @@
+import { messageSearchResponseSchema } from '@cat-cafe/shared';
+import { memorySearchAnswerReadResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { MessageSearchAnswerPublicationService } from '../domains/memory/MessageSearchAnswerPublicationService.js';
+import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const coordinate = z.object({ messageId: z.string().min(1).max(256), blockId: z.string().min(1).max(128) });
-export function registerMessageSearchAnswerRoute(app: FastifyInstance, service: MessageSearchAnswerPublicationService) {
+export function createSearchAnswerPluginReader(
+  provider: MemoryPluginHost,
+): Pick<MessageSearchAnswerPublicationService, 'read'> {
+  return {
+    async read(messageId, blockId, principal, signal) {
+      const result = await callMemoryOwner(
+        provider,
+        { operation: 'search.answer.read', input: { messageId, blockId } },
+        memorySearchAnswerReadResultSchema,
+        principal.userId,
+        { privateOwnerAccess: true, signal },
+      );
+      if (result.status !== 'available') return result;
+      const { responseJson, ...view } = result;
+      return { ...view, response: messageSearchResponseSchema.parse(JSON.parse(responseJson)) };
+    },
+  };
+}
+
+export function registerMessageSearchAnswerRoute(
+  app: FastifyInstance,
+  service: Pick<MessageSearchAnswerPublicationService, 'read'>,
+) {
   app.get('/api/evidence/answer', async (request, reply) => {
     const userId = resolveDirectLocalAuthorizationUserId(request);
     if (!userId) return reply.status(401).send({ status: 'unavailable' });

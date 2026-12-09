@@ -12,6 +12,7 @@ import { FileProfileRepository } from '../dist/domains/cats/services/profile/Pro
 import { MemoryCueEpisodeStore } from '../dist/domains/memory/cue/MemoryCueEpisodeStore.js';
 import { recordNativeProfileOpening } from '../dist/domains/memory/profile/native-profile-opening.js';
 import { ProfileMemoryLifecycleStore } from '../dist/domains/memory/profile/ProfileMemoryLifecycleStore.js';
+import { ProfileReadConflict, recordProfileRead } from '../dist/domains/memory/profile/ProfileReadEvidence.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
@@ -63,8 +64,32 @@ beforeEach(async () => {
       },
     });
     const deps = {
-      repository,
-      evidenceDb: db,
+      relationshipKey: (owner, catId) => repository.scope(owner, catId).relationshipKey,
+      readUsageProvider: {
+        async attempt(command, caller) {
+          assert.equal(command.operation, 'profile.read_usage');
+          const { requestId, memoryId, revision, principalKind, parentInvocationId } = command.input;
+          try {
+            recordProfileRead(db, {
+              principal: {
+                kind: principalKind,
+                userId: caller.userId,
+                catId: caller.catId,
+                ...(principalKind === 'invocation'
+                  ? { threadId: caller.threadId, invocationId: caller.invocationId, parentInvocationId }
+                  : { agentKeyId: caller.invocationId }),
+              },
+              requestId,
+              memoryId,
+              revision,
+            });
+            return { status: 'ok', value: 'recorded' };
+          } catch (error) {
+            if (error instanceof ProfileReadConflict) return { status: 'ok', value: 'conflict' };
+            throw error;
+          }
+        },
+      },
       profileMemory: { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) },
     };
     registerCallbackReadProfileRoutes(scope, deps);

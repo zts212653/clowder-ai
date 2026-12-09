@@ -237,6 +237,129 @@ describe('F281 human disposition feedback routes', { skip: redisIsolationSkipRea
     assert.equal(JSON.stringify(response.json()).includes(valid.episode.sourceRef), false);
   });
 
+  const episodesUrl = '/api/human-disposition-feedback/episodes';
+
+  async function registerMerged(t, attempt, retained = ledger) {
+    const merged = Fastify();
+    registerHumanDispositionFeedbackRoutes(merged, { ledger: retained, peopleProvider: { attempt } });
+    t.after(() => merged.close());
+    await merged.ready();
+    return (query = '', headers = { 'x-cat-cafe-user': 'owner-a' }) =>
+      merged.inject({ method: 'GET', url: episodesUrl + query, headers });
+  }
+
+  function privateEpisodes(entries, onCall = () => {}) {
+    const compare = (left, right) =>
+      right.decidedAt - left.decidedAt || Buffer.compare(Buffer.from(right.sourceRef), Buffer.from(left.sourceRef));
+    return async ({ operation, input }, caller, signal) => {
+      assert.equal(operation, 'people.disposition.episodes');
+      assert.equal(caller.ownerAuthProvenance, 'strict');
+      assert.equal(caller.browserAuthority, undefined);
+      assert.equal(caller.memoryPrivateOwnerAccess, true);
+      assert.equal(signal.aborted, false);
+      onCall();
+      await caller.assertCurrent();
+      const active = entries.filter(
+        ({ episode }) =>
+          episode.ownerUserId === caller.userId && (!input.subjectRef || input.subjectRef === episode.subjectRef),
+      );
+      const exact = active.find(({ episode }) => episode.sourceRef === input.after?.sourceRef);
+      const cursorState = !input.after
+        ? 'start'
+        : !exact
+          ? 'absent'
+          : input.after.decidedAt === exact.episode.decidedAt
+            ? 'match'
+            : 'mismatch';
+      const after = active.filter(({ episode }) => !input.after || compare(input.after, episode) < 0);
+      after.sort((left, right) => compare(left.episode, right.episode));
+      return {
+        status: 'returned',
+        value: {
+          status: 'ready',
+          cursorState,
+          rows: after.slice(0, input.limit).map((entry) => ({ status: 'ready', entry })),
+          hasMore: after.length > input.limit,
+        },
+      };
+    };
+  }
+
+  it('merges exact cursors across private People and retained Redis in Redis byte order', async (t) => {
+    const newest = personEntry('new_private', 400);
+    const oldShadow = personEntry('same_tie', 300);
+    const forgottenShadow = personEntry('forgotten_redis', 350);
+    const redisUnicode = [
+      sessionEntry(`tie_${String.fromCodePoint(0xe000)}`, 300),
+      sessionEntry(`tie_${String.fromCodePoint(0x10000)}`, 300),
+    ];
+    const olderPrivate = personEntry('older_private', 200);
+    for (const entry of [...redisUnicode, oldShadow, forgottenShadow]) await append(entry);
+    // If the retained reader touches either shadow's old producer, strict hydration fails.
+    entries.delete(`owner-a:${oldShadow.episode.sourceRef}`);
+    entries.delete(`owner-a:${forgottenShadow.episode.sourceRef}`);
+    const merged = await registerMerged(t, privateEpisodes([olderPrivate, oldShadow, newest]));
+    const expected = [newest, oldShadow, redisUnicode[1], redisUnicode[0], olderPrivate];
+    let cursor;
+    for (const entry of expected) {
+      const response = await merged(`?limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      assert.equal(response.statusCode, 200, response.body);
+      const page = response.json();
+      assert.deepEqual(page.entries, [entry]);
+      cursor = page.nextCursor;
+    }
+    assert.equal(cursor, undefined);
+    const wrongScore = encodeCursor({ sourceRef: oldShadow.episode.sourceRef, decidedAt: 301 });
+    assert.equal((await merged(`?limit=1&cursor=${wrongScore}`)).statusCode, 400);
+  });
+
+  it('uses one scan frontier for filtered feedback and serves retained kinds while People is unavailable', async (t) => {
+    const target = personEntry('private_frontier', 100);
+    const earlierFilterPositions = Array.from({ length: 20 }, (_, index) =>
+      sessionEntry(`ahead_${index}`, 200 + index),
+    );
+    for (const entry of earlierFilterPositions) await append(entry);
+    let pluginCalls = 0;
+    let disabled = false;
+    const readPrivate = privateEpisodes([target]);
+    const merged = await registerMerged(t, async (...args) => {
+      pluginCalls += 1;
+      return disabled ? { status: 'failed', effect: 'not_started' } : readPrivate(...args);
+    });
+    const filter = '?limit=1&interactionKind=person_memory_proposal';
+    const first = (await merged(filter)).json();
+    assert.deepEqual(first.entries, []);
+    assert.equal(decodeCursor(first.nextCursor).sourceRef, earlierFilterPositions[0].episode.sourceRef);
+    const second = (await merged(`${filter}&cursor=${first.nextCursor}`)).json();
+    assert.deepEqual(second, { entries: [target] });
+
+    disabled = true;
+    assert.equal((await merged()).statusCode, 503);
+    assert.equal((await merged(filter)).statusCode, 503);
+    assert.equal(pluginCalls, 4);
+    const retained = (await merged('?interactionKind=session_handoff&limit=1')).json();
+    assert.deepEqual(retained.entries, [earlierFilterPositions.at(-1)]);
+    assert.equal(pluginCalls, 4);
+  });
+
+  it('rejects wrong private owner rows without exposing a partially valid page', async (t) => {
+    const valid = sessionEntry('valid_retained_row', 500);
+    const leaked = personEntry('wrong_private_owner', 300, 'owner-b');
+    await append(valid);
+    const merged = await registerMerged(t, async () => ({
+      status: 'returned',
+      value: {
+        status: 'ready',
+        cursorState: 'start',
+        rows: [{ status: 'ready', entry: leaked }],
+        hasMore: false,
+      },
+    }));
+    const page = await merged('?limit=10');
+    assert.equal(page.statusCode, 500);
+    assert.deepEqual(page.json(), { error: 'ledger_invariant' });
+  });
+
   it('returns 503 when the durable ledger is unavailable', async () => {
     const unavailable = Fastify();
     registerHumanDispositionFeedbackRoutes(unavailable, { ledger: null });

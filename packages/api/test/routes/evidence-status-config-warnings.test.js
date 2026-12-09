@@ -274,4 +274,69 @@ describe('GET /api/evidence/status — F188 Phase K config warnings', () => {
     assert.equal(body.functionalStatus, 'degraded');
     assert.deepEqual(body.configWarnings, []);
   });
+
+  it('uses the private projection and grants private configuration warnings only to the authenticated owner', async (t) => {
+    const app = Fastify();
+    t.after(() => app.close());
+    const owner = 'configured-owner';
+    const requests = [];
+    const generation = { desired: 'g1', effective: 'g0', building: true };
+    const privateWarning = {
+      code: 'docs_root_suspicious',
+      message: 'Collection root paths look broken: research:private-owner-data (missing).',
+      suggestedAction: 'Re-bind the collection root.',
+    };
+    const counts = {
+      docs_count: 3,
+      threads_count: 1,
+      passages_count: 4,
+      edges_count: 2,
+      vectors_count: 0,
+      passage_vectors_count: 0,
+      passageVectorsReadable: true,
+      generationQuarantined: false,
+      last_rebuild_at: '2026-12-04T00:00:00Z',
+      last_document_updated_at: '2026-12-04T00:00:00Z',
+      embedding_model: 'model',
+    };
+    await app.register(evidenceRoutes, {
+      publishedOwnerUserId: owner,
+      catalog: { list: () => assert.fail('legacy catalog was asked for status'), getRoutable: () => [] },
+      embeddingService: { isReady: () => true },
+      getEmbeddingGenerationStatus: () => assert.fail('Legacy generation callback was used'),
+      async readIndexStatus(scope) {
+        requests.push(scope);
+        return {
+          ...counts,
+          embedding_generation: generation,
+          configHealth: {
+            passageVectorsSupported: true,
+            functionalStatus: scope.privateCatalogAccess ? 'degraded' : 'ok',
+            configWarnings: scope.privateCatalogAccess ? [privateWarning] : [],
+          },
+        };
+      },
+    });
+    const url = '/api/evidence/status';
+    const publicResponse = await app.inject({ url });
+    assert.equal(publicResponse.statusCode, 200);
+    assert.deepEqual(publicResponse.json().configWarnings, []);
+    const foreign = await app.inject({ url, headers: { 'x-cat-cafe-user': 'foreign' } });
+    assert.deepEqual(foreign.json().configWarnings, []);
+    const ownerResponse = await app.inject({ url, headers: { 'x-cat-cafe-user': owner } });
+    const value = ownerResponse.json();
+    assert.equal(ownerResponse.statusCode, 200);
+    assert.equal(value.healthy, true);
+    assert.equal(value.docs_count, counts.docs_count);
+    assert.equal(value.passage_vectors_supported, true);
+    assert.equal(value.functionalStatus, 'degraded');
+    assert.deepEqual(value.embedding_generation, generation);
+    assert.deepEqual(value.configWarnings, [privateWarning]);
+    assert.equal(value.configHealth, undefined);
+    assert.deepEqual(requests, [
+      { passageEmbeddingReady: true, privateCatalogAccess: false },
+      { passageEmbeddingReady: true, privateCatalogAccess: false },
+      { passageEmbeddingReady: true, privateCatalogAccess: true },
+    ]);
+  });
 });

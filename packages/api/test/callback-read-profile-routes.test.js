@@ -47,7 +47,7 @@ describe('callback read-profile route', () => {
       return snapshot ? { ...snapshot, id: memoryId } : null;
     };
     registerCallbackReadProfileRoutes(app, {
-      repository,
+      relationshipKey: (owner, catId) => repository.scope(owner, catId).relationshipKey,
       profileMemory: { get: (...args) => readProfileMemory(...args) },
     });
     await app.ready();

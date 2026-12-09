@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { GraphResolver } from '../src/domains/memory/GraphResolver.js';
 import { IndexBuilder } from '../src/domains/memory/IndexBuilder.js';
 import { LibraryCatalog } from '../src/domains/memory/LibraryCatalog.js';
 import { MessageSearchService } from '../src/domains/memory/MessageSearchService.js';
@@ -14,6 +15,7 @@ import { SqliteEvidenceStore } from '../src/domains/memory/SqliteEvidenceStore.j
 import { InMemoryTasteProposalStore } from '../src/domains/taste/stores/InMemoryTasteProposalStore.js';
 import { evidenceRoutes } from '../src/routes/evidence.js';
 import { libraryRoutes } from '../src/routes/library.js';
+import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
 import { tasteBrowseRoutes } from '../src/routes/taste-browse.js';
 import { createTasteBrowseFixture } from './helpers/taste-browse-fixture.js';
@@ -122,7 +124,22 @@ try {
     },
   });
   await app.register(evidenceRoutes, { evidenceStore: evidence, messageSearchService: messages });
-  await app.register(libraryRoutes, { catalog, stores });
+  const graph = new GraphResolver(catalog, stores);
+  await app.register(libraryRoutes, {
+    readLibrary: libraryReadProvider(
+      {
+        async attempt(request) {
+          if (request.operation !== 'library.graph') throw new Error('Unexpected fixture operation');
+          const { anchor, depth, collection } = request.input;
+          return {
+            status: 'returned',
+            value: await graph.buildSubgraph(anchor, { depth, centerCollectionId: collection }),
+          };
+        },
+      },
+      'owner',
+    ),
+  });
   await app.register(tasteBrowseRoutes, {
     ownerUserId: 'owner',
     browse: createTasteBrowseFixture({ canonicalRoot: () => root, approvalLockKey: () => 'unused' }),

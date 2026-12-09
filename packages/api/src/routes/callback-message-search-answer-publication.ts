@@ -1,7 +1,8 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CallbackPrincipal, MessageSearchAnswerAttachmentRequest } from '@cat-cafe/shared';
+import type { AnswerProducer } from '@clowder-ai/plugin-memory-contract/search-answer';
 import type { StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
-import type { MessageSearchAnswerPublicationService } from '../domains/memory/MessageSearchAnswerPublicationService.js';
-import type { AnswerProducer } from '../domains/memory/MessageSearchAnswerPublicationStore.js';
+import type { SearchAnswerPublicationProvider } from './memory/search-answer-publication-provider.js';
 
 export const callbackAnswerProducer = (principal: CallbackPrincipal): AnswerProducer => ({
   kind: principal.kind,
@@ -9,7 +10,7 @@ export const callbackAnswerProducer = (principal: CallbackPrincipal): AnswerProd
   catId: principal.catId,
 });
 export async function prepareCallbackSearchAnswer(
-  service: MessageSearchAnswerPublicationService | undefined,
+  service: SearchAnswerPublicationProvider | undefined,
   request: MessageSearchAnswerAttachmentRequest | undefined,
   principal: CallbackPrincipal,
   threadId: string,
@@ -35,11 +36,16 @@ export async function prepareCallbackSearchAnswer(
     ? { ok: true as const, block }
     : { ok: false as const, status: 409, error: 'Answer reference does not match this accepted message use' };
 }
+export function assertCallbackResponseOpen(request: IncomingMessage, response: ServerResponse) {
+  if (request.aborted || response.destroyed) throw new DOMException('Callback was closed', 'AbortError');
+}
+
 export async function publishCallbackSearchAnswer(
-  service: MessageSearchAnswerPublicationService | undefined,
+  service: SearchAnswerPublicationProvider | undefined,
   request: MessageSearchAnswerAttachmentRequest | undefined,
   principal: CallbackPrincipal,
   message: StoredMessage,
+  assertRequestCurrent?: () => void,
 ): Promise<StoredMessage> {
   if (!request) return message;
   const published = await service?.publishPost(
@@ -47,6 +53,7 @@ export async function publishCallbackSearchAnswer(
     message.id,
     callbackAnswerProducer(principal),
     principal.userId,
+    assertRequestCurrent,
   );
   if (!published)
     throw Object.assign(

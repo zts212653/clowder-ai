@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import Database from 'better-sqlite3';
 import { recallCandidateViewReader } from '../src/routes/recall-candidate-view.js';
+import { createRecallPeopleDisplayReader } from '../src/routes/recall-owner-message-view.js';
 
 let db: Database.Database;
 beforeEach(() => {
@@ -101,4 +102,36 @@ it('requires system threads in the owner list and hides deleted threads', async 
   assert.deepEqual(await read('thread-visible'), { title: '共享对话', kind: 'thread', href: '/thread/visible' });
   for (const id of ['unlisted', 'deleted'])
     assert.deepEqual(await read(`thread-${id}`), { kind: 'thread', href: null });
+});
+
+it('uses the admitted owner and visible shared-thread coordinate for plugin labels', async () => {
+  let calls = 0;
+  const readPersonDisplay = createRecallPeopleDisplayReader(
+    {
+      async attempt(command, caller) {
+        calls += 1;
+        assert.deepEqual(command, {
+          operation: 'people.recall_display',
+          input: { kind: 'label', personId: 'person_active' },
+        });
+        assert.equal(caller.userId, 'owner');
+        assert.equal(caller.threadId, 'shared-thread');
+        assert.equal(caller.memoryPrivateOwnerAccess, true);
+        assert.equal(caller.browserAuthority, 'session');
+        await caller.assertCurrent();
+        return { status: 'returned', value: { status: 'ready', displayName: 'Private name', message: null } };
+      },
+    },
+    { userId: 'owner', browserAuthority: 'session' },
+  );
+  const readers = { ...stores, readPersonDisplay };
+  const allowed = recallCandidateViewReader(db, 'owner', readers, 'shared-thread');
+  assert.deepEqual(await allowed('person-memory:person_active'), {
+    kind: 'person_entity',
+    title: 'Private name',
+    href: null,
+  });
+  const foreign = recallCandidateViewReader(db, 'foreign', readers, 'shared-thread');
+  assert.deepEqual(await foreign('person-memory:person_active'), { kind: 'person_entity', href: null });
+  assert.equal(calls, 1);
 });

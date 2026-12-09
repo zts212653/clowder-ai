@@ -64,7 +64,7 @@ function safeStringifyLength(value: unknown): number {
  * tail. One round is far below 200 tool events; 200 gives slack for parallel
  * multi-cat rounds without ever pulling megabytes.
  */
-export const RECALL_CORRELATION_EVENT_WINDOW = 200;
+export const INVOCATION_OBSERVATION_EVENT_WINDOW = 200;
 
 /**
  * PR #3613 residual (2026-08-13 audit): updateSummary ran a full

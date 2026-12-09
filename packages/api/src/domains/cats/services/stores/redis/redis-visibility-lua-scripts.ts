@@ -1,4 +1,4 @@
-import { COMMITTED_MESSAGE_MEMORY_EVENTS } from '../../../../memory/committed-message-memory-event.js';
+import { MESSAGE_ADMISSION_PENDING } from '../message-admission.js';
 import { withOwnerUncertaintyIndex as withUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { withUserMentionIndex } from './user-mention-index-lua.js';
 
@@ -68,7 +68,7 @@ export const MAX_BACKFILL_MEMBERS = 50_000;
  *   [10+N]  hashFieldPairCount (string number, M pairs = 2*M values)
  *   [11+N .. 11+N+2*M-1]  hash fields as key1, val1, key2, val2, ...
  *   [tail] queueMaxUserSources, queueRowCount, ...serializedQueueRows,
- *          admissionMode ('bound' | 'private'), ...rowFingerprints (private only), memoryEventWords
+ *          admissionMode ('bound' | 'private'), ...rowFingerprints (private only), recordAdmission
  *
  * Two admission modes, because two different things can be admitted beside a message:
  *   - 'bound'   — every row carries this message's identity; the message-to-row index binds them.
@@ -131,13 +131,8 @@ if privateAdmission then
     queueRows[i].fingerprint = ARGV[admissionTailIdx + 1 + i]
   end
 end
-local memoryEventWords = nil
--- The words tail sits after the admission mode plus any private fingerprints, in the same position
--- the TypeScript argv builder appends it for both admission shapes.
-local memoryEventWordsIdx = admissionTailIdx + 1 + (privateAdmission and queueRowCount or 0) + 1
-if queueRowCount > 0 and ARGV[memoryEventWordsIdx] and ARGV[memoryEventWordsIdx] ~= '' then
-  memoryEventWords = cjson.decode(ARGV[memoryEventWordsIdx])
-end
+local recordAdmissionIdx = admissionTailIdx + 2 + (privateAdmission and queueRowCount or 0)
+local recordAdmission = queueRowCount > 0 and ARGV[recordAdmissionIdx] == '1'
 local settledRows = 0
 
 -- #1210 idempotency: if key points to a live hash, replay (return winner ID).
@@ -252,11 +247,11 @@ if not isQueued then
   end
 end
 
-local memoryEventKey = kp .. '${COMMITTED_MESSAGE_MEMORY_EVENTS}'
-if settledRows == 0 and memoryEventWords and #memoryEventWords > 0 then
-  local keyType = redis.call('TYPE', memoryEventKey).ok
+local admissionKey = kp .. '${MESSAGE_ADMISSION_PENDING}'
+if settledRows == 0 and recordAdmission then
+  local keyType = redis.call('TYPE', admissionKey).ok
   if keyType ~= 'none' and keyType ~= 'zset' then
-    return redis.error_reply('MEMORY_EVENT_OUTBOX_INVALID')
+    return redis.error_reply('MESSAGE_ADMISSION_JOURNAL_INVALID')
   end
 end
 
@@ -305,16 +300,11 @@ if queueRowCount > 0 and settledRows == 0 then
   if not privateAdmission then
     redis.call('HSET', KEYS[4], msgId, cjson.encode(queueEntryIds))
   end
-  -- Memory-event words belong to the admitted message content, not to the admission shape. Private
-  -- rows must not silently lose them: the atomic path is the only detection channel once
-  -- atomicMemoryEvents is on, and messages.ts suppresses the legacy fallback for private too.
-  -- The argv slot is always present on queue admissions — sometimes empty — so guard on actual
-  -- decoded content, not mere truthiness, or an empty decode would ZADD a wordless row.
-  if memoryEventWords and #memoryEventWords > 0 then
+  if recordAdmission then
     local targets = queueRows[1].row.targets
-    redis.call('ZADD', memoryEventKey, score, cjson.encode({
-      owner = userId, threadId = threadId, messageId = msgId, timestamp = score,
-      catId = (targets and targets[1]) or 'unknown', words = memoryEventWords
+    redis.call('ZADD', admissionKey, score, cjson.encode({
+      ownerUserId = userId, threadId = threadId, messageId = msgId, timestamp = score,
+      catId = (targets and targets[1]) or 'unknown'
     }))
   end
 end

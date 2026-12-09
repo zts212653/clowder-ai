@@ -6,6 +6,7 @@ import type {
   ScheduleContribution,
   WebhookContribution,
 } from '@clowder-ai/plugin-contract';
+import type { TaskExecutionAdmissionOutcome } from '../../../infrastructure/scheduler/TaskRunnerV2.js';
 import type { TaskSpec_P1 } from '../../../infrastructure/scheduler/types.js';
 import { LimbRegistry } from '../../limb/LimbRegistry.js';
 import { loadLimbDeclaration } from '../../limb/limb-yaml-loader.js';
@@ -14,6 +15,7 @@ import type { PluginCallContext } from '../carrier/plugin-call-context.js';
 import { withPluginOwnerWebhook } from '../carrier/plugin-owner-request-context.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
+import { allowsSessionArchiveRead } from '../host-surface/conversation/plugin-session-archives.js';
 import { effectivePluginConfigurationValue } from '../manager/plugin-configuration-values.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
 import type { CloudConversationHostLease, CloudConversationHostRegistry } from './cloud-conversation-host-registry.js';
@@ -30,10 +32,14 @@ import {
   directToolSchema,
   invokeDeclaredDirectTool,
 } from './declared-direct-tool-call.js';
-import { admitLifecycleHooks, isLifecycleHook, type LifecycleHookRegistry } from './declared-lifecycle-hooks.js';
 import { resolvePackageFile } from './declared-resource-paths.js';
-import { scheduleTask } from './declared-schedule-task.js';
+import { declaredScheduleTaskId, scheduleTask } from './declared-schedule-task.js';
 import { type DeclaredPluginWebhook, resolveDeclaredWebhook, validateDeclaredWebhooks } from './declared-webhooks.js';
+import {
+  admitLifecycleHooks,
+  isLifecycleHook,
+  type LifecycleHookRegistry,
+} from './lifecycle/declared-lifecycle-hooks.js';
 
 export type { DeclaredPluginTool, DeclaredPluginToolCall } from './declared-direct-tool-call.js';
 export type { DeclaredPluginWebhook } from './declared-webhooks.js';
@@ -41,6 +47,7 @@ export type { DeclaredPluginWebhook } from './declared-webhooks.js';
 export interface DeclaredScheduleTaskRunner {
   registerPostStart(task: TaskSpec_P1): void;
   unregister(taskId: string): boolean;
+  triggerNow?(taskId: string): Promise<TaskExecutionAdmissionOutcome>;
 }
 
 export interface DeclaredRuntimeContributionHost {
@@ -50,6 +57,7 @@ export interface DeclaredRuntimeContributionHost {
   readonly packages: VerifiedPluginPackageLocator;
   readonly limbRegistry?: LimbRegistry;
   readonly taskRunner?: DeclaredScheduleTaskRunner;
+  readonly scheduleTimeZone?: () => string;
   readonly configuration: PluginRuntimeConfigurationPort;
   readonly redis?: RedisClient;
   /** F202 W2-3 h3b: without it, a package declaring `cloud-conversation-host` fails to activate. */
@@ -115,11 +123,47 @@ export class DeclaredRuntimeContributions {
     const webhooks = contributions.filter((value): value is WebhookContribution => value.type === 'webhook');
     const cloudHosts = contributions.filter(isCloudConversationHost);
     const lifecycleHooks = contributions.filter(isLifecycleHook);
+    if (
+      lifecycleHooks.some(({ hook }) => hook === 'session.sealed') &&
+      !allowsSessionArchiveRead(admission.packageRecord)
+    ) {
+      throw new ExternalPluginRuntimeError(
+        'DELIVERY_REJECTED',
+        'Session seal hooks require an admitted archive declaration',
+      );
+    }
+    if (lifecycleHooks.some(({ hook }) => hook === 'message.admitted')) {
+      const { manifest, provenance } = admission.packageRecord;
+      if (
+        provenance?.kind !== 'catalog' ||
+        !('messageAdmissionRead' in manifest) ||
+        manifest.messageAdmissionRead !== true
+      ) {
+        throw new ExternalPluginRuntimeError(
+          'DELIVERY_REJECTED',
+          'Message admission hooks require an admitted input declaration',
+        );
+      }
+    }
+    if (lifecycleHooks.some(({ hook }) => hook === 'invocation.observed')) {
+      const { manifest, provenance } = admission.packageRecord;
+      if (
+        provenance?.kind !== 'catalog' ||
+        !('invocationObservationRead' in manifest) ||
+        manifest.invocationObservationRead !== true
+      ) {
+        throw new ExternalPluginRuntimeError(
+          'DELIVERY_REJECTED',
+          'Invocation observation hooks require an admitted diagnostic declaration',
+        );
+      }
+    }
     // Track every activation, including packages with only static MCP/skill resources.
     // An active package with no direct tools is distinct from an inactive package.
     if (limbs.length > 0 && !this.host.limbRegistry) {
       throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Host limb registry is unavailable');
     }
+    const lifetime = new AbortController();
     const limbNodeIds: string[] = [];
     const scheduleTaskIds: string[] = [];
     const cloudHostLeases: CloudConversationHostLease[] = [];
@@ -144,14 +188,13 @@ export class DeclaredRuntimeContributions {
         await this.#activateLimbs(admission, limbs, limbNodeIds, invoke);
       }
       for (const contribution of schedules) {
-        const task = scheduleTask(admission, contribution, invoke);
+        const task = scheduleTask(admission, contribution, invoke, lifetime.signal, this.host.scheduleTimeZone);
         this.host.taskRunner?.registerPostStart(task);
         scheduleTaskIds.push(task.id);
       }
       registerCloudConversationHosts(admission, cloudHosts, cloudHostRegistry, actions, cloudHostLeases);
       releaseAgentProvider = await this.host.agentSessionProviders?.activate(admission);
       unregisterAgentAdapter = this.host.registerAgentAdapter?.(admission);
-      const lifetime = new AbortController();
       const releaseLifecycleHooks = invokeLifecycleHook
         ? this.host.lifecycleHooks?.register(
             { pluginId: admission.packageRecord.pluginId, pluginInstanceId },
@@ -177,6 +220,7 @@ export class DeclaredRuntimeContributions {
         webhook,
       });
     } catch (error) {
+      lifetime.abort();
       this.host.memoryProvider?.deactivate(pluginInstanceId);
       unregisterAgentAdapter?.();
       await releaseAgentProvider?.();
@@ -220,6 +264,17 @@ export class DeclaredRuntimeContributions {
 
   async deactivateAll(): Promise<void> {
     await Promise.all([...this.#active.keys()].map((id) => this.deactivate(id)));
+  }
+
+  triggerSchedule(pluginInstanceId: string, packageDigest: string, contributionId: string) {
+    const active = this.#active.get(pluginInstanceId);
+    const runner = this.host.taskRunner;
+    if (!active || active.packageDigest !== packageDigest || active.lifetime.signal.aborted || !runner?.triggerNow)
+      throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', 'Plugin schedule activation is unavailable');
+    const taskId = declaredScheduleTaskId(active.pluginId, contributionId);
+    if (!active.scheduleTaskIds.includes(taskId))
+      throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', 'Schedule is not declared by this installation');
+    return runner.triggerNow(taskId);
   }
 
   listPluginTools(pluginId: string): readonly DeclaredPluginTool[] | undefined {

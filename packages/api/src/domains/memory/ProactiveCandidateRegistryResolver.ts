@@ -1,10 +1,6 @@
-import type { EntityProposal } from '@cat-cafe/shared';
-import type { IEntityProposalStore } from '../approval-hub/stores/ports/IEntityProposalStore.js';
 import type { QueryEntityMatch } from './interfaces.js';
 import type { PersonMemoryStore } from './people/PersonMemoryStore.js';
 import { normalizeCandidatePhrase } from './proactive-memory-lexical-noise.js';
-
-const ALL_RETAINED_PROPOSALS = Number.MAX_SAFE_INTEGER;
 
 export type ProactiveCandidateRegistryMatch =
   | { kind: 'registered_entity'; ref: string }
@@ -21,7 +17,7 @@ interface ExactEntityRegistryReadPort {
 
 interface RegistryResolverDeps {
   entityRegistry: ExactEntityRegistryReadPort;
-  entityProposalStore: Pick<IEntityProposalStore, 'listPending' | 'listSettledByUser'>;
+  findEntityProposal(ownerUserId: string, phrase: string, state: 'pending' | 'rejected'): Promise<string | null>;
   personMemoryStore: Pick<
     PersonMemoryStore,
     'resolveActivePersonByAlias' | 'resolvePendingCandidateBySubject' | 'resolveDormantCandidateBySubject'
@@ -33,42 +29,11 @@ export interface ResolveProactiveCandidateRegistryInput {
   phrase: string;
 }
 
-function visibleToOwner(proposal: EntityProposal, ownerUserId: string): boolean {
-  return proposal.visibilityScope === 'workspace' || proposal.visibilityScope === `private:${ownerUserId}`;
-}
-
-function proposalMatchesSubject(proposal: EntityProposal, normalizedSubject: string): boolean {
-  return [proposal.canonicalName, ...proposal.aliases].some(
-    (subject) => normalizeCandidatePhrase(subject) === normalizedSubject,
-  );
-}
-
-function exactProposal(
-  proposals: EntityProposal[],
-  ownerUserId: string,
-  normalizedSubject: string,
-  status: 'pending' | 'rejected',
-): EntityProposal | null {
-  return (
-    proposals
-      .filter(
-        (proposal) =>
-          proposal.ownerUserId === ownerUserId &&
-          proposal.status === status &&
-          visibleToOwner(proposal, ownerUserId) &&
-          proposalMatchesSubject(proposal, normalizedSubject),
-      )
-      .sort((left, right) => right.createdAt - left.createdAt || left.proposalId.localeCompare(right.proposalId))[0] ??
-    null
-  );
-}
-
 export class ProactiveCandidateRegistryResolver {
   constructor(private readonly deps: RegistryResolverDeps) {}
 
   async resolve(input: ResolveProactiveCandidateRegistryInput): Promise<ProactiveCandidateRegistryMatch> {
-    const normalizedSubject = normalizeCandidatePhrase(input.phrase);
-    if (!normalizedSubject) return { kind: 'unknown' };
+    if (!normalizeCandidatePhrase(input.phrase)) return { kind: 'unknown' };
 
     try {
       const registeredEntities = this.deps.entityRegistry
@@ -89,14 +54,9 @@ export class ProactiveCandidateRegistryResolver {
         return { kind: 'registered_person', ref: person.person.personId };
       }
 
-      const entityPending = exactProposal(
-        await this.deps.entityProposalStore.listPending(input.ownerUserId, ALL_RETAINED_PROPOSALS),
-        input.ownerUserId,
-        normalizedSubject,
-        'pending',
-      );
+      const entityPending = await this.deps.findEntityProposal(input.ownerUserId, input.phrase, 'pending');
       if (entityPending) {
-        return { kind: 'pending_candidate', producerId: 'F260', proposalId: entityPending.proposalId };
+        return { kind: 'pending_candidate', producerId: 'F260', proposalId: entityPending };
       }
 
       const personPending = await this.deps.personMemoryStore.resolvePendingCandidateBySubject(
@@ -107,17 +67,12 @@ export class ProactiveCandidateRegistryResolver {
         return { kind: 'pending_candidate', producerId: 'F276', proposalId: personPending.candidateId };
       }
 
-      const entityRejected = exactProposal(
-        await this.deps.entityProposalStore.listSettledByUser(input.ownerUserId, ALL_RETAINED_PROPOSALS),
-        input.ownerUserId,
-        normalizedSubject,
-        'rejected',
-      );
+      const entityRejected = await this.deps.findEntityProposal(input.ownerUserId, input.phrase, 'rejected');
       if (entityRejected) {
         return {
           kind: 'dormant_candidate',
           producerId: 'F260',
-          proposalId: entityRejected.proposalId,
+          proposalId: entityRejected,
         };
       }
 

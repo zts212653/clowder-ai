@@ -23,7 +23,12 @@ import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-superv
 import { clearWindowsJobOwner } from '../../../../../../utils/windows-job-owner.js';
 import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
-import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import {
+  type AcpPromptInput,
+  type AcpPromptStreamOptions,
+  acknowledgeAcpPrompt,
+  toAcpPromptContent,
+} from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import {
   type AcpChildExitTimeout,
@@ -679,10 +684,7 @@ export class AcpClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: {
-      timeoutMs?: number;
-      idleWarningMs?: number;
-      idleStallMs?: number;
+    options?: AcpPromptStreamOptions & {
       initialIdleStallMs?: number;
       onCancelQueued?: () => void;
       onTerminalUsage?: (usage: Readonly<Record<string, number>>) => void;
@@ -984,6 +986,9 @@ export class AcpClient {
         yield queue.shift()!;
       }
       if (promptError) throw promptError;
+      if (stopReason === 'end_turn' && options?.onAccepted && this.hasPromptFinalResponse(sessionId)) {
+        await acknowledgeAcpPrompt(prompt, promptRequestId, options.onAccepted);
+      }
       return stopReason;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);

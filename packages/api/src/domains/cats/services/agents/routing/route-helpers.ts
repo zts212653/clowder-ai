@@ -36,10 +36,6 @@ const PROMPT_MESSAGE_SAFETY_CHAR_LIMIT = 100_000;
 
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import { sliceUnicodeSafe } from '../../../../../utils/unicode-safe-slice.js';
-import { matchExplicitApprovedTasteTrigger } from '../../../../memory/cue/ExplicitApprovedTasteTriggerCatalog.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
-import type { NudgeProcessResult } from '../../../../memory/EntityNudgeService.js';
-import { personMemoryProposalCardPointer } from '../../../../memory/people/person-memory-proposal-card-pointer.js';
 import { formatRoadmapPointer, readNavigationRoadmap } from '../../../../workspace/thread-roadmap-source.js';
 import type { CloudDispatchProvenance } from '../../cloud-bridge/types.js';
 import { buildMessageMap, formatMessage } from '../../context/ContextAssembler.js';
@@ -76,15 +72,13 @@ import type { InvocationDeps } from '../invocation/invoke-single-cat.js';
 import type { OwnerAuthProvenance } from '../invocation/owner-auth-provenance.js';
 import { extractRecentArtifacts, mergeLedger } from './artifact-tracking.js';
 import { appendContextAttachmentsToPrompt } from './context-attachment-prompt.js';
-import type { CoverageMap, ScoredMessage } from './context-transport.js';
+import type { ContextWindowSupplement, CoverageMap, ScoredMessage } from './context-transport.js';
 import {
   buildCoverageMap,
   buildTombstone,
   detectRecentBurst,
   formatAnchors,
-  formatRecallPointer,
   formatTombstone,
-  recallEvidenceWithProvenance,
   scrubToolPayloads,
   selectAnchors,
   stripStructuralEnvelope,
@@ -112,14 +106,14 @@ export function computeContextBudget(params: {
   historyTokenCeiling: number;
   systemPartsTokens: number;
   promptTokens: number;
-  nudgeTokens: number;
+  additionTokens: number;
 }): number {
   const remaining = Math.max(
     0,
     params.inputCeilingTokens -
       params.systemPartsTokens -
       params.promptTokens -
-      params.nudgeTokens -
+      params.additionTokens -
       BUDGET_RESERVED_TOKENS,
   );
   return Math.min(remaining, params.historyTokenCeiling);
@@ -132,7 +126,11 @@ export interface RouteBroadcaster {
 
 /** Dependencies shared across route strategies */
 export interface RouteStrategyDeps {
-  messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
+  conciergeMessageSearch?: (scope: {
+    userId: string;
+    threadId: string;
+    sourceMessageId?: string;
+  }) => import('../../../../concierge/concierge-message-search.js').ConciergeMessageSearch;
   addressedPlugins?: import('../../../../plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
   routingDispatchPreflight?: import('../../../../routing-context/RoutingDispatchPreflightPort.js').RoutingDispatchPreflightPort;
   services: Record<string, AgentService>;
@@ -146,17 +144,12 @@ export interface RouteStrategyDeps {
   draftStore?: IDraftStore;
   /** F079 Bug 2: Optional broadcaster for real-time vote result delivery */
   socketManager?: RouteBroadcaster;
-  /** F148: Evidence store for context recall (optional, fail-open) */
-  evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
-  /** F282 Phase A: lane-neutral proactive memory prompt carrier. */
-  proactiveMemoryNudgeService?: import('../../../../memory/ProactiveMemoryNudgeService.js').ProactiveMemoryNudgeService;
   /** F281 Phase C: exact-subject correction carrier, gated by independent invocation origin. */
   humanDispositionFeedbackContextService?: import('../../../../human-disposition/HumanDispositionFeedbackContextService.js').HumanDispositionFeedbackContextService;
   /** F150: Tool usage counter (fire-and-forget INCR on tool_use events) */
   toolUsageCounter?: import('../../tool-usage/ToolUsageCounter.js').ToolUsageCounter;
   /** F188 Phase F AC-F10: Tool event log (append-only sequence, fire-and-forget) */
   toolEventLog?: import('../../tool-usage/ToolEventLog.js').ToolEventLog;
-  persistRecallEvents?: import('../../../../memory/recall-correlation-hook.js').PersistRecallEvents;
   /** F188 Phase F AC-F10 (AS-4): Skill load event log (fire-and-forget on Skill tool_use) */
   skillLoadEventLog?: import('../../tool-usage/SkillLoadEventLog.js').SkillLoadEventLog;
   /** F148 Phase F: Task store for navigation context (optional, fail-open) */
@@ -176,8 +169,6 @@ export interface RouteStrategyDeps {
   freshnessEventLog?: import('../../freshness/FreshnessAttentionEventLog.js').FreshnessAttentionEventLog;
   /** F254 Phase E: single output-commit boundary backed by a persistent catch closure. */
   freshnessOutputCommitCoordinator?: import('../../freshness/glass-box/FreshnessOutputCommitCoordinator.js').FreshnessOutputCommitCoordinator;
-  /** F276: owner-scoped live proposal state injected before every model invocation. */
-  personMemoryProposalStatusContextResolver?: import('../../../../memory/people/PersonMemoryProposalStatusContextResolver.js').PersonMemoryProposalStatusContextResolver;
 }
 
 /** Mutable context for tracking persistence failures across the generator boundary.
@@ -271,8 +262,6 @@ export function mergePersistedPromptMessages(
 export interface RouteOptions {
   /** Trusted Queue provenance for comparing B with C; never an execution grant. */
   routingAdmission?: import('@cat-cafe/shared').RoutingAdmissionProvenanceV1;
-  /** Server-owned ingress only; never copied from an HTTP/MCP request body. */
-  contextSourceIngress?: import('../../../../memory/cue/ContextSourceAdmission.js').ContextSourceIngress;
   /** Persist the exact policy refusal before publishing its receipt; Queue owns recovery. */
   onRoutingPreflightRejected?: (target: RoutingPreflightDecisionV1['targets'][number]) => Promise<void>;
   /** Server-owned one-shot owner click for this exact pending target. */
@@ -310,10 +299,6 @@ export interface RouteOptions {
   /** F117 KD-22 (J4): Queue-owned stop for one member whose output timeout fired. Absent → no timeout. */
   stopMember?: import('../invocation/member-output-timeout.js').MemberTimeoutStop | undefined;
   promptTags?: readonly string[] | undefined;
-  /** Trusted server-owned Cue seeds supplied by connector/workflow ingress. */
-  memoryCueOpportunitySeeds?: readonly MemoryCueOpportunitySeed[] | undefined;
-  /** F276 trial: source-only ASR scenes from exact persisted Queue messages. */
-  asrPersonMemoryScenes?: readonly import('../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js').BoundAsrPersonMemoryScene[];
   /** Pre-assembled context (deprecated: use history for per-cat budget) */
   contextHistory?: string | undefined;
   /** Raw thread history for per-cat context assembly */
@@ -484,145 +469,6 @@ export type RouteExecutionOptions = Omit<
   callerTraceContext?: CallerTraceContext;
 };
 
-const TASTE_JUDGMENT_STAGES = new Set(['quality_gate', 'review']);
-const TASTE_JUDGMENT_SKILLS = new Set(['writing-plans', 'co-creation-docs', 'fresh-context-review', 'request-review']);
-
-export function subjectSeenCueSeeds(input: {
-  result: NudgeProcessResult;
-  sourceMessageId: string | undefined;
-  occurredAt: number;
-}): Array<Extract<MemoryCueOpportunitySeed, { kind: 'subject_seen' }>> {
-  const sourceMessageId = input.sourceMessageId;
-  if (!sourceMessageId) return [];
-  return input.result.nudges.flatMap((nudge) =>
-    nudge.entityId?.startsWith('person:') && nudge.sourceRevision
-      ? [
-          {
-            kind: 'subject_seen' as const,
-            producer: 'entity_nudge' as const,
-            occurredAt: input.occurredAt,
-            payload: {
-              entityId: nudge.entityId,
-              matchedAlias: nudge.matchedAlias,
-              sourceMessageId,
-              sourceRevision: nudge.sourceRevision,
-            },
-          },
-        ]
-      : [],
-  );
-}
-
-export function judgmentSurfaceCueSeeds(input: {
-  sopStageHint?: { stage: string; suggestedSkill: string; suggestedSkillSource: string; featureId: string };
-  promptTags?: readonly string[];
-  occurredAt: number;
-}): MemoryCueOpportunitySeed[] {
-  const hint = input.sopStageHint;
-  if (!hint || !TASTE_JUDGMENT_STAGES.has(hint.stage) || !/^F\d{3,}$/.test(hint.featureId)) {
-    return [];
-  }
-  const explicitSkill = input.promptTags
-    ?.map((tag) => tag.match(/^skill:(.+)$/)?.[1])
-    .find((skill): skill is string => typeof skill === 'string' && TASTE_JUDGMENT_SKILLS.has(skill));
-  const selectedSkill = explicitSkill ?? hint.suggestedSkill;
-  const selectionSource = explicitSkill
-    ? ('explicit_prompt_tag' as const)
-    : hint.suggestedSkillSource === 'override'
-      ? ('override' as const)
-      : null;
-  if (!selectionSource || !TASTE_JUDGMENT_SKILLS.has(selectedSkill)) return [];
-  return [
-    {
-      kind: 'judgment_surface_entered',
-      producer: 'workflow_sop',
-      occurredAt: input.occurredAt,
-      payload: {
-        stage: hint.stage as 'quality_gate' | 'review',
-        selectedSkill: selectedSkill as
-          | 'writing-plans'
-          | 'co-creation-docs'
-          | 'fresh-context-review'
-          | 'request-review',
-        selectionSource,
-        featureId: hint.featureId,
-      },
-    },
-  ];
-}
-
-export function explicitApprovedTasteCueSeeds(input: {
-  message: string;
-  sourceMessageId: string | undefined;
-  ownerOriginEligible: boolean;
-  occurredAt: number;
-}): Array<Extract<MemoryCueOpportunitySeed, { kind: 'approved_taste_invoked' }>> {
-  if (!input.ownerOriginEligible || !input.sourceMessageId) return [];
-  const trigger = matchExplicitApprovedTasteTrigger(stripStructuralEnvelope(input.message));
-  if (!trigger) return [];
-  return [
-    {
-      kind: 'approved_taste_invoked',
-      producer: 'owner_message',
-      occurredAt: input.occurredAt,
-      payload: {
-        triggerKey: trigger.triggerKey,
-        sourceMessageId: input.sourceMessageId,
-      },
-    },
-  ];
-}
-
-function oneExactRef(message: string, pattern: RegExp): string | null {
-  const refs = [...new Set([...message.matchAll(pattern)].map((match) => match[0].toUpperCase()))];
-  return refs.length === 1 ? refs[0] : null;
-}
-
-/**
- * F312 Phase D: lane-owned, bounded task predicates for operational knowledge.
- * The producer carries only one exact canonical coordinate; source resolution and
- * authority checks remain in the Decision and Project Knowledge lanes.
- */
-export function operationalKnowledgeCueSeeds(input: {
-  message: string;
-  sourceMessageId: string | undefined;
-  ownerOriginEligible: boolean;
-  sopStageHint?: { stage: string; suggestedSkill: string; suggestedSkillSource: string; featureId: string };
-  occurredAt: number;
-}): MemoryCueOpportunitySeed[] {
-  if (!input.sourceMessageId) return [];
-  const currentMessage = stripStructuralEnvelope(input.message);
-  const seeds: MemoryCueOpportunitySeed[] = [];
-  if (input.ownerOriginEligible) {
-    const decisionAnchor = oneExactRef(currentMessage, /\bADR-\d{3}\b/giu);
-    if (decisionAnchor) {
-      seeds.push({
-        kind: 'accepted_decision_required',
-        producer: 'owner_message',
-        occurredAt: input.occurredAt,
-        payload: { decisionAnchor, sourceMessageId: input.sourceMessageId },
-      });
-    }
-  }
-
-  const workflowFeature = input.sopStageHint?.featureId;
-  const explicitFeature = input.ownerOriginEligible ? oneExactRef(currentMessage, /\bF\d{3,}\b/giu) : null;
-  const featureId = workflowFeature && /^F\d{3,}$/.test(workflowFeature) ? workflowFeature : explicitFeature;
-  if (featureId) {
-    seeds.push({
-      kind: 'project_source_required',
-      producer: 'task_context',
-      occurredAt: input.occurredAt,
-      payload: {
-        featureId,
-        selectionSource: workflowFeature === featureId ? 'workflow_feature' : 'explicit_owner_reference',
-        sourceMessageId: input.sourceMessageId,
-      },
-    });
-  }
-  return seeds;
-}
-
 function canonicalDeferredBoundary(
   candidate: string | undefined,
   source: string,
@@ -658,6 +504,7 @@ export interface IncrementalContextResult {
   degradation?: string;
   /** Phase E: Coverage map for context briefing surface (only present when smart window triggered) */
   coverageMap?: CoverageMap;
+  contextWindowSupplement?: ContextWindowSupplement;
   /** Phase E: Briefing context data for AC-E4 expanded view */
   briefingContext?: {
     threadMemorySummary?: string;
@@ -669,8 +516,6 @@ export interface IncrementalContextResult {
   };
   /** F148 Phase F: Navigation context header (injected on ALL paths — KD-7) */
   navigationHeader?: string;
-  /** F263: only cold-context evidence lines that survived final token trimming. */
-  pushRecallPresentations?: import('../../../../memory/f200-types.js').PushRecallPresentation[];
   /** F153/F296: bounded refs-only explanation of the final message window. */
   projectionAudit?: IncrementalProjectionAudit;
 }
@@ -1312,10 +1157,8 @@ export function routeContentBlocksForCat(
  */
 function digestRichBlock(b: RichBlock): string {
   switch (b.kind) {
-    case 'card': {
-      const proposalPointer = personMemoryProposalCardPointer(b);
-      return `[卡片: ${b.title ?? '无标题'}${proposalPointer ? `｜${proposalPointer}` : ''}]`;
-    }
+    case 'card':
+      return `[卡片: ${b.title ?? '无标题'}]`;
     case 'diff':
       return `[代码 diff: ${b.filePath ?? '未知文件'}]`;
     case 'checklist':
@@ -2352,7 +2195,7 @@ async function assembleIncrementalContextInternal(
 
 /**
  * F148: Smart window path for cold-mention context assembly.
- * Burst detection → tombstone → evidence recall → tool scrub → compact context.
+ * Burst detection → tombstone → tool scrub → compact context.
  */
 function isEmptyRuntimeReplacementTransition(transition: string | undefined): boolean {
   if (transition === 'fresh') return true;
@@ -2478,7 +2321,7 @@ async function assembleSmartWindowContext(
   const truncateLimit = PROMPT_MESSAGE_SAFETY_CHAR_LIMIT;
   const hasEpochProjection = options?.contextProjection !== undefined;
   const isCanonicalCold = hasEpochProjection && contextMode === 'cold';
-  const usesLegacyRecall = !hasEpochProjection;
+  const usesLegacySummary = !hasEpochProjection;
 
   // 1. Burst detection
   const { burst, omitted } = detectRecentBurst(relevant, hcConfig);
@@ -2497,10 +2340,10 @@ async function assembleSmartWindowContext(
     configuredGapMs: hcConfig.burstSilenceGapMs,
   });
 
-  // 2. Thread title for tombstone + evidence (fail-open like recallEvidence)
+  // 2. Thread title for the tombstone
   const threadStore = deps.invocationDeps.threadStore;
   let threadTitle = '';
-  if ((isCanonicalCold || usesLegacyRecall) && threadStore) {
+  if ((isCanonicalCold || usesLegacySummary) && threadStore) {
     try {
       threadTitle = (await Promise.resolve(threadStore.get(threadId)))?.title ?? '';
     } catch {
@@ -2559,7 +2402,7 @@ async function assembleSmartWindowContext(
     decisions?: string[];
     decisionRefs?: import('../../stores/ports/ThreadStore.js').ThreadMemorySourceRef[];
   } | null = null;
-  if (usesLegacyRecall && threadStore) {
+  if (usesLegacySummary && threadStore) {
     try {
       const mem = await Promise.resolve(threadStore.getThreadMemory(threadId));
       if (mem) {
@@ -2597,26 +2440,6 @@ async function assembleSmartWindowContext(
     }
   }
 
-  // 3.8 Evidence recall (fail-open) — must run before coverage map so hints are populated
-  const currentMsg = currentUserMessageId ? burst.find((m) => m.id === currentUserMessageId) : undefined;
-  const nonSystemRecent = burst.filter((m) => messageFrom(m).kind === 'user').slice(-2);
-  const recalledEvidence = usesLegacyRecall
-    ? await recallEvidenceWithProvenance(
-        deps.evidenceStore,
-        threadTitle,
-        currentMsg?.content ?? '',
-        nonSystemRecent,
-        hcConfig,
-      )
-    : { query: '', candidates: [] };
-  // F296 AC-A1: recall is presented as a content-free pointer, never as
-  // candidate titles/snippets. The candidates themselves stay in the F263 trace.
-  const recallCandidates = recalledEvidence.candidates;
-  const recallPointerText =
-    recallCandidates.length > 0
-      ? formatRecallPointer({ label: 'Related evidence', candidateCount: recallCandidates.length })
-      : '';
-
   // 3.9 Phase D: Build coverage map (AC-D2)
   const participants = [...new Set(omitted.map((m) => m.catId ?? m.userId).filter(Boolean))] as string[];
   const coverageMap = buildCoverageMap({
@@ -2632,8 +2455,8 @@ async function assembleSmartWindowContext(
       to: burst[burst.length - 1]?.timestamp ?? 0,
     },
     anchorIds: eligibleAnchors.map((a) => a.message.id),
-    threadMemory: usesLegacyRecall ? threadMemoryMeta : null,
-    recallPointer: { candidateCount: recallCandidates.length },
+    threadMemory: usesLegacySummary ? threadMemoryMeta : null,
+    recallPointer: { candidateCount: 0 },
     searchSuggestions: tombstone?.retrievalHints ?? [],
     semanticSearchTerms: tombstone?.keywords.length ? [tombstone.keywords.slice(0, 2).join(' ')] : [],
   });
@@ -2722,41 +2545,25 @@ async function assembleSmartWindowContext(
   }
 
   // Token trim with graduated degradation:
-  // recall pointer → coverageMap+threadMemory → anchors → tombstone → burst
+  // coverage map + thread summary → anchors → tombstone → burst
   let finalBurstLines = burstLines;
   let finalBurstMsgs = scrubbedBurst;
-  let finalRecallPointerText = recallPointerText;
-  let finalRecallCandidates = [...recallCandidates];
   const finalAnchorLines = [...anchorLines];
   const finalAnchors = [...promptAnchors];
   const anchorScores = eligibleAnchors.map((a) => a.score);
   let finalTombstoneText = tombstoneText;
-  let finalCoverageMapText = usesLegacyRecall ? coverageMapText : '';
-  let finalThreadMemoryText = usesLegacyRecall ? threadMemoryText : '';
+  let finalCoverageMapText = usesLegacySummary ? coverageMapText : '';
+  let finalThreadMemoryText = usesLegacySummary ? threadMemoryText : '';
   let tokenDegradation: string | undefined;
 
   const totalTokens = () =>
     estimateTokens(
-      [
-        finalCoverageMapText,
-        finalThreadMemoryText,
-        finalTombstoneText,
-        ...finalAnchorLines,
-        finalRecallPointerText,
-        ...finalBurstLines,
-      ]
+      [finalCoverageMapText, finalThreadMemoryText, finalTombstoneText, ...finalAnchorLines, ...finalBurstLines]
         .filter(Boolean)
         .join('\n'),
     );
 
   if (totalTokens() > effectiveTokenBudget) {
-    // Stage 1: Drop the recall pointer as one unit (it is content-free and
-    // cheapest to re-acquire via an explicit drill).
-    if (finalRecallPointerText) {
-      finalRecallPointerText = '';
-      finalRecallCandidates = [];
-    }
-
     // Stage 1.3: Drop coverage map + thread memory together
     if (totalTokens() > effectiveTokenBudget) {
       finalCoverageMapText = '';
@@ -2801,16 +2608,15 @@ async function assembleSmartWindowContext(
       };
     }
 
-    tokenDegradation = `⚠️ 增量上下文 token 预算截断: recall pointer ${recallPointerText ? 1 : 0} → ${finalRecallPointerText ? 1 : 0}, anchors ${anchorLines.length} → ${finalAnchorLines.length}, burst ${burstLines.length} → ${finalBurstLines.length}`;
+    tokenDegradation = `⚠️ 增量上下文 token 预算截断: anchors ${anchorLines.length} → ${finalAnchorLines.length}, burst ${burstLines.length} → ${finalBurstLines.length}`;
   }
 
   // 8. Assemble context packet
   const sections: string[] = [];
-  if (usesLegacyRecall && finalCoverageMapText) sections.push(finalCoverageMapText);
-  if (usesLegacyRecall && finalThreadMemoryText) sections.push(finalThreadMemoryText);
+  if (usesLegacySummary && finalCoverageMapText) sections.push(finalCoverageMapText);
+  if (usesLegacySummary && finalThreadMemoryText) sections.push(finalThreadMemoryText);
   if (finalTombstoneText) sections.push(finalTombstoneText);
   if (finalAnchorLines.length > 0) sections.push(...finalAnchorLines);
-  if (usesLegacyRecall && finalRecallPointerText) sections.push(finalRecallPointerText);
   sections.push(...finalBurstLines);
 
   const includesCurrentUserMessage = Boolean(
@@ -2840,6 +2646,34 @@ async function assembleSmartWindowContext(
     };
   }
 
+  const contextWindowSupplement: ContextWindowSupplement | undefined =
+    finalCoverageMapText && usesLegacySummary
+      ? {
+          signal: {
+            subjectKey: `context-window:${threadId}:${boundaryId ?? burst.at(-1)?.id ?? ''}`,
+            tokenBudget: Math.max(0, effectiveTokenBudget - estimateTokens(contextText)),
+            currentMessageId:
+              currentUserMessageId && burst.some(({ id }) => id === currentUserMessageId)
+                ? currentUserMessageId
+                : undefined,
+            recentUserMessageIds: burst
+              .filter((item) => messageFrom(item).kind === 'user')
+              .slice(-2)
+              .map(({ id }) => id),
+            maxReferences: hcConfig.maxEvidenceHits,
+            timeoutMs: hcConfig.evidenceRecallTimeoutMs,
+          },
+          render(prompt, sourceCount) {
+            const before = `[Context Coverage Map]\n${JSON.stringify(coverageMap)}`;
+            const next = { ...coverageMap, recallPointer: { candidateCount: sourceCount } };
+            const after = `[Context Coverage Map]\n${JSON.stringify(next)}`;
+            const section = prompt.includes(before) ? before : coverageMapText;
+            coverageMap.recallPointer = next.recallPointer;
+            return prompt.replace(section, () => after);
+          },
+        }
+      : undefined;
+
   return {
     ...projectSurfaceShape(options?.contextProjection, deltaSize, [
       ...navigationPresentations,
@@ -2855,16 +2689,6 @@ async function assembleSmartWindowContext(
         : []),
       ...projectVisibleMessages(finalAnchors.map(({ message }) => message)),
       ...projectVisibleMessages(finalBurstMsgs),
-      ...(usesLegacyRecall && finalRecallPointerText
-        ? [
-            mapToPresentation({
-              subjectKey: `evidence-drill:${threadId}`,
-              asOf: { kind: 'as_of' as const, value: Date.now() },
-              sourceTier: 'T2' as const,
-              requested: 'pointer' as const,
-            }),
-          ]
-        : []),
     ]),
     contextText,
     boundaryId,
@@ -2890,9 +2714,10 @@ async function assembleSmartWindowContext(
     includesCurrentUserMessage,
     currentMessageFilteredOut,
     degradation: tokenDegradation,
-    ...(isCanonicalCold || usesLegacyRecall ? { coverageMap } : {}),
+    ...(isCanonicalCold || usesLegacySummary ? { coverageMap } : {}),
+    ...(contextWindowSupplement ? { contextWindowSupplement } : {}),
     briefingContext: {
-      ...(usesLegacyRecall && threadMemorySummary ? { threadMemorySummary } : {}),
+      ...(usesLegacySummary && threadMemorySummary ? { threadMemorySummary } : {}),
       ...(finalAnchorLines.length > 0 ? { anchorSummaries: finalAnchorLines } : {}),
       ...(sources.length > 0 ? { sources } : {}),
       ...(activeTasks.length > 0 ? { activeTasks } : {}),
@@ -2904,20 +2729,6 @@ async function assembleSmartWindowContext(
       ...(rankedSources.length > 0 ? { rankedSources } : {}),
     },
     navigationHeader,
-    ...(usesLegacyRecall && finalRecallCandidates.length > 0
-      ? {
-          pushRecallPresentations: [
-            {
-              surface: 'cold_context' as const,
-              presentationKind: 'pointer' as const,
-              query: recalledEvidence.query,
-              scope: 'docs',
-              timestamp: Date.now(),
-              candidates: finalRecallCandidates,
-            },
-          ],
-        }
-      : {}),
   };
 }
 

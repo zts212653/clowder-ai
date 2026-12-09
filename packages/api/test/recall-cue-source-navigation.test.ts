@@ -11,8 +11,9 @@ import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadSto
 import { EventMemoryCueSource } from '../src/domains/memory/cue/sources/EventMemoryCueSource.js';
 import { eventMemoryRevision, type StoredEventMemoryLifecycle } from '../src/domains/memory/EventMemoryStore.js';
 import { InMemoryTasteProposalStore } from '../src/domains/taste/stores/InMemoryTasteProposalStore.js';
+import { createTasteCueDisplayReader } from '../src/routes/memory/taste-cue-display-provider.js';
 import { readRecallSourceViews } from '../src/routes/recall-candidate-view.js';
-import { readOwnerMessageView } from '../src/routes/recall-owner-message-view.js';
+import { createRecallPeopleDisplayReader, readOwnerMessageView } from '../src/routes/recall-owner-message-view.js';
 
 let db: Database.Database;
 let root: string;
@@ -86,6 +87,54 @@ it('links a person cue to its revision-checked original message, never its curre
   assert.ok(!JSON.stringify(view).includes('PRIVATE'));
 });
 
+it('fences delivered-card metadata on plugin revision and disable without resurrecting the old reader', async () => {
+  const ref = source();
+  seed('person_entity', 'person-memory:person_one', 'delivery-revision');
+  let mode = 'ready';
+  const readPersonDisplay = createRecallPeopleDisplayReader(
+    {
+      async attempt(command, caller) {
+        assert.deepEqual(command, {
+          operation: 'people.recall_display',
+          input: { kind: 'delivery', personId: 'person_one', revision: 'delivery-revision' },
+        });
+        assert.equal(caller.threadId, currentThreadId);
+        assert.equal(caller.ownerAuthProvenance, 'strict');
+        if (mode === 'disabled') return { status: 'failed', effect: 'not_started', error: new Error('disabled') };
+        return {
+          status: 'returned',
+          value:
+            mode === 'ready'
+              ? { status: 'ready', displayName: 'current', message: ref }
+              : { status: 'version_changed' },
+        };
+      },
+    },
+    { userId: 'owner', ownerAuthProvenance: 'strict' },
+  );
+  let legacyReads = 0;
+  const readers = {
+    readPersonDisplay,
+    personDeliveryReader: async () => {
+      legacyReads += 1;
+      return { status: 'ready' as const, displayName: 'stale', message: ref };
+    },
+  };
+  const current = await read(readers);
+  assert.equal(current.messageHref, href(ref));
+  assert.match(current.memoryHref ?? '', /revision=delivery-revision/);
+  mode = 'corrected';
+  const corrected = await read(readers);
+  assert.equal(corrected.href, null);
+  assert.equal(corrected.title, undefined);
+  assert.equal(corrected.sourceUnavailableReason, 'source_corrected');
+  mode = 'disabled';
+  const disabled = await read(readers);
+  assert.equal(disabled.href, null);
+  assert.equal(disabled.title, undefined);
+  assert.equal(legacyReads, 0);
+});
+
 it('does not revive a corrected person cue from a readable current person name', async () => {
   seed('person_entity', 'person-memory:person_one', 'old-card');
   const view = await read({
@@ -107,6 +156,53 @@ it('keeps owner-readable person memory navigable when its original message is un
   assert.equal(view.messageHref, null);
   assert.equal(view.title, '人物名字');
   assert.match(view.memoryHref ?? '', /family=person/);
+});
+
+it('uses plugin Taste provenance on shared history without inspecting raw Taste content', async () => {
+  const ref = source();
+  const anchor = 'taste-vignette:docs/taste/vignettes/synthetic.md';
+  const storedRevision = 'historical-delivery-revision';
+  seed('taste', anchor, storedRevision);
+  let outcome: 'ready' | 'source_corrected' | 'source_forgotten' | 'unknown' = 'ready';
+  const readTasteDisplay = createTasteCueDisplayReader(
+    {
+      async attempt(command, caller) {
+        assert.deepEqual(command, {
+          operation: 'taste.cue_display',
+          input: { kind: 'metadata', anchor, revision: storedRevision },
+        });
+        assert.equal(caller.threadId, currentThreadId);
+        assert.equal(caller.invocationId, 'inv');
+        assert.equal(caller.ownerAuthProvenance, 'strict');
+        return {
+          status: 'returned',
+          value:
+            outcome === 'ready'
+              ? {
+                  status: 'ready',
+                  title: 'Approved Taste',
+                  memoryId: 'taste-0123456789abcdef01234567',
+                  message: ref,
+                }
+              : outcome === 'unknown'
+                ? { status: 'not_available' }
+                : { status: 'not_available', invalidationReason: outcome },
+        };
+      },
+    },
+    { userId: 'owner', ownerAuthProvenance: 'strict' },
+  );
+  const current = await read({ readTasteDisplay });
+  assert.equal(current.href, href(ref));
+  assert.match(current.memoryHref ?? '', /revision=historical-delivery-revision/);
+  for (const status of ['source_corrected', 'source_forgotten'] as const) {
+    outcome = status;
+    const old = await read({ readTasteDisplay });
+    assert.equal(old.sourceUnavailableReason, status);
+    assert.equal(old.href, null);
+  }
+  outcome = 'unknown';
+  assert.equal((await read({ readTasteDisplay })).sourceUnavailableReason, undefined);
 });
 
 function taste() {
