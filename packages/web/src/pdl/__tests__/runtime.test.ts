@@ -9805,7 +9805,7 @@ it('renders bound workbench tools and voice settings through the same copied dec
     ]) {
       w.eval('ENGINE_PARTS.openTab("panel",' + JSON.stringify(panel) + ');render(true)');
       await w.__settled();
-      const node = w.document.querySelector('[data-layer="' + w.eval('navTop(ctPages()).id') + '"]');
+      const node = w.document.querySelector('[data-view="' + view + '"]');
       expect(node?.textContent, view).toContain(text);
     }
     w.eval('rtOpen("panel","voice");render(true)');
