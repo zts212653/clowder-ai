@@ -17,6 +17,7 @@ import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/compone
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import {
+  CHAT_THREAD_ROUTE_EVENT,
   getThreadIdFromPathname,
   pushThreadRouteWithHistory,
   subscribeBrowserThreadRoute,
@@ -3302,7 +3303,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('updates the host thread when global navigation replaces the path and reopens the same conversation', async () => {
+  it('publishes the native thread-route event and preserves global pages until the user selects a conversation', async () => {
     const { dom, w, data, port, push } = await boot(
       undefined,
       undefined,
@@ -3325,32 +3326,63 @@ describe('unmodified runtime and project chat bindings', () => {
       ownerData(),
       'thread/pdl-test',
     );
+    const routeEvent = vi.fn();
+    w.addEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
     const release = subscribeFixtureThreadAddress(w, (id) => {
       if (id !== port.threadId) {
         data.threadId = port.threadId = id;
         push();
       }
     });
+    const document: Document = w.document;
+    const selectOriginalThread = async () => {
+      document.querySelector<HTMLElement>('#cafe-nav-scroll [data-act="thread"][data-id="pdl-test"]')!.click();
+      await vi.waitFor(() => {
+        expect(port.threadId).toBe('pdl-test');
+        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
+        expect(w.eval('S.route')).toBe('chat');
+      });
+    };
     try {
+      const currentPage = () => {
+        const layerId = w.eval('navTop(ctPages()).id');
+        return document.querySelector('[data-layer="' + layerId + '"]');
+      };
       for (const [open, target] of [
         ["go('works', { address: true })", 'works'],
         ["go('memory', { address: true })", 'memory'],
         ["spaceOpen('settings')", 'members'],
       ]) {
+        routeEvent.mockClear();
         expect(w.location.pathname).toBe('/thread/pdl-test');
         w.eval(open);
+        const page = currentPage();
+        expect(page).not.toBeNull();
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        expect(routeEvent.mock.calls[0][0]).toBeInstanceOf(w.Event);
         await vi.waitFor(() => expect(port.threadId).toBe('default'));
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
         expect(w.location.pathname + w.location.hash).toBe('/#' + target);
         expect(w.eval('S.route')).toBe(target);
-        await w.eval("A.thread({id:'pdl-test'})");
-        expect(port.threadId).toBe('pdl-test');
-        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
-        expect(w.eval('S.route')).toBe('chat');
+        expect(currentPage()).toBe(page);
+
+        if (target === 'memory') {
+          await selectOriginalThread();
+          continue;
+        }
+
+        if (target === 'works') document.querySelector<HTMLElement>('[data-entry="home"]')!.click();
+        else await w.eval('A.newConversation()');
+        await vi.waitFor(() => {
+          expect(port.threadId).toBe('default');
+          expect(document.querySelector('[data-view="cafe.home"]')).not.toBeNull();
+          expect(w.location.pathname + w.location.hash).toBe('/#home');
+        });
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        if (target === 'works') await selectOriginalThread();
       }
-      await w.eval('A.newConversation()');
-      expect(port.threadId).toBe('default');
-      expect(w.location.pathname + w.location.hash).toBe('/#home');
     } finally {
+      w.removeEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
       release();
       await closeUxFixture(dom);
     }
@@ -9694,7 +9726,7 @@ it('renders bound workbench tools and voice settings through the same copied dec
     ]) {
       w.eval('ENGINE_PARTS.openTab("panel",' + JSON.stringify(panel) + ');render(true)');
       await w.__settled();
-      const node = w.document.querySelector('[data-view="' + view + '"]');
+      const node = w.document.querySelector('[data-layer="' + w.eval('navTop(ctPages()).id') + '"]');
       expect(node?.textContent, view).toContain(text);
     }
     w.eval('rtOpen("panel","voice");render(true)');
