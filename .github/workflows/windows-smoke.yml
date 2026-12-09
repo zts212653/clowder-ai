@@ -45,6 +45,8 @@ jobs:
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
+      - name: Shared unit tests on Windows (#2353)
+        run: pnpm --filter @cat-cafe/shared test
       - run: pnpm --filter @cat-cafe/api build
       - name: Workspace local-owner access and desktop forwarding
         run: >-

@@ -102,6 +102,9 @@ jobs:
         if: needs.changes.outputs.run_api_build == 'true' || needs.changes.outputs.run_web_build == 'true'
       - run: pnpm --filter @cat-cafe/api build
         if: needs.changes.outputs.run_api_build == 'true'
+      - name: Shared unit tests (#2353)
+        if: needs.changes.outputs.run_api_build == 'true'
+        run: pnpm --filter @cat-cafe/shared test
       - name: Build workspace dependencies for Web
         if: needs.changes.outputs.run_web_build == 'true' && needs.changes.outputs.run_api_build == 'false'
         run: |
