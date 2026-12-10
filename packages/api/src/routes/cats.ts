@@ -861,6 +861,7 @@ async function toCatResponse(
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined,
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined,
   cards?: Awaited<ReturnType<AgentRoleRead>>,
+  unavailableReason?: { code: string; message: string },
 ) {
   return saveSpan(
     'response.member',
@@ -964,6 +965,7 @@ async function toCatResponse(
         ...(acpConfig ? { acp: acpConfig } : {}),
         ...(cat.agyProfile ? { agyProfile: publicAgyProfile(cat.agyProfile) } : {}),
         ...(identityProtection ? { identityProtection } : {}),
+        ...(unavailableReason ? { unavailableReason } : {}),
         roster: metadata.roster
           ? {
               family: metadata.roster.family,
@@ -1065,8 +1067,28 @@ interface CatsRoutesOptions {
   readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
   dshDesktopOnboardingOwned?: (command?: string) => Promise<boolean>;
   isAgentProviderRegistered?: (ref: string) => boolean;
+  resolveMemberUnavailableReason?: (catId: CatId) => { code: string; message: string } | undefined;
   runtimeCatalog?: Parameters<typeof registerRuntimeCatalogRoute>[1];
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
+}
+
+const AGENT_PLUGIN_BINDING_REQUIRED_REASON = {
+  code: 'AGENT_PLUGIN_BINDING_REQUIRED',
+  message: '请先为这个成员选择并启用受支持的 Agent 插件。',
+} as const;
+
+function resolveCatUnavailableReason(
+  cat: CatConfig,
+  opts: Pick<CatsRoutesOptions, 'resolveMemberUnavailableReason' | 'isAgentProviderRegistered'>,
+): { code: string; message: string } | undefined {
+  const explicit = opts.resolveMemberUnavailableReason?.(cat.id);
+  if (explicit) return explicit;
+  if (isBuiltinGptProIdentity(cat.id) || cat.carrier === 'acp') return undefined;
+  if (!cat.agentProvider) return AGENT_PLUGIN_BINDING_REQUIRED_REASON;
+  if (opts.isAgentProviderRegistered && !opts.isAgentProviderRegistered(cat.agentProvider)) {
+    return AGENT_PLUGIN_BINDING_REQUIRED_REASON;
+  }
+  return undefined;
 }
 
 export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opts) => {
@@ -1177,6 +1199,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             opts.resolveContextCapacitySnapshot,
             opts.resolveCarrierCapability,
             cards,
+            resolveCatUnavailableReason(cat, opts),
           ),
         ),
       ),
@@ -1552,6 +1575,9 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           metadata(cat.id),
           resolveEffectiveAccountRef,
           opts.resolveContextCapacitySnapshot,
+          undefined,
+          undefined,
+          resolveCatUnavailableReason(cat, opts),
         ),
         updatedBy: operator,
         ...(replayed ? { idempotent: true } : {}),
@@ -2107,6 +2133,9 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             metadata(cat.id),
             resolveEffectiveAccountRef,
             opts.resolveContextCapacitySnapshot,
+            undefined,
+            undefined,
+            resolveCatUnavailableReason(cat, opts),
           ),
           updatedBy: operator,
         };

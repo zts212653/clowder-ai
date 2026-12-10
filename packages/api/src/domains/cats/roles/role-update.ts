@@ -118,7 +118,11 @@ export function planRoleUpdate(readCurrent: () => CatCafeConfig, catId: string, 
     if (patch.configurationSource) variant.configurationSource = patch.configurationSource;
     else delete variant.configurationSource;
   }
-  if (patch.agentProvider !== undefined) variant.agentProvider = patch.agentProvider;
+  if (patch.agentProvider !== undefined) {
+    variant.agentProvider = patch.agentProvider;
+    if (patch.agentProvider === null) variant.agentProviderUnbound = true;
+    else delete variant.agentProviderUnbound;
+  }
   if (patch.personality !== undefined) {
     if (patch.personality && patch.personality.trim().length > 0) {
       variant.personality = patch.personality;

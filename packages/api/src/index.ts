@@ -68,6 +68,7 @@ import {
   createCatId,
   deploymentDefaults,
   type ILimbNode,
+  isBuiltinGptProIdentity,
 } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { createRedisClient, SessionStore } from '@cat-cafe/shared/utils';
@@ -3703,6 +3704,26 @@ async function initializeApi(
     isAgentProviderRegistered: (provider) => {
       const ref = parsePluginAgentRef(provider);
       return !!ref && sessionImplementations.has(ref);
+    },
+    resolveMemberUnavailableReason: (catId) => {
+      const unavailable = agentRegistry.getAllUnavailableEntries().get(catId);
+      if (unavailable) return unavailable;
+      const config = catRegistry.tryGet(catId)?.config;
+      if (!config || isBuiltinGptProIdentity(catId)) return undefined;
+      const acpConfig =
+        config.carrier === 'acp' ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot()) : undefined;
+      const ref = resolveRuntimeMemberSessionRef(
+        config,
+        sessionContractSettings.bindings.get(catId),
+        acpConfig?.agentProvider,
+      );
+      if (ref && 'pluginId' in ref && !sessionImplementations.has(ref)) {
+        return {
+          code: 'AGENT_PLUGIN_BINDING_REQUIRED',
+          message: '请先为这个成员选择并启用受支持的 Agent 插件。',
+        };
+      }
+      return undefined;
     },
     memberAssets: () => memberCanonService,
     agentRoleRead: (...args) => agentRoleRead(...args),

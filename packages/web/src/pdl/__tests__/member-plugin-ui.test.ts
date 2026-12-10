@@ -204,4 +204,51 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     expect(form().runtimeChoice).toBe('plugin:official.agent-kimi/kimi');
     expect(form().d).toMatchObject({ acpCmd: 'kimi', acpArgs: 'acp --configured' });
   });
+
+  it('shows pluginClientNone, surfaces unavailableReason, and allows selecting and saving official plugin when saved agentProvider is null (#2380)', async () => {
+    const { VM, CHANGES, testCats } = await createMembersHarness({ windowsPluginOnlyRouting: false });
+    const cat = testCats[0] as Record<string, unknown>;
+    Object.assign(cat, {
+      clientId: 'anthropic',
+      carrier: 'cli',
+      unavailableReason: {
+        code: 'AGENT_PLUGIN_BINDING_REQUIRED',
+        message: '请先为这个成员选择并启用受支持的 Agent 插件。',
+      },
+    });
+    Object.assign(cat.form as Record<string, unknown>, {
+      clientId: 'anthropic',
+      carrier: 'cli',
+      acpAgentProvider: null,
+    });
+
+    const initial = VM.member() as {
+      on: boolean;
+      state: string;
+      is: { ok: boolean };
+      note: string;
+      form: {
+        hasPluginRuntimes: boolean;
+        runtimeChoice: string;
+        pluginRuntimes: { id: string; label: string }[];
+        save: { n: number };
+      };
+    };
+    expect(initial.on).toBe(true);
+    expect(initial.state).toBe('unavailable');
+    expect(initial.is.ok).toBe(false);
+    expect(initial.note).toBe('请先为这个成员选择并启用受支持的 Agent 插件。');
+    expect(initial.form.hasPluginRuntimes).toBe(true);
+    expect(initial.form.runtimeChoice).toBe('');
+    expect(initial.form.pluginRuntimes.map((item) => item.id)).toEqual([
+      '',
+      'plugin:official.agent-claude-code/claude-code',
+    ]);
+    expect(initial.form.save.n).toBe(0);
+
+    CHANGES.memberRuntime({ target: { value: 'plugin:official.agent-claude-code/claude-code' } });
+    const afterSelect = VM.member() as typeof initial;
+    expect(afterSelect.form.runtimeChoice).toBe('plugin:official.agent-claude-code/claude-code');
+    expect(afterSelect.form.save.n).toBeGreaterThan(0);
+  });
 });

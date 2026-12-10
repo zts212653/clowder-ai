@@ -868,6 +868,16 @@ export class AgentRouter {
     return reason === undefined || isRetryableAgentRegistration(reason);
   }
 
+  getUnavailableReason(catId: string): AgentRegistrationFailure | undefined {
+    return this.unavailableServices.get(catId);
+  }
+
+  listUnavailableMessages(): string[] {
+    return [
+      ...new Set([...this.unavailableServices.values()].map((r) => r.message.trim()).filter((msg) => msg.length > 0)),
+    ];
+  }
+
   /**
    * F294: validate an explicit target set without parsing prose or applying fallback routing.
    * Validate catalog identity, independently of executable services. Unknown explicit IDs

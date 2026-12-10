@@ -6,6 +6,7 @@ type StoredVariant = Omit<Writable<CatVariant>, 'cli'> & {
   cli?: Writable<CliConfig> & { carrier?: 'exec_json' | 'app_server' };
   transport?: CatCarrier;
   acp?: AcpVariantConfig | null;
+  agentProviderUnbound?: boolean;
 };
 export type StoredBreed = Omit<Writable<CatBreed>, 'variants'> & { variants: StoredVariant[] };
 type StoredCatalog<T = CatCafeConfig> = T extends CatCafeConfig

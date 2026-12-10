@@ -470,6 +470,8 @@ function isExactReplayableQueueRecord(
 
 export interface RouterLike {
   isRetryableTargetUnavailable?(catId: string): boolean;
+  getUnavailableReason?(catId: string): { code: string; message: string } | undefined;
+  listUnavailableMessages?(): string[];
   resolveExplicitTargets(
     requestedCatIds: readonly string[],
     threadId: string,
@@ -5049,11 +5051,23 @@ export class QueueProcessor {
         failedTargets.length > 0
           ? failedTargets.map((id) => knownPlugins.find((p) => p.id === id)?.alias ?? id).join('、')
           : '处理成员';
+      const unavailableHints = [
+        ...new Set(
+          (failedTargets.length > 0
+            ? failedTargets.flatMap((id) => {
+                const msg = this.deps.router.getUnavailableReason?.(id)?.message?.trim();
+                return msg ? [msg] : [];
+              })
+            : (this.deps.router.listUnavailableMessages?.() ?? [])
+          ).filter((msg) => msg.length > 0),
+        ),
+      ];
+      const hintSuffix = unavailableHints.length > 0 ? `（${unavailableHints.join(' ')}）` : '';
       const content = claimed.execution.liveSessionId
         ? '语音交流未投递：成员或语音窗口当前不可用。'
         : reason === 'no_available_target'
-          ? `唤起${wakeTargetLabel}失败：当前没有可用的接收对象。`
-          : `唤起${wakeTargetLabel}失败：指定的接收对象当前无效。`;
+          ? `唤起${wakeTargetLabel}失败：当前没有可用的接收对象。${hintSuffix}`
+          : `唤起${wakeTargetLabel}失败：指定的接收对象当前无效。${hintSuffix}`;
       const committedFailure = await this.deps.messageStore.getByIdempotencyKey(
         'system',
         source.threadId,
