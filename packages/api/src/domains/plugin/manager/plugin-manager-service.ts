@@ -178,6 +178,9 @@ function searchableText(plugin: PluginManagerListItem): string {
     plugin.displayName,
     ...(plugin.description === undefined ? [] : pluginDescriptionVariants(plugin.description)),
     plugin.publisher,
+    plugin.summaryZh,
+    ...(plugin.keywords ?? []),
+    ...(plugin.capabilityTags ?? []),
     plugin.source.packageName,
     ...plugin.capabilitySummary.flatMap((capability) => [capability.id, capability.name]),
   ]

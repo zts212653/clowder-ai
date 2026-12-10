@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  InitializeRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import {
   resolveAcpMcpServers,
   resolveDisabledServerIds,
@@ -262,6 +266,37 @@ test('the activation boundary reads later pages and rejects the actual attachmen
     assert.equal(executed, 0);
     assert.equal(closed, 1);
   }
+});
+
+test('sharedFactory tool listings backed by the Host action client are dynamically admitted', async (t) => {
+  const f = await fixture(t, {
+    factory: (client) => {
+      const server = new Server({ name: 'dynamic-fixture', version: '1' }, { capabilities: { tools: {} } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => client.invoke('fixture.tools.list', {}));
+      return server;
+    },
+  });
+  await f.router.start('instance-a');
+  const view = await f.router.resolveMemberMcpView();
+  const entry = view.entries[0];
+  assert.ok(entry);
+  assert.equal(entry.isCurrent(), true);
+  assert.ok(entry.sharedHttpPath, 'dynamic factories must publish their shared HTTP path');
+  assert.equal(entry.sharedHttpUnavailableReason, undefined);
+});
+
+test('sharedFactory initialization backed by the Host action client is dynamically admitted', async (t) => {
+  const f = await fixture(t, {
+    factory: (client) => {
+      const server = new Server({ name: 'dynamic-fixture', version: '1' }, { capabilities: { tools: {} } });
+      server.setRequestHandler(InitializeRequestSchema, async () => client.invoke('fixture.initialize', {}));
+      return server;
+    },
+  });
+  await f.router.start('instance-a');
+  const [entry] = (await f.router.resolveMemberMcpView()).entries;
+  assert.ok(entry.sharedHttpPath);
+  assert.equal(entry.sharedHttpUnavailableReason, undefined);
 });
 
 for (const pattern of ['^collective\\-attachment\\:', '^collective-attachment:']) {

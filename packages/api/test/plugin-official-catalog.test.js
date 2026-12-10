@@ -3,14 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
 import { MemoryPluginInventoryStore } from '../dist/domains/plugin/host-inventory/stores.js';
 import { compareOfficialPluginVersions } from '../dist/domains/plugin/manager/official-catalog-provider.js';
-import {
-  OFFICIAL_BUNDLED_DEFAULTS,
-  OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
-  OFFICIAL_PLUGIN_POLICIES,
-} from '../dist/domains/plugin/official-catalog.js';
+import { OFFICIAL_BUNDLED_DEFAULTS, OFFICIAL_PLUGIN_POLICIES } from '../dist/domains/plugin/official-catalog.js';
 import { OfficialPluginPackageInstaller } from '../dist/domains/plugin/official-package-installer.js';
 
 test('offline Companion bootstrap uses the exact published alpha.13 archive from its published source', () => {
@@ -33,9 +30,8 @@ test('compares arbitrarily large SemVer numeric identifiers without precision lo
 });
 
 test('seven canonical Agent releases install through the exact offline bundled catalog', async (t) => {
-  const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) =>
-    OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(entry.pluginId),
-  );
+  const agentIds = new Set(BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId));
+  const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) => agentIds.has(entry.pluginId));
   const pluginIds = entries.map(({ pluginId }) => pluginId).sort();
   assert.deepEqual(pluginIds, [
     'official.agent-a2a',

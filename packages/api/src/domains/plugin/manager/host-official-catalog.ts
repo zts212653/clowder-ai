@@ -1,6 +1,7 @@
 import { validatePluginCatalog } from '@clowder-ai/plugin-contract';
-import { BUNDLED_AGENT_DEFINITIONS } from '../bundled-plugin-definitions.js';
+
 import { OFFICIAL_BUNDLED_CATALOG_ENTRIES } from '../official-catalog.js';
+import fallbackTaxonomy from '../official-catalog-taxonomy-fallback.json' with { type: 'json' };
 import {
   loadMachinePluginCatalog,
   MachineOfficialPluginCatalog,
@@ -8,12 +9,18 @@ import {
 } from './machine-catalog-provider.js';
 
 export function createHostOfficialPluginCatalog(
-  loadCatalog: () => Promise<unknown> = () => loadMachinePluginCatalog(OFFICIAL_PLUGIN_CATALOG_URL),
+  loadCatalog?: () => Promise<unknown>,
+  loadTaxonomy?: () => Promise<unknown>,
+  signal?: AbortSignal,
 ): MachineOfficialPluginCatalog {
   return new MachineOfficialPluginCatalog({
-    loadCatalog,
+    loadCatalog: loadCatalog ?? (() => loadMachinePluginCatalog(OFFICIAL_PLUGIN_CATALOG_URL, { signal })),
+    loadTaxonomy:
+      loadTaxonomy ??
+      (() => loadMachinePluginCatalog(new URL('taxonomy.json', OFFICIAL_PLUGIN_CATALOG_URL).href, { signal })),
+    fallbackTaxonomy,
     validateCatalog: validatePluginCatalog,
     bundledEntries: OFFICIAL_BUNDLED_CATALOG_ENTRIES,
-    registryUpgradeIds: ['official.memory', ...BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId)],
+    registryUpgradeIds: OFFICIAL_BUNDLED_CATALOG_ENTRIES.map(({ pluginId }) => pluginId),
   });
 }

@@ -274,15 +274,18 @@ test('production composition constructs and recovers K-2D but exposes no startup
   assert.match(source, /initialPluginController\.abort\(\)/);
   assert.match(
     source,
-    /initialPluginInstallation = prepareHostInitialPlugins\(\{\s*hostListening,\s*signal: initialPluginController\.signal/,
+    /const prepared = await prepareHostInitialPlugins\(\{\s*hostListening,\s*signal: initialPluginController\.signal/,
   );
-  assert.match(source, /\.then\(\(prepared\) => prepared\.activate\(\)\)/);
+  assert.match(source, /await prepared\.activate\(\)/);
   assert.match(source, /import\('\.\/routes\/plugin-runtime-shutdown\.js'\)/);
   assert.match(source, /createPluginManagerRuntimeComposition\(\{/);
-  assert.match(source, /const pluginManagerCatalog = createHostOfficialPluginCatalog\(\)/);
+  assert.match(
+    source,
+    /const pluginManagerCatalog = createHostOfficialPluginCatalog\(undefined, undefined, initialPluginController\.signal\)/,
+  );
   assert.match(catalogSource, /new MachineOfficialPluginCatalog\(\{/);
   assert.match(catalogSource, /validateCatalog: validatePluginCatalog/);
-  assert.match(catalogSource, /loadMachinePluginCatalog\(OFFICIAL_PLUGIN_CATALOG_URL\)/);
+  assert.match(catalogSource, /loadMachinePluginCatalog\(OFFICIAL_PLUGIN_CATALOG_URL, \{ signal \}\)/);
   assert.doesNotMatch(source, /weixinMpHandlers/);
   assert.doesNotMatch(source, /limbAdapterRegistry/);
   const callbackRoutes = readFileSync(new URL('../../../src/routes/callbacks.ts', import.meta.url), 'utf8');

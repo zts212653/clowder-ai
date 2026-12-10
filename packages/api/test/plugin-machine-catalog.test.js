@@ -71,6 +71,7 @@ test('projects canonical machine catalog release truth', async () => {
       distribution: 'registry',
       archiveUrl: 'https://registry.npmjs.org/@clowder-ai/video-analysis/-/video-analysis-0.1.0-alpha.0.tgz',
       packageDigest: digest,
+      keywords: ['analysis', 'video'],
       presentation: {
         displayName: 'Video Analysis',
         description: {
@@ -91,6 +92,7 @@ test('projects canonical machine catalog release truth', async () => {
     packageName: '@clowder-ai/video-analysis',
     version: '0.1.0-alpha.0',
     packageDigest: digest,
+    keywords: ['analysis', 'video'],
     displayName: 'Video Analysis',
     description: {
       default: 'Analyze remote videos.',
@@ -179,12 +181,14 @@ test('uses a newer same-package registry release for an opted-in bundle and keep
   assert.equal(snapshot.entries.length, 1);
   assert.equal(snapshot.entries[0].distribution, 'registry');
   assert.equal(snapshot.entries[0].version, '0.1.0-alpha.1');
-  assert.deepEqual((await makeProvider(upstream, []).snapshot()).entries, [bundled]);
+  assert.equal(snapshot.entries[0].bundled, true);
+  const enriched = { ...bundled, keywords: plugin.keywords };
+  assert.deepEqual((await makeProvider(upstream, []).snapshot()).entries, [enriched]);
 
   const otherPackage = structuredClone(upstream);
   otherPackage.plugins[0].versions[0].artifact.packageName = '@clowder-ai/other';
   assert.deepEqual((await makeProvider(otherPackage).snapshot()).entries, [bundled]);
-  assert.deepEqual((await makeProvider(rawCatalog()).snapshot()).entries, [bundled]);
+  assert.deepEqual((await makeProvider(rawCatalog()).snapshot()).entries, [enriched]);
 });
 
 test('projects official Memory updates for archive validation despite an older bundled manifest', async () => {

@@ -5232,12 +5232,12 @@ async function initializeApi(
   registerConciergeDesktopRoutes(app, { ownerUserId: privateUserId, desktop: pluginRuntime.ownerDesktop });
   const { registerPluginRuntimeShutdown } = await import('./routes/plugin-runtime-shutdown.js');
   const initialPluginController = new AbortController();
-  let initialPluginInstallation = Promise.resolve();
+  let waitForInitialPluginSetup = () => Promise.resolve();
   registerPluginRuntimeShutdown(app, pluginRuntime, async () => {
     initialPluginController.abort();
     const results = await Promise.allSettled([
       pluginRuntime.supervisor.stopAll('api_shutdown'),
-      initialPluginInstallation,
+      waitForInitialPluginSetup(),
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Initial plugin shutdown failed');
@@ -5262,7 +5262,7 @@ async function initializeApi(
     validateCatalog: validMarketplacePackages,
     environment: process.env.PLUGIN_GIT_MARKETPLACE,
   });
-  const pluginManagerCatalog = createHostOfficialPluginCatalog();
+  const pluginManagerCatalog = createHostOfficialPluginCatalog(undefined, undefined, initialPluginController.signal);
   // Read-only compatibility for images already published in historical gpt-dot messages.
   // The dot plugin and its migration were retired on 2026-12-06; these files are only read.
   const { DotLegacySourceReader, dotLegacySourcePaths } = await import(
@@ -5385,6 +5385,7 @@ async function initializeApi(
   const { createInitialPluginWaiter, isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
     './domains/plugin/manager/initial-plugin-installation.js'
   );
+  const { createInitialPluginSetup } = await import('./domains/plugin/manager/initial-plugin-setup.js');
   // Discovery/downloads are optional startup work. Like desktop window
   // recovery, they must wait for listening rather than hold HTTP readiness.
   let releaseHostListening = () => {};
@@ -5393,26 +5394,39 @@ async function initializeApi(
   });
   const bundledDefaultIds = new Set(OFFICIAL_BUNDLED_DEFAULTS.map(({ pluginId }) => pluginId));
   let bundledSetupFailed = false;
-  initialPluginInstallation = prepareHostInitialPlugins({
-    hostListening,
+  const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
-    runtime: pluginRuntime,
-    managerRuntime: pluginManagerRuntime,
-    catalog: pluginManagerCatalog,
-    bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
-    bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
-    onFailure: (pluginId, error) => {
-      if (bundledDefaultIds.has(pluginId)) bundledSetupFailed = true;
-      app.log.warn({ pluginId, err: error }, '[api] Initial plugin setup pending');
+    async run(progress) {
+      const prepared = await prepareHostInitialPlugins({
+        hostListening,
+        signal: initialPluginController.signal,
+        runtime: pluginRuntime,
+        managerRuntime: pluginManagerRuntime,
+        catalog: pluginManagerCatalog,
+        bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
+        bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
+        progress,
+        onFailure: (pluginId, error) => {
+          if (bundledDefaultIds.has(pluginId)) bundledSetupFailed = true;
+          app.log.warn(
+            { pluginId, err: error },
+            '[api] Initial plugin setup pending. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
+          );
+        },
+      });
+      await prepared.activate();
     },
-  })
-    .then((prepared) => prepared.activate())
-    .catch((error: unknown) => {
+    onFailure: (error) => {
       bundledSetupFailed = true;
-      if (initialPluginController.signal.aborted) return;
-      // The existing journal retries interrupted installation on restart.
-      app.log.warn({ err: error }, '[api] Initial plugin installation deferred until next startup');
-    });
+      app.log.warn(
+        { err: error },
+        '[api] Initial plugin discovery failed. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
+      );
+    },
+  });
+  waitForInitialPluginSetup = initialPluginSetup.waitForActive;
+  initialPluginSetup.retry();
+  const initialPluginInstallation = initialPluginSetup.waitForActive();
   const { pluginManagerUploadRoutes, registerPluginManagerRoutes } = await import('./routes/plugin-manager-routes.js');
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
@@ -5453,6 +5467,7 @@ async function initializeApi(
   await app.register(async (managerApp) => {
     registerPluginManagerRoutes(managerApp, {
       manager: pluginManagerRuntime.manager,
+      initialSetup: initialPluginSetup,
       addressedTargets: pluginManagerRuntime.addressedTargets,
       bindings: new PluginManagerBindings(connectorBindingStore, threadStore),
       contributions: pluginRuntime.supervisor,

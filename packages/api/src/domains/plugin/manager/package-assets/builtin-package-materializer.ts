@@ -370,6 +370,9 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
         dependencyCount > 0 && input.dependencyClosure === 'shipped'
           ? await dependencyDirectory(located.rootDir)
           : undefined;
+      if (dependencyCount > 0 && input.dependencyClosure === 'shipped' && shippedDependencyRoot === undefined) {
+        throw metadataError('builtin plugin archive is missing its shipped dependency closure');
+      }
       if (dependencyCount > 0 && shippedDependencyRoot === undefined) {
         const shrinkwrap = await readDependencyShrinkwrap(located.rootDir, packageJson, registryOnly);
         const env = installEnvironment(root, registryOnly);

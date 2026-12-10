@@ -385,6 +385,14 @@ export interface PluginManagerListItem {
   icon?: PluginIconSpec;
   iconBg?: string;
   publisher?: string;
+  keywords?: readonly string[];
+  category?: 'core' | 'workspace' | 'connector' | 'agent' | 'media' | 'other';
+  setupLevel?: 'zero-config' | 'requires-config' | 'requires-cli';
+  capabilityTags?: readonly string[];
+  platforms?: readonly string[];
+  platformSupported?: boolean;
+  summaryZh?: string;
+  bundled?: boolean;
   source: PluginManagerPackageSource;
   availableVersion: string | null;
   installedVersion: string | null;

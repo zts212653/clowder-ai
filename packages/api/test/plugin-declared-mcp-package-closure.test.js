@@ -74,8 +74,14 @@ async function archive(root, shipped) {
 // Real archive admission, integrity verification, materialization, stable MCP
 // staging and launch descriptor. Only registry installation is an offline fixture.
 // Before the fix the shipped case copied two dependency trees and threw EEXIST.
-for (const shipped of [true, false]) {
-  test(`declared MCP uses the Host-admitted ${shipped ? 'shipped' : 'materialized'} archive closure`, async (t) => {
+const cases = [
+  { shipped: true, longPath: false },
+  { shipped: false, longPath: false },
+  ...(process.platform === 'win32' ? [{ shipped: true, longPath: true }] : []),
+];
+for (const { shipped, longPath } of cases) {
+  const name = `declared MCP uses the Host-admitted ${shipped ? 'shipped' : 'materialized'} archive closure${longPath ? ' with a long Windows resource path' : ''}`;
+  test(name, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'declared-mcp-package-closure-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const path = await archive(root, shipped);
@@ -101,7 +107,7 @@ for (const shipped of [true, false]) {
     });
     const launches = await activateDeclaredMcp(admission, {
       projectRoot: root,
-      resourcesRoot: join(root, 'resources'),
+      resourcesRoot: join(root, longPath ? '资源'.repeat(84) : 'resources'),
       persistCapabilities: false,
       mcpConfigIO: {},
       packages: {
@@ -114,7 +120,8 @@ for (const shipped of [true, false]) {
     assert.equal(launches.length, 1);
     const { server } = launches[0];
     const { stdout } = await execFileAsync(server.command, server.args, {
-      cwd: server.workingDirectory,
+      // Windows CreateProcess limits cwd separately from the absolute script path.
+      cwd: longPath ? root : server.workingDirectory,
       env: { ...process.env, ...server.env },
       timeout: 10_000,
     });

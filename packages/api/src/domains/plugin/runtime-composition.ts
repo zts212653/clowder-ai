@@ -50,7 +50,7 @@ import {
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
-import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
@@ -989,7 +989,7 @@ function managerCatalogCandidate(
     differentRelease &&
     (entry.distribution !== 'registry' ||
       compareOfficialPluginVersions(entry.version, bundledManifest.version) !== 1 ||
-      !BUNDLED_AGENT_DEFINITIONS.some(
+      !PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.some(
         ({ catalogId, manifest, producer }) =>
           catalogId === entry.catalogId &&
           manifest.pluginId === entry.pluginId &&
@@ -1016,6 +1016,9 @@ function managerCatalogCandidate(
     ...(description === undefined ? {} : { description }),
     ...(icon === undefined ? {} : { icon }),
     publisher: presentation?.publisher ?? (entry.packageName.startsWith('@clowder-ai/') ? 'Clowder AI' : undefined),
+    ...(entry.keywords === undefined ? {} : { keywords: entry.keywords }),
+    ...(entry.taxonomy === undefined ? {} : { taxonomy: entry.taxonomy }),
+    ...(entry.distribution === 'bundled' || entry.bundled === true ? { bundled: true } : {}),
     ownerAuthRequired: false,
     compatibleReplacement: manifest !== undefined,
     ...(manifest === undefined && entry.distribution === 'registry' && entry.archiveUrl && entry.packageDigest
