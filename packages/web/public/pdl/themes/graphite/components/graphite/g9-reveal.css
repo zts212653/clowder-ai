@@ -20,6 +20,9 @@
   .g-shell .cafe-navbar:is(:focus-within, :has([aria-pressed="true"], [aria-expanded="true"])),
   :root:has([data-pop="navTags"]) .g-shell .cafe-navbar,
   .g-shell .nav .cafe-ghead:is(:hover, :focus-within) :is(.c, .tw) { opacity: 1; }
+  /* 常在的搜索靠边站，悬停才出的「更多操作」出在它里侧：藏着的那个留的空位并进标题后面的空白里，边上不会空一块。
+     只换摆放的先后；触屏上两个都常在，照原来的顺序 */
+  .g-shell .nav-head > .btn[data-act="searchOpen"] { order: 1; }
 
   /* ── 对话 ── */
   /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */
