@@ -5,13 +5,14 @@
 'use strict';
 (function () {
   const GO = [['home', 'newchat', 'workbench.route.new'], ['inbox', 'inbox', 'inbox.title'], ['works', 'works', 'home.allWorks'], ['memory', 'memory', 'common.memory'], ['settings', 'gear', 'ext.settings']];
-  /* 侧栏里的每个对话，带上它所在的项目：按项目分组时分组的键是 proj:<路径>，取路径最后一段；别的分组方式下不知道项目，就不写 */
+  /* 侧栏里的每个对话，带上它所在的项目：按项目分组时分组的键是 proj:<路径>，取路径最后一段；别的分组方式下不知道项目，就不写。
+     没有项目的对话也成一组（proj:default），default 是宿主内部的叫法，同样不写 */
   function threads() {
     let vm = null;
     try { vm = VM.navThreads(); } catch (e) { vm = null; }
     const out = [];
     ((vm && vm.sections) || []).forEach(function (s) {
-      const key = String(s.key || ''), project = key.indexOf('proj:') === 0 ? key.slice(5).replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
+      const key = String(s.key || ''), project = key.indexOf('proj:') === 0 && key !== 'proj:default' ? key.slice(5).replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '';
       (s.rows || []).forEach(function (r) { out.push({ id: r.id, title: r.title, time: r.time, project: project }); });
     });
     return out;

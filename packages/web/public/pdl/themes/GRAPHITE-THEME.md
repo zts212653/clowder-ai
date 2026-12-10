@@ -29,7 +29,7 @@
 | 对话行 | 两行，带参与者和状态短语；行尾的角标一直在，时间和操作共用后面一格 | 一行标题；在跑的前面转一圈，等你决定的前面一个点，行尾的件数是警示色；指到这一行时行首让给置顶按钮，行尾的角标让给操作（同一格，谁出现谁占位，没有角标的行平时不占宽度） |
 | 列表末尾的「展开其余 N 条更早会话」 | 居中的一行，上面一条分隔线 | 一行灰字，和对话标题同一条左边线，不画线 |
 | 对话怎么分 | 还没选过时是「最近」：所有对话排成一列，系统自己开的对话也在里面；筛选条常在，下拉写着「分组 · 最近」，下面那一段另有自己的标题「最近」 | 还没选过时按项目分（系统的对话在下拉的「系统」里）。筛选条的第一项只写分法的名字（项目 / 最近 / …），一直在，是对话列表的标题：字号字重和左边线照分组名，颜色压一档；下拉箭头和同一行别的悬停侧栏才出。只按一种排成一段时（最近 / 置顶 / 系统 / 收藏），那一段自己的标题不再画（同一个词），这一段也就总是展开的。选过哪一种都照选的来 |
-| 项目分组 | 条数和箭头常显；不属于项目的那一组叫「未命名分组」 | 展开着的分组悬停才出箭头和操作；折叠着的一直带条数和箭头；不属于项目的那一组只有一个压淡的图标，不写名字 |
+| 项目分组 | 条数和箭头常显；不属于项目的那一组叫「未命名分组」，和各项目一起按最近的对话排先后 | 展开着的分组悬停才出箭头和操作；折叠着的一直带条数和箭头；不属于项目的那一组叫「无项目」，排在各项目后面（固定过的留在原处，在本机改过名的照改的名字） |
 | 筛选条的「标签」 | 箭头在前的按钮，点开是一块带搜索框的宽浮层，行前打勾 | 一行灰字加小箭头，点开是和别处一样的窄菜单；标签有八个以上才出搜索框；开着的时候筛选条不收 |
 | 消息 | 带竖条的气泡、句柄、时间；正文外面包一层带内边距、限 66 个字宽的块 | 小头像加名字，正文不描边、贴着名字的左边线、宽度跟着消息走，段间 8px；时间、召回、轨迹悬停才出 |
 | 消息下面的工具统计 | 「工具调用 成功 2 · 失败 0 · 子代理 0」 | 「用了 2 次工具」；有失败、有子代理时才接着说 |
@@ -80,7 +80,7 @@
 | `graphite/components/graphite/g1-navback.js` | 每个页头都带上「打开列表 / 展开侧栏」（没有窄栏之后把侧栏叫回来的入口） |
 | `graphite/components/graphite/g1-return.js` | 设置第一行的动作 `gReturn`：回到进设置之前开着的那个对话 |
 | `graphite/components/graphite/g1-sig.js` | 回复末尾的签名「[昵称/模型🐾]」不画在正文里；模型名挪到消息头部、排在时间后面，悬停才出 |
-| `graphite/components/graphite/g1-groupby.js` | 侧栏的对话还没选过分法时按项目分（宿主的初始值是「最近」） |
+| `graphite/components/graphite/g1-groupby.js` | 侧栏的对话还没选过分法时按项目分（宿主的初始值是「最近」）；按项目分时，没有项目的那一组叫「无项目」、排在各项目后面 |
 | `graphite/components/graphite/g0-snap.css` | 默认主题样式里零碎的字重（430、470、520…）和半档字号归到石墨的档位上。**推导脚本生成，不要手改** |
 | `graphite/components/graphite/g0-type.css` | 哪类字用哪一档：标题、名字、控件、标签、读的字各自的字号、字重和灰度 |
 | `graphite/components/graphite/g2-shell.css` | 侧栏、对话行、筛选条的「标签」和它的菜单、侧栏底、主区顶栏、待办整页的版心 |
@@ -147,15 +147,15 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 - 消息正文外面的那层 `.prose.vw-md`（`library/markdown.js` 的 `mdBody`）：它自带内边距、66 个字的限宽和 12px 的段距。石墨在消息里把这三样去掉，认的是它的几种父级 `.cafe-m-in`、`.bubble`、`.cat-bubble`、`.msg-body`、`.fold-in`、`.cafe-sysc > .grow`（`g3-chat.css`）。正文换了包法，气泡会鼓一圈、猫的回复会变窄：对话页和回放面板各看一眼。
 - 筛选条的「标签」：按钮 `.cafe-navbar .btn[data-act="navTagsToggle"]`，弹层 `[data-pop="navTags"]`（里面 `.float-body` `.search` `.lr-list` `.lr-head` `.lr-lead` `.toolbar`）。石墨把它画回一行灰字和一个窄菜单（`g2-shell.css`），开着的时候筛选条不收（`g9-reveal.css` 认 `:root:has([data-pop="navTags"])`）。搜索框 `#nav-tag-q` 在标签不到八个时不显示。
 - 菜单里当前项行尾的勾 `.menu .menu-current`：石墨不显示。
-- 没有项目的那一组的名字 `chat.sidebar.grouping.unnamed`、成员页页头按钮的 `nativeSetup.title`：都在 `i18n/` 里盖掉了（前一个盖成空的）。插进别的插槽的入口（`inserts`）标题在登记时就取好了，那时石墨的文案还没并进来，所以后一个另外在 `g1-base.js` 的 `RETITLED` 里按入口 id（`members.detect`）启动时再取一次。默认主题给这个入口换了 id，按钮会变回原话。
+- 没起名的分组的名字 `chat.sidebar.grouping.unnamed`、成员页页头按钮的 `nativeSetup.title`：都在 `i18n/` 里盖掉了（前一个盖成空的）。前一条文案宿主用在两处：没起名的对话组（只画一个压淡的图标），和按项目分时没有项目的那一组——后者的名字由 `g1-groupby.js` 另给（见下面那一条），别把这条文案改成「无项目」，对话组会跟着叫这个名字。插进别的插槽的入口（`inserts`）标题在登记时就取好了，那时石墨的文案还没并进来，所以后一个另外在 `g1-base.js` 的 `RETITLED` 里按入口 id（`members.detect`）启动时再取一次。默认主题给这个入口换了 id，按钮会变回原话。
 - 侧栏「新对话」入口：默认主题只给它一个动作（`open { action: newConversation }`），推导脚本给它补上 `page: home`，这样在新对话页时它是当前项。靠的是引擎两处的先后：点击先认动作（`pdlOpenOf`），标当前先认页面（`pdlCur`）。
 - `g1-return.js` 接的：重画之后的回调 `onRender`、`S.route`、`S.thread`（不在对话里时是 `default`）、`routeSpace`、动作 `thread`、`spaceOpen`；推导脚本把设置第一行的 `open` 换成 `action: gReturn`。从一个对话进设置再点第一行，看是不是回到那个对话。
 - 推导脚本给顶栏加项目名时认的：`chat.header` 里的标题按钮（`type: button`、`variant: title`）和 `$.projectIndex.name` / `$.projectIndex.noProject`，认不到会报错。
-- 命令面板：推导脚本认 `popups.navFind` 和读 `navFind` 这个视图模型的视图 `nav.find`，认不到会报错。`g5-palette.js` 接的 `VM.navFind()`（`q`、`items`、`matches`）、`VM.navThreads()`（各组的键 `proj:<路径>`、行上的 `id` / `title` / `time`）、按键表 `KEY_FNS`、动作 `searchOpen` / `thread` / `open` / `cafeSearchOrg`，输入框沿用默认主题的 `#nav-q` 和 `data-input="navQ"`。默认主题给搜索换了视图模型的话，面板会是空的：按 ⌘K 看一眼。
+- 命令面板：推导脚本认 `popups.navFind` 和读 `navFind` 这个视图模型的视图 `nav.find`，认不到会报错。`g5-palette.js` 接的 `VM.navFind()`（`q`、`items`、`matches`）、`VM.navThreads()`（各组的键 `proj:<路径>`、行上的 `id` / `title` / `time`；没有项目的那一组键是 `proj:default`，面板里不写项目名）、按键表 `KEY_FNS`、动作 `searchOpen` / `thread` / `open` / `cafeSearchOrg`，输入框沿用默认主题的 `#nav-q` 和 `data-input="navQ"`。默认主题给搜索换了视图模型的话，面板会是空的：按 ⌘K 看一眼。
 - 信号的两种行：推导脚本认 `rows.signal.item` 副标题的第一段里有等级那句话、`rows.signal.activity` 副标题是「时间 · 来源」，认不到会报错；用到条目上的 `@source`、`@time`、`@tier`。
 - 功能看板、信号、运维另外用到的类名：`.dot[data-tone]`（`idle` 是没开始，状态字取它的 `data-tip`）、`.lr-main` `.lr-col` `.lr-ctl` `.lr-more` `.lr-exp` `.lr-text` `.mono` `.g-legend` `.g-wrap` `.yn-hub-empty`（和它的 `-title` `-desc` `-badge` `-actions`）`.toolbar.vw-selection` `.empty` `.ws-acts` `.row.setting` `.kv`，按钮上的 `data-act="wsFetch"`、`data-v="del"`，视图名 `[data-view="ws.board"]`、`[data-view="cafe.ws.signals"]`、`[data-view="cafe.ws.ops"]`，以及工具行开头那个抵间隙用的 `::before`（信号的批量条把它去掉了）。
 - `g1-sig.js` 接的：正文组件的更新函数 `mdUpdate`（引擎登记在 `OWN.markdown`，进树时的首次绘制也按名字调它）、取数据的 `mdData`（返回的那份数据会被就地改掉 `text`），以及消息的结构 `.msg.cat > .author-row > .msg-head > .msg-name`；模型名写在 `.msg-head` 的 `data-g-model` 上，由 `::after` 画出来。它只改画出来的样子：原文、复制出去的内容都还带签名；宿主提示词里要求签名的那一行（`governance-l0.ts`）改了格式的话，这里的三条正则跟着改。看法：找一条末尾带签名的回复，正文里不该有它，悬停时头部的时间后面是模型名；再让一只猫回一条，看它往外写的时候末尾有没有闪出半条签名。
-- `g1-groupby.js` 接的：启动回调 `onStart('boot')`、本机存储的键 `sidebar-group-mode`（`pdl-app/sidebar.js` 在选过之后才写它）、状态 `CS.group` 和它的初始值 `recent`（在宿主的 `PdlAppHost.tsx` 里）。它只在「没存过、而且现在是 `recent`」时把这一次的值换成 `project`，自己不往本机写。宿主哪天把初始值改成了别的、或者让主题能声明这个初始值，这个文件就该删掉或者改成声明。看法：清掉本机的 `clowder-proto3:sidebar-group-mode` 再打开，侧栏应该按项目分；在下拉里选「最近」再刷新，应该还是「最近」。
+- `g1-groupby.js` 接的：启动回调 `onStart('boot')`、本机存储的键 `sidebar-group-mode`（`pdl-app/sidebar.js` 在选过之后才写它）、状态 `CS.group` 和它的初始值 `recent`（在宿主的 `PdlAppHost.tsx` 里）。它只在「没存过、而且现在是 `recent`」时把这一次的值换成 `project`，自己不往本机写。宿主哪天把初始值改成了别的、或者让主题能声明这个初始值，这个文件就该删掉或者改成声明。看法：清掉本机的 `clowder-proto3:sidebar-group-mode` 再打开，侧栏应该按项目分；在下拉里选「最近」再刷新，应该还是「最近」。同一个文件还包了一层视图模型 `VM.navThreads`（写法照 `g1-catfood.js`：启动时再接一次、接过的不重复接、不改原对象）：认各段的键 `proj:default`（宿主把没有项目的对话的项目路径记成 `default`）和段头上的 `name`、`fixed`；名字是空的才填 `graphite.sidebar.noProject`（在本机给它改过名时宿主会给名字），没固定的挪到最后。段头的悬停提示宿主取的是项目路径（视图里 `tip: "@head.path"`），这一组提示出来是 `default`——路径同时是「在访达中打开」的参数，没有动。宿主哪天给这一组单独的名字或者位置，这一层就该删。看法：按项目分时最后一组叫「无项目」、前面没有图标；把它固定（⋯ 里）之后它回到最上面；切到「最近」不受影响。
 - 筛选条当标题用到的结构（`g2-shell.css`、`g9-reveal.css`）：`.cafe-navbar > .cells` 里的 `.cafe-drop`（分法的下拉，箭头是它里面的 `svg`）和各个 `.btn`；对话列表 `[data-view="nav.threads"] > .gsec > .gsec-h > .cafe-ghead`，按分法自己排成的那一段带 `data-f="sec"`；收起的段靠 `.gsec[data-collapsed] > .gsec-b > .gsec-rows { display: none }` 藏行（石墨对只有一段的情况把它盖回 `block`，并藏掉 `.gsec-peek`）；分法的菜单开着时页面上有 `[data-pop="menu"]`，里面的项带 `data-path="cs.group"`；「标签」的浮层是 `[data-pop="navTags"]`。看法：平时这一行只有分法的名字；鼠标进侧栏，箭头、「标签」和右边的图标出现，下面的列表不动；点开分法的菜单再把鼠标移到菜单上，这一行不收；切到「最近」，名字下面直接是对话，没有第二个「最近」。
 - `g1-navback.js` 接的页头函数 `pageHead`，用到 `btn`、`CS.navHidden`，以及按钮的两个类名 `.nav-toggle`、`.cafe-expand` 和状态类 `.cafe-hidden`、`.nav-open`。
 

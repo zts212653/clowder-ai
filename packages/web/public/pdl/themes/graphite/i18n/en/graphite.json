@@ -23,6 +23,9 @@
   "graphite": {
     "palette": {
       "find": "Find a conversation, or go somewhere"
+    },
+    "sidebar": {
+      "noProject": "No project"
     }
   },
   "nativeSetup": {
