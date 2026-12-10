@@ -737,6 +737,45 @@ function executionModel(query) {
           : [],
       now: members.filter((c) => c.current),
       past: members.filter((c) => !c.current),
+      // The current execution comes from the live projection, so the first screen has a
+      // row before the transcript listing answers. History merges in when it arrives.
+      recent: (function () {
+        const live = (homeLive?.runs || projectChat(data, CS).executionRows)
+          .filter(function (r) {
+            return !r.error;
+          })
+          .map(function (r) {
+            const id = r.invocationId || r.turnInvocationId || r.key;
+            return {
+              key: id,
+              who: r.catId || r.who,
+              status: 'running',
+              running: true,
+              preview: r.preview || r.title || r.text || r.command || '',
+              at: r.startedAt || r.at || 0,
+              invocationId: id,
+            };
+          });
+        const seen = new Set();
+        return live
+          .concat(
+            rows.runs.map(function (r) {
+              var run = executionRun(r, data.messages);
+              run.running = r.status === 'running';
+              return run;
+            }),
+          )
+          .filter(function (run) {
+            const id = run.invocationId || run.key;
+            if (!id || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          })
+          .sort(function (a, b) {
+            return (b.running ? 1 : 0) - (a.running ? 1 : 0) || (b.at || 0) - (a.at || 0);
+          })
+          .slice(0, 20);
+      })(),
     };
   };
   if (externalDetail) {

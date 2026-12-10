@@ -21,6 +21,7 @@ import type {
   SessionIndexInput,
 } from './transcript-invocation-index-types.js';
 import { type IndexedSource, updateTranscriptSourceIndex } from './transcript-invocation-source-index.js';
+import { hasOversizedTranscript, scanLatestInvocations } from './transcript-invocation-tail-scan.js';
 
 const compare = (a: InvocationListBoundary, b: InvocationListBoundary) =>
   b.startedAt - a.startedAt || a.invocationId.localeCompare(b.invocationId) || a.sessionId.localeCompare(b.sessionId);
@@ -31,6 +32,18 @@ function collectLatest(
   output: InvocationIndexResponse,
 ): void {
   output.total += (db.prepare('SELECT COUNT(*) AS count FROM summaries').get() as { count: number }).count;
+  // A first page pins the runs that have not reached a terminal state, so a reader
+  // finds the current execution before older history without expanding anything.
+  // Older pages stay purely chronological: the pinned block belongs to page one.
+  if (!before) {
+    const running = db
+      .prepare(
+        `SELECT projection FROM summaries WHERE json_extract(projection, '$.status') = 'running'
+         ORDER BY started_at DESC LIMIT ?`,
+      )
+      .iterate(limit) as Iterable<{ projection: string }>;
+    for (const row of running) (output.pinned ??= []).push(JSON.parse(row.projection) as InvocationTrajectorySummary);
+  }
   const rows = before
     ? db
         .prepare('SELECT projection FROM summaries WHERE started_at <= ? ORDER BY started_at DESC')
@@ -174,11 +187,43 @@ function collectLiveFileTouches(db: Database.Database, input: SessionIndexInput)
   return materializeFilesTouched(files);
 }
 
+/**
+ * A first read of an oversized live transcript cannot finish inside the worker
+ * deadline by rebuilding the canonical index. Listing only needs the newest
+ * summaries, so read the transcript tail instead and keep the canonical path
+ * untouched for every other query kind.
+ *
+ * Only the first page takes this path. A cursor asks for a page behind the newest
+ * one, which a bounded tail cannot locate, and `total` here counts only the runs
+ * the tail proved, so paging and exact totals stay on the canonical index.
+ */
+async function readTailList(
+  input: SessionIndexInput,
+  query: Extract<InvocationIndexRequest['query'], { kind: 'list' }>,
+): Promise<InvocationIndexResponse | undefined> {
+  if (query.before) return undefined;
+  try {
+    if (!(await hasOversizedTranscript(input))) return undefined;
+    const output = emptyResponse();
+    const tail = await scanLatestInvocations(input, query, output.diagnostics);
+    output.invocations = tail.invocations;
+    output.total = tail.total;
+    return output;
+  } catch {
+    // Any unprovable layout or I/O failure keeps the existing full-scan semantics.
+    return undefined;
+  }
+}
+
 async function readSessionIndex(
   input: SessionIndexInput,
   query: InvocationIndexRequest['query'],
   persistent: boolean,
 ): Promise<InvocationIndexResponse> {
+  if (query.kind === 'list') {
+    const tail = await readTailList(input, query);
+    if (tail) return tail;
+  }
   if (persistent) await mkdir(input.directory, { recursive: true });
   const db = new Database(persistent ? join(input.directory, 'invocations.v1.sqlite') : ':memory:', { timeout: 0 });
   const output = emptyResponse();
@@ -255,6 +300,7 @@ export async function readTranscriptInvocationIndex(request: InvocationIndexRequ
       });
     }
     output.pages.push(...result.pages);
+    if (result.pinned) (output.pinned ??= []).push(...result.pinned);
     output.filesTouched.push(...result.filesTouched);
     output.invocations.push(...result.invocations);
     output.invocations.sort(compare);

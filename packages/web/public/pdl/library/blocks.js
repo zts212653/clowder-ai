@@ -529,6 +529,9 @@ function pvRow(t, sc, root, listId) {
     expand: expand == null ? null : pvBlocks(expand, sc, root), cur: !!pv(t.cur, sc, root)   /* 显式空数组只展开标题；绑定没有值时保留行自己的动作。 */
   };
   if (t.note) o.note = pv(t.note, sc, root);
+  /* 行自己的 data-* 钩子：模板声明 { 属性名: 绑定 }，画在行的根元素上，
+     让一行携带它代表的数据身份（例如执行行的 invocationId），不用位置推导 */
+  if (t.attrs) o.rootAttrs = Object.keys(t.attrs).map(function (name) { return ' ' + name + '="' + h(pvText(t.attrs[name], sc, root)) + '"'; }).join('');
   if (t.aside) { const as = t.aside.map(function (x) { return x ? pvJoin(x, sc, root, '') : ''; }); if (as[0] || as[1]) o.aside = as; }   /* 行尾上下两格：上面一格、下面一格，各自右对齐 */
   if (t.subLines) o.subLines = t.subLines;   /* 副行最多几行（超出省略） */
   if (t.titleWrap) o.titleWrap = pv(t.titleWrap, sc, root);   /* 打开时标题怎么排：auto（默认：展开区有内容时保持一行）、open（打开就换行看全） */

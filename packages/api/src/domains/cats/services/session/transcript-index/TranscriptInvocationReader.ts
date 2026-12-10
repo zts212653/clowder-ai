@@ -182,10 +182,26 @@ export class TranscriptInvocationReader {
     before?: InvocationListBoundary,
   ) {
     const { result } = await this.read(sessions, { kind: 'list', limit: limit + 1, before }, signal);
-    const invocations = result.invocations.slice(0, limit);
+    const compare = (a: InvocationListBoundary, b: InvocationListBoundary) =>
+      b.startedAt - a.startedAt ||
+      a.invocationId.localeCompare(b.invocationId) ||
+      a.sessionId.localeCompare(b.sessionId);
+    // A first page keeps the runs without a terminal state ahead of the chronology, so
+    // the reader sees the current execution without expanding. Older pages stay purely
+    // chronological, which keeps the cursor boundary meaningful.
+    const pinned = before ? [] : [...(result.pinned ?? [])].sort(compare);
+    const seen = new Set<string>();
+    const merged: InvocationTrajectorySummary[] = [];
+    for (const summary of pinned.concat(result.invocations)) {
+      const key = `${summary.sessionId}\u0000${summary.invocationId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(summary);
+    }
+    const invocations = merged.slice(0, limit);
     const last = invocations.at(-1);
     const nextCursor =
-      last && result.invocations.length > limit
+      last && merged.length > limit
         ? Buffer.from(JSON.stringify([last.startedAt, last.invocationId, last.sessionId])).toString('base64url')
         : undefined;
     return { invocations, total: result.total, ...(nextCursor ? { nextCursor } : {}) };
