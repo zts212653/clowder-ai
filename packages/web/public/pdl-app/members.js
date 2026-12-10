@@ -201,7 +201,7 @@ function bindMembers() {
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
-        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null);
+        const { model } = memberPreferences(c.form, runtimeCatalogState(c.form, c.id));
         return {
           id: c.id,
           name: c.nickname || c.displayName,
@@ -255,7 +255,7 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+          const preferences = memberPreferences(c.form, runtimeCatalogState(c.form, c.id)),
             dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
@@ -351,18 +351,19 @@ function bindMembers() {
     if (form.clientId === 'google' && form.agyAcpEnabled) return 'acp';
   }
   function selectedRuntime(form) {
+    if (!form) return;
     if (form.clientId === 'acp' && form.carrier === 'acp' && form.acpAgentProvider === officialDshAdapter)
-      return meta.runtimes.find(
+      return meta?.runtimes?.find(
         (row) =>
           row.dshDesktop &&
           row.form?.acpAgentProvider === officialDshAdapter &&
           row.form.acpCommand === form.acpCommand,
       );
     if (form.clientId === 'acp' && form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
-      return meta.runtimes.find((row) => row.form?.acpAgentProvider === officialAgyAdapter);
+      return meta?.runtimes?.find((row) => row.form?.acpAgentProvider === officialAgyAdapter);
     if (form.acpAgentProvider)
       return matchingPluginRuntimesFor(form.clientId, form.carrier).find((row) => row.id === form.acpAgentProvider);
-    return meta.runtimes.find(function (row) {
+    return meta?.runtimes?.find(function (row) {
       return (
         !runtimeCarriers(row) &&
         row.form?.clientId === form.clientId &&
@@ -382,7 +383,7 @@ function bindMembers() {
     const f = state.form,
       original = state.original;
     return (
-      meta.dshMembers?.includes(state.id) &&
+      !!meta?.dshMembers?.includes(state.id) &&
       f.clientId === 'acp' &&
       f.carrier === 'acp' &&
       (f.acpAgentProvider || null) === (original.acpAgentProvider || null) &&
@@ -392,6 +393,7 @@ function bindMembers() {
     );
   }
   function dshRuntime() {
+    if (!meta || !Array.isArray(meta.runtimes)) return;
     const desktop = meta.runtimes.find((row) => row.dshDesktop && row.form?.acpAgentProvider === officialDshAdapter);
     if (meta.windowsPluginOnlyRouting) return desktop;
     return meta.runtimes.find((row) => row.dshDesktop && !row.form?.acpAgentProvider) ?? desktop;
@@ -478,7 +480,7 @@ function bindMembers() {
     return meta?.implicitBindings?.find((entry) => entry.clientId === clientId && entry.carrier === carrier)?.ref;
   }
   function canClearPlugin(f) {
-    return !meta.windowsPluginOnlyRouting || !implicitPluginRef(f.clientId, f.carrier);
+    return !meta?.windowsPluginOnlyRouting || !implicitPluginRef(f.clientId, f.carrier);
   }
   function runtimeCarriers(row) {
     if (Array.isArray(row.memberCarriers) && row.memberCarriers.length) return row.memberCarriers;
@@ -528,7 +530,8 @@ function bindMembers() {
       f.carrier === 'acp'
     );
   }
-  function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
+  function runtimeCatalogState(f = draft()?.form, id = draft()?.id, runtime = f && selectedRuntime(f)) {
+    if (!f) return null;
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
     const pluginBound = !!f.acpAgentProvider;
@@ -543,7 +546,7 @@ function bindMembers() {
       f.configurationSource === 'native_tool' &&
       (!dshBound && runtime?.dshDesktop
         ? runtime
-        : meta.runtimes.find(
+        : meta?.runtimes?.find(
             (row) =>
               row.dshDesktop &&
               row.installed &&
