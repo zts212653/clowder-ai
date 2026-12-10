@@ -21,6 +21,7 @@ import { once } from 'node:events';
 import { realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { childProcessEnvironment, sanitizeChildExecArgv } from './child-node-environment.js';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } from './windows-job-execution-links.js';
 import { HELPER_TIMEOUT, isInteropUnavailableReason } from './windows-job-native.js';
@@ -211,9 +212,15 @@ export async function prepareWindowsProviderHost(
   options: { dataDir?: string; spawnHost?: typeof spawn } = {},
 ): Promise<WindowsProviderHost> {
   const dataDir = resolveCatCafeDataRoot(options.dataDir);
-  const nodeArgs = HOST_SCRIPT.endsWith('.ts') ? [...process.execArgv, HOST_SCRIPT] : [HOST_SCRIPT];
+  // This surrogate host only holds the job and forwards stdio. It is not the provider, so it must
+  // not re-enter the Host's Node permission fence (its startup SecurityWarnings would otherwise
+  // share the provider's stderr and mask the provider's real failure).
+  const nodeArgs = HOST_SCRIPT.endsWith('.ts')
+    ? [...sanitizeChildExecArgv(process.execArgv), HOST_SCRIPT]
+    : [HOST_SCRIPT];
   const prepareAttempt = async () => {
     const host = (options.spawnHost ?? spawn)(process.execPath, [...nodeArgs, dataDir], {
+      env: childProcessEnvironment(),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });

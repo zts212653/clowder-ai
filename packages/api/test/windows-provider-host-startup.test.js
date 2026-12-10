@@ -7,7 +7,9 @@ import { prepareWindowsProviderHost } from '../dist/utils/windows-provider-host.
 
 function startupFixture(reasons) {
   const starts = [];
-  const spawnHost = () => {
+  const spawns = [];
+  const spawnHost = (command, args, options) => {
+    spawns.push({ command, args, options });
     const previous = starts.at(-1);
     if (previous) assert.equal(previous.exitCode, 1, 'wait for the failed Host to exit before replacing it');
     assert.ok(starts.length < reasons.length, 'unexpected Host start');
@@ -51,8 +53,29 @@ function startupFixture(reasons) {
     );
     return host;
   };
-  return { spawnHost, starts };
+  return { spawnHost, starts, spawns };
 }
+
+test('the surrogate provider Host never inherits the Host Node permission fence', async () => {
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS =
+    '--require="C:/uat/isolate-real.cjs" --permission --allow-addons --allow-child-process --allow-inspector --allow-worker';
+  const { spawnHost, spawns } = startupFixture([null]);
+  try {
+    const ready = await prepareWindowsProviderHost({ spawnHost });
+    assert.equal(ready.job.apiPid, 20);
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].command, process.execPath);
+    assert.equal(
+      spawns[0].options.env.NODE_OPTIONS,
+      '--require="C:/uat/isolate-real.cjs"',
+      'the surrogate Host must not re-enter the API permission fence or print SecurityWarnings',
+    );
+  } finally {
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
+  }
+});
 
 test('a Windows Job helper timeout is retried once with a fresh, separately owned Host', async () => {
   const { spawnHost, starts } = startupFixture(['JOB_FAILED_TIMEOUT:stage=target_identity', null]);
