@@ -12,6 +12,8 @@
 /* 句柄不出现（名字已经在了） */
 .g-shell .msg .msg-head .h { display: none; }
 .g-shell .msg .msg-head .time { font-size: var(--fs-xs); color: var(--fg-muted); }
+/* 模型名：从回复末尾的签名里取出来的（g1-sig.js），排在时间后面，和时间一把尺 */
+.g-shell .msg.cat > .author-row > .msg-head[data-g-model]::after { content: attr(data-g-model); flex: none; font-size: var(--fs-xs); color: var(--fg-muted); white-space: nowrap; }
 
 /* 消息下面那一行：「用了几次工具」留着、调淡 */
 .g-shell .msg .msg-meta { margin-top: 6px; font-size: var(--fs-s); color: var(--fg-muted); }
