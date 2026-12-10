@@ -453,6 +453,8 @@ function kidKey(n) {
   if (n.hasAttribute('data-view')) return 'view:' + n.getAttribute('data-view');
   const cell = n.getAttribute('data-ckey');
   if (cell) return 'cell:' + cell;
+  const entry = n.getAttribute('data-entry');
+  if (entry) return 'entry:' + entry;
   const id = nodeId(n); return id ? 'id:' + id : null;
 }
 function kidPatch(o, n) {
@@ -911,7 +913,13 @@ function renderLocal(keep, changed) {
     if (/^<\w+ data-kept="/.test(t.x)) return;   /* ctLeaf 交回整个留用的壳：节点不碰 */
     if (CT_PIECE[t.k]) CT_PIECE[t.k].reads.forEach(function (r) { SHELL_READS.add(r); });
     t.p.up.forEach(function (u) { if (CT_PIECE[u]) CT_PIECE[u].sig = null; });
-    const n = t.tpl.content.firstElementChild; if (!n || !patchEl(t.el, n)) t.el.replaceWith(t.tpl.content);
+    const n = t.tpl.content.firstElementChild;
+    if (n && t.el) {
+      ['data-c', 'data-layer', 'data-lc', 'data-bg-owner'].forEach(function (attr) {
+        if (t.el.hasAttribute(attr) && !n.hasAttribute(attr)) n.setAttribute(attr, t.el.getAttribute(attr));
+      });
+    }
+    if (!n || !patchEl(t.el, n)) t.el.replaceWith(t.tpl.content);
   });
   RENDERING = false;
   pops.forEach(function (k) { popRead(k, function () { popRefresh(k); }); });   /* 打开、更新、关掉都由 popRefresh 管 */

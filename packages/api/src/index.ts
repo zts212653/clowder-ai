@@ -4783,6 +4783,7 @@ async function initializeApi(
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
     browser: sharedBrowser,
   });
+  const { BUNDLED_AGENT_BINDINGS } = await import('./domains/plugin/bundled-plugin-definitions.js');
   const { createInitialPluginWaiter, isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
     './domains/plugin/manager/initial-plugin-installation.js'
   );
@@ -4793,32 +4794,45 @@ async function initializeApi(
   const hostListening = new Promise<void>((resolve) => {
     releaseHostListening = resolve;
   });
-  const bundledDefaultIds = new Set(OFFICIAL_BUNDLED_DEFAULTS.map(({ pluginId }) => pluginId));
-  let bundledSetupFailed = false;
+  const priorityAgentBundledIds = new Set(BUNDLED_AGENT_BINDINGS.map(({ pluginId }) => pluginId));
+  let bundledAgentsSettled = false;
+  let resolveBundledAgents: (outcome: 'ready' | 'failed') => void = () => {};
+  const bundledAgentsReady = new Promise<'ready' | 'failed'>((resolve) => {
+    resolveBundledAgents = resolve;
+  });
+  const settleBundledAgents = (outcome: 'ready' | 'failed') => {
+    if (bundledAgentsSettled) return;
+    bundledAgentsSettled = true;
+    resolveBundledAgents(outcome);
+  };
   const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
     async run(progress) {
-      const prepared = await prepareHostInitialPlugins({
-        hostListening,
-        signal: initialPluginController.signal,
-        runtime: pluginRuntime,
-        managerRuntime: pluginManagerRuntime,
-        catalog: pluginManagerCatalog,
-        bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
-        bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
-        progress,
-        onFailure: (pluginId, error) => {
-          if (bundledDefaultIds.has(pluginId)) bundledSetupFailed = true;
-          app.log.warn(
-            { pluginId, err: error },
-            '[api] Initial plugin setup pending. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
-          );
-        },
-      });
-      await prepared.activate();
+      try {
+        const prepared = await prepareHostInitialPlugins({
+          hostListening,
+          signal: initialPluginController.signal,
+          runtime: pluginRuntime,
+          managerRuntime: pluginManagerRuntime,
+          catalog: pluginManagerCatalog,
+          bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
+          priorityBundledIds: priorityAgentBundledIds,
+          onPriorityBundledSettled: settleBundledAgents,
+          bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
+          progress,
+          onFailure: (pluginId, error) => {
+            app.log.warn(
+              { pluginId, err: error },
+              '[api] Initial plugin setup pending. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
+            );
+          },
+        });
+        await prepared.activate();
+      } finally {
+        if (!initialPluginController.signal.aborted) settleBundledAgents('failed');
+      }
     },
     onFailure: (error) => {
-      bundledSetupFailed = true;
       app.log.warn(
         { err: error },
         '[api] Initial plugin discovery failed. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
@@ -4827,7 +4841,6 @@ async function initializeApi(
   });
   waitForInitialPluginSetup = initialPluginSetup.waitForActive;
   initialPluginSetup.retry();
-  const initialPluginInstallation = initialPluginSetup.waitForActive();
   const { pluginManagerUploadRoutes, registerPluginManagerRoutes } = await import('./routes/plugin-manager-routes.js');
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
@@ -4849,19 +4862,13 @@ async function initializeApi(
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
   } = registerAgentAccessRoutes(app, {
-    // F-first-run: readiness reported as 'starting' only while the initial
-    // plugin setup pass is booting or activating; settled states (complete,
-    // partial, failed) report detection normally so cold-start never misreads
-    // as "0 available clients".
-    initialPluginsStarting: () => {
-      const status = initialPluginSetup.snapshot().status;
-      return status === 'idle' || status === 'running';
-    },
+    // F-first-run: readiness settles as soon as priority bundled adapters
+    // finish activating, never blocked by deferred feature plugins or remote
+    // catalog downloads/retries.
+    initialPluginsStarting: () => !bundledAgentsSettled,
     inventory: pluginRuntime.inventoryStore,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
-    waitForInitialPlugins: createInitialPluginWaiter(
-      initialPluginInstallation.then(() => (bundledSetupFailed ? 'failed' : 'ready')),
-    ),
+    waitForInitialPlugins: createInitialPluginWaiter(bundledAgentsReady),
   });
   registerAgentClientLibraryRoutes(app, {
     inventory: pluginRuntime.inventoryStore,

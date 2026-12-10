@@ -692,7 +692,7 @@ DIALOGS.pdl = function () {
   return { title: tc('entryLayout.visibility.title'), text: tc('entryLayout.visibility.text'), doc: { json: true, text: JSON.stringify(pdlEffective(), null, 2) }, ok: tc('common.copy'), wide: true, on: function () { copyText(JSON.stringify(pdlEffective(), null, 2)); } };
 };
 /* 恢复默认布局：能撤回 */
-RESETS.layout = { get: function () { return pdlThemes().active; }, set: function (v) { const t = pdlThemes(); t.active = v; pdlThemesSave(t); pdlThemeSync(); }, def: function () { return PDL_SYS_THEMES[0].id; }, text: function () { return tc('entryLayout.reset.toast'); } };
+RESETS.layout = { get: function () { return pdlThemes().active; }, set: function (v) { const t = pdlThemes(); t.active = v; pdlThemesSave(t); pdlThemeSync(); }, def: function () { return typeof pdlDefaultActive === 'function' ? pdlDefaultActive() : PDL_SYS_THEMES[0].id; }, text: function () { return tc('entryLayout.reset.toast'); } };
 
 /* ═════════════ 编辑布局 ═════════════
    入口在对话侧栏标题的 ⋯ 菜单里。平时什么都不能拖；进入编辑后，所有看得见的导航容器一起进入编辑（窄栏、侧栏、设置菜单、工作台启动面板），

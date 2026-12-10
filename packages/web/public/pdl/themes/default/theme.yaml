@@ -157,6 +157,7 @@ pdl:
                       left:
                         - type: text
                           variant: value
+                          when: $.showDetectionSummary
                           text:
                             t: nativeSetup.summary
                             args:
@@ -185,6 +186,12 @@ pdl:
                             - type: box
                               variant: inline
                               note: native-client
+                              when:
+                                of: "@state"
+                                map:
+                                  ready: true
+                                  loginRequired: true
+                                  _: false
                               blocks:
                                 - type: text
                                   variant: value
@@ -22829,7 +22836,16 @@ pdl:
                                       hook: t:settingsUi.mcp.tag.readonly
                                       issue: t:settingsUi.rules.segmentMode.issue
                                       tpl: t:settingsUi.mcp.tag.readonly
+                                      plugin-hook:
+                                        of: "@pluginContribution.enabled"
+                                        map:
+                                          "true": t:settingsUi.rules.pluginHookEnabled
+                                          _: t:settingsUi.rules.pluginHookDisabled
                                       _: "@kind"
+                                - text: " · "
+                                  when: "@failed"
+                                - text: t:settingsUi.rules.pluginHookFailure
+                                  when: "@failed"
                                 - text: " · "
                                   when: "@pending"
                                 - text: t:common.effectSession
@@ -22875,6 +22891,7 @@ pdl:
                                         rule: t:settingsUi.rules.segmentKind.rule
                                         hook: t:settingsUi.rules.segmentKind.hook
                                         issue: t:settingsUi.rules.segmentKind.issue
+                                        plugin-hook: t:settingsUi.contribution.kind.lifecycle-hook
                                         tpl: ""
                                         _: "@kind"
                               - type: text
@@ -22884,6 +22901,7 @@ pdl:
                                       of: "@kind"
                                       map:
                                         rule: cat-cafe-skills/refs/shared-rules.md
+                                        plugin-hook: "@source"
                                         _: cat-config.json
                                     mono: true
                               - type: text
@@ -22906,6 +22924,22 @@ pdl:
                                       t: profiles.segment.purpose
                                       args:
                                         - "@name"
+                              - type: text
+                                text:
+                                  t: settingsUi.rules.pluginHookFailureReason
+                                  args:
+                                    - "@pluginContribution.lastFailure.reason"
+                                when: "@failed"
+                              - type: button
+                                label:
+                                  of: "@pluginContribution.enabled"
+                                  map:
+                                    "true": t:settingsUi.rules.disablePluginHook
+                                    _: t:settingsUi.rules.enablePluginHook
+                                act: togglePromptContribution
+                                args:
+                                  id: "@id"
+                                when: "@pluginContribution.canToggle"
                 - type: empty
                   text: t:rules.noSegments
                   when:
@@ -29726,11 +29760,51 @@ pdl:
                         k: ext
                     - label: t:pluginPage.page.developerDocs
                       act: openUrl
+            - type: notice
+              when: $.setup.running
+              tone: info
+              text:
+                t: pluginInitialSetup.running
+                args:
+                  - $.setup.completed
+                  - $.setup.total
+            - type: notice
+              when: $.setup.needsRetry
+              tone: warn
+              text: t:pluginInitialSetup.failed
+              action:
+                - type: button
+                  sm: true
+                  label: t:pluginInitialSetup.retry
+                  act: initialPluginSetupRetry
             - type: search
               id: ext-q
-              placeholder: t:ext.searchPlaceholder
+              placeholder: t:pluginTaxonomy.searchPlaceholder
               value: $.q
               input: extQ
+            - type: seg
+              variant: tabs
+              value: $.category
+              act: set
+              args:
+                path: s.extCategory
+              options:
+                - v: all
+                  label: t:pluginTaxonomy.category.all
+                - v: bundled
+                  label: t:pluginTaxonomy.category.bundled
+                - v: core
+                  label: t:pluginTaxonomy.category.core
+                - v: workspace
+                  label: t:pluginTaxonomy.category.workspace
+                - v: connector
+                  label: t:pluginTaxonomy.category.connector
+                - v: agent
+                  label: t:pluginTaxonomy.category.agent
+                - v: media
+                  label: t:pluginTaxonomy.category.media
+                - v: other
+                  label: t:pluginTaxonomy.category.other
             - type: list
               id: ext
               scroll: true
@@ -29746,9 +29820,13 @@ pdl:
                     _: "@kind"
               row: cap.item
               empty:
-                t: capabilities.ext.emptyText
-                args:
-                  - $.q
+                of: $.q
+                map:
+                  "": t:pluginTaxonomy.noMatches
+                  _:
+                    t: capabilities.ext.emptyText
+                    args:
+                      - $.q
           right:
             - type: empty
               icon: puzzle
@@ -29797,6 +29875,10 @@ pdl:
                   title: $.sel.name
                   meta:
                     - chips: "@tags"
+                    - chips: $.sel.taxonomyBadges
+                      each:
+                        chip: "@"
+                      when: $.sel.taxonomyBadges
                     - text: $.sel.version
                       when: $.sel.version
                     - control:
@@ -29826,6 +29908,10 @@ pdl:
                       when:
                         - $.sel.canInstall
                         - "!$.sel.installLabel"
+                    - type: button
+                      label: t:common.install
+                      disabled: true
+                      when: $.sel.platformBlocked
                     - type: button
                       primary: true
                       label: t:ext.needAct.update
@@ -29897,6 +29983,10 @@ pdl:
                       config: t:ext.need.config
                       update: t:ext.need.update
                       _: $.sel.need
+            - type: notice
+              tone: warn
+              text: t:pluginTaxonomy.unsupported
+              when: $.sel.platformUnsupported
             - type: notice
               tone: warn
               text: $.sel.mutationError
@@ -33682,15 +33772,16 @@ pdl:
       sub:
         parts:
           - parts:
+              - "@source"
+              - of: "@time"
+                fmt: at
               - parts:
-                  - "@src"
-                  - " · "
-                  - "@time"
-                  - " · "
                   - t:wsSignals.tier
                   - " "
                   - "@tier"
                 sep: ""
+                when: "@tier"
+            sep: " · "
           - text: t:wsSignals.list.sub
             when: "@note"
           - text:
@@ -35382,6 +35473,10 @@ pdl:
           when: "@trustIs.verified"
       sub:
         - text:
+            of: "@marketSummary"
+            fmt: localized
+          when: "@marketSummary"
+        - text:
             of: "@skill"
             map:
               "true":
@@ -35390,12 +35485,19 @@ pdl:
               _:
                 of: "@desc"
                 fmt: localized
-          when: "@desc"
+          when:
+            - "@desc"
+            - "!@marketSummary"
         - text: t:list.noDesc
           when:
             - "@mcp"
             - "!@desc"
       subLines: 2
+      meta:
+        - chips: "@taxonomyBadges"
+          each:
+            chip: "@"
+          when: "@taxonomyBadges"
       tone:
         - when: "@selected"
           value: selected
@@ -35427,6 +35529,11 @@ pdl:
             when:
               - "@plugin"
               - "@canInstall"
+          - control:
+              type: button
+              label: t:common.install
+              disabled: true
+            when: "@platformBlocked"
           - control:
               type: button
               label: t:ext.needAct.update

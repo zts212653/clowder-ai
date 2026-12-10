@@ -1,0 +1,185 @@
+/* @layer: visual
+ * @host-contract: VM.navThreads, PDL navShell, and native thread actions
+ * @shim-until: Host exposes DSH row layout, priority and inline editing via extension points. */
+.app-integrated .nav:has(#cafe-nav-scroll) > .nav-head {
+  min-height: 44px;
+  height: 44px;
+  font-weight: 650;
+}
+
+#cafe-nav-scroll .dsh-shortcuts {
+  display: grid;
+  gap: 2px;
+  padding-block: 0 10px;
+}
+
+#cafe-nav-scroll .dsh-shortcuts :is([data-entry="home"], [data-act="homeOpen"]) {
+  display: flex;
+  justify-content: center;
+  min-height: 42px;
+  margin-block-end: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  #cafe-nav-scroll .dsh-shortcuts :is([data-entry="home"], [data-act="homeOpen"]):hover {
+    background: color-mix(in srgb, var(--bg-raised), var(--fg-strong) 7%);
+  }
+}
+#cafe-nav-scroll .dsh-shortcuts :is([data-entry="home"], [data-act="homeOpen"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+#cafe-nav-scroll .dsh-shortcuts .nav-item:not([data-entry="home"]) { min-height: 34px; }
+#cafe-nav-scroll .dsh-shortcuts [data-entry="home"] { grid-row: 1; }
+#cafe-nav-scroll .dsh-shortcuts :is([data-entry="works"], [data-page="works"]) { grid-row: 2; }
+#cafe-nav-scroll .dsh-shortcuts > .pdl-slot { display: contents; }
+
+#cafe-nav-scroll .dsh-workspace-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding-inline: 8px 0;
+  color: var(--fg-muted);
+}
+.dsh-workspace-label > span:first-child { margin-inline-end: auto; }
+
+#cafe-nav-scroll .gsec-h { --row-h-1: 34px; }
+#cafe-nav-scroll .gsec-h .lr-head { min-height: 34px; }
+#cafe-nav-scroll .cafe-trow {
+  --row-h-1: 34px;
+  --row-h: 48px;
+  --dsh-pin-width: 26px;
+  --dsh-thread-line-height: 18px;
+}
+
+#cafe-nav-scroll .cafe-trow > .lr-head {
+  min-height: 34px;
+  padding-inline-start: 30px;
+  padding-inline-end: var(--dsh-pin-width);
+  font-size: 13px;
+  line-height: var(--dsh-thread-line-height);
+}
+#cafe-nav-scroll .cafe-trow > .lr-head:focus-visible,
+#cafe-nav-scroll .gsec-h [tabindex]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 7px;
+}
+
+#cafe-nav-scroll .cafe-trow .lr-sub { font-size: 11px; line-height: 16px; }
+
+/* Electron can paint the scroll mask as a black panel when the label field opens. */
+.dialog-body.scroll:has(#ts-name) { mask-image: none; }
+
+.dsh-thread-labels {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  vertical-align: top;
+}
+.dsh-thread-label {
+  min-inline-size: 0;
+  max-inline-size: 8rem;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--bg-field);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-label-overflow { flex: none; }
+.dsh-thread-label-editor {
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+  padding-block: 3px;
+  font-size: 11px;
+  cursor: default;
+}
+.dsh-label-edits,
+.dsh-label-entry { display: flex; align-items: center; gap: 4px; min-inline-size: 0; }
+.dsh-label-edits { flex-wrap: wrap; }
+.dsh-label-entry .input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; padding: 2px 4px; font: inherit; }
+.dsh-label-entry button,
+.dsh-label-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-block-size: 24px;
+  max-inline-size: 100%;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bg-field);
+  color: var(--fg-strong);
+  font: inherit;
+  white-space: nowrap;
+}
+.dsh-label-remove > span { overflow: hidden; text-overflow: ellipsis; }
+.dsh-label-remove > .ic { flex: none; }
+.dsh-label-remove:hover { color: var(--danger); }
+.dsh-label-entry button:hover { background: var(--bg-hover); }
+.dsh-thread-label-editor :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dsh-thread-label-editor [role="alert"] { color: var(--danger); }
+
+#cafe-nav-scroll .cafe-trow > .lr-head { user-select: none; }
+#cafe-nav-scroll [data-dsh-reorder] > .lr-head { cursor: grabbing; background: var(--bg-selected); }
+#cafe-nav-scroll [data-dsh-drop="before"] { box-shadow: inset 0 2px var(--focus); }
+#cafe-nav-scroll [data-dsh-drop="after"] { box-shadow: inset 0 -2px var(--focus); }
+#cafe-nav-scroll [data-dsh-drop="into"] { box-shadow: inset 0 0 0 1px var(--focus); }
+
+#cafe-nav-scroll .cafe-trow > .lr-head > .lr-aside { align-items: center; }
+#cafe-nav-scroll .cafe-trow .lr-aside-t { font-size: 11px; line-height: var(--dsh-thread-line-height); }
+#cafe-nav-scroll .cafe-trow .lr-pre {
+  inset: 50% 1px auto auto;
+  transform: translateY(-50%);
+  width: var(--dsh-pin-width);
+}
+#cafe-nav-scroll .cafe-trow:not(.pinned, :hover, :focus-within, .tap-on) .lr-pin {
+  opacity: 0;
+  pointer-events: none;
+}
+#cafe-nav-scroll .cafe-trow .lr-pin { min-width: 24px; min-height: 24px; color: var(--fg-muted); }
+#cafe-nav-scroll .cafe-trow .lr-pin .ic { width: 14px; height: 14px; }
+#cafe-nav-scroll .cafe-trow .lr-pin[aria-pressed="true"] .ic { fill: currentColor; }
+
+#cafe-nav-scroll .cafe-trow .lr-aside-swap > .lr-acts.swap { flex-direction: row-reverse; }
+#cafe-nav-scroll .cafe-trow .lr-aside-swap > .lr-acts.swap > .btn-icon { height: 24px; }
+
+.dsh-thread-status {
+  position: absolute;
+  inset-inline-start: 11px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  pointer-events: none;
+}
+.dsh-thread-status[data-dsh-status="waiting"] { background: var(--warn); }
+.dsh-thread-status[data-dsh-status="running"] {
+  inset-inline-start: 8px;
+  width: 13px;
+  height: 13px;
+  background: none;
+  border: 1.5px solid var(--line-strong);
+  border-inline-start-color: var(--fg-muted);
+  animation: mo-spin 1s linear infinite;
+}
+:root[data-motion="reduce"] .dsh-thread-status { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dsh-thread-status { animation: none !important; }
+}

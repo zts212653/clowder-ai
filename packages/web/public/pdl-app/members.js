@@ -5,6 +5,7 @@ function bindMembers() {
   let meta = null,
     failed = false, // the member list could not be read: its place says so instead of loading forever
     pending = null,
+    refreshQueued = false,
     page = '',
     editor = null,
     access = 'all',
@@ -32,9 +33,10 @@ function bindMembers() {
   function read() {
     if (pending) return pending;
     const target = page,
-      id = page.slice(8);
+      id = page.slice(8),
+      readArgs = target === 'members:list' ? { includeRuntimeDetection: 'false' } : {};
     pending = settleHold(
-      act('membersRead', {})
+      act('membersRead', readArgs)
         .then(async function (data) {
           if (id && id !== 'new' && id !== 'list') {
             const values = await Promise.all([
@@ -67,7 +69,10 @@ function bindMembers() {
         })
         .finally(function () {
           pending = null;
-          if (target !== page && page) read();
+          if ((target !== page && page) || refreshQueued) {
+            refreshQueued = false;
+            read();
+          }
           return chatDataRender();
         }),
     );
@@ -82,7 +87,11 @@ function bindMembers() {
   });
   api.on('cat-cafe:plugin-operation-changed', function (event) {
     if (!page || !event?.pluginId) return;
-    settleHold(Promise.resolve(pending).then(read));
+    if (pending) {
+      refreshQueued = true;
+      return;
+    }
+    settleHold(read());
   });
   // A comma list on the member form (the @ names, the specialty tags) as its items.
   function splitList(text) {

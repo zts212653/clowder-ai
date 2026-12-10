@@ -1,0 +1,125 @@
+/* @layer: visual
+ * @host-contract: VM.cafeWsTeam, VM.cafeWsOps and native ledger rows
+ * @shim-until: n/a; retain until the Host has equivalent probe grouping and quota presentation. */
+
+.dsh-probe-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-s);
+  color: var(--fg-muted);
+  font-size: var(--fs-s);
+}
+.dsh-team-event {
+  border-inline-start: 2px solid transparent;
+}
+.dsh-team-event.dsh-team-warn {
+  border-inline-start-color: var(--warn);
+}
+.dsh-team-event.dsh-team-danger {
+  border-inline-start-color: var(--danger);
+}
+.dsh-team-event .dsh-probe-disclosure {
+  display: inline-flex;
+  color: var(--fg-muted);
+}
+.dsh-team-event[data-open="true"] .dsh-probe-disclosure {
+  rotate: 180deg;
+}
+.dsh-team-event-detail {
+  display: grid;
+  gap: var(--sp-xs);
+  margin: 0 0 var(--sp-xs);
+  padding-inline-start: var(--sp-l);
+  color: var(--fg-muted);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+.dsh-team-event-detail code {
+  font-size: inherit;
+}
+.dsh-probe-toggle .switch:focus-visible,
+.dsh-team-event .lr-head:focus-visible,
+.dsh-quota-standby ul:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.dsh-quota-band {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+  gap: 1px;
+  margin: 0;
+  background: var(--line);
+  border-block: 1px solid var(--line);
+}
+.dsh-quota-band > div {
+  min-inline-size: 0;
+  background: var(--bg-nav);
+  padding: var(--sp-s) var(--sp-xs);
+}
+.dsh-quota-band dt {
+  color: var(--fg-muted);
+  font-size: var(--fs-s);
+}
+.dsh-quota-band dd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-xs);
+  margin: var(--sp-xs) 0 0;
+  color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dsh-quota-tight {
+  flex: 0 0 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.dsh-quota-pool .ws-prog {
+  block-size: 2.5px;
+  max-inline-size: 9ch;
+  margin-inline-end: var(--sp-xs);
+  background: var(--line);
+}
+.dsh-quota-pool .ws-prog:not(.warn) i {
+  background: var(--focus);
+}
+.dsh-quota-pool .ws-prog.warn i {
+  background: var(--warn);
+}
+.dsh-quota-standby {
+  display: grid;
+  gap: var(--sp-xs);
+  min-inline-size: 0;
+  color: var(--fg-muted);
+  font-size: var(--fs-s);
+}
+.dsh-quota-standby ul {
+  display: flex;
+  gap: var(--sp-xs);
+  overflow-x: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .dsh-quota-standby ul {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+.dsh-quota-standby ul::-webkit-scrollbar { width: 6px; height: 6px; }
+.dsh-quota-standby ul::-webkit-scrollbar-track { background: transparent; }
+.dsh-quota-standby ul::-webkit-scrollbar-button { display: none; }
+.dsh-quota-standby ul::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
+}
+.dsh-quota-standby li {
+  flex: none;
+  background: var(--bg-field);
+  border-radius: var(--r-s);
+  padding: var(--sp-hair) var(--sp-xs);
+}

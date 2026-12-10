@@ -108,7 +108,11 @@ const PDL_SYS_THEMES = [];   /* 系统主题描述由当前主题的数据登记
 function pdlPackThemes() { return THEME_SRC.packs().map(function (t) { return { id: 'pack:' + t.id, name: t.name, src: t.src, skin: 'default', palette: t.id }; }); }
 /* 主题文档放在哪：应用登记 THEME_DOCS = { read() → Promise<主题|null>, write(主题) }（宿主保存，清缓存也还在）；没登记时存在浏览器里。启动时先读回来（theme 阶段：最先，读完主题文档再读主题包） */
 let THEME_DOCS = null, THEMES_HELD = null, THEMES_WRITE = Promise.resolve();
-function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: PDL_SYS_THEMES[0]?.id ?? null, customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
+function pdlDefaultActive() {
+  const pack = PACK_LIST.find(function (p) { return p.builtin && p.defaultSelected; });
+  return pack ? 'pkg:' + pack.id : PDL_SYS_THEMES[0]?.id ?? null;
+}
+function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: pdlDefaultActive(), customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
 function pdlThemesSave(t) {
   if (THEME_DEGRADED) { pdlThemeFallback(); return false; }
   if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_WRITE = Promise.resolve(THEME_DOCS.write(t)); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
@@ -181,15 +185,22 @@ const pdlPackBoot = async function (appendScript) {
     const releaseCatalogOwner = scope?.subscribe(function () {
       if (!current(read)) read.controller.abort();
     });
-    void Promise.resolve().then(function () { return retry(read, function () { return list(options); }); }).then(function (packages) {
-      if (read !== reading || !current(read)) return;
+    const catalogRead = Promise.resolve().then(function () { return retry(read, function () { return list(options); }); }).then(function (packages) {
+      if (read !== reading || !current(read)) return [];
       choice.catalog = packages;
       publishCatalog(choice);
       if (typeof render === 'function') render(true);
-    }, function () {}).finally(function () { releaseCatalogOwner?.(); });
+      return packages;
+    }, function () { return []; }).finally(function () { releaseCatalogOwner?.(); });
     choice.themes = await preferences;
     if (!current(read)) return null;
-    const id = choice.themes && pdlDesiredPack(choice.themes);
+    let id = choice.themes && pdlDesiredPack(choice.themes);
+    if (!choice.themes) {
+      const packages = await catalogRead;
+      if (!current(read)) return null;
+      const defaultPack = packages.find(function (p) { return p.id !== PACK_BASE && p.builtin && p.defaultSelected; });
+      id = defaultPack ? defaultPack.id : null;
+    }
     if (!id) return choice;
     choice.id = id;
     if (id === PACK_BASE) { choice.missing = true; return choice; }
@@ -210,8 +221,15 @@ const pdlPackBoot = async function (appendScript) {
   function publishCatalog(choice) {
     PACK_LIST = (choice?.catalog ?? []).filter(function (p) { return p.id !== PACK_BASE && !(choice.missing && p.id === choice.id); });
     if (choice?.pack && !PACK_LIST.some(function (p) { return p.id === choice.id; })) {
-      const { name, version, contractVersion, builtin } = choice.pack;
-      PACK_LIST.push({ id: choice.id, name, version, contractVersion, builtin });
+      const { name, version, contractVersion, builtin, defaultSelected } = choice.pack;
+      PACK_LIST.push({
+        id: choice.id,
+        name,
+        version,
+        contractVersion,
+        builtin,
+        ...(builtin && defaultSelected ? { defaultSelected: true } : {}),
+      });
     }
   }
   function holdChoice(choice) {
@@ -441,7 +459,7 @@ A.pdlThemeImport = function () {
   } });
 };
 /* 恢复默认 = 切回系统主题 1（自定义主题留在列表里） */
-function pdlDocReset() { const t = pdlThemes(); if (t.active === PDL_SYS_THEMES[0].id) return; t.active = PDL_SYS_THEMES[0].id; pdlThemeGo(t); }
+function pdlDocReset() { const t = pdlThemes(), def = pdlDefaultActive(); if (t.active === def) return; t.active = def; pdlThemeGo(t); }
 onStart('doc', pdlDocBoot);
 
 /* 存档的布局：选中就用当前基线重新合并一次；成功就成为当前布局，仍失败就留在列表里并标出原因 */

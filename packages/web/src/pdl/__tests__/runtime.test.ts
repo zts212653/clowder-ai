@@ -13083,11 +13083,52 @@ it.each([
     dom.window.close();
   }
 }, 60_000);
+it('selects the built-in DSH package on first boot and keeps sidebar home entry stable across plugin entry loads', async () => {
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = (url, params) => {
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: null });
+      return get(url, params);
+    };
+  });
+  try {
+    expect(w.eval('PDL_THEME.id')).toBe('dsh-system');
+    expect(w.eval('pdlThemes().active')).toBe('pkg:dsh-system');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    const nav = w.document.querySelector('aside.nav');
+    const scroll = w.document.getElementById('cafe-nav-scroll');
+    const homeBtn = scroll?.querySelector('.dsh-shortcuts [data-entry="home"]');
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(homeBtn).not.toBeNull();
+    expect(scroll?.textContent).not.toContain('这个标签下没有对话。');
+
+    // Simulate plugin entry loading banner toggling via renderLocal / render without shifting #cafe-nav-scroll or dropping data-c/data-layer.
+    const initialLayer = nav?.getAttribute('data-layer');
+    w.eval("window.__testEntryLoad = 'loading'; VM.pluginEntriesLoad = function () { return window.__testEntryLoad; }; render(true);");
+    await w.__settled();
+    const statusEl = nav?.querySelector('.nav-plugin-status');
+    expect(statusEl).not.toBeNull();
+    expect(scroll).not.toBeNull();
+    expect((scroll!.compareDocumentPosition(statusEl!) & w.Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+
+    w.eval("window.__testEntryLoad = ''; render(true);");
+    await w.__settled();
+    expect(nav?.querySelector('.nav-plugin-status')).toBeNull();
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
 it.each([
-  null,
   { active: 'sys:1', customs: [] },
   { active: 'pkg:v2', customs: [] },
-])('opens the bundled release for a new or retired-default choice %j', async (themes) => {
+])('opens the bundled release for an explicit base or retired-default choice %j', async (themes) => {
   const saved = {
     ...themes,
     customs: [{ id: 'owner-copy', name: 'Owner copy', full: {}, base: { v: 4, views: {}, slots: {} } }],
@@ -13095,7 +13136,7 @@ it.each([
   const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
     const get = port.get;
     port.get = (url, params) => {
-      if (url === '/api/config/console-themes') return Promise.resolve({ themes: themes ? saved : null });
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: saved });
       if (url === '/api/console-themes/packages/v2')
         return Promise.reject(Object.assign(new Error('Theme package not found'), { status: 404 }));
       return get(url, params);
@@ -13106,7 +13147,7 @@ it.each([
     expect(w.eval('PDL_THEME.version')).toBe('release-0.0.1');
     expect(w.eval('pdlThemes().active')).toBe('sys:1');
     expect(w.document.getElementById('chat-input')).not.toBeNull();
-    if (themes) expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
+    expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
