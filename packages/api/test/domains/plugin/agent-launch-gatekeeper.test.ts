@@ -23,6 +23,7 @@ import {
   materializeAgentLaunchArguments,
   openAgentNativeProfile,
   readAgentAssetPaths,
+  verifyPlanExecutable,
 } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import { openDeclaredAgentConnection } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
@@ -481,6 +482,44 @@ test('native profiles normalize the data root and reject linked profile director
   const linked = join(root, 'linked-profiles');
   await symlink(dirname(profile), linked, process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
+});
+
+test('external PATH executables pin through an administrator symlink while package scripts stay symlink-strict', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-symlink-executable-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Homebrew layout: the `bin` entry is a link into a versioned Cellar directory.
+  // Simulated with a directory link so no elevated file-symlink privilege is required on Windows.
+  const cellar = join(root, 'Cellar', 'fixture-cli', '1.0', 'bin');
+  await mkdir(cellar, { recursive: true });
+  const name = process.platform === 'win32' ? 'fixture-cli.exe' : 'fixture-cli';
+  await writeFile(join(cellar, name), '');
+  const linkedBin = join(root, 'linked-bin');
+  await symlink(join(root, 'Cellar'), linkedBin, process.platform === 'win32' ? 'junction' : 'dir');
+  const linkedEntry = join(linkedBin, 'fixture-cli', '1.0', 'bin', name);
+  const physicalEntry = join(cellar, name);
+  const verified = await verifyPlanExecutable({ source: 'path', command: 'unused' }, undefined, linkedEntry);
+  assert.equal(verified?.declared.path, physicalEntry);
+  assert.equal(verified?.executable.path, physicalEntry);
+  // An ancestor link in a PATH entry is legitimate, but a missing or non-file target is still refused.
+  await assert.rejects(
+    verifyPlanExecutable({ source: 'path', command: 'unused' }, undefined, join(linkedBin, 'missing-target')),
+    undefined,
+  );
+  // Package-internal scripts must never escape their admission boundary through a link.
+  const packageRoot = join(root, 'package');
+  const outsideScripts = join(root, 'outside-scripts');
+  await Promise.all([mkdir(packageRoot), mkdir(outsideScripts)]);
+  await writeFile(join(outsideScripts, 'helper.mjs'), '');
+  const linkedInside = join(packageRoot, 'linked-scripts');
+  await symlink(outsideScripts, linkedInside, process.platform === 'win32' ? 'junction' : 'dir');
+  await writeFile(join(packageRoot, 'plain.mjs'), '');
+  const accepted = await verifyPlanExecutable({ source: 'packageNode', command: 'plain.mjs' }, packageRoot);
+  assert.equal(accepted?.declared.path, join(packageRoot, 'plain.mjs'));
+  assert.equal(accepted?.executable.path, await realpath(process.execPath));
+  await assert.rejects(
+    verifyPlanExecutable({ source: 'packageNode', command: 'linked-scripts/helper.mjs' }, packageRoot),
+    /declared source/,
+  );
 });
 
 test('detection checks the package helper and only requires PATH for PATH-backed native inputs', async (t) => {

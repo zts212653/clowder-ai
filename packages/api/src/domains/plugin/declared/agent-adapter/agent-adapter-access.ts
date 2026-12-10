@@ -202,7 +202,9 @@ export function createAgentAdapterV2Access(
     if (!current.entry.operations.includes(action))
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare this operation');
     const registration = discoveryTransport(ref, current.lifetime);
-    if ('clientId' in current.entry && current.packageRecord?.provenance?.kind === 'catalog' && !registration)
+    // Any contribution declaring a clientId must reach invocation through its verified registration:
+    // provenance alone cannot admit it, or a reserved archive without registration would bypass the gate.
+    if ('clientId' in current.entry && !registration)
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Official Agent contribution is not registered');
     const nativeLaunch = hostContext?.nativeLaunch;
     const capabilities = 'capabilities' in current.entry ? current.entry.capabilities : undefined;

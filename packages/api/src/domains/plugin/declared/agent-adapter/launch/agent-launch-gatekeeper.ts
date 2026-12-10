@@ -244,10 +244,23 @@ export async function releaseAgentLaunchHome(home: string, base = tmpdir()): Pro
   await rm(home, { recursive: true, force: true, maxRetries: 2 });
 }
 
+/** Package-internal files: symlinks are always refused so a package cannot escape its admission boundary. */
 async function physicalFile(path: string) {
   const physical = await realpath(path);
   const stat = await lstat(path, { bigint: true });
   if (!stat.isFile() || !pathsEqual(path, physical)) refuse('Agent launch executable is outside its declared source');
+  return { path: physical, stamp: [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':') };
+}
+
+/**
+ * Externally installed executables (PATH CLI entries, process.execPath, shim-resolved Node): the
+ * administrator's symlink (as Homebrew installs every CLI under `bin/`) is legitimate, so the entry
+ * is pinned to its physical target instead of being refused for being a link.
+ */
+async function resolvePhysicalExecutable(path: string) {
+  const physical = await realpath(path);
+  const stat = await lstat(physical, { bigint: true });
+  if (!stat.isFile()) refuse('Agent launch executable is outside its declared source');
   return { path: physical, stamp: [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':') };
 }
 
@@ -290,7 +303,7 @@ export function readAgentHostScript(id: string, path: string) {
   return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
-async function verifyPlanExecutable(
+export async function verifyPlanExecutable(
   selection: AgentAdapterLaunchPlan['executable'],
   packageRoot?: string,
   selectedPath?: string,
@@ -299,19 +312,21 @@ async function verifyPlanExecutable(
     refuse('Agent discovery command is outside its admitted executable path');
   const candidate = selectedPath ?? (await resolvePlanExecutable(selection, packageRoot));
   if (!candidate) return;
-  const declared = await physicalFile(candidate);
+  // Package-sourced files stay symlink-strict; externally installed PATH executables pin to their realpath.
+  const declared =
+    selection.source === 'path' ? await resolvePhysicalExecutable(candidate) : await physicalFile(candidate);
   if (selection.source === 'packageNode') {
-    const executable = await physicalFile(process.execPath);
+    const executable = await resolvePhysicalExecutable(process.execPath);
     return { declared, executable, script: declared };
   }
   const windows = process.platform === 'win32';
   const shimPath =
     windows && selection.source === 'path' && /\.cmd$/i.test(declared.path) ? parseShimFile(declared.path) : null;
-  const shim = shimPath ? await physicalFile(shimPath) : undefined;
+  const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;
   if (script && !node) refuse('Agent launch shim requires a host Node executable');
-  const executable = node ? await physicalFile(node) : (shim ?? declared);
+  const executable = node ? await resolvePhysicalExecutable(node) : (shim ?? declared);
   if (windows && !/\.exe$/i.test(executable.path)) refuse('Agent launch requires a direct executable');
   return { declared, executable, script };
 }
@@ -369,7 +384,7 @@ export async function captureAgentLaunchInput(
     ? undefined
     : nativeInput.registeredAcp
       ? registeredAcpLaunch && {
-          executable: await physicalFile(registeredAcpLaunch.command),
+          executable: await resolvePhysicalExecutable(registeredAcpLaunch.command),
           script: undefined,
         }
       : nativeInput.command

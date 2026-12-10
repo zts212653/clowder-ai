@@ -105,10 +105,12 @@ export async function prepareMemberSharedHttpMcp(
       target.password ||
       target.hash ||
       typeof headers?.['x-invocation-id'] !== 'string' ||
+      !headers['x-invocation-id'] ||
       (callback.CAT_CAFE_INVOCATION_ID !== undefined &&
         headers['x-invocation-id'] !== callback.CAT_CAFE_INVOCATION_ID) ||
       (invocationId !== undefined && headers['x-invocation-id'] !== invocationId) ||
       typeof headers?.['x-callback-token'] !== 'string' ||
+      !headers['x-callback-token'] ||
       (isPlugin
         ? target.pathname + target.search !== pluginPath
         : target.pathname !== '/api/member-mcp/mcp' || target.searchParams.get('shared') !== '1');

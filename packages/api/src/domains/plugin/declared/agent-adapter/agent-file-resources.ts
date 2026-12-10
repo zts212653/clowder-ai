@@ -56,9 +56,13 @@ export async function readAgentResourceFile<T>(
   read: (handle: FileHandle, size: number) => Promise<T>,
 ): Promise<T | undefined> {
   signal.throwIfAborted();
-  const path = resolve(root, file);
-  if (pathsEqual(path, root) || !isPathUnderRoots(path, [root])) return;
+  // The trusted root is normalized first: legitimate system links in its ancestors
+  // (macOS `/var` -> `/private/var`) are not escapes. Links inside the root stay refused below.
   try {
+    const physicalRoot = await realpath(root);
+    if (!(await lstat(physicalRoot)).isDirectory()) return;
+    const path = resolve(physicalRoot, file);
+    if (pathsEqual(path, physicalRoot) || !isPathUnderRoots(path, [physicalRoot])) return;
     if (!pathsEqual(await realpath(path), path)) return;
     const before = await lstat(path);
     if (!before.isFile() || before.isSymbolicLink()) return;
@@ -95,9 +99,12 @@ export function createAgentFilePorts(
     const root = resource && roots[resource.root];
     if (!resource || !root || !isAbsolute(root)) return;
     try {
-      if (!pathsEqual(await realpath(root), root)) return;
+      // Normalize the trusted root once: legitimate system links in its ancestors are not
+      // escapes; links inside the root are still refused by the readers and stagers below.
+      const physicalRoot = await realpath(root);
+      if (!(await lstat(physicalRoot)).isDirectory()) return;
       signal.throwIfAborted();
-      return { root, resource };
+      return { root: physicalRoot, resource };
     } catch (error) {
       signal.throwIfAborted();
       if (!absent(error)) throw error;

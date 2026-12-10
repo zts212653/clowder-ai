@@ -22,8 +22,8 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     agentAdaptersV2,
     findDshDesktop,
     readCustomAcp,
-    waitForInitialPlugins: startup?.waitForInitialPlugins,
-    initialPluginsStarting: startup?.initialPluginsStarting,
+    waitForInitialPlugins: typeof startup === 'function' ? startup : startup?.waitForInitialPlugins,
+    initialPluginsStarting: typeof startup === 'function' ? undefined : startup?.initialPluginsStarting,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
