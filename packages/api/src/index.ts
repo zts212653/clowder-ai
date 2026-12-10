@@ -5382,7 +5382,7 @@ async function initializeApi(
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
     browser: sharedBrowser,
   });
-  const { isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
+  const { createInitialPluginWaiter, isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
     './domains/plugin/manager/initial-plugin-installation.js'
   );
   // Discovery/downloads are optional startup work. Like desktop window
@@ -5391,6 +5391,8 @@ async function initializeApi(
   const hostListening = new Promise<void>((resolve) => {
     releaseHostListening = resolve;
   });
+  const bundledDefaultIds = new Set(OFFICIAL_BUNDLED_DEFAULTS.map(({ pluginId }) => pluginId));
+  let bundledSetupFailed = false;
   initialPluginInstallation = prepareHostInitialPlugins({
     hostListening,
     signal: initialPluginController.signal,
@@ -5399,10 +5401,14 @@ async function initializeApi(
     catalog: pluginManagerCatalog,
     bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
     bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
-    onFailure: (pluginId, error) => app.log.warn({ pluginId, err: error }, '[api] Initial plugin setup pending'),
+    onFailure: (pluginId, error) => {
+      if (bundledDefaultIds.has(pluginId)) bundledSetupFailed = true;
+      app.log.warn({ pluginId, err: error }, '[api] Initial plugin setup pending');
+    },
   })
     .then((prepared) => prepared.activate())
     .catch((error: unknown) => {
+      bundledSetupFailed = true;
       if (initialPluginController.signal.aborted) return;
       // The existing journal retries interrupted installation on restart.
       app.log.warn({ err: error }, '[api] Initial plugin installation deferred until next startup');
@@ -5430,6 +5436,9 @@ async function initializeApi(
   } = registerAgentAccessRoutes(app, {
     inventory: pluginRuntime.inventoryStore,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
+    waitForInitialPlugins: createInitialPluginWaiter(
+      initialPluginInstallation.then(() => (bundledSetupFailed ? 'failed' : 'ready')),
+    ),
   });
   registerAgentClientLibraryRoutes(app, {
     inventory: pluginRuntime.inventoryStore,

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { createInitialPluginWaiter } from '../../dist/domains/plugin/manager/initial-plugin-installation.js';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => []) {
+async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], waitForInitialPlugins) {
   const app = Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -21,6 +22,7 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     agentAdaptersV2,
     findDshDesktop,
     readCustomAcp,
+    waitForInitialPlugins,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
@@ -137,6 +139,114 @@ test('member detection accepts an empty scan and rejects caller-selected search 
   assert.equal((await f.request({ projectRoot: '/request-supplied-root' })).statusCode, 400);
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
   assert.deepEqual(f.calls, []);
+});
+
+test('cold discovery waits before reading either the adapter list or the selected adapter', async (t) => {
+  const pluginId = 'official.agent-codex';
+  const contributionId = 'codex-app-server';
+  const ref = 'plugin:' + pluginId + '/' + contributionId;
+  const instance = {
+    pluginId,
+    pluginInstanceId: 'cold-instance',
+    packageDigest: 'cold-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleState: 'installed',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: 1,
+  };
+  const installation = Promise.withResolvers();
+  const wait = createInitialPluginWaiter(installation.promise);
+  const waiting = Promise.withResolvers();
+  let waiters = 0;
+  let ready = false;
+  const f = await fixture(
+    t,
+    {
+      list: async () => (ready ? [binding] : []),
+      declaration: () => ({
+        protocolVersion: 2,
+        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
+      }),
+      detectWithBinding: async () => (ready ? { status: 'ready', binding } : undefined),
+      describe: async () => ({ title: 'Codex App Server' }),
+    },
+    undefined,
+    undefined,
+    (signal) => {
+      if (++waiters === 2) waiting.resolve();
+      return wait(signal);
+    },
+  );
+  f.setSplitAuthority(pluginId, { instance });
+  const requests = [f.request(), f.request({ adapterRef: ref })];
+  try {
+    await Promise.race([
+      waiting.promise,
+      ...requests.map((request) =>
+        request.then(() => assert.fail('cold detection returned before initial activation')),
+      ),
+    ]);
+  } finally {
+    ready = true;
+    installation.resolve('ready');
+  }
+  const [list, selected] = await Promise.all(requests);
+  assert.equal(list.statusCode, 200);
+  assert.deepEqual(list.json().readiness, { state: 'ready' });
+  assert.deepEqual(
+    list.json().candidates.map(({ id }) => id),
+    [ref],
+  );
+  assert.equal(selected.statusCode, 200);
+  assert.deepEqual(selected.json().readiness, { state: 'ready' });
+  assert.deepEqual(
+    selected.json().candidates.map(({ id }) => id),
+    [contributionId],
+  );
+});
+
+test('timed out or failed installation produces a retry state for empty discovery', async (t) => {
+  const installation = Promise.withResolvers();
+  const wait = createInitialPluginWaiter(installation.promise, 10);
+  const f = await fixture(t, undefined, undefined, undefined, wait);
+  const selected = { adapterRef: 'plugin:official.agent-codex/codex-app-server' };
+  const [list, adapter] = await Promise.all([f.request(), f.request(selected)]);
+  assert.equal(list.statusCode, 200);
+  assert.equal(adapter.statusCode, 503);
+  for (const response of [list, adapter]) {
+    assert.deepEqual(response.json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  }
+
+  installation.resolve('failed');
+  await installation.promise;
+  assert.deepEqual((await f.request()).json(), {
+    readiness: { state: 'failed', action: 'retry' },
+    candidates: [],
+  });
+  assert.deepEqual((await f.request(selected)).json(), {
+    readiness: { state: 'failed', action: 'retry' },
+    candidates: [],
+  });
+});
+
+test('the initial plugin waiter lets a disconnected request leave and returns synchronously when warm', async () => {
+  const installation = Promise.withResolvers();
+  const wait = createInitialPluginWaiter(installation.promise, 60_000);
+  const request = new AbortController();
+  const pending = wait(request.signal);
+  request.abort();
+  assert.equal(await pending, 'starting');
+
+  installation.resolve('ready');
+  await installation.promise;
+  assert.equal(wait(new AbortController().signal), 'ready');
+  assert.equal(wait(request.signal), 'starting');
 });
 
 test('member discovery projects ready declarations alongside scoped saved ACP and reports failures independently', async (t) => {

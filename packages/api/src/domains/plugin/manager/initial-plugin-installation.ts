@@ -81,6 +81,22 @@ async function initialRead<T>(read: () => Promise<T>, signal?: AbortSignal) {
   }
 }
 
+/** Discovery can wait for startup without delaying listening or cancelling installation. */
+export function createInitialPluginWaiter(installation: Promise<'ready' | 'failed'>, timeoutMs = 15_000) {
+  let settled: 'ready' | 'failed' | undefined;
+  const result = installation.then(
+    (state) => (settled = state),
+    () => (settled = 'failed' as const),
+  );
+  return (signal: AbortSignal) => {
+    if (signal.aborted) return 'starting' as const;
+    if (settled) return settled;
+    return initialRead(() => result, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])).catch(
+      () => 'starting' as const,
+    );
+  };
+}
+
 export function parseInitialPluginSelection(value: unknown): InitialPluginSelection {
   const v = value as InitialPluginSelection | null;
   if (!v || v.schemaVersion !== 1 || !Array.isArray(v.plugins) || v.plugins.length > 64)

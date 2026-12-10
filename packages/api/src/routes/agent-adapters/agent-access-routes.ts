@@ -20,6 +20,7 @@ import {
 } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { InventoryAuthority, PluginInventoryStore } from '../../domains/plugin/host-inventory/ports.js';
 import type { PluginInstanceRecord } from '../../domains/plugin/host-inventory/types.js';
+import type { createInitialPluginWaiter } from '../../domains/plugin/manager/initial-plugin-installation.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
 import { findDshAdapterDesktop } from '../../utils/dsh-desktop-launch.js';
 import { requestLifetime } from '../plugin/plugin-webhook-forwarding-routes.js';
@@ -44,6 +45,13 @@ const bundledClientDirectory = agentAccessClientDirectorySchema.parse({
 });
 
 const detectionRequestSchema = agentAccessDetectRequestSchema.extend({ adapterRef: z.string().max(200).optional() });
+const bundledAdapterRefs = new Set(
+  BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
+    producer.adapterDeclaration.adapters.map(({ id }) =>
+      sessionImplementationKey({ pluginId: manifest.pluginId, contributionId: id }),
+    ),
+  ),
+);
 const candidateClient = agentAccessDetectionSchema.shape.candidates.element.shape.clientId;
 type AdapterDiscovery = Pick<
   ReturnType<typeof createAgentAdapterV2Access>,
@@ -69,11 +77,13 @@ export function registerAgentAccessRoutes(
     agentAdaptersV2,
     readCustomAcp = readRegisteredAcpCandidates,
     findDshDesktop = findDshAdapterDesktop,
+    waitForInitialPlugins,
   }: {
     inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
     readCustomAcp?: typeof readRegisteredAcpCandidates;
     agentAdaptersV2?: AdapterDiscovery;
     findDshDesktop?: typeof findDshAdapterDesktop;
+    waitForInitialPlugins?: ReturnType<typeof createInitialPluginWaiter>;
   },
 ) {
   app.get('/api/agent-access/v1/clients', async (request, reply) => {
@@ -146,6 +156,9 @@ export function registerAgentAccessRoutes(
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
     try {
+      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+      const state = typeof startup === 'string' ? startup : await startup;
+      if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
       const active = (await agentAdaptersV2?.list()) ?? [];
       const candidates = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
@@ -187,7 +200,10 @@ export function registerAgentAccessRoutes(
         else partialFailures.push({ id: active[index].ref });
       });
       return {
-        readiness: { state: 'ready' },
+        readiness:
+          state === 'ready' || probes.some((row, index) => row && bundledAdapterRefs.has(active[index].ref))
+            ? { state: 'ready' }
+            : { state, action: 'retry' },
         candidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
@@ -265,12 +281,22 @@ export function registerAgentAccessRoutes(
     const ref = parsePluginAgentRef(adapterRef);
     if (!ref) return reply.code(400).send({ error: 'Invalid Agent adapter reference' });
     const lifetime = requestLifetime(request, reply);
+    let startupState: AgentAccessReadiness['state'] = 'ready';
     try {
+      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+      startupState = typeof startup === 'string' ? startup : await startup;
+      if (lifetime.signal.aborted) {
+        return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+      }
       const probe = await probeAdapter(ref, lifetime.signal, refresh);
       if (probe) {
         const observed = probe.row.state.status !== 'unavailable';
         return reply.code(observed ? 200 : 503).send({
-          readiness: { state: observed ? 'ready' : 'unavailable' },
+          readiness: observed
+            ? { state: 'ready' }
+            : startupState === 'ready'
+              ? { state: 'unavailable' }
+              : { state: startupState, action: 'retry' },
           candidates: [probe.row],
           adapterOrigin: probe.binding,
         });
@@ -280,7 +306,10 @@ export function registerAgentAccessRoutes(
     } finally {
       lifetime.close();
     }
-    return reply.code(503).send({ readiness: { state: 'unavailable' }, candidates: [] });
+    return reply.code(503).send({
+      readiness: startupState === 'ready' ? { state: 'unavailable' } : { state: startupState, action: 'retry' },
+      candidates: [],
+    });
   }
 
   async function readLegacyNativeRuntimes(
