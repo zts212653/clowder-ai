@@ -2157,6 +2157,15 @@
       pending = feed.data?.pending ?? [],
       events = recall.events;
     const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
+    const maintenanceCounts = (report) => {
+      const checks = Object.fromEntries((maintenance.data?.checks ?? []).map(({ key, count }) => [key, count]));
+      return {
+        contradictions: checks.contradictions ?? report?.contradictions.unresolved ?? 0,
+        stale: checks.overdue ?? report?.staleReview.overdue ?? 0,
+        unverified: checks.unverified ?? report?.unverified ?? 0,
+        staleAnchors: report?.staleAnchors?.count ?? checks.stale ?? 0,
+      };
+    };
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2309,7 +2318,7 @@
         candidateCount: pending.length,
         collectionCount: collections.length,
         evidence: index.data ?? {},
-        maintenance: maintenance.data?.health ?? maintenance.data ?? {},
+        maintenance: maintenanceCounts(),
         error: libraryError,
         cands: pending.map((c) => {
           const id =
@@ -2437,10 +2446,17 @@
       if (projectionNeeded) projectionNeeded.add('envConfig');
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
-        health = maintenance.data?.health ?? maintenance.data,
+        health = maintenanceCounts(report),
         activeCollections = collections.filter((c) => c.status !== 'archived'),
-        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
+        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0),
+        searchQuality = report?.searchQuality,
+        contentSearches = searchQuality
+          ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
+          : 0,
+        recallStats = toolUsage.data?.recallEventStats,
+        unavailable = '—';
       const drift = report?.replayDrift;
+      const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
       const getMetric = (value) => (Number.isFinite(value) ? value : '—');
       const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : '—');
       result.status = {
@@ -2453,15 +2469,13 @@
           passages: countText(index.data?.passages_count),
           vectors: countText(index.data?.vectors_count),
           relations: countText(index.data?.edges_count),
-          contradictions: countText(health?.contradictions),
-          stale: countText(health?.stale),
-          unverified: countText(health?.unverified),
+          contradictions: countText(health.contradictions),
+          stale: countText(health.stale),
+          unverified: countText(health.unverified),
         },
-        readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
-        readyUsage:
-          Number.isFinite(health?.searches) &&
-          Number.isFinite(health?.reflections) &&
-          Number.isFinite(health?.windowDays),
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
+        readyRate: contentSearches > 0,
+        readyUsage: recallStats != null,
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
@@ -2509,16 +2523,16 @@
         staleAnchors: getMetric(report?.staleAnchors?.count),
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate: getMetric(health?.searchHitRate),
-        windowDays: getMetric(health?.windowDays),
+        hitRate:
+          contentSearches > 0
+            ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches)
+            : unavailable,
+        windowDays: recallStats ? 1 : null,
         replayDrift:
-          drift?.available && Number.isFinite(drift.avgSimilarity)
-            ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
-            : drift?.available
-              ? tc('memoryOwners.health.driftSamples', drift.sampleCount)
-              : '—',
-        searches: getMetric(health?.searches),
-        reflections: getMetric(health?.reflections),
+          drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
+        searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
+        reflections: unavailable,
+        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
         flags: flags.data
           ? [
               {
