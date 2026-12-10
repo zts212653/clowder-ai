@@ -1135,6 +1135,52 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('passes a plugin frame GET query through exactly once, with no added separator', async () => {
+    const { dom, w, port } = await boot();
+    try {
+      const reply = vi.fn();
+      w.testReply = reply;
+      w.eval(`
+        PDL_VIEWS['test.http'] = { plugin: 'test-http', type: 'frame' };
+        S.plugins['test-http'] = { installed: true, on: true };
+        PDL_PLUGIN_REQ['test-http'] = { frame: { path: 'frame' } };
+        pushProjectData({ 'plugin:test-http/frame/test.http': { load: '', value: { html: '<p>Workbench</p>' } } });
+        const httpFrame = document.createElement('iframe');
+        httpFrame.dataset.frameKey = 'test.http';
+        httpFrame.srcdoc = '<p>Workbench</p>';
+        document.body.append(httpFrame);
+        const httpNonce = VM.pluginFrame('test-http', { request: 'frame' }, {}, 'test.http').name;
+        window.askFrame = request => A.pluginFrameMessage(
+          { channel: 'clowder-plugin-ui/v1', nonce: httpNonce, type: 'http', request, requestId: 1 },
+          httpFrame, { origin: 'null', source: { postMessage: window.testReply } },
+        );
+      `);
+
+      // The credential route the panel asks for carries its own query; the bridge must not re-join it.
+      port.get.mockResolvedValueOnce('<article>voucher</article>' as never);
+      port.get.mockClear();
+      w.eval("askFrame({ method: 'GET', path: 'credential/paas-1?threadId=t1' })");
+      await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+      const [queryPath, queryParams] = port.get.mock.calls.at(-1) as unknown[];
+      expect(queryPath).toBe('/api/plugins/test-http/credential/paas-1?threadId=t1');
+      expect(String(queryPath).endsWith('?')).toBe(false);
+      expect(queryParams).toBeUndefined();
+      expect(reply).toHaveBeenLastCalledWith(
+        expect.objectContaining({ result: { status: 200, body: '<article>voucher</article>' } }),
+        '*',
+      );
+
+      // A GET with no query stays a bare path, so no empty param set can append a trailing '?'.
+      port.get.mockClear();
+      w.eval("askFrame({ method: 'GET', path: 'frame' })");
+      await vi.waitFor(() => expect(port.get).toHaveBeenCalled());
+      const [barePath] = port.get.mock.calls.at(-1) as unknown[];
+      expect(barePath).toBe('/api/plugins/test-http/frame');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('keeps guarded plugin frames open through slow or failed saves and confirms forced discard', async () => {
     const { dom, w, errors } = await boot();
     try {

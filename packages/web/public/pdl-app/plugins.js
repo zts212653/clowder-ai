@@ -1622,7 +1622,9 @@ function bindPluginRequests() {
       path = url.pathname + url.search,
       method = (req.method || 'GET').toUpperCase();
     if (!url.pathname.startsWith(prefix)) throw new Error('plugin frame path outside its scope');
-    return (method === 'GET' ? api.get(path, {}) : api.post(path, { method: method }, req.body)).then(
+    // GET passes the path alone: it already carries any query, and an empty param set
+    // must not add a separator of its own.
+    return (method === 'GET' ? api.get(path) : api.post(path, { method: method }, req.body)).then(
       function (body) {
         return { status: 200, body: body };
       },
