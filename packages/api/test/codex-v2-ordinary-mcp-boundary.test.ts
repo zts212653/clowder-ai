@@ -166,3 +166,257 @@ test(
     );
   },
 );
+
+async function ordinaryPluginFixture(t, fault = '') {
+  const { randomUUID } = await import('node:crypto');
+  const { mkdir } = await import('node:fs/promises');
+  const { createServer } = await import('node:http');
+  const { captureCodexOrdinaryNativeProfile } = await import(
+    '../src/config/native-accounts/codex-ordinary-native-profile.js'
+  );
+  const { resolveManagedMcpEntrypoint } = await import('../src/config/capabilities/managed-mcp-config.js');
+  const { planOrdinaryCodexProcess } = await import(
+    '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
+  );
+  const { invocationPluginMcpIssues, withInvocationPluginMcpView } = await import(
+    '../src/config/capabilities/invocation-plugin-mcp-view.js'
+  );
+  const root = await mkdtemp(join(tmpdir(), 'ordinary-plugin-mcp-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, '.codex');
+  await mkdir(home);
+  const invocationId = randomUUID();
+  const callbackToken = randomUUID();
+  const credentialFile = join(root, 'invocation.json');
+  await writeFile(credentialFile, JSON.stringify({ invocationId, callbackToken }));
+  const pluginId = randomUUID();
+  const capabilityId = `plugin:${pluginId}:tools`;
+  const name = capabilityId.replaceAll(':', '__');
+  const sharedHttpPath = `/api/plugin-mcp/${randomUUID()}/tools?shared=1&activation=${randomUUID()}`;
+  const launch = {
+    command: process.execPath,
+    args: ['fixture-bridge.mjs'],
+    env: { CLOWDER_PLUGIN_ACTION_TOKEN: randomUUID() },
+    transport: 'stdio' as const,
+    workingDir: root,
+  };
+  const calls: { path: string; method: string }[] = [];
+  const server = createServer(async (req, res) => {
+    assert.equal(req.headers['x-invocation-id'], invocationId);
+    assert.equal(req.headers['x-callback-token'], callbackToken);
+    if (req.method !== 'POST') return res.writeHead(405).end();
+    const body = JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString('utf8'));
+    const path = req.url ?? '';
+    calls.push({ path, method: body.method });
+    if (body.id === undefined) return res.writeHead(202).end();
+    const optional = path === sharedHttpPath;
+    if (body.method === 'tools/list' && optional) {
+      if (fault === '401' || fault === '500') return res.writeHead(Number(fault)).end();
+      if (fault === 'timeout') return;
+      if (fault === 'unreachable') return req.socket.destroy();
+      if (fault === 'schema' || fault === 'internal')
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            error: { code: -32603, message: fault === 'schema' ? 'Plugin MCP tool schema invalid' : 'Internal error' },
+          }),
+        );
+    }
+    if (body.method === 'tools/list' && !optional && fault === 'member') return res.writeHead(500).end();
+    const tool = { name: optional ? 'fixture_tool' : 'member_tool', inputSchema: { type: 'object' } };
+    const result =
+      body.method === 'initialize'
+        ? {
+            protocolVersion: body.params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'fixture', version: '1' },
+          }
+        : body.method === 'tools/call'
+          ? { content: [{ type: 'text', text: JSON.stringify(body.params.arguments) }] }
+          : optional && fault === 'empty'
+            ? { tools: [] }
+            : { tools: [tool], ...(optional && fault === 'pagination' ? { nextCursor: 'another-page' } : {}) };
+    res
+      .writeHead(200, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const inherited = { HOME: root, CODEX_HOME: home };
+  const scope = {
+    key: 'fixture-key',
+    cwd: root,
+    projectRoot: root,
+    inherited,
+    profile: captureCodexOrdinaryNativeProfile(root, inherited),
+    role: { mcpSupport: true },
+    execution: { userId: 'fixture-owner', threadId: 'fixture-thread', catId: 'fixture-role', invocationId },
+    ordinary: {
+      policy: { sandboxMode: 'danger-full-access', approvalPolicy: 'on-request' },
+      callbackEnv: {
+        CAT_CAFE_API_URL: origin,
+        CAT_CAFE_MCP_TRANSPORT: 'shared',
+        CAT_CAFE_INVOCATION_ID: invocationId,
+        CAT_CAFE_CREDENTIAL_FILE: credentialFile,
+      },
+      mcp: {
+        available: true,
+        resolved: true,
+        allowedWorkspaceDirs: root,
+        servers: [
+          {
+            source: 'cat-cafe',
+            name: 'cat-cafe-collab',
+            catCafe: true,
+            plugin: false,
+            enabled: true,
+            command: process.execPath,
+            args: [resolveManagedMcpEntrypoint('collab.js')],
+            workingDir: root,
+          },
+          { source: 'plugin', name, catCafe: false, plugin: true, enabled: true, ...launch },
+        ],
+      },
+    },
+  };
+  const entry = { capabilityId, pluginId, sharedHttpPath, server: launch, isCurrent: () => true };
+  const plan = (signal = new AbortController().signal) =>
+    withInvocationPluginMcpView(
+      async () => ({
+        launch: await planOrdinaryCodexProcess(scope, signal),
+        issues: invocationPluginMcpIssues(),
+      }),
+      { entries: [entry] },
+    );
+  return {
+    plan,
+    scope,
+    entry,
+    calls,
+    origin,
+    callbackToken,
+    credentialFile,
+    capabilityId,
+    pluginId,
+    name,
+    sharedHttpPath,
+  };
+}
+
+test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps callback headers outside argv and shell', async (t) => {
+  const fixture = await ordinaryPluginFixture(t);
+  const { codexConfigObjectFromArgs } = await import(
+    '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
+  );
+  const { launch, issues } = await fixture.plan();
+  assert.deepEqual(issues, []);
+  assert.deepEqual(launch.mcpPolicy, [
+    { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
+    { name: fixture.name, approvalMode: 'approve', toolNames: ['fixture_tool'] },
+  ]);
+  assert.equal(
+    fixture.calls.filter(({ path, method }) => path === fixture.sharedHttpPath && method === 'tools/list').length,
+    1,
+  );
+  const config = codexConfigObjectFromArgs(launch.args);
+  const server = config.mcp_servers[fixture.name];
+  assert.equal(server.url, fixture.origin + fixture.sharedHttpPath);
+  const credentialEnv = server.env_http_headers['x-callback-token'];
+  assert.equal(launch.env[credentialEnv], fixture.callbackToken);
+  assert.ok(config.shell_environment_policy.exclude.includes(credentialEnv));
+  assert.ok(!JSON.stringify(launch.args).includes(fixture.callbackToken));
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const client = new Client({ name: 'fixture-call', version: '1' });
+  t.after(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(server.url), {
+      requestInit: {
+        headers: Object.fromEntries(
+          Object.entries(server.env_http_headers).map(([header, env]) => [header, launch.env[env]]),
+        ),
+      },
+    }),
+  );
+  assert.deepEqual(await client.callTool({ name: 'fixture_tool', arguments: { value: 'roundtrip' } }), {
+    content: [{ type: 'text', text: '{"value":"roundtrip"}' }],
+  });
+});
+
+test('optional plugin inventory failures disable only that plugin while the member gateway starts', async (t) => {
+  for (const fault of ['401', '500', 'unreachable', 'empty', 'schema', 'internal', 'pagination', 'timeout']) {
+    await t.test(fault, async (t) => {
+      const fixture = await ordinaryPluginFixture(t, fault);
+      const { codexConfigObjectFromArgs } = await import(
+        '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
+      );
+      const { launch, issues } = await fixture.plan();
+      assert.deepEqual(launch.mcpPolicy, [
+        { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
+      ]);
+      assert.deepEqual(codexConfigObjectFromArgs(launch.args).mcp_servers[fixture.name], {
+        command: 'echo',
+        args: ['disabled-shim'],
+        enabled: false,
+      });
+      const { pluginId, capabilityId } = fixture;
+      const reasonCode = fault === 'schema' ? 'tool_schema_invalid' : 'plugin_activation_unavailable';
+      assert.deepEqual(issues, fault === 'empty' ? [] : [{ pluginId, capabilityId, reasonCode }]);
+      assert.equal(
+        fixture.calls.filter(({ path, method }) => path === fixture.sharedHttpPath && method === 'tools/list').length,
+        1,
+      );
+    });
+  }
+});
+
+test('the core member gateway remains fail-closed when its inventory fails', async (t) => {
+  const fixture = await ordinaryPluginFixture(t, 'member');
+  await assert.rejects(fixture.plan());
+});
+
+test('unregistered plugin HTTP paths and external URLs never reach inventory discovery', async (t) => {
+  for (const path of [
+    '/api/plugin-mcp/forged/mcp?shared=1&activation=forged',
+    '/api/plugin-mcp/forged/mcp?shared=1',
+    'https://external.example.invalid/mcp',
+  ]) {
+    await t.test(path, async (t) => {
+      const fixture = await ordinaryPluginFixture(t);
+      fixture.scope.ordinary.mcp.servers[1] = {
+        source: 'external',
+        name: fixture.name,
+        catCafe: false,
+        plugin: false,
+        enabled: true,
+        transport: 'streamableHttp',
+        url: new URL(path, fixture.origin).href,
+      };
+      await assert.rejects(fixture.plan(), /outside the admitted Host gateway|shared_mcp_launch_credentials/);
+      assert.equal(fixture.calls.filter(({ path }) => path.startsWith('/api/plugin-mcp/')).length, 0);
+    });
+  }
+});
+
+test('a plugin HTTP path bound to a different invocation is rejected before discovery', async (t) => {
+  const fixture = await ordinaryPluginFixture(t);
+  fixture.scope.ordinary.callbackEnv.CAT_CAFE_INVOCATION_ID = 'another-invocation';
+  await assert.rejects(fixture.plan(), /shared_mcp_launch_credentials_mismatch/);
+  assert.equal(fixture.calls.length, 0);
+});
+test('missing callback credentials reject ordinary MCP launch before discovery', async (t) => {
+  const fixture = await ordinaryPluginFixture(t);
+  await writeFile(fixture.credentialFile, JSON.stringify({ invocationId: fixture.scope.execution.invocationId }));
+  await assert.rejects(fixture.plan(), /shared_mcp_launch_credentials/);
+  assert.equal(fixture.calls.length, 0);
+});
