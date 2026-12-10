@@ -39,8 +39,8 @@
 /* 待办的件数是「有几件事等你」：琥珀色的小圆牌，侧栏里唯一带颜色的东西 */
 .g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: 10.5px; font-weight: 600; line-height: 1; }
 
-/* 筛选条平时是空着的一段（悬停才出，见 g9-reveal.css），正好把上面的入口和下面的对话列表隔开。
-   留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧） */
+/* 筛选条：上面的留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧）。
+   有悬停能力的设备上它平时藏着，那一行就成了入口和对话列表之间的空当，留多大见 g9-reveal.css；这里的留白只在触屏上（它常在）生效 */
 .g-shell .cafe-navbar { padding-top: 4px; }
 /* 筛选条里的「标签」。默认主题把它从下拉菜单换成了带搜索的浮层：入口成了亮字的按钮、箭头在前，浮层有半个侧栏那么宽、
    每行两行高、当前项前面打勾。石墨里它和旁边的「项目」是一对，还是下拉的样子——
