@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
@@ -105,6 +105,7 @@ export function buildClaudePrintAccountEnv(
           TEMP: process.env.TEMP ?? null,
           TMP: process.env.TMP ?? null,
           ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
+          ...(process.platform === 'darwin' ? { USER: process.env.USER || userInfo().username } : {}),
         }
       : {
           HOME: home,

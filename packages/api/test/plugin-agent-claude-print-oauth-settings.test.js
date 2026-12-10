@@ -26,8 +26,27 @@ test('the official print environment preserves only the selected OAuth token', (
     false,
   );
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, token);
+  assert.equal(env.USER, undefined);
   for (const key of CLAUDE_TOKEN_AUTH_KEYS) assert.equal(env[key], null, key);
   assert.doesNotMatch(JSON.stringify(env), /synthetic-(api-key|wrong-token)/);
+});
+
+test('the macOS native subscription print environment forwards USER for Keychain lookup', (t) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const previousUser = process.env.USER;
+  Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  process.env.USER = 'fixture-macos-user';
+  t.after(() => {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    if (previousUser === undefined) delete process.env.USER;
+    else process.env.USER = previousUser;
+  });
+
+  const nativeEnv = buildClaudePrintAccountEnv({}, 'isolated-native-home', true, {}, false);
+  assert.equal(nativeEnv.USER, 'fixture-macos-user');
+
+  const managedEnv = buildClaudePrintAccountEnv({}, 'isolated-managed-home', false, {}, false);
+  assert.equal(managedEnv.USER, undefined);
 });
 
 for (const source of ['project', 'local', 'user', 'clean']) {
