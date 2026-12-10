@@ -489,4 +489,51 @@ describe('MultiMentionOrchestrator', () => {
     assert.equal(aborted, 0);
     assert.equal(ctrlA.signal.aborted, false, 'catA should be untouched');
   });
+
+  test('recordResponse preserves explicit failed and canceled target statuses', () => {
+    const req = orch.create({
+      threadId: 'thread-statuses',
+      initiator,
+      callbackTo: initiator,
+      targets: [catA, catB, catC],
+      question: 'status test',
+      timeoutMinutes: 8,
+    });
+    orch.start(req.id);
+
+    assert.equal(orch.recordResponse(req.id, catA, 'ok answer', 'received'), 'partial');
+    assert.equal(orch.recordResponse(req.id, catB, 'boom', 'failed'), 'partial');
+    assert.equal(orch.recordResponse(req.id, catC, '', 'canceled'), 'done');
+
+    const result = orch.getResult(req.id);
+    assert.deepEqual(
+      result.responses.map((r) => ({ catId: r.catId, status: r.status, content: r.content })),
+      [
+        { catId: catA, status: 'received', content: 'ok answer' },
+        { catId: catB, status: 'failed', content: 'boom' },
+        { catId: catC, status: 'canceled', content: '' },
+      ],
+    );
+    assert.equal(orch.handleTimeout(req.id), false);
+  });
+
+  test('handleTimeout returns true once on transition and false on repeat', () => {
+    const req = orch.create({
+      threadId: 'thread-timeout-flag',
+      initiator,
+      callbackTo: initiator,
+      targets: [catA, catB],
+      question: 'timeout flag',
+      timeoutMinutes: 8,
+    });
+    orch.start(req.id);
+    orch.recordResponse(req.id, catA, 'partial answer', 'received');
+
+    assert.equal(orch.handleTimeout(req.id), true);
+    assert.equal(orch.handleTimeout(req.id), false);
+    const result = orch.getResult(req.id);
+    assert.equal(result.request.status, 'timeout');
+    assert.equal(result.responses.find((r) => r.catId === catA)?.status, 'received');
+    assert.equal(result.responses.find((r) => r.catId === catB)?.status, 'timeout');
+  });
 });

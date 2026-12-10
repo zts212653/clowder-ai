@@ -7,6 +7,7 @@ import {
   MULTI_MENTION_TERMINAL_STATES,
   type MultiMentionRequest,
   type MultiMentionResponse,
+  type MultiMentionResponseStatus,
   type MultiMentionResult,
   type MultiMentionStatus,
   type MultiMentionTriggerType,
@@ -100,7 +101,12 @@ export class MultiMentionOrchestrator {
     this.transition(requestId, 'running');
   }
 
-  recordResponse(requestId: string, catId: CatId, content: string): MultiMentionStatus {
+  recordResponse(
+    requestId: string,
+    catId: CatId,
+    content: string,
+    status: MultiMentionResponseStatus = 'received',
+  ): MultiMentionStatus {
     const entry = this.entries.get(requestId);
     if (!entry) throw new Error(`Multi-mention request not found: ${requestId}`);
 
@@ -123,7 +129,7 @@ export class MultiMentionOrchestrator {
       catId,
       content,
       timestamp: Date.now(),
-      status: 'received',
+      status,
     });
 
     // Check completion
@@ -139,10 +145,10 @@ export class MultiMentionOrchestrator {
     return entry.request.status;
   }
 
-  handleTimeout(requestId: string): void {
+  handleTimeout(requestId: string): boolean {
     const entry = this.entries.get(requestId);
-    if (!entry) return;
-    if (MULTI_MENTION_TERMINAL_STATES.has(entry.request.status)) return;
+    if (!entry) return false;
+    if (MULTI_MENTION_TERMINAL_STATES.has(entry.request.status)) return false;
 
     // Mark missing cats as timeout
     for (const target of entry.request.targets) {
@@ -157,6 +163,7 @@ export class MultiMentionOrchestrator {
     }
 
     this.transition(requestId, 'timeout');
+    return true;
   }
 
   handleFailure(requestId: string, _reason: string): void {

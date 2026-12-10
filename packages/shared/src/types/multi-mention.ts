@@ -43,7 +43,7 @@ export interface MultiMentionRequest {
 }
 
 // ── Response (per-cat) ───────────────────────────────────────────────
-export type MultiMentionResponseStatus = 'received' | 'timeout' | 'failed';
+export type MultiMentionResponseStatus = 'received' | 'timeout' | 'failed' | 'canceled';
 
 export interface MultiMentionResponse {
   readonly catId: CatId;

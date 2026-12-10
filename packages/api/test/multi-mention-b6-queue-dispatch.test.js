@@ -150,8 +150,8 @@ function createMockQueueProcessor() {
     simulateComplete(hookId, status, responseText) {
       const registration = hooks.get(hookId);
       if (registration) {
-        registration.hook(registration.entryId, status, responseText);
         hooks.delete(hookId);
+        registration.hook(registration.entryId, status, responseText);
       }
     },
   };
@@ -778,6 +778,12 @@ describe('B6: multi_mention queue dispatch', () => {
     assert.ok(flushMsg);
     assert.ok(flushMsg.content.includes('Codex response'));
     assert.ok(flushMsg.content.includes('Gemini response'));
+    const callbackEntries = invocationQueue
+      .list('thread-1', 'user-1')
+      .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+    assert.equal(callbackEntries.length, 1);
+    assert.deepEqual(callbackEntries[0].targets, ['opus']);
+    assert.equal(callbackEntries[0].payload.messageId, flushMsg.id);
   });
 
   test('a cloud provenance failure remains visible while its local sibling settles independently', async () => {
@@ -827,7 +833,17 @@ describe('B6: multi_mention queue dispatch', () => {
 
     assert.equal(orch.getStatus(requestId), 'done');
     const result = orch.getResult(requestId);
+    assert.equal(result.responses[0].status, 'failed');
     assert.ok(result.responses[0].content.includes('[dispatch error]'));
+    await new Promise((resolve) => setImmediate(resolve));
+    const flushMsg = mockMessageStore.getMessages().find((m) => m.content?.includes('Multi-Mention 结果汇总'));
+    assert.ok(flushMsg);
+    assert.ok(flushMsg.content.includes('失败'));
+    const callbackEntries = invocationQueue
+      .list('thread-1', 'user-1')
+      .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+    assert.equal(callbackEntries.length, 1);
+    assert.deepEqual(callbackEntries[0].targets, ['opus']);
   });
 
   test('enqueued entries have canonical agent From and autoExecute=true', async () => {
@@ -1822,14 +1838,14 @@ describe('B6: canceled hook skips recordResponse in dispatchViaQueue', () => {
     await app.close();
   });
 
-  test('canceled hook does not record response in orchestrator', async () => {
+  test('canceled hook waits while original queue entry remains queued and settles on subsequent result', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/callbacks/multi-mention',
       headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
       payload: {
         targets: ['codex'],
-        question: 'Abort scenario?',
+        question: 'Abort while still queued scenario?',
         callbackTo: 'opus',
       },
     });
@@ -1841,36 +1857,237 @@ describe('B6: canceled hook skips recordResponse in dispatchViaQueue', () => {
     assert.equal(orch.getStatus(requestId), 'running');
 
     const hooks = mockQueueProcessor.getHooks();
-    const [entryId] = hooks.keys();
-    mockQueueProcessor.simulateComplete(entryId, 'canceled', '');
+    const [hookId] = hooks.keys();
+    // Original queue entry is still in invocationQueue: system cancel waits and re-registers hook
+    mockQueueProcessor.simulateComplete(hookId, 'canceled', '');
 
-    // Orchestrator should still be running (canceled does NOT count as a response)
     assert.equal(orch.getStatus(requestId), 'running');
+    assert.equal(hooks.has(hookId), true, 'hook must be re-registered while original queue entry stays queued');
+    assert.equal(
+      mockMessageStore.getMessages().some((m) => m.content?.includes('Multi-Mention 结果汇总')),
+      false,
+    );
+
+    // Subsequent completion of that same queue record settles the group and delivers callbackTo once
+    mockQueueProcessor.simulateComplete(hookId, 'succeeded', 'Recovered after requeue');
+    assert.equal(orch.getStatus(requestId), 'done');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+    assert.equal(flushMsgs.length, 1);
+    assert.ok(flushMsgs[0].content.includes('Recovered after requeue'));
+    const callbackEntries = invocationQueue
+      .list('thread-1', 'user-1')
+      .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+    assert.equal(callbackEntries.length, 1);
+    assert.deepEqual(callbackEntries[0].targets, ['opus']);
   });
 
-  test('canceled_by_user hook does not record response in orchestrator', async () => {
+  test('canceled hook after original queue entry leaves queue records canceled and delivers callbackTo once', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/callbacks/multi-mention',
       headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
       payload: {
-        targets: ['codex'],
+        targets: ['codex', 'gemini'],
+        question: 'System cancel dequeued scenario?',
+        callbackTo: 'opus',
+      },
+    });
+
+    const { requestId } = res.json();
+    const orch = getMultiMentionOrchestrator();
+    const [queuedEntry] = invocationQueue.list('thread-1', 'user-1');
+
+    mockQueueProcessor.simulateComplete(`${queuedEntry.id}:codex`, 'succeeded', 'Codex completed');
+    assert.equal(orch.getStatus(requestId), 'partial');
+
+    // Remove the original queue entry before system cancel fires
+    await invocationQueue.terminalizeEntryDurable('thread-1', 'user-1', queuedEntry.id, 'canceled');
+    assert.equal(invocationQueue.getEntrySnapshot('thread-1', 'user-1', queuedEntry.id), null);
+    mockQueueProcessor.simulateComplete(`${queuedEntry.id}:gemini`, 'canceled', '');
+
+    assert.equal(orch.getStatus(requestId), 'done');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const statusRes = await app.inject({
+      method: 'GET',
+      url: '/api/callbacks/multi-mention-status',
+      headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+      query: { requestId },
+    });
+    assert.equal(statusRes.statusCode, 200);
+    assert.deepEqual(statusRes.json().responses, [
+      { catId: 'codex', status: 'received', contentLength: 'Codex completed'.length },
+      { catId: 'gemini', status: 'canceled', contentLength: 0 },
+    ]);
+
+    const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+    assert.equal(flushMsgs.length, 1);
+    assert.ok(flushMsgs[0].content.includes('Codex completed'));
+    assert.ok(flushMsgs[0].content.includes('已取消'));
+
+    const callbackEntries = invocationQueue
+      .list('thread-1', 'user-1')
+      .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+    assert.equal(callbackEntries.length, 1);
+    assert.deepEqual(callbackEntries[0].targets, ['opus']);
+  });
+
+  test('canceled_by_user retains summary with completed results and suppresses automatic callbackTo continuation', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/callbacks/multi-mention',
+      headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+      payload: {
+        targets: ['codex', 'gemini'],
         question: 'User canceled scenario?',
         callbackTo: 'opus',
       },
     });
 
-    const body = res.json();
-    const requestId = body.requestId;
+    const { requestId } = res.json();
     const orch = getMultiMentionOrchestrator();
+    const [queuedEntry] = invocationQueue.list('thread-1', 'user-1');
 
-    assert.equal(orch.getStatus(requestId), 'running');
+    mockQueueProcessor.simulateComplete(`${queuedEntry.id}:codex`, 'succeeded', 'Codex finished before stop');
+    assert.equal(orch.getStatus(requestId), 'partial');
 
-    const hooks = mockQueueProcessor.getHooks();
-    const [entryId] = hooks.keys();
-    mockQueueProcessor.simulateComplete(entryId, 'canceled_by_user', '');
+    mockQueueProcessor.simulateComplete(`${queuedEntry.id}:gemini`, 'canceled_by_user', '');
+    assert.equal(orch.getStatus(requestId), 'done');
+    await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(orch.getStatus(requestId), 'running');
+    const statusRes = await app.inject({
+      method: 'GET',
+      url: '/api/callbacks/multi-mention-status',
+      headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+      query: { requestId },
+    });
+    assert.equal(statusRes.statusCode, 200);
+    assert.deepEqual(statusRes.json().responses, [
+      { catId: 'codex', status: 'received', contentLength: 'Codex finished before stop'.length },
+      { catId: 'gemini', status: 'canceled', contentLength: 0 },
+    ]);
+
+    const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+    assert.equal(flushMsgs.length, 1);
+    assert.ok(flushMsgs[0].content.includes('Codex finished before stop'));
+    assert.ok(flushMsgs[0].content.includes('已取消'));
+
+    const callbackEntries = invocationQueue
+      .list('thread-1', 'user-1')
+      .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+    assert.equal(callbackEntries.length, 0, 'user stop must suppress automatic callbackTo continuation');
+  });
+
+  test('timeout preserves completed and failed results, publishes summary, delivers callbackTo once, and ignores duplicate receipts', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    let fireTimeout;
+    globalThis.setTimeout = (callback, delay) => {
+      if (delay >= 3 * 60_000) fireTimeout = callback;
+      return { unref() {} };
+    };
+    globalThis.clearTimeout = () => {};
+
+    try {
+      const payload = {
+        targets: ['codex', 'gemini', 'gpt52'],
+        question: 'Parallel review with timeout',
+        callbackTo: 'opus',
+        idempotencyKey: 'mm-timeout-idem-1',
+        timeoutMinutes: 3,
+      };
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/callbacks/multi-mention',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        payload,
+      });
+      assert.equal(res.statusCode, 200);
+      const { requestId } = res.json();
+      const orch = getMultiMentionOrchestrator();
+
+      // Same idempotencyKey retry while active must not re-dispatch targets
+      const retryActive = await app.inject({
+        method: 'POST',
+        url: '/api/callbacks/multi-mention',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        payload,
+      });
+      assert.equal(retryActive.statusCode, 200);
+      assert.equal(retryActive.json().requestId, requestId);
+      assert.equal(invocationQueue.list('thread-1', 'user-1').length, 1);
+
+      const [queuedEntry] = invocationQueue.list('thread-1', 'user-1');
+      // Capture hook callback before firing so we can also simulate a duplicate receipt
+      const codexRegistration = mockQueueProcessor.getHooks().get(`${queuedEntry.id}:codex`);
+      mockQueueProcessor.simulateComplete(`${queuedEntry.id}:codex`, 'succeeded', 'Codex completed analysis');
+      // Duplicate receipt for codex must be a no-op
+      codexRegistration.hook(queuedEntry.id, 'succeeded', 'Codex duplicate ignored');
+
+      mockQueueProcessor.simulateComplete(`${queuedEntry.id}:gemini`, 'failed', 'Gemini provider error');
+      assert.equal(orch.getStatus(requestId), 'partial');
+
+      // Advance clock to timeout while gpt52 is still pending
+      assert.equal(typeof fireTimeout, 'function');
+      const pendingGptRegistration = mockQueueProcessor.getHooks().get(`${queuedEntry.id}:gpt52`);
+      fireTimeout();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      assert.equal(orch.getStatus(requestId), 'timeout');
+      assert.equal(mockQueueProcessor.getHooks().size, 0, 'pending hooks are cleaned up on timeout settlement');
+
+      // Late receipt after timeout must not re-flush or re-dispatch callbackTo
+      pendingGptRegistration.hook(queuedEntry.id, 'succeeded', 'Too late');
+      // Same idempotencyKey retry after settlement must not re-dispatch
+      const retrySettled = await app.inject({
+        method: 'POST',
+        url: '/api/callbacks/multi-mention',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        payload,
+      });
+      assert.equal(retrySettled.statusCode, 200);
+      assert.equal(retrySettled.json().requestId, requestId);
+      assert.equal(retrySettled.json().status, 'timeout');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Verify status endpoint reflects actual per-target terminal states
+      const statusRes = await app.inject({
+        method: 'GET',
+        url: '/api/callbacks/multi-mention-status',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        query: { requestId },
+      });
+      assert.equal(statusRes.statusCode, 200);
+      assert.equal(statusRes.json().status, 'timeout');
+      assert.deepEqual(statusRes.json().responses, [
+        { catId: 'codex', status: 'received', contentLength: 'Codex completed analysis'.length },
+        { catId: 'gemini', status: 'failed', contentLength: 'Gemini provider error'.length },
+        { catId: 'gpt52', status: 'timeout', contentLength: 0 },
+      ]);
+
+      // Verify thread summary was published exactly once with preserved answer & terminal labels
+      const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+      assert.equal(flushMsgs.length, 1);
+      assert.ok(flushMsgs[0].content.includes('Codex completed analysis'));
+      assert.ok(flushMsgs[0].content.includes('失败'));
+      assert.ok(flushMsgs[0].content.includes('Gemini provider error'));
+      assert.ok(flushMsgs[0].content.includes('超时'));
+      assert.equal(flushMsgs[0].content.includes('Codex duplicate ignored'), false);
+
+      // Verify callbackTo continuation was enqueued exactly once targeting opus
+      const callbackEntries = invocationQueue
+        .list('thread-1', 'user-1')
+        .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+      assert.equal(callbackEntries.length, 1);
+      assert.deepEqual(callbackEntries[0].targets, ['opus']);
+      assert.equal(callbackEntries[0].payload.messageId, flushMsgs[0].id);
+      assert.equal(callbackEntries[0].execution.autoExecute, true);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    }
   });
 
   test('P2: unregisterEntryCompleteHook cleans up on entry removal', async () => {
