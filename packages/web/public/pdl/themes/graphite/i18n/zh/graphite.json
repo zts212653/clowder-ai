@@ -64,6 +64,11 @@
     },
     "sidebar": {
       "noProject": "无项目"
+    },
+    "bowl": {
+      "minutes": "{0} 分钟前",
+      "hours": "{0} 小时前",
+      "days": "{0} 天前"
     }
   },
   "nativeSetup": {

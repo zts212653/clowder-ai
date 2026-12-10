@@ -1,0 +1,37 @@
+/* 石墨 · 猫碗的样子（数从 g1-bowl.js 来）。
+   侧栏底每只猫外面的一圈：底环是一圈细线，上面一段弧是还剩多少——从正上方起顺时针，剩得越多弧越长。
+   平时是灰的（它是常在的读数，不是状态）；剩不到两成变警示色；吃完了没有弧，底环变成出错的颜色。没有读数的猫只有底环。
+   读数变了，弧滑到新的长度；页面刚开、读数到的时候也是这样长出来的。
+   正在跑：默认主题贴着头像画的那一圈（.avatar.run::after，颜色和节拍是它的）在这里挪到这一圈的位置上，猫粮的环让开——
+   一只猫外面始终只有一圈，跑完了弧再回来。键盘走到的那只，底环加粗成焦点色。
+   名片里的几行：一行一个周期——名字、一条细的余量、百分数；这一行什么时候重置在悬停提示里。
+   标题行右边平时是空的：读数旧了写多久以前、读不到写原因，后面跟一个刷新；正在查的时候是对话行「正在跑」的那个圈 */
+.g-shell .g-ring { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; rotate: -90deg; overflow: visible; pointer-events: none; transition: opacity var(--dur-med); }
+.g-shell .g-ring > circle { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.g-shell .g-ring > circle + circle { stroke: var(--fg-muted); stroke-dasharray: var(--q, 0) 100; transition: stroke-dasharray var(--dur-slow) ease, stroke var(--dur-med); }
+.g-shell .g-cat:not([data-food]) > .g-ring > circle + circle { stroke: none; }
+.g-shell .g-cat[data-food="ok"]:hover > .g-ring > circle + circle { stroke: var(--fg-strong); }
+.g-shell .g-cat[data-food="low"] > .g-ring > circle + circle { stroke: var(--warn); }
+.g-shell .g-cat[data-food="out"] > .g-ring > circle:first-child { stroke: var(--danger); }
+.g-shell .g-cat:has(> .avatar.run) > .g-ring { opacity: 0; }
+.g-shell .g-cat > .avatar.run::after { inset: -3px; box-shadow: inset 0 0 0 1.5px var(--c, var(--identity-fallback)); }
+.g-shell .g-cat > .avatar:focus-visible { outline: none; }
+.g-shell .g-cat:has(> .avatar:focus-visible) > .g-ring { opacity: 1; }
+.g-shell .g-cat:has(> .avatar:focus-visible) > .g-ring > circle:first-child { stroke: var(--focus); stroke-width: 2; }
+
+:root[data-look="graphite"] .g-bowl { display: grid; gap: 6px; }
+:root[data-look="graphite"] .g-bowl-h { display: flex; align-items: center; gap: 6px; min-block-size: 20px; color: var(--fg-muted); font-size: var(--fs-xs); }
+:root[data-look="graphite"] .g-bowl-h > :first-child { margin-inline-end: auto; }
+:root[data-look="graphite"] .g-bowl-h > .btn { flex: none; margin-block: -4px; margin-inline-end: -6px; color: var(--fg-muted); }
+:root[data-look="graphite"] .g-bowl-h > .btn:is(:hover, :focus-visible) { color: var(--fg-strong); }
+:root[data-look="graphite"] .g-bowl-fail { color: var(--warn); }
+:root[data-look="graphite"] .g-bowl-busy { flex: none; box-sizing: border-box; inline-size: 9px; block-size: 9px; border: 1.5px solid var(--line-strong); border-top-color: var(--info); border-radius: 50%; animation: g-spin 0.9s linear infinite; }
+:root[data-look="graphite"] .g-bowl-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 32px; align-items: center; gap: 10px; color: var(--fg-strong); font-size: var(--fs-s); line-height: 18px; }
+:root[data-look="graphite"] .g-bowl-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-look="graphite"] .g-bowl-bar { display: block; block-size: 3px; overflow: hidden; border-radius: 2px; background: var(--line); }
+:root[data-look="graphite"] .g-bowl-bar > b { display: block; block-size: 100%; border-radius: inherit; background: var(--fg-muted); transition: inline-size var(--dur-slow) ease; }
+:root[data-look="graphite"] .g-bowl-v { color: var(--fg-muted); font-variant-numeric: tabular-nums; text-align: end; }
+:root[data-look="graphite"] .g-bowl-row[data-low] .g-bowl-bar > b { background: var(--warn); }
+:root[data-look="graphite"] .g-bowl-row[data-low] .g-bowl-v { color: var(--warn); }
+:root[data-motion="reduce"] .g-bowl-busy { animation: none; }
+@media (prefers-reduced-motion: reduce) { :root[data-look="graphite"] .g-bowl-busy { animation: none; } }

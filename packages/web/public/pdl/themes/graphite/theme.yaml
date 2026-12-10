@@ -634,6 +634,57 @@ pdl:
             body:
               - type: view
                 id: nav.threads
+    member.card:
+      vm: memberCard
+      blocks:
+        - type: list
+          inline: true
+          from: $.rows
+          item:
+            ident:
+              - "@breed"
+              - "@handle"
+          row:
+            layout: two
+            key: "@who"
+            lead:
+              who: "@who"
+              form: avatar
+              size: xl
+            title: "@name"
+            sub:
+              of: "@ident"
+              sep: " · "
+        - type: text
+          parts:
+            - text: $.modelLabel
+              variant: meta
+              when: $.modelLabel
+            - text: $.model
+              variant: meta
+              when: "!$.modelLabel"
+        - type: text
+          parts:
+            - text: $.role
+          when: $.role
+        - type: component
+          use: gBowl
+          props:
+            who: $.who
+        - type: toolbar
+          items:
+            - type: button
+              label:
+                lit: t:memberCard.at
+              act: mention
+              args:
+                who: $.who
+            - type: button
+              label: t:common.details
+              act: open
+              args:
+                page: member
+                p: $.who
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:

@@ -155,6 +155,16 @@ const sidebarShell = () => {
   shell.props = props;
   return view;
 };
+// A member's card (the one that opens when a cat's avatar is hovered) also says how much 猫粮 its account has left:
+// one component (g1-bowl.js) just above the card's buttons. The sidebar's cats open this same card.
+const memberCard = () => {
+  const view = inline(base.views['member.card']);
+  const at = view.blocks?.findIndex((block) => block.type === 'toolbar') ?? -1;
+  if (view.vm !== 'memberCard' || at < 0 || !JSON.stringify(view.blocks[at]).includes('$.who'))
+    throw new Error("The default theme's member.card no longer ends with its buttons, or no longer names the member");
+  view.blocks.splice(at, 0, { type: 'component', use: 'gBowl', props: { who: '$.who' } });
+  return view;
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
   popups: {
@@ -168,6 +178,7 @@ const delta = {
     'chat.header': chatHeader(),
     'nav.find': palette(),
     'nav.cafe.shell': sidebarShell(),
+    'member.card': memberCard(),
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',

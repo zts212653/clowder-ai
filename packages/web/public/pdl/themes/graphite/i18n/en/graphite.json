@@ -26,6 +26,11 @@
     },
     "sidebar": {
       "noProject": "No project"
+    },
+    "bowl": {
+      "minutes": "{0} min ago",
+      "hours": "{0} h ago",
+      "days": "{0} d ago"
     }
   },
   "nativeSetup": {

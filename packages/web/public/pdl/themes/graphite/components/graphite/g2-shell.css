@@ -153,11 +153,15 @@
 .g-shell .chat-head .chat-title { font-size: var(--fs-l); font-weight: 500; }
 /* 侧栏底：一排猫，同一行的右端是进设置的齿轮（都是 g1-crew.js 画进页脚的）。齿轮是组件库的小图标按钮，
    和这一栏顶上的搜索同一种、同一条右边线；它一直在——进设置只有这一个看得见的入口。
-   头像叠着排（组件库的 .stack），放不下的不换行；正在跑的那一圈要露在外面，所以四周留 3 */
+   猫一只一格（28 见方：22 的头像，外面隔 1.5 是一圈猫粮，见 g5-bowl.css），格与格隔 3，不叠：六格正好排到齿轮前面。
+   第一格的环贴着这一栏的左边线（16）；收起来的那几只是同样大的一格「+N」 */
 .g-shell .nav-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 10px 16px; }
-.g-shell .nav-foot > .g-crew { flex: 1 1 0; min-inline-size: 0; overflow: hidden; margin: -3px; padding: 3px; }
-.g-shell .g-crew > .avatar { position: relative; flex: none; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; box-shadow: 0 0 0 2px var(--bg-nav); }
-.g-shell .g-crew > .avatar:is(:hover, :focus-visible) { z-index: 1; }
+.g-shell .nav-foot > .g-crew { display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-inline-size: 0; }
+.g-shell .g-cat { position: relative; flex: none; display: grid; place-items: center; inline-size: 28px; block-size: 28px; }
+.g-shell .g-cat > .avatar { flex: none; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; }
+.g-shell .g-more { padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--fg-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+.g-shell .g-more:hover { background: var(--bg-hover); color: var(--fg-strong); }
+.g-shell .g-more:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .g-shell .nav-foot > .btn { flex: none; }
 /* 插件入口的读取状态（「正在读取插件入口…」、读取失败和重试）：浮在那排猫的正上方、压在列表尾巴上，不占位——
    它来、它走，栏里别的东西都不动。宿主画在标题下面占一行的那一条藏掉，这里的是 g1-crew.js 照宿主的画法放进页脚的那一份。
