@@ -5,7 +5,7 @@ import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-a
 import { catsRoutes } from '../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => []) {
+async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], initialPluginsStarting) {
   const app = Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -21,6 +21,7 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     agentAdaptersV2,
     findDshDesktop,
     readCustomAcp,
+    initialPluginsStarting,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
@@ -380,4 +381,26 @@ test('native runtime compatibility discovery forwards the current operator and k
   assert.equal(authed.statusCode, 200, authed.body);
   assert.deepEqual(authed.json(), { authenticationStatus: 'local_checked', runtimes: [official, saved] });
   assert.equal(scans, 1);
+});
+
+test('initial plugin startup returns a retryable response until the startup window ends', async (t) => {
+  let starting = true;
+  let listCalls = 0;
+  const f = await fixture(
+    t,
+    {
+      list: async () => {
+        listCalls++;
+        return [];
+      },
+    },
+    undefined,
+    undefined,
+    () => starting,
+  );
+  assert.deepEqual((await f.request()).json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  assert.equal(listCalls, 0);
+  starting = false;
+  assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
+  assert.equal(listCalls, 1);
 });

@@ -333,15 +333,31 @@ export async function detectNativeMembers(journeyId: string, refresh: boolean) {
   return { readiness: detected.readiness, partialFailures, ...plan };
 }
 
+type QuickStartRoleModelsInput = {
+  slot: QuickStartRoleSlot;
+  runtime: QuickStartRuntime;
+  model?: string;
+  customModel?: boolean;
+  carrier?: HubCatEditorFormState['carrier'];
+  accountRef?: string;
+};
+
 export async function readQuickStartRoleModels(body: string) {
-  const { slot, runtime, model, customModel, carrier, accountRef } = JSON.parse(body) as {
-    slot: QuickStartRoleSlot;
-    runtime: QuickStartRuntime;
-    model?: string;
-    customModel?: boolean;
-    carrier?: HubCatEditorFormState['carrier'];
-    accountRef?: string;
-  };
+  const input: QuickStartRoleModelsInput = JSON.parse(body);
+  const result = await resolveQuickStartRoleModels(input);
+  if (!result.initialModel) return result.selection;
+  return (
+    await resolveQuickStartRoleModels({
+      ...input,
+      slot: { ...result.selection.slot, selected: true },
+      model: result.initialModel,
+    })
+  ).selection;
+}
+
+async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
+  const { slot, runtime, model, customModel, carrier, accountRef } = input;
+  const { initialModelIndex, ...savedSlot } = slot;
   const sameRuntime = slot.runtime?.id === runtime.id;
   const carriers = runtime.capabilities?.carriers ??
     runtime.memberCarriers ?? [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
@@ -374,6 +390,20 @@ export async function readQuickStartRoleModels(body: string) {
     : undefined;
   const fallbackModels = (managed?.models ?? runtime.models).map((value) => ({ value, label: value }));
   const modelOptions = catalog?.models.length ? catalog.models : fallbackModels;
+  const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
+  const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
+  let initialModel: string | undefined;
+  if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+    if (requiresModel) {
+      initialModel = modelValues[initialModelIndex % modelValues.length];
+    } else if (initialModelIndex > 0 && modelValues.length > 1) {
+      const defaultModel =
+        (managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel) || modelValues[0];
+      const alternatives = modelValues.filter((value) => value !== defaultModel);
+      if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
+      initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
+    }
+  }
   const selected = catalog?.models.find(
     ({ value }) => value === (form.defaultModel || catalog.defaultModel || runtime.configuredModel),
   );
@@ -388,10 +418,10 @@ export async function readQuickStartRoleModels(body: string) {
   const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
-  const modelRequired = !!(runtime.requiresExplicitModel || managed?.requiresModel) && !form.defaultModel;
-  return {
+  const modelRequired = requiresModel && !form.defaultModel;
+  const selection = {
     slot: {
-      ...slot,
+      ...savedSlot,
       runtime,
       form,
       customModel: !!form.defaultModel && (customModel ?? (sameBinding && slot.customModel)),
@@ -419,6 +449,7 @@ export async function readQuickStartRoleModels(body: string) {
         : runtime.configuredEffort || catalog?.defaultEffortLabel,
     },
   };
+  return { selection, initialModel };
 }
 
 /** A DSH Desktop partner is prepared (private Desktop configuration) before it is created; the prepared form is kept by

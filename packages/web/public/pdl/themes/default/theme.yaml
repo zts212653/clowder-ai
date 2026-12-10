@@ -157,6 +157,7 @@ pdl:
                       left:
                         - type: text
                           variant: value
+                          when: $.showDetectionSummary
                           text:
                             t: nativeSetup.summary
                             args:
@@ -185,6 +186,12 @@ pdl:
                             - type: box
                               variant: inline
                               note: native-client
+                              when:
+                                of: "@state"
+                                map:
+                                  ready: true
+                                  loginRequired: true
+                                  _: false
                               blocks:
                                 - type: text
                                   variant: value
