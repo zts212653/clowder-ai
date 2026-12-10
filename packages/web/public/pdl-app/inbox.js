@@ -401,8 +401,12 @@ function bindInbox() {
     await load();
   };
   const bulk = bindInboxBulk({
-    read: function () { return read; },
-    confirmed: function () { return confirmed; },
+    read: function () {
+      return read;
+    },
+    confirmed: function () {
+      return confirmed;
+    },
     requireCurrent: requireCurrent,
     load: load,
     writable: function (item) {
@@ -417,29 +421,36 @@ function bindInbox() {
     const c = chatRead('memberCatalog').find(function (c) {
       return c.id === m.catId;
     });
-    const source = read && read.items.find(function (r) { return r.userMention && r.userMention.messageId === m.messageId; });
-    return bulk.decorate({
-      id: m.messageId,
-      who: m.catId,
-      from: { kind: 'agent', catId: m.catId },
-      name: c ? c.name : m.catId,
-      handle: c ? c.handle : '',
-      text: m.content,
-      threadTitle: m.threadTitle,
-      time: m.timestamp,
-      timestamp: typeof m.timestamp === 'number',
-      slot: 'cafe.inbox.at',
-      ctx: {
+    const source =
+      read &&
+      read.items.find(function (r) {
+        return r.userMention && r.userMention.messageId === m.messageId;
+      });
+    return bulk.decorate(
+      {
         id: m.messageId,
-        thread: m.threadId,
-        messageId: m.messageId,
-        expectedRevision: m.expectedRevision,
-        canWrite: confirmed && !CS.ib.bulk,
+        who: m.catId,
+        from: { kind: 'agent', catId: m.catId },
+        name: c ? c.name : m.catId,
+        handle: c ? c.handle : '',
+        text: m.content,
+        threadTitle: m.threadTitle,
+        time: m.timestamp,
+        timestamp: typeof m.timestamp === 'number',
+        slot: 'cafe.inbox.at',
+        ctx: {
+          id: m.messageId,
+          thread: m.threadId,
+          messageId: m.messageId,
+          expectedRevision: m.expectedRevision,
+          canWrite: confirmed && !CS.ib.bulk,
+        },
+        writeDisabled: !confirmed,
+        open: CS.ib.open === m.messageId,
+        full: m.content,
       },
-      writeDisabled: !confirmed,
-      open: CS.ib.open === m.messageId,
-      full: m.content,
-    }, source ? source.decisionRef : m.messageId);
+      source ? source.decisionRef : m.messageId,
+    );
   }
   function historyRow(m, entity) {
     return Object.assign({}, mentionRow(m), { ignored: entity === 'ibIgnored', handled: entity === 'ibBack' });
@@ -468,52 +479,59 @@ function bindInbox() {
                 card = chatRead('chatStream').items.find(function (m) {
                   return m.mid === id;
                 });
-              return bulk.decorate({
-                id: id,
-                kind: r.runtimeInteraction ? 'ask' : 'proposal',
-                type: r.approval ? r.approval.sourceFeatureId : '',
-                title: r.summary,
-                from: r.runtimeInteraction
-                  ? { kind: 'agent', catId: r.runtimeInteraction.requesterCatId }
-                  : r.approval
-                    ? { kind: 'agent', catId: r.approval.requesterCatId }
-                    : card && card.from,
-                time: r.runtimeInteraction
-                  ? r.runtimeInteraction.createdAt
-                  : r.approval
-                    ? r.approval.createdAt
-                    : undefined,
-                timestamp: !!(r.runtimeInteraction || r.approval),
-                why: r.summary,
-                after: r.after,
-                slot: 'cafe.inbox.decide',
-                ctx: {
+              return bulk.decorate(
+                {
                   id: id,
-                  thread: ref && ref.threadId,
-                  noLoc: !ref,
-                  proposalId: r.approval && r.approval.proposalId,
-                  canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
-                  canReject: confirmed && !CS.ib.bulk && writable && (r.approval
-                    ? r.approval.resolution === 'open' && r.approval.sourceFeatureId !== 'F306'
-                    : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
-                  canDecide:
-                    confirmed &&
-                    !CS.ib.bulk &&
-                    writable &&
-                    (r.approval
-                      ? r.approval.resolution === 'open' &&
-                        r.approval.inlineApprovable &&
-                        r.approval.decisionMode !== 'claim-select' &&
-                        !(r.approval.sourceFeatureId === 'F260' && r.approval.detail.conflict)
-                      : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
-                  rejectRes: 'reject',
-                  acceptRes: 'accept',
-                  kView: 'view',
-                  vAp: 'approvals',
+                  kind: r.runtimeInteraction ? 'ask' : 'proposal',
+                  type: r.approval ? r.approval.sourceFeatureId : '',
+                  title: r.summary,
+                  from: r.runtimeInteraction
+                    ? { kind: 'agent', catId: r.runtimeInteraction.requesterCatId }
+                    : r.approval
+                      ? { kind: 'agent', catId: r.approval.requesterCatId }
+                      : card && card.from,
+                  time: r.runtimeInteraction
+                    ? r.runtimeInteraction.createdAt
+                    : r.approval
+                      ? r.approval.createdAt
+                      : undefined,
+                  timestamp: !!(r.runtimeInteraction || r.approval),
+                  why: r.summary,
+                  after: r.after,
+                  slot: 'cafe.inbox.decide',
+                  ctx: {
+                    id: id,
+                    thread: ref && ref.threadId,
+                    noLoc: !ref,
+                    proposalId: r.approval && r.approval.proposalId,
+                    canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
+                    canReject:
+                      confirmed &&
+                      !CS.ib.bulk &&
+                      writable &&
+                      (r.approval
+                        ? r.approval.resolution === 'open' && r.approval.sourceFeatureId !== 'F306'
+                        : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
+                    canDecide:
+                      confirmed &&
+                      !CS.ib.bulk &&
+                      writable &&
+                      (r.approval
+                        ? r.approval.resolution === 'open' &&
+                          r.approval.inlineApprovable &&
+                          r.approval.decisionMode !== 'claim-select' &&
+                          !(r.approval.sourceFeatureId === 'F260' && r.approval.detail.conflict)
+                        : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
+                    rejectRes: 'reject',
+                    acceptRes: 'accept',
+                    kView: 'view',
+                    vAp: 'approvals',
+                  },
+                  act: ref ? 'msgJump' : '',
+                  args: ref ? { t: ref.threadId, mid: ref.messageId } : {},
                 },
-                act: ref ? 'msgJump' : '',
-                args: ref ? { t: ref.threadId, mid: ref.messageId } : {},
-              }, r.decisionRef);
+                r.decisionRef,
+              );
             })
         : [],
       confirmation = function (c) {
