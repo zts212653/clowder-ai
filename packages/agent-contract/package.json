@@ -29,6 +29,10 @@
     "./dsh-turn": {
       "types": "./dist/dsh-turn.d.ts",
       "import": "./dist/dsh-turn.js"
+    },
+    "./open-adapter": {
+      "types": "./dist/open-adapter.d.ts",
+      "import": "./dist/open-adapter.js"
     }
   },
   "scripts": {
