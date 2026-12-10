@@ -35050,11 +35050,7 @@ pdl:
           when: "!@preview"
       meta:
         - t: common.status.running
-          when:
-            of: "@status"
-            map:
-              running: true
-              _: false
+          when: "@running"
       cols:
         - v:
             - icon: wrench
