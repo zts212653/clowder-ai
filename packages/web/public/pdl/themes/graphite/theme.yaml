@@ -785,6 +785,8 @@ pdl:
             node: mem
             anchor: panel
             as: beside
+        - ref: plugin:official.memory/workbench
+          hidden: true
         - id: settings
           title: t:ext.settings
           icon: gear

@@ -23,6 +23,7 @@ const inline = (value) => {
   if (value.$frag) return inline(base.frags[value.$frag]);
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, inline(entry)]));
 };
+const MEMORY_PLUGIN_ENTRY = 'plugin:official.memory/workbench';
 const slot = (id, kids) => ({ ...inline(base.slots[id]), kids });
 const entry = (slotId, id, change = (found) => found) => {
   const found = base.slots[slotId].kids.find((kid) => kid.id === id);
@@ -165,6 +166,14 @@ const delta = {
       entry('rail.bottom', 'inbox'),
       entry('nav.cafe', 'works', ({ hidden: _hidden, ...rest }) => rest),
       entry('nav.cafe', 'memory'),
+      // The official memory package inserts its own row right after this one ("记忆插件"). It opens the very same
+      // page (pdl-app/project.js: PAGES.memoryPlugin = PAGES.memory), only in the main area instead of beside it,
+      // and the panel's own "expand to a full page" already gets there. A node that refers to an inserted entry
+      // is where the engine puts it, keeping what the node says about it: hidden here, so memory is one row.
+      // It stays an entry (the layout editor can show it again) and is simply absent when the package is off.
+      // The node carries the reference alone, the way the engine itself records a placed package entry: with an
+      // id as well it would be an entry that refers to itself, and looking it up never returns (the page fails).
+      { ref: MEMORY_PLUGIN_ENTRY, hidden: true },
       entry('rail.bottom', 'settings'),
     ]),
     // No rail to pin an entry to, so the per-row pin action goes too.
