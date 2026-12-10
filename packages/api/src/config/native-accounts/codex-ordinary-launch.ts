@@ -250,7 +250,12 @@ export async function planOrdinaryCodexProcess(
     policy: mcpPolicy,
     credentials,
   } = mcp?.available && callback
-    ? await prepareMemberSharedHttpMcp({ ...mcp, servers: mcp.servers.filter((server) => server !== legacy) }, callback)
+    ? await prepareMemberSharedHttpMcp(
+        { ...mcp, servers: mcp.servers.filter((server) => server !== legacy) },
+        callback,
+        scope.execution.invocationId,
+        signal,
+      )
     : { servers: {}, policy: [], credentials: [] };
   if (legacy && Object.hasOwn(servers, legacy.name))
     rejected('ordinary Codex cannot replace an approved native MCP server');

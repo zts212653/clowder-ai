@@ -47,12 +47,12 @@ export async function loadCodexFixturePackage(t) {
   return { packageRoot, manifest };
 }
 
-export async function signedCodexAppServerArgs(t, launch) {
+export async function signedCodexAppServerArgs(t, launch, env) {
   const { packageRoot } = await loadCodexFixturePackage(t);
   const { applyLaunchRecipe } = await import(
     pathToFileURL(join(packageRoot, 'src', 'app-server', 'launch-recipe.mjs')).href
   );
-  return applyLaunchRecipe(launch.args, launch.recipe, { ...launch.env });
+  return applyLaunchRecipe(launch.args, launch.recipe, env ?? { ...launch.env });
 }
 
 export async function loadCodexEffectGuard(t) {

@@ -109,9 +109,7 @@ async function ordinaryPluginFixture(t, fault = '') {
     '../src/config/native-accounts/codex-ordinary-native-profile.js'
   );
   const { resolveManagedMcpEntrypoint } = await import('../src/config/capabilities/managed-mcp-config.js');
-  const { planOrdinaryCodexProcess } = await import(
-    '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
-  );
+  const { planOrdinaryCodexProcess } = await import('../src/config/native-accounts/codex-ordinary-launch.js');
   const { invocationPluginMcpIssues, withInvocationPluginMcpView } = await import(
     '../src/config/capabilities/invocation-plugin-mcp-view.js'
   );
@@ -249,26 +247,27 @@ async function ordinaryPluginFixture(t, fault = '') {
 
 test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps callback headers outside argv and shell', async (t) => {
   const fixture = await ordinaryPluginFixture(t);
-  const { codexConfigObjectFromArgs } = await import(
-    '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
-  );
+  const { signedCodexAppServerArgs } = await import('./helpers/declared-codex-exec.js');
   const { launch, issues } = await fixture.plan();
   assert.deepEqual(issues, []);
   assert.deepEqual(launch.mcpPolicy, [
-    { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
-    { name: fixture.name, approvalMode: 'approve', toolNames: ['fixture_tool'] },
+    { name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true },
+    { name: fixture.name, approvalMode: 'approve', scopedGateway: true },
   ]);
   assert.equal(
     fixture.calls.filter(({ path, method }) => path === fixture.sharedHttpPath && method === 'tools/list').length,
     1,
   );
-  const config = codexConfigObjectFromArgs(launch.args);
+  const launchEnv = { ...launch.env };
+  const launchArgs: string[] = await signedCodexAppServerArgs(t, launch, launchEnv);
+  const { codexConfigObjectFromArgs } = await import('./helpers/codex-config-args.js');
+  const config = codexConfigObjectFromArgs(launchArgs);
   const server = config.mcp_servers[fixture.name];
   assert.equal(server.url, fixture.origin + fixture.sharedHttpPath);
   const credentialEnv = server.env_http_headers['x-callback-token'];
-  assert.equal(launch.env[credentialEnv], fixture.callbackToken);
+  assert.equal(launchEnv[credentialEnv], fixture.callbackToken);
   assert.ok(config.shell_environment_policy.exclude.includes(credentialEnv));
-  assert.ok(!JSON.stringify(launch.args).includes(fixture.callbackToken));
+  assert.ok(!JSON.stringify(launchArgs).includes(fixture.callbackToken));
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
   const client = new Client({ name: 'fixture-call', version: '1' });
@@ -277,7 +276,7 @@ test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps
     new StreamableHTTPClientTransport(new URL(server.url), {
       requestInit: {
         headers: Object.fromEntries(
-          Object.entries(server.env_http_headers).map(([header, env]) => [header, launch.env[env]]),
+          Object.entries(server.env_http_headers).map(([header, env]) => [header, launchEnv[env]]),
         ),
       },
     }),
@@ -291,14 +290,12 @@ test('optional plugin inventory failures disable only that plugin while the memb
   for (const fault of ['401', '500', 'unreachable', 'empty', 'schema', 'internal', 'pagination', 'timeout']) {
     await t.test(fault, async (t) => {
       const fixture = await ordinaryPluginFixture(t, fault);
-      const { codexConfigObjectFromArgs } = await import(
-        '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
-      );
+      const { signedCodexAppServerArgs } = await import('./helpers/declared-codex-exec.js');
+      const { codexConfigObjectFromArgs } = await import('./helpers/codex-config-args.js');
       const { launch, issues } = await fixture.plan();
-      assert.deepEqual(launch.mcpPolicy, [
-        { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
-      ]);
-      assert.deepEqual(codexConfigObjectFromArgs(launch.args).mcp_servers[fixture.name], {
+      assert.deepEqual(launch.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
+      const disabledArgs: string[] = await signedCodexAppServerArgs(t, launch);
+      assert.deepEqual(codexConfigObjectFromArgs(disabledArgs).mcp_servers[fixture.name], {
         command: 'echo',
         args: ['disabled-shim'],
         enabled: false,

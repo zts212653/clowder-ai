@@ -1,5 +1,7 @@
 import type { McpServerDescriptor } from '@cat-cafe/shared';
 import { HostProviderLaunchRejected } from '../../../domains/cats/services/agents/session-contract/types.js';
+import { loadMcpClient, loadMcpHttp, loadMcpTypes } from '../../../utils/lazy-mcp-sdk.js';
+import { invocationPluginMcpHttpPaths, recordInvocationPluginMcpIssue } from '../invocation-plugin-mcp-view.js';
 import { bindManagedMcpStdioConfig, materializeMemberHttpMcp } from '../managed-mcp-config.js';
 import { MCP_CALLBACK_ENV_KEYS, MCP_SESSION_ENV_KEYS } from '../mcp-constants.js';
 import { bindPluginMcpEnvironment } from '../plugin-mcp-environment.js';
@@ -59,6 +61,8 @@ export function prepareNativeMemberMcpSources(
 export async function prepareMemberSharedHttpMcp(
   plan: Parameters<typeof prepareNativeMemberMcpSources>[0],
   callback: Parameters<typeof prepareNativeMemberMcpSources>[1],
+  invocationId?: string,
+  signal?: AbortSignal,
 ) {
   if (
     plan.servers.some(
@@ -71,30 +75,96 @@ export async function prepareMemberSharedHttpMcp(
     )
   )
     throw new HostProviderLaunchRejected('external bearer MCP is outside the current grant');
-  const servers = await materializeMemberHttpMcp(
-    {
-      'cat-cafe': { command: 'echo', args: ['legacy-shim'], enabled: false },
-      ...prepareNativeMemberMcpSources(plan, callback),
-    },
-    callback,
-  );
-  const policy: { name: string; approvalMode: string; scopedGateway: boolean }[] = [];
+  const sources = {
+    'cat-cafe': { command: 'echo', args: ['legacy-shim'], enabled: false },
+    ...prepareNativeMemberMcpSources(plan, callback),
+  };
+  // Only the verified activation projection may nominate a plugin for shared HTTP admission.
+  const approvedPluginPaths = invocationPluginMcpHttpPaths(sources);
+  const servers = await materializeMemberHttpMcp(sources, callback);
+  const disabledPluginNames = new Set<string>();
+  const policy: { name: string; approvalMode: string; scopedGateway: boolean; toolNames?: string[] }[] = [];
   const credentials: string[] = [];
+  const plugins: Promise<void>[] = [];
+  const mcpTimeoutMs = 30_000;
+  // Every admission coordinate is validated before any inventory connection starts, so a rejected
+  // entry never leaves another server's discovery running past the launch decision.
+  const admitted: { name: string; target: URL; headers: Record<string, string>; isPlugin: boolean }[] = [];
   for (const [name, server] of Object.entries(servers)) {
     if (server.enabled === false) continue;
     const origin = new URL(callback.CAT_CAFE_API_URL ?? '');
     const target = typeof server.url === 'string' ? new URL(server.url) : undefined;
     const headers = server.headers as Record<string, unknown> | undefined;
-    if (
+    const pluginPath = approvedPluginPaths[name];
+    const isPlugin = pluginPath !== undefined;
+    const coordinates =
       !target ||
       target.origin !== origin.origin ||
       !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
-      target.pathname !== '/api/member-mcp/mcp' ||
-      typeof headers?.['x-callback-token'] !== 'string'
-    )
-      throw new HostProviderLaunchRejected('MCP server is outside the admitted Host member gateway');
-    policy.push({ name, approvalMode: 'approve', scopedGateway: true });
+      target.username ||
+      target.password ||
+      target.hash ||
+      typeof headers?.['x-invocation-id'] !== 'string' ||
+      (callback.CAT_CAFE_INVOCATION_ID !== undefined &&
+        headers['x-invocation-id'] !== callback.CAT_CAFE_INVOCATION_ID) ||
+      (invocationId !== undefined && headers['x-invocation-id'] !== invocationId) ||
+      typeof headers?.['x-callback-token'] !== 'string' ||
+      (isPlugin
+        ? target.pathname + target.search !== pluginPath
+        : target.pathname !== '/api/member-mcp/mcp' || target.searchParams.get('shared') !== '1');
+    if (coordinates) throw new HostProviderLaunchRejected('MCP server is outside the admitted Host gateway');
     credentials.push(...Object.values(headers).filter((value): value is string => typeof value === 'string'));
+    admitted.push({ name, target: target!, headers: headers as Record<string, string>, isPlugin });
   }
-  return { servers, policy, credentials };
+  for (const { name, target, headers, isPlugin } of admitted) {
+    plugins.push(
+      (async () => {
+        // Inventory is fail-closed for the member gateway and fail-closed one at a time for optional
+        // plugins: a failed optional inventory disables only that plugin without blocking the main
+        // turn, and never leaks its URL or credentials downstream.
+        const options = {
+          signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(mcpTimeoutMs)]),
+          timeout: mcpTimeoutMs,
+        };
+        const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
+        const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
+        const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
+        try {
+          await client.connect(transport, options);
+          const page = await client.listTools(undefined, options);
+          if (page.nextCursor) throw new HostProviderLaunchRejected('ordinary MCP inventory exceeds the current grant');
+          if (isPlugin && !page.tools.length) {
+            disabledPluginNames.add(name);
+            return;
+          }
+          policy.push({ name, approvalMode: 'approve', scopedGateway: true });
+        } catch (error) {
+          if (!isPlugin || signal?.aborted) throw error;
+          const { McpError, ErrorCode } = await loadMcpTypes();
+          disabledPluginNames.add(name);
+          const invalidSchema =
+            error instanceof McpError &&
+            error.code === ErrorCode.InternalError &&
+            error.message === 'MCP error -32603: Plugin MCP tool schema invalid';
+          recordInvocationPluginMcpIssue(name, invalidSchema ? 'tool_schema_invalid' : 'plugin_activation_unavailable');
+        } finally {
+          await client.close().catch((closeError: unknown) => {
+            if (!isPlugin && closeError) throw closeError;
+          });
+        }
+      })(),
+    );
+  }
+  await Promise.all(plugins);
+  policy.sort((a, b) => Object.keys(servers).indexOf(a.name) - Object.keys(servers).indexOf(b.name));
+  return {
+    servers: Object.fromEntries(
+      Object.entries(servers).map(([name, server]) => [
+        name,
+        disabledPluginNames.has(name) ? { command: 'echo', args: ['disabled-shim'], enabled: false } : server,
+      ]),
+    ),
+    policy,
+    credentials,
+  };
 }
