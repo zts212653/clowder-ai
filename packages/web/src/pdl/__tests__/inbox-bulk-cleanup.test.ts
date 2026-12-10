@@ -103,6 +103,11 @@ function inbox() {
     reviseProfile: () => {
       rows = rows.map((r) => (r.decisionRef === 'approval:profile' ? { ...r, summary: 'Revised profile' } : r));
     },
+    addOriginOnly: () => rows.push(approval('runtime-only', 'F306', false)),
+    navigate(view: string) {
+      app.context.__view = view;
+      app.read("CS.ib.view=__view; if (SET_AFTER['cs.ib.view']) SET_AFTER['cs.ib.view'](__view)");
+    },
   };
 }
 
@@ -181,4 +186,47 @@ it('keeps the reviewed confirmation snapshot when a live refresh revises the sel
   expect(app.action).not.toHaveBeenCalled();
   expect(app.post).not.toHaveBeenCalled();
   expect(app.vm().bulk).toMatchObject({ failed: 1, succeeded: 0 });
+});
+
+it('withdraws the main selection and confirmation when navigating to approval records', async () => {
+  const app = inbox();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"all"})');
+  const confirmation = app.confirm();
+  app.navigate('approvals');
+  expect(app.vm().ap.pickedCount).toBe(0);
+  expect(app.read('CS.ib.bulk')).toBe(false);
+  await expect(confirmation.submit()).rejects.toThrow();
+  expect(app.action).not.toHaveBeenCalled();
+  expect(app.post).not.toHaveBeenCalled();
+});
+
+it('selects only visible rejectable proposals in approval records and locks selection during writes', async () => {
+  const app = inbox();
+  app.addOriginOnly();
+  await app.load();
+  app.navigate('approvals');
+  expect(app.vm().ap.pendingItems.map((r: { pickable: boolean }) => r.pickable)).toEqual([true, true, false]);
+  app.read('A.cafeIbBulkPick({kind:"all"})');
+  expect(app.read('CS.ib.apPick')).toEqual({ 'approval:taste': true, 'approval:profile': true });
+  expect(app.vm().bulk.approveDisabled).toBe(true);
+  let release = () => {};
+  app.action.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    app.remove('approval:taste');
+    return true;
+  });
+  const pending = app.confirm().submit();
+  await vi.waitFor(() => expect(app.action).toHaveBeenCalledTimes(1));
+  expect(app.vm().ap.pendingItems.every((r: { pickable: boolean }) => !r.pickable)).toBe(true);
+  app.navigate('main');
+  expect(app.read('CS.ib.bulkRunning')).toBe(true);
+  await expect(app.read('A.cafeIbBatch({res:"reject"})')).resolves.toBe(false);
+  release();
+  await pending;
+  expect(app.read('CS.ib.bulkRunning')).toBe(false);
+  expect(app.action).toHaveBeenCalledTimes(1);
+  expect(app.post).not.toHaveBeenCalled();
 });

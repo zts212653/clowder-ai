@@ -53,7 +53,8 @@ test(
         ['profile', 'pending'],
       ]);
       let mention = true,
-        tasteAttempts = 0;
+        tasteAttempts = 0,
+        approveGate;
       diagnostic = () => ({ posts, errors, requests, states: [...states], mention });
       const items = [
         ['taste', 'F221', true, 'Taste proposal'],
@@ -175,6 +176,7 @@ test(
           const id = match[2];
           posts.push({ path: url.pathname, body: request.postData() ? request.postDataJSON() : null });
           if (id === 'taste' && ++tasteAttempts === 1) return json({ error: 'Synthetic source failure' }, 500);
+          if (id === 'taste-approved') await approveGate;
           states.set(id, match[3] === 'reject' ? 'rejected' : 'approved');
           return json({ proposalId: id, status: states.get(id) });
         }
@@ -195,6 +197,23 @@ test(
       assert.equal(await inbox.getByRole('checkbox').count(), 3);
       assert.equal(await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').isDisabled(), true);
       assert.equal(posts.length, 0);
+      const openApprovalRecords = async () => {
+        await inbox.locator('[data-act="menu"]').first().click();
+        await page.getByText(/^(审批记录|Approval records)$/).click();
+      };
+      await openApprovalRecords();
+      assert.equal(await inbox.locator('[data-act="cafeIbBulkPick"]').count(), 0);
+      assert.equal(await inbox.getByRole('checkbox').count(), 2);
+      assert.equal(await inbox.locator('[aria-checked="true"]').count(), 0);
+      await inbox.getByRole('checkbox').nth(1).click();
+      assert.equal(await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').isDisabled(), true);
+      await inbox.locator('[data-path="cs.ib.apTab"][data-v="history"]').click();
+      assert.equal(await inbox.getByRole('checkbox').count(), 0);
+      assert.equal(await inbox.locator('[data-act="cafeIbBulkPick"]').count(), 0);
+      assert.equal(posts.length, 0);
+      await inbox.locator('[data-act="set"][data-path="cs.ib.view"][data-v="main"]').click();
+      await inbox.locator('[data-act="cafeIbBulkToggle"]').click();
+      await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="all"]').click();
       await page.screenshot({ path: path.join(evidence, 'selected-desktop.png'), fullPage: true });
       await page.setViewportSize({ width: 390, height: 1000 });
       await page.waitForTimeout(150);
@@ -246,18 +265,36 @@ test(
       await inbox.getByText('Second taste approval', { exact: false }).waitFor();
       await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="taste"]').click();
       assert.equal(await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').isDisabled(), false);
+      await openApprovalRecords();
+      await inbox.locator('[data-path="cs.ib.apTab"][data-v="pending"]').click();
+      assert.equal(await inbox.locator('[data-act="cafeIbBulkPick"]').count(), 0);
+      assert.equal(await inbox.getByRole('checkbox').count(), 1);
+      await inbox.getByRole('checkbox').click();
       await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').click();
+      let releaseApprove = () => {};
+      approveGate = new Promise((resolve) => {
+        releaseApprove = resolve;
+      });
+      const requested = page.waitForRequest((r) => r.url().endsWith('/api/taste-proposals/taste-approved/approve'));
       const approved = page.waitForResponse(
         (r) => r.url().endsWith('/api/taste-proposals/taste-approved/approve') && r.status() === 200,
       );
       await page.locator('form[data-form="cafeModal"] button[type="submit"]').click();
+      await requested;
+      assert.equal(await inbox.getByRole('checkbox').count(), 0);
+      releaseApprove();
       await approved;
       await inbox.getByRole('checkbox').waitFor({ state: 'detached' });
+      await inbox.getByText(/已处理 1 项 · 失败 0 项|1 processed · 0 failed/).waitFor();
+      const subpageText = await inbox.innerText();
+      assert.ok(subpageText.search(/审批记录|Approval records/) < subpageText.search(/已处理 1 项|1 processed/));
+      await page.screenshot({ path: path.join(evidence, 'approval-records-result.png'), fullPage: true });
       assert.equal(posts.length, 5);
       assert.deepEqual(posts[4], {
         path: '/api/taste-proposals/taste-approved/approve',
         body: { decisionDigest: 'displayed-digest' },
       });
+      await inbox.locator('[data-act="set"][data-path="cs.ib.view"][data-v="main"]').click();
       const layouts = [];
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 1000 });
@@ -290,6 +327,12 @@ test(
             posts,
             errors,
             layouts,
+            subpage: {
+              selectionScoped: true,
+              profileApprovalBlocked: true,
+              busySelectionFrozen: true,
+              receiptBelowHeading: true,
+            },
             source: 'real Next default theme, controlled authenticated HTTP fixtures; no production API',
           },
           null,

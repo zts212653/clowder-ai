@@ -1542,7 +1542,7 @@ pdl:
           open:
             action: set
             args:
-              path: cs.ib.{k}
+              path: cs.ib.view
           args:
             k: kView
             v: vAp
@@ -1599,7 +1599,7 @@ pdl:
           open:
             action: set
             args:
-              path: cs.ib.{k}
+              path: cs.ib.view
           args:
             k: kView
             v: vAp
@@ -11380,6 +11380,32 @@ pdl:
               args:
                 page: member
                 p: $.who
+    cafe.inbox.bulkResults:
+      blocks:
+        - type: toolbar
+          id: ib-tb-bulk-results
+          when: $.results
+          items:
+            - type: text
+              text:
+                t: inbox.bulk.result
+                args:
+                  - $.succeeded
+                  - $.failed
+            - type: button
+              label: t:inbox.bulk.retry
+              act: modal
+              args:
+                v: ibBulk
+                retry: true
+              disabled: $.retryDisabled
+        - type: list
+          when: $.failed
+          from: $.failures
+          item:
+            title: "@title"
+            sub: "@error"
+          row: inbox.item
     cafe.inbox.float:
       vm: cafeInbox
       bare: true
@@ -11399,9 +11425,7 @@ pdl:
         - when: $.sub
           act: set
           args:
-            path: cs.ib.{k}
-            cast: "null"
-            k: view
+            path: cs.ib.view
             v: main
       blocks:
         - type: toolbar
@@ -11462,7 +11486,7 @@ pdl:
           close: inbox
         - type: toolbar
           id: ib-tb-bulk-pick
-          when: $.bulk.active
+          when: [$.main, $.bulk.active]
           items:
             - type: text
               text:
@@ -11501,7 +11525,7 @@ pdl:
               disabled: $.bulk.disabled
         - type: toolbar
           id: ib-tb-bulk-actions
-          when: $.bulk.active
+          when: [$.main, $.bulk.active]
           items:
             - type: button
               primary: true
@@ -11524,30 +11548,10 @@ pdl:
             - type: status
               text: t:inbox.bulk.running
               when: $.bulk.busy
-        - type: toolbar
-          id: ib-tb-bulk-results
-          when: $.bulk.results
-          items:
-            - type: text
-              text:
-                t: inbox.bulk.result
-                args:
-                  - $.bulk.succeeded
-                  - $.bulk.failed
-            - type: button
-              label: t:inbox.bulk.retry
-              act: modal
-              args:
-                v: ibBulk
-                retry: true
-              disabled: $.bulk.retryDisabled
-        - type: list
-          when: $.bulk.failed
-          from: $.bulk.failures
-          item:
-            title: "@title"
-            sub: "@error"
-          row: inbox.item
+        - type: view
+          id: cafe.inbox.bulkResults
+          when: $.main
+          data: $.bulk
         - type: toolbar
           id: ib-tb-undo
           when: $.undoReceipt
@@ -11671,6 +11675,7 @@ pdl:
           title: t:inbox.ignored
           help: t:inbox.ignoredHelp
         - type: toolbar
+          id: ib-tb-ignored-period
           when: $.ignored
           items:
             - type: seg
@@ -11724,7 +11729,12 @@ pdl:
               act: refresh
               args:
                 k: ib-approvals
+        - type: view
+          id: cafe.inbox.bulkResults
+          when: $.ap
+          data: $.bulk
         - type: toolbar
+          id: ib-tb-ap-tabs
           when: $.ap
           items:
             - type: seg
@@ -11743,7 +11753,6 @@ pdl:
           when: $.ap.pending
           from: $.ap.pendingItems
           item:
-            pickable: true
             titleKind: decision
             name:
               of: "@from"
@@ -11751,6 +11760,7 @@ pdl:
           row: inbox.item
           empty: t:inbox.approvalsEmpty
         - type: toolbar
+          id: ib-tb-ap-actions
           when: $.ap.pendingItems
           items:
             - type: button
@@ -11759,7 +11769,7 @@ pdl:
               args:
                 v: ibBulk
                 res: reject
-              disabled: $.ap.nonePicked
+              disabled: $.bulk.rejectDisabled
             - type: button
               primary: true
               label:
@@ -11770,8 +11780,12 @@ pdl:
               args:
                 v: ibBulk
                 res: accept
-              disabled: $.ap.nonePicked
+              disabled: $.bulk.approveDisabled
+            - type: status
+              text: t:inbox.bulk.originOnly
+              when: $.bulk.needsOrigin
         - type: toolbar
+          id: ib-tb-ap-history
           when: $.ap.history
           items:
             - type: select

@@ -8,7 +8,9 @@ function bindInboxBulk(service) {
   CS.ib.bulkResults = [];
   function entries() {
     const read = service.read();
-    return (read ? read.items : []).map(function (row) {
+    return (read ? read.items : []).filter(function (row) {
+      return CS.ib.view === 'main' || (CS.ib.view === 'approvals' && CS.ib.apTab === 'pending' && !!row.approval);
+    }).map(function (row) {
       const a = row.approval, m = row.userMention;
       const ref = row.originalApprovalCard ? row.originalApprovalCard.cardRef
         : a && a.navigation.state === 'anchored' ? a.navigation.approvalCardRef : null;
@@ -78,10 +80,8 @@ function bindInboxBulk(service) {
         render(true);
       }
     } finally {
-      if (epoch === ticket) {
-        CS.ib.bulkRunning = false;
-        render(true);
-      }
+      CS.ib.bulkRunning = false;
+      render(true);
     }
   }
   A.cafeIbBulkToggle = function () {
@@ -129,16 +129,18 @@ function bindInboxBulk(service) {
     };
   };
   return {
-    reset: function () { ++epoch; CS.ib.bulk = false; CS.ib.bulkRunning = false; CS.ib.bulkResults = []; CS.ib.apPick = {}; },
+    // A view/session change cancels remaining work; keep the lock until the in-flight writer settles.
+    reset: function () { ++epoch; CS.ib.bulk = false; CS.ib.bulkResults = []; CS.ib.apPick = {}; },
     decorate: function (row, key) {
       const entry = entries().find(function (r) { return r.key === key; });
       row.pickKey = key;
       row.picked = !!CS.ib.apPick[key];
-      row.pickable = CS.ib.bulk && !!entry && entry.canReject && service.confirmed() && !CS.ib.bulkRunning;
+      row.pickable = (CS.ib.bulk || CS.ib.view === 'approvals') && !!entry && entry.canReject
+        && service.confirmed() && !CS.ib.bulkRunning;
       return row;
     },
     model: function () {
-      if (!CS.ib.bulk && !CS.ib.bulkResults.length) return null;
+      if (CS.ib.view !== 'approvals' && !CS.ib.bulk && !CS.ib.bulkResults.length) return null;
       const chosen = selected(), results = CS.ib.bulkResults;
       const failed = results.filter(function (r) { return r.error; });
       return {

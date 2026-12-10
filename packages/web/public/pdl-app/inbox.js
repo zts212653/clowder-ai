@@ -410,6 +410,9 @@ function bindInbox() {
       return !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable'));
     },
   });
+  ['view', 'apTab'].forEach(function (key) {
+    SET_AFTER['cs.ib.' + key] = bulk.reset;
+  });
   function mentionRow(m) {
     const c = chatRead('memberCatalog').find(function (c) {
       return c.id === m.catId;
@@ -532,9 +535,7 @@ function bindInbox() {
           return c.status === 'rendered';
         })
         .map(confirmation),
-      picked = Object.keys(CS.ib.apPick).filter(function (id) {
-        return CS.ib.apPick[id];
-      });
+      batch = bulk.model();
     if (CS.ib.view === 'ignored') {
       const now = handled ? handled.observedAt : api.now(),
         today = new Date(now).setHours(0, 0, 0, 0);
@@ -576,17 +577,17 @@ function bindInbox() {
       return {
         sub: true,
         displayOnly: !confirmed,
-        bulk: bulk.model(),
+        bulk: batch,
         ap: {
           tab: CS.ib.apTab,
           pendingCount: pending.length + confirmRows.length,
-          pickedCount: picked.length,
+          pickedCount: batch.pickedCount,
           pending: CS.ib.apTab === 'pending',
           history: CS.ib.apTab === 'history',
           type: CS.ib.apType,
           res: CS.ib.apRes,
           pendingItems: CS.ib.apTab === 'pending' ? pending.concat(confirmRows) : [],
-          nonePicked: !confirmed || !picked.length,
+          nonePicked: batch.rejectDisabled,
           histItems: confirmations
             .filter(function (c) {
               return (
@@ -600,7 +601,7 @@ function bindInbox() {
       };
     return {
       displayOnly: !confirmed,
-      bulk: bulk.model(),
+      bulk: batch,
       ignoredCount: ignored.length,
       undoReceipt: confirmed && lastHandling && lastHandling.remaining > 0 ? lastHandling : null,
       main: {

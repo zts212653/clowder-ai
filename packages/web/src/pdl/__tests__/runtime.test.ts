@@ -3800,6 +3800,26 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(waitingButton).toBe(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]'));
       expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
       w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.click();
+      w.eval("A.set({path:'cs.ib.view',v:'approvals'})");
+      expect(w.document.querySelectorAll('.cafe-inbox [data-act="cafeIbBulkPick"]')).toHaveLength(0);
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
+      expect(w.document.querySelectorAll('.cafe-inbox [aria-checked="true"]')).toHaveLength(0);
+      w.document.querySelector('.cafe-inbox [role="checkbox"]')!.click();
+      expect(w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="accept"]')!.disabled).toBe(true);
+      refreshGate = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      w.eval("A.refresh({k:'ib-approvals'})");
+      await vi.waitFor(() => expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0));
+      refreshGate = undefined;
+      releaseRefresh();
+      await vi.waitFor(() => expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2));
+      w.eval("A.set({path:'cs.ib.apTab',v:'history'})");
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0);
+      expect(w.document.querySelectorAll('.cafe-inbox [data-act="cafeIbBulkPick"]')).toHaveLength(0);
+      w.eval("A.set({path:'cs.ib.view',v:'main'})");
+      w.document.querySelector('[data-act="cafeIbBulkToggle"]')!.click();
+      w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.click();
       expect(w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="accept"]')!.disabled).toBe(true);
       w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="reject"]')!.click();
       expect(action).not.toHaveBeenCalled();
