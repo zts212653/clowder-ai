@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type AgentAccessDetection,
   type AgentAccessReadiness,
@@ -67,11 +68,13 @@ export function registerAgentAccessRoutes(
     agentAdaptersV2,
     readCustomAcp = readRegisteredAcpCandidates,
     findDshDesktop = findDshAdapterDesktop,
+    initialPluginsStarting,
   }: {
     inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
     readCustomAcp?: typeof readRegisteredAcpCandidates;
     agentAdaptersV2?: AdapterDiscovery;
     findDshDesktop?: typeof findDshAdapterDesktop;
+    initialPluginsStarting?: () => boolean;
   },
 ) {
   app.get('/api/agent-access/v1/clients', async (request, reply) => {
@@ -144,6 +147,13 @@ export function registerAgentAccessRoutes(
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
     try {
+      const deadline = performance.now() + 5000;
+      while (initialPluginsStarting?.()) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+        await delay(Math.min(100, remaining), undefined, { signal: lifetime.signal });
+      }
+      lifetime.signal.throwIfAborted();
       const active = (await agentAdaptersV2?.list()) ?? [];
       const candidates = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(

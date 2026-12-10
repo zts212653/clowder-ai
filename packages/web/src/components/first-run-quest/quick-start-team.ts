@@ -29,6 +29,7 @@ export interface QuickStartRoleSlot {
   form: HubCatEditorFormState;
   creationForm?: HubCatEditorFormState;
   customModel?: boolean;
+  initialModelIndex?: number;
   serviceTier?: QuickStartServiceTier;
   selected: boolean;
   selectable: boolean;
@@ -78,17 +79,34 @@ export function buildQuickStartTeam(
     cat.mentionPatterns.map((alias) => '@' + alias.replace(/^@/, '').trim().toLowerCase()),
   );
   const aliases = new Set(occupiedAliases);
-  const roleSlots = templates.map((template, index): QuickStartRoleSlot => {
-    const supplemental = index >= 3;
-    const id = autoSlug(template.id);
-    const catId = autoSlug(template.id).slice(0, 20) + '-' + autoSlug(journeyId).slice(0, 12);
+  const names = new Set(
+    cats.flatMap(({ name, nickname, displayName }) =>
+      [name, nickname, displayName].map((value) => value?.toLowerCase()),
+    ),
+  );
+  const roleIds = new Set<string>();
+  const journey = autoSlug(journeyId).slice(0, 12);
+  function buildSlot(template: TemplateCard, index: number, derived = false): QuickStartRoleSlot {
+    const baseId = autoSlug(template.id).slice(0, 20);
+    let id = derived ? baseId.slice(0, 15) + '-2' : autoSlug(template.id);
+    let catId = id.slice(0, 20) + '-' + journey;
+    for (let suffix = 2; roleIds.has(catId) || (derived && cats.some((cat) => cat.id === catId)); suffix++) {
+      id = baseId.slice(0, 15) + '-' + suffix;
+      catId = id + '-' + journey;
+    }
+    roleIds.add(catId);
     const existing = cats.find((cat) => cat.id === catId);
     const runtime = ready[index % ready.length];
     const needsModel = runtime?.requiresExplicitModel || (!runtime?.nativeReady && runtime?.accounts[0]?.requiresModel);
-    const handle = '@' + (template.nickname || template.name);
-    let alias = handle;
-    for (let suffix = 2; aliases.has(alias.toLowerCase()); suffix++) alias = handle + '-' + suffix;
-    aliases.add(alias.toLowerCase());
+    const name = template.nickname || template.name;
+    let nickname = name;
+    for (let suffix = 2; aliases.has('@' + nickname.toLowerCase()) || names.has(nickname.toLowerCase()); suffix++)
+      nickname = name + '-' + suffix;
+    const alias = '@' + nickname;
+    if (!existing) {
+      aliases.add(alias.toLowerCase());
+      names.add(nickname.toLowerCase());
+    }
     const form = existing
       ? initialState(existing)
       : {
@@ -104,8 +122,8 @@ export function buildQuickStartTeam(
             })),
           catId,
           name: template.name,
-          displayName: template.nickname || template.name,
-          nickname: template.nickname ?? '',
+          displayName: nickname,
+          nickname,
           avatar: template.avatar,
           colorPrimary: template.color.primary,
           colorSecondary: template.color.secondary,
@@ -117,14 +135,38 @@ export function buildQuickStartTeam(
     return {
       id,
       roleLabel: template.name,
-      supplemental,
+      supplemental: false,
       creationRequestKey: id,
       runtime,
       form,
-      selected: !!runtime && !needsModel && !supplemental && !existing,
+      selected: !!runtime && !needsModel && !existing,
       selectable: !!runtime && !existing,
       existingId: existing?.id,
     };
-  });
+  }
+  const roleSlots = templates.map((template, index) => buildSlot(template, index));
+  const base: TemplateCard = templates[0] ?? {
+    id: 'member',
+    name: 'Member',
+    avatar: '',
+    color: { primary: '', secondary: '' },
+    roleDescription: '',
+    personality: '',
+  };
+  while (ready.length && roleSlots.filter(({ selectable }) => selectable).length < 3) {
+    roleSlots.push(buildSlot(base, roleSlots.length, true));
+  }
+  let defaultIndex = 0;
+  for (const slot of roleSlots) {
+    if (!slot.selectable && ready.length) continue;
+    slot.supplemental = defaultIndex >= 3;
+    slot.selected &&= !slot.supplemental;
+    if (slot.runtime && !slot.supplemental) {
+      const account = slot.runtime.nativeReady ? undefined : slot.runtime.accounts[0];
+      if (ready.length === 1) slot.initialModelIndex = defaultIndex;
+      else if (slot.runtime.requiresExplicitModel || account?.requiresModel) slot.initialModelIndex = 0;
+    }
+    defaultIndex++;
+  }
   return { roleSlots, detectedRuntimes, occupiedAliases, singleClientReuseMode: ready.length === 1 };
 }

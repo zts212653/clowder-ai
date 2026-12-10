@@ -1955,13 +1955,20 @@ function bindMembers() {
   };
   S.nativeSetup = null;
   S.nativeSetupFrom = null;
+  let nativeRetryTimer;
   beforeRender(function () {
+    const setup = S.nativeSetup;
+    if (setup && (!S.popOn.nativeSetup || S.route !== setup.route)) {
+      if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
+      nativeRetryTimer = undefined;
+      if (setup.readiness?.state === 'starting') S.popOn.nativeSetup = false;
+    }
     if (S.popOn.nativeSetup && !S.nativeSetup) {
       if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'guide';
       A.nativeDetect({ refresh: false });
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
-      if (S.nativeSetup.busy) {
+      if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') {
         S.popOn.nativeSetup = true;
         return;
       }
@@ -2002,11 +2009,15 @@ function bindMembers() {
   A.nativeDetect = function (data) {
     const previous = S.nativeSetup;
     if (previous?.busy || previous?.rows.some((row) => row.loading)) return;
+    if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
+    nativeRetryTimer = undefined;
     const setup = (S.nativeSetup = {
+      route: S.route,
+      retryCount: data.startupRetry ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
       detectedRuntimes: [],
-      readiness: null,
+      readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
       partialFailures: [],
       busy: true,
       submitError: '',
@@ -2030,6 +2041,7 @@ function bindMembers() {
                 ? {
                     ...slot,
                     selected: old.slot.selected,
+                    initialModelIndex: undefined,
                     ...(runtime
                       ? {
                           runtime: old.slot.runtime,
@@ -2079,6 +2091,20 @@ function bindMembers() {
         })
         .finally(function () {
           setup.busy = false;
+          if (
+            S.nativeSetup === setup &&
+            S.popOn.nativeSetup &&
+            S.route === setup.route &&
+            setup.readiness?.state === 'starting' &&
+            !setup.submitError &&
+            setup.retryCount < 15
+          ) {
+            nativeRetryTimer = setTimeout(function () {
+              nativeRetryTimer = undefined;
+              if (S.nativeSetup === setup && S.popOn.nativeSetup && S.route === setup.route)
+                return A.nativeDetect({ refresh: false, startupRetry: true });
+            }, 1500);
+          }
           return chatDataRender();
         }),
     );
@@ -2230,6 +2256,7 @@ function bindMembers() {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
+      showDetectionSummary: !g.busy && (!g.readiness || g.readiness.state === 'ready'),
       noClients: !g.busy && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
@@ -2397,7 +2424,9 @@ function bindMembers() {
   }
 
   A.nativeSetupSkip = function () {
-    if (S.nativeSetup.busy) return;
+    if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') return;
+    if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
+    nativeRetryTimer = undefined;
     const from = S.nativeSetupFrom;
     S.nativeSetup = null;
     S.nativeSetupFrom = null;
