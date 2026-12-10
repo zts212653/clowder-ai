@@ -182,8 +182,8 @@ test('resource-only SOP coverage stays excluded while portable Codex contracts a
   assert.ok(!resolved.selectedFiles.includes('test/workflow-sop-store.test.js'));
 
   for (const portableContract of [
-    'test/plugin-agent-codex-app-server-transport.test.js',
-    'test/plugin-agent-codex-executable-version.test.js',
+    'test/domains/plugin/plugin-agent-codex-app-server-transport.test.js',
+    'test/domains/plugin/declared-codex-app-server.test.js',
   ]) {
     assert.ok(resolved.selectedFiles.includes(portableContract), `${portableContract} must stay re-admitted`);
     assert.ok(!resolved.excludedFiles.includes(portableContract), `${portableContract} must not be source-only`);
@@ -225,7 +225,7 @@ test('resolver keeps self-contained public evidence contracts selected', async (
   const { resolvePublicTestFiles } = await import(resolverModuleUrl);
   const resolved = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   for (const file of [
-    'test/f254-provider-native-freshness.test.js',
+    'test/agent-session-contract/plugin-agent-adapter-v2-input.test.js',
     'test/capabilities-route.test.js',
     'test/embed-runtime-policy.test.js',
     'test/f254-freshness-instruction-surface.test.js',

@@ -70,7 +70,6 @@ function startTurn(
             if (tmuxGateway) {
               assert.equal(options.workingDirectory, workspace);
               assert.equal(options.spawnCliOverride, undefined);
-              assert.equal(options.agentCarrierSessionFactory, undefined);
               assert.equal(
                 windowsProviderHostScopeFor(invocationId)?.execution.invocationId,
                 usesOwnProcessTransport ? undefined : invocationId,

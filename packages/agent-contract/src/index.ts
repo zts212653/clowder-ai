@@ -1,43 +1,71 @@
-import type {
-  AgyProfileConfig,
-  CatCarrier,
-  CatColor,
-  CatId,
-  CatVariant,
-  CliConfig,
-  ClientId,
-  VoiceConfig,
+import {
+  type AgyProfileConfig,
+  CAT_CARRIERS,
+  type CatCarrier,
+  type CatColor,
+  type CatId,
+  type CatVariant,
+  type CliConfig,
+  type ClientId,
+  type VoiceConfig,
 } from '@cat-cafe/shared';
-import { CAT_CARRIERS } from '@cat-cafe/shared';
 import { z } from 'zod';
+import { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
 
 export type {
-  AgentAdapterDeclaration,
   AgentAdapterDescription,
   AgentAdapterDetection,
   AgentAdapterMcpSchemaDelivery,
+  AgentAdapterV1Declaration,
 } from './adapter-declaration.js';
 export {
-  AGENT_ADAPTER_DECLARATION_FILE,
   AGENT_ADAPTER_OPTIONAL_OPERATIONS,
+  AGENT_ADAPTER_V1_DECLARATION_FILE,
   AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS,
   agentAdapterMcpSchema,
-  parseAgentAdapterDeclaration,
   parseAgentAdapterDescription,
   parseAgentAdapterDetection,
   parseAgentAdapterQuota,
+  parseAgentAdapterV1Declaration,
 } from './adapter-declaration.js';
+export { agentAdapterDiscoveryMetadataSchema } from './adapter-discovery-metadata.js';
+export {
+  type AgentAdapterLaunchPlan,
+  agentAdapterLaunchPlanSchema,
+  agentAdapterPlannedProcessRequestSchema,
+} from './adapter-launch-plan.js';
+export { agentAdapterLegacyAcpSchema } from './adapter-legacy-acp.js';
 export {
   type AgentAdapterLocalSession,
   type AgentAdapterLocalSessionList,
   agentAdapterLocalSessionCandidateSchema,
+  agentAdapterLocalSessionInspectionSchema,
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from './adapter-local-session.js';
+export {
+  type AgentAdapterReviewEvent,
+  type AgentAdapterReviewItem,
+  type AgentAdapterReviewSnapshot,
+  agentAdapterReviewSnapshot,
+} from './adapter-native-review.js';
 export type {
+  AgentAdapterControlConnection,
+  AgentAdapterControlObserver,
+  AgentAdapterControlProcess,
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,
+  AgentAdapterOriginalPreferences,
   AgentAdapterProcess,
+} from './adapter-native-runtime.js';
+export {
+  agentAdapterActiveWorkContinuationSchema,
+  agentAdapterContinuationRequestSchema,
+  agentAdapterFileRequestSchema,
+  agentAdapterGeneratedImageSchema,
+  agentAdapterPreparedInputSchema,
+  agentAdapterProfileFileSchema,
+  agentAdapterTurnBridgeFrameKind,
 } from './adapter-native-runtime.js';
 export {
   agentAdapterCancelResultSchema,
@@ -50,6 +78,27 @@ export {
   agentAdapterV2EventSchema,
 } from './adapter-session.js';
 export { type AgentAdapterExtendedEvent, agentAdapterCompactionSchema } from './adapter-session-events.js';
+export type { AgentAdapterFileResource, DeclaredCatalogConfigInput } from './adapter-v2-declaration.js';
+export {
+  AGENT_ADAPTER_FILE,
+  type AgentAdapterDeclaration,
+  type AgentAdapterEntry,
+  type AgentAdapterOperation,
+  type AgentAdapterSessionIdPattern,
+  agentAdapterAccount,
+  agentAdapterActionName,
+  agentAdapterDeclaration,
+  agentAdapterDescription,
+  agentAdapterDetection,
+  agentAdapterEntries,
+  agentAdapterOptions,
+  agentAdapterSessionIdPatternSchema,
+  type DeclaredCatalogProbe,
+  type DeclaredLocalSessionHistory,
+  matchesAgentAdapterSessionId,
+  missingAgentAdapterAction,
+  parseAgentAdapterDeclaration,
+} from './adapter-v2-declaration.js';
 
 export const AGENT_ACCESS_PLUGIN_ID = 'official.agent-access';
 export const AGENT_ACCESS_DECLARATION_FILE = 'agent-access.json';
@@ -81,6 +130,7 @@ export const OFFICIAL_AGENT_ACCESS_OPERATIONS = [
 // Managed OAuth may use this login command in a Host-owned attempt directory.
 // Other Codex commands and configuration are outside the credential grant.
 export const codexManagedLoginArgs = ['-c', 'cli_auth_credentials_store="file"', 'login'] as const;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexLoginArgsSchema = z.tuple([
   z.literal(codexManagedLoginArgs[0]),
   z.literal(codexManagedLoginArgs[1]),
@@ -118,6 +168,7 @@ export type AgentAccessReadiness = z.infer<typeof agentAccessReadinessSchema>;
 
 const clientIdSchema = z.enum(['anthropic', 'openai', 'google', 'kimi', 'antigravity', 'opencode', 'catagent', 'acp']);
 
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('kimi'),
@@ -138,6 +189,7 @@ export type AgentAccessKimiLaunch = z.infer<typeof agentAccessKimiLaunchRequestS
  * its `run --help` probe found, and the transport args it resolved. They travel as
  * inputs so the package plans argv without ever spawning anything.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('opencode'),
@@ -161,6 +213,7 @@ export type AgentAccessOpenCodeLaunch = z.infer<typeof agentAccessOpenCodeLaunch
  * exec/resume envelope, flag order, user-override precedence and the stdin prompt
  * marker. App-server launches are deliberately not part of this contract.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexExecLaunchRequestSchema = z.object({
   operation: z.literal('plan_native_launch'),
   client: z.literal('codex'),
@@ -202,6 +255,7 @@ const codexAppServerThreadGroupsSchema = z.object({
  * every sensitive value is an opaque Host group token; the Host validates the
  * token at its expected slot and fills it in only after planning.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerThreadRequestSchema = z.object({
   operation: z.literal('plan_app_server_thread'),
   client: z.literal('codex'),
@@ -215,12 +269,14 @@ export const agentAccessCodexAppServerThreadRequestSchema = z.object({
   }),
 });
 export type AgentAccessCodexAppServerThreadRequest = z.infer<typeof agentAccessCodexAppServerThreadRequestSchema>;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerThreadPlanSchema = z.object({
   params: z.record(z.unknown()),
   startParams: z.record(z.unknown()).optional(),
 });
 
 /** App-server turn/start params. Same opaque-group boundary as the thread plan. */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerTurnRequestSchema = z.object({
   operation: z.literal('plan_app_server_turn'),
   client: z.literal('codex'),
@@ -235,6 +291,7 @@ export const agentAccessCodexAppServerTurnRequestSchema = z.object({
   }),
 });
 export type AgentAccessCodexAppServerTurnRequest = z.infer<typeof agentAccessCodexAppServerTurnRequestSchema>;
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerTurnPlanSchema = z.object({
   params: z.record(z.unknown()),
 });
@@ -244,6 +301,7 @@ export const agentAccessCodexAppServerTurnPlanSchema = z.object({
  * path DSL: the Host keeps its existing envelope mapping, thread/turn checks,
  * terminal handling and approval/cancel authority.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexAppServerNotificationProjectionSchema = z.object({
   version: z.literal(1),
   methods: z.array(z.string().min(1).max(200)).readonly(),
@@ -289,6 +347,7 @@ export const agentAccessModelCatalogSchema = z.object({
   effortOptions: z.array(agentAccessCatalogOptionSchema).optional(),
   message: z.string().optional(),
 });
+export const agentAdapterCatalog = agentAccessModelCatalogSchema.strict();
 export type AgentAccessModelCatalog = z.infer<typeof agentAccessModelCatalogSchema>;
 export type AgentAccessCatalogModel = AgentAccessModelCatalog['models'][number];
 export type AgentAccessCatalogOption = z.infer<typeof agentAccessCatalogOptionSchema>;
@@ -330,6 +389,7 @@ export type AgentAccessNativeLaunchRequest = z.infer<typeof agentAccessNativeLau
  * final answer with a tool-free agent. It is a separate operation because its inputs
  * are the Host's own continuation, not a member-editor launch.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeFinalizerRequestSchema = z.object({
   operation: z.literal('plan_native_finalizer'),
   client: z.literal('opencode'),
@@ -363,6 +423,7 @@ const agentAccessCodexExecOutputSchema = z
 export type AgentAccessCodexExecOutput = z.infer<typeof agentAccessCodexExecOutputSchema>;
 
 // Optional for older Agent Access archives still compatible with this Host.
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessCodexExecPlanSchema = agentAccessNativeLaunchArgumentsSchema.extend({
   output: agentAccessCodexExecOutputSchema.optional(),
 });
@@ -381,10 +442,12 @@ export const agentAccessTokenUsageSchema = z.object({
   costUsd: z.number().optional(),
 });
 
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiEventRequestSchema = z.object({
   client: z.literal('kimi'),
   event: z.unknown(),
 });
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ignored') }),
   z.object({ kind: z.literal('resume'), sessionId: z.string().min(1) }),
@@ -403,10 +466,12 @@ export type AgentAccessKimiEvent = z.infer<typeof agentAccessKimiEventSchema>;
  * OpenCode's wire event keeps the step timestamp the CLI reported, because the Host
  * maps it 1:1 onto its own message and must not substitute a read-time clock.
  */
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeEventRequestSchema = z.object({
   client: z.literal('opencode'),
   event: z.unknown(),
 });
+/** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessOpenCodeEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ignored') }),
   z.object({ kind: z.literal('session_init'), sessionId: z.string().min(1), timestamp: z.number() }),
@@ -473,36 +538,13 @@ export type AgentAccessRoleCard = z.infer<typeof agentAccessRoleCardsSchema>[num
 
 export const agentAccessDetectRequestSchema = z.object({ refresh: z.boolean().optional() }).strict();
 
-export const agentAdapterDiscoveryMetadataSchema = z
-  .object({
-    configuredModel: z.string().max(512).optional(),
-    configuredEffort: z.string().max(512).optional(),
-    configurationMode: z.enum(['native', 'custom']).optional(),
-    requiresSetup: z.boolean().optional(),
-    requiresExplicitModel: z.boolean().optional(),
-    capabilities: z
-      .object({
-        carriers: z.array(z.enum(CAT_CARRIERS)).max(CAT_CARRIERS.length).optional(),
-        serviceTiers: z
-          .array(z.enum(['standard', 'fast']))
-          .max(2)
-          .optional(),
-        effortOptions: z
-          .array(z.object({ label: z.string().max(120), value: z.string().max(512) }).strict())
-          .max(32)
-          .optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
 export const agentAccessDetectionSchema = z.object({
   candidates: z.array(
     z.object({
       id: z.string(),
       label: z.string(),
       clientId: clientIdSchema.or(z.literal('a2a')),
+      memberCarriers: z.array(z.enum(CAT_CARRIERS)).nonempty().optional(),
       installed: z.boolean(),
       models: z.array(z.string()),
       command: z.string().optional(),

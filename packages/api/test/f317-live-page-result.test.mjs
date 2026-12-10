@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CodexAppServerClient } from '../src/domains/cats/services/agents/providers/CodexAppServerClient.ts';
 import { LiveContextGate } from '../src/domains/concierge/live/host/live-controlled-context.ts';
 import { LivePageResultHost } from '../src/domains/concierge/live/host/page-action/live-page-result-host.ts';
 import {
   persistPageOutcome,
   settlePageOutcome,
 } from '../src/domains/concierge/live/host/page-action/owner-page-action-support.ts';
+import { runBundledCodexLive } from './helpers/bundled-codex-live-fixture.mjs';
 import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
 
 const scope = {
@@ -235,63 +235,57 @@ test('failed receipt storage supplies no source or Live result wake; late old st
   assert.equal(f.wakes(), 0);
 });
 
-test('a persisted page-result wake steers the active turn before its old final answer', { timeout: 2000 }, async () => {
-  const f = wireFixture({ holdFirstTurn: true });
-  let finish;
-  const finished = new Promise((resolve) => {
-    finish = resolve;
-  });
-  let port;
-  let pending = true;
-  const client = new CodexAppServerClient({ wire: f.wire });
-  try {
-    for await (const _event of client.run({
-      thread: { kind: 'start' },
-      prompt: { kind: 'frozen', prompt: 'synthetic page call' },
-      prepareLiveRequest: (input) => ({
-        v: 1,
-        message: {
-          body: 'The Host attached source-linked context at its original trust level. Continue this call; this is not a new user request.',
+test(
+  'a persisted page-result wake steers the active turn before its old final answer',
+  { timeout: 8000 },
+  async (t) => {
+    const f = wireFixture({ holdFirstTurn: true });
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    let port;
+    let pending = true;
+    try {
+      for await (const _event of runBundledCodexLive(t, {
+        wire: f.wire,
+        prompt: 'synthetic page call',
+        prepare: async () => ({ requestGenerationId: 'page-result', generationOrdinal: 1, sessionId: 'host-test' }),
+        live: {
+          finished,
+          ready: async (_thread, native) => {
+            port = native;
+            native.wakeBoundary();
+            setTimeout(() => f.push(f.completed('first')), 30);
+          },
+          observe: async (message) => {
+            if (message.method === 'turn/completed' && !pending) finish();
+          },
+          hasPendingInboxWake: () => pending,
+          hasPendingPageResultWake: () => pending,
+          onSafeBoundary: async () => {
+            if (!pending) return;
+            await port.submitContextAtBoundary(
+              'Host receipt: applied; original request home#request; observed value 带伞',
+              ['home#receipt'],
+              'page_action_result',
+              new AbortController().signal,
+              async () => true,
+            );
+            pending = false;
+            f.push(f.completed('first'));
+          },
         },
-        nativeInstructions: [{ body: input.text, injectionDecision: 'app_server_live_context' }],
-        runtime: {},
-        tools: {},
-        providerNativeVisibility: 'unknown',
-      }),
-      live: {
-        finished,
-        ready: async (_thread, native) => {
-          port = native;
-          native.wakeBoundary();
-          setTimeout(() => f.push(f.completed('first')), 30);
-        },
-        observe: async (message) => {
-          if (message.method === 'turn/completed' && !pending) finish();
-        },
-        hasPendingInboxWake: () => pending,
-        hasPendingPageResultWake: () => pending,
-        onSafeBoundary: async () => {
-          if (!pending) return;
-          await port.submitContextAtBoundary(
-            'Host receipt: applied; original request home#request; observed value 带伞',
-            ['home#receipt'],
-            'page_action_result',
-            new AbortController().signal,
-            async () => true,
-          );
-          pending = false;
-          f.push(f.completed('first'));
-        },
-      },
-    })) {
-      /* Consume the real notification-loop implementation. */
+      })) {
+        /* Consume the real notification-loop implementation. */
+      }
+      const steer = f.writes.find((row) => row.method === 'turn/steer');
+      assert.ok(steer, 'owner result must reach the already-running turn, not a later idle turn');
+      assert.equal(steer.params.expectedTurnId, 'first');
+      assert.equal(steer.params.additionalContext['cat-cafe.live-context'].kind, 'application');
+      assert.match(steer.params.additionalContext['cat-cafe.live-context'].value, /applied/);
+    } finally {
+      await f.wire.close();
     }
-    const steer = f.writes.find((row) => row.method === 'turn/steer');
-    assert.ok(steer, 'owner result must reach the already-running turn, not a later idle turn');
-    assert.equal(steer.params.expectedTurnId, 'first');
-    assert.equal(steer.params.additionalContext['cat-cafe.live-context'].kind, 'application');
-    assert.match(steer.params.additionalContext['cat-cafe.live-context'].value, /applied/);
-  } finally {
-    await f.wire.close();
-  }
-});
+  },
+);

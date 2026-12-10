@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
+import {
+  extractUserEnvTemplates,
+  hasSupportedEnvTemplate,
+  resolveEnvMap,
+} from '../../config/account-environment-templates.js';
 import { validateRuntimeProviderBinding } from '../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../config/cat-config-loader.js';
@@ -10,12 +15,7 @@ import { captureCodexLaunchPolicy } from '../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../../config/codex-execution-account.js';
 import { readCurationPreference } from '../../config/user-preferences-curation.js';
 import { readUserPreferencesStrict } from '../../config/user-preferences-store.js';
-import {
-  extractUserEnvTemplates,
-  hasSupportedEnvTemplate,
-  resolveEnvMap,
-} from '../cats/services/agents/providers/env-map.js';
-import { captureMemberExecutionPreferences } from '../cats/services/agents/providers/member-execution-preferences.js';
+import { captureMemberExecutionPreferences } from '../cats/services/agents/invocation/native-session/member-execution-preferences.js';
 import type { AgentRegistry } from '../cats/services/agents/registry/AgentRegistry.js';
 import { sessionImplementationKey } from '../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';

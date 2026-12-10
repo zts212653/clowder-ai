@@ -713,6 +713,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const from = messageSender(message),
         { output, body, stdout, md } = text(message);
       const frame = pluginDeliveryReceipt(message) ? projectTargetReply(message, timeline) : undefined;
+      const usage =
+        message.type === 'assistant' && !message.isStreaming && !frame ? message.metadata?.usage : undefined;
       const execution = executionVM(message, output, stdout, data.threadId);
       const toolCount = execution?.groups[2].items.filter((row) => row.kind === 'tool').length ?? 0;
       const slot = replying(message)
@@ -967,6 +969,24 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           ui.lang,
         ),
         tip: tipOnly ? slot!.tipText : null,
+        usage: usage
+          ? [
+              { kind: 'input', value: usage.inputTokens },
+              { kind: 'output', value: usage.outputTokens },
+              {
+                kind: 'total',
+                value:
+                  usage.inputTokens != null &&
+                  usage.outputTokens != null &&
+                  usage.totalTokens === usage.inputTokens + usage.outputTokens
+                    ? undefined
+                    : usage.totalTokens,
+              },
+              { kind: 'cacheRead', value: usage.cacheReadTokens },
+              { kind: usage.costEstimated ? 'estimatedCost' : 'cost', value: usage.costUsd },
+              { kind: 'duration', value: usage.durationMs },
+            ].filter(({ value }) => value != null)
+          : null,
         meta: frame
           ? { kind: 'typing' }
           : !tipOnly && (execution || replying(message) || recallCounts?.[message.id])

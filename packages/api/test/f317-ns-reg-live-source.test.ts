@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CodexAppServerRpcError } from '../src/domains/cats/services/agents/providers/codex-app-server-rpc-error.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { persistLiveTranscriptItem } from '../src/domains/concierge/live/live-transcript.js';
 import {
@@ -233,12 +232,12 @@ test('after a native rejection the retry reuses the saved row; a new client id w
   const h = await liveHarness({
     submitText: async () => {
       attempts++;
-      if (attempts === 1) throw new CodexAppServerRpcError({ method: 'turn/steer', message: 'turn already completed' });
+      if (attempts === 1) return { outcome: 'rejected' };
       return 'turn-accepted';
     },
   });
   try {
-    await assert.rejects(h.call.sendText('再说一遍', 'client-1'), /turn already completed/);
+    await assert.rejects(h.call.sendText('再说一遍', 'client-1'), /native runtime rejected/);
     const savedId = h.rows()[0]?.id;
     const retry = await h.call.sendText('再说一遍', 'client-1');
     assert.equal(retry.messageId, savedId, 'the retry reuses the durable source');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readBeforeSearchCutoff } from '../dist/domains/memory/message-search-lifetime.js';
 import { redisSelectedSourceReadFence } from '../dist/domains/memory/message-selected-read-fence.js';
 import { human, selectedSourceRedisFixture } from './helpers/message-selected-source-redis-fixture.js';
@@ -12,15 +13,28 @@ const clients = async (redis) =>
       .map((line) => line.match(/^id=(\d+)/)?.[1]),
   );
 
+async function assertWitnessReleased(redis, baseline, socket) {
+  assert.equal(socket.destroyed, true, 'dispose the local witness without waiting for downstream I/O');
+  // CLIENT LIST uses another connection. Redis may answer it before processing this socket's close.
+  const deadline = performance.now() + 500;
+  let remaining = [...(await clients(redis))].filter((id) => !baseline.has(id));
+  while (remaining.length && performance.now() < deadline) {
+    await delay(10);
+    remaining = [...(await clients(redis))].filter((id) => !baseline.has(id));
+  }
+  assert.deepEqual(remaining, [], 'Redis releases the witness while downstream I/O is still stalled');
+}
+
 for (const operation of ['read', 'prepare', 'fence'])
   for (const stop of ['deadline', 'abort'])
-    test(`${operation} releases its witness on ${stop} before stalled downstream I/O returns`, async () => {
+    test(`${operation} releases its witness on ${stop} before stalled downstream I/O returns`, async (t) => {
       const f = await selectedSourceRedisFixture();
       let release = () => {};
       let finished = Promise.resolve();
       try {
         const response = f.store.response(f.store.get(f.prepared.publicationRef));
         const baseline = await clients(f.redis);
+        const duplicate = t.mock.method(f.redis, 'duplicate');
         let markStarted;
         const started = new Promise((resolve) => {
           markStarted = resolve;
@@ -74,6 +88,8 @@ for (const operation of ['read', 'prepare', 'fence'])
           (error) => ({ error }),
         );
         await started;
+        const socket = duplicate.mock.calls.at(-1)?.result?.stream;
+        assert.ok(socket && !socket.destroyed);
         assert.equal(
           [...(await clients(f.redis))].filter((id) => !baseline.has(id)).length,
           1,
@@ -86,11 +102,7 @@ for (const operation of ['read', 'prepare', 'fence'])
           // may report its own timeout first. Neither can return a safe value.
           assert.ok(outcome.value?.completed === false || outcome.error?.name === 'TimeoutError');
         } else assert.equal(outcome.error?.name, stop === 'deadline' ? 'TimeoutError' : 'AbortError');
-        assert.deepEqual(
-          [...(await clients(f.redis))].filter((id) => !baseline.has(id)),
-          [],
-          'dispose without waiting for downstream I/O',
-        );
+        await assertWitnessReleased(f.redis, baseline, socket);
         release();
         await finished;
         await new Promise((resolve) => setImmediate(resolve));
@@ -106,12 +118,13 @@ for (const operation of ['read', 'prepare', 'fence'])
       }
     });
 
-test('a witness that reaches its own deadline reports timeout rather than an authority conflict', async () => {
+test('a witness that reaches its own deadline reports timeout rather than an authority conflict', async (t) => {
   const f = await selectedSourceRedisFixture();
   let release = () => {};
   let pending;
   try {
     const baseline = await clients(f.redis);
+    const duplicate = t.mock.method(f.redis, 'duplicate');
     let markStarted;
     const started = new Promise((resolve) => {
       markStarted = resolve;
@@ -135,12 +148,11 @@ test('a witness that reaches its own deadline reports timeout rather than an aut
       (error) => ({ error }),
     );
     await started;
+    const socket = duplicate.mock.calls.at(-1)?.result?.stream;
+    assert.ok(socket && !socket.destroyed);
     const outcome = await observed;
     assert.equal(outcome.error?.name, 'TimeoutError');
-    assert.deepEqual(
-      [...(await clients(f.redis))].filter((id) => !baseline.has(id)),
-      [],
-    );
+    await assertWitnessReleased(f.redis, baseline, socket);
   } finally {
     release();
     await pending?.catch(() => {});

@@ -2,7 +2,8 @@
  * F306 production composition guard.
  *
  * Pins the real AgentRouter dependency boundary. The Codex service invocation
- * and provider transport are exercised in codex-app-server-interaction.test.js;
+ * and retained transport are exercised in runtime-interaction-composition.test.ts
+ * and domains/plugin/declared-codex-app-server.test.js;
  * merged Alpha remains the composition-root acceptance source.
  */
 

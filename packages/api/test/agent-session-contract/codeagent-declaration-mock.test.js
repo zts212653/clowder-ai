@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import { createDeclaredAcpMember } from '../../dist/domains/cats/services/agents/session-contract/configured-acp-member.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   parseAgentProviderDeclaration,
@@ -54,12 +53,19 @@ test(
       { packageRoot },
     );
     assert.equal(parsed.ok, true);
-    const pools = new Map();
+    const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+    if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
+    t.after(() => {
+      if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+      else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
+    });
+    let member;
     const registry = new SessionImplementationRegistry();
     const catId = 'mock-review-partner';
     const ref = parsePluginAgentRef(`plugin:${pluginId}/codeagent`);
     const bridge = new RegisteredSessionAgentService({ catId, ref, registry });
     const trackedPids = new Set();
+    const ownedPid = join(state, 'owner.pid');
     const recordPath = join(root, 'instance.json');
     const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
     const record = {
@@ -78,7 +84,7 @@ test(
       nodeVersion: process.version,
       programDirectory: fileURLToPath(new URL('../../dist/', import.meta.url)),
       compiledFactorySha256: sha(
-        new URL('../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js', import.meta.url),
+        new URL('../../dist/domains/cats/services/agents/session-contract/configured-acp-member.js', import.meta.url),
       ),
       dataDirectory: root,
       nativeStateRoot: state,
@@ -91,19 +97,23 @@ test(
       retention: 'current contract evidence; data retained',
     };
     const save = (status) => {
-      pools.forEach((pool) => {
-        pool.getActivePids().forEach((pid) => {
-          trackedPids.add(pid);
-        });
-      });
+      if (existsSync(ownedPid)) trackedPids.add(Number(readFileSync(ownedPid, 'utf8')));
       writeFileSync(recordPath, JSON.stringify({ ...record, pids: [...trackedPids], status }, null, 2));
     };
     save('starting');
     t.after(async () => {
       save('stopping');
       const released = await Promise.allSettled([bridge.releaseAll('test_complete')]);
-      const closed = await Promise.allSettled([...pools.values()].map((pool) => pool.closeAll()));
-      const runningPids = [...pools.values()].flatMap((pool) => pool.getActivePids());
+      const closed = await Promise.allSettled([member?.stop()]);
+      const runningPids = [...trackedPids].filter((pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+          return false;
+        }
+      });
       const failures = [...released, ...closed].filter((result) => result.status === 'rejected');
       writeFileSync(
         recordPath,
@@ -122,27 +132,33 @@ test(
       assert.deepEqual(failures, []);
       assert.deepEqual(runningPids, []);
     });
-    const service = await createAcpServiceForConfig({
-      projectRoot: root,
-      bootstrapRoot: join(root, 'bootstrap'),
-      profileId: catId,
-      config: { id: catId, clientId: 'acp', configurationSource: 'native_tool', defaultModel: '', mcpSupport: false },
-      effectiveModel: '',
-      acpConfig: parsed.declaration.acp,
-      poolRegistry: pools,
-      log: { info() {}, warn() {} },
-    });
-    assert.ok(service);
     const registration = registerPluginAgentProvider(registry, {
       pluginId,
       declaration: parsed.declaration,
       createProvider: (declaration, ctx) => {
         assert.equal(declaration.id, 'codeagent');
         assert.equal(ctx.catId, catId);
-        return new AcpSessionProvider({ catId, service });
+        return createDeclaredAcpMember(
+          () => ({
+            projectRoot: root,
+            config: {
+              id: catId,
+              clientId: 'acp',
+              configurationSource: 'native_tool',
+              defaultModel: '',
+              mcpSupport: false,
+            },
+            model: '',
+            acpConfig: { ...declaration.acp, bootstrapRoot: join(root, 'bootstrap') },
+          }),
+          (created) => {
+            member = created;
+          },
+        );
       },
     });
     t.after(() => registration.unregister());
+    await bridge.prepare();
     const options = (extra = {}) => ({
       invocationId: randomUUID(),
       hostSessionId: 'mock-host-session',

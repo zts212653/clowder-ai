@@ -1,21 +1,21 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveCatRuntimeAccount } from '../src/config/cat-runtime-account.js';
+import { createWin32PrivateDirectory } from '../src/config/win32-fs-security.js';
 import { resolveCurationBinding } from '../src/domains/memory/curation-provider.js';
-import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import { installSyntheticCodex, nativeId } from './helpers/synthetic-native-codex-1654.js';
 
 function fixture(t: TestContext, accountRef?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'issue-1654-')));
   const home = join(root, '.codex');
-  mkdirSync(home);
+  if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  else mkdirSync(home, { mode: 0o700 });
   writeFileSync(
     join(home, 'config.toml'),
     'model_provider="cc-switch"\nmodel="native-model"\n[model_providers.cc-switch]\n' +
@@ -113,66 +113,21 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
 const instructions = 'Synthetic #1654 instructions';
 const prompt = 'Synthetic input that never reaches a provider';
 
-async function nativeCli(f, signal, resume) {
-  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex');
-  const invocation = randomUUID();
-  const input = {
-    pluginId: admission.instance.pluginId,
-    packageDigest: admission.instance.packageDigest,
-    pluginInstanceId: admission.instance.pluginInstanceId,
-    packageProvenance: admission.packageRecord.provenance,
-    contributionId: declaration.id,
-    activationSignal: signal,
-    catId: f.id,
-    hostSession: {
-      sessionId: invocation,
-      cwd: f.root,
-      instructions,
-      prompt,
-      nativeSessionId: resume,
-      resumeNativeSessionId: resume,
-      hostOptions: {
-        invocationId: invocation,
-        executionPreferences: {
-          clientId: 'openai',
-          carrier: 'cli',
-          configurationSource: 'native_tool',
-          nativeAuthentication: true,
-        },
-        callbackEnv: { CODEX_AUTH_MODE: 'oauth' },
-        frozenCodexMcpInput: { available: false, resolved: false, allowedWorkspaceDirs: f.root, servers: [] },
-      },
-    },
-  };
-  const grant = (action) => grantAgentAdapterNativeRuntime({ ...input, action });
-  assert.deepEqual(
-    await grant('openSession').prepare(
-      { hostSessionId: invocation, instructions, resumeNativeSessionId: resume },
-      signal,
-    ),
-    { allowTools: true, ...(resume ? { nativeSessionId: resume } : {}) },
-  );
-  const args = [
-    'exec',
-    ...(resume ? ['resume', resume] : []),
-    '--json',
-    '-c',
-    'developer_instructions=' + JSON.stringify(instructions),
-    '--',
-    '-',
-  ];
-  return Array.fromAsync(await grant('startTurn').run({ hostSessionId: invocation, args, stdin: prompt }, signal));
+async function nativeCli(t: TestContext, f: ReturnType<typeof fixture>, resume?: string) {
+  const exec = await declaredCodexExecFixture(t);
+  const session = { sessionId: 'fixture', prompt };
+  const context = { cwd: f.root, roleId: f.id, instructions, nativeAccountHome: { path: f.home } };
+  assert.equal((await exec.open(session, { ...context, requestedNativeSessionId: resume })).nativeSessionId, resume);
+  return exec.turn(session, { ...context, nativeSessionId: resume });
 }
 
 test('native Codex CLI keeps the selected config-file provider on first, resumed and recreated activation', async (t) => {
   const f = fixture(t);
   const child = await installSyntheticCodex(t, f.root);
   for (const resume of [undefined, nativeId, nativeId]) {
-    const activation = new AbortController();
-    const frames = await nativeCli(f, activation.signal, resume);
+    const frames = await nativeCli(t, f, resume);
     assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
-    assert.ok(frames.some((frame) => frame.value?.type === 'turn.completed'));
-    activation.abort();
+    assert.ok(frames.some((frame: { value?: { type?: string } }) => frame.value?.type === 'turn.completed'));
   }
   const receipts = await child.readReceipts();
   assert.deepEqual(

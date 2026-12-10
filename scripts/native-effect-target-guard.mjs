@@ -117,7 +117,7 @@ function decideNativeHookPayloadWithoutSelfHost(payload, ssh) {
   const hasOnlyAbsolutePatchTargets = hasExplicitPatchTarget && patchTargets.every(isAbsolutePatchTarget);
   const candidate = {
     effect,
-    target: classifyTarget(targetText, hasOnlyAbsolutePatchTargets ? undefined : cwd, effect, patchTargets[0]),
+    target: classifyTarget(targetText, hasOnlyAbsolutePatchTargets ? undefined : cwd, effect, patchTargets[0], true),
     source,
   };
   return decideNativeEffect(candidate);

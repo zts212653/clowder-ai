@@ -1,13 +1,13 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { grantAgentAdapterCodexExec } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 for (const preferences of [
   { model: 'model-a', effort: 'low' },
@@ -34,20 +34,18 @@ for (const preferences of [
       catConfig: member,
       workspace: { usesDefaultWorkspace: false },
     });
-    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'frozen-codex-launch-')));
+    const cwd = await createAgentLaunchHome();
     const oldPath = process.env.PATH;
     const win = process.platform === 'win32';
     const command = join(cwd, win ? 'codex.cmd' : 'codex');
-    const script = join(cwd, 'capture.cjs');
+    const script = join(cwd, 'capture.js');
     await writeFile(
       script,
       "process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify(process.argv.slice(2))));",
     );
     await writeFile(
       command,
-      win
-        ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`
-        : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+      win ? '@node "%~dp0\\capture.js" %*\r\n' : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
       { mode: 0o755 },
     );
     process.env.PATH = cwd + delimiter + (oldPath ?? '');
@@ -66,44 +64,20 @@ for (const preferences of [
     const instructions = 'FROZEN-IDENTITY';
     const sessionId = 'frozen-session';
     const prompt = 'isolated task';
-    const request = {
-      catId: id,
-      activationSignal: t.signal,
-      hostSession: {
-        cwd,
-        sessionId,
-        instructions,
-        prompt,
-        model: binding.executionPreferences.model,
-        hostOptions: {
-          executionPreferences: { ...binding.executionPreferences, carrier: 'cli' },
-          toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
-          cliConfigArgs: ['-cdeveloper_instructions="override"', '-c', 'sandbox_mode="danger-full-access"'],
-        },
-      },
+    const exec = await declaredCodexExecFixture(t);
+    const session = { sessionId, prompt };
+    const context = {
+      cwd,
+      roleId: id,
+      instructions,
+      model: binding.executionPreferences.model,
+      nativeAccountHome: { path: cwd },
+      toolExecutionPolicy: { mode: 'read_only' },
+      nativePreferences: { executionPreferences: binding.executionPreferences },
+      nativeSettings: { nativeReasoningEffort: binding.executionPreferences.effort },
     };
-    const open = grantAgentAdapterCodexExec({ ...request, action: 'openSession' });
-    assert.ok(open?.prepare);
-    await open.prepare({ hostSessionId: sessionId, instructions }, t.signal);
-    const turn = grantAgentAdapterCodexExec({ ...request, action: 'startTurn' });
-    assert.ok(turn?.run);
-    const stream = await turn.run(
-      {
-        hostSessionId: sessionId,
-        stdin: prompt,
-        args: [
-          'exec',
-          '--json',
-          '-c',
-          'developer_instructions=' + JSON.stringify(instructions),
-          ...(preferences.model ? ['--model', preferences.model] : []),
-          '--',
-          '-',
-        ],
-      },
-      t.signal,
-    );
-    const frames = await Array.fromAsync(stream);
+    await exec.open(session, context);
+    const frames = await exec.turn(session, context);
     assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
     assert.equal(frames[0]?.kind, 'record');
     const args = frames[0].value;

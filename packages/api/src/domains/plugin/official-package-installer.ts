@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fetchOfficialPackageArchive, registeredBundledArchive } from './bundled-package-source.js';
 import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { isStaticContentProviderType, staticContentProviderContributions } from './content-editor-runtime/admission.js';
-import { preflightAgentAdapterActivation } from './declared/agent-adapter/agent-adapter-activation-preflight.js';
+import { preflightAgentAdapterActivation } from './declared/agent-adapter/launch/agent-adapter-activation-preflight.js';
 import { readAgentClientMetadata } from './declared/agent-client-metadata.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { FilesystemVerifiedPluginPackageLocator, type VerifiedPluginPackage } from './external-runtime/index.js';
@@ -397,8 +397,7 @@ export class OfficialPluginPackageInstaller {
       const rejection = await readPackageCapabilityRejection(located.manifest, located.rootDir);
       if (rejection) throw new OfficialPluginInstallError('UNSUPPORTED_TRANSPORT', rejection);
       if (
-        replacing &&
-        entry.distribution === 'registry' &&
+        (entry.distribution === 'bundled' || replacing) &&
         BUNDLED_AGENT_DEFINITIONS.some(
           ({ catalogId, manifest, producer }) =>
             catalogId === entry.catalogId &&

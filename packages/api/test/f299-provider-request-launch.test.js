@@ -1,21 +1,31 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { createRequestGenerationRecorder } from '../dist/domains/cats/services/agents/invocation/request-generation-recorder.js';
-import { grantAgentAdapterCodexExec } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 test('F299 official Codex CLI awaits the durable request before starting the native process', async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), 'codex-f299-grant-'));
+  const cwd = await createAgentLaunchHome();
   const oldPath = process.env.PATH;
   t.after(async () => {
     if (oldPath == null) delete process.env.PATH;
     else process.env.PATH = oldPath;
     await rm(cwd, { recursive: true, force: true });
   });
-  const command = process.platform === 'win32' ? 'codex.cmd' : 'codex';
-  await writeFile(join(cwd, command), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const windows = process.platform === 'win32';
+  const command = join(cwd, windows ? 'codex.cmd' : 'codex');
+  const receipt = join(cwd, 'unexpected-native-launch');
+  if (windows) {
+    await writeFile(
+      join(cwd, 'fixture.js'),
+      'require("node:fs").writeFileSync(' + JSON.stringify(receipt) + ', "launched");',
+    );
+    await writeFile(command, '@node "%~dp0\\fixture.js" %*\r\n');
+  } else {
+    await writeFile(command, '#!/bin/sh\ntouch "$PWD/unexpected-native-launch"\n', { mode: 0o700 });
+  }
   process.env.PATH = cwd + delimiter + (oldPath ?? '');
 
   let prepared;
@@ -50,61 +60,44 @@ test('F299 official Codex CLI awaits the durable request before starting the nat
     }),
   });
   const instructions = 'CODEX-L0\n## 主人画像\n\n先讲结果。';
-  const activationSignal = new AbortController().signal;
-  const request = {
-    catId: 'codex-astra',
-    activationSignal,
-    hostSession: {
-      sessionId: 'codex-opening-session',
-      cwd,
-      model: 'gpt-test',
-      instructions,
-      prompt: 'codex-message',
-      hostOptions: {
-        executionPreferences: { clientId: 'openai', carrier: 'cli' },
-        toolExecutionPolicy: { mode: 'read_only' },
-        async beforeProviderLaunch(options) {
-          prepared = options;
-          generation = await recorder.recordPrepared(prepared, { attempt: 1 });
-          throw new Error('fixture durable launch veto');
-        },
+  const session = { sessionId: 'codex-opening-session', prompt: 'codex-message' };
+  const context = {
+    cwd,
+    roleId: 'codex-astra',
+    model: 'gpt-test',
+    instructions,
+    nativeAccountHome: { path: cwd },
+    toolExecutionPolicy: { mode: 'read_only' },
+  };
+  const exec = await declaredCodexExecFixture(t);
+  assert.equal((await exec.open(session, context)).readOnly, true);
+  await assert.rejects(
+    exec.turn(session, {
+      ...context,
+      async recordPreparedWorkerTurn(native, facts) {
+        prepared = {
+          v: 1,
+          message: { body: session.prompt },
+          nativeInstructions: [{ body: native, injectionDecision: 'native_l0_compiled' }],
+          runtime: {
+            provider: 'openai',
+            carrier: 'exec_json',
+            protocol: 'exec_json',
+            toolExecutionPolicy: 'read_only',
+          },
+          tools: { finalSurface: 'declared_only', declaredServerNames: facts.declaredServerNames, catCafeSchemas: [] },
+          providerNativeVisibility: 'unknown',
+        };
+        generation = await recorder.recordPrepared(prepared, { attempt: 1 });
+        throw new Error('fixture durable launch veto');
       },
-    },
-  };
-  const opened = grantAgentAdapterCodexExec({ ...request, action: 'openSession' });
-  assert.deepEqual(
-    await opened.prepare({ hostSessionId: request.hostSession.sessionId, instructions }, activationSignal),
-    { allowTools: true },
+    }),
+    /fixture durable launch veto/,
   );
-  const started = grantAgentAdapterCodexExec({ ...request, action: 'startTurn' });
-  const input = {
-    hostSessionId: request.hostSession.sessionId,
-    stdin: request.hostSession.prompt,
-    args: [
-      'exec',
-      '--json',
-      '-c',
-      `developer_instructions=${JSON.stringify(instructions)}`,
-      '--model',
-      'gpt-test',
-      '--',
-      '-',
-    ],
-  };
-  for (const args of [
-    input.args.map((arg) => (arg.startsWith('developer_instructions=') ? 'developer_instructions="override"' : arg)),
-    [...input.args.slice(0, -1), input.stdin],
-  ]) {
-    await assert.rejects(started.run({ ...input, args }, activationSignal), /outside the Host grant/);
-    assert.equal(prepared, undefined);
-  }
-  await assert.rejects(started.run(input, activationSignal), /fixture durable launch veto/);
-
-  assert.equal(prepared.message.body, request.hostSession.prompt);
+  assert.equal(prepared.message.body, session.prompt);
   assert.deepEqual(prepared.nativeInstructions, [{ body: instructions, injectionDecision: 'native_l0_compiled' }]);
-  assert.equal(prepared.runtime.carrier, 'exec_json');
-  assert.equal(prepared.runtime.toolExecutionPolicy, 'read_only');
   assert.deepEqual(prepared.tools.declaredServerNames, []);
+  await assert.rejects(access(receipt), { code: 'ENOENT' });
   assert.equal(deliveries.length, 0, 'preparation is not observed delivery');
   await recorder.recordObserved(generation, { evidenceRef: 'native-thread' });
   assert.equal(deliveries.length, 1);

@@ -1,3 +1,4 @@
+/** @deprecated Compatibility contract for existing CatAgent stream framing. New adapter integrations use V2 declarations. */
 import { z } from 'zod';
 
 export const CAT_AGENT_MAX_TOOL_INPUT_BYTES = 65_536;

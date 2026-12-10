@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 // Exercise the production supervisor without propagating test-only loaders into the isolated client cwd.
 import { AcpClient } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { prepareDshSecretPatch } from '../src/domains/cats/services/agents/providers/dsh-secret-patch.js';
 
 test(
   'installed DSH admits its reviewed shell-only overlay before ACP without restoring MCP inspection',
@@ -50,10 +50,20 @@ export async function apply(ctx) {
       patch,
       `- insert:\n    - id: secret-fixture\n      name: ${JSON.stringify(pathToFileURL(fixture).href)}\n- id: acp\n  inject: [acpAppStartup, catCafeSecretContent, secretFixtureComplete]\n`,
     );
-    const guarded = await prepareDshSecretPatch('dsh', ['--profile', 'acp'], root);
+    const hook = join(root, 'secret-hook.patch.json');
+    await writeFile(
+      hook,
+      JSON.stringify([
+        {
+          insert: [
+            { id: 'cat-cafe-secret-content', name: pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href },
+          ],
+        },
+      ]),
+    );
     const client = new AcpClient({
       command: 'dsh',
-      args: [...guarded, '--patch', patch],
+      args: ['--profile', 'acp', '--patch', hook, '--patch', patch],
       cwd: root,
       inheritParentEnv: false,
       env: {

@@ -118,24 +118,6 @@
       ]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "state": "exempt",
-      "reason": "Per-prompt idle watchdog resets one live request deadline, not historical work.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts#AcpHttpStreamClient.promptStream.scheduleIdleCheck.idleTimer"
-      ]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "state": "exempt",
-      "reason": "Current provider pool health heartbeat; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts#AcpProcessPool.startHealthCheck.healthTimer"
-      ]
-    },
-    {
       "id": "exempt:domains/cats/services/tts/tts-cache-cleaner.ts",
       "owner": "packages/api/src/domains/cats/services/tts/tts-cache-cleaner.ts",
       "state": "exempt",
@@ -281,6 +263,15 @@
       "reason": "Current editor request execution watchdog; no historical recovery selection.",
       "sites": [
         "packages/api/src/domains/plugin/content-editor-runtime/semantic-worker.ts#ContentEditorSemanticWorker.execute.schedule.timer"
+      ]
+    },
+    {
+      "id": "exempt:domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "owner": "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "state": "exempt",
+      "reason": "The liveness timer drains warnings for the admitted process and ends with that process. Its scope is the current invocation.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts#launchPlatformAgentAdapterProcess.warnings"
       ]
     },
     {
@@ -562,15 +553,6 @@
       "state": "exempt",
       "reason": "Shared process-local cadence selects no work or history. Each registerRecoveryLoop owner call is independently inventoried and must have its own owner registration/store audit. The factory owns only serialization, timing and one round observation.",
       "sites": ["packages/api/src/infrastructure/recovery/recovery-loop.ts#startRecoveryLoop.timer"]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "state": "exempt",
-      "reason": "Drains liveness warnings for one current --version child; finally joins that child and clears the timer/probe. No historical work discovery or replay.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts#readAgyVersion.timer"
-      ]
     },
     {
       "id": "exempt:infrastructure/telemetry/cpu/event-loop-tripwire-worker.ts",

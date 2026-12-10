@@ -10,17 +10,17 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import {
+  resolveAcpMcpServers,
+  resolveDisabledServerIds,
+} from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
+import {
   invocationPluginMcpIssues,
   withInvocationPluginMcpView,
 } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { inspectPluginMcpSchema } from '../dist/domains/plugin/declared/mcp-schema-admission.js';
 import { NativeMcpLaunches } from '../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 import { fixture, policy } from './helpers/native-plugin-launch-fixture.js';
 
 test('a malformed optional MCP contribution cannot enter either member transport or poison normal Host tools', async (t) => {
@@ -94,7 +94,7 @@ test('a malformed optional MCP contribution cannot enter either member transport
   const view = await launches.memberView(root);
   const sources = await withInvocationPluginMcpView(
     async () => {
-      const servers = await resolveAcpMcpServers(root, [], undefined, {
+      const servers = await resolveAcpMcpServers(root, [], {
         mcpSupport: true,
         disabledServerIds: resolveDisabledServerIds(root, 'member', config),
         catId: 'member',
@@ -139,27 +139,21 @@ test('a malformed optional MCP contribution cannot enter either member transport
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi works' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
     recentCapacitySignal: null,
   };
-  const service = new AcpAgentService({
-    catId: 'codex',
+  const service = scriptedAcpMember({
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: true },
     projectRoot: root,
-    mcpServers: sources,
-    mcpSupport: true,
-    modelName: 'fixture',
-    poolKey: { projectPath: root, providerProfile: 'fixture' },
-    pool: {
-      acquire: async (poolKey) => ({ client, poolKey, release() {}, closeTurn: async () => {} }),
-      rememberSession() {},
-    },
+    client,
   });
   const frozen = await withInvocationPluginMcpView(
     async () => {
-      await resolveAcpMcpServers(root, [], undefined, {
+      await resolveAcpMcpServers(root, [], {
         mcpSupport: true,
         catId: 'codex',
         capabilitiesConfig: config,
@@ -193,7 +187,7 @@ test('a malformed optional MCP contribution cannot enter either member transport
   assert.ok(!mounted.some(({ name }) => name === 'plugin__fixture__broken'));
   const unrelated = await withInvocationPluginMcpView(
     async () => {
-      await resolveAcpMcpServers(root, ['cat-cafe-memory'], undefined, {
+      await resolveAcpMcpServers(root, ['cat-cafe-memory'], {
         mcpSupport: true,
         disabledServerIds: resolveDisabledServerIds(root, 'member', config),
         catId: 'member',
@@ -214,7 +208,7 @@ test('a malformed optional MCP contribution cannot enter either member transport
           capability.id === 'plugin:fixture:broken' ? { ...capability, blockedCats: ['member'] } : capability,
         ),
       };
-      await resolveAcpMcpServers(root, [], undefined, {
+      await resolveAcpMcpServers(root, [], {
         mcpSupport: true,
         disabledServerIds: resolveDisabledServerIds(root, 'member', blockedConfig),
         catId: 'member',
@@ -374,7 +368,7 @@ for (const [label, brokenTool] of [
     const root = view.localCapabilityRoot;
     const servers = await withInvocationPluginMcpView(
       async () => {
-        const resolved = await resolveAcpMcpServers(root, [], undefined, {
+        const resolved = await resolveAcpMcpServers(root, [], {
           mcpSupport: true,
           disabledServerIds: resolveDisabledServerIds(root, 'member', config),
           catId: 'member',

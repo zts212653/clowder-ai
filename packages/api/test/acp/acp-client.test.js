@@ -827,7 +827,7 @@ describe('AcpClient', () => {
     assert.equal(events[2].update.content.text, ' World');
   });
 
-  it('an opted-in ACP client drains a late usage update for the same successful prompt', async () => {
+  it('returns valid ACP usage on the prompt terminal response', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
     clientStdin.on('data', (chunk) => {
       for (const line of chunk.toString().trim().split('\n')) {
@@ -839,16 +839,6 @@ describe('AcpClient', () => {
             stopReason: 'end_turn',
             usage: { inputTokens: 5, cachedReadTokens: 2, outputTokens: -1, other: 'fictional-private-value' },
           });
-          setTimeout(() => {
-            agentNotify(agentStdout, 'session/update', {
-              sessionId: 'unrelated',
-              update: { sessionUpdate: 'usage_update', used: 99, size: 100 },
-            });
-            agentNotify(agentStdout, 'session/update', {
-              sessionId: 'usage-session',
-              update: { sessionUpdate: 'usage_update', used: 10, size: 100 },
-            });
-          }, 15);
         }
       }
     });
@@ -857,7 +847,6 @@ describe('AcpClient', () => {
       args: [],
       cwd: process.cwd(),
       spawnFn: () => child,
-      waitForFinalUsage: true,
     });
     await client.initialize();
     await client.newSession();
@@ -869,43 +858,8 @@ describe('AcpClient', () => {
         },
       }),
     );
-    assert.deepEqual(
-      result.map(({ update }) => update.used),
-      [10],
-    );
+    assert.deepEqual(result, []);
     assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
-  });
-
-  it('native history controls use negotiated list and fork capabilities and preserve exact IDs', async (t) => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-    const cwd = process.cwd();
-    let returnedFork = 'child';
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const frame = JSON.parse(line);
-        if (frame.method === 'initialize') {
-          agentRespond(agentStdout, frame.id, {
-            ...INIT_RESULT,
-            agentCapabilities: { sessionCapabilities: { list: {}, fork: {} } },
-          });
-        } else if (frame.method === 'session/list') {
-          assert.deepEqual(frame.params, { cwd });
-          agentRespond(agentStdout, frame.id, { sessions: [{ sessionId: 'parent', cwd }], nextCursor: null });
-        } else if (frame.method === 'session/fork') {
-          assert.deepEqual(frame.params, { sessionId: 'parent', cwd, mcpServers: [] });
-          agentRespond(agentStdout, frame.id, { sessionId: returnedFork });
-        }
-      }
-    });
-    client = new AcpClient({ command: 'fake', args: [], cwd, spawnFn: () => child });
-    await client.initialize();
-    assert.deepEqual(await client.listNativeSessions({ cwd }, t.signal), {
-      sessions: [{ sessionId: 'parent', cwd }],
-    });
-    const request = { sessionId: 'parent', cwd, mcpServers: [] };
-    assert.equal(await client.forkNativeSession(request, t.signal), 'child');
-    returnedFork = 'parent';
-    await assert.rejects(client.forkNativeSession(request, t.signal), /did not return a new session/);
   });
 
   it('promptStream filters events by sessionId', async () => {
@@ -982,44 +936,6 @@ describe('AcpClient', () => {
     client = null;
   });
 
-  it('emits capacity signal to registered onCapacity listeners', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    let captured = null;
-    client.onCapacity((signal) => {
-      captured = signal;
-    });
-
-    // Simulate stderr from Gemini CLI with 429/capacity error
-    child.stderr.write(
-      'Attempt 1 failed with status 429. Retrying with backoff... ' +
-        'No capacity available for model gemini-3.1-pro-preview on the server\n',
-    );
-    await new Promise((r) => setTimeout(r, 10));
-
-    assert.ok(captured, 'listener should receive capacity signal');
-    assert.match(captured.message, /No capacity available/);
-    assert.ok(captured.timestamp > 0);
-  });
-
   it('sends session/cancel when session/prompt times out', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
     const sentMessages = [];
@@ -1058,82 +974,6 @@ describe('AcpClient', () => {
     assert.ok(cancelMsg, 'session/cancel should be sent after prompt timeout');
     assert.equal(cancelMsg.params.sessionId, 'timeout-sess');
   });
-
-  it('offCapacity prevents receiving signals after unregistration', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    let captured = null;
-    const fn = (signal) => {
-      captured = signal;
-    };
-    client.onCapacity(fn);
-
-    // Signal while registered → captured
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview\n');
-    await new Promise((r) => setTimeout(r, 10));
-    assert.ok(captured, 'should receive signal while registered');
-
-    // Unregister and reset
-    client.offCapacity(fn);
-    captured = null;
-
-    // Signal after unregister → NOT captured
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview again\n');
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(captured, null, 'should NOT receive signals after offCapacity');
-  });
-
-  it('recentCapacitySignal persists even without registered listeners', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    // No listener registered — but recentCapacitySignal should still capture
-    assert.equal(client.recentCapacitySignal, null, 'initially null');
-
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview on the server\n');
-    await new Promise((r) => setTimeout(r, 10));
-
-    assert.ok(client.recentCapacitySignal, 'should capture signal without listeners');
-    assert.match(client.recentCapacitySignal.message, /No capacity available/);
-    assert.ok(client.recentCapacitySignal.timestamp > 0);
-  });
-
-  // ─── F149: Stream Idle Watchdog Tests ─────────────────────────
 
   it('F149: idle watchdog injects stream_idle_warning after idle threshold', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();

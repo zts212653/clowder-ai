@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { resolveCatCarrier } from '../dist/config/cat-config-loader.js';
-import { createAcpServiceForConfig } from '../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { AcpClient } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 
 test('Codex assembly and read model share native defaults while preserving legacy and explicit carriers', () => {
   assert.equal(resolveCatCarrier({ clientId: 'openai', configurationSource: 'native_tool' }, ''), 'app_server');
@@ -20,10 +21,12 @@ test('Codex assembly and read model share native defaults while preserving legac
   );
 });
 
-test('native ACP applies explicit account env and rotates the process pool on account changes', async () => {
+test('configured ACP applies explicit account env across separate launch generations', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'native-acp-account-'));
   mkdirSync(join(root, '.cat-cafe'));
   const previous = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+  const mode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+  if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
   writeFileSync(
     join(root, '.cat-cafe/cat-catalog.json'),
@@ -51,7 +54,6 @@ test('native ACP applies explicit account env and rotates the process pool on ac
     join(root, '.cat-cafe/credentials.json'),
     JSON.stringify({ team: { apiKey: 'fake-team' }, personal: { apiKey: 'fake-personal' } }),
   );
-  const poolRegistry = new Map();
   const config = {
     id: 'test',
     clientId: 'acp',
@@ -61,31 +63,35 @@ test('native ACP applies explicit account env and rotates the process pool on ac
   };
   const input = {
     projectRoot: root,
-    profileId: 'test',
     config,
-    effectiveModel: '',
-    acpConfig: { command: 'mock-acp', startupArgs: ['--acp'] },
-    poolRegistry,
-    log: { info() {}, warn() {} },
+    model: '',
+    acpConfig: { command: process.execPath, startupArgs: ['--acp'] },
+  };
+  let observed;
+  t.mock.method(AcpClient.prototype, 'initialize', async function () {
+    observed = this.config.preparedEnv.DEEPSEEK_API_KEY;
+    throw new Error('fixture stopped before OS launch');
+  });
+  const inspect = async (member) => {
+    const events = await Array.fromAsync(member.service.invoke('fixture'));
+    assert.match(events.find(({ type }) => type === 'error')?.error ?? '', /fixture stopped before OS launch/);
+    return observed;
   };
   try {
-    assert.ok(await createAcpServiceForConfig(input));
-    const first = poolRegistry.get('test');
-    assert.equal(first.clientFactory().config.env?.DEEPSEEK_API_KEY, 'fake-team');
-    let retired = false;
-    const retire = first.retireWhenIdle.bind(first);
-    first.retireWhenIdle = () => {
-      retired = true;
-      retire();
-    };
-    assert.ok(await createAcpServiceForConfig({ ...input, config: { ...config, accountRef: 'personal' } }));
-    assert.equal(retired, true);
-    assert.notEqual(poolRegistry.get('test'), first);
-    assert.equal(poolRegistry.get('test').clientFactory().config.env?.DEEPSEEK_API_KEY, 'fake-personal');
-    assert.equal(await createAcpServiceForConfig({ ...input, config: { ...config, accountRef: 'missing' } }), null);
+    const first = configuredAcpMemberForAdmission(t, input);
+    assert.equal(await inspect(first), 'fake-team');
+    const second = { ...input, config: { ...config, accountRef: 'personal' } };
+    assert.equal(first.matches(second), false);
+    await first.retire();
+    assert.equal(await inspect(configuredAcpMemberForAdmission(t, second)), 'fake-personal');
+    assert.throws(
+      () => configuredAcpMemberForAdmission(t, { ...input, config: { ...config, accountRef: 'missing' } }),
+      /missing-account-binding/,
+    );
   } finally {
-    await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
     if (previous === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
     else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previous;
+    if (mode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+    else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = mode;
   }
 });

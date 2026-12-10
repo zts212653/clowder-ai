@@ -20,10 +20,6 @@ import { afterEach, describe, it, mock } from 'node:test';
 import Fastify from 'fastify';
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
-const { clearCodexAppServerLifecycle, recordCodexAppServerLifecycle } = await import(
-  '../dist/domains/cats/services/agents/providers/CodexAppServerLifecycleRegistry.js'
-);
-
 const THREAD_ID = 't1';
 const USER_ID = 'user-a';
 const UNDECLARED_FRESHNESS_CARRIER_CAPABILITY = {
@@ -144,24 +140,10 @@ async function getQueue(app) {
   return { statusCode: res.statusCode, body: res.json() };
 }
 
-function bindForeignTrackerLifecycle(deps, slot, executionId) {
+function bindForeignTrackerOwner(deps, slot, executionId) {
   deps.invocationTracker.getActiveSlots = mock.fn(() => [slot]);
   deps.invocationTracker.getUserId = mock.fn(() => 'user-b');
   deps.invocationTracker.getExecutionId = mock.fn(() => executionId);
-  recordCodexAppServerLifecycle({
-    threadId: THREAD_ID,
-    catId: slot.catId,
-    invocationId: executionId,
-    lifecycle: {
-      stage: 'failed',
-      lastActivityAt: Date.now() - 500,
-      recoveryAttempt: 0,
-      failureReason: 'foreign-provider-failure',
-      turnStartSent: true,
-      turnAccepted: true,
-      itemObserved: true,
-    },
-  });
 }
 
 describe('F194 Phase B — /queue canonical liveness regression', () => {
@@ -269,20 +251,16 @@ describe('F194 Phase B — /queue canonical liveness regression', () => {
       },
       draftStore: makeDraftStore([]),
     });
-    bindForeignTrackerLifecycle(deps, slot, foreignExecutionId);
+    bindForeignTrackerOwner(deps, slot, foreignExecutionId);
 
-    try {
-      app = await makeApp(deps);
-      const { statusCode, body } = await getQueue(app);
-      assert.equal(statusCode, 200, 'system thread remains readable by the requesting user');
-      assert.deepEqual(
-        body.activeInvocations,
-        [withUndeclaredCapability(slot)],
-        'fail-open may preserve the bare slot but must not expose another user lifecycle',
-      );
-    } finally {
-      clearCodexAppServerLifecycle(THREAD_ID, 'codex', foreignExecutionId);
-    }
+    app = await makeApp(deps);
+    const { statusCode, body } = await getQueue(app);
+    assert.equal(statusCode, 200, 'system thread remains readable by the requesting user');
+    assert.deepEqual(
+      body.activeInvocations,
+      [withUndeclaredCapability(slot)],
+      'fail-open may preserve the bare slot but must not expose another user lifecycle',
+    );
   });
 
   it('legacy fallback: when stores are not wired, activeInvocations comes from tracker (backward compat)', async () => {
@@ -301,115 +279,16 @@ describe('F194 Phase B — /queue canonical liveness regression', () => {
     const slot = { catId: 'codex', startedAt: Date.now() - 1_000 };
     const foreignExecutionId = 'inv-f254-legacy-fallback-foreign';
     const deps = buildDeps();
-    bindForeignTrackerLifecycle(deps, slot, foreignExecutionId);
+    bindForeignTrackerOwner(deps, slot, foreignExecutionId);
 
-    try {
-      app = await makeApp(deps);
-      const { statusCode, body } = await getQueue(app);
-      assert.equal(statusCode, 200, 'system thread remains readable by the requesting user');
-      assert.deepEqual(
-        body.activeInvocations,
-        [withUndeclaredCapability(slot)],
-        'legacy fallback may preserve the bare slot but must not expose another user lifecycle',
-      );
-    } finally {
-      clearCodexAppServerLifecycle(THREAD_ID, 'codex', foreignExecutionId);
-    }
-  });
-
-  it('F254 AC-D14a: active app-server lifecycle survives F5 through /queue hydration', async () => {
-    const slot = { catId: 'codex', startedAt: Date.now() - 1_000 };
-    const lifecycle = {
-      stage: 'active',
-      lastActivityAt: Date.now() - 500,
-      recoveryAttempt: 0,
-      threadId: 'codex-thread-1',
-      turnId: 'turn-1',
-      turnStartSent: true,
-      turnAccepted: true,
-      itemObserved: true,
-    };
-    recordCodexAppServerLifecycle({
-      threadId: THREAD_ID,
-      catId: 'codex',
-      invocationId: 'inv-f254-lifecycle',
-      lifecycle,
-    });
-    const deps = buildDeps();
-    deps.invocationTracker.getActiveSlots = mock.fn(() => [slot]);
-    deps.invocationTracker.getUserId = mock.fn(() => USER_ID);
-    deps.invocationTracker.getExecutionId = mock.fn(() => 'inv-f254-lifecycle');
-
-    try {
-      app = await makeApp(deps);
-      const { body } = await getQueue(app);
-      assert.deepEqual(body.activeInvocations, [
-        withUndeclaredCapability({ ...slot, executionId: 'inv-f254-lifecycle', appServerLifecycle: lifecycle }),
-      ]);
-    } finally {
-      clearCodexAppServerLifecycle(THREAD_ID, 'codex', 'inv-f254-lifecycle');
-    }
-  });
-
-  it('F254 AC-D14a: /queue keeps cleanup lifecycle only for the owning active execution', async () => {
-    const slot = { catId: 'codex', startedAt: Date.now() - 1_000 };
-    const ownerInvocationId = 'inv-f254-closing-owner';
-    let activeExecutionId = ownerInvocationId;
-    const deps = buildDeps();
-    deps.invocationTracker.getActiveSlots = mock.fn(() => [slot]);
-    deps.invocationTracker.getUserId = mock.fn(() => USER_ID);
-    deps.invocationTracker.getExecutionId = mock.fn(() => activeExecutionId);
-    const closing = {
-      stage: 'closing',
-      lastActivityAt: Date.now() - 100,
-      recoveryAttempt: 0,
-      threadId: 'codex-thread-closing',
-      turnId: 'turn-closing',
-      turnStartSent: true,
-      turnAccepted: true,
-      itemObserved: true,
-    };
-
-    recordCodexAppServerLifecycle({
-      threadId: THREAD_ID,
-      catId: 'codex',
-      invocationId: ownerInvocationId,
-      lifecycle: closing,
-    });
-
-    try {
-      app = await makeApp(deps);
-      const duringCleanup = await getQueue(app);
-      assert.deepEqual(
-        duringCleanup.body.activeInvocations,
-        [withUndeclaredCapability({ ...slot, executionId: ownerInvocationId, appServerLifecycle: closing })],
-        'F5 during bounded cleanup must hydrate the canonical closing snapshot',
-      );
-
-      const cleanupFailed = { ...closing, stage: 'closed', lastActivityAt: Date.now(), cleanupError: 'close failed' };
-      recordCodexAppServerLifecycle({
-        threadId: THREAD_ID,
-        catId: 'codex',
-        invocationId: ownerInvocationId,
-        lifecycle: cleanupFailed,
-      });
-      const afterCleanupFailure = await getQueue(app);
-      assert.deepEqual(
-        afterCleanupFailure.body.activeInvocations,
-        [withUndeclaredCapability({ ...slot, executionId: ownerInvocationId, appServerLifecycle: cleanupFailed })],
-        'cleanup failure remains attributable while the owning execution is still active',
-      );
-
-      activeExecutionId = 'inv-f254-replacement';
-      const afterReplacement = await getQueue(app);
-      assert.deepEqual(
-        afterReplacement.body.activeInvocations,
-        [withUndeclaredCapability({ ...slot, executionId: activeExecutionId })],
-        'a replacement execution must never inherit the previous execution lifecycle',
-      );
-    } finally {
-      clearCodexAppServerLifecycle(THREAD_ID, 'codex', ownerInvocationId);
-    }
+    app = await makeApp(deps);
+    const { statusCode, body } = await getQueue(app);
+    assert.equal(statusCode, 200, 'system thread remains readable by the requesting user');
+    assert.deepEqual(
+      body.activeInvocations,
+      [withUndeclaredCapability(slot)],
+      'legacy fallback may preserve the bare slot but must not expose another user lifecycle',
+    );
   });
 
   it('F254 AC-D14a: canonical parent→child liveness hydrates only the current execution owner', async () => {
@@ -465,24 +344,6 @@ describe('F194 Phase B — /queue canonical liveness regression', () => {
     ]);
     deps.invocationTracker.getUserId = mock.fn(() => trackerUserId);
     deps.invocationTracker.getExecutionId = mock.fn(() => activeExecutionId);
-    const closing = {
-      stage: 'closing',
-      lastActivityAt: now - 25,
-      recoveryAttempt: 0,
-      threadId: 'codex-thread-canonical',
-      turnId: 'turn-canonical',
-      turnStartSent: true,
-      turnAccepted: true,
-      itemObserved: true,
-    };
-
-    recordCodexAppServerLifecycle({
-      threadId: THREAD_ID,
-      catId: 'codex',
-      invocationId: parentExecutionId,
-      lifecycle: closing,
-    });
-
     const origNow = Date.now;
     Date.now = () => now;
     try {
@@ -495,7 +356,6 @@ describe('F194 Phase B — /queue canonical liveness regression', () => {
           executionId: parentExecutionId,
           turnInvocationId: childTurnId,
           activeRun,
-          appServerLifecycle: closing,
         }),
       ]);
 
@@ -524,14 +384,12 @@ describe('F194 Phase B — /queue canonical liveness regression', () => {
             startedAt: canonicalStartedAt,
             executionId: parentExecutionId,
             turnInvocationId: childTurnId,
-            appServerLifecycle: closing,
           }),
         ],
         'a tracker slot owned by another user must not replace the canonical lifecycle owner',
       );
     } finally {
       Date.now = origNow;
-      clearCodexAppServerLifecycle(THREAD_ID, 'codex', parentExecutionId);
     }
   });
 

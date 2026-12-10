@@ -915,6 +915,15 @@
     }
   },
   "chatMessage": {
+    "usage": {
+      "input": "输入 {0} tokens",
+      "output": "输出 {0} tokens",
+      "total": "合计 {0} tokens",
+      "cacheRead": "缓存读取 {0} tokens",
+      "cost": "费用 ${0}",
+      "estimatedCost": "估算费用 ${0}",
+      "duration": "耗时 {0}"
+    },
     "process": {
       "processCount": "过程 {0} 段",
       "sum": "工具调用 成功 {0} · ",

@@ -595,6 +595,15 @@
     }
   },
   "chatMessage": {
+    "usage": {
+      "input": "Input {0} tokens",
+      "output": "Output {0} tokens",
+      "total": "Total {0} tokens",
+      "cacheRead": "Cache read {0} tokens",
+      "cost": "Cost ${0}",
+      "estimatedCost": "Est. cost ${0}",
+      "duration": "Duration {0}"
+    },
     "process": {
       "processCount": "{0} process segments",
       "sum": "Tool calls: {0} succeeded · ",

@@ -4,7 +4,7 @@ let createScope;
 globalThis.windowsProviderTerminalFixture = (options) => createScope(options);
 const windowsHostUrl = new URL('../../dist/utils/windows-provider-host.js', import.meta.url);
 const unixHostUrl = new URL(
-  '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js',
+  '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js',
   import.meta.url,
 );
 const hostFixtureSource = [

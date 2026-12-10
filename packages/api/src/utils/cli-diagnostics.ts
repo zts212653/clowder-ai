@@ -375,6 +375,8 @@ export function buildCliDiagnosticContext(args: {
 export function buildCliDiagnostics(args: {
   rawText: string;
   debugRef: CliDiagnostics['debugRef'];
+  /** A fixed category accepted from a trusted native adapter, without provider text. */
+  classifiedReason?: CliErrorReasonCode;
   /** Harness-owned argv flags for this exact invocation; operator args must never enter this list. */
   managedArgvFlags?: readonly string[];
   /** F212 Phase D (AC-D3): CC structured result error message (errors[] / result fields from a
@@ -418,7 +420,7 @@ export function buildCliDiagnostics(args: {
   const classificationContext: CliErrorClassificationContext = {
     ...(args.managedArgvFlags ? { managedArgvFlags: args.managedArgvFlags } : {}),
   };
-  const reasonCode = classifyCliError(args.rawText, classificationContext);
+  const reasonCode = args.classifiedReason ?? classifyCliError(args.rawText, classificationContext);
   const additionalHomePaths = args.additionalHomePaths;
   const excerptRawText = args.safeExcerptRawText ?? args.rawText;
   const classifierSafeExcerpt = reasonCode

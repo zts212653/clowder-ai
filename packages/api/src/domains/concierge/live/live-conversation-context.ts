@@ -1,6 +1,6 @@
 import type { CatId } from '@cat-cafe/shared';
 import { deploymentDefaults } from '@cat-cafe/shared';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 import { type IMessageStore, isDelivered } from '../../cats/services/stores/ports/MessageStore.js';
 import { canViewMessage } from '../../cats/services/stores/visibility.js';
 import { liveFrontDeskFastGuidance } from '../live-front-desk.js';
@@ -70,7 +70,7 @@ export function liveRealtimePrompt(input: {
     .join('\n\n');
 }
 
-export function liveInitialItems(conversation: string): CodexAppServerJsonObject[] {
+export function liveInitialItems(conversation: string): JsonRecord[] {
   return [
     ...(conversation
       ? [

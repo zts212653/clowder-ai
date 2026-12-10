@@ -8174,6 +8174,48 @@ pdl:
                 size: s
               - text: t:wsTrace.timeline
     CHAT_FOOTER:
+      - type: text
+        variant: meta
+        when: "@usage"
+        text:
+          of: "@usage"
+          sep: " · "
+          item:
+            of: "@kind"
+            map:
+              input:
+                t: chatMessage.usage.input
+                args:
+                  - of: "@value"
+                    fmt: num
+              output:
+                t: chatMessage.usage.output
+                args:
+                  - of: "@value"
+                    fmt: num
+              total:
+                t: chatMessage.usage.total
+                args:
+                  - of: "@value"
+                    fmt: num
+              cacheRead:
+                t: chatMessage.usage.cacheRead
+                args:
+                  - of: "@value"
+                    fmt: num
+              cost:
+                t: chatMessage.usage.cost
+                args:
+                  - "@value"
+              estimatedCost:
+                t: chatMessage.usage.estimatedCost
+                args:
+                  - "@value"
+              duration:
+                t: chatMessage.usage.duration
+                args:
+                  - of: "@value"
+                    fmt: latency
       - type: view
         id: recovery.notice
         data: "@recovery"

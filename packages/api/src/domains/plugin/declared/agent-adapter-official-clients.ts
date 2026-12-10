@@ -1,5 +1,9 @@
 import type { CatConfig } from '@cat-cafe/shared';
-import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { agentAdapterSessionIdPatternSchema } from '@clowder-ai/agent-contract';
+import {
+  type SessionImplementationRef,
+  sessionImplementationKey,
+} from '../../cats/services/agents/session-contract/implementation-registry.js';
 import { parsePluginAgentRef } from '../../cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_BINDINGS } from '../bundled-plugin-definitions.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
@@ -22,7 +26,18 @@ export const codexAdapter = {
   packageName: '@clowder-ai/agent-codex',
 } as const;
 export const codexAdapterRef = 'plugin:official.agent-codex/codex';
+const codexAppServerId = 'codex-app-server';
+const codexAppServer = BUNDLED_AGENT_BINDINGS.find(
+  ({ pluginId }) => pluginId === codexAdapter.pluginId,
+)?.contributions.find(({ id }) => id === codexAppServerId);
+export const codexV2OAuthRoleRef =
+  codexAppServer?.legacyRefs?.[0] ?? 'plugin:' + codexAdapter.pluginId + '/' + codexAppServerId;
+export const codexAppServerClientId = codexAppServer?.clientId;
+export const codexAppServerSessionIdPattern = agentAdapterSessionIdPatternSchema
+  .optional()
+  .parse(codexAppServer?.sessionIdPattern);
 export const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' } as const;
+export const claudeV2CatalogRef = { pluginId: claudeAdapter.pluginId, contributionId: 'claude-sdk' } as const;
 export const claudeAdapterRef = `plugin:${claudeAdapter.pluginId}/${claudeAdapter.contributionId}` as const;
 export const openCodeAdapter = {
   pluginId: 'official.agent-opencode',
@@ -31,6 +46,7 @@ export const openCodeAdapter = {
   packageName: '@clowder-ai/agent-opencode',
   command: 'opencode',
 } as const;
+export const openCodeRunJsonAdapterRef = `plugin:${openCodeAdapter.pluginId}/opencode-run-json` as const;
 export const openCodeAdapterRef = `plugin:${openCodeAdapter.pluginId}/${openCodeAdapter.contributionId}` as const;
 export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
 export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;
@@ -55,35 +71,36 @@ export function resolveRuntimeMemberSessionRef(
   return officialAgentBindings.resolve(member, legacy, nested);
 }
 
+export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
+  const ref = resolveRuntimeMemberSessionRef(member);
+  return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), codexV2OAuthRoleRef);
+}
+
 export const officialNativeClients = [
   {
     ...kimiAdapter,
     catalogId: 'official.agent-kimi',
     packageName: '@clowder-ai/agent-kimi',
     command: 'kimi',
-    terminalCommand: '/usage',
   },
   {
     ...codexAdapter,
     command: 'codex',
-    terminalCommand: undefined,
   },
   {
     ...claudeAdapter,
     catalogId: 'official.agent-claude-code',
     packageName: '@clowder-ai/agent-claude-code',
     command: 'claude',
-    terminalCommand: undefined,
   },
   {
     ...agyAdapter,
     catalogId: 'official.agent-agy',
     packageName: '@clowder-ai/agent-agy',
     command: 'agy',
-    terminalCommand: undefined,
   },
-  { ...openCodeAdapter, terminalCommand: undefined },
-  { ...officialDshClient, terminalCommand: undefined },
+  openCodeAdapter,
+  officialDshClient,
 ] as const;
 
 /** A rejected native archive must never receive a role prompt through the portable Worker path. */

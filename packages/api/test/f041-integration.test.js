@@ -26,9 +26,7 @@ const {
   orchestrate,
 } = await import('../dist/config/capabilities/capability-orchestrator.js');
 
-const { resolveProviderMcpConfig } = await import(
-  '../dist/domains/cats/services/agents/providers/provider-mcp-config.js'
-);
+const { resolveProviderMcpConfig } = await import('./helpers/native-mcp-resolution.js');
 const { MCP_CALLBACK_ENV_KEYS } = await import('../dist/config/capabilities/mcp-constants.js');
 const callbackEnv = Object.fromEntries(MCP_CALLBACK_ENV_KEYS.map((key) => [key, `fixture-${key}`]));
 callbackEnv.CAT_CAFE_CAT_ID = 'gemini';

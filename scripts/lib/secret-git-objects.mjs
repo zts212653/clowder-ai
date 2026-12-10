@@ -12,6 +12,7 @@ export function secretGit(args, { cwd = process.cwd(), input } = {}) {
       maxBuffer: 64 * 1024 * 1024,
       timeout: 30_000,
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     });
   } catch {
     // Git errors can contain a credential in a path, message or authenticated URL.

@@ -42,10 +42,6 @@ before(async () => {
   ({ invokeSingleCat, prepareInvocationExecutionBinding } = await import(
     '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
   ));
-  const { _resetOpenCodeKnownModels } = await import(
-    '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
-  );
-  _resetOpenCodeKnownModels(new Set()); // No real CLI discovery in this invocation fixture.
   ({ ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js'));
   ({ resolveInvocationCapacitySnapshot } = await import(
     '../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js'

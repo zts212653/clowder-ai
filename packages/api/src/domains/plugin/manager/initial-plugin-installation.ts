@@ -3,8 +3,7 @@ import { dirname, join } from 'node:path';
 
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
-import type { PluginInventorySnapshot } from '../host-inventory/types.js';
-
+import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
 import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
@@ -99,6 +98,22 @@ async function initialRead<T>(read: () => Promise<T>, signal?: AbortSignal) {
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
+}
+
+/** Discovery can wait for startup without delaying listening or cancelling installation. */
+export function createInitialPluginWaiter(installation: Promise<'ready' | 'failed'>, timeoutMs = 15_000) {
+  let settled: 'ready' | 'failed' | undefined;
+  const result = installation.then(
+    (state) => (settled = state),
+    () => (settled = 'failed' as const),
+  );
+  return (signal: AbortSignal) => {
+    if (signal.aborted) return 'starting' as const;
+    if (settled) return settled;
+    return initialRead(() => result, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])).catch(
+      () => 'starting' as const,
+    );
+  };
 }
 
 export function parseInitialPluginSelection(value: unknown): InitialPluginSelection {
@@ -294,6 +309,19 @@ async function activateInstalled(options: InitialPluginInstallationOptions, plan
     }
   }
 }
+export function isBundledArchivePromotion(
+  entry: OfficialPluginCatalogEntry | undefined,
+  installed: PluginPackageRecord | undefined,
+) {
+  if (entry?.distribution !== 'bundled' || entry.pluginId !== installed?.pluginId) return false;
+  const source = installed.provenance;
+  return (
+    source?.packageName === entry.packageName &&
+    (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === entry.catalogId)) &&
+    (compareOfficialPluginVersions(entry.version, installed.version) ?? 0) > 0
+  );
+}
+
 async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   journal: Journal,
@@ -307,13 +335,7 @@ async function prepareWithBundledDefaults(
       const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
       const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
       const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
-      const source = installed?.provenance;
-      if (
-        installed &&
-        source?.packageName === entry.packageName &&
-        (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === entry.catalogId)) &&
-        (compareOfficialPluginVersions(entry.version, installed.version) ?? 0) > 0
-      ) {
+      if (isBundledArchivePromotion(entry, installed)) {
         options.signal?.throwIfAborted();
         await options.replaceBundledLocalArchive(entry, inventory).catch((error: unknown) => {
           options.signal?.throwIfAborted();

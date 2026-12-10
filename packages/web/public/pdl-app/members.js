@@ -80,6 +80,10 @@ function bindMembers() {
       read();
     });
   });
+  api.on('cat-cafe:plugin-operation-changed', function (event) {
+    if (!page || !event?.pluginId) return;
+    settleHold(Promise.resolve(pending).then(read));
+  });
   // A comma list on the member form (the @ names, the specialty tags) as its items.
   function splitList(text) {
     return String(text || '')
@@ -484,12 +488,18 @@ function bindMembers() {
     if (Array.isArray(row.memberCarriers) && row.memberCarriers.length) return row.memberCarriers;
     return row.memberCarrier ? [row.memberCarrier] : null;
   }
+  function pluginRuntimeActive(row) {
+    if (!row?.installed) return false;
+    const ref = row.acp?.agentProvider || (row.id.startsWith('plugin:') ? row.id : '');
+    const plugin = ref && S.plugins?.[ref.slice(7, ref.indexOf('/'))];
+    return !plugin || (plugin.installed && plugin.on);
+  }
   function matchingPluginRuntimesFor(clientId, carrier) {
     if (!meta || !Array.isArray(meta.runtimes)) return [];
     const strictFirstParty = meta.windowsPluginOnlyRouting && implicitPluginRef(clientId, carrier);
     return meta.runtimes.filter(function (row) {
       if (
-        !row.installed ||
+        !pluginRuntimeActive(row) ||
         !row.id.startsWith('plugin:') ||
         row.clientId !== clientId ||
         (strictFirstParty && row.pluginProtocolVersion === 1 && !row.isFirstParty) ||
@@ -532,6 +542,14 @@ function bindMembers() {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
     const pluginBound = !!f.acpAgentProvider;
+    if (
+      pluginBound &&
+      !meta.runtimes.some(
+        (row) =>
+          (row.id === f.acpAgentProvider || row.acp?.agentProvider === f.acpAgentProvider) && pluginRuntimeActive(row),
+      )
+    )
+      return null;
     // The official DSH adapter is the one binding whose catalog must match the member's own Desktop; every other
     // declarative plugin keeps its own `ref` catalog contract below.
     const dshBound = f.acpAgentProvider === 'plugin:official.agent-dsh/dsh';
@@ -1027,22 +1045,30 @@ function bindMembers() {
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
+        .filter((row) => !row.historicalOnly || (state.id && row.id === state.original.clientId))
         .map(function (c) {
           return { value: c.id, name: c.label, type: c.plugin ? 'plugin' : 'name', pluginName: c.plugin, why: '' };
         })
-        .concat({
-          value: 'dsh',
-          name: legacyDsh
-            ? 'DeepSeek Harness'
-            : desktop?.installed
-              ? dshClientName
-              : dshClientName + ' · ' + tc('common.status.notInstalled'),
-          type: 'name',
-          why: desktop?.installed || state.dshBinding || isDsh ? '' : tc('common.status.notInstalled'),
-        }),
-      via: (client ? client.carriers : []).map(function (c) {
-        return { value: c[0], name: c[0], type: 'name', why: '' };
-      }),
+        .concat(
+          !meta.windowsPluginOnlyRouting || desktop?.installed || (state.id && isDsh)
+            ? {
+                value: 'dsh',
+                name: legacyDsh
+                  ? 'DeepSeek Harness'
+                  : desktop?.installed
+                    ? dshClientName
+                    : dshClientName + ' · ' + tc('common.status.notInstalled'),
+                type: 'name',
+                why: desktop?.installed || state.dshBinding || isDsh ? '' : tc('common.status.notInstalled'),
+              }
+            : [],
+        ),
+      via: [
+        ...new Set([
+          ...(client?.carriers ?? []).map(([carrier]) => carrier),
+          ...(state.id && state.original.clientId === f.clientId ? [state.original.carrier] : []),
+        ]),
+      ].map((carrier) => ({ value: carrier, name: carrier, type: 'name', why: '' })),
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
@@ -1271,7 +1297,7 @@ function bindMembers() {
       const client = meta.clients.find(function (row) {
         return row.id === state.form.clientId;
       });
-      state.form.carrier = client.carriers[0][0];
+      state.form.carrier = client?.carriers[0]?.[0] ?? state.original.carrier;
       state.form.accountRef = '';
       state.form.cliEffort = '';
     }

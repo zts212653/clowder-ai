@@ -5,24 +5,30 @@ import './helpers/setup-cat-registry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-test('a local session operation sends selected account scope only to the native grant', async () => {
-  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
-  const instance = {
-    pluginId: ref.pluginId,
-    pluginInstanceId: 'worker',
-    packageDigest: 'digest',
-    lifecycleState: 'installed',
-    activationState: 'enabled',
-    runtimeState: 'healthy',
-    lifecycleRevision: 1,
+function localAdmission(instance) {
+  return {
+    instance,
+    packageRecord: {
+      pluginId: instance.pluginId,
+      packageDigest: instance.packageDigest,
+      packageState: 'installed',
+      provenance: { kind: 'local-archive' },
+    },
   };
+}
+
+test('a local session operation sends selected account scope only to the native transport', async () => {
+  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+  const { admission, declaration } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
+  const { id, clientId, carriers, protocolVersion } = declaration;
   const scope = { cwd: process.cwd(), invocationId: 'history', timeoutMs: 1000, account: { id: 'selected-account' } };
   const signal = new AbortController().signal;
   const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => ({ instance }) },
+    { readCurrentAuthority: async () => admission },
     {
-      agentAdapterV2: () => ({ ...ref, id: ref.contributionId, protocolVersion: 2, operations: ['listLocalSessions'] }),
+      agentAdapterV2: () => ({ id, clientId, carriers, protocolVersion, operations: ['listLocalSessions'] }),
       operationActivationSignal: () => signal,
       async invoke(_instance, action, params, context) {
         assert.equal(action, 'listLocalSessions');
@@ -31,56 +37,79 @@ test('a local session operation sends selected account scope only to the native 
         return context.nativeRuntime.localSessions.list(params.limit, context.signal);
       },
     },
-    undefined,
-    () => ({
-      createProvider: () => ({}),
-      grant(_signal, action, selection) {
-        assert.equal(action, 'listLocalSessions');
-        assert.deepEqual(selection, { catId: 'member', localSession: { ...scope, limit: 4 } });
-        return {
-          localSessions: {
-            async list(limit) {
-              assert.equal(limit, 4);
-              return { sessions: [], limited: false };
-            },
+    (_admission, _entry, invokeModule) => (action, params, signal, context) => {
+      assert.equal(action, 'listLocalSessions');
+      assert.deepEqual(context, {
+        action,
+        cwd: scope.cwd,
+        roleId: 'member',
+        localSession: { ...scope, limit: 4, forImport: undefined },
+      });
+      return invokeModule(action, params, signal, {
+        localSessions: {
+          async list(limit) {
+            assert.equal(limit, 4);
+            return { sessions: [], limited: false };
           },
-        };
-      },
-    }),
+          async inspect() {
+            assert.fail('Only the selected history operation may receive its port');
+          },
+        },
+      });
+    },
   );
   const registry = new SessionImplementationRegistry();
-  access.registerSession({ instance }, registry);
+  access.registerSession(admission, registry);
   const provider = registry.resolve(ref, { catId: 'member' });
   assert.deepEqual(await provider.listLocalSessions({ ...scope, limit: 4 }), { sessions: [], limited: false });
 });
 
-test('an enabled portable Worker registers without a native grant, while reserved native identities stay closed', () => {
+test('a local Worker registers without a native grant, while native plans need catalog provenance', () => {
   const ref = { pluginId: 'local.example-adapter', contributionId: 'example' };
   const lifetime = new AbortController();
-  const instance = { pluginId: ref.pluginId, pluginInstanceId: 'instance', packageDigest: 'digest' };
+  const instance = {
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'instance',
+    packageDigest: 'digest',
+    lifecycleState: 'installed',
+  };
   const registry = new SessionImplementationRegistry();
+  const declarations = new Map([
+    [
+      instance.pluginInstanceId,
+      {
+        id: ref.contributionId,
+        protocolVersion: 2,
+        operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
+      },
+    ],
+  ]);
   const access = createAgentAdapterV2Access(
     {},
     {
-      agentAdapterV2: () => ({ id: ref.contributionId, protocolVersion: 2 }),
+      agentAdapterV2: (instanceId) => declarations.get(instanceId),
       operationActivationSignal: () => lifetime.signal,
     },
   );
 
-  for (const pluginId of [
-    'local.agent-codex-app-server-candidate',
-    'local.agent-claude-code-sdk-candidate',
-    'local.agent-opencode-run-json-candidate',
-    'official.agent-kimi',
-    'official.agent-codex',
-    'official.agent-dsh',
-    'official.agent-agy',
-    'official.agent-claude-code',
+  for (const [catalogId, contributionId, pluginId = catalogId] of [
+    ['official.agent-codex', 'codex-app-server', 'local.agent-codex-app-server-candidate'],
+    ['official.agent-claude-code', 'claude-sdk', 'local.agent-claude-code-sdk-candidate'],
+    ['official.agent-opencode', 'opencode-run-json', 'local.agent-opencode-run-json-candidate'],
+    ['official.agent-kimi', 'kimi'],
+    ['official.agent-codex', 'codex'],
+    ['official.agent-dsh', 'dsh'],
+    ['official.agent-agy', 'agy'],
+    ['official.agent-claude-code', 'claude-code'],
   ]) {
-    assert.equal(access.registerSession({ instance: { ...instance, pluginId } }, registry), undefined);
-    assert.equal(registry.has({ ...ref, pluginId }), false);
+    const { declaration } = officialAgentArchiveFixture(catalogId, contributionId);
+    assert.ok(declaration.launchPlan?.length, contributionId);
+    declarations.set(pluginId, declaration);
+    const admission = localAdmission({ ...instance, pluginId, pluginInstanceId: pluginId });
+    assert.equal(access.registerSession(admission, registry), undefined);
+    assert.equal(registry.has({ pluginId, contributionId }), false);
   }
-  const unregister = access.registerSession({ instance }, registry);
+  const unregister = access.registerSession(localAdmission(instance), registry);
   assert.equal(registry.has(ref), true);
   unregister();
   assert.equal(registry.has(ref), false);
@@ -100,8 +129,9 @@ test('only an explicitly bound member sends portable session inputs without Host
   };
   const lifetime = new AbortController();
   const calls = [];
+  const admission = localAdmission(instance);
   const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => ({ instance }) },
+    { readCurrentAuthority: async () => admission },
     {
       agentAdapterV2: () => ({
         id: ref.contributionId,
@@ -123,7 +153,7 @@ test('only an explicitly bound member sends portable session inputs without Host
     },
   );
   const registry = new SessionImplementationRegistry();
-  access.registerSession({ instance }, registry);
+  access.registerSession(admission, registry);
   const open = {
     sessionId: 'worker-session',
     cwd: '/fixture',
@@ -316,8 +346,9 @@ test('activation can retry cleanup if a cancelled launch failed to retire its ch
 });
 
 test('a cached Codex member reads its current preparation after hot enable', (t) => {
-  const ref = { pluginId: 'local.agent-codex-app-server-candidate', contributionId: 'codex-app-server' };
-  const instance = { pluginId: ref.pluginId, pluginInstanceId: 'codex-instance', packageDigest: 'fixture-digest' };
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const { admission, declaration } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
+  const { id, clientId, carriers, protocolVersion } = declaration;
   const registry = new SessionImplementationRegistry();
   let enabled = false;
   const capture = async () => ({ model: 'astra' });
@@ -328,15 +359,17 @@ test('a cached Codex member reads its current preparation after hot enable', (t)
     {},
     {
       agentAdapterV2: () => ({
-        id: ref.contributionId,
-        protocolVersion: 2,
+        id,
+        clientId,
+        carriers,
+        protocolVersion,
         operations: ['openSession', 'startTurn', 'release'],
       }),
       operationActivationSignal: () => new AbortController().signal,
     },
     () => transport,
   );
-  t.after(access.registerSession({ instance }, registry));
+  t.after(access.registerSession(admission, registry));
   const provider = registry.resolve(ref, { catId: 'astra' });
   assert.equal(provider.captureInvocationOptions, undefined);
   enabled = true;
@@ -359,13 +392,14 @@ test('the Worker response deadline starts after Host turn preparation', async (t
     lifecycleRevision: 1,
   };
   const lifetime = new AbortController();
+  const admission = localAdmission(instance);
   let preparing = Promise.withResolvers();
   let prepared = Promise.withResolvers();
   const dispatched = Promise.withResolvers();
   let prepareCalls = 0;
   let workerCalls = 0;
   const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => ({ instance }) },
+    { readCurrentAuthority: async () => admission },
     {
       agentAdapterV2: () => ({
         id: ref.contributionId,
@@ -395,7 +429,7 @@ test('the Worker response deadline starts after Host turn preparation', async (t
       ),
   );
   const registry = new SessionImplementationRegistry();
-  t.after(access.registerSession({ instance }, registry));
+  t.after(access.registerSession(admission, registry));
   const provider = registry.resolve(ref, { catId: 'test-member' });
   await provider.openSession({ sessionId: 'session', cwd: '/fixture', instructions: 'member' }, lifetime.signal);
   const response = provider.startTurn(

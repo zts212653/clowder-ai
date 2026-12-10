@@ -3,39 +3,18 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { environmentFixture, nativeId, readReceipts } from './helpers/issue-1666-codex-environment-fixture.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
-
-const transportModule = import.meta.resolve(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js',
-);
-const hook = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
-    if (
-      resolved.url === transportModule &&
-      /\/agent-adapter-codex-app-server-transport\.js$/.test(context.parentURL ?? '')
-    ) {
-      const source = `export * from ${JSON.stringify(transportModule)}; export const resolveCodexExecutable = async () => process.execPath;`;
-      return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
-    }
-    return resolved;
-  },
-});
-const { createCodexAppServerTransport } = await import(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'
-);
-hook.deregister();
 
 test(
   'signed ordinary App Server preserves explicit planning and effective native settings',
@@ -82,18 +61,26 @@ test(
     await bundled.runtime.start('instance', { ...bundled.record, packageDigest, provenance });
 
     let launchError;
-    const transport = createCodexAppServerTransport()(admission, declaration, (action, params, signal, native) => {
-      const ports = projectAgentAdapterPorts(declaration, action, signal, native);
-      if (ports?.openProcess) {
-        const openProcess = ports.openProcess;
-        ports.openProcess = async (...args) =>
-          openProcess(...args).catch((error) => {
-            launchError = error;
-            throw error;
-          });
-      }
-      return bundled.runtime.invoke('instance', `codex-app-server.${action}`, params, { signal, nativeRuntime: ports });
-    });
+    const transport = createCodexAppServerTransport()(
+      admission,
+      declaration,
+      (action, params, signal, native) => {
+        const ports = projectAgentAdapterPorts(declaration, action, signal, native);
+        if (ports?.openProcess) {
+          const openProcess = ports.openProcess;
+          ports.openProcess = async (...args) =>
+            openProcess(...args).catch((error) => {
+              launchError = error;
+              throw error;
+            });
+        }
+        return bundled.runtime.invoke('instance', `codex-app-server.${action}`, params, {
+          signal,
+          nativeRuntime: ports,
+        });
+      },
+      bundled.root,
+    );
     assert.ok(transport);
     const { codexOrdinaryNativeProfile: profile } = await transport.captureInvocationOptionsFor(catId)({
       workingDirectory: f.cwd,
@@ -148,20 +135,7 @@ test(
         execution: { executionId: randomUUID(), invocationId, threadId, catId, userId: 'fixture' },
         dataDir: process.env.CAT_CAFE_DATA_DIR,
       });
-      const scope = {
-        ...realScope,
-        async take() {
-          const host = await realScope.take();
-          return {
-            ...host,
-            launch(plan) {
-              assert.equal(plan.command, process.execPath);
-              assert.equal(plan.args[0], 'app-server');
-              return host.launch({ ...plan, args: [f.fixture, ...plan.args] });
-            },
-          };
-        },
-      };
+      const scope = realScope;
       const context = {
         invocationId,
         cwd: f.cwd,

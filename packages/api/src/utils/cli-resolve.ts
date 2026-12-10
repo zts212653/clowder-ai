@@ -131,7 +131,7 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
   // #894: caller can skip this when PATH was already probed (e.g. client-detection
   // does its own `command -v`; repeating `which` is redundant + slower).
   if (!opts?.skipPathProbe) {
-    const pathHit = findOnPath(command);
+    const pathHit = resolveCliPathEntry(command);
     if (pathHit) {
       resolvedCache.set(command, pathHit);
       return pathHit;
@@ -199,7 +199,7 @@ function isExecutableFile(path: string): boolean {
 }
 
 /** Match PATH directory precedence without starting a shell or which/where. */
-function findOnPath(command: string): string | null {
+export function resolveCliPathEntry(command: string, { absoluteOnly = false } = {}): string | null {
   const hasPath = isAbsolute(command) || /[\\/]/.test(command);
   const searchPath = process.env.PATH ?? process.env.Path ?? (IS_WINDOWS ? '' : '/usr/bin:/bin');
   const directories = hasPath ? [''] : searchPath.split(delimiter);
@@ -208,9 +208,9 @@ function findOnPath(command: string): string | null {
       ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
       : [''];
   for (const directory of directories) {
-    const hits = extensions
-      .map((extension) => resolve(directory.replace(/^"|"$/g, ''), `${command}${extension}`))
-      .filter(isExecutableFile);
+    const path = directory.replace(/^"|"$/g, '');
+    if (absoluteOnly && !isAbsolute(path)) continue;
+    const hits = extensions.map((extension) => resolve(path, `${command}${extension}`)).filter(isExecutableFile);
     if (hits.length) return IS_WINDOWS ? selectWindowsPathEntry(hits) : hits[0];
   }
   return null;

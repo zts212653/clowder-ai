@@ -580,6 +580,56 @@ it.each([
   }
 });
 
+it('renders per-message usage only when the completed assistant response recorded it', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const reply = () => w.document.querySelector('[data-mid="reply-1"], [data-run="reply-1"]');
+    const metadata = {
+      provider: 'native-cli',
+      model: 'fixture-model',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 22,
+        totalTokens: 22,
+        cacheReadTokens: 14,
+        costUsd: 0.0004,
+        costEstimated: true,
+        durationMs: 0,
+      },
+    };
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: true, metadata };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: false };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).toContain(
+      '输入 0 tokens · 输出 22 tokens · 缓存读取 14 tokens · 估算费用 $0.0004 · 耗时 0ms',
+    );
+
+    for (const usage of [
+      { outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 1, outputTokens: 2, totalTokens: 9 },
+    ]) {
+      data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage } };
+      push();
+      await w.__settled();
+      expect(reply()?.textContent).toContain('输出 2 tokens · 合计 9 tokens');
+    }
+
+    data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage: {} } };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 2 tokens');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each([
   { label: 'missing from the catalog', status: 404, catalogMissing: true, missing: true },
   { label: 'removed between listing and loading', status: 404, catalogMissing: false, missing: true },

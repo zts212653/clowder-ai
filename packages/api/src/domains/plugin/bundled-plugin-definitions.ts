@@ -22,9 +22,19 @@ interface BundledAgentArchiveInput {
       readonly id: string;
       readonly clientId: string;
       readonly carriers: readonly string[];
+      readonly sessionIdPattern?: string;
       readonly legacyRefs?: readonly string[];
       readonly implicitBinding?: boolean;
+      readonly legacyAcp?: unknown;
+      readonly nativeControls?: { readonly source: string };
       readonly catalogProbe?: unknown;
+      readonly catalogConfigInputs?: readonly { readonly path: string; readonly projection?: unknown }[];
+      readonly launchPlan?: readonly {
+        readonly id: string;
+        readonly action: string;
+        readonly executable: { readonly source: string; readonly nativeInput?: unknown };
+        readonly requiresNativeProfile?: boolean;
+      }[];
       readonly capabilities?: Readonly<Record<string, unknown>>;
     }[];
   };

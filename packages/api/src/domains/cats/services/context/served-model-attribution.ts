@@ -12,7 +12,7 @@
  * honest unknown is not evidence of substitution (F319 R4).
  */
 
-import { servedModelMatchesRequest } from '../agents/providers/codex-served-model.js';
+import { servedModelMatchesRequest } from '../agents/session-contract/served-model.js';
 import type { StoredMessage } from '../stores/ports/MessageStore.js';
 
 type AttributableMessage = Pick<StoredMessage, 'catId' | 'metadata'>;

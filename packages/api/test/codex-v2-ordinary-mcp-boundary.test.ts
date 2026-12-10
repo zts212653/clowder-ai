@@ -3,64 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { projectNodeReplMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
-import { projectLegacyCodexNodeRepl } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.js';
-import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-mcp.js';
-
-test('recognized ambient names stay suppressed, with only the four separately approved Node REPL tools', () => {
-  const node = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
-  const memory = { name: 'magpie-memory', commandAndArgsOnly: true };
-  const disabled = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
-  const definitions = [node, memory];
-  assert.deepEqual(projectNodeReplMcp(false, definitions), { inventory: [], disabled });
-  assert.deepEqual(projectNodeReplMcp(true, definitions), {
-    inventory: [{ name: 'node_repl', toolNames: ['js', 'js_add_node_module_dir', 'js_reset', 'turn_ended'] }],
-    disabled: disabled.filter((name) => name !== 'node_repl'),
-  });
-  for (const invalid of [
-    [{ ...node, verifiedDesktopNodeRepl: false }],
-    [{ ...node, name: 'codex/node_repl' }],
-    [...definitions, { name: 'other-mcp', commandAndArgsOnly: true }],
-    [node, { ...memory, commandAndArgsOnly: false }],
-  ]) {
-    assert.equal(projectNodeReplMcp(true, invalid), undefined);
-  }
-});
-
-test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
-  const credential = 'fixture-private-host-token';
-  const launch = projectCodexV2OrdinaryHttpMcp(
-    {
-      'cat-cafe-collab': {
-        url: 'http://127.0.0.1:8080/mcp/collab',
-        enabled: true,
-        http_headers: { 'x-invocation-id': 'fixture-invocation', 'x-callback-token': credential },
-        default_tools_approval_mode: 'approve',
-      },
-      'cat-cafe': { command: 'echo', args: ['disabled'], enabled: false },
-    },
-    ['EXISTING_EXCLUSION'],
-  );
-  assert.ok(!JSON.stringify(launch.config).includes(credential));
-  assert.deepEqual(launch.config.mcp_servers['cat-cafe-collab'], {
-    url: 'http://127.0.0.1:8080/mcp/collab',
-    enabled: true,
-    env_http_headers: {
-      'x-invocation-id': 'CLOWDER_CODEX_V2_MCP_HEADER_0',
-      'x-callback-token': 'CLOWDER_CODEX_V2_MCP_HEADER_1',
-    },
-    default_tools_approval_mode: 'approve',
-  });
-  assert.deepEqual(launch.env, {
-    CLOWDER_CODEX_V2_MCP_HEADER_0: 'fixture-invocation',
-    CLOWDER_CODEX_V2_MCP_HEADER_1: credential,
-  });
-  assert.deepEqual(launch.config.shell_environment_policy.exclude, [
-    'EXISTING_EXCLUSION',
-    'CLOWDER_CODEX_V2_MCP_HEADER_0',
-    'CLOWDER_CODEX_V2_MCP_HEADER_1',
-  ]);
-});
+import { admitCodexNativeRepl } from '../src/config/codex-native-repl-admission.js';
 
 test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GUIDs while rejecting spoofed commands', async () => {
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
@@ -88,11 +31,10 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
     for (const pipeId of ['840c51a8-2ebb-4b10-947e-6481771da786', '174a4696-4213-42e1-9f4a-62c026173a2d']) {
       writeFileSync(join(codexDir, 'config.toml'), desktopConfig.replace('PIPE_ID', pipeId), 'utf8');
       const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-      const result = projectNodeReplMcp(false, projection.nativeMcpDefinitions);
-      assert.deepEqual(result, {
-        inventory: [],
-        disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
-      });
+      assert.equal(
+        projection.nativeMcpDefinitions.find((item) => item.name === 'node_repl')?.verifiedDesktopNodeRepl,
+        true,
+      );
     }
 
     writeFileSync(
@@ -101,22 +43,13 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
       'utf8',
     );
     const spoofed = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-    assert.equal(projectNodeReplMcp(false, spoofed.nativeMcpDefinitions), undefined);
+    assert.notEqual(
+      spoofed.nativeMcpDefinitions.find((item) => item.name === 'node_repl')?.verifiedDesktopNodeRepl,
+      true,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('refuses a materialization that needs to hand a private stdio environment or unowned env to the package', () => {
-  assert.throws(() =>
-    projectCodexV2OrdinaryHttpMcp({ external: { command: 'external-child', env: { SECRET: 'private' } } }, []),
-  );
-  assert.throws(() =>
-    projectCodexV2OrdinaryHttpMcp(
-      { external: { url: 'https://example.invalid', env_http_headers: { authorization: 'OPENAI_API_KEY' } } },
-      [],
-    ),
-  );
 });
 
 test(
@@ -149,7 +82,7 @@ test(
       ].map((name) => [name, 'fixture']),
     );
     await assert.rejects(
-      projectLegacyCodexNodeRepl(
+      admitCodexNativeRepl(
         {
           name: 'node_repl',
           capabilityId: 'node_repl',
@@ -161,6 +94,7 @@ test(
           env,
         },
         root,
+        join(root, 'signed-node-repl-helper.mjs'),
       ),
       /executable is outside its approved source/,
     );
@@ -175,9 +109,7 @@ async function ordinaryPluginFixture(t, fault = '') {
     '../src/config/native-accounts/codex-ordinary-native-profile.js'
   );
   const { resolveManagedMcpEntrypoint } = await import('../src/config/capabilities/managed-mcp-config.js');
-  const { planOrdinaryCodexProcess } = await import(
-    '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
-  );
+  const { planOrdinaryCodexProcess } = await import('../src/config/native-accounts/codex-ordinary-launch.js');
   const { invocationPluginMcpIssues, withInvocationPluginMcpView } = await import(
     '../src/config/capabilities/invocation-plugin-mcp-view.js'
   );
@@ -315,26 +247,27 @@ async function ordinaryPluginFixture(t, fault = '') {
 
 test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps callback headers outside argv and shell', async (t) => {
   const fixture = await ordinaryPluginFixture(t);
-  const { codexConfigObjectFromArgs } = await import(
-    '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
-  );
+  const { signedCodexAppServerArgs } = await import('./helpers/declared-codex-exec.js');
   const { launch, issues } = await fixture.plan();
   assert.deepEqual(issues, []);
   assert.deepEqual(launch.mcpPolicy, [
-    { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
-    { name: fixture.name, approvalMode: 'approve', toolNames: ['fixture_tool'] },
+    { name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true },
+    { name: fixture.name, approvalMode: 'approve', scopedGateway: true },
   ]);
   assert.equal(
     fixture.calls.filter(({ path, method }) => path === fixture.sharedHttpPath && method === 'tools/list').length,
     1,
   );
-  const config = codexConfigObjectFromArgs(launch.args);
+  const launchEnv = { ...launch.env };
+  const launchArgs: string[] = await signedCodexAppServerArgs(t, launch, launchEnv);
+  const { codexConfigObjectFromArgs } = await import('./helpers/codex-config-args.js');
+  const config = codexConfigObjectFromArgs(launchArgs);
   const server = config.mcp_servers[fixture.name];
   assert.equal(server.url, fixture.origin + fixture.sharedHttpPath);
   const credentialEnv = server.env_http_headers['x-callback-token'];
-  assert.equal(launch.env[credentialEnv], fixture.callbackToken);
+  assert.equal(launchEnv[credentialEnv], fixture.callbackToken);
   assert.ok(config.shell_environment_policy.exclude.includes(credentialEnv));
-  assert.ok(!JSON.stringify(launch.args).includes(fixture.callbackToken));
+  assert.ok(!JSON.stringify(launchArgs).includes(fixture.callbackToken));
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
   const client = new Client({ name: 'fixture-call', version: '1' });
@@ -343,7 +276,7 @@ test('ordinary Codex admits invocation-approved plugin HTTP tools once and keeps
     new StreamableHTTPClientTransport(new URL(server.url), {
       requestInit: {
         headers: Object.fromEntries(
-          Object.entries(server.env_http_headers).map(([header, env]) => [header, launch.env[env]]),
+          Object.entries(server.env_http_headers).map(([header, env]) => [header, launchEnv[env]]),
         ),
       },
     }),
@@ -357,14 +290,12 @@ test('optional plugin inventory failures disable only that plugin while the memb
   for (const fault of ['401', '500', 'unreachable', 'empty', 'schema', 'internal', 'pagination', 'timeout']) {
     await t.test(fault, async (t) => {
       const fixture = await ordinaryPluginFixture(t, fault);
-      const { codexConfigObjectFromArgs } = await import(
-        '../src/domains/cats/services/agents/providers/codex-config-overrides.js'
-      );
+      const { signedCodexAppServerArgs } = await import('./helpers/declared-codex-exec.js');
+      const { codexConfigObjectFromArgs } = await import('./helpers/codex-config-args.js');
       const { launch, issues } = await fixture.plan();
-      assert.deepEqual(launch.mcpPolicy, [
-        { name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: ['member_tool'] },
-      ]);
-      assert.deepEqual(codexConfigObjectFromArgs(launch.args).mcp_servers[fixture.name], {
+      assert.deepEqual(launch.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
+      const disabledArgs: string[] = await signedCodexAppServerArgs(t, launch);
+      assert.deepEqual(codexConfigObjectFromArgs(disabledArgs).mcp_servers[fixture.name], {
         command: 'echo',
         args: ['disabled-shim'],
         enabled: false,
