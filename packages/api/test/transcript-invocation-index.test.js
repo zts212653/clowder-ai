@@ -392,3 +392,31 @@ test('a first page pins the unfinished runs ahead of the chronology and keeps th
   const page = await scanLatestInvocations(input, { kind: 'list', limit: 2 }, diagnostics);
   assert.equal(page.total > 0, true);
 });
+
+test('a cached sealed session list still preserves pinned running runs on warm reads', async (t) => {
+  const { directory } = await fixture(t);
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    join(directory, 'events.jsonl'),
+    jsonl([
+      event('running-old', 0, { type: 'user' }, 1000),
+      event('running-old', 1, { type: 'assistant', content: 'still running' }, 1001),
+      event('done-mid', 2, { type: 'done' }, 2000),
+      event('done-new', 3, { type: 'done' }, 3000),
+    ]),
+  );
+  const cold = await reader.list([sealed], 2);
+  assert.deepEqual(
+    cold.invocations.map((r) => r.invocationId),
+    ['running-old', 'done-new'],
+  );
+  const warm = await reader.list([sealed], 2);
+  assert.deepEqual(
+    warm.invocations.map((r) => r.invocationId),
+    ['running-old', 'done-new'],
+  );
+});

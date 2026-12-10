@@ -39,6 +39,7 @@ export class TranscriptInvocationReader {
       fingerprint: string;
       invocations: InvocationTrajectorySummary[];
       total: number;
+      pinned?: InvocationTrajectorySummary[];
     }
   >();
 
@@ -58,7 +59,11 @@ export class TranscriptInvocationReader {
     signal?.throwIfAborted();
     const snapshots = new Map<string, TranscriptEvent[]>();
     const inputs: SessionIndexInput[] = [];
-    const cached: Array<{ invocations: InvocationTrajectorySummary[]; total: number }> = [];
+    const cached: Array<{
+      invocations: InvocationTrajectorySummary[];
+      total: number;
+      pinned?: InvocationTrajectorySummary[];
+    }> = [];
     const fingerprints = new Map<string, { key: string; value: string }>();
     for (const session of sessions) {
       signal?.throwIfAborted();
@@ -141,6 +146,7 @@ export class TranscriptInvocationReader {
         fingerprint: fingerprint.value,
         invocations: page.invocations,
         total: page.total,
+        ...(page.pinned?.length ? { pinned: page.pinned } : {}),
       });
       if (this.sealedLists.size > 128) {
         const oldest = this.sealedLists.keys().next();
@@ -154,6 +160,9 @@ export class TranscriptInvocationReader {
         a.sessionId.localeCompare(b.sessionId);
       for (const page of cached) {
         result.total += page.total;
+        if (!query.before && page.pinned?.length) {
+          (result.pinned ??= []).push(...page.pinned);
+        }
         const last = result.invocations.at(-1);
         if (
           result.invocations.length === query.limit &&

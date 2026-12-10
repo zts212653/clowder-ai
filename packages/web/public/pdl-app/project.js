@@ -1031,11 +1031,21 @@ function bindProject() {
   VM.cafeWsOps = function () {
     return ownerFailed('ops') ? { load: 'error' } : projectOps().cafeWsOps;
   };
+  const replayStreamViews = new WeakMap();
   VM.theater = function () {
     if (!projectData('replay')) return ownerFailed('replay') ? { load: 'error' } : null;
     const m = replayModels().theater;
     if (!m) return null;
-    return Object.assign({}, m, { items: m.items.map(chatMessageVM) });
+    return Object.assign({}, m, {
+      items: m.items.map(function (item) {
+        let value = replayStreamViews.get(item);
+        if (!value) {
+          value = chatMessageVM(item);
+          replayStreamViews.set(item, value);
+        }
+        return value;
+      }),
+    });
   };
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };

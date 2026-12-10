@@ -1858,6 +1858,7 @@ async function initializeApi(
             startHostPublication();
           }
         : undefined,
+      3_000,
     );
   }
 

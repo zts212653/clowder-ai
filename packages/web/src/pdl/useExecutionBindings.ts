@@ -75,12 +75,25 @@ export function useExecutionBindings(
       threadId = data.threadId;
     const prefix = '/api/threads/' + encodeURIComponent(threadId);
     const load = async () => {
+      let sessionsSettled = false;
+      let invocationsSettled = false;
+      let sessionsFailed = false;
+      let invocationsFailed = false;
       void request<{ sessions: SessionSummary[] }>(prefix + '/sessions', { signal: abort.signal }).then(
         ({ sessions }) => {
+          sessionsSettled = true;
           if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, load: '', sessions }));
         },
         () => {
-          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, load: 'error' }));
+          sessionsSettled = true;
+          sessionsFailed = true;
+          if (!abort.signal.aborted) {
+            setRead((current) => ({
+              ...current,
+              threadId,
+              load: invocationsSettled ? (invocationsFailed ? 'error' : '') : current.load,
+            }));
+          }
         },
       );
       await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
@@ -88,9 +101,17 @@ export function useExecutionBindings(
         { signal: abort.signal },
       ).then(
         ({ invocations, nextCursor }) => {
-          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, runs: invocations, nextCursor }));
+          invocationsSettled = true;
+          if (!abort.signal.aborted)
+            setRead((current) => ({ ...current, threadId, load: '', runs: invocations, nextCursor }));
         },
-        () => {},
+        () => {
+          invocationsSettled = true;
+          invocationsFailed = true;
+          if (!abort.signal.aborted && sessionsSettled && sessionsFailed) {
+            setRead((current) => ({ ...current, threadId, load: 'error' }));
+          }
+        },
       );
     };
     const loadExternal = async () => {

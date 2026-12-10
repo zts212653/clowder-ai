@@ -396,12 +396,10 @@ const PK = 'pk:';
 const SEG = {};   /* 段键 → 上一次画出来的 HTML（不含标记）：这一段有没有变 */
 const SHELL = { key: null, el: null, ov: '' };   /* 外壳：容器树的键、根元素、上一次画的浮层 */
 function tickless(html) { return typeof html === 'string' ? html.replace(/(<[^>]* data-tick="[^"]*"[^>]*>)[^<]*/g, '$1') : html; }
-function segHtml(nodes) { return nodes.map(function (n) {
+function segHtml(nodes) { return tickless(nodes.map(function (n) {
   if (n.nodeType !== 1) return n.nodeType === 3 ? n.textContent : '';
-  /* 已登记的计时文字由节拍更新，不使整段内容过期；实际节点和显示值不动。 */
-  if (n.querySelector('[data-tick]')) { n = n.cloneNode(true); n.querySelectorAll('[data-tick]').forEach(function (t) { t.textContent = ''; }); }
   return n.outerHTML;
-}).join(''); }
+}).join('')); }
 /* 按标记注释把一层的孩子切成几段：{ key, mark, nodes }，nodes 不含标记本身 */
 function groupsOf(el, prefix = PK, span) {
   const out = []; let cur = null;
@@ -1029,7 +1027,7 @@ function navCapture() {
     const lc = el.dataset.lc, tab = lc && navTabOf(lc);
     if (hidden && !el._covered) {
       el._sc = layerScroll(el);
-      if (lc && navKeeps(lc)) el._v = layerVer(el);
+      if (lc && !tab && navKeeps(lc)) el._v = layerVer(el);
       el._covered = true;
     }
     ids.forEach(function (id) {
@@ -1044,12 +1042,20 @@ function navCapture() {
 }
 /* 一层的版本：画出它时的 HTML，里面的可复用节点（消息、孤岛）只留壳——它们各自有版本、自己局部更新（节点复用）；
    层的版本只看它们以外的部分（筛选、查询、选中这类界面状态），也不含输入框里的字。切走时没重画就改了的界面状态，回来时版本不同 = 过期 */
-function layerVer(el) { const c = el.cloneNode(true); c.querySelectorAll(REUSE_SEL).forEach(function (n) { n.replaceChildren(); }); c.querySelectorAll('textarea').forEach(function (n) { n.textContent = ''; }); c.querySelectorAll('input').forEach(function (n) { n.removeAttribute('value'); });
-  /* 运行时的打扮不算版本：锚点名、刻度的“在视口里”、复制后的一闪、折叠量出来的记号都是画完之后加上去的，
-     留着的层带着它们、刚画出来的一版还没有——不剥掉的话，切走再回来会被当成“界面状态变了”，换掉整个层 */
-  [c].concat(Array.prototype.slice.call(c.querySelectorAll('*'))).forEach(function (n) { n.removeAttribute('data-aname'); n.removeAttribute('data-vis'); n.removeAttribute('data-copied'); n.removeAttribute('data-foldable'); if (n.classList && n.classList.contains('arrive')) n.classList.remove('arrive'); });
-  c.querySelectorAll('[data-tick]').forEach(function (n) { n.textContent = ''; });   /* 会走的字（节拍钟每拍写一次，core.js tickSync）不是界面状态 */
-  return c.outerHTML; }   /* 输入框里的东西是用户的，节点本身就是它的来源（留着的节点原样带着） */
+function layerVerClone(n) {
+  if (n.nodeType === 3) return document.createTextNode(n.textContent);
+  if (n.nodeType !== 1) return null;
+  const c = n.cloneNode(false);
+  c.removeAttribute('data-aname'); c.removeAttribute('data-vis'); c.removeAttribute('data-copied'); c.removeAttribute('data-foldable');
+  if (c.classList && c.classList.contains('arrive')) c.classList.remove('arrive');
+  if (c.tagName === 'TEXTAREA') { c.textContent = ''; return c; }
+  if (c.tagName === 'INPUT') { c.removeAttribute('value'); return c; }
+  if (c.hasAttribute('data-tick')) { c.textContent = ''; return c; }
+  if (n.matches(REUSE_SEL)) return c;
+  for (let k = n.firstChild; k; k = k.nextSibling) { const kc = layerVerClone(k); if (kc) c.appendChild(kc); }
+  return c;
+}
+function layerVer(el) { return layerVerClone(el).outerHTML; }   /* 输入框里的东西是用户的，节点本身就是它的来源（留着的节点原样带着） */
 /* 画之后：占位换成缓存的节点（盖住：隐藏 + inert）；重新露出来的层（缓存的节点是被盖住的）没过期就换回缓存的节点、过期就留着刚画的，
    都回到被盖住时的滚动位置；新出现的层从头开始。返回一个在恢复完通常的滚动位置之后执行的函数 */
 function navPlace(isFresh) {

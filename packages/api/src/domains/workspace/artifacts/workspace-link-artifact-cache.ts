@@ -1,5 +1,5 @@
-const CACHE_TTL_MS = 7_500;
-const CACHE_LIMIT = 512;
+const CACHE_TTL_MS = 30_000;
+const CACHE_LIMIT = 2_048;
 
 type WorkspaceLinkResolution = { locator: { worktreeId: string; path: string }; mime: string; physicalPath: string };
 

@@ -496,7 +496,7 @@ function ChatBinding({
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
   const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
-  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 30;
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
   const clipped = exportMids === undefined && history.messages.length > windowSize;
   const viewportMessages = useMemo(
     () => (clipped ? history.messages.slice(-windowSize) : history.messages),
@@ -504,7 +504,7 @@ function ChatBinding({
   );
   const loadEarlier = useCallback(() => {
     if (!clipped) return history.loadEarlier();
-    setMessageWindow({ id: threadId, count: windowSize + 30 });
+    setMessageWindow({ id: threadId, count: windowSize + 20 });
     return Promise.resolve(true);
   }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(

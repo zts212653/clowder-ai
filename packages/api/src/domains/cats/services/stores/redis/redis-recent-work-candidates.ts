@@ -22,13 +22,21 @@ if ARGV[6] and ARGV[6] ~= '' then
   scopedThreads = {}
   for _, threadId in ipairs(cjson.decode(ARGV[6])) do scopedThreads[threadId] = true end
 end
+local function isDeliverableTarget(target)
+  if target:find('#', 1, true) then return false end
+  if target:find('^/api/workspace/file/') then
+    return not target:find(':%d+$') and not target:find(':%d+[&#]')
+  end
+  if target:find('?', 1, true) or target:find(':%d+$') then return false end
+  if target:find('^[Ff][Ii][Ll][Ee]://') then return true end
+  local prefix = target:sub(1, 10):gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end)
+  return prefix:find('^%a:[/\\]') ~= nil or prefix:find('^[/\\][^/\\]') ~= nil
+end
 local function hasWorkLink(content)
   if not content:find('](', 1, true) then return false end
   if content:find('![', 1, true) then return true end
   for target in content:gmatch('%]%(%s*<?([^%s>%)]+)') do
-    if target:find('^[Ff][Ii][Ll][Ee]://') then return true end
-    local prefix = target:sub(1, 10):gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end)
-    if prefix:find('^%a:[/\\]') or prefix:find('^[/\\][^/\\]') then return true end
+    if isDeliverableTarget(target) then return true end
   end
   return false
 end
@@ -242,7 +250,7 @@ export class RedisRecentWorkCandidates {
   ) {
     // Queue individual slices so owners take turns and interactive Redis commands get a gap between slices.
     const next = this.sliceTail.then(async () => {
-      await wait(20, undefined, { ref: false });
+      await wait(4, undefined, { ref: false });
       return (await this.redis.eval(
         READ_CANDIDATES,
         2,

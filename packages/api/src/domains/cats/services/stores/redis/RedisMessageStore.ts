@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
+import { setImmediate as nextEventLoopTurn, setTimeout as waitTimer } from 'node:timers/promises';
 import { recoveryRedis } from '../../../../../infrastructure/recovery/recovery-redis.js';
 import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import {
@@ -3569,7 +3569,7 @@ export class RedisMessageStore {
     visibilityFilter: (msg: StoredMessage) => boolean = isDelivered,
     evidenceOnly = false,
   ): Promise<StoredMessage[]> {
-    const CHUNK = Math.max(n, 50);
+    const CHUNK = evidenceOnly ? 50 : Math.max(n, 50);
     const result: StoredMessage[] = []; // Collects in desc order (newest first)
     let offset = 0;
 
@@ -4638,7 +4638,7 @@ return 1`,
         // Large historical fields retain their full semantics. Yield between rows so a page of traces
         // does not monopolize the event loop until the entire batch has been decoded.
         if (performance.now() - sliceStarted >= 8) {
-          await nextEventLoopTurn();
+          await (options?.evidenceOnly ? waitTimer(0, undefined, { ref: false }) : nextEventLoopTurn());
           sliceStarted = performance.now();
         }
         if (

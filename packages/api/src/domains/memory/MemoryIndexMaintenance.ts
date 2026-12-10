@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { setImmediate as yieldToIo, setTimeout as yieldBackgroundTurn } from 'node:timers/promises';
 import { writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
 import type { MemoryIndexThreadRecall, MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { writeThreadRecallSuppression } from '@clowder-ai/plugin-memory-contract/thread-recall-writes';
@@ -215,7 +215,7 @@ export class MemoryIndexMaintenance {
     const anchors = new Set(threads.map((thread) => `thread-${thread.id}`));
     report('thread-summaries', 40);
     for (const thread of threads) {
-      await yieldToIo(undefined, { signal });
+      await yieldBackgroundTurn(2, undefined, { ref: false, signal });
       const suppressed = [...this.suppressedMessageIds(thread.id)].sort();
       const item = await this.buildThreadEvidenceItem(thread, new Set(suppressed));
       signal?.throwIfAborted();
@@ -236,7 +236,7 @@ export class MemoryIndexMaintenance {
     report('transcript-backfill', 62);
     if (this.transcriptDataDir) {
       for (const thread of threads) {
-        await yieldToIo(undefined, { signal });
+        await yieldBackgroundTurn(2, undefined, { ref: false, signal });
         await this.backfillPassagesFromTranscript(thread.id, signal);
       }
     }
@@ -844,7 +844,7 @@ export class MemoryIndexMaintenance {
     if (!this.messageListFn) return;
     const db = this.store.getDb();
     for (const thread of threads) {
-      await yieldToIo(undefined, { signal });
+      await yieldBackgroundTurn(2, undefined, { ref: false, signal });
       let messages: StoredMessageSnapshot[];
       try {
         messages = await this.messageListFn(thread.id, 2000);
@@ -957,7 +957,9 @@ export class MemoryIndexMaintenance {
             input: createReadStream(eventsPath, { encoding: 'utf-8', signal }),
             crlfDelay: Infinity,
           });
+          let lineCount = 0;
           for await (const line of lines) {
+            if (++lineCount % 500 === 0) await yieldToIo(undefined, { signal });
             if (!line.trim()) continue;
             try {
               const evt = JSON.parse(line);

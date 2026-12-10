@@ -12,6 +12,7 @@ export function registerThreadIndexCatchUp(
   builder: IIndexBuilder,
   catchUpVectors: () => void | Promise<unknown> = () => builder.startPassageEmbeddingWarmup(),
   prepareDocuments?: (signal: AbortSignal) => Promise<void>,
+  initialDelayMs = 0,
 ): void {
   const controller = new AbortController();
   let scheduled: ReturnType<typeof setTimeout> | undefined;
@@ -53,7 +54,7 @@ export function registerThreadIndexCatchUp(
 
   app.addHook('onListen', async () => {
     app.log.info('[api] F102: serving persisted thread index; scheduling background catch-up');
-    scheduled = setTimeout(start, 0);
+    scheduled = setTimeout(start, initialDelayMs);
     scheduled.unref();
   });
   app.addHook('onClose', async () => {

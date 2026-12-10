@@ -67,7 +67,12 @@ export interface InvocationIndexResponse {
   total: number;
   pages: IndexedInvocationPage[];
   diagnostics: InvocationIndexDiagnostics;
-  sealedLists?: { sessionId: string; invocations: InvocationTrajectorySummary[]; total: number }[];
+  sealedLists?: {
+    sessionId: string;
+    invocations: InvocationTrajectorySummary[];
+    total: number;
+    pinned?: InvocationTrajectorySummary[];
+  }[];
   /** Runs without a terminal state, returned ahead of the chronological page. */
   pinned?: InvocationTrajectorySummary[];
   filesTouched: TranscriptFileTouch[];
