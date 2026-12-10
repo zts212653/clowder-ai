@@ -32,6 +32,18 @@ function collectLatest(
   output: InvocationIndexResponse,
 ): void {
   output.total += (db.prepare('SELECT COUNT(*) AS count FROM summaries').get() as { count: number }).count;
+  // A first page pins the runs that have not reached a terminal state, so a reader
+  // finds the current execution before older history without expanding anything.
+  // Older pages stay purely chronological: the pinned block belongs to page one.
+  if (!before) {
+    const running = db
+      .prepare(
+        `SELECT projection FROM summaries WHERE json_extract(projection, '$.status') = 'running'
+         ORDER BY started_at DESC LIMIT ?`,
+      )
+      .iterate(limit) as Iterable<{ projection: string }>;
+    for (const row of running) (output.pinned ??= []).push(JSON.parse(row.projection) as InvocationTrajectorySummary);
+  }
   const rows = before
     ? db
         .prepare('SELECT projection FROM summaries WHERE started_at <= ? ORDER BY started_at DESC')
@@ -286,6 +298,7 @@ export async function readTranscriptInvocationIndex(request: InvocationIndexRequ
       });
     }
     output.pages.push(...result.pages);
+    if (result.pinned) (output.pinned ??= []).push(...result.pinned);
     output.filesTouched.push(...result.filesTouched);
     output.invocations.push(...result.invocations);
     output.invocations.sort(compare);

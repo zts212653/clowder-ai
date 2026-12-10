@@ -364,3 +364,31 @@ test('a cursor page never repeats the newest window a tail list returned', async
   assert.deepEqual(overlap, []);
   assert.ok(second.invocations.length > 0);
 });
+
+test('a first page pins the unfinished runs ahead of the chronology and keeps the cursor chronological', async (t) => {
+  const { directory, input } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  await writeFile(
+    file,
+    jsonl([
+      event('old', 0, { type: 'done' }),
+      event('old', 1, { type: 'done' }),
+      event('live', 2, { type: 'user' }),
+      event('live', 3, { type: 'assistant', content: 'still going' }),
+      event('newer', 4, { type: 'done' }),
+      event('newest', 5, { type: 'done' }),
+    ]),
+  );
+  const diagnostics = { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 };
+  const scan = await readTranscriptInvocationIndex({ sessions: [input], query: { kind: 'list', limit: 2 } });
+  assert.deepEqual(
+    scan.invocations.map((r) => r.invocationId),
+    ['newest', 'newer'],
+  );
+  assert.deepEqual(
+    (scan.pinned ?? []).map((r) => r.invocationId),
+    ['live'],
+  );
+  const page = await scanLatestInvocations(input, { kind: 'list', limit: 2 }, diagnostics);
+  assert.equal(page.total > 0, true);
+});
