@@ -1121,7 +1121,9 @@ describe('unmodified runtime and project chat bindings', () => {
       ]) {
         reply.mockClear();
         w.eval('sendTestDownload(' + payload + ')');
-        await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }), '*'));
+        await vi.waitFor(() =>
+          expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }), '*'),
+        );
       }
       reply.mockClear();
       w.eval("S.plugins['test-download'].on=false; sendTestDownload({filename:'voucher.html',text:'export'})");

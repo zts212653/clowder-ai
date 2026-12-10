@@ -1684,15 +1684,23 @@ function bindPluginRequests() {
         if (m.type === 'download') {
           if (!plugOn(pk)) return;
           const value = m.value;
-          if (!value || typeof value !== 'object' ||
-              ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-              Object.keys(value).some(key => !['filename', 'text', 'mediaType'].includes(key)) ||
-              typeof value.text !== 'string') {
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+            Object.keys(value).some((key) => !['filename', 'text', 'mediaType'].includes(key)) ||
+            typeof value.text !== 'string'
+          ) {
             throw new Error('Invalid download payload');
           }
           const { filename, text, mediaType } = value;
-          if (typeof filename !== 'string' || filename.length < 1 || filename.length > 120 ||
-              /[\\/<>:"|?*\u0000-\u001f\u007f-\u009f]/u.test(filename) || filename.includes('..')) {
+          if (
+            typeof filename !== 'string' ||
+            filename.length < 1 ||
+            filename.length > 120 ||
+            /[\\/<>:"|?*\u0000-\u001f\u007f-\u009f]/u.test(filename) ||
+            filename.includes('..')
+          ) {
             throw new Error('Invalid download filename');
           }
           const types = {
