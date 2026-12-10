@@ -1019,43 +1019,80 @@ function pdlThemeRelocalize() {
   });
   PDL_THEME_RAW.contributions.forEach(function (c) { Object.assign(c.target, { priority: 100 }, pdlThemeText(c.raw)); });
 }
+function pdlThemeValidate(pdl, manifest) {
+  if (!pdl || typeof pdl !== 'object') return;
+  const packId = (manifest && manifest.id) || PDL_THEME.id || 'unknown';
+  const ownFrags = pdl.frags && typeof pdl.frags === 'object' ? pdl.frags : null;
+  const walk = function (x) {
+    if (!x || typeof x !== 'object') return;
+    if (Array.isArray(x)) { x.forEach(walk); return; }
+    if (x.$frag) {
+      const name = String(x.$frag);
+      const known = (ownFrags && Object.prototype.hasOwnProperty.call(ownFrags, name)) || Object.prototype.hasOwnProperty.call(PDL_FRAGS, name);
+      if (!known) throw new Error('Unknown PDL fragment "' + name + '" in theme package "' + packId + '"');
+      return;
+    }
+    Object.keys(x).forEach(function (k) { walk(x[k]); });
+  };
+  walk(pdl);
+}
 function pdlThemeLoad(pdl, manifest) {
-  Object.assign(PDL_THEME, manifest);
-  const frags = {}, expand = function (x) {
+  const packId = (manifest && manifest.id) || PDL_THEME.id || 'unknown';
+  const ownFrags = pdl && pdl.frags && typeof pdl.frags === 'object' ? pdl.frags : null;
+  const frags = Object.create(null);
+  const expand = function (x) {
     if (Array.isArray(x)) return x.reduce(function (out, y) { const e = expand(y); if (y && y.$frag && Array.isArray(e)) out.push.apply(out, e); else out.push(e); return out; }, []);
     if (!x || typeof x !== 'object') return x;
     if (typeof x.$t === 'string') return x.args === undefined ? { $t: x.$t } : { $t: x.$t, args: expand(x.args) };
-    if (x.$frag) { if (!frags[x.$frag]) { frags[x.$frag] = {}; frags[x.$frag] = expand(pdl.frags[x.$frag]); } return frags[x.$frag]; }
+    if (x.$frag) {
+      const name = String(x.$frag);
+      if (Object.prototype.hasOwnProperty.call(frags, name)) return frags[name];
+      if (ownFrags && Object.prototype.hasOwnProperty.call(ownFrags, name)) {
+        frags[name] = {};
+        frags[name] = expand(ownFrags[name]);
+        return frags[name];
+      }
+      if (Object.prototype.hasOwnProperty.call(PDL_FRAGS, name)) return PDL_FRAGS[name];
+      throw new Error('Unknown PDL fragment "' + name + '" in theme package "' + packId + '"');
+    }
     const o = {}; Object.keys(x).forEach(function (k) { o[k] = expand(x[k]); }); return o;
   };
-  Object.keys(pdl.frags || {}).forEach(function (n) { PDL_FRAGS[n] = expand({ $frag: n }); });
-  Object.assign(PDL_VIEWS, expand(pdl.views || {})); Object.assign(PDL_ROWS, expand(pdl.rows || {})); Object.assign(PDL_NODES, expand(pdl.nodes || {}));
-  Object.assign(PDL_THEME_RAW.panels, expand(pdl.panels || {})); Object.assign(PDL_THEME_RAW.titles, expand(pdl.titles || {}));
-  expand(pdl.panelGroups || []).forEach(function (group) {
+  const expandedFrags = {};
+  Object.keys(ownFrags || {}).forEach(function (n) { expandedFrags[n] = expand({ $frag: n }); });
+  const views = expand(pdl.views || {}), rows = expand(pdl.rows || {}), nodes = expand(pdl.nodes || {});
+  const panels = expand(pdl.panels || {}), titles = expand(pdl.titles || {});
+  const panelGroups = expand(pdl.panelGroups || []), palettes = expand(pdl.palettes || []);
+  const popups = expand(pdl.popups || {}), slots = expand(pdl.slots || {});
+  const layout = expand(pdl.layout || {}), pages = expand(pdl.pages || {}), spaces = expand(pdl.spaces || {});
+  const contributions = (pdl.contributions || []).map(function (c) { return { slot: c.slot, raw: expand(c.item) }; });
+  const modules = (pdl.modules || []).map(function (m) { return expand(m); });
+  Object.assign(PDL_THEME, manifest);
+  Object.assign(PDL_FRAGS, expandedFrags);
+  Object.assign(PDL_VIEWS, views); Object.assign(PDL_ROWS, rows); Object.assign(PDL_NODES, nodes);
+  Object.assign(PDL_THEME_RAW.panels, panels); Object.assign(PDL_THEME_RAW.titles, titles);
+  panelGroups.forEach(function (group) {
     const at = PDL_THEME_RAW.panelGroups.findIndex(function (current) { return current[0] === group[0]; });
     if (at < 0) PDL_THEME_RAW.panelGroups.push(group); else PDL_THEME_RAW.panelGroups[at] = group;
   });
-  expand(pdl.palettes || []).forEach(function (pal) {
+  palettes.forEach(function (pal) {
     const at = PDL_THEME_RAW.palettes.findIndex(function (cur) { return cur.raw && pal && cur.raw.id != null && cur.raw.id === pal.id; });
     if (at >= 0) PDL_THEME_RAW.palettes[at].raw = pal;
     else { const target = {}; PDL_THEME_RAW.palettes.push({ raw: pal, target: target }); BUILTIN_THEMES.push(target); }
   });
   PDL_SYS_THEMES.push.apply(PDL_SYS_THEMES, pdl.sysThemes || []);
-  Object.assign(PDL_POPUPS, expand(pdl.popups || {})); Object.assign(PDL_WHO, pdl.who || {});
-  Object.assign(PDL_THEME_RAW.slots, expand(pdl.slots || {}));
-  Object.assign(PDL_THEME_RAW.layout, expand(pdl.layout || {}));
-  Object.assign(PDL_PAGES, expand(pdl.pages || {}));
+  Object.assign(PDL_POPUPS, popups); Object.assign(PDL_WHO, pdl.who || {});
+  Object.assign(PDL_THEME_RAW.slots, slots);
+  Object.assign(PDL_THEME_RAW.layout, layout);
+  Object.assign(PDL_PAGES, pages);
   pdlThemeRelocalize();
-  const spaces = expand(pdl.spaces || {});
   Object.keys(spaces).forEach(function (k) { const sp = spaces[k]; (sp.routesFrom || []).forEach(function (s) { sp.routes = sp.routes.concat(PDL_SLOTS[s].kids.map(pdlId)); }); delete sp.routesFrom; });
   Object.assign(PDL_SPACES, spaces);
   pdlNodeSlots();
-  (pdl.contributions || []).forEach(function (c) {
-    const raw = expand(c.item);
-    const target = pdlContribute(c.slot, pdlThemeText(raw));
-    if (target) PDL_THEME_RAW.contributions.push({ raw: raw, target: target });
+  contributions.forEach(function (c) {
+    const target = pdlContribute(c.slot, pdlThemeText(c.raw));
+    if (target) PDL_THEME_RAW.contributions.push({ raw: c.raw, target: target });
   });
   Object.keys(pdl.nav || {}).forEach(function (sp) { const id = pdl.nav[sp]; NAV_OVERRIDE[sp] = function () { return PDL_VIEWS[id].vm ? pdlView(id) : pdlViewOf(id, {}); }; });
-  (pdl.modules || []).forEach(function (m) { pdlRegister(expand(m)); });
+  modules.forEach(function (m) { pdlRegister(m); });
   if (pdl.tokens) themeTokens(pdl.tokens);
 }
