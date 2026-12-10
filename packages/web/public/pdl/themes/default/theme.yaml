@@ -13045,16 +13045,19 @@ pdl:
             text: $.gov.d.path
             mono: true
           sub:
-            text:
-              t: workbench.govern.versionSummary
-              args:
-                - of: $.gov.d.install
-                  map:
-                    installed: t:market.installed
-                    outdated: t:workbench.governState.outdated
-                    missing: t:common.status.notInstalled
-                    _: $.gov.d.install
-                - $.gov.d.version
+            - text:
+                t: workbench.govern.versionSummary
+                args:
+                  - of: $.gov.d.install
+                    map:
+                      installed: t:market.installed
+                      outdated: t:workbench.governState.outdated
+                      missing: t:common.status.notInstalled
+                      _: $.gov.d.install
+                  - $.gov.d.version
+              when: $.gov.d.version
+            - text: t:common.status.notInstalled
+              when: "!$.gov.d.version"
         - type: text
           variant: meta
           when: $.gov.d
@@ -33250,6 +33253,11 @@ pdl:
               - text:
                   of: "@operation"
                   map:
+                    created: t:workbench.governOperation.write
+                    updated: t:workbench.governOperation.update
+                    symlinked: t:workbench.governOperation.install
+                    skipped: t:workbench.govern.skipped
+                    deleted: t:workbench.governOperation.remove
                     remove: t:workbench.governOperation.remove
                     write: t:workbench.governOperation.write
                     skip: t:workbench.govern.skipped
@@ -33268,11 +33276,13 @@ pdl:
             args:
               - "@path"
       sub:
-        text:
-          t: workbench.govern.lastSynced
-          args:
-            - "@version"
-            - "@synced"
+        - text:
+            t: workbench.govern.lastSynced
+            args:
+              - "@version"
+              - of: "@at"
+                fmt: at
+          when: "@at"
       cols:
         - w: auto
           v:
@@ -33306,7 +33316,7 @@ pdl:
         - control: []
       act: govOpen
       args:
-        v: "@i"
+        v: "@id"
     ops.command:
       layout: two
       title:

@@ -65,7 +65,8 @@ export class GovernanceRegistry {
   async register(projectPath: string, meta: GovernancePackMeta): Promise<void> {
     const data = await this.read();
     const existing = data.entries.findIndex((e) => pathsEqual(e.projectPath, projectPath));
-    const entry: RegistryEntry = { ...(existing >= 0 ? data.entries[existing] : {}), ...meta, projectPath };
+    const { lastCleanupReport: _cleared, ...previous } = existing >= 0 ? data.entries[existing] : {};
+    const entry: RegistryEntry = { ...previous, ...meta, projectPath };
     if (existing >= 0) {
       data.entries[existing] = entry;
     } else {
@@ -131,7 +132,7 @@ function projectGovernanceHealth(
   entry: RegistryEntry | undefined,
   currentVersion: string,
 ): GovernanceHealthSummary {
-  if (!entry) {
+  if (!entry || entry.lastCleanupReport) {
     return {
       projectPath,
       status: 'never-synced',
