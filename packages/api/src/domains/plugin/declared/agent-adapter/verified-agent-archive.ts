@@ -1,20 +1,13 @@
+import type { AgentAdapterEntry, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import type { AgentAdapterEntry, AgentAdapterOperation } from './agent-adapter-contract.js';
 
 type AgentArchiveRecord = Pick<
   PluginRuntimeAdmission['packageRecord'],
   'pluginId' | 'packageDigest' | 'version' | 'provenance'
 >;
-const nativeControlOperations = new Map<string, readonly AgentAdapterOperation[]>([
-  ['claude-sdk', ['fork', 'compact']],
-  ['codex-app-server', ['compact', 'status', 'fork', 'review', 'goal', 'capabilitySource']],
-  ['kimi', ['fork']],
-  ['opencode', ['fork', 'compact']],
-]);
-
 /** Admit an official continuation of a persisted legacy contribution. */
 export function isVerifiedAgentArchive(
   {
@@ -66,8 +59,16 @@ export function handlesVerifiedNativeControl(
   contribution: AgentAdapterEntry,
   operation: AgentAdapterOperation,
 ): boolean {
+  if (!('nativeControls' in contribution) || !contribution.nativeControls) return false;
+  const hasDeclaredHelper =
+    'launchPlan' in contribution &&
+    contribution.launchPlan?.some(
+      ({ action: planAction, executable }) =>
+        planAction === operation && executable.source === 'packageNode' && executable.nativeInput !== undefined,
+    ) === true;
   return (
-    nativeControlOperations.get(contribution.id)?.includes(operation) === true &&
+    (operation === 'fork' || operation === 'compact') &&
+    hasDeclaredHelper &&
     isVerifiedAgentArchive({ instance: packageRecord, packageRecord }, contribution)
   );
 }

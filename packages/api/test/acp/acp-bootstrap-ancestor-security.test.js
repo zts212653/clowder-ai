@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { ensureWindowsAcpBootstrapDirectories } from '../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-windows-directory.js';
+import { ensureWindowsAcpBootstrapDirectories } from '../../dist/config/acp-bootstrap/acp-bootstrap-windows-directory.js';
 
 const windows = { skip: process.platform !== 'win32' };
 const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
@@ -36,17 +36,26 @@ function fixture(run) {
   }
 }
 
+function setUnsafeAncestor(path, rights) {
+  return acl(
+    path,
+    `
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+      $sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+      [Security.Principal.SecurityIdentifier]::new('S-1-5-11'),'${rights}','Allow'))
+    [IO.Directory]::SetAccessControl($path,$acl)
+  `,
+  );
+}
+
 for (const rights of ['Delete', 'DeleteSubdirectoriesAndFiles', 'ChangePermissions', 'TakeOwnership', 'FullControl']) {
   test(`volume policy still rejects ${rights} on an ordinary ancestor`, windows, () =>
     fixture((parent, root) => {
-      const before = acl(
-        parent,
-        `
-      $rule=[Security.AccessControl.FileSystemAccessRule]::new(
-        [Security.Principal.SecurityIdentifier]::new('S-1-5-11'), '${rights}', 'Allow')
-      $acl.AddAccessRule($rule); Set-Acl -LiteralPath $path -AclObject $acl
-    `,
-      );
+      const before = setUnsafeAncestor(parent, rights);
       assert.throws(
         () => ensureWindowsAcpBootstrapDirectories(root, join(root, 'cwd'), { allowVolumeRootDelete: true }),
         (error) => error.code === 'PARENT_REPLACEMENT',
@@ -103,14 +112,7 @@ test('a SUBST drive root is not a native volume root', windows, () =>
 test('an existing unsafe private root is rejected before an ancestor failure can relocate it', windows, () =>
   fixture((parent, root) => {
     mkdirSync(root);
-    acl(
-      parent,
-      `
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-      [Security.Principal.SecurityIdentifier]::new('S-1-5-11'),'Delete','Allow'))
-    Set-Acl -LiteralPath $path -AclObject $acl
-  `,
-    );
+    setUnsafeAncestor(parent, 'Delete');
     // Windows may update a child's auto-inherited flag while changing its
     // parent. Snapshot after fixture preparation, before the verifier runs.
     const before = acl(root);

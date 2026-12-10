@@ -22,7 +22,8 @@ test('portable Redis and memory contracts survive the October resource audit', a
     'test/memory/entity-mention-index.test.js',
     'test/memory/entity-registry-store.test.js',
     'test/memory/project-init.test.js',
-    'test/f254-provider-native-freshness.test.js',
+    'test/agent-session-contract/f254-read-only-provider-policy.test.js',
+    'test/agent-session-contract/plugin-agent-adapter-v2-input.test.js',
     'test/f333-cli-hook-credentials.test.js',
     'test/f296-b3b3-post-compact-hook.test.js',
   ]) {

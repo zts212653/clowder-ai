@@ -212,7 +212,7 @@ for (const [name, moduleName, exportName] of [
   it(`${name} records finalized recall input and explicit failure on the original call`, async () => {
     const { [exportName]: route } = await import(`../dist/domains/cats/services/agents/routing/${moduleName}.js`);
     const { createAcpSessionState, transformAcpEvent } = await import(
-      '../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+      '../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'
     );
     const state = createAcpSessionState();
     const messages = [
@@ -272,7 +272,7 @@ for (const [name, moduleName, exportName, bridged] of [
     it(`${name} persists late ACP input independently of the result (${terminal})`, async () => {
       const { [exportName]: route } = await import(`../dist/domains/cats/services/agents/routing/${moduleName}.js`);
       const { createAcpSessionState, transformAcpEvent } = await import(
-        '../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+        '../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'
       );
       const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
       const { SCHEMA_V1, applyMigrations } = await import('../dist/domains/memory/schema.js');

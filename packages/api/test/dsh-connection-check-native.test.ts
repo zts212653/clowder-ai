@@ -9,13 +9,12 @@ import type { RedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
 import { stringify } from 'yaml';
 import { z } from 'zod';
-import { AcpClient } from '../src/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { applySessionConfiguration } from '../src/domains/cats/services/agents/providers/acp/session-configuration.js';
 import { RedisDshMemberConnectionCheckStore } from '../src/domains/cats/services/stores/redis/RedisDshMemberConnectionCheckStore.js';
 import { createDshCheckLaunch, readDshCheckBinding } from '../src/routes/dsh-check-launch.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../src/routes/dsh-desktop-setup.js';
 import { dshDefinitionOnlyServers } from '../src/routes/dsh-tool-manifest.js';
 import { registerDshMemberConnectionChecks } from '../src/routes/member-connection-check.js';
+import { nativeDshDiagnosticFixture } from './helpers/native-dsh-diagnostic.js';
 
 // Opt in with the installed launcher. All credentials, HTTP and data in this
 // test belong to this temporary fixture; it never calls a real model service.
@@ -172,6 +171,7 @@ test(
     const inspection = await readDshDesktopSetup(source);
     const prepared = await prepareDshDesktopSetup(source, inspection.view.revision, 'fixture', 'selected-model');
     assert.equal(dirname(prepared.launch.env.DSH_HOME), join(cwd, '.cat-cafe', 'dsh-desktop'));
+    const runConnection = await nativeDshDiagnosticFixture();
     for (const name of process.env.DSH_DESKTOP_TEST_CONNECTION_TEMP ? [] : ['write', 'pwsh', 'mcp', 'workflow'])
       await t.test(name, async () => {
         forced = name;
@@ -195,19 +195,17 @@ test(
           },
           isolated.directory,
         );
-        const client = new AcpClient({
-          command: source.command,
-          args: isolated.launch.args,
-          cwd: isolated.launch.cwd,
-          env: isolated.launch.env,
-          permissionHandler: (_request, respond) => respond({ cancelled: true }),
-        });
         try {
-          await client.initialize(); // ACP injects guard-ready: no handshake is possible before registration.
-          const session = await client.newSession(isolated.launch.cwd, definitions);
-          await applySessionConfiguration(client, session, { model: JSON.stringify(['fixture', 'selected-model']) });
-          const result = await client.promptCollect(session.sessionId, 'Reply as text.', { timeoutMs: 20_000 });
-          assert.equal(result.stopReason, 'end_turn');
+          const result = await runConnection({
+            launch: isolated.launch,
+            workspace: cwd,
+            servers: definitions,
+            check: 'member',
+            preferences: { model: JSON.stringify(['fixture', 'selected-model']) },
+            signal: AbortSignal.timeout(30_000),
+            async assertCurrent() {},
+          });
+          assert.equal(result.outcome, 'passed');
           assert.equal(requests[0]?.model, 'selected-model');
           assert.ok(
             requests[0]?.tools.some(({ function: fn }) =>
@@ -221,7 +219,6 @@ test(
           );
           assert.equal(existsSync(marker), false, 'no file or command side effect');
         } finally {
-          await client.close();
           isolated.close();
         }
       });
@@ -320,6 +317,7 @@ test(
       let generation: string | undefined = 'dsh-fixture:1';
       registerDshMemberConnectionChecks(app, {
         store,
+        runConnection,
         readConnectionGeneration: async () => generation,
       });
       const { loadResolvedCatConfig, getRegisteredAcpConfig } = await import('../src/config/cat-config-loader.js');
@@ -339,8 +337,8 @@ test(
         assert.equal(result.state, 'passed', JSON.stringify(result));
         assert.equal(requests[0]?.model, 'alternate-model');
         assert.ok(requests[0]?.tools.some(({ function: fn }) => fn.name.startsWith('mcp__')));
+        const count = requests.length;
         if (!foreignTemp) {
-          const count = requests.length;
           assert.equal((await app.inject({ method: 'POST', url, payload })).json().state, 'passed');
           assert.equal(requests.length, count, 'replaying the saved attempt sends no prompt');
         }

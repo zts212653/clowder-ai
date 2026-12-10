@@ -1,6 +1,6 @@
 import type { InvocationTrajectorySummary, SessionStatus } from '@cat-cafe/shared';
+import type { TranscriptFileTouch } from '../file-evidence/transcript-file-touches.js';
 import type { TranscriptEvent } from '../TranscriptReader.js';
-import type { TranscriptFileTouch } from '../transcript-file-touches.js';
 
 export interface IndexedSession {
   id: string;

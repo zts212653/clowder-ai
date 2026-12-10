@@ -634,7 +634,7 @@ function pvMarkdown(b, sc, root) {
 }
 function pvContent(b, sc, root) {
   const text = pv(b.text, sc, root), value = text == null ? pv(b.html, sc, root) : null; if (text == null && value == null) return '';
-  const html = text != null ? mdBody(text, pvList(b.annotations, sc, root)) : annotationHtml(value, pvList(b.annotations, sc, root)); if (b.raw) return html;
+  const html = text != null ? mdBody(text, pvList(b.annotations, sc, root), null, false, '') : annotationHtml(value, pvList(b.annotations, sc, root)); if (b.raw) return html;
   const f = pvDeep(b.fold, root, sc);   /* 折叠是组件库的 foldBox：长回复用 middle，转来的消息用 bottom */
   if (f && f.shape === 'middle') return '<div' + pvNote(pv(b.note, sc, root)) + '>' + foldBox('middle', f.key, html) + '</div>';
   if (f) return foldBox('bottom', f.key, html, { cls: 'msg-body' });
@@ -916,7 +916,7 @@ Object.assign(PDL_BLOCKS, {
   stream: function (b, sc, root) { const id = b.id || 'chat', slot = b.slot || 'chat.node'; return '<div class="stream-list" data-stream="' + h(id) + '" data-own="stream">' + unitsHtml('stream:' + id, pvList(b.from, sc, root), streamUnitKey, function (it, r) { const t = pdlTyped(slot, it.kind); return t ? pvNode(t, it, r) : ''; }, root) + '</div>'; },
   /* 消息正文：内容本身（来自消息的富文本），不是界面标记；clamp 时收成几行 */
   content: pvContent,
-  search: function (b, sc, root) { return search(b.id, pv(b.placeholder, sc, root), pv(b.value, sc, root), b.input, 'vw-search'); },
+  search: function (b, sc, root) { return search(b.id, pv(b.placeholder, sc, root), pv(b.value, sc, root), b.input, 'vw-search', pvArgs(b.args, sc, root)); },
   /* 一组选项：radio = 单选（对话区）；opt = 单选（选一个再提交）；check = 勾选 */
   /* 一组选项：默认单选（声明了 value 时选中项来自数据，否则记在本地草稿）；multi = 多选（一项一个勾选）；选项带缩略图（thumb）时画成缩略图单选（外观） */
   choices: function (b, sc, root) {
@@ -947,7 +947,7 @@ function pvNodeIn(t, sc, root) {
   const actsCtx = t.acts ? Object.assign({}, P(t.acts.ctx)) : {}; if (t.acts && t.acts.items) actsCtx.menu = menuLive(pvMenu(t.acts.items, actsCtx, root));
   return msgFrame({ frame: t.frame, side: side, surface: t.card ? 'none' : side === 'right' ? 'bubble' : 'bar', running: !!t.running, mid: sc.mid, text: P(t.text), who: P(t.who), time: P(t.time), receivedAt: P(t.receivedAt), badges: P(t.badges), quote: t.quote && pvOk(t.quote.when, sc, root) ? pvDeep(t.quote, root, sc) : null,
     icon: P(t.icon), title: P(t.title), tags: Array.isArray(t.tags) ? t.tags.filter(function (tag) { return pvOk(tag.when, sc, root); }).map(function (tag) { return { icon: P(tag.icon), text: P(tag.text), parts: tag.parts ? pvPart(tag.parts, sc, root) : null }; }) : P(t.tags), chips: (P(t.chips) || []).map(function (xs) { return t.chip ? xs.map(function (x) { return pvArgsObj(t.chip, x, root); }) : xs; }), delivery: pvDeep(t.delivery, root, sc), recv: P(t.recv), from: P(t.from), source: P(t.source), jump: P(t.jump), label: pvAnnot(t.label, sc, root), emph: sc.emph, picking: sc.picking, picked: sc.picked, notes: sc.notes,
-    body: (markdown != null ? mdBody(markdown) : '') + pvBlocks(t.body, sc, root), below: pvBlocks(t.pre, sc, root) + meta + pvBlocks(t.below, sc, root),
+    body: (markdown != null ? mdBody(markdown, null, null, false, '') : '') + pvBlocks(t.body, sc, root), below: pvBlocks(t.pre, sc, root) + meta + pvBlocks(t.below, sc, root),
     acts: t.acts ? '<div class="cafe-acts ' + (side === 'right' ? 'mine' : 'theirs') + '" role="toolbar" aria-label="' + h(tc('message.actions')) + '" data-slot-page="' + t.acts.slot + '"' + pvNote(sc.notes && sc.notes.acts) + '>' + pdlTools(t.acts.slot, actsCtx, true) + '</div>' : '' });
 }
 /* 提示胶囊（tone / text / tip / 可关掉）；n > 1 时带一个“第几条 / 共几条”的小标记 */

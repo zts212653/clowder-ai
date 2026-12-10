@@ -31,9 +31,9 @@ import {
   extractContinuityCapsuleFromSystemInfo,
 } from '../agents/invocation/CollaborationContinuityCapsule.js';
 import { stripLeakedToolCallPayload } from '../agents/routing/route-helpers.js';
+import { materializeFilesTouched, recordFilesTouched } from './file-evidence/transcript-file-touches.js';
 import { normalizeTranscriptEvent } from './TranscriptEventEnvelope.js';
 import { type TranscriptEvent, TranscriptReader } from './TranscriptReader.js';
-import { materializeFilesTouched, recordFilesTouched } from './transcript-file-touches.js';
 import { TranscriptInvocationReader } from './transcript-index/TranscriptInvocationReader.js';
 import { compactTranscriptEvent } from './transcript-index/transcript-invocation-compact-event.js';
 import type { CompactTranscriptEvent } from './transcript-index/transcript-invocation-index-types.js';

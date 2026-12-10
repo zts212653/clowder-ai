@@ -50,7 +50,7 @@ import {
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
-import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
@@ -60,8 +60,6 @@ import {
 } from './declared/agent-adapter/agent-adapter-access.js';
 import { createIsolatedAgentAdapterLauncher } from './declared/agent-adapter/agent-adapter-isolated-text.js';
 import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
-import { grantAgentAdapterNativeRuntime } from './declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { createUnifiedSessionGrant } from './declared/agent-adapter-native/unified-session-grant.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -91,7 +89,7 @@ import { createMessagingBrokerHandlers } from './host-broker/messaging-handler.j
 import { HostInventoryControlPlane } from './host-inventory/control-plane.js';
 import type { PackageAdmissionContractRuntime } from './host-inventory/manifest-verifier.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './host-inventory/plugin-host-layout.js';
-import type { PluginInstanceRecord, PluginInventorySnapshot } from './host-inventory/types.js';
+import type { PluginInventorySnapshot, PluginPackageRecord } from './host-inventory/types.js';
 import { createMemoryEmbeddingHost } from './host-surface/memory/memory-embedding-host.js';
 import {
   isAdmittedMemoryPackage,
@@ -245,6 +243,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
   readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
+  readonly protectedNativeReadRoots?: readonly string[];
   readonly memory?: {
     readonly provider: MemoryPluginHost;
     readonly evidenceDbPath: string;
@@ -303,6 +302,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
    * Enabled desktop windows resume only once this gate opens; every other plugin
    * resumes at once. */
   readonly desktopWindowsAfter?: PromiseLike<unknown>;
+  readonly skipResume?: (packageRecord: PluginPackageRecord) => boolean;
 }
 
 export interface DormantPluginRuntimeComposition {
@@ -782,20 +782,12 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(
-    inventoryStore,
-    moduleRuntime,
-    options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
-  );
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.grantAgentAdapterNativeRuntime);
   const agentAdaptersV2 = createAgentAdapterV2Access(
     inventoryStore,
     moduleRuntime,
     options.resolveAgentAdapterV2Transport,
-    (request) =>
-      createUnifiedSessionGrant({
-        ...request,
-        grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
-      }),
+    options.protectedNativeReadRoots,
     createIsolatedAgentAdapterLauncher({ packages, dataDir: resolveCatCafeDataRoot() }),
     options.projectRoot,
   );
@@ -924,7 +916,7 @@ export function createDormantPluginRuntimeComposition(
     packages,
     mcpConfigIO,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
-    async recoverAfterRestart({ desktopWindowsAfter } = {}) {
+    async recoverAfterRestart({ desktopWindowsAfter, skipResume } = {}) {
       await Promise.all([inventoryStore.initialize(), brokerStore.initialize()]);
       await recoverAgentClientMetadata({
         inventory: inventoryStore,
@@ -933,15 +925,14 @@ export function createDormantPluginRuntimeComposition(
       });
       const inventorySnapshot = await inventoryStore.snapshot({ currentOnly: true });
       const brokerSessions = await supervisor.recoverAfterRestart();
-      const isDesktopWindow = (instance: PluginInstanceRecord) => {
-        const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
-        return record?.manifest != null && desktopWindowContribution(record.manifest) !== undefined;
-      };
-      const inventoryRecovery = await lifecycle.recoverAfterRestart(
-        desktopWindowsAfter === undefined
-          ? {}
-          : { resumeGate: (instance) => (isDesktopWindow(instance) ? desktopWindowsAfter : undefined) },
-      );
+      const inventoryRecovery = await lifecycle.recoverAfterRestart({
+        resumeGate(instance) {
+          const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
+          if (record && skipResume?.(record)) return false;
+          if (desktopWindowsAfter && record?.manifest && desktopWindowContribution(record.manifest))
+            return desktopWindowsAfter;
+        },
+      });
       await mediaPending.recover();
       return {
         brokerSessions,
@@ -998,7 +989,7 @@ function managerCatalogCandidate(
     differentRelease &&
     (entry.distribution !== 'registry' ||
       compareOfficialPluginVersions(entry.version, bundledManifest.version) !== 1 ||
-      !BUNDLED_AGENT_DEFINITIONS.some(
+      !PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.some(
         ({ catalogId, manifest, producer }) =>
           catalogId === entry.catalogId &&
           manifest.pluginId === entry.pluginId &&
@@ -1025,6 +1016,9 @@ function managerCatalogCandidate(
     ...(description === undefined ? {} : { description }),
     ...(icon === undefined ? {} : { icon }),
     publisher: presentation?.publisher ?? (entry.packageName.startsWith('@clowder-ai/') ? 'Clowder AI' : undefined),
+    ...(entry.keywords === undefined ? {} : { keywords: entry.keywords }),
+    ...(entry.taxonomy === undefined ? {} : { taxonomy: entry.taxonomy }),
+    ...(entry.distribution === 'bundled' || entry.bundled === true ? { bundled: true } : {}),
     ownerAuthRequired: false,
     compatibleReplacement: manifest !== undefined,
     ...(manifest === undefined && entry.distribution === 'registry' && entry.archiveUrl && entry.packageDigest

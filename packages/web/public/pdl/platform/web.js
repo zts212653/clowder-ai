@@ -72,7 +72,22 @@ platformProvide({
     if (bytes.length > 8000000 || ![137, 80, 78, 71, 13, 10, 26, 10].every(function (v, i) { return bytes[i] === v; })) return Promise.reject(new Error(tc('platform.clipboardImage.invalid')));
     return navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]);
   },
-  download: function (name, text, type) { try { const a = document.createElement('a'); a.href = typeof text === 'object' ? text.url : URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { /* 下载不可用时忽略 */ } },
+  download: function (name, text, type) {
+    const a = document.createElement('a');
+    let objectUrl;
+    try {
+      if (typeof text !== 'object') objectUrl = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' }));
+      a.href = objectUrl || text.url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+    } catch {
+      /* 下载不可用时忽略 */
+    } finally {
+      a.remove();
+      if (objectUrl) setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+    }
+  },
   pickFiles: function (accept, fn) { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; if (accept) i.accept = accept; i.addEventListener('change', function () { if (i.files && i.files.length) fn(Array.from(i.files)); }); i.click(); },
   pickFile: function (accept, fn) { const i = document.createElement('input'); i.type = 'file'; if (accept) i.accept = accept; i.addEventListener('change', function () { if (i.files && i.files[0]) fn(i.files[0]); }); i.click(); },
   notify: function (title, body) { try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification(title, { body: body }); } catch (e) { /* 通知不可用时忽略 */ } },

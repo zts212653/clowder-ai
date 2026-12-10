@@ -8,8 +8,6 @@
  * Never hand-maintained lookup tables.
  */
 
-import type { CarrierTier } from '../agents/providers/carrier-health.js';
-
 // --- Descriptor interface ---
 
 /**
@@ -95,7 +93,7 @@ const RESTRICTED_CARRIERS = new Set(['bg-cron']);
  * @param provider - Cat's provider from cat-config.json (e.g. 'anthropic', 'openai', 'google')
  * @param carrierTier - Active carrier tier (e.g. 'print_sdk', 'interactive_pty')
  */
-export function descriptorFromDriver(provider: string, carrierTier: CarrierTier | string): RuntimeCapabilityDescriptor {
+export function descriptorFromDriver(provider: string, carrierTier: string): RuntimeCapabilityDescriptor {
   const carrier = carrierTierToCarrierName(carrierTier);
 
   // Carrier-level restrictions: bg-cron and certain cloud combos

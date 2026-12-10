@@ -1,3 +1,4 @@
+/** @deprecated Compatibility contract for existing Claude event and control projections. New adapter integrations use V2 declarations. */
 import type { CatId } from '@cat-cafe/shared';
 import { z } from 'zod';
 

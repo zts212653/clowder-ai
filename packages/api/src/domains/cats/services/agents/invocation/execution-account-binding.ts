@@ -40,14 +40,14 @@ import {
   resolveRuntimeMemberSessionRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
-import {
-  captureMemberExecutionPreferences,
-  type MemberExecutionPreferences,
-} from '../providers/member-execution-preferences.js';
 import { sessionImplementationKey } from '../session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
+import {
+  captureMemberExecutionPreferences,
+  type MemberExecutionPreferences,
+} from './native-session/member-execution-preferences.js';
 
 /** A Host-admitted, execution-local choice. It never writes the member catalog. */
 export interface ExecutionAccountSelection {
@@ -62,7 +62,6 @@ export interface FrozenExecutionBinding {
   readonly hostExecutionBoundary?: Readonly<NonNullable<SessionRecord['hostExecutionBoundary']>>;
   readonly implementation?: ReturnType<NonNullable<AgentService['implementationSnapshot']>>;
   readonly sharedMcpLaunch?: Readonly<{ transport: string; context?: SharedInvocationContext }>;
-  readonly openCodeMcpConfig?: import('../providers/opencode-config-writer.js').OpenCodeMcpConfigPlan;
   readonly accountEnv?: Record<string, string>;
   readonly providerOptions?: Readonly<
     Pick<
@@ -71,10 +70,8 @@ export interface FrozenExecutionBinding {
       | 'frozenAcpMcpIssues'
       | 'frozenAcpMcpCurrentness'
       | 'frozenNativeMcpConfig'
-      | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
       | 'codexOrdinaryNativeProfile'
-      | 'claudeSdkRuntime'
     >
   >;
   readonly codexLaunchPolicy?: CodexLaunchPolicy;
@@ -298,8 +295,9 @@ export function freezeExecutionAccountBinding(input: {
       Object.keys(resolvedAccount.envVars ?? {}).length)
   )
     throw new Error('保存的 AGY ACP 成员需要原官方 ACP 配置和个人 OAuth 账号。');
+  const scopedKimiAcp = chosenAcp === kimiAdapterRef && input.nativeAccount?.nativeSourceRevision !== undefined;
   const registeredAcpLaunch =
-    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp)
+    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp || scopedKimiAcp)
       ? deepFreeze({
           projectRoot,
           config: structuredClone(registeredAcp),

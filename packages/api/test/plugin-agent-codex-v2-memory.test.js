@@ -5,12 +5,13 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
-import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import {
   planCodexV2WatcherProcess,
   readCodexV2WatcherScope,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
+} from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
+import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 const pluginId = 'official.agent-codex';
@@ -50,7 +51,7 @@ test('only the independently declared memory capability offers native curation',
   );
 });
 
-test('the memory Job keeps its owner and purpose, disables local tools and keeps the selected provider', async () => {
+test('the memory Job keeps its owner and purpose, disables local tools and keeps the selected provider', async (t) => {
   const owner = {
     userId: 'private-owner',
     catId,
@@ -113,15 +114,16 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
   const plan = await planCodexV2WatcherProcess(scope, new AbortController().signal);
   assert.deepEqual(plan.nativePolicy, { sandbox: 'read-only', approvalPolicy: 'never' });
   assert.deepEqual(plan.mcpPolicy, []);
-  assert.ok(plan.args.includes('model_provider="openai"'));
-  assert.ok(plan.args.includes('mcp_servers={"example"={"enabled"=false}}'));
+  const args = await signedCodexAppServerArgs(t, plan);
+  assert.ok(args.includes('model_provider="openai"'));
+  assert.ok(args.includes('mcp_servers={"example"={"enabled"=false}}'));
   for (const feature of ['apps', 'shell_tool', 'hooks', 'code_mode_host']) {
     assert.ok(
-      plan.args.some((arg, index) => arg === feature && plan.args[index - 1] === '--disable'),
+      args.some((arg, index) => arg === feature && args[index - 1] === '--disable'),
       feature,
     );
   }
-  assert.ok(!plan.args.some((arg) => arg.startsWith('model_context_window=')));
+  assert.ok(!args.some((arg) => arg.startsWith('model_context_window=')));
   const recall = await read({
     ...context,
     nativeLaunch: { ...nativeLaunch, memoryCuration: { ...nativeLaunch.memoryCuration, purpose: 'recall' } },
@@ -154,5 +156,5 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
     ),
   );
   active = false;
-  await assert.rejects(scope.assertCurrent(), /selection revoked/);
+  await assert.rejects(read(), /selection revoked/);
 });

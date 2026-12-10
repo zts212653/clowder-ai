@@ -7,7 +7,7 @@ import { resolveAccountWriteRoot } from './account-store-topology.js';
 import {
   areWin32DirectoriesAclPrivate,
   canonicalWin32Path,
-  hardenWin32PrivateDirectoryAcl,
+  createWin32PrivateDirectory,
   hasOnlyControlledWin32Hardlinks,
   isControlledAgyOAuthAlias,
 } from './win32-fs-security.js';
@@ -41,10 +41,8 @@ export function prepareAgyAccount(projectRoot: string, accountRef: string): NonN
       if (!stat.isDirectory() || stat.isSymbolicLink() || hasUnsafePosixPermissions(stat.mode))
         throw new Error('agy_account_directory_unsafe');
       existingDirs.push(path);
-    } else {
-      mkdirSync(path, { recursive: true, mode: 0o700 });
-      hardenWin32PrivateDirectoryAcl(path);
-    }
+    } else if (process.platform === 'win32') createWin32PrivateDirectory(path);
+    else mkdirSync(path, { mode: 0o700 });
   }
   if (existingDirs.length > 0 && !areWin32DirectoriesAclPrivate(existingDirs))
     throw new Error('agy_account_directory_unsafe');

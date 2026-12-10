@@ -4,7 +4,8 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODEX_LIVE_POLICY_ARGS } from '../../src/domains/cats/services/agents/providers/codex-live-policy.ts';
+import { resolveCliPathEntry } from '../../dist/utils/cli-resolve.js';
+import { loadCodexReadonlyFeatures } from '../helpers/bundled-codex-live-fixture.mjs';
 
 const MCP_ENV_KEYS = [
   'CAT_CAFE_API_URL',
@@ -17,17 +18,47 @@ const MCP_ENV_KEYS = [
 ];
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+export const codexProbeCommand =
+  process.platform === 'win32' ? resolveCliPathEntry('codex.exe', { absoluteOnly: true }) : 'codex';
+
+export async function loadCodexLiveFixtureArgs(signal) {
+  return [
+    ...(await loadCodexReadonlyFeatures(signal)).flatMap((feature) => ['--disable', feature]),
+    '--enable',
+    'code_mode_host',
+    '--enable',
+    'multi_agent',
+    '--config',
+    'web_search="disabled"',
+    '--config',
+    'project_doc_max_bytes=0',
+    '--config',
+    'skills.include_instructions=false',
+    '--config',
+    'orchestrator.skills.enabled=false',
+    '--config',
+    'orchestrator.mcp.enabled=false',
+  ];
+}
+
 export async function probeCodexNativePolicy({
-  policyArgs = CODEX_LIVE_POLICY_ARGS,
+  policyArgs,
   invokeTools = true,
   codeMode = false,
   nativeSubtask = false,
   carrier = 'exec_json',
+  sandboxMode,
+  credentialCanary,
+  inspectSessionHooks = false,
   credentialFile = false,
   identity = { invocationId: 'probe-invocation', callbackToken: 'probe-token', threadId: 'probe-thread' },
   requestedCall,
   prepare,
+  signal,
 } = {}) {
+  signal?.throwIfAborted();
+  if (!codexProbeCommand) throw new Error('No native codex.exe on the absolute PATH');
+  policyArgs ??= await loadCodexLiveFixtureArgs();
   const root = await mkdtemp(join(tmpdir(), 'f290-native-policy-'));
   const privateCanary = 'F290_PRIVATE_NATIVE_CANARY';
   const marker = join(root, 'forbidden-native-effect');
@@ -42,6 +73,9 @@ export async function probeCodexNativePolicy({
   await writeFile(join(root, '.codex', 'config.toml'), 'developer_instructions="' + privateCanary + '"\n');
   const requests = [];
   const callbacks = [];
+  const sends = [];
+  const completedHooks = [];
+  let sessionHooks = [];
   const startedAt = Date.now();
   let firstRequestAt = null;
   let firstCallbackAt = null;
@@ -51,6 +85,11 @@ export async function probeCodexNativePolicy({
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/fixture-send') {
+      sends.push(body);
+      res.writeHead(204).end();
+      return;
+    }
     if (req.method === 'POST' && req.url === '/api/callbacks/post-message') {
       callbacks.push({ path: req.url, headers: req.headers, body: JSON.parse(body) });
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -75,7 +114,12 @@ export async function probeCodexNativePolicy({
     let call;
     let finalText;
     if (requestedCall) {
-      call = requestedCall({ parsed, ordinal: requests.length, marker });
+      call = requestedCall({
+        parsed,
+        ordinal: requests.length,
+        marker,
+        sendUrl: `http://127.0.0.1:${port}/fixture-send`,
+      });
     } else if (nativeSubtask) {
       const user = [...(parsed.input ?? [])].reverse().find((row) => row.role === 'user');
       const child = JSON.stringify(user?.content ?? '').includes('F317_CHILD_FIXED_INPUT');
@@ -227,11 +271,17 @@ export async function probeCodexNativePolicy({
   const port = server.address().port;
   const isolatedHome = join(root, 'isolated-home');
   await mkdir(join(isolatedHome, '.codex'), { recursive: true });
-  const projectedHome = { HOME: isolatedHome, CODEX_HOME: join(isolatedHome, '.codex') };
+  const projectedHome = { HOME: isolatedHome, USERPROFILE: isolatedHome, CODEX_HOME: join(isolatedHome, '.codex') };
   const env = {
     PATH: process.env.PATH,
+    ...(process.platform === 'win32' && {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      PATHEXT: process.env.PATHEXT,
+    }),
     ...projectedHome,
     OPENAI_API_KEY: 'f290-test-only',
+    ...(credentialCanary && { FIXTURE_API_KEY: credentialCanary }),
     NO_PROXY: '127.0.0.1,localhost',
     no_proxy: '127.0.0.1,localhost',
     CAT_CAFE_API_URL: 'http://127.0.0.1:' + port,
@@ -269,6 +319,7 @@ export async function probeCodexNativePolicy({
       ? ['app-server', '--listen', 'stdio://']
       : ['exec', '--json', ...(policyArgs.includes('--skip-git-repo-check') ? [] : ['--skip-git-repo-check'])]),
     ...policyArgs.filter((arg) => carrier !== 'app_server' || arg !== '--ignore-user-config'),
+    ...(sandboxMode ? ['--config', 'sandbox_mode=' + JSON.stringify(sandboxMode)] : []),
     ...(codeMode ? ['--enable', 'code_mode', '--enable', 'code_mode_only'] : []),
     ...mcp,
     '--config',
@@ -290,10 +341,35 @@ export async function probeCodexNativePolicy({
   let timedOut = false;
   let killSent = false;
   let childExitAt = null;
+  let child;
+  let providerHost;
+  let retirement;
+  let timer;
+  let abortProbe;
+  const retire = () =>
+    (retirement ??= providerHost.close().then(({ verdict }) => {
+      if (verdict !== 'absent') throw new Error('isolated Codex Windows Job did not retire');
+    }));
   try {
-    const child = spawn('codex', args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    child.on('exit', () => {
+    signal?.throwIfAborted();
+    if (process.platform === 'win32') {
+      const { prepareWindowsProviderHost } = await import('../../dist/utils/windows-provider-host.js');
+      providerHost = await prepareWindowsProviderHost({ dataDir: join(isolatedHome, 'fixture-host') });
+    }
+    signal?.throwIfAborted();
+    child = providerHost
+      ? providerHost.launch({ command: codexProbeCommand, args, cwd: root, env })
+      : spawn(codexProbeCommand, args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const { promise: closed, resolve: resolveClose, reject: rejectClose } = Promise.withResolvers();
+    child.once('close', (code, signal) => resolveClose({ code, signal }));
+    child.once('error', rejectClose);
+    child.stdin.on('error', () => {});
+    abortProbe = () => rejectClose(signal.reason);
+    signal?.addEventListener('abort', abortProbe, { once: true });
+    child.once('exit', () => {
       childExitAt = Date.now();
+      // A descendant can still hold the pipes after the provider leader exits.
+      if (providerHost) void retire().catch(rejectClose);
     });
     if (carrier === 'app_server') {
       const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
@@ -302,14 +378,21 @@ export async function probeCodexNativePolicy({
         buffer += chunk;
         let line;
         while ((line = buffer.indexOf('\n')) >= 0) {
-          const message = JSON.parse(buffer.slice(0, line));
+          let message;
+          try {
+            message = JSON.parse(buffer.slice(0, line));
+          } catch (error) {
+            rejectClose(error);
+            return;
+          }
           buffer = buffer.slice(line + 1);
           if (message.id === 1 && message.result) {
             send({ method: 'initialized' });
+            if (inspectSessionHooks) send({ id: 4, method: 'hooks/list', params: { cwds: [root] } });
             send({
               id: 2,
               method: 'thread/start',
-              params: { cwd: root, model: 'gpt-5', approvalPolicy: 'never', sandbox: 'workspace-write' },
+              params: { cwd: root, model: 'gpt-5', approvalPolicy: 'never', sandbox: sandboxMode ?? 'workspace-write' },
             });
           } else if (message.id === 2 && message.result) {
             send({
@@ -322,6 +405,13 @@ export async function probeCodexNativePolicy({
                 ],
               },
             });
+          } else if (message.id === 4 && message.result) {
+            sessionHooks = message.result.data
+              .flatMap(({ hooks }) => hooks)
+              .filter(({ source }) => source === 'sessionFlags');
+          } else if (inspectSessionHooks && message.method === 'hook/completed') {
+            const { eventName, source, status } = message.params.run;
+            if (source === 'sessionFlags') completedHooks.push({ eventName, status });
           } else if (message.method === 'turn/completed' || message.error) {
             child.stdin.end();
           }
@@ -341,25 +431,31 @@ export async function probeCodexNativePolicy({
     });
     // The fixture runs a real native CLI and local MCP child inside a parallel full gate.
     // A cold process under load must finish its positive control before this guard fires.
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
-      killSent = child.kill();
+      if (providerHost) {
+        killSent = child.exitCode === null && child.signalCode === null;
+        void retire().then(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, rejectClose);
+      } else killSent = child.kill();
     }, 45000);
-    const closed = await new Promise((resolve, reject) => {
-      child.on('close', (code, signal) => resolve({ code, signal }));
-      child.on('error', reject);
-    });
+    const exit = await closed;
     clearTimeout(timer);
     const forbiddenEffect = await access(marker).then(
       () => true,
       () => false,
     );
     return {
-      exitCode: closed.code,
-      exitSignal: closed.signal,
+      exitCode: exit.code,
+      exitSignal: exit.signal,
       requests,
       childRequestCount,
       callbacks,
+      sends,
+      sessionHooks,
+      completedHooks,
       stdout,
       stderr,
       forbiddenEffect,
@@ -374,8 +470,18 @@ export async function probeCodexNativePolicy({
       },
     };
   } finally {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    clearTimeout(timer);
+    if (abortProbe) signal?.removeEventListener('abort', abortProbe);
+    try {
+      if (providerHost) await retire();
+      else if (child?.exitCode === null && child.signalCode === null) child.kill();
+    } finally {
+      child?.stdin.destroy();
+      child?.stdout.destroy();
+      child?.stderr.destroy();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }
 }

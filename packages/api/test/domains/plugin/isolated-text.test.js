@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import {
@@ -12,7 +13,6 @@ import {
   withPluginOwnerWebhook,
 } from '../../../dist/domains/plugin/carrier/plugin-owner-request-context.js';
 import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { createIsolatedAgentAdapterLauncher } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-isolated-text.js';
 import { createPluginWorkspaceTextHost } from '../../../dist/domains/plugin/host-surface/neutral/workspace-text.js';
 import { createPluginNeutralHost } from '../../../dist/domains/plugin/host-surface/plugin-neutral-host.js';

@@ -12,7 +12,6 @@ import { type CatId, resolveMemberIdentity } from '@cat-cafe/shared';
 import { loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import type { FastifyPluginAsync } from 'fastify';
 import { loadCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
-import { isKimiNativeL0ChannelAvailable } from '../domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { compileL0ViaSubprocess } from '../domains/cats/services/agents/providers/l0-compiler.js';
 import {
   captureInvocationL0Input,
@@ -21,6 +20,7 @@ import {
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
 import { resolveDefaultMcpServerPath } from '../mcp/mcp-server-path.js';
+import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -34,7 +34,7 @@ const NATIVE_L0_CLIENT_IDS = new Set(['anthropic', 'openai', 'opencode']);
  */
 function isNativeL0Client(clientId: string): boolean {
   if (NATIVE_L0_CLIENT_IDS.has(clientId)) return true;
-  if (clientId === 'kimi') return isKimiNativeL0ChannelAvailable();
+  if (clientId === 'kimi') return resolveCliCommand('kimi') !== null;
   return false;
 }
 

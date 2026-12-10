@@ -91,6 +91,7 @@ function fixture(
         return { fragment: { views: { [`plugin:${id}/panel`]: { type: 'frame', route: `fixture-${id}` } } } };
       },
     },
+    onRender: () => {},
     onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
     settleHold: (promise: Promise<unknown>) => promise,
     chatDataRender: async () => {},

@@ -1,5 +1,5 @@
 import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, resolve, toNamespacedPath } from 'node:path';
 import process from 'node:process';
 import { isDeepStrictEqual } from 'node:util';
 import type { CapabilityEntry } from '@cat-cafe/shared';
@@ -187,7 +187,10 @@ async function materializeMcpPackage(
   if (await validMcpMaterialization(stableRoot, admission, contributions)) return stableRoot;
 
   await mkdir(digestRoot, { recursive: true, mode: 0o700 });
-  const temporary = await mkdtemp(resolve(pluginRoot, '.materialize-mcp-'));
+  const temporary = resolve(
+    pluginRoot,
+    basename(await mkdtemp(toNamespacedPath(resolve(pluginRoot, '.materialize-mcp-')))),
+  );
   try {
     const target = resolve(temporary, 'package');
     await cp(packageRoot, target, { recursive: true, force: false, errorOnExist: true });

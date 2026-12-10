@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CodexLiveStartupCancelledError } from '../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
 import { CodexActiveWriterRecoveryError } from '../src/domains/cats/services/runtime-session/CodexSessionReplacementProvenance.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveStartupCancelledError } from '../src/domains/concierge/live/companion/live-native-port.js';
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
 
 test('native writer refusal remains readable without a carrier; retry and late old completion cannot replace the new call', async () => {
@@ -82,7 +82,7 @@ test('late native readiness after Host Stop preserves the original startup cance
   });
   await call.stop();
   const reason = call.startupSignal.reason;
-  assert.ok(reason instanceof CodexLiveStartupCancelledError);
+  assert.ok(reason instanceof LiveStartupCancelledError);
   await assert.rejects(
     call.ready('late-native', { request: async () => ({}), submitText: async () => 'late' }),
     (error) => error === reason,

@@ -118,7 +118,7 @@ export async function runWatcherRetirement(
       input.source,
       scopeEnv,
       signal,
-      input.service.codexWatcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
+      input.service.watcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
     );
     const { workspace, binding, callbackEnv } = launch;
     const pluginOptions = await capturePluginWatcherOptions(

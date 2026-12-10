@@ -84,10 +84,14 @@ return {actions:{},async stop(){}};}}}};`
       runtime,
       catalogProvider: catalog,
       catalogManifests: [],
-      fetchOfficialArchive: async () => {
+      fetchOfficialArchive: async (_entry, signal) => {
         if (heldStage === 'archive') {
-          entered.resolve();
-          await release.promise;
+          assert.ok(signal);
+          await new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            entered.resolve();
+            void release.promise.then(resolve);
+          });
         }
         return archive.bytes;
       },
@@ -130,7 +134,7 @@ return {actions:{},async stop(){}};}}}};`
       const closing = app.close().then(() => {
         closed = true;
       });
-      if (heldStage === 'discovery') {
+      if (heldStage !== 'activation') {
         await closing;
         await releaseStage();
       } else {
@@ -148,7 +152,7 @@ return {actions:{},async stop(){}};}}}};`
       } finally {
         await reopened.close();
       }
-      assert.equal(inventory.instances.length, heldStage === 'discovery' ? 0 : 1);
+      assert.equal(inventory.instances.length, heldStage === 'activation' ? 1 : 0);
       for (const instance of inventory.instances) {
         assert.equal(instance.activationState, heldStage === 'activation' ? 'error' : 'disabled');
         assert.equal(instance.runtimeState, 'stopped');
@@ -158,7 +162,11 @@ return {actions:{},async stop(){}};}}}};`
           await readFile(join(root, '.cat-cafe/plugin-host/initial-installation.json'), 'utf8'),
         );
         assert.equal(journal.plugins[0].done, false, 'cancellation must leave the journal resumable');
-        assert.ok(journal.plugins[0].instanceId, 'an admitted package keeps its receipt');
+        assert.equal(
+          !!journal.plugins[0].instanceId,
+          heldStage === 'activation',
+          'only admitted installs have a receipt',
+        );
       }
     } finally {
       await releaseStage();

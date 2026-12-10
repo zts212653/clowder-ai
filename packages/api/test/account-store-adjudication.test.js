@@ -258,10 +258,9 @@ test('ACP registry construction skips a rejected account and still constructs a 
   put(workspace, 'accounts.json', { bad: account, good: account });
   put(workspace, 'credentials.json', { good: credential });
   put(runtime, 'accounts.json', { bad: { ...account, models: ['different'] } });
-  const { createAcpServiceForConfig } = await import(
-    '../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js'
+  const { createConfiguredAcpMember } = await import(
+    '../dist/domains/cats/services/agents/session-contract/configured-acp-member.js'
   );
-  const poolRegistry = new Map();
   const config = {
     id: 'fixture-acp',
     name: 'fixture',
@@ -276,21 +275,13 @@ test('ACP registry construction skips a rejected account and still constructs a 
   };
   const input = {
     projectRoot: workspace,
-    bootstrapRoot: join(workspace, 'bootstrap'),
-    profileId: config.id,
-    effectiveModel: 'fixture',
-    acpConfig: { command: 'mock-acp', startupArgs: ['--acp'] },
-    poolRegistry,
-    log: { info() {}, warn() {} },
+    model: 'fixture',
+    acpConfig: { command: 'mock-acp', startupArgs: ['--acp'], bootstrapRoot: join(workspace, 'bootstrap') },
   };
-  try {
-    assert.equal(await createAcpServiceForConfig({ ...input, config: { ...config, accountRef: 'bad' } }), null);
-    assert.equal(poolRegistry.size, 0);
-    assert.ok(await createAcpServiceForConfig({ ...input, config: { ...config, accountRef: 'good' } }));
-    assert.equal(poolRegistry.size, 1);
-  } finally {
-    await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
-  }
+  assert.throws(() => createConfiguredAcpMember({ ...input, config: { ...config, accountRef: 'bad' } }), /divergent/);
+  const healthy = createConfiguredAcpMember({ ...input, config: { ...config, accountRef: 'good' } });
+  assert.equal(healthy.getMetrics().liveProcessCount, 0);
+  await healthy.stop();
 });
 
 afterEach(() => {

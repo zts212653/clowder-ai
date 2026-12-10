@@ -9,11 +9,11 @@ import {
   invocationPluginMcpIssues,
   withInvocationPluginMcpView,
 } from '../config/capabilities/invocation-plugin-mcp-view.js';
-import { AcpClient, type AcpClientConfig } from '../domains/cats/services/agents/providers/acp/AcpClient.js';
 import { RedisDshMemberConnectionCheckStore } from '../domains/cats/services/stores/redis/RedisDshMemberConnectionCheckStore.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
+import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
 
 interface DshConnectionTarget {
   configurationRevision: string;
@@ -22,11 +22,6 @@ interface DshConnectionTarget {
   toolIssues?: DshConnectionCheckFact['toolIssues'];
   run: () => Promise<{ outcome: 'passed' | 'partial' | 'failed' | 'unknown'; reasonCode?: string }>;
 }
-export type CreateDshMemberConnectionClient = (
-  config: AcpClientConfig,
-) => Pick<AcpClient, 'initialize' | 'newSession' | 'setSessionConfigOption' | 'promptStream' | 'close'>;
-export type ResolveDshMemberConnectionClient = () => Promise<CreateDshMemberConnectionClient | undefined>;
-
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export function dshConnectionFailureReason(error: unknown) {
@@ -45,18 +40,14 @@ async function resolveDshConnectionTarget(
   root: string,
   owner: string,
   options: {
-    resolveClient?: ResolveDshMemberConnectionClient;
+    runConnection?: RunDshConnectionDiagnostic;
     readConnectionGeneration?: () => Promise<string | undefined>;
   },
 ): Promise<DshConnectionTarget> {
   const generation = await options.readConnectionGeneration?.();
   if (options.readConnectionGeneration && !generation) throw Error('dsh_setup_unavailable');
-  const createClient = options.resolveClient
-    ? await options.resolveClient()
-    : generation
-      ? (config: AcpClientConfig) => new AcpClient(config)
-      : undefined;
-  if (!createClient) throw Error('dsh_setup_unavailable');
+  const runConnection = options.runConnection;
+  if (!runConnection) throw Error('dsh_setup_unavailable');
   const assertCurrent = async () => {
     if (options.readConnectionGeneration && (await options.readConnectionGeneration()) !== generation)
       throw Error('dsh_setup_changed');
@@ -76,8 +67,8 @@ async function resolveDshConnectionTarget(
     import('../config/cat-config-loader.js'),
     import('../config/member-environment.js'),
     import('../config/member-config-revision.js'),
-    import('../domains/cats/services/agents/providers/acp/configuration/acp-mcp-source.js'),
-    import('../domains/cats/services/agents/providers/acp/acp-session-env.js'),
+    import('../config/capabilities/agent-mcp/acp-mcp-source.js'),
+    import('../config/capabilities/agent-mcp/acp-mcp-materialization.js'),
     import('./dsh-check-launch.js'),
     import('./dsh-desktop-setup.js'),
     import('./dsh-tool-manifest.js'),
@@ -115,79 +106,28 @@ async function resolveDshConnectionTarget(
     toolManifestHash: toolIssues.length ? digest([manifest.hash, toolIssues]) : manifest.hash,
     ...(toolIssues.length ? { toolIssues } : {}),
     run: async () => {
-      const [{ applySessionConfiguration }, { prepareDshSecretPatch }, { dshSetupBootstrap }] = await Promise.all([
-        import('../domains/cats/services/agents/providers/acp/session-configuration.js'),
-        import('../domains/cats/services/agents/providers/dsh-secret-patch.js'),
-        import('./dsh-setup-launch.js'),
-      ]);
-      let isolated: ReturnType<typeof createDshCheckLaunch> | undefined;
-      let client: ReturnType<CreateDshMemberConnectionClient> | undefined;
-      let timedOut = false;
-      const deadline = setTimeout(() => {
-        timedOut = true;
-        void client?.close().catch(() => {});
-      }, 60_000);
+      const { dshSetupBootstrap } = await import('./dsh-setup-launch.js');
+      const privateParent =
+        process.platform === 'win32' && process.env.CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT
+          ? dshSetupBootstrap(binding.launch).verifyCwd()
+          : undefined;
+      const isolated = createDshCheckLaunch(binding, privateParent);
       try {
-        // Stage the guarded launch inside the admitted private root for explicitly isolated checks.
-        const privateParent =
-          process.platform === 'win32' && process.env.CAT_CAFE_DSH_ACP_BOOTSTRAP_ROOT
-            ? dshSetupBootstrap(binding.launch).verifyCwd()
-            : undefined;
-        isolated = createDshCheckLaunch(binding, privateParent);
-        const args = await prepareDshSecretPatch(
-          isolated.launch.command,
-          isolated.launch.args,
-          isolated.launch.cwd,
-          model,
-        );
-        const launch = dshSetupBootstrap({ ...isolated.launch, args });
         await assertCurrent();
-        client = createClient({
-          command: launch.command,
-          args: launch.args,
-          cwd: launch.verifyCwd(),
-          env: isolated.launch.env,
-          ...(process.platform === 'win32' ? { verifyBootstrapCwd: launch.verifyCwd } : {}),
-          permissionHandler: (_request, respond) => respond({ cancelled: true }),
+        const result = await runConnection({
+          launch: isolated.launch,
+          workspace: root,
+          preferences: { model, effort },
+          servers: dshDefinitionOnlyServers(manifest, isolated.directory),
+          check: 'member',
+          signal: AbortSignal.timeout(60_000),
+          assertCurrent,
         });
-        await client.initialize();
-        await assertCurrent();
-        const session = await client.newSession(launch.cwd, dshDefinitionOnlyServers(manifest, isolated.directory));
-        try {
-          await applySessionConfiguration(client, session, { model, ...(effort ? { effort } : {}) });
-        } catch {
-          return { outcome: 'failed', reasonCode: 'session_configuration_unavailable' };
-        }
-        await assertCurrent();
-        const stream = client.promptStream(
-          session.sessionId,
-          'Connection check. Reply DSH_CONNECTION_OK as text without calling tools.',
-          { timeoutMs: 60_000 },
-        );
-        let hasReply = false;
-        let frame = await stream.next();
-        while (!frame.done) {
-          const { sessionUpdate, content } = frame.value.update;
-          hasReply ||= Boolean(
-            sessionUpdate === 'agent_message_chunk' &&
-              content &&
-              !Array.isArray(content) &&
-              content.type === 'text' &&
-              content.text.trim(),
-          );
-          frame = await stream.next();
-        }
-        await assertCurrent();
-        return frame.value === 'end_turn' && hasReply
-          ? { outcome: 'passed' }
-          : { outcome: 'partial', reasonCode: 'model_reply_unconfirmed' };
+        return result.outcome === 'passed' ? { outcome: 'passed' } : result;
       } catch (error) {
-        if (timedOut) return { outcome: 'unknown', reasonCode: 'check_timed_out' };
         return { outcome: 'failed', reasonCode: dshConnectionFailureReason(error) };
       } finally {
-        clearTimeout(deadline);
-        await client?.close().catch(() => {});
-        isolated?.close();
+        isolated.close();
       }
     },
   };
@@ -200,7 +140,7 @@ export function registerDshMemberConnectionChecks(
     redis?: RedisClient;
     store?: RedisDshMemberConnectionCheckStore;
     resolvePluginMcpView?: () => Promise<InvocationPluginMcpView | undefined>;
-    resolveClient?: ResolveDshMemberConnectionClient;
+    runConnection?: RunDshConnectionDiagnostic;
     readConnectionGeneration?: () => Promise<string | undefined>;
     resolveTarget?: (catId: string, root: string, owner: string) => Promise<DshConnectionTarget>;
   } = {},

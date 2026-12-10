@@ -6,6 +6,7 @@ import { createCatalogCache } from '../dist/routes/runtime-catalog-route.js';
 const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' };
 const target = {
   kind: 'claude',
+  catalogClient: 'anthropic',
   command: 'owned-offline-cli',
   args: [],
   cwd: '/fixture-project',
@@ -14,6 +15,10 @@ const target = {
 test('Claude catalog retains independent plugin settings when native model discovery returns no models', async () => {
   let activation = 'candidate-1';
   const claude = {
+    async defaultCatalog(clientId) {
+      assert.equal(clientId, 'anthropic');
+      return ref;
+    },
     async catalogGeneration(plugin) {
       assert.deepEqual(plugin, ref);
       return activation;
@@ -39,7 +44,7 @@ test('Claude catalog retains independent plugin settings when native model disco
   };
   const { modelCatalogGeneration: generation, discoverModelCatalog: discover } = createRuntimeModelCatalog(claude);
   const cache = createCatalogCache(discover);
-  const first = await generation('claude');
+  const first = await generation({ clientId: 'anthropic' });
   const result = await cache(first, { ...target, generation: first });
   assert.equal(result.status, 'unavailable');
   assert.equal(result.defaultModel, 'offline-model');
@@ -47,9 +52,9 @@ test('Claude catalog retains independent plugin settings when native model disco
   assert.equal(result.selectedEffort, 'medium');
   assert.equal(result.defaultModelSource, 'tool_config');
   activation = undefined;
-  assert.equal(await generation('claude'), undefined);
+  assert.equal(await generation({ clientId: 'anthropic' }), undefined);
   assert.equal(await discover(target), undefined);
   activation = 'candidate-2';
-  assert.notEqual(await generation('claude'), first);
+  assert.notEqual(await generation({ clientId: 'anthropic' }), first);
   assert.equal(await discover({ ...target, generation: first }), undefined);
 });

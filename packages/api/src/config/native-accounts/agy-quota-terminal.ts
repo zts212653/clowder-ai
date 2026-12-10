@@ -3,8 +3,6 @@ import { lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { prepareAgyNativeKeychain } from '../../domains/cats/services/agents/providers/agy-native/agy-native-keychain.js';
-import { isolatedOAuthEnv } from '../../domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
 import type { AgentAdapterAccountScope } from '../../domains/plugin/declared/agent-adapter-access.js';
 import { resolveCliCommand } from '../../utils/cli-resolve.js';
 import {
@@ -12,6 +10,8 @@ import {
   type AgyQuotaSampleTarget,
   resolveAgyQuotaExecutionOwner,
 } from '../agy-quota-identity.js';
+import { isolatedOAuthEnv } from './agy-login-environment.js';
+import { prepareAgyNativeKeychain } from './agy-private-keychain.js';
 import { projectAgyQuotaOutput } from './agy-quota-output.js';
 
 const execFileAsync = promisify(execFile);

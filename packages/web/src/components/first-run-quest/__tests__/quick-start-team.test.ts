@@ -113,3 +113,21 @@ it('keeps configurable roles unchecked when the declared adapter or chosen accou
   const existing = buildQuickStartTeam([installed], templates, [], [oauth], 'journey');
   expect(existing.roleSlots[0]).toMatchObject({ selected: true, runtime: { nativeReady: false, selectable: true } });
 });
+
+it('fills three selected roles when the only template is already represented on the roster', () => {
+  const [first] = buildQuickStartTeam([client], templates.slice(0, 1), [], [], 'journey').roleSlots;
+  const existing = {
+    id: first.form.catId,
+    name: first.form.name,
+    nickname: first.form.nickname,
+    displayName: first.form.displayName,
+    mentionPatterns: [first.form.mentionPatterns],
+    color: templates[0].color,
+  } as Parameters<typeof buildQuickStartTeam>[2][number];
+  const plan = buildQuickStartTeam([client], templates.slice(0, 1), [existing], [], 'journey');
+  const selected = plan.roleSlots.filter(({ selected }) => selected);
+  expect(selected).toHaveLength(3);
+  expect(new Set(plan.roleSlots.map(({ form }) => form.catId)).size).toBe(4);
+  expect(new Set(plan.roleSlots.map(({ form }) => form.nickname)).size).toBe(4);
+  expect(selected.map(({ form }) => form.mentionPatterns)).toEqual(['@Role 0-2', '@Role 0-3', '@Role 0-4']);
+});

@@ -3,10 +3,12 @@ import { resolve } from 'node:path';
 import { sessionCacheRuntimeKey } from '../domains/cats/services/session/cache/session-cache-runtime.js';
 import { projectSessionCacheWarmth } from '../domains/cats/services/session/cache/session-cache-warmth.js';
 import {
+  isReadableLocalSessionId,
   type LocalSessionImportOptions,
   localSessionConflict,
   localSessionFailure,
   registerLocalSessionImportRoutes,
+  supportsLocalSessionRead,
 } from './local-session-import-routes.js';
 /**
  * Session Chain Routes
@@ -23,9 +25,6 @@ import {
   type CatId,
   catRegistry,
   humanSessionFirstLine,
-  isLocalSessionId,
-  type LocalSessionClientId,
-  localSessionImportTool,
   type SessionCacheWarmth,
   type SessionRecord,
 } from '@cat-cafe/shared';
@@ -997,15 +996,19 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     if (busy())
       return reply.status(409).send({ code: 'SESSION_ACTIVE_WRITER', error: 'Wait for the running cat to finish' });
 
-    let importMetadata: (LocalSessionMetadata & { clientId: LocalSessionClientId }) | undefined;
+    let importMetadata: LocalSessionMetadata | undefined;
     let importBoundary: SessionRecord['hostExecutionBoundary'];
     let prepareNativeHistory: PrepareNativeHistory | undefined;
     if (parseResult.data.externalImport) {
       const member = catRegistry.tryGet(catId)?.config;
-      const importTool =
-        member && localSessionImportTool(member, opts.supportsLocalSessionRead?.(catId, 'inspectLocalSession'));
-      if (!importTool || !isLocalSessionId(importTool.clientId, cliSessionId))
+      if (
+        !member ||
+        !supportsLocalSessionRead(opts, catId, 'inspectLocalSession') ||
+        !opts.resolveImportExecutionBoundary ||
+        !isReadableLocalSessionId(cliSessionId, await opts.localSessionIdPattern?.(catId))
+      ) {
         return reply.status(400).send({ error: 'Invalid session ID' });
+      }
       const conflict = await localSessionConflict(opts, cliSessionId, userId, threadId);
       if (conflict) return reply.status(409).send(conflict);
       if (active?.cliSessionId && active.cliSessionId !== cliSessionId) {
@@ -1016,11 +1019,10 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       if (!opts.inspectLocalSession) return reply.status(503).send({ error: 'Session inspection is unavailable' });
       try {
         const inspected = await opts.inspectLocalSession(catId, cliSessionId, { userId, threadId });
-        if (inspected.sessionId !== cliSessionId || inspected.clientId !== importTool.clientId)
+        if (inspected.sessionId !== cliSessionId || inspected.clientId !== member.clientId)
           throw new Error('Native session inspection returned a different identity');
         importMetadata = {
           ...inspected,
-          clientId: importTool.clientId,
           firstPrompt: humanSessionFirstLine(inspected.firstPrompt),
         };
       } catch (error) {
@@ -1037,8 +1039,6 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
           .status(409)
           .send({ code: 'SESSION_PROJECT_MISMATCH', error: 'The project must follow the original session' });
       }
-      if (!opts.resolveImportExecutionBoundary)
-        return reply.status(503).send({ error: 'Session execution boundary verification is unavailable' });
       try {
         const resolved = await opts.resolveImportExecutionBoundary(
           { catId: catId as CatId, threadId, userId },

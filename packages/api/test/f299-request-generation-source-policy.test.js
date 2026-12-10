@@ -7,12 +7,8 @@ let encodeProfileSourceRef;
 let requestGenerationMessageSourceRefs;
 let requestGenerationPresentations;
 let resolveRequestGenerationSourceStates;
-let codexActiveWorkContext;
 
 before(async () => {
-  ({ codexActiveWorkContext } = await import(
-    '../dist/domains/cats/services/agents/providers/codex-active-work-context.js'
-  ));
   ({
     encodeMemoryCueSourceRef,
     encodeProfileSourceRef,
@@ -26,11 +22,11 @@ before(async () => {
 
 describe('F299 request-generation source policy', () => {
   it('resolves native-compaction source coordinates through the same message owner policy', async () => {
-    const context = codexActiveWorkContext({
-      threadId: 'thread-1',
-      invocationId: 'inv-1',
-      promptMessageIds: ['source'],
-    });
+    const context = {
+      body: JSON.stringify({ threadId: 'thread-1', invocationId: 'inv-1', promptMessageIds: ['source'] }),
+      injectionDecision: 'app_server_active_work_context',
+      sourceRefs: [{ owner: 'message', ref: 'thread-1:source' }],
+    };
     assert.deepEqual(context.sourceRefs, [{ owner: 'message', ref: 'thread-1:source' }]);
     assert.match(context.body, /"promptMessageIds":\["source"\]/);
     for (const [state, message] of [

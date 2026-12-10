@@ -178,6 +178,9 @@ function searchableText(plugin: PluginManagerListItem): string {
     plugin.displayName,
     ...(plugin.description === undefined ? [] : pluginDescriptionVariants(plugin.description)),
     plugin.publisher,
+    plugin.summaryZh,
+    ...(plugin.keywords ?? []),
+    ...(plugin.capabilityTags ?? []),
     plugin.source.packageName,
     ...plugin.capabilitySummary.flatMap((capability) => [capability.id, capability.name]),
   ]
@@ -622,6 +625,7 @@ export class PluginManagerService {
       throw new PluginManagerServiceError('LIFECYCLE_UNAVAILABLE', 'Plugin lifecycle control is unavailable');
     }
     await this.options.lifecycle.setEnabled(instance.pluginInstanceId, request.enabled, request.expectedRevision);
+    this.options.operationChanged?.(pluginId);
     return { pluginId, pluginInstanceId: instance.pluginInstanceId };
   }
 

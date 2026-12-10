@@ -1,13 +1,13 @@
 import {
   AGENT_ACCESS_DECLARATION_FILE,
   AGENT_ACCESS_PLUGIN_ID,
-  AGENT_ADAPTER_DECLARATION_FILE,
+  AGENT_ADAPTER_FILE,
+  AGENT_ADAPTER_V1_DECLARATION_FILE,
   OFFICIAL_AGENT_ACCESS_OPERATIONS,
   parseAgentAccessDeclaration,
 } from '@clowder-ai/agent-contract';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { AGENT_PROVIDER_DECLARATION_FILE } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
-import { AGENT_ADAPTER_FILE } from './declared/agent-adapter/agent-adapter-contract.js';
 import {
   AgentProviderDeclarationReadError,
   readDeclaration,
@@ -29,7 +29,7 @@ export function readPackageAgentAdapterDeclaration(root: string): Promise<unknow
 }
 
 export function readPackageAgentAdapterV1Declaration(root: string): Promise<unknown> {
-  return readAdapterDeclaration(root, AGENT_ADAPTER_DECLARATION_FILE);
+  return readAdapterDeclaration(root, AGENT_ADAPTER_V1_DECLARATION_FILE);
 }
 
 /** The locator has already verified archive members and their no-link boundary. */

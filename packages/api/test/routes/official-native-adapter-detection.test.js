@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
@@ -18,10 +18,10 @@ const clients = [
 ];
 
 test(
-  'installed official V2 Workers inspect only the frozen version command and publish the active binding',
+  'installed official V2 Workers publish their active binding using passive or declared version detection',
   { timeout: 90_000 },
   async (t) => {
-    const parent = resolve(tmpdir());
+    const parent = await realpath(tmpdir());
     const bin = await mkdtemp(join(parent, 'h9-native-detection-'));
     const names = ['PATH', 'H9_DETECT_TEST_SECRET', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ProgramData'];
     const savedEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
@@ -64,22 +64,25 @@ test(
       await rm(bin, { recursive: true, force: true, maxRetries: 3 });
     });
     for (const [id, executable] of clients) {
-      const node = JSON.stringify(process.execPath);
-      const script = join(bin, id + '.cjs');
+      const script = join(bin, `${id}.js`);
+      const log = join(bin, `${id}.calls`);
       const wrapper = join(bin, executable + (process.platform === 'win32' ? '.cmd' : ''));
       await writeFile(
         script,
         [
-          'const {cwd, env, argv}=process;',
-          "if (argv[2] !== '--version' || env.H9_DETECT_TEST_SECRET || !cwd().includes('agent-version-probe-')) process.exit(22);",
-          "process.stdout.write('Fixture 1.2.3');",
+          'const { appendFileSync } = require("node:fs");',
+          'const { dirname } = require("node:path");',
+          `appendFileSync(${JSON.stringify(log)}, 'called\\n');`,
+          'const { cwd, env, argv } = process;',
+          `if (argv.length !== 3 || argv[2] !== '--version' || env.H9_DETECT_TEST_SECRET || cwd() !== env.HOME || dirname(cwd()) !== ${JSON.stringify(parent)}) process.exit(22);`,
+          "process.stdout.write('codex-cli 1.2.3\\n');",
         ].join('\n'),
       );
       await writeFile(
         wrapper,
         process.platform === 'win32'
-          ? '@echo off\r\n' + node + ' "%~dp0' + id + '.cjs" %*\r\n'
-          : '#!/bin/sh\nexec ' + node + ' "' + script + '" "$@"\n',
+          ? `@node "%~dp0\\${id}.js" %*\r\n`
+          : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
         { mode: 0o755 },
       );
       invalidateCliCommand(executable);
@@ -87,6 +90,11 @@ test(
       assert.ok(found, executable);
       assert.equal(await realpath(found), await realpath(wrapper), 'only the isolated version fixture may run');
     }
+    const calls = (id) =>
+      readFile(join(bin, `${id}.calls`), 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return '';
+      });
 
     const { runtime, registry, setEnabled } = await setupBundledOfficialAgentRuntime(
       t,
@@ -149,12 +157,15 @@ test(
       const pluginId = 'official.agent-' + id;
       const ref = 'plugin:' + pluginId + '/' + id;
       const { admission } = officialAgentArchiveFixture(pluginId, id);
+      const priorCalls = await calls(id);
       const selected = await detect(ref);
       assert.equal(selected.statusCode, 200, selected.payload);
       assert.equal(selected.json().adapterOrigin.packageDigest, admission.instance.packageDigest);
       const state = selected.json().candidates[0].state;
-      assert.equal(state.status, 'ready');
-      assert.equal(state.version, '1.2.3');
+      assert.equal(state.status, 'ready', id);
+      const version = id === 'codex' ? '1.2.3' : undefined;
+      assert.equal(state.version, version, id);
+      assert.equal(await calls(id), priorCalls + (version ? 'called\n' : ''), id);
       if (id === 'agy') {
         assert.equal(state.requiresSetup, true);
         assert.equal(state.requiresExplicitModel, true);

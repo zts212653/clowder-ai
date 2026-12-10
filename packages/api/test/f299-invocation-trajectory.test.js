@@ -1697,23 +1697,7 @@ describe('F299 active and sealed invocation routes', () => {
       complete: true,
       textMode: 'replace',
     };
-    const { mapCodexAppServerNotification } = await import(
-      '../dist/domains/cats/services/agents/providers/CodexAppServerEventMapper.js'
-    );
-    const { transformCodexEvent } = await import(
-      '../dist/domains/cats/services/agents/providers/codex-event-transform.js'
-    );
-    const first = transformCodexEvent(
-      mapCodexAppServerNotification({
-        method: 'item/completed',
-        params: {
-          threadId: 'native',
-          turnId: 'turn',
-          item: { type: 'agentMessage', id: 'first', phase: 'commentary', text: 'You，' },
-        },
-      }),
-      'codex-sol',
-    );
+    const first = { type: 'text', catId: 'codex-sol', content: 'You，', outputMessage: native };
     transcriptWriter.appendEvent(info, first, 'inv-evidence');
     transcriptWriter.appendEvent(
       info,

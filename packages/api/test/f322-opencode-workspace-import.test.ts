@@ -15,7 +15,6 @@ import { InMemoryContextEpochStore } from '../src/domains/cats/services/stores/p
 import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import type { AgentMessage, AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import { openCodeV2CanaryRoleRef } from '../src/domains/plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 
 for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig('../../cat-template.json'))))
   if (!catRegistry.has(id)) catRegistry.register(id, config);
@@ -124,7 +123,12 @@ async function run(
   } as unknown as InvocationDeps;
   const service = {
     ...(binding === 'defaultPlugin'
-      ? { implementationSnapshot: () => ({ key: openCodeV2CanaryRoleRef, generation: 'isolated-fixture' }) }
+      ? {
+          implementationSnapshot: () => ({
+            key: 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json',
+            generation: 'isolated-fixture',
+          }),
+        }
       : {}),
     l0CompilerFn: async ({ outPath }: { outPath?: string }) => {
       if (outPath) writeFileSync(outPath, 'Current test identity');

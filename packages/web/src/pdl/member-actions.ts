@@ -1,5 +1,6 @@
 import {
   type AssetCanonItem,
+  type CatCarrier,
   type CatVoiceOption,
   type CharacterAssetBinding,
   defaultAcpPoolMaxProcesses,
@@ -205,7 +206,20 @@ export async function readMemberSettings() {
     acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
     form: runtimeDefaults(runtime),
   }));
-  const clients = directory?.clients.map(({ id, label }) => ({ value: id, label })) ?? CLIENT_OPTIONS;
+  const labels = new Map(
+    (directory?.clients.map(({ id, label }) => ({ value: id, label })) ?? CLIENT_OPTIONS).map(({ value, label }) => [
+      value,
+      label,
+    ]),
+  );
+  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
+  const declared = runtimes.filter((runtime) => runtime.id.startsWith('plugin:'));
+  const saved = cats.map((cat) => initialState(cat));
+  const clients = new Set([
+    ...(windowsPluginOnlyRouting ? [] : labels.keys()),
+    ...declared.map((runtime) => runtime.clientId),
+    ...saved.map((form) => form.clientId),
+  ]);
   return {
     accounts: accounts.providers,
     l0,
@@ -216,24 +230,31 @@ export async function readMemberSettings() {
     libraries: libraries.libraries,
     implicitBindings: libraries.implicitBindings ?? [],
     runtimes,
-    windowsPluginOnlyRouting: Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting),
+    windowsPluginOnlyRouting,
     dshMembers: cats.filter((cat) => isDshMember(cat, runtimes)).map((cat) => cat.id),
-    clients: clients.map((client) => ({
-      id: client.value,
-      acpMaxDefault: defaultAcpPoolMaxProcesses(client.value),
-      label: client.label,
-      carriers: carrierOptionsForClient(client.value).map((mode) => [mode.value, mode.label]),
-      accounts: filterAccounts(client.value, accounts.providers).map((account) => account.id),
-      ...(client.value === 'acp' || client.value === 'google'
-        ? {
-            accountsByAgentProvider: {
-              [agyAdapterRef]: filterAccounts(client.value, accounts.providers, agyAdapterRef).map(
-                (account) => account.id,
-              ),
-            },
-          }
-        : {}),
-    })),
+    clients: [...clients].map((id) => {
+      const adapters = declared.filter((runtime) => runtime.clientId === id);
+      const carriers = [...new Set(adapters.flatMap<CatCarrier>((runtime) => runtime.memberCarriers ?? ['acp']))];
+      const historicalOnly = windowsPluginOnlyRouting && !adapters.length;
+      return {
+        id,
+        acpMaxDefault: defaultAcpPoolMaxProcesses(id),
+        label: labels.get(id) ?? adapters[0]?.label ?? id,
+        historicalOnly,
+        carriers: carrierOptionsForClient(id, carriers.length || historicalOnly ? carriers : undefined).map((mode) => [
+          mode.value,
+          mode.label,
+        ]),
+        accounts: filterAccounts(id, accounts.providers).map((account) => account.id),
+        ...(id === 'acp' || id === 'google'
+          ? {
+              accountsByAgentProvider: {
+                [agyAdapterRef]: filterAccounts(id, accounts.providers, agyAdapterRef).map((account) => account.id),
+              },
+            }
+          : {}),
+      };
+    }),
   };
 }
 
@@ -330,18 +351,41 @@ export async function detectNativeMembers(journeyId: string, refresh: boolean) {
     accounts.providers.filter(({ id }) => !rejected.has(id)),
     journeyId,
   );
-  return { readiness: detected.readiness, partialFailures, ...plan };
+  return {
+    readiness: detected.readiness,
+    partialFailures,
+    ...plan,
+    roleSlots: plan.roleSlots.map((slot) =>
+      slot.existingId ? slot : { ...slot, form: { ...slot.form, agyTrustedWorkspaces: accounts.projectPath } },
+    ),
+  };
 }
 
+type QuickStartRoleModelsInput = {
+  slot: QuickStartRoleSlot;
+  runtime: QuickStartRuntime;
+  model?: string;
+  customModel?: boolean;
+  carrier?: HubCatEditorFormState['carrier'];
+  accountRef?: string;
+};
+
 export async function readQuickStartRoleModels(body: string) {
-  const { slot, runtime, model, customModel, carrier, accountRef } = JSON.parse(body) as {
-    slot: QuickStartRoleSlot;
-    runtime: QuickStartRuntime;
-    model?: string;
-    customModel?: boolean;
-    carrier?: HubCatEditorFormState['carrier'];
-    accountRef?: string;
-  };
+  const input: QuickStartRoleModelsInput = JSON.parse(body);
+  const result = await resolveQuickStartRoleModels(input);
+  if (!result.initialModel) return result.selection;
+  return (
+    await resolveQuickStartRoleModels({
+      ...input,
+      slot: { ...result.selection.slot, selected: true },
+      model: result.initialModel,
+    })
+  ).selection;
+}
+
+async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
+  const { slot, runtime, model, customModel, carrier, accountRef } = input;
+  const { initialModelIndex, ...savedSlot } = slot;
   const sameRuntime = slot.runtime?.id === runtime.id;
   const carriers = runtime.capabilities?.carriers ??
     runtime.memberCarriers ?? [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
@@ -359,6 +403,7 @@ export async function readQuickStartRoleModels(body: string) {
     accountRef: managed?.id ?? '',
     defaultModel: model ?? (sameBinding ? slot.form.defaultModel : ''),
     cliEffort: sameBinding ? slot.form.cliEffort : '',
+    agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
   const catalog = runtime.id.startsWith('plugin:')
     ? await request<
@@ -374,6 +419,20 @@ export async function readQuickStartRoleModels(body: string) {
     : undefined;
   const fallbackModels = (managed?.models ?? runtime.models).map((value) => ({ value, label: value }));
   const modelOptions = catalog?.models.length ? catalog.models : fallbackModels;
+  const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
+  const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
+  let initialModel: string | undefined;
+  if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+    if (requiresModel) {
+      initialModel = modelValues[initialModelIndex % modelValues.length];
+    } else if (initialModelIndex > 0 && modelValues.length > 1) {
+      const defaultModel =
+        (managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel) || modelValues[0];
+      const alternatives = modelValues.filter((value) => value !== defaultModel);
+      if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
+      initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
+    }
+  }
   const selected = catalog?.models.find(
     ({ value }) => value === (form.defaultModel || catalog.defaultModel || runtime.configuredModel),
   );
@@ -388,10 +447,10 @@ export async function readQuickStartRoleModels(body: string) {
   const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
-  const modelRequired = !!(runtime.requiresExplicitModel || managed?.requiresModel) && !form.defaultModel;
-  return {
+  const modelRequired = requiresModel && !form.defaultModel;
+  const selection = {
     slot: {
-      ...slot,
+      ...savedSlot,
       runtime,
       form,
       customModel: !!form.defaultModel && (customModel ?? (sameBinding && slot.customModel)),
@@ -419,6 +478,7 @@ export async function readQuickStartRoleModels(body: string) {
         : runtime.configuredEffort || catalog?.defaultEffortLabel,
     },
   };
+  return { selection, initialModel };
 }
 
 /** A DSH Desktop partner is prepared (private Desktop configuration) before it is created; the prepared form is kept by
@@ -427,11 +487,19 @@ export function prepareNativePartner(partner: NativePartner) {
   return prepareNativeMember(partner.form, undefined, partner.runtime);
 }
 
+async function readMemberAdapter(ref?: string | null) {
+  if (!ref) return undefined;
+  const { libraries } = await request<AgentClientDirectory>('/api/agent-providers');
+  return libraries.flatMap((library) => library.clients).find((client) => client.ref === ref && client.available);
+}
+
 export async function createNativeMember(
   partner: Pick<QuickStartRoleSlot, 'creationRequestKey' | 'creationForm' | 'form' | 'serviceTier'>,
   journeyId: string,
 ) {
-  const payload = buildNativeCreationPayload(partner.creationForm ?? partner.form);
+  const form = partner.creationForm ?? partner.form;
+  const adapter = await readMemberAdapter(form.acpAgentProvider);
+  const payload = buildNativeCreationPayload(form, { adapter });
   if (partner.serviceTier) payload.cli = { ...(payload.cli as object | undefined), serviceTier: partner.serviceTier };
   const receipt = await request<{ cat: CatData }>(
     '/api/cats',
@@ -505,14 +573,17 @@ export async function saveMember(
   shared?: Pick<CodexRuntimeSettings, 'sandboxMode' | 'approvalPolicy'> & { baseline: CodexRuntimeSettings },
   changed?: (update: MemberSaveUpdate) => void,
 ) {
-  const accounts = await request<AccountsResponse>('/api/accounts');
+  const [accounts, adapter] = await Promise.all([
+    request<AccountsResponse>('/api/accounts'),
+    readMemberAdapter(form.acpAgentProvider),
+  ]);
   const account = filterAccounts(
     form.clientId,
     accounts.providers,
     form.carrier === 'acp' ? form.acpAgentProvider : null,
   ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
-  const context = { accountAuthType: account?.authType ?? null };
+  const context = { accountAuthType: account?.authType ?? null, adapter };
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };

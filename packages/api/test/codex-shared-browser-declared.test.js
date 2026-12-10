@@ -3,14 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { SHARED_BROWSER_HTTP_PATH } from '../dist/domains/browser/shared-browser-descriptor.js';
-import {
-  codexDeclaredServerNames,
-  codexNativeMcpThreadConfig,
-} from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
-import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
-import { buildCodexMcpLaunch } from '../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
+import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import './helpers/setup-cat-registry.js';
 
 function fixture(t) {
@@ -72,23 +69,23 @@ function fixture(t) {
 
 test('Codex shared-browser nomination declares the active HTTP alias and disables the original stdio table', async (t) => {
   const { root, callback } = fixture(t);
-  const { launch, config } = await withInvocationPluginMcpView(
+  const config = await withInvocationPluginMcpView(
     async () => {
-      const frozen = await captureCodexMcpInput('codex', root);
+      const frozen = await captureNativeMemberMcp('codex', root);
       assert.ok(frozen.available);
-      const launch = await buildCodexMcpLaunch(callback, root, frozen);
-      return { launch, config: await codexNativeMcpThreadConfig(launch.args, callback, launch.privateServers) };
+      const sources = prepareNativeMemberMcpSources(frozen, callback);
+      assert.ok(sources.playwright.enabled);
+      return codexMcpThreadConfigFromSources(sources, callback);
     },
     { localCapabilityRoot: root, entries: [] },
     { kind: 'member', projectRoot: root, memberCatId: 'codex' },
   );
-  assert.ok(launch.declaredServerNames.includes('playwright'));
   const servers = config.mcp_servers;
   assert.equal(servers.playwright.enabled, false);
   assert.equal(servers.playwright.url, undefined);
   assert.equal(new URL(servers.playwright_shared.url).pathname, SHARED_BROWSER_HTTP_PATH);
 
-  const names = codexDeclaredServerNames(launch.declaredServerNames, config);
+  const names = Object.keys(servers).filter((name) => servers[name].enabled !== false);
   assert.ok(names.includes('playwright_shared'));
   assert.ok(!names.includes('playwright'));
 });

@@ -955,7 +955,8 @@ document.addEventListener('click', function (e) {
   if (fn) { e.preventDefault(); e.stopPropagation(); anchorPin(el); ACT_FROM = el; ACT_TRIGGER = actTrigger(el); try { fn(actionArgs(el), el); } finally { ACT_FROM = null; } }
 });
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && !e.isComposing && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
+  if (e.isComposing || e.keyCode === 229 || COMPOSING_FIELDS.has(e.target)) return;
+  if (e.key === 'Escape' && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
   for (let i = 0; i < KEY_FNS.length; i++) if (KEY_FNS[i](e)) return;
   if (S.menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const items = Array.prototype.slice.call(document.querySelectorAll('#menu button')), k = keyStep(e, items.indexOf(document.activeElement), items.length, { wrap: true });

@@ -6,14 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 const apiPackage = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const rootPackage = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'));
-const eventMapperSource = await readFile(
-  new URL('../src/domains/cats/services/agents/providers/CodexAppServerEventMapper.ts', import.meta.url),
-  'utf8',
-);
-const { boundedUnsupportedCodexAppServerNotificationMethod, mapCodexAppServerNotification } = await import(
-  '../src/domains/cats/services/agents/providers/CodexAppServerEventMapper.ts'
-);
-
 test('ordinary root and API builds never execute an ambient Codex protocol audit', () => {
   assert.doesNotMatch(rootPackage.scripts.build, /codex|protocol[ -]?audit|protocol[ -]?census/i);
   assert.doesNotMatch(apiPackage.scripts.build, /codex|protocol[ -]?audit|protocol[ -]?census/i);
@@ -199,27 +191,4 @@ test('the permanent full-protocol fixture and build-blocking census script are r
     access(new URL('../scripts/check-codex-app-server-protocol-census.mjs', import.meta.url)),
     /ENOENT/,
   );
-});
-
-test('the unsupported-notification filter derives mapped methods instead of mirroring them by hand', () => {
-  assert.doesNotMatch(eventMapperSource, /CONSUMED_NOTIFICATION_METHODS/);
-  assert.match(eventMapperSource, /Object\.hasOwn\(CODEX_APP_SERVER_NOTIFICATION_MAPPERS, method\)/);
-
-  for (const method of [
-    'item/started',
-    'item/completed',
-    'turn/started',
-    'turn/plan/updated',
-    'turn/completed',
-    'error',
-    'thread/tokenUsage/updated',
-  ]) {
-    assert.equal(boundedUnsupportedCodexAppServerNotificationMethod({ method }), null, method);
-  }
-  assert.equal(boundedUnsupportedCodexAppServerNotificationMethod({ method: 'turn/interrupted' }), 'turn/interrupted');
-
-  for (const method of ['valueOf', 'hasOwnProperty', 'toString', 'constructor', '__proto__']) {
-    assert.equal(mapCodexAppServerNotification({ method, params: {} }), null, method);
-    assert.equal(boundedUnsupportedCodexAppServerNotificationMethod({ method }), method, method);
-  }
 });

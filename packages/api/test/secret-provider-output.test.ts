@@ -3,18 +3,8 @@ import { test } from 'node:test';
 // @ts-expect-error Shared native/MCP boundary is an ESM script.
 import { PENDING_EXPOSURE_NOTICE, protectSecretToolResult } from '../../../scripts/lib/secret-tool-io.mjs';
 import { protectNativeProviderResult } from '../src/domains/cats/services/agents/invocation/secret-provider-result.js';
-import { sanitizeRawEvent } from '../src/domains/cats/services/agents/providers/codex-audit-hooks.js';
 
 const fake = () => ['ghp', '_', 'Q'.repeat(36)].join('');
-test('raw archive sanitization hides credential-shaped text at native result depth', () => {
-  const event = {
-    type: 'tool_result',
-    message: { content: [{ type: 'text', text: fake(), nested: { callbackToken: 'fixture-opaque' } }] },
-  };
-  const safe = JSON.stringify(sanitizeRawEvent(event));
-  assert.ok(!safe.includes(fake()));
-  assert.ok(!safe.includes('fixture-opaque'));
-});
 
 test('provider result boundary records a credential-free warning with the exact invocation auth', async () => {
   const originalFetch = globalThis.fetch;

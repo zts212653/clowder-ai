@@ -10,9 +10,6 @@ const { projectInvocationSettlement } = await import(
   '../dist/domains/cats/services/agents/invocation/InvocationSettlementProjection.js'
 );
 const { observeCliExecutionProcess } = await import('../dist/utils/CliExecutionObservation.js');
-const { recordCodexAppServerLifecycle, clearCodexAppServerLifecycle } = await import(
-  '../dist/domains/cats/services/agents/providers/CodexAppServerLifecycleRegistry.js'
-);
 
 test('canonical projection identifies finished primary while exact same-parent guard is running', async () => {
   const deps = await realDeps();
@@ -117,7 +114,7 @@ test('settlement cannot borrow foreign scope, unrelated new turn, failed child o
   );
 });
 
-test('Codex auxiliary settlement uses exact child protocol evidence, never a parent-only or previous-child snapshot', () => {
+test('Codex auxiliary settlement requires exact child process evidence', () => {
   const scope = {
     threadId: 'protocol-t',
     userId: 'u',
@@ -141,42 +138,16 @@ test('Codex auxiliary settlement uses exact child protocol evidence, never a par
     executionKind: 'routing_guard',
     startedAt: 3,
   };
-  const lifecycle = {
-    stage: 'active',
-    lastActivityAt: Date.now(),
-    recoveryAttempt: 0,
-    turnStartSent: true,
-    turnAccepted: true,
-    itemObserved: true,
-    toolSurfaceObserved: false,
-  };
-  const publish = (childInvocationId, stage = 'active') =>
-    recordCodexAppServerLifecycle({
-      threadId: scope.threadId,
-      catId: scope.catId,
-      invocationId: scope.executionId,
-      childInvocationId,
-      lifecycle: { ...lifecycle, stage },
-    });
-  try {
-    publish(undefined);
-    assert.equal(projectInvocationSettlement(scope, [primary, guard]), undefined);
-    publish('old-child');
-    assert.equal(projectInvocationSettlement(scope, [primary, guard]), undefined);
-    publish(scope.turnInvocationId);
-    assert.deepEqual(projectInvocationSettlement(scope, [primary, guard])?.completedTurnInvocationIds, ['protocol-c']);
-    publish(scope.turnInvocationId, 'closed');
-    assert.equal(projectInvocationSettlement(scope, [primary, guard]), undefined);
-    publish(scope.turnInvocationId);
-    const exitedGuard = new EventEmitter();
-    observeCliExecutionProcess(exitedGuard, { ...scope, invocationId: scope.turnInvocationId });
-    exitedGuard.emit('exit', 0, null);
-    assert.equal(
-      projectInvocationSettlement(scope, [primary, guard]),
-      undefined,
-      'native exit vetoes stale protocol activity',
-    );
-  } finally {
-    clearCodexAppServerLifecycle(scope.threadId, scope.catId, scope.executionId);
-  }
+  const parent = new EventEmitter();
+  const previous = new EventEmitter();
+  const active = new EventEmitter();
+  observeCliExecutionProcess(parent, { ...scope, invocationId: scope.executionId });
+  observeCliExecutionProcess(previous, { ...scope, invocationId: 'old-child' });
+  assert.equal(projectInvocationSettlement(scope, [primary, guard]), undefined);
+  observeCliExecutionProcess(active, { ...scope, invocationId: scope.turnInvocationId });
+  assert.deepEqual(projectInvocationSettlement(scope, [primary, guard])?.completedTurnInvocationIds, ['protocol-c']);
+  active.emit('exit', 0, null);
+  assert.equal(projectInvocationSettlement(scope, [primary, guard]), undefined);
+  previous.emit('exit', 0, null);
+  parent.emit('exit', 0, null);
 });

@@ -1,7 +1,11 @@
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
+import { resolveCodexLegacyHistoryScope } from './config/codex-execution-account.js';
+import {
+  kimiNativeMemberPreparation,
+  kimiScopedAcpMemberPreparation,
+} from './config/native-accounts/kimi-member-preparation.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
-import { createRefreshingAcpSessionProvider } from './domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
@@ -23,18 +27,11 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
-import { agentAdapterEntries } from './domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
-import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
-import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import {
-  claudeV2CanaryRoleRef,
-  hasClaudeSdkBinding,
-} from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
-import {
-  codexV2F322RoleRef,
-  isCodexAppServerHistoryImport,
-} from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+  type InspectHistorySnapshot,
+  inspectedLegacyHistorySource,
+  inspectLegacyHistory,
+} from './domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 import {
   agyAdapterRef,
   codexAdapter,
@@ -49,6 +46,10 @@ import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surfac
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
 import { catRegistryMentionPatterns } from './infrastructure/connectors/mention-parser.js';
 import { assertRecoveryCurrent } from './infrastructure/recovery/recovery-deadline.js';
+import {
+  codexV2F322RoleRef,
+  isCodexAppServerHistoryImport,
+} from './routes/agent-adapters/legacy-native-history-import.js';
 /**
  * Clowder AI API Server
  * 后端 API 入口
@@ -209,16 +210,15 @@ import {
   stopWithWindowsJobProof,
 } from './domains/cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import { createZombieTerminalRecovery } from './domains/cats/services/agents/invocation/ZombieTerminalRecovery.js';
-import {
-  type AcpPoolRegistry,
-  createAcpServiceForConfig,
-} from './domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { closeStaleAcpPools } from './domains/cats/services/agents/providers/acp/acp-pool-registry.js';
-import { getCodexAppServerLifecycle } from './domains/cats/services/agents/providers/CodexAppServerLifecycleRegistry.js';
-import { isNativeRealtimeCompanionDeployment } from './domains/cats/services/agents/providers/CodexRealtimeFeatureConfig.js';
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
+import { AgentServiceUnavailableError } from './domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { createPostCompactContextProjector } from './domains/cats/services/agents/routing/post-compact-context-projector.js';
+import {
+  type ConfiguredAcpMember,
+  createConfiguredAcpMember,
+  createDeclaredAcpMember,
+} from './domains/cats/services/agents/session-contract/configured-acp-member.js';
 import { FreshnessAttentionEventLog } from './domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { FreshnessInvocationStateStore } from './domains/cats/services/freshness/FreshnessInvocationStateStore.js';
 import { FreshnessOutputCommitCoordinator } from './domains/cats/services/freshness/glass-box/FreshnessOutputCommitCoordinator.js';
@@ -287,6 +287,7 @@ import { TtsRegistry } from './domains/cats/services/tts/TtsRegistry.js';
 import { startTtsCacheCleaner } from './domains/cats/services/tts/tts-cache-cleaner.js';
 import { initVoiceBlockSynthesizer } from './domains/cats/services/tts/VoiceBlockSynthesizer.js';
 import type { AgentService, ClaudeCompactionHooksFactory } from './domains/cats/services/types.js';
+import { isNativeRealtimeCompanionDeployment } from './domains/concierge/live/companion/live-realtime-feature.js';
 import { EntrustedWorkHumanTerminalService } from './domains/growing/EntrustedWorkHumanTerminalService.js';
 import {
   type EntrustedWorkChangeReason,
@@ -378,6 +379,7 @@ import type { startEventLoopTripwire } from './infrastructure/telemetry/cpu/even
 import { initializeWithEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire-startup.js';
 import { startProcessCpuCapture } from './infrastructure/telemetry/cpu/process-cpu-capture.js';
 import { SocketManager } from './infrastructure/websocket/index.js';
+import { createDshConnectionDiagnostic } from './routes/agent-adapters/dsh-connection-diagnostic.js';
 import { avatarsRoutes } from './routes/avatars.js';
 import {
   appendA2ASourceWithLedgerAdmission,
@@ -613,7 +615,6 @@ async function initializeApi(
   const declaredRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
   const declaredDeploymentId = process.env.CAT_CAFE_DEPLOYMENT_ID;
   const runtimeEntrypointRoot = findMonorepoRoot(dirname(fileURLToPath(import.meta.url)));
-  const claudeNativeMcpServerPath = join(runtimeEntrypointRoot, 'packages/mcp-server/dist/index.js');
   let runtimeDeploymentRevision = resolveInitialBuildRevision({
     entrypointRoot: runtimeEntrypointRoot,
     declaredRuntimeRoot,
@@ -2346,8 +2347,21 @@ async function initializeApi(
     notifyLifecycle: schedulerLifecycleToast,
   });
 
-  // ── F149 Phase C: ACP process pool registry (variantId → AcpProcessPool) ──
-  const acpPoolRegistry: AcpPoolRegistry = new Map();
+  const configuredAcpMembers = new Map<string, ConfiguredAcpMember>();
+  const catalogAcpMembers = new Map<string, ConfiguredAcpMember>();
+  const acpRetirements = new Map<string, Promise<void>>();
+  const retireAcpMember = (id: string, member?: ConfiguredAcpMember) => {
+    if (!member) return acpRetirements.get(id);
+    const retired = member.retire();
+    acpRetirements.set(id, retired);
+    void retired.then(
+      () => {
+        if (acpRetirements.get(id) === retired) acpRetirements.delete(id);
+      },
+      () => {},
+    );
+    return retired;
+  };
   const sessionContractSettings = readSessionContractSettings(process.env);
   for (const warning of sessionContractSettings.warnings) app.log.warn(warning);
   const sessionImplementations = new SessionImplementationRegistry();
@@ -2357,13 +2371,11 @@ async function initializeApi(
   // ── F32-b: AgentRegistry (catId → AgentService) — one instance per cat ──
   // Each cat gets its own AgentService instance with its catId + model.
   const agentRegistry = new AgentRegistry();
-  let sessionConfigurationRevision = 0;
   const syncAgentRegistry = async (configs: Record<string, CatConfig>, warmPrompts = true) =>
     agentRegistry.refresh(async () => {
-      sessionConfigurationRevision++;
       clearL0Cache(); // Invalidate stale L0 compilations from previous sync
       const projectRoot = resolveActiveProjectRoot();
-      const activeAcpProfileIds = new Set<string>();
+      const activeCatalogAcpIds = new Set<string>();
       const activeRegisteredSessionIds = new Set<string>();
       for (const [id, config] of Object.entries(configs)) {
         await saveSpan(
@@ -2388,8 +2400,13 @@ async function initializeApi(
             >(
               sessionRef,
               async (sessionRef) => {
-                activeAcpProfileIds.add(id);
                 activeRegisteredSessionIds.add(id);
+                const previousCatalog = catalogAcpMembers.get(id);
+                if (previousCatalog) {
+                  await retireAcpMember(id, previousCatalog);
+                  catalogAcpMembers.delete(id);
+                  if (configuredAcpMembers.get(id) === previousCatalog) configuredAcpMembers.delete(id);
+                }
                 const previous = registeredSessionServices.get(id);
                 if (previous && previous.implementationKey !== sessionImplementationKey(sessionRef)) {
                   await previous.releaseAll('member_binding_changed');
@@ -2406,20 +2423,27 @@ async function initializeApi(
                       model: getCatModel(id),
                     },
                     ...(config.clientId === 'kimi' &&
-                    config.carrier !== 'acp' &&
                     sessionImplementationKey(sessionRef) === sessionImplementationKey(kimiAdapter)
-                      ? kimiNativeMemberPreparation(catId)
+                      ? config.carrier === 'acp'
+                        ? kimiScopedAcpMemberPreparation(catId, () => {
+                            const member = catRegistry.tryGet(catId)?.config;
+                            const acp = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+                            if (!member?.accountRef || member.carrier !== 'acp' || !acp) return;
+                            return {
+                              command: acp.command,
+                              args: acp.startupArgs,
+                              env: {},
+                              projectRoot,
+                              accountRef: member.accountRef,
+                              model: getCatModel(catId),
+                            };
+                          })
+                        : kimiNativeMemberPreparation(catId)
                       : {}),
                     ...(config.clientId === 'google' &&
                     config.carrier === 'acp' &&
                     sessionImplementationKey(sessionRef) === agyAdapterRef
                       ? agyAcpMemberPreparation(catId)
-                      : {}),
-                    ...(config.clientId === 'anthropic' &&
-                    config.carrier === 'sdk' &&
-                    usesNativeToolConfiguration(config) &&
-                    matchesRuntimeOfficialAgentProvider(sessionImplementationKey(sessionRef), claudeV2CanaryRoleRef)
-                      ? claudeNativeMemberPreparation(catId, claudeNativeMcpServerPath)
                       : {}),
                     log: app.log,
                   });
@@ -2428,7 +2452,12 @@ async function initializeApi(
                   await registered.prepare();
                 } catch (error) {
                   const message = error instanceof Error ? error.message : String(error);
-                  agentRegistry.markUnavailable(id, { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message });
+                  agentRegistry.markUnavailable(
+                    id,
+                    error instanceof AgentServiceUnavailableError
+                      ? error.reason
+                      : { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message },
+                  );
                   app.log.warn({ catId: id, err: error }, 'Plugin ACP member preparation failed');
                   return;
                 }
@@ -2449,25 +2478,33 @@ async function initializeApi(
                   });
                   return;
                 }
-                activeAcpProfileIds.add(id);
+                activeCatalogAcpIds.add(id);
                 try {
-                  return (
-                    (await createAcpServiceForConfig({
-                      projectRoot,
-                      profileId: id,
-                      config,
-                      effectiveModel: getCatModel(id),
-                      acpConfig,
-                      resolveCurrentAcpConfig: () => getRegisteredAcpConfig(id, projectRoot),
-                      poolRegistry: acpPoolRegistry,
-                      log: app.log,
-                      onUnavailable: (reason) => agentRegistry.markUnavailable(id, reason),
-                    })) ?? undefined
-                  );
+                  const next = {
+                    projectRoot,
+                    config,
+                    model: getCatModel(id),
+                    acpConfig,
+                    readCurrentAcpConfig: () => getRegisteredAcpConfig(id, projectRoot),
+                  };
+                  const previous = configuredAcpMembers.get(id);
+                  if (previous && catalogAcpMembers.get(id) === previous && previous.matches(next))
+                    return previous.service;
+                  const prior = retireAcpMember(id, previous);
+                  const member = createConfiguredAcpMember(next);
+                  member.deferAcquireUntil(prior);
+                  configuredAcpMembers.set(id, member);
+                  catalogAcpMembers.set(id, member);
+                  return member.service;
                 } catch (error) {
                   const reason = error instanceof Error ? error.message : String(error);
                   app.log.warn({ catId: id, err: error }, 'ACP member startup failed');
-                  agentRegistry.markUnavailable(id, { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message: reason });
+                  agentRegistry.markUnavailable(
+                    id,
+                    error instanceof AgentServiceUnavailableError
+                      ? error.reason
+                      : { code: 'ACP_BOOTSTRAP_UNAVAILABLE', message: reason },
+                  );
                   return;
                 }
               },
@@ -2482,12 +2519,12 @@ async function initializeApi(
         await registered.releaseAll('member_removed');
         registeredSessionServices.delete(id);
       }
-      await closeStaleAcpPools(acpPoolRegistry, activeAcpProfileIds, {
-        reason: 'config-sync',
-        onCloseError: (err, profileId, reason) => {
-          app.log.warn({ err, profileId, reason }, 'ACP registry sync failed to close stale member pool');
-        },
-      });
+      for (const [id, member] of catalogAcpMembers) {
+        if (activeCatalogAcpIds.has(id)) continue;
+        retireAcpMember(id, member);
+        catalogAcpMembers.delete(id);
+        if (configuredAcpMembers.get(id) === member) configuredAcpMembers.delete(id);
+      }
       if (router) saveSpan('registry.router', () => router.refreshFromRegistry(agentRegistry));
 
       // Pre-compile L0 system prompts for all registered cats in parallel.
@@ -3548,7 +3585,6 @@ async function initializeApi(
     invocationTracker,
     invocationRecordStore,
     turnExecutionStore,
-    getProviderLifecycle: getCodexAppServerLifecycle,
     listStaleProcessingLeases: (now) => queueProcessor.listStaleProcessingLeases(now),
     hasActiveQueueProducer: (threadId, userId, catId, executionId) =>
       queueProcessor.hasActiveQueueProducer(threadId, userId, catId, executionId),
@@ -3723,8 +3759,11 @@ async function initializeApi(
     dshDesktopOnboardingOwned: (command) => dshDesktopOnboardingOwned(command),
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdaptersV2.modelCatalog(...args),
     readDshConnectionGeneration: () => readDshConnectionGeneration(),
+    runDshConnectionDiagnostic: createDshConnectionDiagnostic((...args) =>
+      pluginRuntime.agentAdaptersV2.openDiagnostic(...args),
+    ),
     runtimeCatalog: {
-      modelCatalogGeneration: (kind) => runtimeModelCatalog.modelCatalogGeneration(kind),
+      modelCatalogGeneration: (kind, cwd) => runtimeModelCatalog.modelCatalogGeneration(kind, cwd),
       discoverModelCatalog: (target) => runtimeModelCatalog.discoverModelCatalog(target),
     },
     addressedPlugins: () => router.addressedPlugins,
@@ -3747,10 +3786,11 @@ async function initializeApi(
       return reply.code(403).send({ error: 'Diagnostics disabled' });
     }
     const pools: Record<string, unknown> = {};
-    for (const [variantId, pool] of acpPoolRegistry) {
-      pools[variantId] = pool.getMetrics();
+    for (const [variantId, member] of configuredAcpMembers) {
+      const metrics = member.getMetrics();
+      if (metrics.liveProcessCount) pools[variantId] = metrics;
     }
-    return { pools, poolCount: acpPoolRegistry.size };
+    return { pools, poolCount: Object.keys(pools).length };
   });
 
   await app.register(quotaRoutes, {
@@ -4002,7 +4042,7 @@ async function initializeApi(
   const { watcherPanelMemberSupported } = await import('./domains/concierge/watcher/panel/watcher-panel-member.js');
   const watcherMemberService = (catId: string) => router.getStrategyDeps().services[catId];
   const watcherSingleCapability = (catId: string) =>
-    watcherMemberService(catId)?.codexWatcherModes?.bounded
+    watcherMemberService(catId)?.watcherModes?.bounded
       ? router.boundedWatcherSessionCapability(catId)
       : ({ supported: false, reason: '此成员暂未启用支持有界守望的 Codex 插件' } as const);
   await app.register((await import('./routes/watcher.js')).watcherRoutes, {
@@ -4129,7 +4169,7 @@ async function initializeApi(
     apiUrl: `http://127.0.0.1:${PORT}`,
     service: (catId) => {
       const service = watcherMemberService(catId);
-      return service?.codexWatcherModes?.bounded ? service : undefined;
+      return service?.watcherModes?.bounded ? service : undefined;
     },
     capability: watcherSingleCapability,
     report: (error, threadId) =>
@@ -4822,28 +4862,21 @@ async function initializeApi(
     {};
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
-  const [codexV2, claudeV2, { createOpenCodeRunJsonTransport }, { createAgentAdapterRemoteTransportResolver }] =
-    await Promise.all([
-      import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'),
-      import('./domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js'),
-      import('./domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js'),
-      import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
-    ]);
+  const [codexV2, { createAgentAdapterRemoteTransportResolver }] = await Promise.all([
+    import('./config/native-accounts/codex-app-server-session.js'),
+    import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
+  ]);
   const resolveCodexV2Transport = codexV2.createCodexAppServerTransport();
   const cliRawArchiveDir = resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive');
-  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport(
-    [
-      transcriptDataDir,
-      cliRawArchiveDir,
-      LOG_DIR_PATH,
-      resolve(process.env.AUDIT_LOG_DIR ?? './data/audit-logs'),
-      getDefaultUploadDir(process.env.UPLOAD_DIR),
-      resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
-      memoryServices.dataDir,
-    ].filter((path): path is string => Boolean(path && path !== ':memory:')),
-    { owner: privateUserId, mcpServerPath: claudeNativeMcpServerPath },
-  );
-  const resolveOpenCodeV2Transport = createOpenCodeRunJsonTransport();
+  const protectedNativeReadRoots = [
+    transcriptDataDir,
+    cliRawArchiveDir,
+    LOG_DIR_PATH,
+    resolve(process.env.AUDIT_LOG_DIR ?? './data/audit-logs'),
+    getDefaultUploadDir(process.env.UPLOAD_DIR),
+    resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
+    memoryServices.dataDir,
+  ].filter((path): path is string => Boolean(path && path !== ':memory:'));
   const resolveRemoteAdapterTransport = createAgentAdapterRemoteTransportResolver({
     resolveRoleBinding(roleId) {
       const config = catRegistry.tryGet(roleId)?.config;
@@ -4860,11 +4893,9 @@ async function initializeApi(
     },
   });
   const pluginRuntime = cloudConversations.createRuntime({
+    protectedNativeReadRoots,
     resolveAgentAdapterV2Transport: (...args) =>
-      resolveCodexV2Transport(...args) ??
-      resolveClaudeV2Transport(...args) ??
-      resolveOpenCodeV2Transport(...args) ??
-      resolveRemoteAdapterTransport(...args),
+      resolveCodexV2Transport(...args) ?? resolveRemoteAdapterTransport(...args),
     agentSessionImplementations: sessionImplementations,
     memory: {
       provider: memoryProvider,
@@ -4906,24 +4937,23 @@ async function initializeApi(
         registry: sessionImplementations,
         services: registeredSessionServices,
         createProvider: (declaration, { catId }) =>
-          createRefreshingAcpSessionProvider({
-            catId,
-            scope: acpPoolRegistry,
-            revision: () => sessionConfigurationRevision,
-            createService: () => {
+          createDeclaredAcpMember(
+            () => {
               const config = catRegistry.getAllConfigs()[catId];
               if (!config) throw new Error('Plugin ACP member unavailable');
-              return createAcpServiceForConfig({
+              return {
                 projectRoot: resolveActiveProjectRoot(),
-                profileId: catId,
                 config,
-                effectiveModel: getCatModel(catId),
+                model: getCatModel(catId),
                 acpConfig: declaration.acp,
-                poolRegistry: acpPoolRegistry,
-                log: app.log,
-              });
+              };
             },
-          }),
+            (member) => {
+              const previous = configuredAcpMembers.get(catId);
+              if (previous !== member) member.deferAcquireUntil(retireAcpMember(catId, previous));
+              configuredAcpMembers.set(catId, member);
+            },
+          ),
       }),
     collectiveArtifactOwner: collectiveArtifactOwnerHolder,
     collectiveMaterialSource: collectiveMaterialSourceHolder,
@@ -5212,12 +5242,12 @@ async function initializeApi(
   registerConciergeDesktopRoutes(app, { ownerUserId: privateUserId, desktop: pluginRuntime.ownerDesktop });
   const { registerPluginRuntimeShutdown } = await import('./routes/plugin-runtime-shutdown.js');
   const initialPluginController = new AbortController();
-  let initialPluginInstallation = Promise.resolve();
+  let waitForInitialPluginSetup = () => Promise.resolve();
   registerPluginRuntimeShutdown(app, pluginRuntime, async () => {
     initialPluginController.abort();
     const results = await Promise.allSettled([
       pluginRuntime.supervisor.stopAll('api_shutdown'),
-      initialPluginInstallation,
+      waitForInitialPluginSetup(),
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Initial plugin shutdown failed');
@@ -5242,7 +5272,7 @@ async function initializeApi(
     validateCatalog: validMarketplacePackages,
     environment: process.env.PLUGIN_GIT_MARKETPLACE,
   });
-  const pluginManagerCatalog = createHostOfficialPluginCatalog();
+  const pluginManagerCatalog = createHostOfficialPluginCatalog(undefined, undefined, initialPluginController.signal);
   // Read-only compatibility for images already published in historical gpt-dot messages.
   // The dot plugin and its migration were retired on 2026-12-06; these files are only read.
   const { DotLegacySourceReader, dotLegacySourcePaths } = await import(
@@ -5362,29 +5392,51 @@ async function initializeApi(
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
     browser: sharedBrowser,
   });
-  const { prepareHostInitialPlugins } = await import('./domains/plugin/manager/initial-plugin-installation.js');
+  const { createInitialPluginWaiter, isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
+    './domains/plugin/manager/initial-plugin-installation.js'
+  );
+  const { createInitialPluginSetup } = await import('./domains/plugin/manager/initial-plugin-setup.js');
   // Discovery/downloads are optional startup work. Like desktop window
   // recovery, they must wait for listening rather than hold HTTP readiness.
   let releaseHostListening = () => {};
   const hostListening = new Promise<void>((resolve) => {
     releaseHostListening = resolve;
   });
-  initialPluginInstallation = prepareHostInitialPlugins({
-    hostListening,
+  const bundledDefaultIds = new Set(OFFICIAL_BUNDLED_DEFAULTS.map(({ pluginId }) => pluginId));
+  let bundledSetupFailed = false;
+  const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
-    runtime: pluginRuntime,
-    managerRuntime: pluginManagerRuntime,
-    catalog: pluginManagerCatalog,
-    bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
-    bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
-    onFailure: (pluginId, error) => app.log.warn({ pluginId, err: error }, '[api] Initial plugin setup pending'),
-  })
-    .then((prepared) => prepared.activate())
-    .catch((error: unknown) => {
-      if (initialPluginController.signal.aborted) return;
-      // The existing journal retries interrupted installation on restart.
-      app.log.warn({ err: error }, '[api] Initial plugin installation deferred until next startup');
-    });
+    async run(progress) {
+      const prepared = await prepareHostInitialPlugins({
+        hostListening,
+        signal: initialPluginController.signal,
+        runtime: pluginRuntime,
+        managerRuntime: pluginManagerRuntime,
+        catalog: pluginManagerCatalog,
+        bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
+        bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
+        progress,
+        onFailure: (pluginId, error) => {
+          if (bundledDefaultIds.has(pluginId)) bundledSetupFailed = true;
+          app.log.warn(
+            { pluginId, err: error },
+            '[api] Initial plugin setup pending. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
+          );
+        },
+      });
+      await prepared.activate();
+    },
+    onFailure: (error) => {
+      bundledSetupFailed = true;
+      app.log.warn(
+        { err: error },
+        '[api] Initial plugin discovery failed. For proxy access, set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY.',
+      );
+    },
+  });
+  waitForInitialPluginSetup = initialPluginSetup.waitForActive;
+  initialPluginSetup.retry();
+  const initialPluginInstallation = initialPluginSetup.waitForActive();
   const { pluginManagerUploadRoutes, registerPluginManagerRoutes } = await import('./routes/plugin-manager-routes.js');
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
@@ -5406,8 +5458,19 @@ async function initializeApi(
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
   } = registerAgentAccessRoutes(app, {
+    // F-first-run: readiness reported as 'starting' only while the initial
+    // plugin setup pass is booting or activating; settled states (complete,
+    // partial, failed) report detection normally so cold-start never misreads
+    // as "0 available clients".
+    initialPluginsStarting: () => {
+      const status = initialPluginSetup.snapshot().status;
+      return status === 'idle' || status === 'running';
+    },
     inventory: pluginRuntime.inventoryStore,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
+    waitForInitialPlugins: createInitialPluginWaiter(
+      initialPluginInstallation.then(() => (bundledSetupFailed ? 'failed' : 'ready')),
+    ),
   });
   registerAgentClientLibraryRoutes(app, {
     inventory: pluginRuntime.inventoryStore,
@@ -5422,6 +5485,7 @@ async function initializeApi(
   await app.register(async (managerApp) => {
     registerPluginManagerRoutes(managerApp, {
       manager: pluginManagerRuntime.manager,
+      initialSetup: initialPluginSetup,
       addressedTargets: pluginManagerRuntime.addressedTargets,
       bindings: new PluginManagerBindings(connectorBindingStore, threadStore),
       contributions: pluginRuntime.supervisor,
@@ -5512,7 +5576,15 @@ async function initializeApi(
   registerDotImageRoutes(app, migratedDotImages);
   await app.register(pluginExternalRequestRoutes, { external: pluginRuntime.externalAccess });
   // Package runtimes resume only after migration and compatibility readers are composed.
-  const externalPluginRecovery = await pluginRuntime.recoverAfterRestart({ desktopWindowsAfter: hostListening });
+  const bundledUpgradeTargets = new Map(
+    OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(pluginId)).map(
+      (entry) => [entry.pluginId, entry],
+    ),
+  );
+  const externalPluginRecovery = await pluginRuntime.recoverAfterRestart({
+    desktopWindowsAfter: hostListening,
+    skipResume: (installed) => isBundledArchivePromotion(bundledUpgradeTargets.get(installed.pluginId), installed),
+  });
   app.log.info(
     `[api] K-2 plugin runtime recovered ` +
       `(sessions=${externalPluginRecovery.brokerSessions}, instances=${externalPluginRecovery.inventoryInstances}, ` +
@@ -6640,9 +6712,6 @@ async function initializeApi(
 
   {
     const { createAdapterRegistry, deduplicateInFlightCapabilitySource } = await import('./marketplace/index.js');
-    const { selectCodexCapabilitySourceService } = await import(
-      './domains/cats/services/agents/providers/CodexAppServerCapabilitySource.js'
-    );
     const { loadClaudeCatalog, loadOpenClawCatalog, loadAntigravityCatalog } = await import(
       './marketplace/catalog-loaders.js'
     );
@@ -6650,13 +6719,18 @@ async function initializeApi(
       claude: { catalogLoader: loadClaudeCatalog },
       codex: {
         sourceLoader: deduplicateInFlightCapabilitySource(async () => {
-          const codexCapabilityService = selectCodexCapabilitySourceService(agentRegistry.getAllEntries().values());
+          const selected = [...agentRegistry.getAllEntries()].find(([, service]) => {
+            const capability = service.freshnessCarrierCapability?.();
+            return (
+              capability?.provider === 'openai_codex' &&
+              capability.carrier === 'codex_app_server' &&
+              service.requestNativeCapabilitySource
+            );
+          });
+          const [selectedCatId, codexCapabilityService] = selected ?? [];
           if (!codexCapabilityService?.requestNativeCapabilitySource) {
             throw new Error('Codex provider source unavailable');
           }
-          const selectedCatId = [...agentRegistry.getAllEntries()].find(
-            ([, service]) => service === codexCapabilityService,
-          )?.[0];
           if (!selectedCatId) throw new Error('Codex provider source owner unavailable');
           const projectRoot = resolveActiveProjectRoot(process.cwd());
           const catConfig = catRegistry.tryGet(selectedCatId)?.config;
@@ -6768,17 +6842,6 @@ async function initializeApi(
     account?.authType === 'api_key' &&
     Boolean(account.baseUrl) &&
     !codexApiSharesConversationState(account.authType, account.baseUrl);
-  const resolveCodexHistoryFallback = async (config: CatConfig) => {
-    const implementation = agentRegistry.get(config.id).implementationSnapshot?.();
-    const ref = parsePluginAgentRef(implementation?.key ?? '');
-    if (
-      ref &&
-      ref.pluginId !== codexAdapter.pluginId &&
-      !matchesRuntimeOfficialAgentProvider(implementation?.key, codexV2F322RoleRef)
-    )
-      throw new Error('The selected adapter does not support local session history');
-    return import('./routes/local-session-readers.js');
-  };
   const captureLocalImportBinding = async (input: { catId: CatId; threadId: string; userId: string }) => {
     const { captureImportedSessionBinding } = await import(
       './domains/cats/services/agents/invocation/import-execution-boundary.js'
@@ -6788,6 +6851,17 @@ async function initializeApi(
       service: agentRegistry.get(input.catId),
     });
   };
+  const inspectHistorySnapshot =
+    (catId: string): InspectHistorySnapshot =>
+    async (snapshot) => {
+      const service = agentRegistry.get(catId);
+      if (!service.inspectLocalSession) throw new Error('Native history inspection is unavailable');
+      return service.inspectLocalSession({
+        ...snapshot,
+        invocationId: `local-session-snapshot:${randomUUID()}`,
+        timeoutMs: 8_000,
+      });
+    };
 
   const inspectLocalSession = async (
     catId: string,
@@ -6802,44 +6876,33 @@ async function initializeApi(
     if (!inspect && !catConfig.cli) throw new Error('This member does not support local session inspection');
     const scope = inspect || catConfig.clientId === 'openai' ? resolveLocalSessionScope(catConfig) : undefined;
     const legacyGateway = catConfig.clientId === 'openai' && usesLegacyCodexGateway(catConfig, scope?.account);
-    // A Windows snapshot import needs a locator from the Host's original writer check.
-    const snapshotImport =
-      owner.threadId &&
-      (legacyGateway ||
-        (process.platform === 'win32' && catConfig.clientId === 'anthropic' && hasClaudeSdkBinding(catConfig)));
-    if (inspect && scope && !snapshotImport) {
-      const metadata = await inspect({ ...scope, sessionId });
-      const { realpath } = await import('node:fs/promises');
-      return { ...metadata, projectPath: await realpath(metadata.projectPath) };
-    }
-    if (catConfig.clientId === 'opencode') {
-      const { readOpenCodeImport } = await import(
-        './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
-      );
-      const metadata = (await readOpenCodeImport({ sessionId })).sessions[0];
-      const { realpath } = await import('node:fs/promises');
-      return { ...metadata, projectPath: await realpath(metadata.projectPath) };
-    }
-    if (catConfig.clientId === 'anthropic') {
-      const { inspectClaudeLocalSession } = await import(
-        './domains/cats/services/session/import/LocalSessionInspection.js'
-      );
-      const metadata = await inspectClaudeLocalSession(sessionId);
+    if (inspect && scope && !(owner.threadId && legacyGateway)) {
+      const metadata = await inspect({
+        ...scope,
+        sessionId,
+        ...(process.platform === 'win32' && owner.threadId && { forImport: true as const }),
+      });
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
     if (legacyGateway) {
-      const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
-        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
-        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
-      ]);
+      const { resolveCodexV2F322Gateway } = await import('./routes/agent-adapters/legacy-native-history-import.js');
+      const ref = resolveRuntimeMemberSessionRef(catConfig);
+      const layout = ref && 'pluginId' in ref && (await pluginRuntime.agentAdaptersV2.legacyHistoryLayout(ref));
+      if (!layout) throw new Error('Declared native history layout is unavailable');
+      const inspectSnapshot = inspectHistorySnapshot(catId);
       if (owner.threadId) {
         const binding = await captureLocalImportBinding({
           catId: catConfig.id,
           userId: owner.userId,
           threadId: owner.threadId,
         });
-        return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
+        return inspectLegacyHistory(
+          await resolveCodexLegacyHistoryScope(resolveCodexV2F322Gateway(binding, sessionId)),
+          layout,
+          sessionId,
+          inspectSnapshot,
+        );
       }
       const [{ resolveDefaultThreadWorkspace }, { freezeExecutionAccountBinding }] = await Promise.all([
         import('./domains/cats/services/agents/invocation/default-thread-workspace.js'),
@@ -6853,18 +6916,14 @@ async function initializeApi(
         workspace: { workingDirectory: workspace.path, usesDefaultWorkspace: true },
       });
       const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
-      return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
+      return inspectLegacyHistory(
+        await resolveCodexLegacyHistoryScope(resolveCodexV2F322Gateway(binding, sessionId)),
+        layout,
+        sessionId,
+        inspectSnapshot,
+      );
     }
-    if (!service || !scope) throw new Error('Session tool unavailable');
-    const [{ readCodexLocalHistory }, { inspectCodexImportSession }] = await Promise.all([
-      resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
-    ]);
-    const metadata = await readCodexLocalHistory(catConfig, scope, (client) =>
-      inspectCodexImportSession(client, sessionId),
-    );
-    const { realpath } = await import('node:fs/promises');
-    return { ...metadata, projectPath: await realpath(metadata.projectPath) };
+    throw new Error('Session tool unavailable');
   };
 
   const listLocalSessions = async (catId: string, limit: number) => {
@@ -6874,21 +6933,7 @@ async function initializeApi(
     const service = agentRegistry.has(catId) ? agentRegistry.get(catId) : undefined;
     const list = service?.listLocalSessions?.bind(service);
     if (!list && !catConfig.cli) throw new Error('Session tool unavailable');
-    if (!list && catConfig.clientId === 'opencode') {
-      const { readOpenCodeImport } = await import(
-        './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
-      );
-      return readOpenCodeImport({ limit });
-    }
-    if (!list && catConfig.clientId === 'anthropic') {
-      const [{ readClaudeRecentSessionIndex }, { resolveClaudeLocalHistoryRoot }] = await Promise.all([
-        import('./domains/cats/services/session/import/ClaudeRecentSessionIndex.js'),
-        import('./routes/local-session-readers.js'),
-      ]);
-      const root = resolveClaudeLocalHistoryRoot(catConfig, resolveLocalSessionScope(catConfig).account);
-      return root === undefined ? { sessions: [], limited: false } : readClaudeRecentSessionIndex(limit, root);
-    }
-    if (!list && (!service || catConfig.clientId !== 'openai')) throw new Error('Session tool unavailable');
+    if (!list) throw new Error('Session tool unavailable');
     const scope = resolveLocalSessionScope(catConfig);
     if (usesLegacyCodexGateway(catConfig, scope.account)) {
       const { resolveDefaultThreadWorkspace } = await import(
@@ -6898,12 +6943,7 @@ async function initializeApi(
       if (!workspace.ok) throw new Error('Default workspace unavailable');
       scope.cwd = workspace.path;
     }
-    if (list) return list({ ...scope, limit });
-    const [{ readCodexLocalHistory }, { listCodexImportSessions }] = await Promise.all([
-      resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
-    ]);
-    return readCodexLocalHistory(catConfig, scope, (client) => listCodexImportSessions(client, limit));
+    return list({ ...scope, limit });
   };
 
   // Session chain (F24)
@@ -6911,11 +6951,15 @@ async function initializeApi(
     inspectLocalSession,
     supportsLocalSessionRead: (catId, operation) =>
       agentRegistry.has(catId) && typeof agentRegistry.get(catId)[operation] === 'function',
+    localSessionIdPattern: async (catId) => {
+      if (!agentRegistry.has(catId)) return null;
+      const implementation = agentRegistry.get(catId).implementationSnapshot?.();
+      const ref = implementation && parsePluginAgentRef(implementation.key);
+      return ref ? pluginRuntime.agentAdaptersV2.sessionIdPattern(ref) : null;
+    },
     canRecoverOrdinaryCodexHistory: async (record) => {
       const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
-      const { canRecoverOrdinaryCodexHistory } = await import(
-        './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js'
-      );
+      const { canRecoverOrdinaryCodexHistory } = await import('./config/native-accounts/codex-ordinary-launch.js');
       if (!(await canRecoverOrdinaryCodexHistory(record, await captureLocalImportBinding(record)))) return false;
       return !listPendingHoldWaits(dynamicTaskStore.listHoldWaitCandidates()).some(
         (wait) => wait.threadId === record.threadId && wait.catId === record.catId && wait.userId === record.userId,
@@ -6925,45 +6969,23 @@ async function initializeApi(
       const binding = await captureLocalImportBinding(input);
       const codexHistory =
         process.platform === 'win32' && isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata);
-      const codexLegacyLocator = codexHistory
-        ? (await import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'))
-            .codexV2InspectedLegacyRollout
-        : undefined;
       if (
         codexHistory &&
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
-          (codexLegacyLocator && Object.hasOwn(metadata, codexLegacyLocator)))
+          Object.hasOwn(metadata, inspectedLegacyHistorySource))
       ) {
-        const ref = parsePluginAgentRef(binding.implementation?.key ?? '');
-        const authority = ref ? await pluginRuntime.inventoryStore.readCurrentAuthority(ref.pluginId) : undefined;
-        const { instance, packageRecord } = authority ?? {};
-        const declaration = instance
-          ? pluginRuntime.agentAdaptersV2.declaration(instance.pluginInstanceId, instance.packageDigest)
-          : undefined;
-        const contribution =
-          declaration && agentAdapterEntries(declaration).find((entry) => entry.id === ref?.contributionId);
-        if (
-          instance?.lifecycleState !== 'installed' ||
-          instance.activationState !== 'enabled' ||
-          instance.configReadiness !== 'ready' ||
-          instance.runtimeState !== 'healthy' ||
-          !packageRecord ||
-          !contribution ||
-          !isVerifiedAgentArchive({ instance, packageRecord }, contribution, codexV2F322RoleRef)
-        )
-          throw new Error('Update the Codex adapter before importing history');
-        const { prepareCodexV2F322Import } = await import(
-          './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
-        );
-        return prepareCodexV2F322Import(binding, metadata, () =>
-          agentRegistry.get(input.catId).implementationSnapshot?.(),
+        const { prepareCodexV2F322Import } = await import('./routes/agent-adapters/legacy-native-history-import.js');
+        return prepareCodexV2F322Import(
+          binding,
+          metadata,
+          () => agentRegistry.get(input.catId).implementationSnapshot?.(),
+          inspectHistorySnapshot(input.catId),
         );
       }
-      if (process.platform !== 'win32' || metadata.clientId !== 'anthropic') return binding.hostExecutionBoundary;
-      const { prepareClaudeV2LocalImport } = await import(
-        './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-import.js'
+      const { prepareDeclaredHistoryImport } = await import(
+        './domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js'
       );
-      return prepareClaudeV2LocalImport(binding, metadata, () =>
+      return prepareDeclaredHistoryImport(binding, metadata, () =>
         agentRegistry.get(input.catId).implementationSnapshot?.(),
       );
     },
@@ -6981,6 +7003,9 @@ async function initializeApi(
     resolveSessionSealLiveness: (threadId, ownerUserId) =>
       activeExecutionService.resolveWorkingPresence(threadId, ownerUserId),
   });
+  const isNativeSessionBusy = (threadId: string, catId: string, userId: string) =>
+    (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
+    queueProcessor.hasPendingForCat(threadId, userId, catId);
   const { nativeSessionControlRoutes } = await import('./routes/native-session-control-routes.js');
   await app.register(nativeSessionControlRoutes, {
     readOpeningCapsule: profileMemory.readOpeningCapsule,
@@ -6990,9 +7015,7 @@ async function initializeApi(
     agentRegistry,
     contextEpochOwner,
     deliveryCursorStore,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
   });
   const { nativeThreadGoalRoutes } = await import('./routes/native-thread-goal-routes.js');
   await app.register(nativeThreadGoalRoutes, {
@@ -7000,9 +7023,7 @@ async function initializeApi(
     threadStore,
     messageStore,
     agentRegistry,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
     publishMessage: (threadId, stored) =>
       socketManager?.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
         threadId,
@@ -7023,9 +7044,7 @@ async function initializeApi(
     threadStore,
     messageStore,
     agentRegistry,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
     publishMessage: (threadId, stored) =>
       socketManager?.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
         threadId,
@@ -7045,6 +7064,7 @@ async function initializeApi(
     sessionChainStore,
     threadStore,
     agentRegistry,
+    isSessionBusy: isNativeSessionBusy,
   });
   const [{ nativeRealtimeCompanionRoutes }, { createRealtimeCompanionAudioSource }] = await Promise.all([
     import('./routes/native-realtime-companion-routes.js'),
@@ -7399,12 +7419,12 @@ async function initializeApi(
   // F-BLOAT: Progressive disclosure docs endpoints (no auth, static content)
   await app.register(registerCallbackDocsRoutes);
 
-  // F149 Phase C: graceful shutdown for ACP process pools
   app.addHook('onClose', async () => {
-    for (const pool of acpPoolRegistry.values()) {
-      await pool.closeAll();
-    }
-    acpPoolRegistry.clear();
+    const results = await Promise.allSettled([...configuredAcpMembers.values()].map((member) => member.stop()));
+    configuredAcpMembers.clear();
+    catalogAcpMembers.clear();
+    const failed = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
+    if (failed.length) throw new AggregateError(failed, 'ACP member shutdown failed');
   });
 
   app.addHook('onClose', async () => {

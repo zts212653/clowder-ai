@@ -1,16 +1,14 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import {
+  applySessionConfiguration,
   captureNativeDefaults,
   defaultsForNativeResume,
-} from '../dist/domains/cats/services/agents/providers/acp/native-session-defaults.js';
-import { applySessionConfiguration } from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
+} from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 
 for (const [kind, category] of [
   ['effort', 'thought_level'],
@@ -53,8 +51,8 @@ test('does not persist Pi unknown/unknown as a native model default', async () =
   assert.deepEqual(defaults, {});
 });
 
-async function verifyNativeReset(isDsh) {
-  const id = isDsh ? 'dsh-native-reset-test' : 'native-reset-test';
+test('resetting native ACP preferences restores defaults on the original conversation after child replacement', async (t) => {
+  const id = 'native-reset-test';
   const base = {
     ...catRegistry.tryGet('opus').config,
     id,
@@ -63,7 +61,7 @@ async function verifyNativeReset(isDsh) {
     defaultModel: 'pro',
     cli: { effort: 'low' },
   };
-  catRegistry.register(id, base);
+
   const sessions = new Map();
   const prompts = [];
   let seq = 0;
@@ -77,7 +75,6 @@ async function verifyNativeReset(isDsh) {
     })),
   });
   const makeClient = () => ({
-    isDsh,
     recentCapacitySignal: null,
     onCapacity() {},
     offCapacity() {},
@@ -98,26 +95,19 @@ async function verifyNativeReset(isDsh) {
     async *promptStream(sessionId) {
       prompts.push(sessionId);
       yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } } };
+      return 'end_turn';
     },
   });
   const makeService = () => {
-    const client = makeClient();
-    return new AcpAgentService({
-      catId: id,
-      pool: {
-        async acquire(poolKey) {
-          return { client, poolKey, release() {} };
-        },
-      },
-      poolKey: { projectPath: '/tmp', providerProfile: id },
-      projectRoot: '/tmp',
-      providerName: 'dsh',
-      modelName: '',
-    });
+    const service = scriptedAcpMember({ config: base, client: makeClient(), projectRoot: tmpdir() });
+    t.after(() => service.stop());
+    return service;
   };
+  let preferences = { configurationSource: 'native_tool', model: 'pro', effort: 'low' };
   const invoke = async (service, sessionId) => {
-    const messages = [];
-    for await (const message of service.invoke('continue', sessionId ? { sessionId } : {})) messages.push(message);
+    const messages = await Array.fromAsync(
+      service.invoke('continue', { sessionId, executionPreferences: preferences }),
+    );
     assert.equal(
       messages.some((message) => message.type === 'error'),
       false,
@@ -128,10 +118,10 @@ async function verifyNativeReset(isDsh) {
   let service = makeService();
   const sessionId = await invoke(service);
   assert.deepEqual(sessions.get(sessionId), { model: 'pro', effort: 'low' });
-  base.cli = {};
+  preferences = { ...preferences, effort: undefined };
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'pro', effort: 'high' });
-  base.defaultModel = '';
+  preferences = { ...preferences, model: '' };
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'flash', effort: 'high' });
   sessions.set(sessionId, { model: 'pro', effort: 'low' });
@@ -139,20 +129,5 @@ async function verifyNativeReset(isDsh) {
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'flash', effort: 'high' });
   assert.deepEqual(prompts, [sessionId, sessionId, sessionId, sessionId]);
-  assert.equal(seq, isDsh ? 1 : 2, 'only non-DSH probes a fresh session after child replacement');
-}
-
-test('resetting native ACP preferences restores defaults on the original conversation after child replacement', () =>
-  verifyNativeReset(false));
-test('resetting DSH preferences restores defaults without creating a new conversation after child replacement', async () => {
-  const dataRoot = mkdtempSync(join(tmpdir(), 'dsh-reset-data-'));
-  const previous = process.env.CAT_CAFE_DATA_DIR;
-  process.env.CAT_CAFE_DATA_DIR = dataRoot;
-  try {
-    await verifyNativeReset(true);
-  } finally {
-    if (previous === undefined) delete process.env.CAT_CAFE_DATA_DIR;
-    else process.env.CAT_CAFE_DATA_DIR = previous;
-    rmSync(dataRoot, { recursive: true, force: true });
-  }
+  assert.equal(seq, 2, 'only the replacement child probes native defaults');
 });

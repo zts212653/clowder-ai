@@ -4,6 +4,7 @@ import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
+import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/native-cli/desktop-native-history-root.js';
 import type {
   ContextSourceAdmission,
   ContextSourceDecision,
@@ -12,12 +13,13 @@ import type {
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
 import {
   agyAdapterRef,
+  codexV2OAuthRoleRef,
   kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
+  openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
-import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { captureInvocationL0Input, type OpeningCapsuleReader } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
@@ -39,6 +41,7 @@ import { pendingProviderStops } from './pending-provider-stops.js';
 import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
 import { protectNativeProviderResult } from './secret-provider-result.js';
 import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-reason-wording.js';
+
 /**
  * Single Cat Invocation
  * 单猫调用的核心逻辑，从 AgentRouter 提取。
@@ -50,16 +53,11 @@ import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-r
  *         消息存储（由调用方在 yield 后累积并存储）。
  */
 
-import { execFile } from 'node:child_process';
-import { isDeepStrictEqual, promisify } from 'node:util';
-import { cloudDispatchSourceMatches } from '../../cloud-bridge/cloud-dispatch-source.js';
-import { isHomeSession } from '../../session/session-scope.js';
-
-const execFileAsync = promisify(execFile);
-
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   type CatId,
   type ContextHealth,
@@ -77,6 +75,11 @@ import {
   type SessionRecord,
 } from '@cat-cafe/shared';
 import { context, SpanStatusCode, trace } from '@opentelemetry/api';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../../../config/account-environment-templates.js';
+import {
+  prepareSessionCredentialFile,
+  releaseInvocationCredentialFile,
+} from '../../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
 import {
   bindInvocationPluginMcpView,
   withInvocationPluginMcpView,
@@ -86,6 +89,7 @@ import { pluginMcpExposureProject } from '../../../../../config/capabilities/plu
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
+import { captureCodexCliAccount } from '../../../../../config/codex-account-environment.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
 import { parseOpenCodeModel, resolveEffectiveOpenCodeModel } from '../../../../../config/opencode-model.js';
 import { shouldTakeAction } from '../../../../../config/session-strategy.js';
@@ -119,9 +123,7 @@ import {
   recordToolUseSpan,
 } from '../../../../../infrastructure/telemetry/span-helpers.js';
 import { ToolSpanTracker } from '../../../../../infrastructure/telemetry/tool-span-tracker.js';
-import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
-import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCliTimeoutMs } from '../../../../../utils/cli-timeout.js';
 import { withEnvironmentReferenceOverrides } from '../../../../../utils/env-references.js';
 import { findMonorepoRoot, isSameProject } from '../../../../../utils/monorepo-root.js';
@@ -153,9 +155,7 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
-import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
-import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
-import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
+import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,
@@ -170,6 +170,7 @@ import {
   cloudConversationProviderOf,
   resolveCloudConversationCat,
 } from '../../cloud-bridge/cloud-conversation-identity.js';
+import { cloudDispatchSourceMatches } from '../../cloud-bridge/cloud-dispatch-source.js';
 import type { BridgeDispatchOutcome, CloudDispatchProvenance } from '../../cloud-bridge/types.js';
 import { createPromptDigest } from '../../context/prompt-digest.js';
 // L0-budget-defense PR-B-impl (ADR-038): staging layer prepend, wired here
@@ -187,30 +188,13 @@ import {
   recordContextProjectionFinalGeneration,
   recordContextProjectionLedgerOutcome,
 } from '../../session/context/context-continuity-telemetry.js';
+import { isHomeSession } from '../../session/session-scope.js';
 import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
-import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
-import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import { servedFactsPayload } from '../providers/codex-served-model.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
-import {
-  deriveOpenCodeApiType,
-  OC_API_KEY_ENV,
-  OC_BASE_URL_ENV,
-  OC_INSTRUCTIONS_ONLY_ENV,
-  safeProviderName,
-  summarizeOpenCodeRuntimeConfigForDebug,
-} from '../providers/opencode-config-template.js';
-import {
-  captureOpenCodeMcpConfig,
-  writeOpenCodeInstructionsOnlyConfig,
-  writeOpenCodeRuntimeConfig,
-} from '../providers/opencode-config-writer.js';
-import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
-import { appendTranscriptPathHints } from '../providers/transcript-path-hints.js';
+import { servedFactsPayload } from '../session-contract/served-model.js';
 import { applyVerifiedNativeModelToInvocationSnapshot } from './capacity/observed-context-capacity.js';
 import {
   continuityDispositionFromProviderEvidence,
@@ -230,6 +214,8 @@ import {
 import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-binding.js';
 import { memoryCuePresentationKey } from './memory-cue-presentation-capacity.js';
 import { projectNativeGoalMessage } from './native-goal-observation.js';
+import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
+import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
 import {
   type ProviderPresentationAttempt,
   type ProviderPromptPresentationEnvelope,
@@ -254,9 +240,6 @@ const ANTIGRAVITY_AUTOMATIC_RETRY_FRAGMENT_REASONS = new Set([
   'tool_conflict',
   'runtime_disconnected',
 ]);
-let _openCodeKnownModels: Set<string> | null = null;
-let openCodeModelProbe: Promise<Set<string>> | null = null;
-let openCodeModelGeneration = 0;
 
 interface MemoryCueLegacyFallbackProjection {
   readonly opportunityId: string;
@@ -599,47 +582,6 @@ function createPresentationDeliveryAttempt(input: {
       input.telemetry?.recordLedgerOutcome(input.attempt.admitted.length > 0 ? 'released' : 'no_reservation');
     },
   };
-}
-
-export function getOpenCodeKnownModels(): Promise<Set<string>> {
-  if (_openCodeKnownModels !== null) return Promise.resolve(_openCodeKnownModels);
-  if (openCodeModelProbe) return openCodeModelProbe;
-  const generation = openCodeModelGeneration;
-  const pending = (async () => {
-    let models = new Set<string>();
-    try {
-      const opencodePath = resolveCliCommand('opencode');
-      if (opencodePath) {
-        const { stdout } = await execFileAsync(opencodePath, ['models'], {
-          encoding: 'utf8',
-          timeout: 5000,
-          maxBuffer: 1024 * 1024,
-        });
-        models = new Set(
-          stdout
-            .trim()
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean),
-        );
-      }
-    } catch {
-      /* unavailable CLI keeps the existing empty-model fallback */
-    }
-    if (generation === openCodeModelGeneration) _openCodeKnownModels = models;
-    return models;
-  })().finally(() => {
-    if (openCodeModelProbe === pending) openCodeModelProbe = null;
-  });
-  openCodeModelProbe = pending;
-  return pending;
-}
-
-/** @internal Exposed for tests */
-export function _resetOpenCodeKnownModels(override?: Set<string> | null): void {
-  _openCodeKnownModels = override ?? null;
-  openCodeModelGeneration++;
-  openCodeModelProbe = null;
 }
 
 import {
@@ -1464,11 +1406,6 @@ export interface InvocationParams {
  * - Accumulating text/metadata from yielded messages
  * - Storing the final response in messageStore
  */
-function resolveInvocationMcpServerPath() {
-  const configured = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim();
-  return configured ? resolve(process.cwd(), configured) : resolveDefaultMcpServerPath();
-}
-
 export async function prepareInvocationExecutionBinding(
   deps: Pick<
     InvocationDeps,
@@ -1569,16 +1506,6 @@ export async function prepareInvocationExecutionBinding(
     !isScopedMember || carrier?.carrier === 'claude_agent_sdk'
       ? input.service?.captureInvocationOptions?.bind(input.service)
       : undefined;
-  const captureOpenCodeMcp =
-    !isScopedMember &&
-    catConfig?.clientId === 'opencode' &&
-    binding.resolvedAccount &&
-    resolveEffectiveOpenCodeModel(catConfig.provider?.trim() || undefined, binding.executionPreferences?.model?.trim())
-      ? {
-          mcpServerPath: resolveInvocationMcpServerPath(),
-          ...(workspace.workingDirectory ? { allowedWorkspaceDirs: resolve(workspace.workingDirectory) } : {}),
-        }
-      : undefined;
   const exposureProject = pluginMcpExposureProject(
     workspace.threadProjectPath,
     workspace.usesDefaultWorkspace && catConfig?.carrier === 'app_server' ? undefined : workspace.workingDirectory,
@@ -1592,7 +1519,7 @@ export async function prepareInvocationExecutionBinding(
   let isPluginMcpCurrent = () => true;
   const mcpSources = await captureInvocationMcpSources(() =>
     withEnvironmentReferenceOverrides(binding.accountEnv ?? {}, async () =>
-      captureOptions || captureOpenCodeMcp || captureSharedMcp
+      captureOptions || captureSharedMcp
         ? await preflightRace(
             Promise.resolve().then(async () => {
               const view = isScopedMember ? undefined : await deps.resolveInvocationPluginMcpView?.();
@@ -1613,15 +1540,6 @@ export async function prepareInvocationExecutionBinding(
                       })
                     : undefined;
                   input.signal?.throwIfAborted();
-                  const openCodeMcpConfig = captureOpenCodeMcp
-                    ? await captureOpenCodeMcpConfig(
-                        binding.projectRoot,
-                        input.catId,
-                        captureOpenCodeMcp,
-                        workspace.workingDirectory,
-                      )
-                    : undefined;
-                  input.signal?.throwIfAborted();
                   const sharedMcpContext = captureSharedMcp
                     ? await prepareSharedMcpLaunch({
                         catId: input.catId,
@@ -1632,7 +1550,6 @@ export async function prepareInvocationExecutionBinding(
                     : undefined;
                   return {
                     ...(providerOptions ? { providerOptions } : {}),
-                    ...(openCodeMcpConfig ? { openCodeMcpConfig } : {}),
                     sharedMcpLaunch: { transport: mcpTransport, context: sharedMcpContext },
                   };
                 },
@@ -1779,7 +1696,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const isScopedMember = scopedMemberLaunch !== undefined;
   const usesOpenCodeRunJson =
     !isScopedMember &&
-    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeV2CanaryRoleRef);
+    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeRunJsonAdapterRef);
   const requiresStrictSavedResume =
     !isScopedMember &&
     service.requiresExactSavedResume?.({
@@ -1909,6 +1826,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let invocationMcpCredentialFile: string | undefined;
   let invocationHasAuthoritativeUsage = false;
   let invocationPolicyRecordId: string | undefined;
+  let initialRuntimeBinding: Pick<SessionRecord, 'id' | 'cliSessionId'> | undefined;
   let invocationPolicyPersistenceReady = false;
   let invocationPolicyExecutionPersisted = false;
   const hasContinuityBootstrap = Boolean(params.contextPromptFactory || params.rebuildPromptAfterSessionSeal);
@@ -2456,7 +2374,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let didWriteAudit = false;
   let didComplete = false;
   let didResetRestoreFailures = false;
-  let openCodeRuntimeConfigPath: string | undefined;
   const hostProjectRoot = findMonorepoRoot(process.cwd());
 
   // === CAT_INVOKED 审计 (fire-and-forget, 缅因猫 review P2-3) ===
@@ -2715,12 +2632,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (deps.turnExecutionStore && ownsTurnExecution) await finishOrdinaryTasks();
     // F118/#1329: release runtime resume custody before conversation policy custody.
     for (const release of sessionMutexReleases.splice(0).reverse()) release();
-    if (openCodeRuntimeConfigPath) {
-      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
-      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
-        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
-      });
-    }
   }
   let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
@@ -3776,8 +3687,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // Note: google protocol branch no longer needs explicit credential injection
     // — fully handled by resolveEnvMap above.
 
-    // Account overrides were filtered once by the admission owner, separately from callback authority.
-    const accountEnv = frozenExecutionBinding.accountEnv;
+    // Preserve the selected account's resolved gateway and bearer in the declared process slots.
+    const anthropicEndpoint = callbackEnv.CAT_CAFE_ANTHROPIC_BASE_URL ?? callbackEnv.ANTHROPIC_BASE_URL;
+    const anthropicBearer = callbackEnv.ANTHROPIC_AUTH_TOKEN;
+    const accountEnv =
+      provider === 'anthropic' && resolvedAccount?.authType === 'api_key'
+        ? {
+            ...(anthropicEndpoint && { ANTHROPIC_BASE_URL: anthropicEndpoint }),
+            ...(anthropicBearer && { ANTHROPIC_AUTH_TOKEN: anthropicBearer }),
+            ...frozenExecutionBinding.accountEnv,
+          }
+        : frozenExecutionBinding.accountEnv;
 
     const trimmedDefaultModel = typeof defaultModel === 'string' ? defaultModel.trim() : undefined;
     const modelProviderName = catConfig?.provider?.trim() || undefined;
@@ -3812,201 +3732,41 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         'Resolved OpenCode runtime inputs',
       );
     }
-    // fix(#280): explicit provider name means we must force the clowder-ai#223 path so the
-    // effective "provider/model" string is injected into opencode, even for builtin
-    // providers. For legacy members without provider name, only synthesize runtime
-    // config when the fully-qualified model is not already routable by `opencode models`.
-    //
-    // MCP injection: even known models need a runtime config to get deterministic
-    // Clowder AI MCP server access (especially in game threads where project-level
-    // opencode.json may not be discoverable).
-    const hasExplicitOcProvider = Boolean(modelProviderName);
-    const mcpServerPath = frozenExecutionBinding.openCodeMcpConfig
-      ? frozenExecutionBinding.openCodeMcpConfig.mcpServerPath
-      : resolveInvocationMcpServerPath();
-
-    // F203 Phase I: compile L0 for OpenCode BEFORE the runtime config condition.
-    // OpenCodeAgentService.injectsL0Natively() = true, so the route layer omits
-    // the static identity prepend. We MUST ensure every OpenCode invocation path gets compiled L0
-    // in the runtime config's instructions array — otherwise the cat loses its
-    // identity/governance/roster post-compaction (砚砚 P1 guard).
-    //
-    // The L0 file is written into the per-invocation config dir (P2: no separate
-    // dir leak — cleaned up together with the runtime config in finally).
-    let openCodeL0InstructionPaths: string[] | undefined;
+    let openCodeL0Instructions: string | undefined;
     if (provider === 'opencode') {
-      try {
-        // Use service's injectable l0CompilerFn if available (test seam, like Claude/Codex),
-        // otherwise fall back to the subprocess compiler (production path).
-        // l0CompilerFn via typed guard (no `any` — L0InjectableAgentService in types.ts).
-        // hasL0CompilerSeam guarantees l0CompilerFn is a function (type guard checks typeof),
-        // but TS narrows to `L0CompilerFn | undefined`. Use `?? compileL0ViaSubprocess` as
-        // the undefined branch is unreachable post-guard — avoids biome noNonNullAssertion.
-        const compilerFn = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
-
-        const l0Content = await compilerFn({
-          catId: catId as string,
-          userId,
-          frozenInput: frozenExecutionBinding.frozenL0Input,
-          requireFrozenInput: true,
+      const compiler = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
+      const instructions = await compiler({
+        catId: catId as string,
+        userId,
+        frozenInput: frozenExecutionBinding.frozenL0Input,
+        requireFrozenInput: true,
+      }).catch((error: unknown) => {
+        throw new Error('F203 fail-closed: cannot compile L0 for OpenCode cat ' + catId + ': ' + String(error), {
+          cause: error,
         });
-        // Write compiled L0 into the runtime config dir (created below or reused).
-        const safeCatId = (catId as string).replace(/[^a-zA-Z0-9._-]+/g, '-');
-        const safeInvocationId = invocationId.replace(/[^a-zA-Z0-9._-]+/g, '-');
-        const configDir = join(projectRoot, '.cat-cafe', `oc-config-${safeCatId}-${safeInvocationId}`);
-        mkdirSync(configDir, { recursive: true });
-        const l0Path = join(configDir, 'system-prompt-l0.md');
-        writeFileSync(l0Path, l0Content, 'utf8');
-        // Resolve OPENCODE.md from project root (OpenCode-specific addendum: question deny, interaction channel).
-        const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
-        openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
-        log.debug(
-          { catId, invocationId, l0Path, opencodeInstructionsPath, l0Bytes: l0Content.length },
-          'Compiled L0 for OpenCode (F203 Phase I)',
-        );
-      } catch (err) {
-        // Fail-closed: L0 compilation failure = cat invocation without identity is dangerous.
-        // Log and throw — do not proceed with a naked invocation.
-        log.error(
-          { catId, invocationId, err: err instanceof Error ? err.message : String(err) },
-          'F203 Phase I: L0 compilation failed for OpenCode — fail-closed, aborting invocation',
-        );
-        throw new Error(
-          `F203 fail-closed: cannot compile L0 for OpenCode cat ${catId as string}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+      });
+      if (usesOpenCodeRunJson) openCodeL0Instructions = instructions;
     }
 
-    const openCodeExternalDirs: string[] = [];
-    const openCodeAllowedWorkspaceDirs = workingDirectory ? resolve(workingDirectory) : undefined;
-    if (provider === 'opencode') {
-      if (workingDirectory && !isSameProject(workingDirectory, hostProjectRoot)) {
-        // External project — grant access to Clowder AI host root (configs, MCP, etc.)
-        openCodeExternalDirs.push(hostProjectRoot);
-      }
-      if (workingProjectRoot && workingProjectRoot !== workingDirectory) {
-        // Working directory is a subdirectory of a monorepo — grant monorepo root.
-        openCodeExternalDirs.push(workingProjectRoot);
-      }
-    }
-
-    // authType is either 'api_key' or 'oauth' — both need runtime config (MCP +
-    // L0 + model routing). The only difference is credential injection below.
-    const isApiKey = resolvedAccount?.authType === 'api_key';
-    const hasResolvedInvocationCapacity =
-      invocationCapacitySnapshot != null && invocationCapacitySnapshot.capacity.source !== 'unresolved';
     let capacityBecameActionableAfterNativeBinding = false;
     if (
-      provider === 'opencode' &&
-      resolvedAccount != null &&
+      !usesOpenCodeRunJson &&
       effectiveModel &&
-      effectiveProviderName &&
-      (hasExplicitOcProvider ||
-        !(await getOpenCodeKnownModels()).has(effectiveModel) ||
-        mcpServerPath ||
-        hasResolvedInvocationCapacity)
+      resolvedAccount &&
+      invocationCapacitySnapshot &&
+      invocationCapacitySnapshot.capacity.source !== 'unresolved' &&
+      invocationCapacitySnapshot.capacity.windowTokens > 0
     ) {
-      // Remap model prefix when provider name collides with OpenCode builtins
-      // (e.g. 'openai/gpt-4o' → 'openai-compat/gpt-4o') so the CLI -m arg
-      // matches the remapped provider key in opencode.json.
-      // Only remap for api_key — OAuth uses native providers, no custom entry
-      // in opencode.json, so remapping to 'openai-compat/...' would reference a nonexistent provider.
-      const safeProvider = isApiKey ? safeProviderName(effectiveProviderName) : effectiveProviderName;
-      const safeModel =
-        safeProvider !== effectiveProviderName && effectiveModel.startsWith(`${effectiveProviderName}/`)
-          ? `${safeProvider}/${effectiveModel.slice(effectiveProviderName.length + 1)}`
-          : effectiveModel;
-      callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE = safeModel;
-      const apiType = deriveOpenCodeApiType(effectiveProviderName);
-      const rawModels = resolvedAccount.models?.length ? resolvedAccount.models : [effectiveModel];
-      const runtimeConfigOptions = {
-        providerName: effectiveProviderName,
-        models: rawModels,
-        ...(resolvedAccount.modelAliases ? { modelAliases: resolvedAccount.modelAliases } : {}),
-        defaultModel: effectiveModel,
-        apiType,
-        hasBaseUrl: Boolean(resolvedAccount.baseUrl),
-        omitProviderAuth: !isApiKey,
-        mcpServerPath,
-        ...(openCodeAllowedWorkspaceDirs ? { allowedWorkspaceDirs: openCodeAllowedWorkspaceDirs } : {}),
-        // F203 Phase I: inject compiled L0 + OPENCODE.md into instructions.
-        instructions: openCodeL0InstructionPaths,
-        // #935: External directory permissions for Windows/cross-project access.
-        ...(openCodeExternalDirs.length > 0 ? { externalDirectories: openCodeExternalDirs } : {}),
-        // OAuth: MCP-only config — no custom provider entry, so OpenCode uses its
-        // native auth handler instead of an empty apiKey placeholder.
-        mcpOnly: !isApiKey,
-      } as const;
-      openCodeRuntimeConfigPath = await writeOpenCodeRuntimeConfig(
-        projectRoot,
-        catId as string,
-        invocationId,
-        runtimeConfigOptions,
-        workingDirectory,
-        frozenExecutionBinding.openCodeMcpConfig,
-      );
-      callbackEnv.OPENCODE_CONFIG = openCodeRuntimeConfigPath;
-      if (invocationCapacitySnapshot && effectiveModel && invocationCapacitySnapshot.capacity.windowTokens > 0) {
-        const wasActionable = invocationCapacitySnapshot.capacity.actionable;
-        invocationCapacitySnapshot = applyContextBindingToInvocationSnapshot({
-          snapshot: invocationCapacitySnapshot,
-          binding: {
-            model: effectiveModel,
-            windowTokens: invocationCapacitySnapshot.capacity.windowTokens,
-            source: 'invocation_config',
-          },
-        });
-        capacityBecameActionableAfterNativeBinding = !wasActionable && invocationCapacitySnapshot.capacity.actionable;
-      }
-      // Credentials: only for api_key auth.
-      // OAuth users authenticate through OpenCode's native flow; their runtime
-      // config omits provider auth placeholders and signals buildEnv to preserve
-      // native auth instead of clearing it for the custom provider config path.
-      if (isApiKey) {
-        if (resolvedAccount.apiKey) callbackEnv[OC_API_KEY_ENV] = resolvedAccount.apiKey;
-        if (resolvedAccount.baseUrl) callbackEnv[OC_BASE_URL_ENV] = resolvedAccount.baseUrl;
-      } else {
-        callbackEnv[OC_INSTRUCTIONS_ONLY_ENV] = '1';
-      }
-      log.debug(
-        {
-          catId,
-          invocationId,
-          openCodeConfigPath: openCodeRuntimeConfigPath,
-          apiType,
-          authType: resolvedAccount.authType,
-          mcpOnly: !isApiKey,
-          callbackEnvSummary: {
-            opencodeConfig: callbackEnv.OPENCODE_CONFIG,
-            ocBaseUrl: callbackEnv[OC_BASE_URL_ENV] ?? null,
-            ocApiKeyPresent: Boolean(callbackEnv[OC_API_KEY_ENV]),
-            modelOverride: callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE ?? null,
-          },
-          runtimeConfigSummary: summarizeOpenCodeRuntimeConfigForDebug(runtimeConfigOptions),
+      const wasActionable = invocationCapacitySnapshot.capacity.actionable;
+      invocationCapacitySnapshot = applyContextBindingToInvocationSnapshot({
+        snapshot: invocationCapacitySnapshot,
+        binding: {
+          model: effectiveModel,
+          windowTokens: invocationCapacitySnapshot.capacity.windowTokens,
+          source: 'invocation_config',
         },
-        'Prepared OpenCode runtime config',
-      );
-    } else if (provider === 'opencode' && openCodeL0InstructionPaths) {
-      // F203 Phase I safety net (砚砚 P1 three-path guard): when the full runtime
-      // config condition is NOT met (e.g. subscription mode, no resolvedAccount,
-      // known legacy model without MCP), we STILL need instructions in a config
-      // so the cat doesn't lose its L0 identity.
-      //
-      // P1-1 fix: use instructions-only config (no provider block) + signal
-      // OC_INSTRUCTIONS_ONLY_ENV so buildEnv does NOT clear native auth.
-      openCodeRuntimeConfigPath = writeOpenCodeInstructionsOnlyConfig(
-        projectRoot,
-        catId as string,
-        invocationId,
-        openCodeL0InstructionPaths,
-        openCodeExternalDirs,
-      );
-      callbackEnv.OPENCODE_CONFIG = openCodeRuntimeConfigPath;
-      callbackEnv[OC_INSTRUCTIONS_ONLY_ENV] = '1';
-      log.info(
-        { catId, invocationId, openCodeConfigPath: openCodeRuntimeConfigPath },
-        'F203 Phase I: wrote instructions-only OpenCode config (fallback path, auth preserved)',
-      );
+      });
+      capacityBecameActionableAfterNativeBinding = !wasActionable && invocationCapacitySnapshot.capacity.actionable;
     }
 
     if (capacityBecameActionableAfterNativeBinding && invocationCapacitySnapshot) {
@@ -4117,6 +3877,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     };
     let nativeAuthContinuation: NativeAuthContinuation | undefined;
     let replayNativeReplacementHistory = false;
+    let pendingL0ResumeNotice: { previousSessionId: string; replacementRecordId: string } | undefined;
     const applyContextPromptFactory = async (): Promise<boolean> => {
       if (!params.contextPromptFactory) return false;
       if (!contextContinuityHandshake || !contextEpochDecision) {
@@ -4508,7 +4269,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F089 Phase 2+3: Create tmux spawn override for agent-in-pane execution
     let spawnCliOverride: AgentServiceOptions['spawnCliOverride'];
-    let agentCarrierSessionFactory: AgentServiceOptions['agentCarrierSessionFactory'];
     const providerOwnsTransport =
       service.windowsProviderHosts ||
       service.usesOwnProcessTransport ||
@@ -4520,9 +4280,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (deps.tmuxGateway && workingDirectory && !providerOwnsTransport) {
       const { resolveWorktreeIdByPath } = await import('../../../../workspace/workspace-security.js');
       const { createTmuxSpawnOverride } = await import('../../../../terminal/tmux-agent-spawner.js');
-      const { createTmuxAgentCarrierSessionFactory } = await import(
-        '../../../../terminal/tmux-agent-carrier-session.js'
-      );
       try {
         const worktreeId = await resolveWorktreeIdByPath(workingDirectory);
         spawnCliOverride = createTmuxSpawnOverride(
@@ -4533,13 +4290,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           deps.agentPaneRegistry,
           catId as string,
         );
-        agentCarrierSessionFactory = createTmuxAgentCarrierSessionFactory({
-          worktreeId,
-          userId,
-          tmuxGateway: deps.tmuxGateway,
-          ...(deps.agentPaneRegistry ? { agentPaneRegistry: deps.agentPaneRegistry } : {}),
-          catId: catId as string,
-        });
       } catch {
         log.warn({ workingDirectory }, 'resolveWorktreeIdByPath failed — skipping tmux pane');
       }
@@ -4584,20 +4334,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const entrustedWorkSourceMessageId = params.a2aTriggerMessageId ?? params.executionCausal?.triggerMessageId;
     const entrustedWorkTaskStore = deps.taskStore;
 
-    // #1542: build the managed compaction launch plan once. The SAME plan is
-    // handed to the carrier (which derives the single `--settings` injection)
-    // and consumed at the compaction boundary as carrier-readiness evidence —
-    // readiness proves the exact carrier this invocation will launch, never a
-    // guessed project root. Assets resolve from the API install root, so this
-    // works for thread-workspace cwds and zero-write external projects alike.
-    const compactionLaunchPlan = provider === 'anthropic' ? buildClaudeCompactionLaunchPlan() : undefined;
-    if (compactionLaunchPlan?.ready && typeof deps.registry.setExpectedCompactionCarrier === 'function') {
-      // #1542 guard 4: bind the carrier identity to the DURABLE callback
-      // principal — survives API restarts and never evicts live authority.
-      await deps.registry.setExpectedCompactionCarrier(invocationId, compactionLaunchPlan.carrierIdentity);
-    }
+    let compactionCarrierReady = false;
 
     const codexAccountLaunch = frozenExecutionBinding.codexAccountLaunch;
+    const nativeAccountCwd = workingDirectory ?? projectRoot;
+    const nativeAccountHome =
+      frozenExecutionBinding.codexLaunchPolicy && (!catConfig?.carrier || catConfig.carrier === 'cli')
+        ? captureCodexCliAccount({
+            descriptor: codexAccountLaunch,
+            account: resolvedAccount,
+            accountEnv,
+            cwd: nativeAccountCwd,
+            projectRoot,
+            model: frozenExecutionBinding.executionPreferences?.model,
+            isolatedProfile: isScopedMember,
+            servedModelObservation: frozenExecutionBinding.codexLaunchPolicy.servedModelObservation,
+          })
+        : undefined;
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
@@ -4618,7 +4371,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           !effectiveToolExecutionPolicy &&
           previousNativeBinding.cliSessionId === sessionId &&
           previousNativeBinding.agentName === `cat-cafe-${catId}`))
-        ? resolveAgyAcpLegacyDataRoot()
+        ? resolveDesktopNativeHistoryRoot('.gemini/antigravity-cli')
         : undefined;
     const exactResumeId =
       requiresImportedHistory || usesRegisteredOpenCode || requiresStrictSavedResume || savedAgyAcp
@@ -4651,7 +4404,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(codexImportedHistory ? { codexImportedHistory } : {}),
       ...(params.routeIntent ? { routeIntent: params.routeIntent } : {}),
       callbackEnv,
-      ...(compactionLaunchPlan ? { compactionLaunchPlan } : {}),
+      ...(typeof deps.registry.setExpectedCompactionCarrier === 'function' && {
+        async recordCompactionCarrier(identity: string) {
+          await deps.registry.setExpectedCompactionCarrier(invocationId, identity);
+          compactionCarrierReady = true;
+        },
+      }),
       ...(invocationCapacitySnapshot
         ? {
             contextCapacity: invocationCapacitySnapshot.capacity,
@@ -4664,9 +4422,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(requestedServiceTier ? { requestedServiceTier } : {}),
       ...(accountEnv ? { accountEnv } : {}),
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
-      ...(resolvedAccount?.agy ? { agyAccount: resolvedAccount.agy } : {}),
+      ...(resolvedAccount?.agy ? { nativeFileAccount: resolvedAccount.agy } : {}),
+      ...(nativeAccountHome ? { nativeAccountHome } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
-      ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
+      ...(service.usesSessionInstructions ? { systemPrompt: openCodeL0Instructions ?? params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),
       ...(service.usesSessionInstructions && frozenExecutionBinding.registeredAcpLaunch
         ? { registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch }
@@ -4705,7 +4464,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(deps.resolveTrustedImagePath ? { resolveTrustedImagePath: deps.resolveTrustedImagePath } : {}),
       ...(signal ? { signal } : {}),
       ...(spawnCliOverride ? { spawnCliOverride } : {}),
-      ...(agentCarrierSessionFactory ? { agentCarrierSessionFactory } : {}),
       ...(params.liveCompanion ? { liveCompanion: params.liveCompanion } : {}),
       ...(deps.runtimeInteractionPort ? { runtimeInteractionPort: deps.runtimeInteractionPort } : {}),
       ...(entrustedWorkTaskStore && entrustedWorkSourceMessageId
@@ -5259,6 +5017,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           'Session init: binding session',
         );
         let sessionRuntimeBindingAccepted = !deps.sessionChainStore;
+        let acceptedBindingRecordId: string | undefined;
 
         // F198 Phase C P1-1: register bg carrier daemon session for Hub observability.
         // Only fires when the provider is claude-bg; msg.sessionId is the daemon shortId.
@@ -5328,16 +5087,33 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             // Best-effort — don't break the invocation chain
           }
         } else if (deps.sessionChainStore) {
+          const freshBoundary =
+            !sessionId && !msg.ephemeralSession && frozenExecutionBinding.implementation && service.requestNativeFork
+              ? hostExecutionBoundary
+              : undefined;
           try {
             const existing = await deps.sessionChainStore.getActive(catId, threadId, userId);
+            const exactOwner = requiresStrictSavedResume && invocationPolicyRecordId !== undefined;
+            if ((exactOwner || freshBoundary) && existing?.id !== invocationPolicyRecordId)
+              throw new SessionRuntimeIdBindingConflictError();
             if (existing) {
+              if (
+                freshBoundary &&
+                existing.cliSessionId &&
+                (existing.cliSessionId !== msg.sessionId ||
+                  initialRuntimeBinding?.id !== existing.id ||
+                  initialRuntimeBinding.cliSessionId !== msg.sessionId)
+              )
+                throw new SessionRuntimeIdBindingConflictError();
               if (!existing.cliSessionId) {
-                const bound = await requireManagedSessionRuntimeIdBinding(
-                  deps.sessionChainStore,
-                  existing.id,
-                  msg.sessionId,
-                );
+                const bound =
+                  exactOwner || freshBoundary
+                    ? await deps.sessionChainStore.bindCliSessionIdIfUnbound(existing.id, msg.sessionId, freshBoundary)
+                    : await requireManagedSessionRuntimeIdBinding(deps.sessionChainStore, existing.id, msg.sessionId);
+                if (!bound) throw new SessionRuntimeIdBindingConflictError();
+                if (exactOwner || freshBoundary) initialRuntimeBinding = { id: bound.id, cliSessionId: msg.sessionId };
                 sessionRuntimeBindingAccepted = true;
+                acceptedBindingRecordId = bound.id;
                 await deps.sessionChainStore.update(bound.id, {
                   ...sessionWorkspaceBinding,
                   ...(params.continuityCapsule ? { continuityCapsule: params.continuityCapsule } : {}),
@@ -5658,6 +5434,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 }
               } else {
                 sessionRuntimeBindingAccepted = true;
+                acceptedBindingRecordId = existing.id;
                 if (params.continuityCapsule || hasSessionWorkspaceBinding) {
                   await deps.sessionChainStore.update(existing.id, {
                     ...sessionWorkspaceBinding,
@@ -5688,7 +5465,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               }
             }
           } catch (err) {
-            if (err instanceof SessionRuntimeIdBindingConflictError || err instanceof SessionRolloverCommitError) {
+            if (
+              freshBoundary ||
+              err instanceof SessionRuntimeIdBindingConflictError ||
+              err instanceof SessionRolloverCommitError
+            ) {
               throw err;
             }
             // Best-effort — don't break the invocation chain
@@ -5721,6 +5502,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
 
         if (sessionRuntimeBindingAccepted) {
+          if (
+            pendingL0ResumeNotice &&
+            acceptedBindingRecordId === pendingL0ResumeNotice.replacementRecordId &&
+            msg.sessionId !== pendingL0ResumeNotice.previousSessionId
+          ) {
+            outputs.push({
+              type: 'system_info',
+              catId,
+              timestamp: Date.now(),
+              content: JSON.stringify({
+                type: 'l0_resume_fresh_start',
+                previousSessionId: pendingL0ResumeNotice.previousSessionId,
+                reason: 'stale',
+              }),
+            });
+            pendingL0ResumeNotice = undefined;
+          }
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
           try {
             await sessionManager.store(userId, catId, threadId, msg.sessionId);
@@ -6276,10 +6074,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         providerSessionStore && logicalSessionId
           ? async () => {
               signal.throwIfAborted();
+              // A native adapter can publish its first binding after preparing
+              // input and before writing it. Accept only our committed ID on
+              // the same logical owner, even on later currentness checks.
+              const runtimeId =
+                expectedCliSessionId ??
+                (initialRuntimeBinding?.id === logicalSessionId ? initialRuntimeBinding.cliSessionId : undefined);
               const identityHolds = await preflightRace(
-                Promise.resolve().then(() =>
-                  providerSessionStore.isActiveOwnerSession(logicalSessionId, expectedCliSessionId),
-                ),
+                Promise.resolve().then(() => providerSessionStore.isActiveOwnerSession(logicalSessionId, runtimeId)),
                 'sessionIdentity.providerEntry',
                 signal,
               );
@@ -6401,7 +6203,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   (prepared.boundaryReason === 'provider_capacity_recovery' &&
                     'body' in prepared.message &&
                     prepared.message.body === '') ||
-                  isCodexCompactionContinuation(prepared);
+                  isActiveWorkContinuation(prepared);
                 if (!liveFollowup && !isContextContinuation && !nativeAuthContinuation && presentation) {
                   if (!('body' in prepared.message)) throw new Error('entity_nudge_prepared_prompt_unavailable');
                   if (presentation?.promptContext && !prepared.message.body.includes(presentation.promptContext)) {
@@ -6529,7 +6331,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       if (
         (service.windowsProviderHosts || service.windowsProviderHostForTurn?.(options)) &&
         !spawnCliOverride &&
-        !agentCarrierSessionFactory &&
         deps.turnExecutionStore?.markProviderStarted
       )
         windowsHostScope =
@@ -6664,6 +6465,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never do (F149, F198 Phase C), so a member cannot keep itself alive without working.
         memberTimeout?.observe(msg);
         if (msg.contextCompaction) {
+          const adapterAttested = 'event' in msg.contextCompaction && msg.contextCompaction.adapterAttested === true;
           // F117 K2: in-process hooks are authenticated by construction and registered by the
           // carrier itself; only a project hook depends on callback auth and the workspace files.
           const hookAuthenticationReady =
@@ -6673,19 +6475,21 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               : (deps.hookAuthenticationReady ?? false));
           // In-process hooks prove their own carrier registration. Project hooks
           // require the plan actually passed to this invocation's launch.
-          const hookCarrierReady = claudeCompactionHooks !== undefined || compactionLaunchPlan?.ready === true;
+          const hookCarrierReady = claudeCompactionHooks !== undefined || compactionCarrierReady;
           // Ask the state machine with no attestation first. Only its specific
           // "attestation unavailable" edge authorizes the session read below;
           // auth/carrier/capability failures stop before sequence state.
-          let support = contextCapability
-            ? resolveAuthoritativeCompactionSupport({
-                capability: contextCapability,
-                eventSource: msg.contextCompaction.eventSource,
-                hookAuthenticationReady,
-                hookCarrierReady,
-                hookInvocationAttested: false,
-              })
-            : { status: 'unsupported' as const, reason: 'typed_event_unroutable' as const };
+          let support =
+            contextCapability || adapterAttested
+              ? resolveAuthoritativeCompactionSupport({
+                  capability: contextCapability,
+                  eventSource: msg.contextCompaction.eventSource,
+                  hookAuthenticationReady,
+                  hookCarrierReady,
+                  hookInvocationAttested: false,
+                  adapterAttested,
+                })
+              : { status: 'unsupported' as const, reason: 'typed_event_unroutable' as const };
           let activeClaudeRecord: Awaited<ReturnType<ISessionChainStore['getActive']>> = null;
           let claudeObservationKey: string | undefined;
           if (
@@ -7194,6 +6998,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           );
           activeSessionRecordForResume = replacement;
           invocationPolicyRecordId = replacement.id;
+          if (
+            replayNativeReplacementHistory &&
+            suppressedMissingSessionError?.resumeIdentityStatus === 'stale' &&
+            prior.cliSessionId
+          ) {
+            pendingL0ResumeNotice = { previousSessionId: prior.cliSessionId, replacementRecordId: replacement.id };
+          }
           invocationHasAuthoritativeUsage = false;
           await refreshInvocationPolicyExecution();
         }

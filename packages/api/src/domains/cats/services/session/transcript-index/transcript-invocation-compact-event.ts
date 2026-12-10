@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sliceUnicodeSafe } from '../../../../../utils/unicode-safe-slice.js';
 import { compactAssistantOutput } from '../FirstAssistantOutputAccumulator.js';
+import { materializeFilesTouched, recordFilesTouched } from '../file-evidence/transcript-file-touches.js';
 import { projectInvocationTerminalEvidence } from '../InvocationTrajectoryProjector.js';
 import { transcriptEventFingerprint } from '../TranscriptEventEnvelope.js';
 import type { TranscriptEvent } from '../TranscriptReader.js';
-import { materializeFilesTouched, recordFilesTouched } from '../transcript-file-touches.js';
 import type { CompactTranscriptEvent } from './transcript-invocation-index-types.js';
 
 function record(value: unknown): Record<string, unknown> | undefined {

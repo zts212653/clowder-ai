@@ -14,7 +14,7 @@ import {
 import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
 import { registerDshSetupRoutes } from './dsh-setup-route.js';
 import { registerMemberCanonResponse } from './member-canon-response.js';
-import { type ResolveDshMemberConnectionClient, registerDshMemberConnectionChecks } from './member-connection-check.js';
+import { registerDshMemberConnectionChecks } from './member-connection-check.js';
 import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
 import { discoverNativeRuntimesWithReadiness } from './native-runtimes.js';
 import { registerRuntimeCatalogRoute } from './runtime-catalog-route.js';
@@ -100,6 +100,7 @@ import {
 } from '../config/member-config-revision.js';
 import { createOwnedRuntimeCat, MemberCreateConflict, memberCreationReceipt } from '../config/member-create-receipt.js';
 import { memberEnvironmentSchema } from '../config/member-environment.js';
+import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from '../config/native-accounts/agy-profile-home.js';
 import { inferOpenCodeProviderFromModelName } from '../config/opencode-model.js';
 import { resolveProjectTemplatePath } from '../config/project-template-path.js';
 import { getResolvedCats } from '../config/resolved-cats.js';
@@ -119,10 +120,6 @@ import {
 import type { InvocationCapacitySnapshot } from '../domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import {
-  isSavedAgyAcpTransport,
-  resolveSavedAgyAcpCommand,
-} from '../domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-launch.js';
 import {
   agyAdapterRef,
   claudeAdapterRef,
@@ -181,9 +178,7 @@ const acpConfigSchema = z
       .optional(),
     command: z.string().min(1),
     startupArgs: z.array(z.string()),
-    /** F161 Phase C: wire transport. 'stdio' (default, omitted) or 'httpstream'. */
     transport: z.enum(['stdio', 'httpstream']).optional(),
-    /** Required for httpstream until ACP publishes a stable HTTP transport spec. */
     experimental: z.literal(true).optional(),
     mcpWhitelist: z.array(z.string().min(1)).optional(),
     supportsMultiplexing: z.boolean().optional(),
@@ -199,11 +194,11 @@ const acpConfigSchema = z
       .optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.transport === 'httpstream' && value.experimental !== true) {
+    if (value.transport === 'httpstream') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['experimental'],
-        message: 'ACP httpstream transport is experimental; set acp.experimental=true to enable it',
+        path: ['transport'],
+        message: 'ACP httpstream has been retired. Select stdio transport.',
       });
     }
   });
@@ -1059,7 +1054,7 @@ interface CatsRoutesOptions {
   agentRoleRead?: AgentRoleRead;
   agentRoleWrite?: AgentRoleWrite;
   readDshConnectionGeneration?: () => Promise<string | undefined>;
-  resolveDshMemberConnectionClient?: ResolveDshMemberConnectionClient;
+  runDshConnectionDiagnostic?: import('./agent-adapters/dsh-connection-diagnostic.js').RunDshConnectionDiagnostic;
   nativeRuntimeDiscovery?: ReturnType<typeof registerAgentAccessRoutes>['readLegacyNativeRuntimes'];
   agentAccessDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readAdapterModelCatalog?: import('./dsh-setup-route.js').DshSetupRouteOptions['readAdapterModelCatalog'];
@@ -1088,6 +1083,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   if (opts.memberAssets) registerMemberCanonResponse(app, opts.memberAssets);
   registerRuntimeCatalogRoute(app, opts.runtimeCatalog);
   registerDshSetupRoutes(app, {
+    runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
     readDetection: opts.agentAccessDetection,
     readDshAdapterDesktop: opts.readDshAdapterDesktop,
@@ -1097,7 +1093,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   registerDshMemberConnectionChecks(app, {
     redis: opts.connectionCheckRedis,
     resolvePluginMcpView: opts.resolvePluginMcpView,
-    resolveClient: opts.resolveDshMemberConnectionClient,
+    runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
   });
   app.get('/api/cats/native-runtimes', async (request, reply) => {

@@ -118,24 +118,6 @@
       ]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "state": "exempt",
-      "reason": "Per-prompt idle watchdog resets one live request deadline, not historical work.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts#AcpHttpStreamClient.promptStream.scheduleIdleCheck.idleTimer"
-      ]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "state": "exempt",
-      "reason": "Current provider pool health heartbeat; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts#AcpProcessPool.startHealthCheck.healthTimer"
-      ]
-    },
-    {
       "id": "exempt:domains/cats/services/tts/tts-cache-cleaner.ts",
       "owner": "packages/api/src/domains/cats/services/tts/tts-cache-cleaner.ts",
       "state": "exempt",
@@ -284,6 +266,15 @@
       ]
     },
     {
+      "id": "exempt:domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "owner": "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "state": "exempt",
+      "reason": "The liveness timer drains warnings for the admitted process and ends with that process. Its scope is the current invocation.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts#launchPlatformAgentAdapterProcess.warnings"
+      ]
+    },
+    {
       "id": "exempt:domains/plugin/declared/declared-schedule-task.ts",
       "owner": "packages/api/src/domains/plugin/declared/declared-schedule-task.ts",
       "state": "exempt",
@@ -299,6 +290,13 @@
       "state": "exempt",
       "reason": "Observes current desktop window surface state; not durable wait recovery.",
       "sites": ["packages/api/src/domains/plugin/desktop-window-runtime/observer.ts#DesktopWindowObserver.start.timer"]
+    },
+    {
+      "id": "exempt:plugin-initial-setup",
+      "owner": "plugin-manager",
+      "state": "exempt",
+      "reason": "Three process-local retries for the current official setup attempt. Host shutdown aborts the timer and read; the installer journal remains the authority for admitted receipts and owner tombstones. No periodic historical scan.",
+      "sites": ["packages/api/src/domains/plugin/manager/initial-plugin-setup.ts#createInitialPluginSetup.start.timer"]
     },
     {
       "id": "exempt:domains/plugin/manager/chrome-setup/personal-chrome-setup-process.ts",
@@ -555,15 +553,6 @@
       "state": "exempt",
       "reason": "Shared process-local cadence selects no work or history. Each registerRecoveryLoop owner call is independently inventoried and must have its own owner registration/store audit. The factory owns only serialization, timing and one round observation.",
       "sites": ["packages/api/src/infrastructure/recovery/recovery-loop.ts#startRecoveryLoop.timer"]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "state": "exempt",
-      "reason": "Drains liveness warnings for one current --version child; finally joins that child and clears the timer/probe. No historical work discovery or replay.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts#readAgyVersion.timer"
-      ]
     },
     {
       "id": "exempt:infrastructure/telemetry/cpu/event-loop-tripwire-worker.ts",

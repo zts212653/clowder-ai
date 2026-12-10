@@ -4,8 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
-import { verifyAcpBootstrap } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.ts';
-import { inspectAcpBootstrapDirectory } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.ts';
+import { verifyAcpBootstrap } from '../../src/config/acp-bootstrap/acp-bootstrap-context.ts';
+import { inspectAcpBootstrapDirectory } from '../../src/config/acp-bootstrap/acp-bootstrap-inspect.ts';
 
 // Windows cannot enforce Unix modes. Model only metadata/mode mutations there;
 // the same integration cases use native uid/mode and chmod on POSIX CI.

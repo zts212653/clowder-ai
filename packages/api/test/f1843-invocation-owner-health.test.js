@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { InvocationOwnerReaper } from '../dist/domains/cats/services/agents/invocation/InvocationOwnerReaper.js';
 import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
 import { InvocationRecordStore } from '../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
+import { observeCliExecutionProcess } from '../dist/utils/CliExecutionObservation.js';
 
 function fixture() {
   const store = new InvocationRecordStore();
@@ -24,14 +26,12 @@ function fixture() {
     tracker,
     controller,
     events,
-    make: (lifecycle) =>
+    make: (listByParent = async () => []) =>
       new InvocationOwnerReaper({
         invocationTracker: tracker,
         invocationRecordStore: store,
         ownerLeaseTtlMs: 1000,
-        healthSlaMs: 1000,
-        turnExecutionStore: { listByParent: async () => [] },
-        getProviderLifecycle: lifecycle,
+        turnExecutionStore: { listByParent },
         reconcileZombie: async () => assert.fail('live/unknown health must not terminate or resend'),
         releaseExactOwner: () => assert.fail('must retain owner'),
         log: { info: (data) => events.push(data), warn: (data) => events.push(data) },
@@ -39,16 +39,23 @@ function fixture() {
   };
 }
 
-test('same owner state logs once and SLA silence signals once across reaper replacement without stopping a live provider', async (t) => {
+test('an exact active provider process keeps ownership and reports the same owner state once', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1000 });
   const h = fixture();
   t.mock.timers.tick(2000);
-  const lifecycle = () => ({ stage: 'active', lastActivityAt: 1000 });
-  const reaper = h.make(lifecycle);
+  const process = new EventEmitter();
+  t.after(() => process.emit('exit', 0, null));
+  observeCliExecutionProcess(process, {
+    executionId: h.id,
+    invocationId: 'health-child',
+    threadId: 'home',
+    userId: 'owner',
+    catId: 'codex61-sol',
+  });
+  const reaper = h.make();
   for (let n = 0; n < 3; n++) assert.equal((await reaper.runOnce()).keptActive, 1);
-  await h.make(lifecycle).runOnce();
+  await h.make().runOnce();
   assert.equal(h.events.filter((event) => event.event === 'invocation_owner_reaper_kept_active').length, 1);
-  assert.equal(h.events.filter((event) => event.event === 'invocation_owner_provider_silence').length, 1);
   assert.equal(h.controller.signal.aborted, false);
   assert.equal(h.store.get(h.id).status, 'running');
 });

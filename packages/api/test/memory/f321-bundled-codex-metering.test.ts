@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { type TestContext, test } from 'node:test';
 import { promisify } from 'node:util';
+import { agentAdapterV2EventSchema as agentAdapterEventSchema } from '@clowder-ai/agent-contract';
 import { projectAgentAdapterPorts } from '../../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { agentAdapterEventSchema } from '../../src/domains/plugin/declared/agent-adapter/agent-adapter-session-wire.js';
 import { executionFixture } from '../helpers/module-execution-fixture.js';
 import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
 

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { isolatedOAuthEnv } from '../dist/domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
+import { isolatedOAuthEnv } from '../dist/config/native-accounts/agy-login-environment.js';
 
 test('isolated OAuth uses the native temporary directory for TMPDIR', () => {
   withEnv({ TMPDIR: process.platform === 'win32' ? '/tmp' : undefined }, () => {
@@ -54,7 +54,8 @@ test('isolated OAuth preserves configured proxy values without importing account
     },
     () => {
       const env = isolatedOAuthEnv('/isolated/profile');
-      for (const [key, value] of Object.entries(proxies)) assert.equal(env[key], value, key);
+      const proxyEntries = (input) => Object.entries(input).filter(([key]) => /^(http|https|all|no)_proxy$/i.test(key));
+      assert.deepEqual(proxyEntries(env), proxyEntries(process.env));
       assert.equal(env.HOME, '/isolated/profile');
       assert.equal(env.GEMINI_API_KEY, null);
       assert.equal(env.GOOGLE_APPLICATION_CREDENTIALS, null);

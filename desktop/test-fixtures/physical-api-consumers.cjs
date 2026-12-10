@@ -82,7 +82,7 @@ module.exports = async function verifyApiConsumers({ repoRoot, projectDir, root 
   const compiler = resolveL0CompilerScriptPath(projectDir);
   assert.equal(fs.realpathSync(compiler), fs.realpathSync(path.join(repoRoot, 'scripts/compile-system-prompt-l0.mjs')));
   assert.ok(fs.readFileSync(compiler).length > 100);
-  const { resolveBuiltinCatCafeServer } = await load('domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
+  const { resolveBuiltinCatCafeServer } = await load('config/capabilities/agent-mcp/acp-mcp-resolver.js');
   const mcp = resolveBuiltinCatCafeServer(projectDir, 'cat-cafe-collab');
   assert.equal(mcp.args[0], path.join(repoRoot, 'packages/mcp-server/dist/collab.js'));
   const protocols = await verifyProtocolProcesses({ load, repoRoot, projectDir, root, mcp });

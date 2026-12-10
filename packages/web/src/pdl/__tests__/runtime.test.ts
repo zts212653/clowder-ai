@@ -581,6 +581,56 @@ it.each([
   }
 });
 
+it('renders per-message usage only when the completed assistant response recorded it', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const reply = () => w.document.querySelector('[data-mid="reply-1"], [data-run="reply-1"]');
+    const metadata = {
+      provider: 'native-cli',
+      model: 'fixture-model',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 22,
+        totalTokens: 22,
+        cacheReadTokens: 14,
+        costUsd: 0.0004,
+        costEstimated: true,
+        durationMs: 0,
+      },
+    };
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: true, metadata };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: false };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).toContain(
+      '输入 0 tokens · 输出 22 tokens · 缓存读取 14 tokens · 估算费用 $0.0004 · 耗时 0ms',
+    );
+
+    for (const usage of [
+      { outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 1, outputTokens: 2, totalTokens: 9 },
+    ]) {
+      data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage } };
+      push();
+      await w.__settled();
+      expect(reply()?.textContent).toContain('输出 2 tokens · 合计 9 tokens');
+    }
+
+    data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage: {} } };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 2 tokens');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each([
   { label: 'missing from the catalog', status: 404, catalogMissing: true, missing: true },
   { label: 'removed between listing and loading', status: 404, catalogMissing: false, missing: true },
@@ -1079,6 +1129,58 @@ describe('unmodified runtime and project chat bindings', () => {
       // a { t, args } in returned data is text in the plugin's packs, like one written in PDL; other objects stay data
       expect(w.eval("pv('$.x', {}, { x: { t: 'common.viewError' } })")).toBe(w.eval("tc('common.viewError')"));
       expect(w.eval("pv('$.x', {}, { x: { t: 'a', v: 1 } })")).toEqual({ t: 'a', v: 1 });
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('downloads bounded text from an enabled plugin frame', async () => {
+    const { dom, w } = await boot();
+    try {
+      const download = vi.fn();
+      const reply = vi.fn();
+      w.testDownload = download;
+      w.testReply = reply;
+      w.TextEncoder = TextEncoder;
+      w.eval(`
+        PDL_VIEWS['test.download'] = {plugin:'test-download', type:'frame'};
+        S.plugins['test-download'] = {installed:true, on:true};
+        PDL_PLUGIN_REQ['test-download'] = {frame:{path:'frame'}};
+        pushProjectData({'plugin:test-download/frame/test.download':{load:'',value:{html:'<p>Export</p>'}}});
+        const downloadFrame = document.createElement('iframe');
+        downloadFrame.dataset.frameKey = 'test.download';
+        downloadFrame.srcdoc = '<p>Export</p>';
+        document.body.append(downloadFrame);
+        const downloadNonce = VM.pluginFrame('test-download',{request:'frame'},{},'test.download').name;
+        PLATFORM.download = window.testDownload;
+        window.sendTestDownload = value => A.pluginFrameMessage(
+          { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'download', value, requestId:1 },
+          downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
+        );
+      `);
+      w.eval("sendTestDownload({filename:'voucher.html',text:'<p>Export</p>'})");
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
+      expect(download).toHaveBeenCalledExactlyOnceWith('voucher.html', '<p>Export</p>', 'text/html; charset=utf-8');
+
+      for (const payload of [
+        "{filename:'../voucher.html',text:'export'}",
+        "{filename:'voucher.exe',text:'export'}",
+        "{filename:'voucher.html',text:'export',mediaType:'text/plain; charset=utf-8'}",
+        "{filename:'voucher.html',text:{url:'https://example.invalid/'}}",
+        "{filename:'voucher.html',text:'export',url:'https://example.invalid/'}",
+        "{filename:'voucher.html',text:'é'.repeat(4 * 1024 * 1024 + 1)}",
+      ]) {
+        reply.mockClear();
+        w.eval('sendTestDownload(' + payload + ')');
+        await vi.waitFor(() =>
+          expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }), '*'),
+        );
+      }
+      reply.mockClear();
+      w.eval("S.plugins['test-download'].on=false; sendTestDownload({filename:'voucher.html',text:'export'})");
+      await Promise.resolve();
+      expect(reply).not.toHaveBeenCalled();
+      expect(download).toHaveBeenCalledTimes(1);
     } finally {
       dom.window.close();
     }
