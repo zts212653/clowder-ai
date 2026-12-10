@@ -1,3 +1,2526 @@
 {
-  "packages": []
+  "packages": [
+    {
+      "packageName": "@clowder-ai/feedback",
+      "pluginId": "official.feedback",
+      "version": "0.1.1-alpha.1",
+      "filename": "clowder-ai-feedback-0.1.1-alpha.1.tgz",
+      "sha256": "86fdee9e749bef5b781ed08f3bb68ed3cb7f4883c93a0ed97d22c0a89fc5ae35",
+      "sri": "sha512-RDLZIeJw50Zx3D/ocjUA9cx5H13C6UxKuknQwhZL8AnRg+6fte2G0tXCxc6BdfPNzqieLLz5qAeLLSXT0GapHA==",
+      "contentSri": "sha512-00AnJYAAX7Xh3fxUzkCNTiTz9at6CcKkZ2qSaEDPGAWOqLogpUz1C2OFKjouuEJpf6KhLMDtXY2sMuCvdPrHYA==",
+      "size": 92040,
+      "manifest": {
+        "pluginId": "official.feedback",
+        "version": "0.1.1-alpha.1",
+        "contractVersion": "0.4.0-candidate.0",
+        "name": "问题反馈",
+        "description": {
+          "default": "通过已配置的本地 Agent Client 生成脱敏报告并提交 Issue，支持草稿恢复、粘贴截图及本地选图。在支持 PDL 控制台的 next 宿主中使用。",
+          "translations": {
+            "en": "Sanitized feedback reports with draft recovery, pasted screenshots and local images. Uses the PDL console in a next Host."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "steps": [
+          {
+            "text": "启用后，从左侧栏底部打开“问题反馈”。建议先分析，检查完整报告和截图后再确认提交。"
+          },
+          {
+            "text": "本地 Client 可能连接云端模型；文本先脱敏，截图不交给模型。请手动遮盖截图中的敏感信息。"
+          },
+          {
+            "text": "默认反馈到公开的 Clowder AI GitHub 仓库；自动提交可使用现有 GitHub CLI 登录或下方的 GitHub 访问令牌。"
+          }
+        ],
+        "test": {
+          "action": {
+            "method": "feedback.check"
+          }
+        },
+        "configuration": [
+          {
+            "key": "destinations",
+            "hidden": true,
+            "label": "反馈目标 JSON（可选）",
+            "description": "留空使用公开 GitHub。配置示例及 CLI JSON 协议见插件 README；更改目标或报告会撤销旧确认。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "githubToken",
+            "label": "GitHub 访问令牌（未使用 GitHub CLI 登录时填写）",
+            "kind": "secret",
+            "required": false
+          },
+          {
+            "key": "gitlabToken",
+            "label": "GitLab 访问令牌（REST 模式）",
+            "kind": "secret",
+            "required": false
+          }
+        ],
+        "contributions": [
+          {
+            "type": "identity",
+            "id": "feedback.identity",
+            "displayName": "问题反馈"
+          },
+          {
+            "type": "message-subscription",
+            "id": "feedback.results",
+            "binding": "feedback.identity",
+            "action": {
+              "method": "feedback.delivery"
+            },
+            "presentation": "v2"
+          },
+          {
+            "type": "webhook",
+            "id": "feedback.http",
+            "path": "feedback",
+            "methods": [
+              "POST"
+            ],
+            "requestBodyLimitBytes": 15728640,
+            "action": {
+              "method": "feedback.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "feedback.page",
+            "path": "panel",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "feedback.panel"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "feedback.activity",
+            "path": "activity",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "feedback.panel"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "feedback.panel-route",
+            "path": "feedback/panel",
+            "methods": [
+              "POST"
+            ],
+            "requestBodyLimitBytes": 15728640,
+            "action": {
+              "method": "feedback.panel"
+            }
+          }
+        ],
+        "features": [
+          {
+            "id": "feedback",
+            "name": "问题反馈",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "identity",
+                "id": "feedback.identity"
+              },
+              {
+                "type": "message-subscription",
+                "id": "feedback.results"
+              },
+              {
+                "type": "webhook",
+                "id": "feedback.http"
+              },
+              {
+                "type": "webhook",
+                "id": "feedback.page"
+              },
+              {
+                "type": "webhook",
+                "id": "feedback.activity"
+              },
+              {
+                "type": "webhook",
+                "id": "feedback.panel-route"
+              }
+            ]
+          }
+        ],
+        "data": [
+          {
+            "name": "feedback-journal",
+            "dataClass": "user-authored",
+            "strategy": "retained"
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/index.js",
+          "dataDirectory": "feedback"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/genoffice-docx",
+      "pluginId": "dev.clowder.genoffice-docx",
+      "version": "0.1.0-alpha.10",
+      "filename": "clowder-ai-genoffice-docx-0.1.0-alpha.10.tgz",
+      "sha256": "22471696949f7ee05dd29244e628acc686a21f598f236c441cfc031d29e2469b",
+      "sri": "sha512-nmOHxk2ELCipJLictmyfzQuwYKaJg3qe29INhl0piL3T8VExvwexhNBzFdWFYh6HRo3t0N0IS3kHlUO1IaQY4A==",
+      "contentSri": "sha512-tm2svC1QHrc9OFdSQkeHY+TicD80jq7ko0zBFGWD3b9x3BA4YsCV5N0q4yjB1FB1DqBaFa1NhBobmm2DKNee0A==",
+      "size": 18682461,
+      "manifest": {
+        "pluginId": "dev.clowder.genoffice-docx",
+        "version": "0.1.0-alpha.10",
+        "contractVersion": "0.1.0",
+        "name": "GenOffice",
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "description": {
+          "default": "Edit DOCX together and preview DOCX, PDF, PPTX and XLSX cell text in your Clowder workspace. Requires a compatible Host.",
+          "translations": {
+            "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF、PPTX 和 XLSX 单元格文本。需要兼容的宿主。"
+          }
+        },
+        "contributions": [
+          {
+            "type": "content-editor-provider",
+            "id": "genoffice-docx",
+            "mediaTypes": [
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ],
+            "surface": {
+              "entrypoint": "renderer/index.html",
+              "integrity": "sha256-mfusjkRv8pE4EOPOZxGtfpc6E3b0DD2+suZ0CUgLKXc=",
+              "sandbox": "dedicated-origin-iframe",
+              "navigationPolicy": "navigation-api-deny"
+            },
+            "bridgeVersion": "1.0.0",
+            "operations": [
+              "load",
+              "settle",
+              "comment",
+              "tracked-change"
+            ],
+            "semanticMaterializer": {
+              "executionClass": "dedicated-browser-worker",
+              "entrypoint": "renderer/semantic-worker.js",
+              "integrity": "sha256-BKMyn3bqKZebqZRYAiYErHWOpjOO6UN74Ft+UJkhHcI=",
+              "protocolVersion": "1.0.0"
+            }
+          },
+          {
+            "type": "content-preview-provider",
+            "id": "genoffice-preview",
+            "formats": [
+              {
+                "extension": "docx",
+                "mediaType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              },
+              {
+                "extension": "pdf",
+                "mediaType": "application/pdf"
+              },
+              {
+                "extension": "pptx",
+                "mediaType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+              },
+              {
+                "extension": "xlsx",
+                "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              }
+            ],
+            "surface": {
+              "entrypoint": "renderer/preview/index.html",
+              "integrity": "sha256-vjUhAff+QJAuDgwy69RbDfewbD7dinZt0Intwh2/LOw=",
+              "sandbox": "dedicated-origin-iframe",
+              "navigationPolicy": "navigation-api-deny"
+            },
+            "bridgeVersion": "1.0.0"
+          }
+        ],
+        "features": [
+          {
+            "id": "edit-docx",
+            "name": "Edit DOCX",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "content-editor-provider",
+                "id": "genoffice-docx"
+              }
+            ]
+          },
+          {
+            "id": "preview-office",
+            "name": "Preview DOCX, PDF, PPTX and XLSX cell text",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "content-preview-provider",
+                "id": "genoffice-preview"
+              }
+            ]
+          }
+        ],
+        "runtime": {
+          "transport": "builtin"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/github-operations",
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.51",
+      "filename": "clowder-ai-github-operations-0.1.0-alpha.51.tgz",
+      "sha256": "e2e341272621cc7223e1c253b87332709ac3e50f85d75a5ef6a29d2333dfdd83",
+      "sri": "sha512-EaoD/OqRZkS30KW2UKp+BUZpz3+GggMhMrz5YvK0tq2Nrogyqva95BdHzJuKasJ+IwApRaoMeyumnF5dGzlzQg==",
+      "contentSri": "sha512-kVf6qfzZRiOG276UQwOwRaS8t0qc60NsufriStlkZH7Ms0XDQPugOyyQxnzW6ycfojKgc2sNSA/+bXiKrcUJEQ==",
+      "size": 1066592,
+      "manifest": {
+        "pluginId": "official.github-operations",
+        "version": "0.1.0-alpha.51",
+        "contractVersion": "0.3.2-candidate.0",
+        "name": "GitHub Operations",
+        "description": {
+          "default": "跟踪 GitHub PR 审查、CI 检查、冲突、Issue 和评论，并同步仓库协作动态。",
+          "translations": {
+            "zh-CN": "跟踪 GitHub PR 审查、CI 检查、冲突、Issue 和评论，并同步仓库协作动态。",
+            "en": "Track GitHub reviews, checks, conflicts, issues, comments, and repository reconciliation."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "steps": [
+          {
+            "text": "在运行 Clowder AI 的机器上安装 GitHub CLI。已有 gh 登录时选择本机登录；也可以选择个人访问令牌（PAT）。"
+          },
+          {
+            "text": "保存配置并测试连接，再启用插件。使用 PAT 时无需运行 gh auth login。连接后由猫登记要跟踪的 PR、Issue 或仓库。"
+          },
+          {
+            "text": "下方的发布仓库仅供发布 Issue 草稿使用；普通 PR / Issue 跟踪全部留空即可。草稿在原会话内预览和确认。"
+          }
+        ],
+        "test": {
+          "action": {
+            "method": "github.connection.test"
+          }
+        },
+        "configuration": [
+          {
+            "key": "sourceMaterial",
+            "label": "项目资料分享",
+            "kind": "operation",
+            "required": false,
+            "actions": [
+              {
+                "id": "invoke",
+                "label": "PR / Issue 分享",
+                "render": "status",
+                "resultRender": "status",
+                "action": {
+                  "method": "github.sourceMaterial"
+                }
+              }
+            ]
+          },
+          {
+            "key": "recoveryMode",
+            "hidden": true,
+            "label": "接续旧跟踪（可选）",
+            "description": "新安装留空。接续旧记录时，在启用替代实例前填写 import-only； 核验旧进度并明确释放前，采集和登记保持暂停。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "migrationRecovery",
+            "label": "旧跟踪恢复状态",
+            "description": "仅接续旧记录时使用。先核对导入进度和来源覆盖；重新登记不能替代旧等待迁移。",
+            "kind": "operation",
+            "required": false,
+            "actions": [
+              {
+                "id": "status",
+                "label": "导入状态",
+                "render": "status",
+                "action": {
+                  "method": "github.migration.owner-status"
+                }
+              },
+              {
+                "id": "source",
+                "label": "来源覆盖",
+                "render": "button",
+                "action": {
+                  "method": "github.migration.owner-source"
+                }
+              }
+            ]
+          },
+          {
+            "key": "authentication",
+            "label": "GitHub 认证方式",
+            "description": "使用安装 Clowder AI 的机器上的 gh 登录，或使用个人访问令牌。",
+            "kind": "select",
+            "required": true,
+            "default": "pat",
+            "options": [
+              {
+                "value": "pat",
+                "label": "个人访问令牌（PAT）"
+              },
+              {
+                "value": "gh-cli",
+                "label": "本机 gh 登录"
+              }
+            ]
+          },
+          {
+            "key": "token",
+            "label": "GitHub 访问令牌",
+            "description": "选择个人访问令牌时填写；请选择适用于目标仓库的令牌。不要填写 MCP 凭据。",
+            "kind": "secret",
+            "required": false,
+            "requiredWhen": {
+              "key": "authentication",
+              "value": "pat"
+            }
+          },
+          {
+            "key": "notificationAllowlist",
+            "label": "通知作者白名单（可选）",
+            "description": "评论和审查通知仅接收这些 GitHub 登录名，以逗号或空格分隔。留空不额外限制；仍遵守登记时的过滤条件。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "notificationBlocklist",
+            "label": "通知作者黑名单（可选）",
+            "description": "忽略这些 GitHub 登录名的评论和审查通知，以逗号或空格分隔，不区分大小写。黑名单优先；CI、合并和冲突状态不受影响。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "webhookSecret",
+            "hidden": true,
+            "label": "仓库 Webhook 签名密钥（可选）",
+            "description": "仅接收 GitHub 仓库推送事件时填写，并使用 Host 提供的回调地址。定时跟踪不需要此项。",
+            "kind": "secret",
+            "required": false
+          },
+          {
+            "key": "narratorCatId",
+            "hidden": true,
+            "label": "社区简报接收猫（可选）",
+            "description": "仅手动社区分诊使用，填写猫 ID 并同时指定下方的已有会话。留空不发起新简报。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "narratorThreadId",
+            "hidden": true,
+            "label": "社区简报接收会话（可选）",
+            "description": "填写已有且可访问的会话 ID。修改猫或会话会暂停原投递，旧简报不会转发给新目标。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "publishRepositories",
+            "label": "允许发布 Issue 的仓库（可选）",
+            "description": "仅发布草稿时使用，以逗号分隔 owner/repository。留空禁止创建和发布草稿，不影响 PR / Issue 跟踪。",
+            "kind": "string",
+            "required": false
+          },
+          {
+            "key": "mcpToken",
+            "label": "MCP Token",
+            "description": "兼容旧 inventory 的密钥，不参与当前认证；保留已存值。",
+            "kind": "secret",
+            "required": false,
+            "hidden": true
+          },
+          {
+            "key": "setupNoiseBotLogins",
+            "label": "Noise Bot Login List",
+            "kind": "string",
+            "required": false,
+            "hidden": true
+          },
+          {
+            "key": "cloudReviewerLogins",
+            "label": "Cloud Reviewer GitHub Logins",
+            "kind": "string",
+            "required": false,
+            "hidden": true
+          }
+        ],
+        "contributions": [
+          {
+            "type": "webhook",
+            "id": "migration-source",
+            "path": "github/migration/source",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.migration.source"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-status",
+            "path": "github/migration/status",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.migration.status"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-stage",
+            "path": "github/migration/stage",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.migration.stage"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-commit",
+            "path": "github/migration/commit",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.migration.commit"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-recover",
+            "path": "github/migration/recover",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.migration.recover"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-abort",
+            "path": "github/migration/abort",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.migration.abort"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "migration-release",
+            "path": "github/migration/release",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.migration.release"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "refresh-pull-requests",
+            "name": "github_refresh_pull_requests",
+            "description": "Fetch one bounded PR metadata page into a private staged generation. Repeat while incomplete; retries resume persisted review-page progress. Only a complete generation becomes visible. Provider observations do not grant Host governance authority.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "restart": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "action": {
+              "method": "github.pull-requests.refresh"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "observe-review-trigger",
+            "name": "github_observe_review_trigger",
+            "description": "Read exact review-trigger acceptance and subsequent feedback from GitHub. This is a provider observation, not admission, wait, reviewer or lease authority. Unavailable or incomplete evidence fails explicitly.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repoFullName",
+                "prNumber",
+                "triggerCommentId"
+              ],
+              "properties": {
+                "repoFullName": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "prNumber": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "triggerCommentId": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "action": {
+              "method": "github.review-trigger.observe"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "issue-metadata",
+            "name": "github_issue_metadata",
+            "description": "Read installation-private issue metadata by repository and number. Imported legacy fields do not establish assignment, signoff, route acceptance or current provider state.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo",
+                "number"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "action": {
+              "method": "github.issue.metadata"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "get-issue-draft",
+            "name": "github_get_issue_draft",
+            "description": "Read the complete sanitized draft and its publication outcome by ID, including retained cancelled or published records. Does not publish.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "draftId"
+              ],
+              "properties": {
+                "draftId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              }
+            },
+            "action": {
+              "method": "github.draft.get"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "create-issue-draft",
+            "name": "github_create_issue_draft",
+            "description": "Save sanitized public issue text as an installation-private draft. Publishing requires confirmation in the owner thread preview. Cannot import legacy Host ownership or confirmation.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "requestId",
+                "repo",
+                "title",
+                "bodyMarkdown"
+              ],
+              "properties": {
+                "requestId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                },
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "bodyMarkdown": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            },
+            "action": {
+              "method": "github.draft.create"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "repository-observations",
+            "name": "github_repository_observations",
+            "description": "Read a bounded page of locally collected provider observations, including webhook-only subjects. No network fetch, governance verdict, assignment or closure action.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "prAfter": {
+                  "type": "string",
+                  "maxLength": 160
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              }
+            },
+            "action": {
+              "method": "github.repository.observations"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "preview-issue",
+            "name": "github_preview_issue",
+            "description": "Sanitize explicitly supplied public issue text for preview. Does not save a draft, authenticate its owner, or publish to GitHub.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "bodyMarkdown"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "bodyMarkdown": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            },
+            "action": {
+              "method": "github.issue.preview"
+            }
+          },
+          {
+            "type": "skill",
+            "id": "github-operations",
+            "path": "skills/github-operations"
+          },
+          {
+            "type": "mcp",
+            "id": "github-tracking",
+            "runtime": {
+              "transport": "stdio",
+              "entrypoint": "dist/mcp-entrypoint.js"
+            },
+            "sharedFactory": {
+              "module": "dist/tracking-mcp-server.js",
+              "export": "createRemoteTrackingMcpServer"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "repository-events",
+            "path": "github/events",
+            "methods": [
+              "POST"
+            ],
+            "verificationSecretRef": "webhookSecret",
+            "action": {
+              "method": "github.webhook"
+            }
+          },
+          {
+            "type": "identity",
+            "id": "github-notification",
+            "displayName": "GitHub"
+          },
+          {
+            "type": "identity",
+            "id": "github-wait",
+            "displayName": "GitHub"
+          },
+          {
+            "type": "tool",
+            "id": "recommend-triage",
+            "name": "github_recommend_triage",
+            "description": "Compare supplied issue observations and recommend a direction. This does not authenticate reviewers, accept a case, assign a guardian, or record a formal decision.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "issueType",
+                "observations"
+              ],
+              "properties": {
+                "issueType": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "feature",
+                    "enhancement",
+                    "question"
+                  ]
+                },
+                "observations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "sourceId",
+                      "verdict"
+                    ],
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "verdict": {
+                        "type": "string",
+                        "enum": [
+                          "WELCOME",
+                          "NEEDS-DISCUSSION",
+                          "POLITELY-DECLINE"
+                        ]
+                      },
+                      "reasonCode": {
+                        "type": "string",
+                        "maxLength": 256
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "action": {
+              "method": "github.triage.recommend"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "list-tracking",
+            "name": "github_list_tracking",
+            "description": "Read a bounded page of this installation's tracking status. Use when checking a repository, a cat/thread's subscriptions, paused recovery owners, or registration failures. Call this declared tool through the supported Host plugin_list_tools then plugin_call route. For tracking with catId and optional threadId, a ready ownership index lists both native and arbitrary-ID imported records without scanning unrelated history. page.completeness distinguishes authoritative_scope, scan_fallback, known_key and restart_required; only a final complete page finishes that enumeration. Indexed cursors fence generation and route membership; row values are current per page. Same-route polling rewrites preserve cursors; insertions, deletions or route changes can require restart_required. restart_required means restart without a cursor; threadId can narrow a thread-specific query. Supply subjectKey to directly read a known PR/issue in the authenticated user's current cat/thread without scanning; optional catId/threadId select an original route within the same user's visible records. NOT for subject observation events (use github_inspect_subject), registration, cancellation or retrying a wait. Output: read-only tracking and recovery summaries, or registration diagnostics; default 20 and maximum 50 records, at most 65536 response bytes, with page.nextCursor and unknown remaining count. GOTCHA: keep the same filters, view and limit when continuing; an empty page with a cursor is incomplete. History/large fields are explicitly summarized or marked omitted. Recovery scope/revision remain distinct from sourceRevision. Direct lookup reads existing keys only: imported arbitrary IDs additionally require their original taskId; diagnostics require their original registrationId. page.lookup declares coverage, so a missing native key never proves that no imported wait exists. No census, registration, repair or GitHub request runs during lookup. Rows without recorded user ownership are hidden in direct lookup and counted in page.unattributed. Scope enumeration hides missing-user bodies without reporting a cross-tenant orphan total; unattributedOwnership separately reports same-user missing-route records. Repo-only/global recovery views keep bounded live scans.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "tracking",
+                    "recovery",
+                    "diagnostics"
+                  ],
+                  "default": "tracking",
+                  "description": "Tracking plus its recovery facts by default; recovery scans all four owners; diagnostics reads registration attempts."
+                },
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                  "maxLength": 200,
+                  "description": "Case-insensitive exact owner/repository."
+                },
+                "catId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Exact responsible cat; use your own stable cat ID for your subscriptions."
+                },
+                "threadId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Exact original responsible thread ID."
+                },
+                "subjectKey": {
+                  "type": "string",
+                  "pattern": "^(pr|issue):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$",
+                  "maxLength": 230,
+                  "description": "Direct lookup for one known PR/issue. Defaults catId/threadId to the authenticated caller; reads existing keys without storage enumeration. Number must be a safe integer."
+                },
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Original imported Task ID. Requires subjectKey and tracking/recovery view; addresses both typed and compatible migrated issue records without scanning."
+                },
+                "registrationId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Original registration intent ID. Requires subjectKey and diagnostics view; reads the diagnostic keyed by the authenticated user and selected cat/thread."
+                },
+                "needsAttention": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Only needs_attention recovery records or failed registration diagnostics."
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 20,
+                  "description": "Maximum logical records across the returned arrays; byte/scan budgets may stop earlier."
+                },
+                "cursor": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "Opaque page.nextCursor from an identical query; omit for the first page."
+                }
+              }
+            },
+            "action": {
+              "method": "github.tracking.list"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "retry-tracking",
+            "name": "github_retry_tracking",
+            "description": "Retry one existing PR or issue wait paused by observation failures. Use when the owner authorizes recovering a paused subscription after inspecting github_list_tracking. NOT for new registration, cancellation, corrupt records, changing routes or completing the owner's work. Output: resets only the authenticated user's selected recovery budget and schedules its original observer; preserves its baseline, generation, owner, original thread, delivery progress and history. GOTCHA: use recovery.scope and recovery.revision from the current typed diagnostic, not sourceRevision. Re-registering captures a new baseline and can miss changes that occurred while paused.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "taskId",
+                "expectedScope",
+                "expectedRecoveryRevision"
+              ],
+              "properties": {
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Existing taskId from recoveryOwners.typed."
+                },
+                "expectedScope": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "Exact recovery.scope from the selected diagnostic."
+                },
+                "expectedRecoveryRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Exact recovery.revision; stale requests make no changes."
+                }
+              }
+            },
+            "action": {
+              "method": "github.tracking.retry"
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "pr-tracking",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "github.pr-tracking"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 90000
+            }
+          },
+          {
+            "type": "tool",
+            "id": "inspect-subject",
+            "name": "github_inspect_subject",
+            "description": "Read this installation's PR or issue observations, derived status and latest failed review registration with redacted diagnostic. A failure is historical attempt evidence, not the current review state. Provider facts are not a Host governance verdict or approval.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "subjectKey": {
+                  "type": "string",
+                  "pattern": "^(pr|issue):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$"
+                },
+                "fromSequence": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "subjectKey"
+              ]
+            },
+            "action": {
+              "method": "github.subject.inspect"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "reconcile-terminal-pr",
+            "name": "github_reconcile_terminal_pr",
+            "description": "Re-read and persist final GitHub facts for one existing terminal PR. Use when authorized historical repair needs final HEAD, review commit associations, merge identity or CI provenance. NOT for active review, publishing, assignment changes, restarting tracking or native delivery. Output: appends a provider-only observation to this installation's journal and returns terminal facts, preserving native review and failure history. GOTCHA: GitHub approval is external evidence, never native delivered. This mutates private state; use github_inspect_subject for read-only inspection.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "subjectKey"
+              ],
+              "properties": {
+                "subjectKey": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "pattern": "^pr:[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*$",
+                  "description": "One existing terminal PR, such as pr:owner/repository#12; provider facts and caller identity are not inputs."
+                }
+              }
+            },
+            "action": {
+              "method": "github.subject.reconcile-terminal"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "inspect-legacy-history",
+            "name": "github_inspect_legacy_history",
+            "description": "Read copied historical GitHub event metadata. This is archived history, not current state, delivery progress or a governance verdict. Original bodies and Host decisions remain at the source.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "subjectKey": {
+                  "type": "string",
+                  "pattern": "^(pr|issue):[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*$"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "subjectKey"
+              ]
+            },
+            "action": {
+              "method": "github.legacy-history.inspect"
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "repo-scan",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 300000
+            },
+            "action": {
+              "method": "github.repo-scan"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 90000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "issue-tracking",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "github.issue-tracking"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 90000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "repo-comment-poll",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "github.repo-comment-poll"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "community-reconciler",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 600000
+            },
+            "action": {
+              "method": "github.community-reconciler"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000
+            }
+          },
+          {
+            "type": "tool",
+            "id": "register-repository",
+            "name": "github_register_repository",
+            "description": "Register an authorized repository inbox for package-owned collection and notifications.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "guardThreadId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "guardCatId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewMode": {
+                  "type": "string",
+                  "enum": [
+                    "observe_only",
+                    "maintainer_review"
+                  ]
+                },
+                "cloudReviewPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "optional",
+                    "required"
+                  ]
+                }
+              },
+              "required": [
+                "repo",
+                "guardThreadId",
+                "guardCatId"
+              ]
+            },
+            "action": {
+              "method": "github.repository.register"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "unregister-repository",
+            "name": "github_unregister_repository",
+            "description": "Stop repository collection while retaining historical events.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                }
+              },
+              "required": [
+                "repo"
+              ]
+            },
+            "action": {
+              "method": "github.repository.unregister"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "list-repository",
+            "name": "github_list_repository",
+            "description": "List configured repository inboxes and separately identify repositories with published private PR observations. Does not register polling or fetch GitHub.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            },
+            "action": {
+              "method": "github.repository.list"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-01",
+            "path": "github/community-issues",
+            "methods": [
+              "POST",
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-02",
+            "path": "github/community-issues/:id",
+            "methods": [
+              "GET",
+              "PATCH",
+              "DELETE"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-03",
+            "path": "github/community-issues/:id/dispatch",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-04",
+            "path": "github/community-issues/sync",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-05",
+            "path": "github/community-issues/sync-prs",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-06",
+            "path": "github/community-issues/:id/triage-complete",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-07",
+            "path": "github/community-issues/:id/resolve",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-08",
+            "path": "github/community-issues/:id/request-guardian",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-09",
+            "path": "github/community-issues/:id/guardian-signoff",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-10",
+            "path": "github/community-issues/:id/guardian-status",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-11",
+            "path": "github/community-issues/:id/validate-route",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-12",
+            "path": "github/community-issues/:id/report",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-13",
+            "path": "github/community-issues/:id/waive-closure",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-14",
+            "path": "github/community-issues/:subjectKey/await-external",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-15",
+            "path": "github/community-repos",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-16",
+            "path": "github/community-board",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-17",
+            "path": "github/community-issue-drafts/config",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-18",
+            "path": "github/community-issue-drafts",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-20",
+            "path": "github/community-issue-drafts/by-id/:draftId",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-21",
+            "path": "github/community-issue-drafts/by-id/:draftId/publish",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-22",
+            "path": "github/community-issue-drafts/by-id/:draftId/cancel",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-23",
+            "path": "github/community-decision-queue",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-24",
+            "path": "github/community-findings/:findingId/acknowledge",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-25",
+            "path": "github/community-findings/:findingId/resolve",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-26",
+            "path": "github/community-findings/:findingId/waive",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-27",
+            "path": "github/community-findings",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-28",
+            "path": "github/community-repo-configs",
+            "methods": [
+              "GET",
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "community-http-29",
+            "path": "github/community-repo-configs/:repo",
+            "methods": [
+              "DELETE"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "pr-title-http",
+            "path": "github/pr-title",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.pr-title.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console",
+            "path": "github/community-console",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-sync",
+            "path": "github/community-console/sync",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-status",
+            "path": "github/community-console/status",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-route",
+            "path": "github/community-console/route",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-report",
+            "path": "github/community-console/report",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-waive",
+            "path": "github/community-console/waive",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-read",
+            "path": "github/community-console/draft/read",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-edit",
+            "path": "github/community-console/draft/edit",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-create",
+            "path": "github/community-console/draft/create",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-publish",
+            "path": "github/community-console/draft/publish",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-cancel",
+            "path": "github/community-console/draft/cancel",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "console-draft-retry",
+            "path": "github/community-console/draft/retry",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "github.community.http"
+            }
+          }
+        ],
+        "features": [
+          {
+            "id": "github-collaboration",
+            "name": "GitHub collaboration operations",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "webhook",
+                "id": "migration-source"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-status"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-stage"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-commit"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-recover"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-abort"
+              },
+              {
+                "type": "webhook",
+                "id": "migration-release"
+              },
+              {
+                "type": "webhook",
+                "id": "pr-title-http"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-01"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-02"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-03"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-04"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-05"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-06"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-07"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-08"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-09"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-10"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-11"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-12"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-13"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-14"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-15"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-16"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-17"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-18"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-20"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-21"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-22"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-23"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-24"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-25"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-26"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-27"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-28"
+              },
+              {
+                "type": "webhook",
+                "id": "community-http-29"
+              },
+              {
+                "type": "tool",
+                "id": "refresh-pull-requests"
+              },
+              {
+                "type": "tool",
+                "id": "observe-review-trigger"
+              },
+              {
+                "type": "tool",
+                "id": "reconcile-terminal-pr"
+              },
+              {
+                "type": "tool",
+                "id": "issue-metadata"
+              },
+              {
+                "type": "tool",
+                "id": "get-issue-draft"
+              },
+              {
+                "type": "tool",
+                "id": "create-issue-draft"
+              },
+              {
+                "type": "tool",
+                "id": "repository-observations"
+              },
+              {
+                "type": "tool",
+                "id": "preview-issue"
+              },
+              {
+                "type": "skill",
+                "id": "github-operations"
+              },
+              {
+                "type": "mcp",
+                "id": "github-tracking"
+              },
+              {
+                "type": "webhook",
+                "id": "repository-events"
+              },
+              {
+                "type": "tool",
+                "id": "list-repository"
+              },
+              {
+                "type": "tool",
+                "id": "unregister-repository"
+              },
+              {
+                "type": "tool",
+                "id": "register-repository"
+              },
+              {
+                "type": "identity",
+                "id": "github-notification"
+              },
+              {
+                "type": "identity",
+                "id": "github-wait"
+              },
+              {
+                "type": "tool",
+                "id": "list-tracking"
+              },
+              {
+                "type": "tool",
+                "id": "retry-tracking"
+              },
+              {
+                "type": "tool",
+                "id": "inspect-subject"
+              },
+              {
+                "type": "tool",
+                "id": "inspect-legacy-history"
+              },
+              {
+                "type": "tool",
+                "id": "recommend-triage"
+              },
+              {
+                "type": "schedule",
+                "id": "pr-tracking"
+              },
+              {
+                "type": "schedule",
+                "id": "repo-scan"
+              },
+              {
+                "type": "schedule",
+                "id": "issue-tracking"
+              },
+              {
+                "type": "schedule",
+                "id": "repo-comment-poll"
+              },
+              {
+                "type": "schedule",
+                "id": "community-reconciler"
+              },
+              {
+                "type": "webhook",
+                "id": "console"
+              },
+              {
+                "type": "webhook",
+                "id": "console-sync"
+              },
+              {
+                "type": "webhook",
+                "id": "console-status"
+              },
+              {
+                "type": "webhook",
+                "id": "console-route"
+              },
+              {
+                "type": "webhook",
+                "id": "console-report"
+              },
+              {
+                "type": "webhook",
+                "id": "console-waive"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-read"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-edit"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-create"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-publish"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-cancel"
+              },
+              {
+                "type": "webhook",
+                "id": "console-draft-retry"
+              }
+            ]
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/plugin-entrypoint.js"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/memory-plugin",
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.66",
+      "filename": "clowder-ai-memory-plugin-0.1.0-candidate.66.tgz",
+      "sha256": "0ecf6ef743d4050b7fdf107c00d92f1ad00c75c64550fd6f5a221ff0b3469bf2",
+      "sri": "sha512-Y5F38GgIBDkC3KJsclCB6gnFpGq6s/DoisC2CdyWH+TTcVfhtbctU4xsHvlujk/GBk5uiTklkYkNzDNH/Ociug==",
+      "contentSri": "sha512-tV2An8pNoJna/3Dir6UyII1eJOS56y+yV7rfZ4GN7R95avFySWrSEh0ym6BXpVJr7/fUKeRUVghX9yajF79MaA==",
+      "size": 8581581,
+      "manifest": {
+        "pluginId": "official.memory",
+        "version": "0.1.0-candidate.66",
+        "contractVersion": "0.4.0-candidate.3",
+        "name": "Memory",
+        "description": {
+          "default": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+          "translations": {
+            "zh-CN": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+            "en": "Store and retrieve Clowder thread memory, evidence search and personal memory, with independent upgrades on a compatible Host."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "sessionArchiveRead": true,
+        "messageAdmissionRead": true,
+        "invocationObservationRead": true,
+        "data": [
+          {
+            "name": "memory-thread-kv",
+            "dataClass": "user-authored",
+            "strategy": "retained"
+          },
+          {
+            "name": "memory-evidence-index",
+            "dataClass": "derived-user-visible",
+            "strategy": "retained"
+          },
+          {
+            "name": "memory-private-state",
+            "dataClass": "user-authored",
+            "strategy": "retained"
+          }
+        ],
+        "features": [
+          {
+            "id": "memory",
+            "name": "Memory",
+            "resources": [],
+            "capabilities": [
+              "messaging.send"
+            ],
+            "contributions": [
+              {
+                "type": "identity",
+                "id": "memory-approval-card"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "opening"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "turn-opening"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "session-continuity-pointer"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "turn-closed"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "session-sealed"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "input-admission"
+              },
+              {
+                "type": "lifecycle-hook",
+                "id": "completed-invocation"
+              },
+              {
+                "type": "schedule",
+                "id": "f271-daily-context-reflection"
+              },
+              {
+                "type": "schedule",
+                "id": "summary-compact"
+              },
+              {
+                "type": "schedule",
+                "id": "thread-overview-backfill"
+              },
+              {
+                "type": "schedule",
+                "id": "deferred-person-memory-daily"
+              },
+              {
+                "type": "schedule",
+                "id": "library-vectors"
+              },
+              {
+                "type": "schedule",
+                "id": "thread-index"
+              },
+              {
+                "type": "schedule",
+                "id": "evidence-rebuild"
+              }
+            ]
+          }
+        ],
+        "contributions": [
+          {
+            "type": "identity",
+            "id": "memory-approval-card",
+            "displayName": "Memory",
+            "icon": "book-open"
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "opening",
+            "hook": "session.init",
+            "method": "memory.sessionOpening"
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "turn-opening",
+            "hook": "turn.init",
+            "method": "memory.turnOpening",
+            "providerPresentation": true
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "session-continuity-pointer",
+            "hook": "turn.init",
+            "method": "memory.prepareContinuityPointer",
+            "providerPresentation": true,
+            "priority": 110
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "turn-closed",
+            "hook": "turn.ended",
+            "method": "memory.turnClosed"
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "session-sealed",
+            "hook": "session.sealed",
+            "method": "reflection.sessionSealed"
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "input-admission",
+            "hook": "message.admitted",
+            "method": "event.recordInput"
+          },
+          {
+            "type": "lifecycle-hook",
+            "id": "completed-invocation",
+            "hook": "invocation.observed",
+            "method": "memory.observeInvocation"
+          },
+          {
+            "type": "schedule",
+            "id": "f271-daily-context-reflection",
+            "schedule": {
+              "kind": "cron",
+              "expression": "15 4 * * *"
+            },
+            "action": {
+              "method": "reflection.runDaily"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "summary-compact",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 1800000
+            },
+            "action": {
+              "method": "curation.runScheduled",
+              "params": {
+                "kind": "summary-compact"
+              }
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000,
+              "runtimeEffects": [
+                "memberRuns",
+                "managedThreads",
+                "documentEncoder"
+              ]
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "thread-overview-backfill",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "curation.runScheduled",
+              "params": {
+                "kind": "thread-overview-backfill"
+              }
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000,
+              "runtimeEffects": [
+                "memberRuns",
+                "managedThreads",
+                "documentEncoder"
+              ]
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "deferred-person-memory-daily",
+            "schedule": {
+              "kind": "cron",
+              "expression": "* * * * *"
+            },
+            "action": {
+              "method": "deferredPeople.runDaily"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000,
+              "managedMemberDelivery": {
+                "channel": "operations"
+              }
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "evidence-rebuild",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "evidence.rebuildPending"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "thread-index",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 15000
+            },
+            "action": {
+              "method": "threadIndex.refreshPending"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000
+            }
+          },
+          {
+            "type": "schedule",
+            "id": "library-vectors",
+            "schedule": {
+              "kind": "interval",
+              "everyMs": 60000
+            },
+            "action": {
+              "method": "library.encodePending"
+            },
+            "policy": {
+              "overlap": "skip",
+              "timeoutMs": 120000,
+              "runtimeEffects": [
+                "documentEncoder"
+              ]
+            }
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/plugin-entrypoint.js",
+          "dataDirectory": "memory"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/quick-phrases",
+      "pluginId": "official.quick-phrases",
+      "version": "0.1.1-alpha.1",
+      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.1.tgz",
+      "sha256": "e4309edf1b24a64d11a4a3849dacd95fc9464e9702f94190ebdf38f96c0293fa",
+      "sri": "sha512-er4+qPduu2dW85fxfNOsutV5kW3ykuaBNsJ23Ukaw6ah9NpboRa0O+yY5Ny9ktSryZV3rVLSXN5lzGXyPpBpQg==",
+      "contentSri": "sha512-a6m9NHC/nrYXvu4Jwsuwyg9O8DknPs74KY7hQI+h5XmZmLE++9w+G7ZS06B0KXef94VycBCw+B63MAfuP50QmQ==",
+      "size": 6492,
+      "manifest": {
+        "pluginId": "official.quick-phrases",
+        "version": "0.1.1-alpha.1",
+        "contractVersion": "0.4.0-candidate.0",
+        "name": "快捷用语",
+        "description": {
+          "default": "在聊天输入框保存、搜索和复用常用的任务派发用语。",
+          "translations": {
+            "en": "Save, search, and reuse common instructions from the chat composer."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "steps": [
+          {
+            "text": "启用后，在聊天输入框点击「快捷用语」。输入框有文字时可保存，无文字时可搜索、选用和删除。"
+          }
+        ],
+        "contributions": [
+          {
+            "type": "webhook",
+            "id": "quick-phrases.entries",
+            "path": "phrases",
+            "methods": [
+              "GET",
+              "POST",
+              "DELETE"
+            ],
+            "action": {
+              "method": "quick-phrases.entries"
+            }
+          }
+        ],
+        "features": [
+          {
+            "id": "quick-phrases",
+            "name": "快捷用语",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "webhook",
+                "id": "quick-phrases.entries"
+              }
+            ]
+          }
+        ],
+        "data": [
+          {
+            "name": "quick-phrases",
+            "dataClass": "user-authored",
+            "strategy": "retained"
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/index.js",
+          "dataDirectory": "quick-phrases"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/storage-governance",
+      "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.25",
+      "filename": "clowder-ai-storage-governance-0.1.0-alpha.25.tgz",
+      "sha256": "1fb25bad8e6fb680963fd0f153f6fe08c08b53a23b1bf9d390948309be97b9dd",
+      "sri": "sha512-iJnWORyu0tYroFjD6+DEnaMjWdmQlT5Ipq91s/LXE1k028yy8dhiv205KtkLdvhf9LQQhz05r/8CcW7QtWzgIQ==",
+      "contentSri": "sha512-4WvGCuYgq/4tp7WJVNqKC9OYhkY55e12ZJ0QXDmRhOeBee4AzuOajZqoSddmUypqsKhEYyYYB8Dz2guKW0dg2A==",
+      "size": 55117,
+      "manifest": {
+        "pluginId": "official.storage-governance",
+        "version": "0.1.0-alpha.25",
+        "contractVersion": "0.4.0-candidate.0",
+        "name": "存储空间治理",
+        "description": {
+          "default": "只读统计本机会话、作品、工作树、数据库与缓存占用的文件，按卷和类别展示容量、来源与漏扫原因。",
+          "translations": {
+            "en": "Read-only inventory of files produced by sessions, works, worktrees and caches, grouped by volume, category and source."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "steps": [
+          {
+            "text": "启用后，从左侧导航打开「存储空间治理」，点「开始扫描」。"
+          },
+          {
+            "text": "扫描只读，不移动、不删除文件；逐文件列表可按卷和类别筛选、搜索。"
+          },
+          {
+            "text": "在「我的隔离工位」中恢复到原路径，或在恢复期满后逐项确认永久清理。"
+          }
+        ],
+        "contributions": [
+          {
+            "type": "webhook",
+            "id": "storage-governance.page",
+            "path": "panel",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "storage-governance.panel"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "storage-governance.scan",
+            "path": "scan",
+            "methods": [
+              "GET",
+              "POST"
+            ],
+            "action": {
+              "method": "storage-governance.scan"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "storage-governance.overview",
+            "path": "overview",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "storage-governance.scan"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "storage-governance.retention",
+            "path": "retention",
+            "methods": [
+              "GET",
+              "POST"
+            ],
+            "action": {
+              "method": "storage-governance.retention"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "storage-governance.worktree-policy",
+            "path": "worktree-policy",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "storage-governance.retention"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "storage-governance.conversation-lifecycle",
+            "path": "conversation-lifecycle",
+            "methods": [
+              "POST"
+            ],
+            "action": {
+              "method": "storage-governance.conversation-lifecycle"
+            }
+          }
+        ],
+        "features": [
+          {
+            "id": "storage-governance",
+            "name": "存储空间治理",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "webhook",
+                "id": "storage-governance.page"
+              },
+              {
+                "type": "webhook",
+                "id": "storage-governance.scan"
+              },
+              {
+                "type": "webhook",
+                "id": "storage-governance.overview"
+              },
+              {
+                "type": "webhook",
+                "id": "storage-governance.retention"
+              },
+              {
+                "type": "webhook",
+                "id": "storage-governance.worktree-policy"
+              },
+              {
+                "type": "webhook",
+                "id": "storage-governance.conversation-lifecycle"
+              }
+            ]
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/index.js",
+          "dataDirectory": "storage-governance"
+        }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    }
+  ]
 }
