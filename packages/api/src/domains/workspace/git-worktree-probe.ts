@@ -5,12 +5,13 @@ import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 
 const execFileAsync = promisify(execFile);
+const WORKTREE_GIT_WORKER_TIMEOUT_MS = 10_000;
 
 type GitResult = { ok: true; stdout: string } | { ok: false; err: unknown };
 
-async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<GitResult> {
+async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeout?: number): Promise<GitResult> {
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd, ...(env ? { env } : {}) });
+    const { stdout } = await execFileAsync('git', args, { cwd, env, timeout });
     return { ok: true, stdout };
   } catch (err) {
     return { ok: false, err };
@@ -21,31 +22,49 @@ type WorktreeGitInput = { cwd: string; args: string[]; env: NodeJS.ProcessEnv };
 type WorktreeGitResult = { ok: true; stdout: string } | { ok: false; err: unknown; details: object };
 
 export async function execWorktreeGitInWorker({ cwd, args, env }: WorktreeGitInput): Promise<WorktreeGitResult> {
-  const result = await execGit(cwd, args, env);
+  // Give execFile time to stop Git and collect its result before the worker deadline.
+  const result = await execGit(cwd, args, env, 8_000);
   // Error cloning omits the exit code and stderr needed to classify the repository.
   return result.ok ? result : { ...result, details: result.err instanceof Error ? { ...result.err } : {} };
 }
 
-function execWorktreeGitOffLoop(input: WorktreeGitInput): Promise<GitResult> {
+export function execWorktreeGitOffLoop(input: WorktreeGitInput): Promise<GitResult> {
   type Reply = { ok: true; value: WorktreeGitResult } | { ok: false; error: { name: string; message: string } };
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
-    const worker = new Worker(new URL(`../../utils/module-worker.${extension}`, import.meta.url), {
-      workerData: { moduleUrl: import.meta.url, exportName: 'execWorktreeGitInWorker', input },
-      execArgv: [],
-    });
-    // Let execFile collect the result and close the Git child's pipes before the worker exits.
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL(`../../utils/module-worker.${extension}`, import.meta.url), {
+        workerData: { moduleUrl: import.meta.url, exportName: 'execWorktreeGitInWorker', input },
+        execArgv: [],
+      });
+    } catch (err) {
+      resolve({ ok: false, err });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      finish({ ok: false, err: new Error(`Worktree Git worker timed out after ${WORKTREE_GIT_WORKER_TIMEOUT_MS} ms`) });
+      void worker.terminate().catch(() => {});
+    }, WORKTREE_GIT_WORKER_TIMEOUT_MS);
+    function finish(result: GitResult) {
+      clearTimeout(timer);
+      resolve(result);
+    }
+
     worker.once('message', (reply: Reply) => {
       if (!reply.ok) {
-        reject(Object.assign(new Error(reply.error.message), { name: reply.error.name }));
+        finish({ ok: false, err: Object.assign(new Error(reply.error.message), { name: reply.error.name }) });
         return;
       }
       const result = reply.value;
       if (!result.ok && result.err instanceof Error) Object.assign(result.err, result.details);
-      resolve(result);
+      finish(result);
     });
-    worker.once('error', reject);
-    worker.once('exit', (code) => reject(new Error(`Worktree Git worker exited before returning a result (${code})`)));
+    worker.once('error', (err) => finish({ ok: false, err }));
+    worker.once('exit', (code) =>
+      finish({ ok: false, err: new Error(`Worktree Git worker exited before returning a result (${code})`) }),
+    );
   });
 }
 

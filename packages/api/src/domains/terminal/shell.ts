@@ -12,7 +12,10 @@ export function resolveTerminalShell(
   pathExists: (path: string) => boolean = existsSync,
 ): TerminalShell {
   if (platform === 'win32') {
-    const pathDirectories = (env.PATH ?? env.Path ?? '').split(';');
+    const pathDirectories = (env.PATH ?? env.Path ?? '')
+      .split(';')
+      .map((directory) => directory.trim().replace(/^"+|"+$/g, ''))
+      .filter(Boolean);
     const pwsh = pathDirectories.map((directory) => win32.join(directory, 'pwsh.exe')).find(pathExists);
     if (pwsh) return { file: pwsh, args: ['-NoLogo'] };
 

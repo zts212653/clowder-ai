@@ -38,6 +38,16 @@ test('resolves Windows shell in pwsh, PowerShell, then cmd priority order', () =
   );
 });
 
+test('finds pwsh in a quoted Windows PATH entry surrounded by whitespace', () => {
+  const pwsh = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  const shell = resolveTerminalShell(
+    'win32',
+    { Path: ' ; "" ;  "C:\\Program Files\\PowerShell\\7"  ; C:\\Windows\\System32' },
+    (path) => path === pwsh,
+  );
+  assert.deepEqual(shell, { file: pwsh, args: ['-NoLogo'] });
+});
+
 test('resolves the configured POSIX shell or standard fallback', () => {
   assert.deepEqual(resolveTerminalShell('linux', { SHELL: '/usr/bin/zsh' }), {
     file: '/usr/bin/zsh',
