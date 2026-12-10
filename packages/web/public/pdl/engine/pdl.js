@@ -60,7 +60,9 @@ function pdlContribute(slot, item) {
   if (item.plugin && item.key != null && PDL_SLOTS[slot] && PDL_SLOTS[slot].cardinality === 'keyed' && list.some(function (x) { return !x.plugin && x.key === item.key; })) {
     (PDL_SLOT_REJECTS[item.plugin] = PDL_SLOT_REJECTS[item.plugin] || []).push({ slot: slot, key: item.key, reason: 'host' }); return;
   }
-  list.push(Object.assign({ priority: 100 }, item));
+  const entry = Object.assign({ priority: 100 }, item);
+  list.push(entry);
+  return entry;
 }
 function pdlSlotItems(slot) { return (PDL_SLOT_ITEMS[slot] || []).filter(function (x) { return pdlWhen(x.when); }).sort(function (a, b) { return ((a.plugin ? 1 : 0) - (b.plugin ? 1 : 0)) || (a.priority - b.priority); }); }
 /* keyed：按 key 取节点模板；只有核心项和插件新登记的 key（插件不能遮蔽核心） */
@@ -234,7 +236,7 @@ function pdlRegister(frag, pk, plug) {
   /* 插进来的节点：名字是文案键的换成文字，图标是自己带的加上前缀（和模板一样） */
   const inserts = (frag.inserts || []).map(function (x) {
     if (!x.node) return x;
-    const node = Object.assign({}, x.node, { title: pdlText(x.node.title), icon: ns(x.node.icon) });
+    const node = Object.assign({}, x.node, { title: pdlThemeText(x.node.title), icon: ns(x.node.icon) });
     if (pk) pdlTagActs(node, pk);
     if (pk && node.sources && !node.type) {
       const key = 'plugin:' + pk + '/' + x.id;
@@ -247,7 +249,17 @@ function pdlRegister(frag, pk, plug) {
     return Object.assign({}, x, { node: node });
   });
   /* 内置模块的插入就是主题的一部分：登记时直接放进主题声明（不带 ins，不随插件重算） */
-  if (!pk) inserts.forEach(function (x) { if (!pdlInsertOne(pdlTreeIndex(), x, Object.assign({ id: x.id }, x.node))) throw new Error('builtin insert ' + x.id + ' found no anchor'); });
+  if (!pk) {
+    inserts.forEach(function (x, i) {
+      if (!pdlInsertOne(pdlTreeIndex(), x, Object.assign({ id: x.id }, x.node))) throw new Error('builtin insert ' + x.id + ' found no anchor');
+      const raw = (frag.inserts || [])[i];
+      if (raw) {
+        const stored = raw.node ? Object.assign({}, raw, { node: Object.assign({}, raw.node, { icon: ns(raw.node.icon) }) }) : raw;
+        const at = PDL_THEME_RAW.builtinInserts.findIndex(function (cur) { return cur.id === raw.id; });
+        if (at < 0) PDL_THEME_RAW.builtinInserts.push(stored); else PDL_THEME_RAW.builtinInserts[at] = stored;
+      }
+    });
+  }
   if (pk) {
     PDL_PLUGIN_FRAGS[pk] = Object.assign({}, frag, { inserts: inserts });
     PDL_PLUGINS.push(pk);
@@ -959,39 +971,90 @@ function pdlEffective() {
    其余部分（入口、面板、分组、配色名……）在这里取一次；{ $panels: 容器 } 是那个标签式容器的工具入口（组件库按面板登记生成）；
    空间的 routesFrom 把这些插槽里入口打开的页面加进它的路由；nav 是空间 → 画第二栏的视图；modules 按内置模块登记 */
 const PDL_THEME = {};   /* 当前主题的清单：id、name、version、contractVersion（theme.yaml 去掉 pdl 段） */
+const PDL_THEME_RAW = { panels: {}, titles: {}, panelGroups: [], palettes: [], slots: {}, layout: {}, contributions: [], builtinInserts: [] };
+function pdlThemeText(x) {
+  if (typeof x === 'string') return x.indexOf('t:') === 0 ? tc(x.slice(2)) : x;
+  if (Array.isArray(x)) return x.map(pdlThemeText);
+  if (!x || typeof x !== 'object') return x;
+  if (typeof x.$t === 'string') {
+    const args = Array.isArray(x.args) ? pdlThemeText(x.args) : x.args == null ? [] : [pdlThemeText(x.args)];
+    return tc.apply(null, [x.$t].concat(args));
+  }
+  const o = {}; Object.keys(x).forEach(function (k) { o[k] = pdlThemeText(x[k]); }); return o;
+}
+function pdlThemeRelocalize() {
+  Object.keys(PDL_THEME_RAW.panels).forEach(function (k) { PANEL_VIEWS[k] = pdlThemeText(PDL_THEME_RAW.panels[k]); });
+  Object.keys(PDL_THEME_RAW.titles).forEach(function (k) { TITLES[k] = pdlThemeText(PDL_THEME_RAW.titles[k]); });
+  PDL_THEME_RAW.panelGroups.forEach(function (group) {
+    const resolved = pdlThemeText(group);
+    const at = WS_GROUPS.findIndex(function (current) { return current[0] === resolved[0]; });
+    if (at < 0) WS_GROUPS.push(resolved); else WS_GROUPS[at] = resolved;
+  });
+  PDL_THEME_RAW.palettes.forEach(function (p) { Object.assign(p.target, pdlThemeText(p.raw)); });
+  Object.assign(PDL_LAYOUT, pdlThemeText(PDL_THEME_RAW.layout));
+  if (typeof pdlTreeReset === 'function') pdlTreeReset();
+  const slots = pdlThemeText(PDL_THEME_RAW.slots), entries = {};
+  Object.keys(slots).forEach(function (s) { (Array.isArray(slots[s].kids) ? slots[s].kids : []).forEach(function (e) { if (e && e.id) entries[e.id] = e; }); });
+  Object.keys(slots).forEach(function (s) { const k = slots[s].kids; if (k && k.$panels) slots[s].kids = ENGINE_PARTS.panelEntries(k.$panels, entries); });
+  Object.assign(PDL_SLOTS, slots);
+  if (typeof pdlEntryReset === 'function') pdlEntryReset();
+  PDL_THEME_RAW.builtinInserts.forEach(function (entry) {
+    const all = pdlTreeIndex(), hits = pdlAnchorFind(all, entry);
+    let updated = false;
+    hits.forEach(function (e) {
+      const ref = entry.depth == null ? e : pdlLevel(e, entry.depth);
+      const list = entry.at === 'inside' ? ref.node[entry.part || PDL_INS_LISTS.find(function (k) { return Array.isArray(ref.node[k]); })] : ref.list;
+      if (!list) return;
+      const cur = list.find(function (item) { return item && item.id === entry.id; });
+      if (cur) {
+        if (entry.node && entry.node.title !== undefined) cur.title = pdlThemeText(entry.node.title);
+        updated = true;
+      }
+    });
+    if (!updated) {
+      const node = entry.node ? Object.assign({}, entry.node, { title: pdlThemeText(entry.node.title) }) : entry.node;
+      if (!pdlInsertOne(all, entry, Object.assign({ id: entry.id }, node))) throw new Error('builtin insert ' + entry.id + ' found no anchor');
+      if (typeof pdlEntryReset === 'function') pdlEntryReset();
+    }
+  });
+  PDL_THEME_RAW.contributions.forEach(function (c) { Object.assign(c.target, { priority: 100 }, pdlThemeText(c.raw)); });
+}
 function pdlThemeLoad(pdl, manifest) {
   Object.assign(PDL_THEME, manifest);
   const frags = {}, expand = function (x) {
     if (Array.isArray(x)) return x.reduce(function (out, y) { const e = expand(y); if (y && y.$frag && Array.isArray(e)) out.push.apply(out, e); else out.push(e); return out; }, []);
     if (!x || typeof x !== 'object') return x;
-    if (x.$t) return tc.apply(null, [x.$t].concat(x.args));   /* 带参数的文案：加载时取一次 */
+    if (typeof x.$t === 'string') return x.args === undefined ? { $t: x.$t } : { $t: x.$t, args: expand(x.args) };
     if (x.$frag) { if (!frags[x.$frag]) { frags[x.$frag] = {}; frags[x.$frag] = expand(pdl.frags[x.$frag]); } return frags[x.$frag]; }
     const o = {}; Object.keys(x).forEach(function (k) { o[k] = expand(x[k]); }); return o;
   };
-  const text = function (x) {
-    if (typeof x === 'string') return x.indexOf('t:') === 0 ? tc(x.slice(2)) : x;
-    if (Array.isArray(x)) return x.map(text);
-    if (!x || typeof x !== 'object') return x;
-    const o = {}; Object.keys(x).forEach(function (k) { o[k] = text(x[k]); }); return o;
-  };
   Object.keys(pdl.frags || {}).forEach(function (n) { PDL_FRAGS[n] = expand({ $frag: n }); });
   Object.assign(PDL_VIEWS, expand(pdl.views || {})); Object.assign(PDL_ROWS, expand(pdl.rows || {})); Object.assign(PDL_NODES, expand(pdl.nodes || {}));
-  Object.assign(PANEL_VIEWS, text(pdl.panels || {})); Object.assign(TITLES, text(pdl.titles || {}));
-  text(pdl.panelGroups || []).forEach(function (group) {
-    const at = WS_GROUPS.findIndex(function (current) { return current[0] === group[0]; });
-    if (at < 0) WS_GROUPS.push(group); else WS_GROUPS[at] = group;
-  }); BUILTIN_THEMES.push.apply(BUILTIN_THEMES, text(pdl.palettes || [])); PDL_SYS_THEMES.push.apply(PDL_SYS_THEMES, pdl.sysThemes || []);
+  Object.assign(PDL_THEME_RAW.panels, expand(pdl.panels || {})); Object.assign(PDL_THEME_RAW.titles, expand(pdl.titles || {}));
+  expand(pdl.panelGroups || []).forEach(function (group) {
+    const at = PDL_THEME_RAW.panelGroups.findIndex(function (current) { return current[0] === group[0]; });
+    if (at < 0) PDL_THEME_RAW.panelGroups.push(group); else PDL_THEME_RAW.panelGroups[at] = group;
+  });
+  expand(pdl.palettes || []).forEach(function (pal) {
+    const at = PDL_THEME_RAW.palettes.findIndex(function (cur) { return cur.raw && pal && cur.raw.id != null && cur.raw.id === pal.id; });
+    if (at >= 0) PDL_THEME_RAW.palettes[at].raw = pal;
+    else { const target = {}; PDL_THEME_RAW.palettes.push({ raw: pal, target: target }); BUILTIN_THEMES.push(target); }
+  });
+  PDL_SYS_THEMES.push.apply(PDL_SYS_THEMES, pdl.sysThemes || []);
   Object.assign(PDL_POPUPS, expand(pdl.popups || {})); Object.assign(PDL_WHO, pdl.who || {});
-  const slots = text(expand(pdl.slots || {})), entries = {};
-  Object.keys(slots).forEach(function (s) { (Array.isArray(slots[s].kids) ? slots[s].kids : []).forEach(function (e) { if (e && e.id) entries[e.id] = e; }); });
-  Object.keys(slots).forEach(function (s) { const k = slots[s].kids; if (k && k.$panels) slots[s].kids = ENGINE_PARTS.panelEntries(k.$panels, entries); });
-  Object.assign(PDL_SLOTS, slots);
-  Object.assign(PDL_LAYOUT, text(expand(pdl.layout || {}))); Object.assign(PDL_PAGES, expand(pdl.pages || {}));
+  Object.assign(PDL_THEME_RAW.slots, expand(pdl.slots || {}));
+  Object.assign(PDL_THEME_RAW.layout, expand(pdl.layout || {}));
+  Object.assign(PDL_PAGES, expand(pdl.pages || {}));
+  pdlThemeRelocalize();
   const spaces = expand(pdl.spaces || {});
   Object.keys(spaces).forEach(function (k) { const sp = spaces[k]; (sp.routesFrom || []).forEach(function (s) { sp.routes = sp.routes.concat(PDL_SLOTS[s].kids.map(pdlId)); }); delete sp.routesFrom; });
   Object.assign(PDL_SPACES, spaces);
   pdlNodeSlots();
-  (pdl.contributions || []).forEach(function (c) { pdlContribute(c.slot, text(c.item)); });
+  (pdl.contributions || []).forEach(function (c) {
+    const raw = expand(c.item);
+    const target = pdlContribute(c.slot, pdlThemeText(raw));
+    if (target) PDL_THEME_RAW.contributions.push({ raw: raw, target: target });
+  });
   Object.keys(pdl.nav || {}).forEach(function (sp) { const id = pdl.nav[sp]; NAV_OVERRIDE[sp] = function () { return PDL_VIEWS[id].vm ? pdlView(id) : pdlViewOf(id, {}); }; });
   (pdl.modules || []).forEach(function (m) { pdlRegister(expand(m)); });
   if (pdl.tokens) themeTokens(pdl.tokens);
