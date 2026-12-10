@@ -21,6 +21,7 @@ import type {
   SessionIndexInput,
 } from './transcript-invocation-index-types.js';
 import { type IndexedSource, updateTranscriptSourceIndex } from './transcript-invocation-source-index.js';
+import { hasOversizedTranscript, scanLatestInvocations } from './transcript-invocation-tail-scan.js';
 
 const compare = (a: InvocationListBoundary, b: InvocationListBoundary) =>
   b.startedAt - a.startedAt || a.invocationId.localeCompare(b.invocationId) || a.sessionId.localeCompare(b.sessionId);
@@ -174,11 +175,38 @@ function collectLiveFileTouches(db: Database.Database, input: SessionIndexInput)
   return materializeFilesTouched(files);
 }
 
+/**
+ * A first read of an oversized live transcript cannot finish inside the worker
+ * deadline by rebuilding the canonical index. Listing only needs the newest
+ * summaries, so read the transcript tail instead and keep the canonical path
+ * untouched for every other query kind.
+ */
+async function readTailList(
+  input: SessionIndexInput,
+  query: Extract<InvocationIndexRequest['query'], { kind: 'list' }>,
+): Promise<InvocationIndexResponse | undefined> {
+  try {
+    if (!(await hasOversizedTranscript(input))) return undefined;
+    const output = emptyResponse();
+    const tail = await scanLatestInvocations(input, query, output.diagnostics);
+    output.invocations = tail.invocations;
+    output.total = tail.total;
+    return output;
+  } catch {
+    // Any unprovable layout or I/O failure keeps the existing full-scan semantics.
+    return undefined;
+  }
+}
+
 async function readSessionIndex(
   input: SessionIndexInput,
   query: InvocationIndexRequest['query'],
   persistent: boolean,
 ): Promise<InvocationIndexResponse> {
+  if (query.kind === 'list') {
+    const tail = await readTailList(input, query);
+    if (tail) return tail;
+  }
   if (persistent) await mkdir(input.directory, { recursive: true });
   const db = new Database(persistent ? join(input.directory, 'invocations.v1.sqlite') : ':memory:', { timeout: 0 });
   const output = emptyResponse();

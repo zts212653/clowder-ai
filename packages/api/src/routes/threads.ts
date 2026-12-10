@@ -1864,7 +1864,10 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         worksMessageScans.set(key, pending);
         void pending.read.then(
           () => {
-            pending.expiresAt = Date.now() + 3_000;
+            // The key already carries thread.lastActiveAt and recentWorkReadGeneration(), so a
+            // longer retention cannot serve a stale projection. Three seconds expired part-way
+            // through ordinary workbench switching and re-ran the whole message scan each time.
+            pending.expiresAt = Date.now() + 30_000;
           },
           () => {
             if (worksMessageScans.get(key) === pending) worksMessageScans.delete(key);
