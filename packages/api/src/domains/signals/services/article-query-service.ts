@@ -1,5 +1,6 @@
 import type { SignalArticle, SignalArticleStatus, SignalTier } from '@cat-cafe/shared';
 import { SignalArticleSchema } from '@cat-cafe/shared';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import type { SignalPaths } from '../config/signal-paths.js';
 import { resolveSignalPaths } from '../config/signal-paths.js';
 import {
@@ -13,6 +14,17 @@ import { computeSignalArticleStats, type SignalArticleStats } from './article-st
 import { normalizeArticleUrl } from './deduplication.js';
 import { type InboxRecord, readInboxRecords as readInboxRecordsFromStore } from './inbox-records.js';
 import { StudyMetaService } from './study-meta-service.js';
+
+const log = createModuleLogger('signal-article-query');
+
+type ArticleReadWarningLogger = (
+  context: { articleId: string | undefined; filePath: string | undefined; err: string },
+  message: string,
+) => void;
+
+const defaultLogWarning: ArticleReadWarningLogger = (context, message) => {
+  log.warn(context, message);
+};
 
 export type { SignalArticleDetail } from './article-document.js';
 
@@ -94,18 +106,45 @@ async function enrichWithStudyMeta(article: SignalArticle, studyMeta: StudyMetaS
 async function readArticleDetailsSafely(
   records: readonly InboxRecord[],
   readArticleDocumentFn: typeof readArticleDocumentFromStore,
+  logWarning: ArticleReadWarningLogger,
 ): Promise<readonly ParsedArticleDocument[]> {
   const settled = await Promise.allSettled(records.map((record) => readArticleDocumentFn(record)));
-  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  const docs: ParsedArticleDocument[] = [];
+  for (let i = 0; i < settled.length; i += 1) {
+    const result = settled[i];
+    if (result.status === 'fulfilled') {
+      docs.push(result.value);
+    } else {
+      const record = records[i];
+      logWarning(
+        {
+          articleId: record?.id,
+          filePath: record?.filePath,
+          err: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        },
+        'Failed to read signal article document',
+      );
+    }
+  }
+  return docs;
 }
 
 async function readArticleDetailOrNull(
   record: InboxRecord,
   readArticleDocumentFn: typeof readArticleDocumentFromStore,
+  logWarning: ArticleReadWarningLogger,
 ): Promise<ParsedArticleDocument | null> {
   try {
     return await readArticleDocumentFn(record);
-  } catch {
+  } catch (error) {
+    logWarning(
+      {
+        articleId: record.id,
+        filePath: record.filePath,
+        err: error instanceof Error ? error.message : String(error),
+      },
+      'Failed to read signal article document',
+    );
     return null;
   }
 }
@@ -124,6 +163,7 @@ async function selectInboxArticles(
   options: ListInboxOptions,
   limit: number,
   readArticleDocumentFn: typeof readArticleDocumentFromStore,
+  logWarning: ArticleReadWarningLogger,
 ): Promise<readonly SignalArticle[]> {
   const sortedRecords = [...records].sort((left, right) => Date.parse(right.fetchedAt) - Date.parse(left.fetchedAt));
   const selected: SignalArticle[] = [];
@@ -136,7 +176,7 @@ async function selectInboxArticles(
       continue;
     }
 
-    const detail = await readArticleDetailOrNull(record, readArticleDocumentFn);
+    const detail = await readArticleDetailOrNull(record, readArticleDocumentFn, logWarning);
     if (!detail) {
       continue;
     }
@@ -168,6 +208,7 @@ async function selectInboxArticles(
 interface SignalArticleQueryDeps {
   readonly readInboxRecords: typeof readInboxRecordsFromStore;
   readonly readArticleDocument: typeof readArticleDocumentFromStore;
+  readonly logWarning: ArticleReadWarningLogger;
 }
 
 export class SignalArticleQueryService {
@@ -180,6 +221,7 @@ export class SignalArticleQueryService {
     this.deps = {
       readInboxRecords: options?.deps?.readInboxRecords ?? readInboxRecordsFromStore,
       readArticleDocument: options?.deps?.readArticleDocument ?? readArticleDocumentFromStore,
+      logWarning: options?.deps?.logWarning ?? defaultLogWarning,
     };
     this.studyMeta = new StudyMetaService();
   }
@@ -190,7 +232,13 @@ export class SignalArticleQueryService {
     const date = dateInput && dateInput.length > 0 ? dateInput : undefined;
     if (date) {
       const records = await this.deps.readInboxRecords(this.paths, date);
-      const articles = await selectInboxArticles(records, options, limit, this.deps.readArticleDocument);
+      const articles = await selectInboxArticles(
+        records,
+        options,
+        limit,
+        this.deps.readArticleDocument,
+        this.deps.logWarning,
+      );
       return Promise.all(articles.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
     }
 
@@ -204,13 +252,25 @@ export class SignalArticleQueryService {
           .slice(0, scanBudget)
       : sampledRecords;
 
-    let selected = await selectInboxArticles(initialRecords, options, limit, this.deps.readArticleDocument);
+    let selected = await selectInboxArticles(
+      initialRecords,
+      options,
+      limit,
+      this.deps.readArticleDocument,
+      this.deps.logWarning,
+    );
     if (selected.length >= limit || !hasMoreHistory) {
       return Promise.all(selected.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
     }
 
     const allRecords = await this.deps.readInboxRecords(this.paths, undefined);
-    selected = await selectInboxArticles(allRecords, options, limit, this.deps.readArticleDocument);
+    selected = await selectInboxArticles(
+      allRecords,
+      options,
+      limit,
+      this.deps.readArticleDocument,
+      this.deps.logWarning,
+    );
     return Promise.all(selected.map((a) => enrichWithStudyMeta(a, this.studyMeta)));
   }
 
@@ -221,7 +281,7 @@ export class SignalArticleQueryService {
       return null;
     }
 
-    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument);
+    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument, this.deps.logWarning);
     if (!detail) {
       return null;
     }
@@ -246,7 +306,7 @@ export class SignalArticleQueryService {
       return null;
     }
 
-    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument);
+    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument, this.deps.logWarning);
     if (!detail) {
       return null;
     }
@@ -269,7 +329,7 @@ export class SignalArticleQueryService {
     }
 
     const records = await this.deps.readInboxRecords(this.paths, undefined);
-    const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument);
+    const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument, this.deps.logWarning);
 
     const matched = details
       .filter((detail) => !detail.article.deletedAt)
@@ -307,7 +367,7 @@ export class SignalArticleQueryService {
       return null;
     }
 
-    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument);
+    const detail = await readArticleDetailOrNull(matched, this.deps.readArticleDocument, this.deps.logWarning);
     if (!detail) {
       return null;
     }
@@ -339,7 +399,7 @@ export class SignalArticleQueryService {
 
   async getStats(now: Date = new Date()): Promise<SignalArticleStats> {
     const records = await this.deps.readInboxRecords(this.paths, undefined);
-    const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument);
+    const details = await readArticleDetailsSafely(records, this.deps.readArticleDocument, this.deps.logWarning);
     return computeSignalArticleStats(
       details.filter((detail) => !detail.article.deletedAt).map((detail) => detail.article),
       now,

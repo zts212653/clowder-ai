@@ -118,4 +118,39 @@ describe('SignalArticleQueryService', () => {
     assert.equal((await service.getArticleById('full')).enriched, true);
     assert.equal((await service.getArticleById('summary')).enriched, false);
   });
+
+  it('logs a warning instead of silently dropping unreadable article files', async () => {
+    const records = [
+      createRecord('readable', '2026-02-23T12:00:00.000Z'),
+      createRecord('corrupted', '2026-02-22T12:00:00.000Z'),
+    ];
+    const warnings = [];
+    const service = new SignalArticleQueryService({
+      paths: TEST_PATHS,
+      deps: {
+        readInboxRecords: async () => records,
+        readArticleDocument: async (record) => {
+          if (record.id === 'corrupted') {
+            throw new Error('Missing closing "quote at line 1');
+          }
+          return createParsedDocument(record);
+        },
+        logWarning: (context, message) => {
+          warnings.push({ context, message });
+        },
+      },
+    });
+
+    const inbox = await service.listInbox({ limit: 10 });
+    assert.equal(inbox.length, 1);
+    assert.equal(inbox[0].id, 'readable');
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].context.articleId, 'corrupted');
+    assert.equal(warnings[0].context.filePath, '/tmp/corrupted.md');
+    assert.match(warnings[0].context.err, /Missing closing "quote/);
+
+    const searchRes = await service.search({ query: 'title' });
+    assert.equal(searchRes.total, 1);
+    assert.equal(warnings.length, 2);
+  });
 });
