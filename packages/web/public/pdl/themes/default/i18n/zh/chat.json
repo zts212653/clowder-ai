@@ -384,10 +384,14 @@
       "creating": "正在建立对话…",
       "sending": "正在发送第一条消息…",
       "failed": " 后端连接异常，草稿已保留。",
+      "sendFailed": " 第一条消息未能发出，可调整接收成员后重发。",
+      "pendingCreate": " 上次新建对话尚未完成，可直接重发或放弃新建。",
       "disconnected": "后端连接中断，草稿已保留，恢复后自动重连。"
     },
     "homeStrong": {
-      "failed": "对话没有建好。"
+      "failed": "对话没有建好。",
+      "sendFailed": "消息没有发出。",
+      "pendingCreate": "新建对话待继续。"
     },
     "memoryEmpty": {
       "taste": "还没有{0}。"
@@ -1387,6 +1391,7 @@
   "home": {
     "greeting": "今天想一起做点什么？",
     "reconnect": "重新连接",
+    "abandonNewConversation": "放弃新建",
     "importSession": "接上 Claude Code / Codex 里已有的会话",
     "guide": "协作引导",
     "recentWorks": "最近的作品",

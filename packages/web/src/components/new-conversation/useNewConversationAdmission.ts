@@ -64,8 +64,10 @@ export interface NewConversationAdmission {
   localSaveState: ReturnType<typeof getNewConversationIntentSaveState>;
   canCancelSave: boolean;
   preparingSend: boolean;
+  busy: boolean;
   intent: PendingNewConversationIntent | null;
   phase: FirstMessageAdmissionPhase;
+  sendError: string | null;
   uploadStatus: ReturnType<typeof useSendMessage>['uploadStatus'];
   uploadError: string | null;
   optionsLocked: boolean;
@@ -75,6 +77,7 @@ export interface NewConversationAdmission {
   updatePreferredCats: (catIds: string[]) => void;
   onDraftChange: (snapshot: ChatInputDraftSnapshot) => void;
   send: (payload: FirstMessagePayload) => Promise<boolean>;
+  resetAdmission: () => Promise<void>;
   importSession: (selection: SessionImportIntent) => Promise<void>;
   cancelImport: () => Promise<void>;
   retryLoad: () => void;
@@ -94,6 +97,7 @@ export function useNewConversationAdmission(
   const [loadFailed, setLoadFailed] = useState(false);
   const [localSaveFailed, setLocalSaveFailed] = useState(false);
   const [phase, setPhase] = useState<FirstMessageAdmissionPhase>('idle');
+  const [sendError, setSendError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const ownerRef = useRef<string | null>(null);
   const intentRef = useRef<PendingNewConversationIntent | null>(null);
@@ -163,6 +167,7 @@ export function useNewConversationAdmission(
     setReady(false);
     setLoadFailed(false);
     setPhase('idle');
+    setSendError(null);
     void hydrateAdmissionState(controller.signal).then(
       (hydrated) => applyHydratedAdmission(hydrated, controller.signal),
       () => {
@@ -194,6 +199,9 @@ export function useNewConversationAdmission(
       body: JSON.stringify(buildNewConversationCreateBody(current)),
     });
     if (!response.ok) {
+      const errBody = (await response.json().catch(() => null)) as { detail?: unknown; error?: unknown } | null;
+      const detail = errBody?.detail ?? errBody?.error;
+      if (typeof detail === 'string' && detail.trim()) setSendError(detail.trim());
       throw Object.assign(new Error(`thread creation failed: ${response.status}`), {
         optionsMayChange: definitivePreCreateRejection(response.status),
       });
@@ -209,6 +217,7 @@ export function useNewConversationAdmission(
     await clearNewConversationIntent(ownerUserId);
     clearDefaultDraft();
     draftRef.current = EMPTY_DRAFT;
+    setSendError(null);
     setThreadHasDraft(DRAFT_THREAD_ID, false);
     await invalidateSidebarProjection();
   }, [setThreadHasDraft]);
@@ -233,6 +242,7 @@ export function useNewConversationAdmission(
             payload.explicitTargetCats,
             {
               idempotencyKey,
+              onSendError: setSendError,
               ...(payload.messageDisposition ? { messageDisposition: payload.messageDisposition } : {}),
             },
           ),
@@ -259,7 +269,12 @@ export function useNewConversationAdmission(
     resetIntent: resetImportIntent,
   });
 
-  const { isAdmissionPending, send, preparing, cancelPreparation } = useNewConversationAdmissionSend({
+  const {
+    isAdmissionPending,
+    send: rawSend,
+    preparing,
+    cancelPreparation,
+  } = useNewConversationAdmissionSend({
     intentRef,
     draftRef,
     saveSnapshot: save,
@@ -270,18 +285,75 @@ export function useNewConversationAdmission(
     setLocalSaveFailed,
   });
 
+  const busy = Boolean(preparing || phase === 'creating' || phase === 'sending');
+  const optionsLocked = Boolean(busy || (intent?.creationStarted && !intent?.createdThreadId));
+
+  const send = useCallback(
+    (payload: FirstMessagePayload) => {
+      setSendError(null);
+      return rawSend(payload);
+    },
+    [rawSend],
+  );
+
   const updateIntent = useCallback(
     (patch: Partial<Pick<PendingNewConversationIntent, 'projectPath' | 'preferredCats' | 'title' | 'pinned'>>) => {
       const current = intentRef.current;
-      if (!current || current.creationStarted) return;
+      if (!current || isAdmissionPending() || (current.creationStarted && !current.createdThreadId)) return;
+      if ('projectPath' in patch && patch.projectPath !== current.projectPath && current.createdThreadId) {
+        const next: PendingNewConversationIntent = {
+          ...freshIntent(patch.projectPath),
+          preferredCats: patch.preferredCats ?? current.preferredCats,
+          ...(patch.title !== undefined ? { title: patch.title } : current.title ? { title: current.title } : {}),
+          ...(patch.pinned !== undefined
+            ? { pinned: patch.pinned }
+            : current.pinned !== undefined
+              ? { pinned: current.pinned }
+              : {}),
+        };
+        intentRef.current = next;
+        setIntent(next);
+        setSendError(null);
+        setPhase('idle');
+        void save(next).catch(() => undefined);
+        return;
+      }
       const next = { ...current, ...patch };
       intentRef.current = next;
       setIntent(next);
       void save(next).catch(() => undefined);
+      if (current.createdThreadId) {
+        const serverPatch: Record<string, unknown> = {};
+        if ('preferredCats' in patch) serverPatch.preferredCats = patch.preferredCats ?? [];
+        if ('title' in patch) serverPatch.title = patch.title ?? '';
+        if ('pinned' in patch) serverPatch.pinned = Boolean(patch.pinned);
+        if (Object.keys(serverPatch).length > 0) {
+          void apiFetch(`/api/threads/${encodeURIComponent(current.createdThreadId)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(serverPatch),
+          }).catch(() => undefined);
+        }
+      }
     },
-    [save],
+    [isAdmissionPending, save],
   );
   const updateProject = useCallback((projectPath: string | undefined) => updateIntent({ projectPath }), [updateIntent]);
+
+  const resetAdmission = useCallback(async () => {
+    if (isAdmissionPending()) return;
+    const next = freshIntent();
+    intentRef.current = next;
+    setIntent(next);
+    clearDefaultDraft();
+    draftRef.current = EMPTY_DRAFT;
+    setThreadHasDraft(DRAFT_THREAD_ID, false);
+    setSendError(null);
+    setPhase('idle');
+    if (ownerRef.current) {
+      await save(next, EMPTY_DRAFT).catch(() => undefined);
+    }
+  }, [isAdmissionPending, save, setThreadHasDraft]);
 
   const onDraftChange = useCallback(
     (snapshot: ChatInputDraftSnapshot) => {
@@ -302,17 +374,20 @@ export function useNewConversationAdmission(
     localSaveState,
     canCancelSave: preparing || canCancelLocalSave,
     preparingSend: preparing,
+    busy,
     intent,
     phase,
+    sendError,
     uploadStatus,
     uploadError,
-    optionsLocked: Boolean(intent?.creationStarted || phase === 'creating' || phase === 'sending'),
+    optionsLocked,
     updateTitle: (title) => updateIntent({ title }),
     updatePinned: (pinned) => updateIntent({ pinned }),
     updateProject,
     updatePreferredCats: (preferredCats) => updateIntent({ preferredCats }),
     onDraftChange,
     send,
+    resetAdmission,
     importSession: importController.importSession,
     cancelImport: importController.cancel,
     retryLoad: () => setLoadAttempt((value) => value + 1),

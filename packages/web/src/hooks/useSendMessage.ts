@@ -28,6 +28,7 @@ export interface SendMessageAdmissionOptions {
   messageDisposition?: MessageWorkDisposition;
   composerDraftRevision?: number | 'current';
   composerDraftConsumed?: (revision: number) => void;
+  onSendError?: (message: string | null) => void;
   signal?: AbortSignal;
 }
 
@@ -179,6 +180,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
             const accepted = await confirm(redirect.data);
             if (!accepted) {
               setUploadStatus('idle');
+              admissionOptions?.onSendError?.(null);
               return false;
             }
             response = await submit(redirect.data.targets.map((member) => member.catId));
@@ -205,6 +207,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
         // whose client had already timed out. Any notice from an earlier try of
         // this same attempt is now out of date.
         settleSendError(threadId, clientMessageId);
+        admissionOptions?.onSendError?.(null);
         setUploadStatus('idle');
         setUploadError(null);
         window.dispatchEvent(new CustomEvent('guide:confirm', { detail: { target: 'chat.input' } }));
@@ -215,6 +218,7 @@ export function useSendMessage(activeThreadId?: string, confirm?: RoutingConfirm
           return false;
         }
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        admissionOptions?.onSendError?.(errorMessage);
         if (hasImages) {
           setUploadStatus('failed');
           setUploadError(errorMessage);

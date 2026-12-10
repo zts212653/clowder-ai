@@ -393,6 +393,19 @@
       "missing": "Not prepared",
       "building": "Preparing",
       "failed": "Preparation failed"
+    },
+    "homeState": {
+      "creating": "Creating conversation…",
+      "sending": "Sending first message…",
+      "failed": " Backend connection failed. Your draft is saved.",
+      "sendFailed": " First message could not be sent. You can adjust recipients and retry.",
+      "pendingCreate": " Previous new conversation is unfinished. Retry sending or start fresh.",
+      "disconnected": "Backend disconnected. Your draft is saved and will reconnect automatically."
+    },
+    "homeStrong": {
+      "failed": "Conversation was not created.",
+      "sendFailed": "Message was not sent.",
+      "pendingCreate": "New conversation pending."
     }
   },
   "memoryOwners": {
@@ -962,6 +975,7 @@
   },
   "home": {
     "reconnect": "Reconnect",
+    "abandonNewConversation": "Start over",
     "importSession": "Attach an existing Claude Code or Codex session",
     "guide": "Collaboration guide",
     "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."

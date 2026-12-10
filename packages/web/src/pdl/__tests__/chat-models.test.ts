@@ -827,3 +827,30 @@ it('gives one composer capsule per member, carrying every run as an entry when t
     ['codex', 'cmd-2', null],
   ]);
 });
+
+it('keeps home composer unlocked and surfaces backend rejection reason and reset control after a rejected first message (#2378)', () => {
+  const data = fixtureData(),
+    ui = fixtureUi();
+  data.threadId = 'default';
+  data.input = '帮我看看这个项目';
+
+  const rejected = chatModels(data, ui, {
+    admission: {
+      ready: true,
+      busy: false,
+      optionsLocked: true,
+      sendError: '指定角色当前不可用，且没有有效接替成员，请选择可用角色后再发送。',
+      hasPendingThread: true,
+      homeState: { busy: false, state: 'send_failed' },
+    } as NonNullable<Parameters<typeof chatModels>[2]>['admission'],
+  });
+
+  expect(rejected.chatComposer.locked).toBe(false);
+  expect(rejected.chatComposer.send.disabled).toBe(false);
+  expect(rejected.cafeHome).toMatchObject({
+    state: 'sendFailed',
+    hasErrorText: true,
+    errorText: ' 指定角色当前不可用，且没有有效接替成员，请选择可用角色后再发送。',
+    canReset: true,
+  });
+});

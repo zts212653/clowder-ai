@@ -1559,6 +1559,20 @@ function ChatBinding({
         homeDirtyRef.current.pinned = true;
         admissionRef.current?.updatePinned(ui.current.homePin);
         return;
+      case 'homeAdmissionReset':
+        await admissionRef.current?.resetAdmission();
+        setInput('');
+        setImages([]);
+        setContexts([]);
+        useChatStore.getState().clearReplyTo();
+        homeDirtyRef.current = { title: false, pinned: false };
+        ui.current.homeTitle = '';
+        ui.current.homePin = false;
+        ui.current.target = '';
+        ui.current.whisper = false;
+        ui.current.whisperTo = [];
+        ui.current.pop = null;
+        return;
       case 'cafeLegacyDraftRecover': {
         const stillHere = () =>
           args.threadId === threadId &&
@@ -2500,11 +2514,14 @@ function ChatBinding({
       outputPreference: { mode: preference.mode, status: preference.status, error: preference.error },
       admission: admissionRef.current && {
         ready: admissionRef.current.ready,
+        busy: admissionRef.current.busy,
         optionsLocked: admissionRef.current.optionsLocked,
+        sendError: admissionRef.current.sendError,
+        hasPendingThread: Boolean(admissionRef.current.intent?.creationStarted),
         preferredCats: admissionRef.current.intent?.preferredCats ?? [],
         title: admissionRef.current.intent?.title ?? '',
         pinned: !!admissionRef.current.intent?.pinned,
-        homeState: { busy: admissionRef.current.optionsLocked, state: admissionRef.current.phase },
+        homeState: { busy: admissionRef.current.busy, state: admissionRef.current.phase },
       },
     };
   };
@@ -2687,7 +2704,7 @@ function ChatBinding({
   const firstMessageChanged = useCallback(
     (admission: NewConversationAdmission, preview: RoutingPreviewState) => {
       admissionRef.current = admission;
-      if (admission.intent && !admission.intent.creationStarted) {
+      if (admission.intent && !admission.optionsLocked) {
         if (homeDirtyRef.current.title && (admission.intent.title ?? '') !== (ui.current.homeTitle ?? '')) {
           admission.updateTitle(ui.current.homeTitle ?? '');
         } else if (!homeDirtyRef.current.title) {
@@ -2973,7 +2990,7 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
     refreshKey: admission.intent?.projectPath,
-    suspended: admission.optionsLocked,
+    suspended: admission.busy,
     sessionIdentity: session,
   });
   useLayoutEffect(() => {

@@ -337,7 +337,10 @@ export interface ChatProjectionInput {
   outputPreference?: { mode: string; status: string; error: unknown };
   admission?: {
     ready?: boolean;
+    busy?: boolean;
     optionsLocked?: boolean;
+    sendError?: string | null;
+    hasPendingThread?: boolean;
     preferredCats?: string[];
     title?: string;
     pinned?: boolean;
@@ -1120,7 +1123,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    (data.threadId === 'default' &&
+      !!input?.admission &&
+      (!input.admission.ready || Boolean(input.admission.busy ?? input.admission.homeState?.busy)));
   const reply = () =>
     data.reply
       ? {
@@ -1428,9 +1433,32 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       return activeExecutionRows(data, ui);
     },
     get cafeHome() {
+      const admission = input?.admission;
+      const phase = admission?.homeState?.state ?? '';
+      const busy = Boolean(admission?.busy ?? admission?.homeState?.busy);
+      const sendError = admission?.sendError?.trim() ?? '';
+      const createFailed = phase === 'create_failed' || phase === 'create_rejected';
+      const sendFailed = phase === 'send_failed';
+      const pendingCreate = !busy && !!admission?.optionsLocked && phase === 'idle';
+      const state =
+        data.connected === false
+          ? 'disconnected'
+          : phase === 'creating' || phase === 'sending'
+            ? phase
+            : createFailed
+              ? 'failed'
+              : sendFailed
+                ? 'sendFailed'
+                : pendingCreate
+                  ? 'pendingCreate'
+                  : '';
+      const hasErrorText = (createFailed || sendFailed) && sendError.length > 0;
       return {
         navHidden: ui.navHidden,
-        state: data.connected === false ? 'disconnected' : '',
+        state,
+        hasErrorText,
+        errorText: hasErrorText ? ` ${sendError}` : '',
+        canReset: !busy && (createFailed || sendFailed || pendingCreate || !!admission?.hasPendingThread),
       };
     },
     get chatWelcome() {
