@@ -36,6 +36,12 @@
   .g-shell .msg .msg-meta-end,
   .g-shell .msg.user-msg .msg-deliv { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .cafe-m:is(:hover, :focus-within) :is(.msg-head .time, .msg-meta-end, .msg-deliv) { opacity: 1; }
+  /* 时间藏着的时候不在一行中间留空位：猫的消息里它挪到常在的东西（名字、标签、接收对象、引用）之后，
+     空位并进行尾的空白；你的消息靠右排，它挪到最里侧，引用贴到气泡的右边线。
+     头部那层盒子摊平成这一行的直接成员才排得动。只换摆放的先后；触屏上时间常在，照原来的顺序 */
+  .g-shell .msg > .author-row > .msg-head { display: contents; }
+  .g-shell .msg.cat > .author-row > .msg-head > .time { order: 1; }
+  .g-shell .msg.user-msg > .author-row > .msg-head > .time { order: -2; }
 
   /* 输入框里的麦克风 */
   .g-shell .composer [data-act="cafeMic"] { opacity: 0; transition: opacity var(--dur-fast); }
