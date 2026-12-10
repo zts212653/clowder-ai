@@ -13045,16 +13045,27 @@ pdl:
             text: $.gov.d.path
             mono: true
           sub:
-            text:
-              t: workbench.govern.versionSummary
-              args:
-                - of: $.gov.d.install
-                  map:
-                    installed: t:market.installed
-                    outdated: t:workbench.governState.outdated
-                    missing: t:common.status.notInstalled
-                    _: $.gov.d.install
-                - $.gov.d.version
+            - text:
+                t: workbench.govern.versionSummary
+                args:
+                  - of: $.gov.d.status
+                    map:
+                      healthy: t:market.installed
+                      stale: t:workbench.governState.outdated
+                      missing: t:common.status.notInstalled
+                      never-synced: t:common.status.notInstalled
+                      _: $.gov.d.status
+                  - $.gov.d.version
+              when: $.gov.d.version
+            - text:
+                of: $.gov.d.status
+                map:
+                  healthy: t:market.installed
+                  stale: t:workbench.governState.outdated
+                  missing: t:common.status.notInstalled
+                  never-synced: t:common.status.notInstalled
+                  _: $.gov.d.status
+              when: "!$.gov.d.version"
         - type: text
           variant: meta
           when: $.gov.d
@@ -33194,6 +33205,11 @@ pdl:
               - text:
                   of: "@operation"
                   map:
+                    created: t:workbench.governOperation.write
+                    updated: t:workbench.governOperation.update
+                    symlinked: t:workbench.governOperation.install
+                    skipped: t:workbench.govern.skipped
+                    deleted: t:workbench.governOperation.remove
                     remove: t:workbench.governOperation.remove
                     write: t:workbench.governOperation.write
                     skip: t:workbench.govern.skipped
@@ -33212,45 +33228,50 @@ pdl:
             args:
               - "@path"
       sub:
+        when: "@at"
         text:
           t: workbench.govern.lastSynced
           args:
             - "@version"
-            - "@synced"
+            - of: "@at"
+              fmt: at
       cols:
         - w: auto
           v:
             parts:
               - text:
-                  of: "@install"
+                  of: "@status"
                   map:
-                    installed: t:market.installed
-                    outdated: t:workbench.governState.outdated
+                    healthy: t:market.installed
+                    stale: t:workbench.governState.outdated
                     missing: t:common.status.notInstalled
-                    _: "@install"
+                    never-synced: t:common.status.notInstalled
+                    _: "@status"
                 variant: meta
                 when: "@installed"
               - control:
                   type: status
                   tone:
-                    of: "@install"
+                    of: "@status"
                     map:
-                      outdated: warn
+                      stale: warn
                       missing: ""
-                      _: "@install"
+                      never-synced: ""
+                      _: ""
                   text:
-                    of: "@install"
+                    of: "@status"
                     map:
-                      installed: t:market.installed
-                      outdated: t:workbench.governState.outdated
+                      healthy: t:market.installed
+                      stale: t:workbench.governState.outdated
                       missing: t:common.status.notInstalled
-                      _: "@install"
+                      never-synced: t:common.status.notInstalled
+                      _: "@status"
                   when: "!@installed"
             sep: ""
         - control: []
       act: govOpen
       args:
-        v: "@i"
+        v: "@path"
     ops.command:
       layout: two
       title:

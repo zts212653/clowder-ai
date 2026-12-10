@@ -1419,7 +1419,7 @@
                   path: selected.projectPath,
                   version: selected.packVersion,
                   status: selected.status,
-                  uninstalled: selected.status === 'never-synced',
+                  uninstalled: selected.status === 'never-synced' || selected.status === 'missing',
                   install: g,
                   skillIds: g.sk,
                   rows: [
@@ -1455,6 +1455,7 @@
                   id: p.projectPath,
                   path: p.projectPath,
                   status: p.status,
+                  installed: p.status === 'healthy',
                   version: p.packVersion,
                   at: p.lastSyncedAt,
                 })),

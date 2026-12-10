@@ -22,6 +22,8 @@ interface RegistryEntry extends GovernancePackMeta {
   lastBootstrapReport?: BootstrapReport;
   /** F302: last confirmed cleanup ledger. */
   lastCleanupReport?: BootstrapReport;
+  /** Last confirmed lifecycle state; omitted on legacy entries written before cleanup tracking. */
+  state?: 'installed' | 'cleaned';
 }
 
 interface RegistryData {
@@ -65,7 +67,12 @@ export class GovernanceRegistry {
   async register(projectPath: string, meta: GovernancePackMeta): Promise<void> {
     const data = await this.read();
     const existing = data.entries.findIndex((e) => pathsEqual(e.projectPath, projectPath));
-    const entry: RegistryEntry = { ...(existing >= 0 ? data.entries[existing] : {}), ...meta, projectPath };
+    const entry: RegistryEntry = {
+      ...(existing >= 0 ? data.entries[existing] : {}),
+      ...meta,
+      projectPath,
+      state: 'installed',
+    };
     if (existing >= 0) {
       data.entries[existing] = entry;
     } else {
@@ -91,6 +98,7 @@ export class GovernanceRegistry {
       data.entries.push(entry);
     }
     entry.lastCleanupReport = report;
+    entry.state = 'cleaned';
     await this.write(data);
   }
 
@@ -126,12 +134,20 @@ export class GovernanceRegistry {
   }
 }
 
+function isCleanedEntry(entry: RegistryEntry): boolean {
+  if (entry.state === 'cleaned') return true;
+  if (entry.state === 'installed') return false;
+  if (!entry.lastCleanupReport) return false;
+  if (!entry.lastBootstrapReport) return true;
+  return entry.lastCleanupReport.timestamp >= entry.lastBootstrapReport.timestamp;
+}
+
 function projectGovernanceHealth(
   projectPath: string,
   entry: RegistryEntry | undefined,
   currentVersion: string,
 ): GovernanceHealthSummary {
-  if (!entry) {
+  if (!entry || isCleanedEntry(entry)) {
     return {
       projectPath,
       status: 'never-synced',

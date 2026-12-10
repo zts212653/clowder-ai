@@ -346,7 +346,8 @@
     "governOperation": {
       "remove": "将删除",
       "write": "将创建",
-      "install": "将链接"
+      "install": "将链接",
+      "update": "将更新"
     },
     "governPreview": {
       "true": "撤销预览",

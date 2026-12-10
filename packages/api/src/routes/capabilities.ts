@@ -943,8 +943,8 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
     const unsynced: string[] = [];
     for (const pp of body.projectPaths) {
       if (typeof pp !== 'string' || pp === 'default' || pp === catCafeRoot) continue;
-      const entry = await registry.get(pp);
-      if (!entry) {
+      const health = await registry.checkHealth(pp);
+      if (health.status === 'never-synced') {
         unsynced.push(pp);
       }
     }
