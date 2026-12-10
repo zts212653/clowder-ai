@@ -91,6 +91,7 @@ function setup() {
           return { id: 'saved-' + id };
         }
         if (action === 'membersRead') return {};
+        if (action === 'guideEntryDismiss') return {};
         if (action === 'qsRuntimeModels') {
           const { slot, runtime, model } = JSON.parse(args.value);
           const form = {
@@ -276,4 +277,29 @@ test('an unchecked role can fill its required model before joining the selection
   await A.nativeSelect({ id: 'architect' });
   assert.equal(read().selected, true);
   assert.equal(VM.nativeSetup().createDisabled, false);
+});
+
+test('first-run creation and catalog refresh succeed before member settings metadata loads', async () => {
+  const { A, S, calls } = setup();
+  let entered = null;
+  A.qsEnter = async (payload) => {
+    entered = payload;
+    return true;
+  };
+  S.nativeSetupFrom = 'guide';
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  assert.equal(
+    calls.some(({ action }) => action === 'membersRead'),
+    false,
+  );
+  assert.equal(entered?.from, 'guide');
+  assert.equal(entered?.cats.length, 3);
+  assert.equal(S.nativeSetup, null);
+
+  await A.memberCatalogRefresh();
+  assert.equal(
+    calls.some(({ action }) => action === 'membersRead'),
+    true,
+  );
 });
