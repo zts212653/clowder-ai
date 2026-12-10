@@ -40,6 +40,25 @@ test('explicit remote PR uses the existing diff reader only after owner/thread a
     assert.match(response.json().diff, /pull-request/);
     assert.equal(response.json().target.repoFullName, 'owner/repo');
     assert.equal(calls.length, 2);
+
+    const query = new URLSearchParams({
+      target: JSON.stringify({
+        kind: 'github-pr',
+        v: 1,
+        repoFullName: 'owner/repo',
+        prNumber: 7,
+        worktreeId: 'registered-root',
+        threadId: 'thread-host',
+      }),
+    });
+    const result = await app.inject({
+      method: 'GET',
+      url: `/api/workspace/chat-pull-request-changes?${query}`,
+      headers: { 'x-cat-cafe-user': 'owner' },
+    });
+    assert.equal(result.statusCode, 400, result.body);
+    assert.deepEqual(result.json(), { error: { code: 'invalid_target' } });
+    assert.equal(calls.length, 2);
   } finally {
     await app.close();
   }

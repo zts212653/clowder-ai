@@ -262,6 +262,36 @@ function bindProject() {
       workbenchExpanded: !!rtCur('panel'),
     };
   };
+  ENGINE_PARTS.panelToggles = function () {
+    const toggles = VM.panelToggles(),
+      navLabel = tc('chatHeader.openList'),
+      workbenchLabel = tc('frame.workbench');
+    return {
+      shown: toggles.shown,
+      navExpanded: toggles.navExpanded,
+      workbenchExpanded: toggles.workbenchExpanded,
+      nav: btn(navLabel, {
+        icon: 'panelLeft',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: navLabel,
+        tip: navLabel,
+        act: 'topbarToggleNav',
+        data: ' data-panel-toggle="nav"',
+        pressed: toggles.navExpanded,
+      }),
+      workbench: btn(workbenchLabel, {
+        icon: 'panelRight',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: workbenchLabel,
+        tip: workbenchLabel,
+        act: 'topbarToggleWorkbench',
+        data: ' data-panel-toggle="workbench"',
+        pressed: toggles.workbenchExpanded,
+      }),
+    };
+  };
   A.topbarToggleNav = function () {
     if (window.innerWidth <= 960) S.navOpen = !S.navOpen;
     else pathSet('cs.navHidden', !CS.navHidden);
@@ -678,6 +708,13 @@ function bindProject() {
     return chatAction('worksFind', { v: S.wkQ || '' });
   };
   FORMS.worksFind = A.worksFind;
+  A.worksResetFilters = function () {
+    S.wkQ = '';
+    S.ws.wk.f = 'all';
+    S.ws.wk.cat = '';
+    render(true);
+    return chatAction('worksFind', { v: '' });
+  };
   A.worksFindCancel = function () {
     return chatAction('worksFind', { v: '' });
   };
@@ -1003,6 +1040,9 @@ function bindProject() {
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };
     return chatAction('replayOpen', { id: S.theater.thread, ...(d.storyId ? { storyId: d.storyId } : {}) });
+  };
+  A.rpOlder = function () {
+    return chatAction('rpOlder');
   };
   A.rpPlay = function () {
     return chatAction('rpPlay');
@@ -1786,6 +1826,9 @@ function bindProject() {
           push: true,
         });
     });
+  };
+  A.execMore = function () {
+    return chatAction('execMore');
   };
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);

@@ -113,6 +113,8 @@ button.avatar { border: 0; padding: 0; cursor: pointer; }
 [data-aname]:not([data-grid]) { anchor-name: attr(data-aname type(<custom-ident>)); }   /* 网格保留 --ct-box 与运行时名；其他结构锚点也各自保留两个名字。 */
 .anchor-spot { position: absolute; left: var(--u-dx, 0px); top: var(--u-dy, 0px); width: var(--u-sw, var(--sp-hairline)); height: var(--u-sh, var(--sp-hairline)); pointer-events: none; visibility: hidden; }
 .menu { position: fixed; z-index: var(--z-menu); min-width: calc(45 * var(--unit)); position-anchor: var(--u-anchor); position-visibility: always; position-area: bottom span-right; margin-block: var(--sp-xs); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }   /* 锚定：贴着打开它的元素，放不下翻到上方 / 左边 */
+.menu { max-height: min(460px, calc(100vh - 96px)); }
+.menu > .float-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .select-wrap[data-span] { max-inline-size: min(100%, var(--u-span)); }
 .menu[data-span] { inline-size: var(--u-span); max-inline-size: calc(100vw - 2 * var(--sp-s)); }
 .menu[data-span] [role="menuitem"] { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

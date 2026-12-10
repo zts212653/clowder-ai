@@ -365,6 +365,16 @@
   function identityKey(value) {
     return value.toLocaleLowerCase().replace(/[\s._-]+/g, '');
   }
+  function projectMemberModelLabel(model) {
+    if (typeof model !== 'string' || !model.trimStart().startsWith('[')) return model;
+    try {
+      const values = JSON.parse(model);
+      return Array.isArray(values) && values.every((value) => typeof value === 'string') ? values.join(', ') : model;
+    } catch {
+      return model;
+    }
+  }
+  globalThis.projectMemberModelLabel = projectMemberModelLabel;
   function dedupeSecondaryParts(parts, primary) {
     const kept = [];
     const seen = /* @__PURE__ */ new Set([identityKey(primary)]);
@@ -379,9 +389,13 @@
   }
   function buildTeamMemberIdentity(catId, cat) {
     if (!cat) return { catId, displayName: catId, secondaryLabel: null };
-    const displayName = cat.nickname?.trim() || cat.displayName;
-    const breedLabel = cat.breedDisplayName ?? cat.displayName;
-    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, cat.defaultModel], displayName).join(' · ');
+    const displayName = cat.nickname?.trim() || cat.displayName,
+      breedLabel = cat.breedDisplayName ?? cat.displayName,
+      model = cat.defaultModel;
+    const secondary = dedupeSecondaryParts(
+      [breedLabel, cat.variantLabel, projectMemberModelLabel(model)],
+      displayName,
+    ).join(' · ');
     return { catId, displayName, secondaryLabel: secondary || null };
   }
   function toTeamMemberRow(candidate, cat) {
@@ -957,7 +971,7 @@
         name: c ? c.nickname || c.displayName : id,
         handle: c ? c.mentionPatterns[0] : '',
         breed: c && c.breedDisplayName,
-        model: c && c.defaultModel,
+        model: c && projectMemberModelLabel(c.defaultModel),
       };
     };
     const row = (r) => ({
@@ -1297,25 +1311,21 @@
             today: read.stats?.todayCount,
             unread: read.stats?.unreadCount,
             week: read.stats?.weekCount,
-            items: read.articles.map((a) => {
-              const source =
-                String(read.sources.find((s) => s.id === a.source)?.name ?? '').trim() || String(a.source ?? '').trim();
-              return {
-                ...a,
-                id: a.id,
-                checked: !!ui.sigSel[a.id],
-                selected: !!ui.sigSel[a.id],
-                sourceName: source,
-                starred: a.status === 'starred',
-                sum: a.summary,
-                st: a.status,
-                study: a.studyCount,
-                source,
-                time: a.publishedAt,
-                year: new Date(a.publishedAt).getFullYear(),
-                state: a.status,
-              };
-            }),
+            items: read.articles.map((a) => ({
+              ...a,
+              id: a.id,
+              checked: !!ui.sigSel[a.id],
+              selected: !!ui.sigSel[a.id],
+              sourceName: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
+              starred: a.status === 'starred',
+              sum: a.summary,
+              st: a.status,
+              study: a.studyCount,
+              source: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
+              time: a.publishedAt,
+              year: new Date(a.publishedAt).getFullYear(),
+              state: a.status,
+            })),
           },
         },
       };
@@ -1325,6 +1335,16 @@
     };
   }
   globalThis.projectSignals = projectSignals;
+  function fillDays(rows, count, empty) {
+    const days = new Map(rows.map((row) => [row.date, row]));
+    const latest = [...days.keys()].sort().at(-1);
+    const end = latest ? Date.parse(latest + 'T00:00:00Z') : Date.now();
+    if (!Number.isFinite(end)) return rows.slice().sort((a, b) => a.date.localeCompare(b.date));
+    return Array.from({ length: count }, (_, index) => {
+      const date = new Date(end - (count - index - 1) * 86400000).toISOString().slice(0, 10);
+      return days.get(date) || empty(date);
+    });
+  }
   function projectOps(raw = chatDataSnapshot.project.ops) {
     if (S.ws.opsView === 'memory') {
       const memory = projectMemoryExplore(chatDataSnapshot.project.memory.explore, { ...CS.m, view: 'status' });
@@ -1334,7 +1354,17 @@
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
       { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, data.threadId, rtView, rtTab, rtPage]),
+      key = JSON.stringify([
+        opsView,
+        obsV,
+        toolCat,
+        toolType,
+        toolRange,
+        opsView === 'quota' ? data.threadId : '',
+        rtView,
+        rtTab,
+        rtPage,
+      ]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -1518,15 +1548,17 @@
           },
         },
       };
-    if (source.quota && source.profiles && source.usage && source.tools && source.thread) {
+    if (source.quota && source.profiles && source.usage && source.tools) {
       const { quota, usage, tools, thread } = source,
         total = tools.summary.totalCalls,
         pct = (n) => Math.round((n / (total || 1)) * 100),
         max = Math.max(1, ...Object.values(tools.byCat).map((x) => x.native + x.mcp + x.skill)),
-        review = !!thread.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
-        archive = !!thread.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
-      ui.rpReview = review;
-      ui.rpArch = archive;
+        review = !!thread?.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
+        archive = !!thread?.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
+      if (thread) {
+        ui.rpReview = review;
+        ui.rpArch = archive;
+      }
       return {
         cafeWsOps: {
           ...common,
@@ -1544,6 +1576,7 @@
           quota: {
             readState: common.load,
             writing: raw.writing,
+            routingReady: !!thread,
             pools: source.profiles.map((profile) => ({
               id: profile.id,
               title: profile.displayName,
@@ -1563,20 +1596,17 @@
             review,
             archive,
             constrained: review || archive,
-            days: usage.daily
-              .slice()
-              .reverse()
-              .map((d) => ({
-                date: d.date,
-                invocations: d.total.invocations,
-                items: Object.entries(d.cats).map(([who, c]) => ({
-                  who,
-                  currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
-                  input: c.inputTokens,
-                  output: c.outputTokens,
-                  count: c.participations,
-                })),
+            days: fillDays(usage.daily, 7, (date) => ({ date, total: { invocations: 0 }, cats: {} })).map((d) => ({
+              date: d.date,
+              invocations: d.total.invocations,
+              items: Object.entries(d.cats).map(([who, c]) => ({
+                who,
+                currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
+                input: c.inputTokens,
+                output: c.outputTokens,
+                count: c.participations,
               })),
+            })),
             cats: data.cats.map((c) => member(c.id)),
             hasToolcat: !!toolCat,
             hasTooltype: !!toolType,
@@ -1593,7 +1623,9 @@
               mcpShare: pct(tools.summary.byCategory.mcp),
               skillShare: pct(tools.summary.byCategory.skill),
             },
-            bars: tools.daily.map((d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp })),
+            bars: fillDays(tools.daily, Number(toolRange) || 7, (date) => ({ date, native: 0, mcp: 0, skill: 0 })).map(
+              (d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp }),
+            ),
             tools: tools.topTools.map((t, i, list) => ({
               ...t,
               rank: list.slice(0, i + 1).filter((p) => p.category === t.category).length,
@@ -2124,15 +2156,7 @@
       collections = catalog.data?.collections ?? [],
       pending = feed.data?.pending ?? [],
       events = recall.events;
-    const maintenanceCounts = (report) => {
-      const checks = Object.fromEntries((maintenance.data?.checks ?? []).map(({ key, count }) => [key, count]));
-      return {
-        contradictions: checks.contradictions ?? report?.contradictions.unresolved ?? 0,
-        stale: checks.overdue ?? report?.staleReview.overdue ?? 0,
-        unverified: checks.unverified ?? report?.unverified ?? 0,
-        staleAnchors: report?.staleAnchors?.count ?? checks.stale ?? 0,
-      };
-    };
+    const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2140,15 +2164,19 @@
         (rebuildError || [index, maintenance, flags, services, healthReport, toolUsage].some((r) => r.error))) ||
       (ui.view === 'graph' && graphError);
     const result = {
-      load: failed
-        ? 'error'
-        : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
-            (ui.view === 'status' &&
-              [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
-            (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
-            (ui.view === 'graph' && graphLoading)
-          ? 'loading'
-          : '',
+      // Keep the health section and its scoped retry visible when an owner read fails.
+      load:
+        ui.view === 'status' && healthUnavailable
+          ? ''
+          : failed
+            ? 'error'
+            : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
+                (ui.view === 'status' &&
+                  [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
+                (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
+                (ui.view === 'graph' && graphLoading)
+              ? 'loading'
+              : '',
       memoryCollections: collections,
       memoryServices: services.data?.services.filter((s) => s.features.includes('memory-semantic-search')) ?? [],
       memoryLibraryForm: {
@@ -2281,7 +2309,7 @@
         candidateCount: pending.length,
         collectionCount: collections.length,
         evidence: index.data ?? {},
-        maintenance: maintenanceCounts(),
+        maintenance: maintenance.data?.health ?? maintenance.data ?? {},
         error: libraryError,
         cands: pending.map((c) => {
           const id =
@@ -2409,18 +2437,31 @@
       if (projectionNeeded) projectionNeeded.add('envConfig');
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
-        health = maintenanceCounts(report),
-        searchQuality = report?.searchQuality,
-        contentSearches = searchQuality
-          ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
-          : 0,
-        drift = report?.replayDrift,
-        recallStats = toolUsage.data?.recallEventStats,
-        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0),
-        unavailable = '—';
-      const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
+        health = maintenance.data?.health ?? maintenance.data,
+        activeCollections = collections.filter((c) => c.status !== 'archived'),
+        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
+      const drift = report?.replayDrift;
+      const getMetric = (value) => (Number.isFinite(value) ? value : '—');
+      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : '—');
       result.status = {
         healthReport: report,
+        healthUnavailable,
+        counts: {
+          backend: index.data?.backend ?? '—',
+          documents: countText(index.data?.docs_count),
+          threads: countText(index.data?.threads_count),
+          passages: countText(index.data?.passages_count),
+          vectors: countText(index.data?.vectors_count),
+          relations: countText(index.data?.edges_count),
+          contradictions: countText(health?.contradictions),
+          stale: countText(health?.stale),
+          unverified: countText(health?.unverified),
+        },
+        readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
+        readyUsage:
+          Number.isFinite(health?.searches) &&
+          Number.isFinite(health?.reflections) &&
+          Number.isFinite(health?.windowDays),
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
@@ -2459,23 +2500,25 @@
         passages: stats?.passageVectorsCount,
         vectors: stats?.vectorsCount,
         evidence: index.data,
-        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
-        distribution: collections
-          .filter((c) => c.status !== 'archived')
-          .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
-        staleAnchors: health.staleAnchors,
+        distribution: activeCollections.map((c) => ({
+          type: c.name && !activeCollections.some((other) => other !== c && other.name === c.name) ? c.name : c.id,
+          pct: total ? Math.round(((c.docCount ?? 0) / total) * 100) : 0,
+        })),
+        staleAnchors: getMetric(report?.staleAnchors?.count),
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate:
-          contentSearches > 0 ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches) : unavailable,
-        // recall.tool_usage counts recall events over a rolling 24 hours.
-        windowDays: recallStats ? 1 : null,
-        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
-        replayDrift: drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
-        searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
-        reflections: unavailable,
+        hitRate: getMetric(health?.searchHitRate),
+        windowDays: getMetric(health?.windowDays),
+        replayDrift:
+          drift?.available && Number.isFinite(drift.avgSimilarity)
+            ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
+            : drift?.available
+              ? tc('memoryOwners.health.driftSamples', drift.sampleCount)
+              : '—',
+        searches: getMetric(health?.searches),
+        reflections: getMetric(health?.reflections),
         flags: flags.data
           ? [
               {

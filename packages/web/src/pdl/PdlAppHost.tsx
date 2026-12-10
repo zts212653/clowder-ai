@@ -495,13 +495,24 @@ function ChatBinding({
     socketConnected,
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
-  const loadEarlier = history.loadEarlier;
+  const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 30;
+  const clipped = exportMids === undefined && history.messages.length > windowSize;
+  const viewportMessages = useMemo(
+    () => (clipped ? history.messages.slice(-windowSize) : history.messages),
+    [clipped, history.messages, windowSize],
+  );
+  const loadEarlier = useCallback(() => {
+    if (!clipped) return history.loadEarlier();
+    setMessageWindow({ id: threadId, count: windowSize + 30 });
+    return Promise.resolve(true);
+  }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
     () =>
       exportMids === undefined
-        ? history.messages
+        ? viewportMessages
         : selectMessagesForExport(history.messages, exportMids ?? []).messages,
-    [history.messages, exportMids],
+    [history.messages, viewportMessages, exportMids],
   );
   const { cats, isLoading: catsLoading } = useCatData();
   const hub = useHubSocket();
@@ -987,7 +998,7 @@ function ChatBinding({
       },
       threads: store.threads,
       threadsLoading: store.threadsLoading,
-      messages: history.messages,
+      messages: viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -999,7 +1010,7 @@ function ChatBinding({
       contexts,
       reply: store.replyToMessage,
       loading: history.isLoadingHistory,
-      hasMore: history.hasMore,
+      hasMore: history.hasMore || clipped,
       connected: socketConnected,
       forwardingBlocked: connection.forwardingBlocked,
       projectPins: pinnedProjects,
@@ -1034,7 +1045,7 @@ function ChatBinding({
       newProjectId,
       store.threads,
       store.threadsLoading,
-      history.messages,
+      viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -1044,6 +1055,7 @@ function ChatBinding({
       store.replyToMessage,
       history.isLoadingHistory,
       history.hasMore,
+      clipped,
       socketConnected,
       connection.forwardingBlocked,
       pinnedProjects,

@@ -513,8 +513,7 @@
       "unknown": "provider_timeout 过期且没有恢复证据 · routing-signal:a1a5… · turn-execution:8082…"
     },
     "rosterSub": {
-      "true": "{0} · {1} · 路由状态与能力依据暂不可完整读取",
-      "false": "{0} · {1} · {2}"
+      "true": "路由状态与能力依据暂不可完整读取"
     },
     "rosterProfile": {
       "true": "擅长：{0}",
@@ -1310,6 +1309,7 @@
     }
   },
   "wsReplay": {
+    "loadEarlier": "加载更早的回放消息",
     "partial": "部分补充记录未能载入，当前回放可能不完整。",
     "load": {
       "loading": "正在读取回放…",
@@ -1863,6 +1863,12 @@
     "flagRerank": "记忆搜索结果自动重排序"
   },
   "wsExec": {
+    "runningSessions": "正在运行的会话",
+    "loadEarlier": "加载更早调用",
+    "recoveredSession": "恢复的会话",
+    "inputTokens": "输入 {0}",
+    "outputTokens": "输出 {0}",
+    "cost": "花费 ${0}",
     "tasks": "后台任务",
     "stopAll": "全部停止",
     "stopAllText": "停止 {0} 在这条对话里的 {1} 个后台任务？",

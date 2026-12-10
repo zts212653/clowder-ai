@@ -362,6 +362,10 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     assert.equal(body.complete, true);
     assert.ok(messageReadLog.some((read) => read.kind === 'global-before'));
     assert.ok(messageReadLog.every((read) => !read.kind.startsWith('thread')));
+    messageReadLog.length = 0;
+    const warm = await app.inject({ url: '/api/artifacts?view=recent-works&limit=2', headers: AUTH });
+    assert.deepEqual(warm.json(), body);
+    assert.deepEqual(messageReadLog, [], 'warm discovery should reuse the recent message scan');
   });
 
   it('filters the project before the recent limit, preserves default and confirms an empty project without scanning', async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
 import { recoveryRedis } from '../../../../../infrastructure/recovery/recovery-redis.js';
 import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import {
@@ -194,10 +195,10 @@ import { CANCEL_LUA, REASSIGN_LUA } from './redis-message-delivery-lua-scripts.j
 import { appendMessageAndObservePriorFrontier } from './redis-message-frontier-append.js';
 import {
   parseConnectorSourceField,
+  parseStoredLifecycle,
   safeParseContentBlocks,
   safeParseDraftContentBlocks,
   safeParseExtra,
-  safeParseLegacyLifecycleMessageFrom,
   safeParseLifecycleMetadata,
   safeParseMentions,
   safeParseMessageFrom,
@@ -2260,7 +2261,7 @@ export class RedisMessageStore {
           safeParseContentBlocks(data.contentBlocks),
         )
       : safeParseContentBlocks(data.contentBlocks);
-    const lifecycle = safeParseLifecycleMetadata(data.lifecycle);
+    const { lifecycle, from: legacyFrom } = parseStoredLifecycle(data.lifecycle);
     const toolEvents = span
       ? measureMessageReadParser(span, 'toolEvents', data.toolEvents?.length ?? 0, () =>
           safeParseToolEvents(data.toolEvents),
@@ -2280,7 +2281,7 @@ export class RedisMessageStore {
     const parsedRecall = safeParseMessageRecall(data.recall);
     const from =
       safeParseMessageFrom(data.from) ??
-      safeParseLegacyLifecycleMessageFrom(data.lifecycle) ??
+      legacyFrom ??
       messageFrom({
         userId: data.userId ?? 'unknown',
         catId: (data.catId || null) as CatId | null,
@@ -2678,8 +2679,8 @@ export class RedisMessageStore {
     return result.reverse();
   }
 
-  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void) {
-    const snapshot = this.recentWorkCandidates.read(userId, onReady);
+  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void, options?: { threadIds?: readonly string[] }) {
+    const snapshot = this.recentWorkCandidates.read(userId, onReady, options);
     if (!snapshot || snapshot === 'pending') return snapshot;
     return Promise.resolve({
       messages: [],
@@ -2724,7 +2725,7 @@ export class RedisMessageStore {
   }
 
   rememberRecentWorkCandidate(message: StoredMessage) {
-    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message));
+    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message), message.threadId);
   }
 
   async getOwnerBeforeBounded(
@@ -4684,7 +4685,14 @@ return 1`,
 
       if (options?.strict && results.length !== ids.length) throw new Error('Owner uncertainty hydration incomplete');
       const messages: StoredMessage[] = [];
+      let sliceStarted = performance.now();
       for (const [index, [err, data]] of results.entries()) {
+        // Large historical fields retain their full semantics. Yield between rows so a page of traces
+        // does not monopolize the event loop until the entire batch has been decoded.
+        if (performance.now() - sliceStarted >= 8) {
+          await nextEventLoopTurn();
+          sliceStarted = performance.now();
+        }
         if (
           err ||
           !data ||

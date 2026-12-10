@@ -1344,7 +1344,7 @@ VM.ynBrowsePop = function () {
     const strip = '<div class="ws-strip scroll-x" data-ocontainer="tabs.' + r + '" data-order-act="tab" data-op="order" data-r="' + r + '">' + visitMarkup(homeChip) + tabs.map(function (t) { return visitMarkup(rtChip(r, t)).replace(' data-okey=', ' data-menu="ynTab" data-k="' + h(t.k) + '" data-pin-label="' + (rtItemPinned(r, t.k) ? '取消固定' : '固定页签') + '"' + MENU_DECL + ' data-okey='); }).join('') + '</div>';
     const overflow = '<span class="ws-more">' + btn(tc('frame.overflowTabs'), { iconOnly: true, sm: true, icon: 'down', act: 'tab', data: ' data-op="menu" data-r="' + r + '" aria-expanded="' + !!state.menu + '"' }) + (tabs.some(function (t) { return binding.badge(t.k); }) ? badge(true, { corner: true }) : '') + '</span>';
     const heading = tabs.length ? '<div class="ws-tabs" role="tablist" aria-label="' + h(tc('frame.openTabs')) + '">' + strip + overflow + '</div>' : '<span class="yn-head-title"><span class="yn-head-title-t">工作台</span></span><span class="grow"></span>';
-    const actions = pvControls((rtCfg(r).actions || []).filter(function (action) { return action.act === 'toggle' && action.args && action.args.path === 's.panelWide' || action.act === 'close' && action.args && action.args.path === 's.panel'; }), model, model);
+    const actions = pvControls(rtHeaderActions(r, rtCfg(r).actions || []).filter(function (action) { return action.act === 'toggle' && action.args && action.args.path === 's.panelWide' || action.act === 'close' && action.args && action.args.path === 's.panel'; }), model, model);
     return '<div class="panel-head ws-head yn-head" data-lc="' + h(sk) + '"' + rtToolsAttr(r) + '>' + backButton + heading + '<span class="ws-headacts">' + picker + actions + '</span></div>';
   };
   MENU_FNS.ynLens = function () {
@@ -1824,8 +1824,7 @@ VM.ynBrowsePop = function () {
 
     // 3. Build 7-day stacked column charts (chronological left -> right)
     const rawDays = Array.isArray(q.days) ? q.days : [];
-    const chronoDays = rawDays.slice().reverse();
-    const usageBars = chronoDays.map(function (d) {
+    const usageBars = rawDays.map(function (d) {
       const items = Array.isArray(d.items) ? d.items : [];
       const inSum = items.reduce(function (a, c) { return a + (Number(c.input) || 0); }, 0);
       const outSum = items.reduce(function (a, c) { return a + (Number(c.output) || 0); }, 0);
@@ -1965,6 +1964,7 @@ VM.ynBrowsePop = function () {
       tf: q.tf || '',
       tt: q.tt || '',
       tr: q.tr == null || q.tr === '' ? '7' : String(q.tr),
+      routingReady: !!q.routingReady,
       review: !!q.review,
       archive: !!q.archive,
       constrained: constrained,
@@ -2056,7 +2056,8 @@ VM.ynBrowsePop = function () {
     const canOpenMatter = !!(text(matter && matter.id) && (isCurrent || mk === 'changed'));
     return {
       key: item.key, kind: kind, muted: kind === 'empty' || kind === 'matter_gone' || kind === 'matter_changed',
-      headline: headline, statusText: status[0], statusTone: status[1], metaLine: meta, reasonText: reason,
+      headline: headline, statusText: status[0], statusTone: status[1], metaLine: meta,
+      reasonText: [reason, text(raw.unparsedResultExcerpt)].filter(Boolean).join(' · '),
       hasResults: rows.length > 0, visibleResults: rows.slice(0, 3), hasExtraResults: rows.length > 3,
       extraKey: 'yn-recall-extra-' + item.key, extraTitle: '展开其余 ' + Math.max(0, rows.length - 3) + ' 条结果', extraResults: rows.slice(3),
       canOpenMatter: canOpenMatter, matterId: canOpenMatter ? matter.id : '',
@@ -2080,10 +2081,10 @@ VM.ynBrowsePop = function () {
     });
     const entries = groups.flatMap(function (g) { return g.items; });
     const total = entries.length, actionable = entries.filter(function (e) { return e.actionable; }).length;
-    const issues = entries.filter(function (e) { return e.issue; }).length;
+    const issues = total - actionable;
     const quiet = entries.filter(function (e) { return e.issue || e.kind === 'matter_changed'; }).length;
     const tab = !filtered && ['all', 'actionable', 'empty'].indexOf(S.ynRecallTab) >= 0 ? S.ynRecallTab : 'all';
-    const accept = function (e) { return tab === 'actionable' ? e.actionable : tab === 'empty' ? e.issue : true; };
+    const accept = function (e) { return tab === 'actionable' ? e.actionable : tab === 'empty' ? !e.actionable : true; };
     const replyGroups = groups.filter(function (g) { return g.reply; }).map(function (g) {
       const items = g.items.filter(accept), n = items.filter(function (e) { return e.actionable; }).length;
       return Object.assign({}, g, { items: items, sub: items.length + ' 次召回' + (n ? ' · ' + n + ' 条可查' : '') });

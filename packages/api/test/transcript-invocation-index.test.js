@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { projectInvocationTrajectories } from '../dist/domains/cats/services/session/InvocationTrajectoryProjector.js';
 import { InvocationSummaryAccumulator } from '../dist/domains/cats/services/session/transcript-index/InvocationSummaryAccumulator.js';
+import { TranscriptInvocationReader } from '../dist/domains/cats/services/session/transcript-index/TranscriptInvocationReader.js';
 import { compactTranscriptEvent } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-compact-event.js';
 import { TRANSCRIPT_INVOCATION_PROJECTION_VERSION } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-index-schema.js';
 import { readTranscriptInvocationIndex } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-index-worker.js';
@@ -214,4 +215,27 @@ test('read-only transcript directories remain readable without a persistent cach
   } finally {
     await chmod(f.directory, 0o755);
   }
+});
+
+test('sealed list reuse preserves exact totals and the newest row and invalidates on archive change', async (t) => {
+  const { directory } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(file, jsonl([event('old', 0, { type: 'done' }), event('new', 1, { type: 'done' })]));
+  const first = await reader.list([sealed], 1);
+  assert.equal(first.total, 2);
+  assert.equal(first.invocations[0].invocationId, 'new');
+  assert.ok(first.nextCursor);
+  const index = join(directory, 'invocations.v1.sqlite');
+  await rm(index);
+  assert.deepEqual(await reader.list([sealed], 1), first);
+  await assert.rejects(readFile(index), { code: 'ENOENT' });
+  await appendFile(file, jsonl([event('newest', 2, { type: 'done' })]));
+  const updated = await reader.list([sealed], 1);
+  assert.equal(updated.total, 3);
+  assert.equal(updated.invocations[0].invocationId, 'newest');
 });

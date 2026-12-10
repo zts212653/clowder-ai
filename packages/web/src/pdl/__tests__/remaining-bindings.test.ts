@@ -269,7 +269,10 @@ it('changes only the selected route constraint after its real thread owner ackno
     if (p.startsWith('/api/threads/')) return response(thread);
     if (p.startsWith('/api/usage/daily'))
       return response({
-        daily: [],
+        daily: [
+          { date: '2026-11-03', total: { invocations: 2 }, cats: {} },
+          { date: '2026-10-31', total: { invocations: 1 }, cats: {} },
+        ],
         grandTotal: { inputTokens: 9, outputTokens: 6, cacheReadTokens: 3, costUsd: 0.5, invocations: 2 },
       });
     if (p.startsWith('/api/usage/tools'))
@@ -294,6 +297,17 @@ it('changes only the selected route constraint after its real thread owner ackno
   const ops = projectOwner('ops', result.current, ui, fixtureData(), undefined).cafeWsOps;
   if (!('quota' in ops)) throw new Error('Expected quota view');
   expect(ops.quota.writing).toBe(true);
+  expect(
+    ops.quota.days.map(({ date, invocations }: { date: string; invocations: number }) => [date, invocations]),
+  ).toEqual([
+    ['2026-10-28', 0],
+    ['2026-10-29', 0],
+    ['2026-10-30', 0],
+    ['2026-10-31', 1],
+    ['2026-11-01', 0],
+    ['2026-11-02', 0],
+    ['2026-11-03', 2],
+  ]);
   await act(async () => {
     acknowledge();
     await pending;
@@ -426,7 +440,7 @@ it('retries an unavailable replay using its opened owner thread', async () => {
   await waitFor(() => expect(result.current.project().theater.load).toBe('error'));
   await act(() => result.current.action('refresh', { k: 'replay' }));
   await waitFor(() => expect(result.current.project().theater.load).toBe(''));
-  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'foreign-thread');
+  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'foreign-thread', { signal: expect.any(AbortSignal) });
   expect(result.current.project().theater.empty).toBe(true);
 });
 
@@ -456,5 +470,5 @@ it('projects partial replay with working controls and clears the warning after r
   expect(result.current.data.engine.state).toBe('playing');
   await act(() => result.current.action('refresh', { k: 'replay' }));
   await waitFor(() => expect(result.current.project().theater.partial).toBe(false));
-  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'pdl-test');
+  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'pdl-test', { signal: expect.any(AbortSignal) });
 });

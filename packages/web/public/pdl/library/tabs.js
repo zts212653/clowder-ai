@@ -4,13 +4,17 @@
 /* 工作台区域的外框：专注头、启动面板（工具 + 文件搜索）、并排、每个工具的加载 / 失败 / 过期 / 空状态（状态由组件库统一给出，文案来自 WS_SIMS 数据） */
 /* ───────────── 面板外壳 ───────────── */
 function wsHeadHtml() { return rtFocusHead('panel') || rtChrome('panel'); }
+function rtHeaderActions(r, actions) {
+  if (r !== 'panel' || !integratedPanelToggles()?.workbenchExpanded) return actions;
+  return actions.filter(function (a) { return a.act !== 'close' || a.args?.path !== 's.panel'; });
+}
 /* 专注头（区域声明 chrome.focus：什么时候出现 when、名字后的后缀、头上的操作——操作自己也可以带 when）：当前项的图标 + 名字 + 后缀 · 空白 · 声明的操作。
    什么时候换成专注头、头上有哪些操作都是声明 */
 function rtFocusHead(r) {
   const fc = rtCfg(r).focus; if (!rtWhen(fc, r)) return '';
   const b = REGION_TABS[r], cur = navTabCur(r), vm = rtVM(r);
   return '<div class="panel-head ws-head"' + rtToolsAttr(r) + (cur === rtHome(r) && fc.note ? ' data-note="' + fc.note + '"' : '') + '><span class="ws-focus-t">' + icon(b.icon(cur), 15) + h(b.title(cur)) + '<span class="faint">' + h(fc.suffix) + '</span></span><span class="grow"></span>' +
-    (fc.actions || []).filter(function (a) { return pvOk(a.when, vm, vm); }).map(function (a) { return btn(a.label, { sm: true, act: a.act, data: argAttrs(a.args) }); }).join('') + '</div>';
+    rtHeaderActions(r, fc.actions || []).filter(function (a) { return pvOk(a.when, vm, vm); }).map(function (a) { return btn(a.label, { sm: true, act: a.act, data: argAttrs(a.args) }); }).join('') + '</div>';
 }
 /* 区域的工具插槽（布局声明 chrome.tools）：头和启动面板是它的落点（编辑布局时把页面入口拖进来，引擎按 data-tools 认） */
 function rtToolsAttr(r) { const t = rtCfg(r).tools; return t ? ' data-tools="' + h(t) + '"' : ''; }
@@ -67,8 +71,10 @@ function panelHtml() {
   rtSplitSync(r);
   const cur = navTabCur(r); rtEnsure(r, cur);
   if (b.before) b.before();
+  const toggles = integratedPanelToggles(), head = wsHeadHtml();
+  const header = toggles?.workbenchExpanded ? head.replace(/<\/div>$/, function () { return toggles.workbench + '</div>'; }) : head;
   return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
-    wsHeadHtml() + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
+    header + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
 }
 /* 区域的框架提示（绑定方给 { tone, text, act }）：组件库的提示条，“知道了”执行 act */
 function rtNotice(n) { return n ? '<div class="ws-fnotice">' + notice({ tone: n.tone, text: n.text, action: btn(tc('common.gotIt'), { sm: true, act: n.act, data: ' data-v=""' }) }) + '</div>' : '';
@@ -151,7 +157,7 @@ function rtChrome(r) {
      有标签时末尾一个“全部标签”菜单，列出所有标签（放不下的也能从这里找到） */
   return '<div class="panel-head ws-head"' + rtToolsAttr(r) + '><div class="ws-tabs" role="tablist" aria-label="' + h(tc('frame.openTabs')) + '"' + (atHome && notes.tabs ? ' data-note="' + notes.tabs + '"' : '') + '><div class="ws-strip scroll-x" data-ocontainer="tabs.' + r + '" data-order-act="tab" data-op="order" data-r="' + r + '">' + homeChip + tabs.map(function (t) { return rtChip(r, t); }).join('') + '</div>' +
     (tabs.length ? '<span class="ws-more">' + btn(tc('frame.overflowTabs'), { iconOnly: true, sm: true, icon: 'down', act: 'tab', data: ' data-op="menu" data-r="' + r + '" aria-expanded="' + !!ts.menu + '"' }) + (tabs.some(function (t) { return b.badge(t.k); }) ? badge(true, { corner: true }) : '') + '</span>' : '') + '</div>' +
-    '<span class="ws-headacts"' + (atHome && notes.actions ? ' data-note="' + notes.actions + '"' : '') + '>' + pvControls(c.actions || [], vm, vm) + '</span></div>';
+    '<span class="ws-headacts"' + (atHome && notes.actions ? ' data-note="' + notes.actions + '"' : '') + '>' + pvControls(rtHeaderActions(r, c.actions || []), vm, vm) + '</span></div>';
 }
 /* 只在首次显示或切换时滚到当前标签，保留用户自己滚过的位置。 */
 let rtSelectedTabs = new Map();

@@ -6,6 +6,7 @@
  */
 
 import { mkdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type {
   MessageDispositionPreferenceSnapshot,
@@ -32,6 +33,10 @@ export function readUserPreferencesStrict(projectRoot: string): UserPreferences 
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
     throw error;
   }
+  return parseUserPreferences(text);
+}
+
+function parseUserPreferences(text: string): UserPreferences {
   const parsed: unknown = JSON.parse(text);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('User preferences must be a JSON object');
@@ -46,6 +51,12 @@ export function readUserPreferences(projectRoot: string): UserPreferences {
   } catch {
     return {};
   }
+}
+
+export function readUserPreferencesAsync(projectRoot: string): Promise<UserPreferences> {
+  return readFile(userPreferencesPath(projectRoot), 'utf-8')
+    .then(parseUserPreferences)
+    .catch(() => ({}));
 }
 
 export function updateUserPreferences(

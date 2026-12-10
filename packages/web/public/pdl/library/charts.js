@@ -24,7 +24,7 @@ PDL_COMPONENTS.graph = function (g, sc, root) {
     return n;
   }), pos = {}; nodes.forEach(function (n) { pos[n.id] = [n.x, n.y]; });
   const edges = pvList(g.edges, sc, root).map(function (data) { const e = g.edge ? pvArgsObj(g.edge, data, root) : data; return { from: typeof e.from === 'string' ? pos[e.from] : e.from, to: typeof e.to === 'string' ? pos[e.to] : e.to, dash: e.dash }; });
-  const legend = g.legend ? '<p class="vw-label g-legend">' + (g.item ? pvItems(g.legend.items, sc, root) : g.legend.items).map(function (x) { return '<span>' + lrDot(x.tone) + h(x.label) + '</span>'; }).join('') + (g.legend.tail ? '<span>· ' + (g.item ? pvText(g.legend.tail, sc, root) : h(g.legend.tail)) + '</span>' : '') + '</p>' : '';
+  const legend = g.legend ? '<p class="vw-label g-legend">' + (g.item ? pvItems(g.legend.items, sc, root) : g.legend.items).map(function (x) { return '<span>' + lrDot(x.tone) + h(x.label) + '</span>'; }).join('') + (g.legend.tail ? '<span>' + (g.item ? pvText(g.legend.tail, sc, root) : h(g.legend.tail)) + '</span>' : '') + '</p>' : '';
   if (!nodes.length) return legend + emptyState((g.item ? pv(g.empty, sc, root) : g.empty) || '');
   const zoom = pv(g.zoom, sc, root) || 1, offset = pv(g.offset, sc, root) || [0, 0], view = pv(g.view, sc, root) || [-offset[0], -offset[1], 460 / zoom, Math.max(160, 20 + Math.ceil(nodes.length / 3) * 70) / zoom];
   const svg = '<svg class="graph' + (g.pan ? ' pan' : '') + '" viewBox="' + view.join(' ') + '" role="img" aria-label="' + (g.item ? pvText(g.label, sc, root) : h(g.label)) + '"' + (g.pan ? ' data-pan="' + h(g.pan.act) + '"' : '') + '>' +

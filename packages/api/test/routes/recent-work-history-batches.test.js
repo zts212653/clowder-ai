@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readRecentWorksView } from '../../dist/routes/recent-works-view.js';
+import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import {
+  invalidateWorkspaceLinkArtifactCache,
+  resolveWorkspaceLinkArtifactCached,
+} from '../../dist/domains/workspace/artifacts/workspace-link-artifact-cache.js';
+import { invalidateRecentWorksViewCache, readRecentWorksView } from '../../dist/routes/recent-works-view.js';
 
 const owner = 'work-owner';
 const thread = { id: 'work-thread', createdBy: owner, title: 'Work thread', projectPath: 'default' };
@@ -129,4 +134,177 @@ test('full independent fallback still resumes a history window with no proven pr
   assert.equal(result.artifacts[0].name, 'older-work.md');
   assert.equal(result.historyPending, true);
   assert.equal(resumeRequested, true);
+});
+
+test('project recent works use only authorized thread windows and stop after a proven history batch', async () => {
+  const calls = [];
+  const project = '/target';
+  let historyBatches = 0;
+  const result = await readRecentWorksView({
+    userId: owner,
+    limit: 2,
+    projectId: project,
+    threadStore: {
+      list: () => [
+        { ...thread, projectPath: project, lastActiveAt: 1_000 },
+        { ...thread, id: 'outside-project', lastActiveAt: 2_000 },
+        { ...thread, id: 'other-owner', projectPath: project, createdBy: 'other', lastActiveAt: 2_000 },
+      ],
+    },
+    independent: undefined,
+    messageStore: {
+      getByThreadBeforeBounded: async (id) => {
+        calls.push(id);
+        return { messages: [], scannedCount: 0, exhausted: false };
+      },
+      getRecentOwnerWorkCandidates: async (_user, _ready, scope) => {
+        assert.deepEqual(scope, { threadIds: [thread.id] });
+        return {
+          messages: [],
+          complete: false,
+          async *batches() {
+            historyBatches += 1;
+            yield { messages: [work('new.md', 500), work('second.md', 400)], oldestTime: 399, endsTimelineGroup: true };
+            assert.fail('the project frontier was already proven');
+          },
+        };
+      },
+    },
+    resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' }),
+    readAccepted: async () => ({ artifacts: [], complete: true }),
+  });
+  assert.deepEqual(calls, [thread.id]);
+  assert.equal(historyBatches, 1);
+  assert.deepEqual(
+    result.artifacts.map(({ name }) => name),
+    ['new.md', 'second.md'],
+  );
+});
+
+test('recent message scan cache keeps authorization fresh and isolates owners, projects and workspace access', async () => {
+  const project = '/target';
+  const other = 'other-owner';
+  const sharedThread = { ...thread, createdBy: 'system', projectPath: project, lastActiveAt: 1 };
+  const authorizationReads = [];
+  const scans = [];
+  let ownerHasAccess = true;
+  let linkedName = 'linked.md';
+  const store = new MessageStore();
+  const append = (name, userId, timestamp) =>
+    store.append({
+      userId,
+      threadId: thread.id,
+      from: { kind: 'agent', catId: 'codex-sol' },
+      content: name,
+      mentions: [],
+      timestamp,
+      extra: work(name, timestamp).extra,
+    });
+  append('owner.md', owner, 10);
+  append('other.md', other, 20);
+  const readProject = store.getByThreadBeforeBounded.bind(store);
+  const readOwner = store.getOwnerBeforeBounded.bind(store);
+  store.getByThreadBeforeBounded = (...args) => {
+    scans.push(['project', args[4], args[6]?.artifactProjection]);
+    return readProject(...args);
+  };
+  store.getOwnerBeforeBounded = (...args) => {
+    scans.push(['lobby', args[0], args[5]?.artifactProjection]);
+    return readOwner(...args);
+  };
+  const input = {
+    userId: owner,
+    limit: 1,
+    projectId: project,
+    cacheView: true,
+    threadStore: {
+      list: (userId) => {
+        authorizationReads.push(userId);
+        return userId !== owner || ownerHasAccess ? [sharedThread] : [];
+      },
+    },
+    messageStore: store,
+    independent: undefined,
+    resolveLineage: async (artifacts) => ({ artifacts, workLineage: 'resolved' }),
+    readAccepted: async () => ({ artifacts: [], complete: true }),
+  };
+  const read = async (overrides = {}) =>
+    (await readRecentWorksView({ ...input, ...overrides })).artifacts.map(({ name }) => name);
+  const readLinked = async (message) => [
+    {
+      type: 'file',
+      name: linkedName,
+      createdAt: message.timestamp + 1,
+      catId: message.catId,
+      sourceMessageId: message.id,
+    },
+  ];
+
+  assert.deepEqual(await Promise.all([read(), read()]), [['owner.md'], ['owner.md']]);
+  assert.deepEqual(authorizationReads, [owner, owner]);
+  assert.deepEqual(scans, [['project', owner, true]]);
+  ownerHasAccess = false;
+  assert.deepEqual(await read(), []);
+  ownerHasAccess = true;
+  assert.equal(authorizationReads.length, 3);
+  assert.equal(scans.length, 1);
+
+  assert.deepEqual(await read({ projectId: undefined }), ['owner.md']);
+  assert.deepEqual(await read({ userId: other }), ['other.md']);
+  assert.deepEqual(await read({ readLinked }), ['linked.md']);
+  assert.deepEqual(await read({ readLinked }), ['linked.md']);
+  assert.deepEqual(await read(), ['owner.md']);
+  assert.deepEqual(scans, [
+    ['project', owner, true],
+    ['lobby', owner, true],
+    ['project', other, true],
+    ['project', owner, 'with-content'],
+  ]);
+
+  append('published.md', owner, 30);
+  invalidateRecentWorksViewCache(owner);
+  assert.deepEqual(await read(), ['published.md']);
+  assert.deepEqual(await read({ userId: other }), ['other.md']);
+  assert.deepEqual(await read({ readLinked }), ['linked.md']);
+  assert.deepEqual(scans.slice(4), [
+    ['project', owner, true],
+    ['project', owner, 'with-content'],
+  ]);
+
+  linkedName = 'linked-after-invalidation.md';
+  invalidateWorkspaceLinkArtifactCache();
+  assert.deepEqual(await read({ readLinked }), ['linked-after-invalidation.md']);
+  assert.deepEqual(scans.slice(6), [['project', owner, 'with-content']]);
+  assert.equal(authorizationReads.length, 12);
+});
+
+test('workspace link cache reuses confirmed ENOENT and resolved links and observes explicit invalidation', async () => {
+  const key = '/synthetic/file.md';
+  const lookupResult = {
+    locator: { worktreeId: 'fixture', path: 'file.md' },
+    mime: 'text/markdown',
+    physicalPath: key,
+  };
+  const missing = (error) => error.code === 'ENOENT';
+  let exists = false;
+  let attempts = 0;
+  const lookup = () =>
+    resolveWorkspaceLinkArtifactCached(
+      key,
+      async () => {
+        attempts += 1;
+        if (!exists) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return lookupResult;
+      },
+      missing,
+    );
+
+  assert.equal(await lookup(), undefined);
+  assert.equal(await lookup(), undefined);
+  assert.equal(attempts, 1);
+  exists = true;
+  invalidateWorkspaceLinkArtifactCache();
+  assert.deepEqual(await lookup(), lookupResult);
+  assert.deepEqual(await lookup(), lookupResult);
+  assert.equal(attempts, 2);
 });

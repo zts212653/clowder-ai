@@ -92,11 +92,13 @@ export async function sessionTranscriptRoutes(
 
   registerInvocationTrajectoryRoutes(app, {
     stores: { invocationRecordStore, turnExecutionStore, sessionChainStore, threadStore },
-    listInvocationSummaries: async (sessions, limit, userId, signal) => {
-      const page = await invocationReader.list(sessions, limit, signal);
+    listInvocationSummaries: async (sessions, limit, userId, signal, before) => {
+      const ordered = [...sessions].sort((a, b) => b.createdAt - a.createdAt);
+      const page = await invocationReader.list(ordered, limit, signal, before);
+      const byId = new Map(sessions.map((session) => [session.id, session]));
       const invocations = await Promise.all(
         page.invocations.map(async (summary) => {
-          const session = await sessionChainStore.get(summary.sessionId);
+          const session = byId.get(summary.sessionId);
           return session ? resolveInvocationSummary(summary, session, userId) : summary;
         }),
       );
