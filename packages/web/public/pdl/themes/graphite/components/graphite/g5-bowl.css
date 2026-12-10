@@ -2,19 +2,15 @@
    侧栏底的猫平时不带环。被指到的那只（data-on，g1-crew.js）外面长出一圈：底环是一圈细线，上面一段弧是还剩多少——
    从正上方起顺时针，剩得越多弧越长，是从零画出来的。剩不到两成是警示色；吃完了没有弧，底环是出错的颜色；没有读数的只有底环。
    垫在头像下面的那个圆跟着长大，把环和旁边的猫隔开。
-   平时该看一眼的猫带一圈贴身的细线（1.5px，就在头像和邻居之间那道缝里）：猫粮不到两成、吃完了。鼓起来的时候这圈细线让给环。
+   平时猫粮什么都不画，快吃完的也不标：要看得指上去。
    正在跑：默认主题贴着头像画的那一圈（.avatar.run::after，颜色和节拍是它的）平时就在那道缝里，和从前叠着排的时候一样；
    鼓起来的时候它挪到环的位置上，猫粮的环让开——一只猫外面始终只有一圈。键盘走到的那只同样鼓起，底环加粗成焦点色。
    名片：从这一排打开的那张固定在这一排的左上方（锚在这一排上，不锚在某一只猫上），从一只挪到另一只只换内容；
    第一次出来时淡入、上移 4px，已经开着时换下一张不再淡入（data-g-swap）。正文里消息作者的名片不受影响。
    名片里的几行：一行一个周期——名字、一条细的余量、百分数；这一行什么时候重置在悬停提示里。
    标题行右边平时是空的：读数旧了写多久以前、读不到写原因，后面跟一个刷新；正在查的时候是对话行「正在跑」的那个圈 */
-.g-shell .g-cat > :is(.g-disc, .g-mark, .g-ring) { position: absolute; pointer-events: none; }
+.g-shell .g-cat > :is(.g-disc, .g-ring) { position: absolute; pointer-events: none; }
 .g-shell .g-disc { inset: -2px; border-radius: 50%; background: var(--bg-nav); transition: scale var(--dur-slow) var(--g-spring); }
-.g-shell .g-mark { inset: -1.5px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--g-c, transparent); transition: opacity var(--dur-fast); }
-.g-shell .g-cat[data-food="low"] > .g-mark { --g-c: var(--warn); }
-.g-shell .g-cat[data-food="out"] > .g-mark { --g-c: var(--danger); }
-.g-shell .g-cat:is([data-on], :has(> .avatar.run)) > .g-mark { opacity: 0; }
 .g-shell .g-ring { inset: -3px; inline-size: 28px; block-size: 28px; rotate: -90deg; overflow: visible; opacity: 0; transition: opacity var(--dur-fast); }
 .g-shell .g-ring > circle { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
 .g-shell .g-ring > circle + circle { stroke: var(--fg-strong); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray var(--dur-med) ease; }

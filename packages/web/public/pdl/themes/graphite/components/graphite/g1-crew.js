@@ -4,7 +4,7 @@
    指到哪只，哪只鼓起来：放大一点、浮到最上面、外面长出它的猫粮环（g1-bowl.js 给数），它前面的往左让、后面的往右让，别的照旧叠着。
    被指到的那只自己不挪位置——指针底下的东西不会跑。停一下出这只猫的名片（默认主题给消息作者行声明的那张 memberCard，
    这里说自己也是那个放置处就有），名片固定在这一排的左上方，不跟着每只猫挪；点一下去它的成员页。
-   平时只有该看一眼的猫带一圈贴身的细线：猫粮不到两成、吃完了（这里画），正在跑（默认主题画的执行圈）。
+   平时猫粮什么都不画——不到两成、吃完了也一样，常态下的一圈会被读成「它在干活」；只有正在跑的猫带默认主题的那一圈执行圈。
    「鼓起的是哪只」记在这支脚本里（CREW.on），不靠样式的 :hover：指针从头像挪到名片上，这只猫要接着鼓着，直到名片关掉；
    从一只挪到另一只，前一只马上放下，不等名片换过去（两只一起鼓，中间那只会被挤着来回抖一下）。
    指针进出时直接改页面上的属性（data-on），宿主重画时 cat() 再按同一个值画，所以重画不会把它弄丢。
@@ -56,14 +56,14 @@
   ['keydown', 'click'].forEach(function (k) { document.addEventListener(k, function () { if (CREW.on) { later(0); later(120); } }, true); });
   document.addEventListener('focusin', function (e) { const id = idOf(e.target); if (id && e.target.matches(':focus-visible')) put(id); });
   document.addEventListener('focusout', function (e) { const id = idOf(e.target); if (id && id === CREW.on && !carded(id)) put(''); });
-  /* 一只猫：垫在下面的圆（和侧栏同色，叠着时是头像之间那道缝）+ 头像 + 贴身的细线 + 猫粮环（底环和一段弧，--q 是剩下的百分数）。
+  /* 一只猫：垫在下面的圆（和侧栏同色，叠着时是头像之间那道缝）+ 头像 + 猫粮环（底环和一段弧，--q 是剩下的百分数）。
      --i 是第几只，位置全靠它算（g2-shell.css） */
   function cat(m, i) {
     const food = typeof gBowl === 'function' ? gBowl(m.id) : null, has = !!food && food.left != null;
     const place = typeof PDL_WHO === 'object' && PDL_WHO.member && PDL_WHO.member.hover ? PDL_WHO.member.at : '';
     return '<span class="g-cat" style="--i:' + i + ';--q:' + (has ? food.left : 0) + '"' + (has ? ' data-food="' + (food.out ? 'out' : food.low ? 'low' : 'ok') + '"' : '') + (m.id === CREW.on ? ' data-on' : '') + '><span class="g-disc"></span>' +
       whoAva({ kind: 'member', id: m.id }, { size: 's', click: true, tip: m.name, place: place }) +
-      '<span class="g-mark"></span><svg class="g-ring" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13.25"/><circle cx="14" cy="14" r="13.25" pathLength="100"/></svg></span>';
+      '<svg class="g-ring" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13.25"/><circle cx="14" cy="14" r="13.25" pathLength="100"/></svg></span>';
   }
   navShell = function (o) {
     if (o.scrollId !== 'cafe-nav-scroll') return base(o);
