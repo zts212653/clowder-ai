@@ -387,6 +387,253 @@ pdl:
       blocks:
         - type: component
           use: gPalette
+    nav.cafe.shell:
+      vm: ynNavShell
+      bare: true
+      blocks:
+        - type: component
+          use: navShell
+          props:
+            label: t:chat.sidebar.label
+            title: t:chat.sidebar.title
+            hidden: $.hidden
+            scrollId: cafe-nav-scroll
+            slot: nav.cafe
+            actions:
+              - type: button
+                iconOnly: true
+                icon: search
+                label: t:common.search
+                pressed: $.findOpen
+                act: searchOpen
+              - type: more
+                variant: row
+                label: t:chat.sidebar.moreActions
+                items:
+                  - label:
+                      t: chat.sidebar.menu.label
+                      args:
+                        - $.unclassified
+                    act: cafeAutoClassify
+                    why:
+                      of: $.classifying
+                      map:
+                        "true": t:common.loading
+                        "false": ""
+                        _: $.classifying
+                    when: $.unclassified
+                  - label: t:chat.sidebar.menu.classifyManually
+                    act: modal
+                    args:
+                      v: classify
+                    when: $.unclassified
+                  - label: $.markAllRead
+                    act: cafeReadAll
+                    when: $.markAllRead
+                  - label: t:trash.title
+                    act: open
+                    args:
+                      page: trash
+                  - label: t:chat.sidebar.menu.collapseSidebar
+                    act: toggle
+                    args:
+                      path: cs.navHidden
+            bar:
+              key: nav.cafe.bar
+              note:
+                of: $.route
+                map:
+                  chat: 11
+                  _: ""
+              items:
+                - key: group
+                  move: nav.cafe.bar
+                  control:
+                    type: component
+                    use: dropBtn
+                    props:
+                      label:
+                        t: chat.sidebar.groupFilter
+                        args:
+                          - of: $.group
+                            map:
+                              pinned: t:threadRow.section.pinned
+                              recent: t:threadRow.section.recent
+                              project: t:threadSettings.project
+                              system: t:threadRow.section.system
+                              favorites: t:threadRow.section.favorites
+                              _: $.group
+                      tip: t:chat.sidebar.tip
+                      items:
+                        - scope: t:chat.sidebar.grouping.group
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.pinned
+                                "1": "  "
+                                "2": $.counts.pinned
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: pinned
+                          cur:
+                            of: $.group
+                            map:
+                              pinned: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.recent
+                                "1": "  "
+                                "2": $.counts.recent
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: recent
+                          cur:
+                            of: $.group
+                            map:
+                              recent: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadSettings.project
+                                "1": "  "
+                                "2": $.counts.project
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: project
+                          cur:
+                            of: $.group
+                            map:
+                              project: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.system
+                                "1": "  "
+                                "2": $.counts.system
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: system
+                          cur:
+                            of: $.group
+                            map:
+                              system: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.favorites
+                                "1": "  "
+                                "2": $.counts.favorites
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: favorites
+                          cur:
+                            of: $.group
+                            map:
+                              favorites: true
+                              _: false
+                - key: tag
+                  move: nav.cafe.bar
+                  control:
+                    type: button
+                    icon: down
+                    label:
+                      of: $.hasTag
+                      map:
+                        "true":
+                          t: chat.sidebar.tagFilter
+                          args:
+                            - $.tagName
+                        _: t:common.tags
+                    pressed: $.hasTag
+                    act: navTagsToggle
+                - key: tagClear
+                  when: $.tag
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: close
+                    label: t:nav.clearTagFilter
+                    act: set
+                    args:
+                      path: cs.tag
+                      v: ""
+                      cast: "null"
+                - key: projOpen
+                  anchor: end
+                  when: $.byProject
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: chevboth
+                    label: t:chat.sidebar.expandProjects
+                    act: set
+                    args:
+                      path: cs.projAll
+                      v: "1"
+                - key: projClose
+                  anchor: end
+                  when: $.byProject
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: chevin
+                    label: t:chat.sidebar.collapseProjects
+                    act: set
+                    args:
+                      path: cs.projAll
+                      v: "0"
+                - key: locate
+                  move: nav.cafe.bar
+                  anchor: end
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: locate
+                    label: t:chat.sidebar.locateThread
+                    act: locate
+            body:
+              - type: view
+                id: nav.threads
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:
@@ -750,7 +997,13 @@ pdl:
       opens:
         anchor: main
         as: cover
-      kids: []
+      kids:
+        - id: settings
+          title: t:ext.settings
+          icon: gear
+          open:
+            space: settings
+          essential: true
     nav.cafe:
       display: row
       label: t:entryLayout.slot.conversationSidebar
@@ -787,12 +1040,6 @@ pdl:
             as: beside
         - ref: plugin:official.memory/workbench
           hidden: true
-        - id: settings
-          title: t:ext.settings
-          icon: gear
-          open:
-            space: settings
-          essential: true
     nav.settings:
       display: row
       label: t:entryLayout.slot.settingsMenu

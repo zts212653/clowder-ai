@@ -134,6 +134,27 @@ const palette = () => {
     throw new Error("The default theme's nav.find view no longer reads the navFind view model");
   return { vm: 'navFind', bare: true, blocks: [{ type: 'component', use: 'gPalette' }] };
 };
+// The sidebar's footer is the house in graphite: its cats, and the way into settings at the row's end (g1-crew.js
+// draws both). The default theme keeps the recycle bin there. Beside the cats, a bin reads as "remove a cat", and
+// it is a place one goes to rarely: it becomes an item of the sidebar's own menu (the ⋯ beside search), which
+// already holds what applies to the whole list, just before "collapse the sidebar". The item opens the very page
+// the footer entry opened and carries its label.
+const sidebarShell = () => {
+  const view = inline(base.views['nav.cafe.shell']);
+  const shell = view.blocks?.find((block) => block.use === 'navShell');
+  const menu = shell?.props.actions?.find((action) => action.type === 'more');
+  const { foot, ...props } = shell?.props ?? {};
+  if (!menu || foot?.to !== 'trash')
+    throw new Error("The default theme's nav.cafe.shell no longer has a ⋯ menu or the recycle bin in its footer");
+  const last = menu.items.findIndex((item) => item.args?.path === 'cs.navHidden');
+  menu.items.splice(last < 0 ? menu.items.length : last, 0, {
+    label: foot.label,
+    act: 'open',
+    args: { page: foot.to },
+  });
+  shell.props = props;
+  return view;
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
   popups: {
@@ -146,6 +167,7 @@ const delta = {
   views: {
     'chat.header': chatHeader(),
     'nav.find': palette(),
+    'nav.cafe.shell': sidebarShell(),
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',
@@ -157,7 +179,9 @@ const delta = {
   },
   slots: {
     'rail.mark': slot('rail.mark', []),
-    'rail.bottom': slot('rail.bottom', []),
+    // Settings stays an entry of the slot the default theme keeps it in. With no rail the slot is not drawn:
+    // the sidebar's footer opens the entry by its id (g1-crew.js), and so does the command palette.
+    'rail.bottom': slot('rail.bottom', [entry('rail.bottom', 'settings')]),
     'nav.cafe': slot('nav.cafe', [
       // The default theme opens this entry through an action, so nothing says which page it stands for and the row
       // is never the current one. Keeping the page beside the action marks it on the new-conversation page;
@@ -174,7 +198,6 @@ const delta = {
       // The node carries the reference alone, the way the engine itself records a placed package entry: with an
       // id as well it would be an entry that refers to itself, and looking it up never returns (the page fails).
       { ref: MEMORY_PLUGIN_ENTRY, hidden: true },
-      entry('rail.bottom', 'settings'),
     ]),
     // No rail to pin an entry to, so the per-row pin action goes too.
     'nav.settings': { ...slot('nav.settings', [back, ...settings]), itemActions: [] },

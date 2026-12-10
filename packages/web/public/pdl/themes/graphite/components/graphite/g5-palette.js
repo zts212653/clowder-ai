@@ -4,7 +4,7 @@
    theme.yaml 里把 nav.find 这个视图换成这一个组件、把弹层摆到窗口中间，见推导脚本 */
 'use strict';
 (function () {
-  const GO = [['home', 'newchat', 'workbench.route.new'], ['inbox', 'inbox', 'inbox.title'], ['works', 'works', 'home.allWorks'], ['memory', 'memory', 'common.memory'], ['settings', 'gear', 'ext.settings']];
+  const GO = [['home', 'newchat', 'workbench.route.new'], ['inbox', 'inbox', 'inbox.title'], ['works', 'works', 'home.allWorks'], ['memory', 'memory', 'common.memory'], ['settings', 'gear', 'ext.settings'], ['trash', 'delete', 'trash.title']];
   /* 侧栏里的每个对话，带上它所在的项目：按项目分组时分组的键是 proj:<路径>，取路径最后一段；别的分组方式下不知道项目，就不写。
      没有项目的对话也成一组（proj:default），default 是宿主内部的叫法，同样不写 */
   function threads() {
@@ -29,7 +29,7 @@
     const go = GO.map(function (x) { return { ref: x[0], icon: x[1], label: tc(x[2]) }; }).filter(function (x) { return !q || x.label.toLowerCase().indexOf(q) >= 0; });
     const rows = found.map(function (t) { return item('thread', { id: t.id }, '', t.title, [t.project, t.time ? FORMATS.ago(t.time) : ''].filter(Boolean).join(' · ')); }).join('') +
       (found.length && go.length ? '<div class="g-pal-sep"></div>' : '') +
-      go.map(function (x) { return x.ref === 'home' && typeof A.newConversation === 'function' ? item('newConversation', {}, icon(x.icon), x.label, '') : item('open', { ref: x.ref }, icon(x.icon), x.label, ''); }).join('') +
+      go.map(function (x) { return x.ref === 'home' && typeof A.newConversation === 'function' ? item('newConversation', {}, icon(x.icon), x.label, '') : item('open', x.ref === 'trash' ? { page: 'trash' } : { ref: x.ref }, icon(x.icon), x.label, ''); }).join('') +
       (vm.matches ? '<div class="g-pal-sep"></div>' + item('cafeSearchOrg', {}, '', tc('search.scope.orgLabel', vm.matches), '') : '');
     const find = tc('graphite.palette.find');
     return '<div role="dialog" class="g-pal" aria-label="' + h(tc('common.search')) + '"><div class="g-pal-in">' + icon('search') +
