@@ -144,6 +144,9 @@ for (const rejectArchive of [false, true]) {
       catalog,
       bundledDefaults: [entry],
       bundledLocalArchiveMigrations: new Set([pluginId]),
+      // This restart scenario admits no remote first-install selection; without the stub the
+      // production default would fetch the published selection inside a distributable lane.
+      loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
       onFailure: (id, error) => failures.push([id, error]),
     });
     const read = (label) => runtime.inventoryStore.read.instances.get(installed.get(label));
