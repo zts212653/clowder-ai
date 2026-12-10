@@ -3,16 +3,16 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createHostOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/host-official-catalog.js';
 import {
   parseInitialPluginSelection,
   prepareInitialPluginInstallation,
 } from '../../../dist/domains/plugin/manager/initial-plugin-installation.js';
-import { createHostOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/host-official-catalog.js';
-import { projectPluginManagerCatalogCandidate } from '../../../dist/domains/plugin/manager/plugin-manager-projection.js';
 import {
   loadMachinePluginCatalog,
   MachineOfficialPluginCatalog,
 } from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
+import { projectPluginManagerCatalogCandidate } from '../../../dist/domains/plugin/manager/plugin-manager-projection.js';
 
 const pluginId = 'test.platform-plugin';
 const selection = { schemaVersion: 1, plugins: [{ pluginId, enabled: true, platforms: ['darwin'] }] };

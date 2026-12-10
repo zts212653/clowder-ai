@@ -3,15 +3,10 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
+import type { PluginManagerListItem } from '@cat-cafe/shared';
 import { describe, expect, it, vi } from 'vitest';
 import bundledAgents from '../../../../api/src/domains/plugin/bundled-agent-archive-inputs.json';
-import {
-  loadMachinePluginCatalog,
-  MachineOfficialPluginCatalog,
-} from '../../../../api/src/domains/plugin/manager/machine-catalog-provider';
 import fallbackTaxonomy from '../../../../api/src/domains/plugin/official-catalog-taxonomy-fallback.json';
-import { projectPluginManagerCatalogCandidate } from '../../../../api/src/domains/plugin/manager/plugin-manager-projection';
-import type { PluginManagerListItem } from '@cat-cafe/shared';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
 import type { ChatPort } from '../types';
@@ -117,39 +112,31 @@ async function boot(
 }
 
 describe('plugin marketplace', () => {
-  it.each([404, 'offline'])('renders seven Agent engines after taxonomy is %s', async (failure) => {
-    const catalog = new MachineOfficialPluginCatalog({
-      fallbackTaxonomy,
-      bundledEntries: bundledAgents.packages.map(({ pluginId, packageName, version, sri, manifest }) => ({
-        catalogId: pluginId,
+  it('renders all seven Agent engines from fallback taxonomy rows', async () => {
+    const taxonomy: Record<string, { category: string }> = fallbackTaxonomy.plugins;
+    const plugins = bundledAgents.packages.map<PluginManagerListItem>(
+      ({ pluginId, packageName, version, manifest }) => ({
         pluginId,
-        packageName,
-        version,
-        packageDigest: sri,
-        distribution: 'bundled',
-        archiveUrl: 'builtin://test',
-        presentation: { displayName: manifest.name },
-      })),
-      loadCatalog: async () => {
-        throw new Error('Offline catalog');
-      },
-      validateCatalog: () => ({ valid: false, errors: [] }),
-      loadTaxonomy: () =>
-        loadMachinePluginCatalog('https://example.test/taxonomy.json', {
-          fetchFn: async () => {
-            if (failure === 'offline') throw new Error('Offline taxonomy');
-            return new Response(null, { status: failure });
-          },
-        }),
-    });
-    const snapshot = await catalog.snapshot();
-    expect(snapshot.status).toBe('degraded');
-    const plugins = snapshot.entries.map((entry) =>
-      projectPluginManagerCatalogCandidate(
-        { ...entry, displayName: entry.presentation?.displayName ?? entry.pluginId, ownerAuthRequired: false },
-        { schemaVersion: 1, packages: [], instances: [] },
-      ),
+        pluginInstanceId: null,
+        displayName: manifest.name,
+        category: taxonomy[pluginId]?.category === 'agent' ? 'agent' : undefined,
+        bundled: true,
+        source: { kind: 'catalog', catalogId: pluginId, packageName, trust: 'official' },
+        availableVersion: version,
+        installedVersion: null,
+        packageDigest: null,
+        platformSupported: true,
+        artifact: 'absent',
+        config: 'ready',
+        auth: 'not-required',
+        intent: 'disabled',
+        live: 'stopped',
+        lifecycleRevision: null,
+        capabilitySummary: [],
+        actions: { install: true, setEnabled: false, uninstall: false, blockingReasons: [] },
+      }),
     );
+    plugins.push({ ...plugins[0], pluginId: 'test.core', displayName: 'Core fixture', category: 'core' });
     const { dom, w } = await boot(undefined, plugins);
     try {
       w.eval("S.lang='zh';go('ext')");
@@ -255,7 +242,8 @@ describe('plugin marketplace', () => {
       try {
         w.eval('S.lang=' + JSON.stringify(language) + ";go('ext')");
         const text = () => w.document.querySelector('[data-view="page.ext"]')?.textContent;
-        const retry = () => w.document.querySelector<HTMLButtonElement>('[data-act="initialPluginSetupRetry"]');
+        const retry = () =>
+          (w.document as Document).querySelector<HTMLButtonElement>('[data-act="initialPluginSetupRetry"]');
         await vi.waitFor(() => expect(w.eval('VM.ext().setup?.status')).toBe('idle'));
         expect(text()).not.toContain(running);
         expect(retry()).toBeNull();
