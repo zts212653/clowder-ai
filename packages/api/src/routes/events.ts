@@ -75,6 +75,7 @@ function getMagicWordMeanings(): MagicWordMeaning[] {
 
 /** Query params — z.coerce handles GET string → number; enums reuse shared arrays. */
 const listSchema = z.object({
+  preview: z.enum(['true', 'false']).optional(),
   trigger: z.enum(EVENT_TRIGGERS).optional(),
   cat: z.string().min(1).optional(),
   type: z.string().min(1).optional(),
@@ -224,9 +225,10 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
 
     // Owner scope is server-enforced (cloud-review P1): callers only ever see their own
     // events; `ownerUserId` is appended LAST so a client-supplied value can't widen it.
-    const limit = parsed.data.limit ?? 50;
-    const offset = parsed.data.offset ?? 0;
-    const filter = { ...parsed.data, limit: limit + 1, offset, ownerUserId: owner } satisfies EventMemoryFilter;
+    const { preview, ...query } = parsed.data;
+    const limit = query.limit ?? 50;
+    const offset = query.offset ?? 0;
+    const filter = { ...query, limit: limit + 1, offset, ownerUserId: owner } satisfies EventMemoryFilter;
     const window = await opts.eventMemoryStore.listEvents(filter);
     const counts = opts.correctionProposalStore
       ? await opts.correctionProposalStore.countActionableForEvents(
@@ -241,6 +243,25 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       counts,
       request.callbackPrincipal ? EVENT_RESPONSE_MAX_CHARS - 400 : EVENT_RESPONSE_MAX_CHARS,
     );
+    if (preview === 'true' && resolveSessionUserId(request) && sourceReaders) {
+      reply.header('Cache-Control', 'private, no-store');
+      const sources = await Promise.allSettled(
+        page.events.map((event) => readEventMemorySource(event, owner, sourceReaders)),
+      );
+      return finishEventRead(
+        request,
+        reply,
+        opts.readEvidenceDb,
+        {
+          ...page,
+          events: page.events.map((event, i) => ({
+            ...event,
+            ...(sources[i].status === 'fulfilled' ? { preview: { sources: sources[i].value } } : {}),
+          })),
+        },
+        page.events,
+      );
+    }
     return finishEventRead(request, reply, opts.readEvidenceDb, page, page.events);
   });
 

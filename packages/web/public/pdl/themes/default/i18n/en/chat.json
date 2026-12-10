@@ -592,6 +592,64 @@
       "confirmTitle": "Confirm person memory action",
       "withdrawConfirm": "Stop processing and clear this deferred note. The original conversation is retained.",
       "forgetConfirm": "Permanently forget this content. This cannot be undone. The original conversation is retained."
+    },
+    "personEmpty": "People you know outside the cat family appear here. Cats propose clues from conversations; you approve what is kept.",
+    "eventEmpty": "Correction events keep the surrounding context. A correction keyword triggers automatic capture.",
+    "noMatchingEntries": "No memories match this search.",
+    "card": {
+      "layer": {
+        "capsule": "Opening summary",
+        "corpus": "Shared background and facts",
+        "primer": "Personal agreements"
+      },
+      "dimension": {
+        "relationship-stance": "Relationship stance",
+        "cognitive-honesty": "Intellectual honesty",
+        "architecture-aesthetics": "Architecture aesthetics",
+        "visual-quality": "Visual quality",
+        "authentic-expression": "Authentic expression",
+        "system-philosophy": "System philosophy",
+        "creative-craft": "Creative craft",
+        "design": "Design",
+        "ui": "Interface",
+        "writing": "Writing",
+        "engineering": "Engineering",
+        "workflow": "Collaboration",
+        "architecture": "Architecture",
+        "other": "Other"
+      },
+      "entityType": {
+        "person": "Person",
+        "cat": "Cat",
+        "feature": "Feature",
+        "concept": "Concept",
+        "external": "External"
+      },
+      "stance": {
+        "endorsed": "Endorsed",
+        "rejected": "Rejected",
+        "critique_target": "Subject of critique",
+        "deliverable_only": "For this deliverable"
+      },
+      "personal": "Personal agreements",
+      "shared": "Shared with all cats",
+      "readCount": "{0} recorded reads",
+      "searchHits": "{0} search hits",
+      "provenanceCount": "{0} sources",
+      "claimCount": "{0} updates",
+      "interactionCount": "{0} interactions",
+      "retired": "Archived",
+      "correction": "Correction context",
+      "configured": "Set",
+      "unset": "Not set",
+      "viewDetails": "View content and sources",
+      "sourcesChanged": "Sources updated",
+      "entryCount": "{0} entries",
+      "relatedMatters": "From this conversation",
+      "recentMatters": "Recently updated elsewhere",
+      "newMatter": "New matter",
+      "personEmptyTitle": "No people recorded yet",
+      "eventEmptyTitle": "No correction events yet"
     }
   },
   "chatMessage": {

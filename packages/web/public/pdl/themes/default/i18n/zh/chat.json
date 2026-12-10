@@ -912,6 +912,64 @@
       "confirmTitle": "确认人物记忆操作",
       "withdrawConfirm": "停止整理并清空这条暂存线索。原始对话保留。",
       "forgetConfirm": "永久遗忘这条内容，不能撤销。原始对话保留。"
+    },
+    "personEmpty": "这里记住你生活中的第三方熟人。猫会从对话里提议人物线索，经你批准后收录。",
+    "eventEmpty": "这里保留纠偏发生时的现场。你发出纠偏词后，系统会自动提取记录。",
+    "noMatchingEntries": "没有找到匹配的记忆。",
+    "card": {
+      "layer": {
+        "capsule": "开场摘要",
+        "corpus": "共同背景与事实",
+        "primer": "专属相处约定"
+      },
+      "dimension": {
+        "relationship-stance": "关系姿态",
+        "cognitive-honesty": "认知诚实",
+        "architecture-aesthetics": "架构审美",
+        "visual-quality": "视觉品质",
+        "authentic-expression": "表达真实",
+        "system-philosophy": "系统哲学",
+        "creative-craft": "创作手法",
+        "design": "设计",
+        "ui": "界面",
+        "writing": "表达",
+        "engineering": "工程",
+        "workflow": "协作",
+        "architecture": "架构",
+        "other": "其他"
+      },
+      "entityType": {
+        "person": "人物",
+        "cat": "猫猫",
+        "feature": "功能",
+        "concept": "概念",
+        "external": "外部事物"
+      },
+      "stance": {
+        "endorsed": "认可",
+        "rejected": "不认可",
+        "critique_target": "讨论与审视对象",
+        "deliverable_only": "仅用于本次交付"
+      },
+      "personal": "专属约定",
+      "shared": "全猫共享",
+      "readCount": "已记录读取 {0} 次",
+      "searchHits": "检索命中 {0} 次",
+      "provenanceCount": "{0} 个出处",
+      "claimCount": "{0} 条近况",
+      "interactionCount": "{0} 次互动",
+      "retired": "已归档",
+      "correction": "纠偏现场",
+      "configured": "已设置",
+      "unset": "未设置",
+      "viewDetails": "查看内容与出处",
+      "sourcesChanged": "来源有更新",
+      "entryCount": "{0} 条记录",
+      "relatedMatters": "与当前对话相关",
+      "recentMatters": "其他对话近期更新",
+      "newMatter": "新建事情",
+      "personEmptyTitle": "还没有人物线索",
+      "eventEmptyTitle": "还没有纠偏事件"
     }
   },
   "chatMessage": {

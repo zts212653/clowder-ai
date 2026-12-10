@@ -1854,6 +1854,65 @@
       : raw.detail && raw.detail.family === selected.family && raw.detail.id === selected.id;
   }
   globalThis.memorySelectionMatches = memorySelectionMatches;
+  // Read-only list projection. Navigation still belongs to the existing owner actions.
+  function memoryCard(family, r) {
+    const card = { label: '', body: '', sections: [], quotes: [], tags: [], meta: '', sources: [] };
+    let title = r.title;
+    const meta = [];
+    if (family === 'profile') {
+      card.title = tc('memoryOwners.card.layer', r.layer);
+      card.label =
+        r.layer === 'primer' ? r.relationshipKey || tc('memoryOwners.card.personal') : tc('memoryOwners.card.shared');
+      const body = splitProfileBody(r.content || '').body;
+      let section = { title: '', body: '' };
+      for (const line of body.split(/\r?\n/)) {
+        if (/^#{1,6}\s+/.test(line)) {
+          if (section.title || section.body.trim()) card.sections.push({ ...section, body: section.body.trim() });
+          section = { title: line.replace(/^#{1,6}\s+/, ''), body: '' };
+        } else section.body += line + '\n';
+      }
+      if (section.title || section.body.trim()) card.sections.push({ ...section, body: section.body.trim() });
+      card.sections = card.sections
+        .slice(0, 3)
+        .map((x) => ({ title: x.title, body: x.body.length > 700 ? x.body.slice(0, 700) + '…' : x.body }));
+      if (Number.isSafeInteger(r.preview?.readCount)) meta.push(tc('memoryOwners.card.readCount', r.preview.readCount));
+    } else if (family === 'taste') {
+      title = r.takeaway || r.title;
+      card.label = tc('memoryOwners.card.dimension', r.dimension || 'other');
+      card.body = r.scene || '';
+      card.quotes = (r.quotes || []).slice(0, 3).map((text) => ({ text }));
+      const hits = r.recall?.search?.hits;
+      if (Number.isSafeInteger(hits)) meta.push(tc('memoryOwners.card.searchHits', hits));
+    } else if (family === 'entity') {
+      title = r.canonicalName;
+      card.label = tc('memoryOwners.card.entityType', r.entityType);
+      card.tags = (r.aliases || []).map((label) => ({ label }));
+      card.body = !r.stance || r.stance === 'unknown' ? '' : tc('memoryOwners.card.stance', r.stance);
+      if (r.provenanceCount) meta.push(tc('memoryOwners.card.provenanceCount', r.provenanceCount));
+    } else if (family === 'event') {
+      card.label = r.type || tc('memoryOwners.category.event');
+      title = r.summary ?? r.type;
+      card.title = tc('memoryOwners.card.correction');
+      card.body = (r.summary || '').slice(0, 200) + ((r.summary || '').length > 200 ? '…' : '');
+      card.cat = r.cat || null;
+    } else if (family === 'person') {
+      title = r.displayName;
+      card.label = tc('memoryOwners.category.person');
+      card.tags = (r.aliases || []).map((label) => ({ label }));
+      meta.push(
+        tc('memoryOwners.card.claimCount', r.currentClaimCount || 0),
+        tc('memoryOwners.card.interactionCount', r.activeInteractionCount || 0),
+      );
+    }
+    if (!card.title) card.title = title;
+    card.sources = (r.preview?.sources?.sources || [])
+      .filter((x) => x.canOpen && x.threadId && x.messageId)
+      .map((x) => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
+    if (r.status === 'retired') meta.push(tc('memoryOwners.card.retired'));
+    card.meta = meta.join(' · ');
+    card.time = family === 'event' ? r.timestamp : r.updatedAt || r.when || null;
+    return { title, card };
+  }
   function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {
     const m = CS.m,
       cat = !browsing && raw.detail ? raw.detail.family : Object.hasOwn(raw.reads, m.cat) ? m.cat : 'person',
@@ -2018,23 +2077,41 @@
         ];
       }),
     );
+    const counts = Object.fromEntries(
+      Object.keys(paths).map((family) => {
+        const read = raw.reads[family];
+        if (!read?.data || read.error || read.loading) return [family, null];
+        const n = (read.data.entries ?? read.data.events ?? []).length;
+        return [family, read.data.meta?.hasMore ? String(n) + '+' : n];
+      }),
+    );
+    counts.matters = typeof matterDirectoryCount === 'function' ? matterDirectoryCount() : null;
     const browse = {
       cat: cat,
       tasteUnpublished: cat === 'taste' && page?.publicationStatus === 'not_published' && entries.length === 0,
+      emptyCard:
+        (cat === 'person' || cat === 'event') &&
+        !m.q &&
+        page &&
+        !read.loading &&
+        !read.error &&
+        !entries.length &&
+        !page.meta?.hasMore
+          ? {
+              title: tc('memoryOwners.card.' + cat + 'EmptyTitle'),
+              body: tc('memoryOwners.' + cat + 'Empty'),
+            }
+          : null,
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:
         selected && !matches ? (raw.error ? 'error' : 'loading') : read.error ? 'error' : read.loading ? 'loading' : '',
-      cats: Object.keys(paths).map((v) => {
-        const part = raw.reads[v];
-        return {
-          v,
-          active: cat === v,
-          count: part?.error || part?.loading ? undefined : (part?.data?.entries ?? part?.data?.events ?? []).length,
-        };
-      }),
+      cats: Object.keys(paths).map((v) => ({
+        v,
+        active: cat === v,
+        count: counts[v],
+      })),
       items: (selected && !matches ? [] : entries)
-        .filter((r) => !m.q || JSON.stringify(r).toLowerCase().includes(m.q.toLowerCase()))
         .sort((a, b) =>
           cat === 'taste' && m.sort === 'hits' ? (b.recall?.search?.hits ?? 0) - (a.recall?.search?.hits ?? 0) : 0,
         )
@@ -2044,12 +2121,37 @@
           selected: !!d && d.family === cat && d.id === (r.personId ?? r.eventId ?? r.id),
           owner: true,
           key: r.personId ?? r.eventId ?? r.id,
-          title: r.displayName ?? r.canonicalName ?? r.title ?? r.summary ?? r.type,
+          ...memoryCard(cat, r),
           state: r.status,
           hits: r.recall?.search?.hits,
           act: 'memOpen',
           args: { family: cat, id: r.personId ?? r.eventId ?? r.id, revision: r.revision },
-        })),
+        }))
+        .filter(
+          (row) =>
+            !m.q ||
+            [
+              row.title,
+              row.card.title,
+              row.card.label,
+              row.card.body,
+              row.card.meta,
+              ...row.card.sections.flatMap((section) => [section.title, section.body]),
+              ...row.card.quotes.map((quote) => quote.text),
+              ...row.card.tags.map((tag) => tag.label),
+            ]
+              .join('\n')
+              .toLowerCase()
+              .includes(m.q.toLowerCase()),
+        ),
+      profileLayers:
+        cat === 'profile' && page
+          ? ['capsule', 'corpus', 'primer'].map((layer) => ({
+              layer,
+              title: tc('memoryOwners.card.layer', layer),
+              configured: entries.some((r) => r.layer === layer),
+            }))
+          : [],
       more: !!page?.meta?.hasMore,
       allLoaded: !page?.meta?.hasMore,
       limitPath: 'cs.m.limits.' + cat,
@@ -2066,8 +2168,13 @@
       cafeMemory: {
         navHidden: !!CS.navHidden,
         q: m.q,
+        matterQuery: m.matterQuery || '',
+        counts,
         hubTab: m.hubTab,
-        deferred: !selected && view === 'all' && m.cat === 'person' ? raw.deferred : null,
+        deferred:
+          !selected && view === 'all' && m.cat === 'person' && (raw.deferred?.entries?.length || raw.deferred?.load)
+            ? raw.deferred
+            : null,
         personMaintenance: raw.personMaintenance,
         people: pages.person,
         profiles: { ...pages.profile, selected: d?.family === 'profile' ? d.id : null },

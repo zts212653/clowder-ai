@@ -108,7 +108,7 @@ function useMemoryPages(family: 'person' | 'event', limit: number, needed: boole
         entries: Entry[] = [];
       do {
         const raw = await request<unknown>(
-          `${paths[family]}?${new URLSearchParams({ limit: '20', offset: String(offset) })}`,
+          `${paths[family]}?${new URLSearchParams({ limit: '20', offset: String(offset), ...(family === 'event' ? { preview: 'true' } : {}) })}`,
           { signal: abort.signal },
           { afterCurrentGet: attempt > 0 },
         );
@@ -269,7 +269,7 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
   const pending = useRef<{ signature: string; requestId: string }>();
   const people = useMemoryPages('person', ui.current.limits.person, needed('reads.person'));
   const profiles = useMemoryRead(
-    `${paths.profile}?limit=${ui.current.limits.profile}&offset=0`,
+    `${paths.profile}?limit=${ui.current.limits.profile}&offset=0&preview=true`,
     isProfileBrowse,
     needed('reads.profile'),
   );
