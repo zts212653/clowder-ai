@@ -153,15 +153,31 @@
 .g-shell .chat-head .chat-title { font-size: var(--fs-l); font-weight: 500; }
 /* 侧栏底：一排猫，同一行的右端是进设置的齿轮（都是 g1-crew.js 画进页脚的）。齿轮是组件库的小图标按钮，
    和这一栏顶上的搜索同一种、同一条右边线；它一直在——进设置只有这一个看得见的入口。
-   猫一只一格（28 见方：22 的头像，外面隔 1.5 是一圈猫粮，见 g5-bowl.css），格与格隔 3，不叠：六格正好排到齿轮前面。
-   第一格的环贴着这一栏的左边线（16）；收起来的那几只是同样大的一格「+N」 */
+   猫叠着站一排（g1-crew.js）：每只是摆在这一排左上角的一个 22 的圆，位置全靠位移——第 i 只在 i × 间距。
+   间距跟着这一排的宽度走（这一排是个尺寸容器）：放得下就是 18（压住 4），放不下就均匀挤紧，所以不用按宽度收起来。
+   第一只的左边贴着这一栏的左边线（16）。后一只压着前一只；被指到的那只（data-on）放大、浮到最上面，
+   它前面的往左让 6、后面的往右让 6，它自己不挪。放大和让开用同一条略带回弹的弹簧（--g-spring，阻尼比 0.8、过冲约 1.5%，
+   不认 linear() 的浏览器退回一条缓出曲线）；放下的时候层级是慢慢降回去的，所以刚放下的那只不会一下子钻到邻居下面。
+   指得到的只有头像本身（外面这层不接指针）：看得见哪只的脸，指到的就是哪只 */
+.g-shell { --g-spring: cubic-bezier(.2, .8, .2, 1); }
+@supports (transition-timing-function: linear(0, 1)) {
+  .g-shell { --g-spring: linear(0, 0.048, 0.16, 0.299, 0.442, 0.574, 0.688, 0.782, 0.856, 0.911, 0.951, 0.979, 0.997, 1.007, 1.013, 1.015, 1.015, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1, 1, 1, 1, 1); }
+}
 .g-shell .nav-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 10px 16px; }
-.g-shell .nav-foot > .g-crew { display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-inline-size: 0; }
-.g-shell .g-cat { position: relative; flex: none; display: grid; place-items: center; inline-size: 28px; block-size: 28px; }
-.g-shell .g-cat > .avatar { flex: none; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; }
-.g-shell .g-more { padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--fg-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
-.g-shell .g-more:hover { background: var(--bg-hover); color: var(--fg-strong); }
-.g-shell .g-more:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+.g-shell .nav-foot > .g-crew { position: relative; flex: 1 1 0; min-inline-size: 0; block-size: 28px; container-type: inline-size; anchor-name: --g-crew; }
+.g-shell .g-cat {
+  --g-p: min(18px, calc((100cqi - 22px) / max(1, var(--n) - 1)));
+  position: absolute; inset: 3px auto auto 0; inline-size: 22px; block-size: 22px; pointer-events: none;
+  translate: calc(var(--i) * var(--g-p) + var(--g-dx, 0px)) 0; scale: var(--g-s, 1); z-index: calc(var(--i) + 1);
+  transition: translate var(--dur-slow) var(--g-spring), scale var(--dur-slow) var(--g-spring), z-index var(--g-tz, var(--dur-med)) linear;
+}
+.g-shell .g-cat > .avatar { position: absolute; inset: 0; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; pointer-events: auto; }
+.g-shell .g-cat[data-on] { --g-s: 1.18; --g-tz: 0s; z-index: 100; }
+.g-shell .g-cat[data-on] ~ .g-cat { --g-dx: 6px; }
+.g-shell .g-cat:has(~ .g-cat[data-on]) { --g-dx: -6px; }
+.g-shell .g-more { display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--bg-nav); box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 1.5px var(--line-strong); color: var(--fg-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
+.g-shell .g-more:hover { color: var(--fg-strong); }
+.g-shell .g-more:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 2px var(--focus); }
 .g-shell .nav-foot > .btn { flex: none; }
 /* 插件入口的读取状态（「正在读取插件入口…」、读取失败和重试）：浮在那排猫的正上方、压在列表尾巴上，不占位——
    它来、它走，栏里别的东西都不动。宿主画在标题下面占一行的那一条藏掉，这里的是 g1-crew.js 照宿主的画法放进页脚的那一份。
