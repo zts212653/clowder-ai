@@ -171,6 +171,7 @@ import {
   recheckProposal,
   requestProposalRevision,
 } from './proposal-models';
+import { withQuery } from './request-path';
 import { mountChat } from './runtime';
 import {
   type QuestionBinding,
@@ -2561,15 +2562,11 @@ function ChatBinding({
             ? path.endsWith('/index')
               ? readPluginIndex(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length, -'/index'.length)))
               : readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
-            : request(
-                path + (params ? `?${new URLSearchParams(params)}` : ''),
-                options?.signal ? { signal: options.signal } : undefined,
-                options,
-              ),
+            : request(withQuery(path, params), options?.signal ? { signal: options.signal } : undefined, options),
       post: (path, params, body) => {
         const { method = 'POST', ...query } = params;
         return request(
-          path + (Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''),
+          withQuery(path, query),
           {
             method,
             headers: body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
