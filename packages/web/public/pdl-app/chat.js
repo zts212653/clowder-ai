@@ -1483,6 +1483,10 @@ window.clowderChat = {
       if (['org', 'tags', 'classify'].indexOf(d.v) >= 0) return sidebarModalOpen(d);
       if (MODALS[d.v]) {
         CS.modal = { kind: d.v, id: d.id };
+        if (d.v === 'ibBulk') {
+          CS.modal.res = d.res;
+          CS.modal.retry = d.retry;
+        }
         const initialized = MODAL_INIT[d.v] ? MODAL_INIT[d.v](CS.modal) : undefined;
         render(true);
         return initialized;

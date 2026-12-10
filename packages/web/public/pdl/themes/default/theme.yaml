@@ -1499,7 +1499,7 @@ pdl:
               res: reject
           args:
             id: id
-          need: canDecide
+          need: canReject
         - id: ib.accept
           scope: row
           move: cafe.inbox.decide
@@ -11421,6 +11421,14 @@ pdl:
           title: t:inbox.title
           actions:
             - type: button
+              label:
+                of: $.bulk.active
+                map:
+                  "true": t:common.done
+                  _: t:inbox.bulk.open
+              act: cafeIbBulkToggle
+              disabled: $.bulk.busy
+            - type: button
               label: t:inbox.viewSchedule
               act: wsTool
               args:
@@ -11451,6 +11459,91 @@ pdl:
                     v: ibIgnore
                   disabled: $.displayOnly
           close: inbox
+        - type: toolbar
+          when: $.bulk.active
+          items:
+            - type: text
+              text:
+                t: inbox.bulk.selected
+                args:
+                  - $.bulk.pickedCount
+            - type: button
+              label: t:inbox.bulk.all
+              act: cafeIbBulkPick
+              args:
+                kind: all
+              disabled: $.bulk.disabled
+            - type: button
+              label: t:inbox.bulk.types.taste
+              act: cafeIbBulkPick
+              args:
+                kind: taste
+              disabled: $.bulk.disabled
+            - type: button
+              label: t:inbox.bulk.types.profile
+              act: cafeIbBulkPick
+              args:
+                kind: profile
+              disabled: $.bulk.disabled
+            - type: button
+              label: t:inbox.bulk.old
+              act: cafeIbBulkPick
+              args:
+                kind: old
+              disabled: $.bulk.disabled
+            - type: button
+              label: t:inbox.bulk.types.mention
+              act: cafeIbBulkPick
+              args:
+                kind: mention
+              disabled: $.bulk.disabled
+        - type: toolbar
+          when: $.bulk.active
+          items:
+            - type: button
+              primary: true
+              label: t:inbox.bulk.clear
+              act: modal
+              args:
+                v: ibBulk
+                res: reject
+              disabled: $.bulk.rejectDisabled
+            - type: button
+              label: t:inbox.bulk.approve
+              act: modal
+              args:
+                v: ibBulk
+                res: accept
+              disabled: $.bulk.approveDisabled
+            - type: status
+              text: t:inbox.bulk.originOnly
+              when: $.bulk.needsOrigin
+            - type: status
+              text: t:inbox.bulk.running
+              when: $.bulk.busy
+        - type: toolbar
+          when: $.bulk.results
+          items:
+            - type: text
+              text:
+                t: inbox.bulk.result
+                args:
+                  - $.bulk.succeeded
+                  - $.bulk.failed
+            - type: button
+              label: t:inbox.bulk.retry
+              act: modal
+              args:
+                v: ibBulk
+                retry: true
+              disabled: $.bulk.retryDisabled
+        - type: list
+          when: $.bulk.failed
+          from: $.bulk.failures
+          item:
+            title: "@title"
+            sub: "@error"
+          row: inbox.item
         - type: toolbar
           when: $.undoReceipt
           items:
@@ -11657,8 +11750,9 @@ pdl:
           items:
             - type: button
               label: t:inbox.batchReject
-              act: cafeIbBatch
+              act: modal
               args:
+                v: ibBulk
                 res: reject
               disabled: $.ap.nonePicked
             - type: button
@@ -11667,8 +11761,9 @@ pdl:
                 t: inbox.tabs.acceptLabel
                 args:
                   - $.ap.pickedCount
-              act: cafeIbBatch
+              act: modal
               args:
+                v: ibBulk
                 res: accept
               disabled: $.ap.nonePicked
         - type: toolbar
@@ -18765,6 +18860,18 @@ pdl:
           blocks:
             - type: kv
               from: "@fields"
+    modal.ibBulk:
+      title: t:inbox.bulk.confirmTitle
+      submitLabel: t:common.confirm
+      blocks:
+        - type: text
+          text: $.summary
+        - type: text
+          text: t:inbox.bulk.confirmApprove
+          when: $.approving
+        - type: text
+          text: t:inbox.bulk.confirmReject
+          when: "!$.approving"
     modal.classify:
       title: t:classify.dialog.title
       wide: true
@@ -32413,7 +32520,8 @@ pdl:
             act: pick
             args:
               path: cs.ib.apPick
-              id: "@id"
+              id: "@pickKey"
+            disabled: "@pickDisabled"
           when: "@pickable"
       title:
         - text:

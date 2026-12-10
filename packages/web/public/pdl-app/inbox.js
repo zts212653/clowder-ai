@@ -173,6 +173,7 @@ function bindInbox() {
     owner = identity && identity.ownerUserId;
     ++sequence;
     confirmed = false;
+    bulk.reset();
     chatDataRender();
     if (heldNeeded.has('inbox')) return loadDemanded();
   });
@@ -384,11 +385,14 @@ function bindInbox() {
         { expectedMessageId: current.messageId, expectedRevision: current.expectedRevision },
       );
     } else if (row && row.approval) {
-      const ok = await chatAction('inboxDecide', {
+      const args = {
         id: row.approval.proposalId,
         owner: read.identity.ownerUserId,
         res: d.res,
-      });
+      };
+      if (d.res === 'accept' && row.approval.sourceFeatureId === 'F221')
+        args.displayedDigest = row.approval.detail.decisionDigest;
+      const ok = await chatAction('inboxDecide', args);
       if (ok === false) return false;
     } else {
       if (!row) return false;
@@ -396,22 +400,22 @@ function bindInbox() {
     }
     await load();
   };
-  A.cafeIbBatch = async function (d) {
-    requireCurrent();
-    const ids = Object.keys(CS.ib.apPick).filter(function (id) {
-      return CS.ib.apPick[id];
-    });
-    for (const id of ids) {
-      if ((await A.cafeIbDone({ id: id, res: d.res })) === false) return false;
-      delete CS.ib.apPick[id];
-    }
-    render(true);
-  };
+  const bulk = bindInboxBulk({
+    read: function () { return read; },
+    confirmed: function () { return confirmed; },
+    requireCurrent: requireCurrent,
+    load: load,
+    writable: function (item) {
+      const recovery = recoveryFor(item.proposalId);
+      return !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable'));
+    },
+  });
   function mentionRow(m) {
     const c = chatRead('memberCatalog').find(function (c) {
       return c.id === m.catId;
     });
-    return {
+    const source = read && read.items.find(function (r) { return r.userMention && r.userMention.messageId === m.messageId; });
+    return bulk.decorate({
       id: m.messageId,
       who: m.catId,
       from: { kind: 'agent', catId: m.catId },
@@ -427,12 +431,12 @@ function bindInbox() {
         thread: m.threadId,
         messageId: m.messageId,
         expectedRevision: m.expectedRevision,
-        canWrite: confirmed,
+        canWrite: confirmed && !CS.ib.bulk,
       },
       writeDisabled: !confirmed,
       open: CS.ib.open === m.messageId,
       full: m.content,
-    };
+    }, source ? source.decisionRef : m.messageId);
   }
   function historyRow(m, entity) {
     return Object.assign({}, mentionRow(m), { ignored: entity === 'ibIgnored', handled: entity === 'ibBack' });
@@ -461,7 +465,7 @@ function bindInbox() {
                 card = chatRead('chatStream').items.find(function (m) {
                   return m.mid === id;
                 });
-              return {
+              return bulk.decorate({
                 id: id,
                 kind: r.runtimeInteraction ? 'ask' : 'proposal',
                 type: r.approval ? r.approval.sourceFeatureId : '',
@@ -486,8 +490,12 @@ function bindInbox() {
                   noLoc: !ref,
                   proposalId: r.approval && r.approval.proposalId,
                   canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
+                  canReject: confirmed && !CS.ib.bulk && writable && (r.approval
+                    ? r.approval.resolution === 'open' && r.approval.sourceFeatureId !== 'F306'
+                    : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
                   canDecide:
                     confirmed &&
+                    !CS.ib.bulk &&
                     writable &&
                     (r.approval
                       ? r.approval.resolution === 'open' &&
@@ -502,12 +510,13 @@ function bindInbox() {
                 },
                 act: ref ? 'msgJump' : '',
                 args: ref ? { t: ref.threadId, mid: ref.messageId } : {},
-              };
+              }, r.decisionRef);
             })
         : [],
       confirmation = function (c) {
         return {
           id: c.id,
+          pickKey: c.id,
           title: c.action.title || c.action.summary || c.action.originalText,
           from: c.from,
           timestamp: c.createdAt,
@@ -567,6 +576,7 @@ function bindInbox() {
       return {
         sub: true,
         displayOnly: !confirmed,
+        bulk: bulk.model(),
         ap: {
           tab: CS.ib.apTab,
           pendingCount: pending.length + confirmRows.length,
@@ -590,6 +600,7 @@ function bindInbox() {
       };
     return {
       displayOnly: !confirmed,
+      bulk: bulk.model(),
       ignoredCount: ignored.length,
       undoReceipt: confirmed && lastHandling && lastHandling.remaining > 0 ? lastHandling : null,
       main: {

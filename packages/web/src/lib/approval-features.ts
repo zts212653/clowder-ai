@@ -29,6 +29,11 @@ export function isApprovalItemBatchDecidable(item: ApprovalHubItem): boolean {
   );
 }
 
+/** Rejecting a whole pending proposal does not approve its unread diff or selected claims. */
+export function isApprovalItemBatchRejectable(item: ApprovalHubItem): boolean {
+  return item.resolution === 'open' && approvalFeatureMeta(item.sourceFeatureId).decisionSurface === 'approval_hub';
+}
+
 export function countApprovalFeatures(
   items?: ReadonlyArray<{ sourceFeatureId: ApprovalProducerId }>,
 ): Partial<Record<ApprovalProducerId, number>> {

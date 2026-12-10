@@ -33,6 +33,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 it('decides an inbox approval from another thread through the canonical producer writer', async () => {
+  observeApiSessionOwner('owner');
   const previous = useApprovalHubStore.getState();
   useApprovalHubStore.setState({
     items: [
@@ -65,6 +66,54 @@ it('decides an inbox approval from another thread through the canonical producer
       phase: 'response_received',
       ok: true,
     });
+  } finally {
+    useApprovalHubStore.setState(previous);
+  }
+});
+it('rejects a non-inline profile through its native writer while keeping approval disabled', async () => {
+  observeApiSessionOwner('owner');
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    items: [
+      {
+        proposalId: 'profile-cleanup',
+        sourceFeatureId: 'F231',
+        requesterCatId: 'codex',
+        ownerUserId: 'owner',
+        summary: 'Profile update',
+        detail: {},
+        navigation: anchoredApprovalNavigation('remote-thread'),
+        inlineApprovable: false,
+        resolution: 'open',
+        materialization: { state: 'not_started' },
+        createdAt: 1,
+      },
+    ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    isLoading: false,
+  });
+  vi.mocked(apiFetch).mockResolvedValue(Response.json({ proposalId: 'profile-cleanup', status: 'rejected' }));
+  try {
+    const hook = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        hook.result.current.action('inboxDecide', {
+          id: 'profile-cleanup',
+          owner: 'owner',
+          res: 'accept',
+        }),
+      ).rejects.toThrow();
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+    await act(() =>
+      hook.result.current.action('inboxDecide', {
+        id: 'profile-cleanup',
+        owner: 'owner',
+        res: 'reject',
+      }),
+    );
+    expect(apiFetch).toHaveBeenCalledWith('/api/profile-updates/profile-cleanup/reject', { method: 'POST' });
   } finally {
     useApprovalHubStore.setState(previous);
   }

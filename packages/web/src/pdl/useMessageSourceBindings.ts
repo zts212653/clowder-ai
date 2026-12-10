@@ -20,7 +20,7 @@ import { createQuoteContextAttachment } from '@/components/chat-context-referenc
 import { workspaceFileSourceFromUrl } from '@/components/content-review/file-source';
 import { recoveryPending } from '@/components/managed-job/recovery-projection';
 import { isPersonDetail, type PersonDetail } from '@/components/memory/page/people-types';
-import { isApprovalItemBatchDecidable } from '@/lib/approval-features';
+import { isApprovalItemBatchDecidable, isApprovalItemBatchRejectable } from '@/lib/approval-features';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { useChatStore } from '@/stores/chatStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
@@ -497,10 +497,18 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
         return true;
       }
       if (name !== 'inboxDecide') return false;
+      const identity = apiSessionIdentity.getSnapshot();
+      if (identity.ownerUserId !== args.owner || (args.res !== 'accept' && args.res !== 'reject'))
+        throw new Error('请重新读取提议');
       await useApprovalHubStore.getState().ensurePending(args.owner);
       const store = useApprovalHubStore.getState(),
         item = store.items.find((item) => item.proposalId === args.id);
-      if (!item || item.ownerUserId !== args.owner || !isApprovalItemBatchDecidable(item))
+      if (
+        apiSessionIdentity.getSnapshot() !== identity ||
+        !item ||
+        item.ownerUserId !== args.owner ||
+        !(args.res === 'accept' ? isApprovalItemBatchDecidable(item) : isApprovalItemBatchRejectable(item))
+      )
         throw new Error('请重新读取提议');
       if (item.sourceFeatureId === 'F128') {
         if (item.navigation.state !== 'anchored' || item.ownerUserId !== apiSessionIdentity.getSnapshot().ownerUserId)
@@ -528,11 +536,7 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
         await decideProposal(binding, args.res === 'accept' ? 'approve' : 'reject');
         return true;
       }
-      if (args.res === 'accept')
-        await store.approveProposal(
-          args.id,
-          typeof item.detail.decisionDigest === 'string' ? item.detail.decisionDigest : undefined,
-        );
+      if (args.res === 'accept') await store.approveProposal(args.id, args.displayedDigest);
       else await store.rejectProposal(args.id);
       const attempt = useApprovalHubStore.getState().decisionAttempts[args.id]?.state;
       if (attempt?.phase !== 'response_received' || !attempt.ok)
