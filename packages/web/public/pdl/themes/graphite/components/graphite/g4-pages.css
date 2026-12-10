@@ -9,10 +9,11 @@
    「最近的作品」不在这一页出现（侧栏里「全部作品」就在手边） */
 .g-shell [data-view="cafe.home"] .vw-hero { box-sizing: border-box; min-height: calc(100dvh - var(--row-h)); justify-content: safe flex-end; padding-top: var(--sp-xl); padding-bottom: calc(50dvh - 56px); }
 .g-shell [data-view="cafe.home"] [data-view="works.recent"] { display: none; }
-/* 对话名：平时不占地方，点进输入框（或者已经填了名字）才在消息上面出现 */
-.g-shell .vw-hero .composer .toolbar:has(.input-title) { height: 0; min-height: 0; overflow: hidden; opacity: 0; transition: height var(--dur-fast), opacity var(--dur-fast); }
-.g-shell .vw-hero .composer:focus-within .toolbar:has(.input-title),
-.g-shell .vw-hero .composer .toolbar:has(.input-title:not(:placeholder-shown)) { height: 34px; opacity: 1; }
+/* 对话名：这一页不问名字。发出第一条消息时后端按内容起一个，进了对话点顶栏的标题随时能改。
+   默认主题在消息上面常放着一个「对话名」输入框；石墨不画它——点进输入框时也不冒出来，输入框的大小不因为点了一下就变。
+   只有草稿里已经带着名字（以前填过、还没发出去）时才显示：会被用上的名字不能藏着 */
+.g-shell .vw-hero .composer .toolbar:has(.input-title) { height: 34px; min-height: 0; }
+.g-shell .vw-hero .composer .toolbar:has(.input-title:placeholder-shown) { display: none; }
 .g-shell .vw-hero .composer .input-title { height: 34px; padding: 10px 4px 0; font-size: var(--fs-l); font-weight: 500; }
 .g-shell .vw-hero .composer .ta-wrap { min-height: 64px; }
 /* 输入框下面的两个入口（协作引导、接上已有会话）：居中的一行灰字，不带图标，指到才亮 */
