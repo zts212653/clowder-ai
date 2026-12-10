@@ -29637,6 +29637,12 @@ pdl:
             args:
               - $.warn
         - type: list
+          id: exec-recent
+          label: t:wsExec.recentRuns
+          from: $.recent
+          row: exec.run
+          when: $.browse
+        - type: list
           id: exec
           from: $.now
           item:
@@ -34992,6 +34998,8 @@ pdl:
     exec.run:
       layout: line
       key: "@key"
+      attrs:
+        data-invocation-id: "@invocationId"
       lead:
         - who: "@who"
           form: avatar
@@ -35040,6 +35048,12 @@ pdl:
               "true": false
               _: true
           when: "!@preview"
+        - t: t:common.status.running
+          when:
+            of: "@status"
+            map:
+              running: true
+              _: false
       cols:
         - v:
             - icon: wrench

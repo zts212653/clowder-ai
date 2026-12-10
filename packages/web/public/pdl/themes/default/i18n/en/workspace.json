@@ -1340,6 +1340,7 @@
   },
   "wsExec": {
     "runningSessions": "Running sessions",
+    "recentRuns": "Recent runs",
     "loadEarlier": "Load earlier runs",
     "recoveredSession": "Recovered session",
     "inputTokens": "Input {0}",

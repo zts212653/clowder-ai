@@ -1864,6 +1864,7 @@
   },
   "wsExec": {
     "runningSessions": "正在运行的会话",
+    "recentRuns": "最近运行",
     "loadEarlier": "加载更早调用",
     "recoveredSession": "恢复的会话",
     "inputTokens": "输入 {0}",

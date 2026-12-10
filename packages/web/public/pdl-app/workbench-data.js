@@ -737,6 +737,18 @@ function executionModel(query) {
           : [],
       now: members.filter((c) => c.current),
       past: members.filter((c) => !c.current),
+      // The newest runs of this conversation, running ones first, so the panel
+      // shows the current execution before any member or session is expanded.
+      recent: rows.runs
+        .map(function (r) {
+          return executionRun(r, data.messages);
+        })
+        .sort(function (a, b) {
+          return (
+            (b.status === 'running' ? 1 : 0) - (a.status === 'running' ? 1 : 0) || (b.at || 0) - (a.at || 0)
+          );
+        })
+        .slice(0, 20),
     };
   };
   if (externalDetail) {
