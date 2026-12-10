@@ -595,8 +595,7 @@ function executionModel(query) {
       running: !!live,
       hasSession: !!cur,
       sessionSeq: cur?.seq > 0 ? cur.seq : null,
-      sessionId:
-        cur?.cliSessionId && !cur.cliSessionId.startsWith('codex_legacy_history_recovery:') ? cur.cliSessionId : null,
+      sessionId: cur?.cliSessionId || null,
       session: cur
         ? { cli: cur.cliSessionId, compressed: cur.compressionCount > 0, ctxWarn: !!ctx && ctx.fillRatio >= 0.8 }
         : null,
@@ -643,7 +642,7 @@ function executionModel(query) {
             sealed: s.status === 'sealed',
             state: s.status,
             reason: s.sealReason,
-            sid: s.cliSessionId?.startsWith('codex_legacy_history_recovery:') ? null : s.cliSessionId || s.id,
+            sid: s.cliSessionId === null ? null : s.cliSessionId || s.id,
             at: s.sealedAt || s.createdAt,
             runsId: 'runs-' + s.id,
             runs: rows.runs

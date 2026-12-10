@@ -209,16 +209,29 @@ function formatRuntimeSessionSummary(metadata: RuntimeSessionMetadata): RuntimeS
   };
 }
 
-async function attachRuntimeSessionSummary<T extends SessionRecord>(
-  session: T,
+// Read compatibility for persisted recovery markers. Remove after supported legacy
+// imports normalize these markers and recovery stops writing them. Track #2127.
+// Deadline: before the Windows runtime UX Phase 3 integration PR merges.
+const LEGACY_HISTORY_RECOVERY_PREFIX = 'codex_legacy_history_recovery:';
+
+async function attachRuntimeSessionSummary(
+  session: SessionRecord,
   runtimeSessionStore?: IRuntimeSessionStore,
 ): Promise<
-  Omit<T, 'hostExecutionBoundary'> & { cacheWarmth: SessionCacheWarmth; runtimeSession?: RuntimeSessionSummary }
+  Omit<SessionRecord, 'hostExecutionBoundary' | 'cliSessionId'> & {
+    cliSessionId?: string | null;
+    cacheWarmth: SessionCacheWarmth;
+    runtimeSession?: RuntimeSessionSummary;
+  }
 > {
   const { hostExecutionBoundary: _privateBoundary, ...visibleSession } = session;
   const config = catRegistry.tryGet(session.catId)?.config;
   const publicSession = {
     ...visibleSession,
+    ...(session.cliSessionId?.startsWith(LEGACY_HISTORY_RECOVERY_PREFIX) ? { cliSessionId: null } : {}),
+    ...(session.sealReason?.startsWith(LEGACY_HISTORY_RECOVERY_PREFIX)
+      ? { sealReason: 'legacy_history_recovery' }
+      : {}),
     cacheWarmth: {
       ...projectSessionCacheWarmth(
         session,
@@ -237,12 +250,7 @@ async function attachRuntimeSessionSummary<T extends SessionRecord>(
   };
 }
 
-async function attachRuntimeSessionSummaries<T extends SessionRecord>(
-  sessions: T[],
-  runtimeSessionStore?: IRuntimeSessionStore,
-): Promise<
-  Array<Omit<T, 'hostExecutionBoundary'> & { cacheWarmth: SessionCacheWarmth; runtimeSession?: RuntimeSessionSummary }>
-> {
+async function attachRuntimeSessionSummaries(sessions: SessionRecord[], runtimeSessionStore?: IRuntimeSessionStore) {
   return Promise.all(sessions.map((session) => attachRuntimeSessionSummary(session, runtimeSessionStore)));
 }
 
@@ -638,7 +646,7 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       return unavailable();
     }
 
-    const reason = 'codex_legacy_history_recovery:' + failure.id;
+    const reason = LEGACY_HISTORY_RECOVERY_PREFIX + failure.id;
     const key = createHash('sha256')
       .update(JSON.stringify([reason, userId, threadId, catId]))
       .digest('hex');

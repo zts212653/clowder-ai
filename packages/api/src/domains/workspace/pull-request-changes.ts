@@ -1,9 +1,4 @@
-import {
-  decodePullRequestChangesTarget,
-  type PullRequestChangesData,
-  type PullRequestChangesTarget,
-  parsePullRequestChangesTarget,
-} from '@cat-cafe/shared';
+import type { PullRequestChangesData, PullRequestChangesTarget } from '@cat-cafe/shared';
 import { buildGhCliEnv } from '../../infrastructure/github/gh-cli-env.js';
 import { executeGitHubProcess } from '../../infrastructure/github/gh-process.js';
 import { classifyGhValidationFailure } from '../../infrastructure/github/github-object-validator.js';
@@ -38,15 +33,6 @@ function object(value: unknown): Record<string, unknown> {
 function sha(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value)) throw new Error('Invalid SHA');
   return value;
-}
-export function parsePullRequestChangesQuery(query: unknown): PullRequestChangesTarget | null {
-  if (typeof query !== 'string') return null;
-  if (!query.startsWith('{')) return decodePullRequestChangesTarget(query);
-  try {
-    return parsePullRequestChangesTarget(JSON.parse(query));
-  } catch {
-    return null;
-  }
 }
 
 export function repositoryFromRemote(remote: string): string | null {

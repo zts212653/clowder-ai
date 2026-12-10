@@ -67,7 +67,7 @@ A.prChangesRead = async function (d) {
   try {
     const data = await api.get(
       d.target.threadId ? '/api/workspace/chat-pull-request-changes' : '/api/workspace/pull-request-changes',
-      { target: JSON.stringify(d.target) },
+      { target: key },
     );
     if (heldNeeded.has(source) && PR_CHANGES.get(key) === state)
       Object.assign(state, {

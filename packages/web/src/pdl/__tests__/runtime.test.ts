@@ -11434,7 +11434,7 @@ it('reads PR changes for the work session once its changes view is projected', a
     await w.eval("A.workPrChanges({id:'work-one'})");
     await w.__settled();
     expect(port.get).toHaveBeenCalledWith('/api/workspace/chat-pull-request-changes', {
-      target: JSON.stringify(target),
+      target: JSON.stringify(['github-pr', 1, 'owner/repo', 7, 'worktree', 'source-thread']),
     });
     expect(w.eval('reviewsModels().work.pr')).toMatchObject({
       ref: 'owner/repo#7',

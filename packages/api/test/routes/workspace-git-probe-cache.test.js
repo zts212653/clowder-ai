@@ -88,13 +88,21 @@ test('the off-loop probe resolves worker failures and terminates a timed-out wor
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const { execWorktreeGitOffLoop } = await import('../../dist/domains/workspace/git-worktree-probe.js');
+  const { execWorktreeGitInWorker, execWorktreeGitOffLoop } = await import(
+    '../../dist/domains/workspace/git-worktree-probe.js'
+  );
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const input = { cwd: tmpdir(), args: [], env: {} };
+  assert.deepEqual(await execWorktreeGitInWorker({ ...input, deadline: 0 }), {
+    ok: false,
+    err: new Error('No time left to start worktree Git'),
+    details: {},
+  });
 
   const failed = execWorktreeGitOffLoop(input);
   const failure = new Error('worker failed');
   worker.emit('error', failure);
+  worker.emit('exit', 1);
   assert.deepEqual(await failed, { ok: false, err: failure });
   t.mock.timers.tick(10_000);
   assert.equal(worker.terminate.mock.callCount(), 0);
@@ -103,15 +111,17 @@ test('the off-loop probe resolves worker failures and terminates a timed-out wor
   worker.emit('exit', 1);
   assert.deepEqual(await exited, {
     ok: false,
-    err: new Error('Worktree Git worker exited before returning a result (1)'),
+    err: new Error('Projection worker exited without a result (1)'),
   });
   t.mock.timers.tick(10_000);
   assert.equal(worker.terminate.mock.callCount(), 0);
 
   const timedOut = execWorktreeGitOffLoop(input);
   t.mock.timers.tick(10_000);
-  assert.deepEqual(await timedOut, { ok: false, err: new Error('Worktree Git worker timed out after 10000 ms') });
+  assert.deepEqual(await timedOut, { ok: false, err: new Error('Projection worker timed out') });
   assert.equal(worker.terminate.mock.callCount(), 1);
+
+  worker.emit('exit', 1);
 
   startupFails = true;
   assert.deepEqual(await execWorktreeGitOffLoop(input), { ok: false, err: startupError });

@@ -56,8 +56,9 @@ test('explicit remote PR uses the existing diff reader only after owner/thread a
       url: `/api/workspace/chat-pull-request-changes?${query}`,
       headers: { 'x-cat-cafe-user': 'owner' },
     });
-    assert.equal(result.statusCode, 200, result.body);
-    assert.deepEqual(result.json(), response.json());
+    assert.equal(result.statusCode, 400, result.body);
+    assert.deepEqual(result.json(), { error: { code: 'invalid_target' } });
+    assert.equal(calls.length, 2);
   } finally {
     await app.close();
   }
