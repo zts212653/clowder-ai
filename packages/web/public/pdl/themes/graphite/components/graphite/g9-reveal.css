@@ -8,26 +8,24 @@
 
 @media (hover: hover) {
   /* ── 侧栏 ── */
-  /* 标题行上的「更多操作」（搜索是主操作，不藏）；分组 / 标签筛选（正在筛选时一直在；「标签」的浮层开着时也在——
-     那个浮层画在侧栏外面，入口自己不带展开的标记，所以看的是浮层在不在）；
+  /* 标题行上的「更多操作」（搜索是主操作，不藏）；
      展开着的分组的条数和箭头（折叠着的分组一直带着条数和箭头：不然看不出这一行是收起来的、里面还有东西） */
   .g-shell .nav-head > .btn:not([data-act="searchOpen"]),
-  .g-shell .cafe-navbar,
   .g-shell .nav .cafe-ghead[aria-expanded="true"] :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .nav:hover .nav-head > .btn,
   .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
-  .g-shell .nav:hover .cafe-navbar,
-  .g-shell .cafe-navbar:is(:focus-within, :has([aria-pressed="true"], [aria-expanded="true"])),
-  :root:has([data-pop="navTags"]) .g-shell .cafe-navbar,
   .g-shell .nav .cafe-ghead:is(:hover, :focus-within) :is(.c, .tw) { opacity: 1; }
   /* 常在的搜索靠边站，悬停才出的「更多操作」出在它里侧：藏着的那个留的空位并进标题后面的空白里，边上不会空一块。
      只换摆放的先后；触屏上两个都常在，照原来的顺序 */
   .g-shell .nav-head > .btn[data-act="searchOpen"] { order: 1; }
-  /* 筛选条是整行悬停才出，藏着的时候它那一行就是入口和对话列表之间的空当。空当只留 24px：比两个分组之间的间隔大一档，
-     是一段分隔，不是一个洞。里面的按钮还是 28px 高，多出来的 4px 往下探进第一个分组标题自己的留白里（碰不到字；
-     重叠的那一条归分组标题，点不串）——不往上探，「设置」那一行的底边不让它压着。出现时列表不跟着动。
-     -8px 里有 4px 是抵掉分组标题自带的上边距。触屏上筛选条常在，留白照 g2-shell.css 的 */
-  .g-shell .cafe-navbar { padding-top: 0; margin-bottom: -8px; }
+  /* 筛选条：第一项的名字（按什么分）是对话列表的标题，一直在（样子和位置见 g2-shell.css）；它的下拉箭头和同一行别的
+     （「标签」、展开 / 收起、定位）悬停侧栏才出。一直显示的时候：键盘走到这一行、正在按标签筛选、「标签」的浮层开着、
+     分法的菜单开着（两个浮层都画在侧栏外面，入口自己不带展开的标记，所以看的是浮层在不在；分法的菜单认它里面改的那个状态 cs.group）。
+     用鼠标点过之后不留着：看的是键盘的焦点（:focus-visible），不是「刚点过」 */
+  .g-shell .cafe-navbar :is(.btn, .cafe-drop > svg) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav:hover .cafe-navbar :is(.btn, .cafe-drop > svg),
+  .g-shell .cafe-navbar:has(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) :is(.btn, .cafe-drop > svg),
+  :root:has([data-pop="navTags"], [data-pop="menu"] [data-path="cs.group"]) .g-shell .cafe-navbar :is(.btn, .cafe-drop > svg) { opacity: 1; }
 
   /* ── 对话 ── */
   /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */

@@ -39,9 +39,19 @@
 /* 待办的件数是「有几件事等你」：琥珀色的小圆牌，侧栏里唯一带颜色的东西 */
 .g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: 10.5px; font-weight: 600; line-height: 1; }
 
-/* 筛选条：上面的留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧）。
-   有悬停能力的设备上它平时藏着，那一行就成了入口和对话列表之间的空当，留多大见 g9-reveal.css；这里的留白只在触屏上（它常在）生效 */
-.g-shell .cafe-navbar { padding-top: 4px; }
+/* 筛选条的第一项（按什么分：最近 / 项目 / 置顶 / 系统 / 收藏）就是对话列表的标题，一直在；同一行别的（它的下拉箭头、「标签」、
+   展开 / 收起 / 定位）悬停侧栏才出，见 g9-reveal.css。
+   - 样子照分组名：同一档字号字重、同一条左边线（20）。颜色压一档（.cafe-drop 本来的灰）：它说的是「下面按什么分」，不是又一个分组；
+   - 位置照一个分组标题：和上面的入口隔 16px（两个分组之间也是这么多），行高 30，下面 4px 接列表；
+   - 列表只有一段、而且是按分法自己排成的那一段时（最近 / 置顶 / 系统 / 收藏），那一段的标题和它是同一个词，不画。
+     标题不画就没处点开合，所以这一段总是展开的（以前在别的主题下收起过，也照样露出来）。
+     「最近」里另有置顶或对话组时是好几段，各段的标题照常 */
+.g-shell .cafe-navbar { padding-top: 16px; margin-bottom: 4px; }
+.g-shell .cafe-navbar > .cells { min-block-size: 30px; }
+.g-shell .cafe-navbar .cafe-drop { padding-inline-start: 12px; font-size: var(--fs-m); font-weight: 500; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)) > .gsec-h:has(> .cafe-ghead[data-f="sec"]) { display: none; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)):has(> .gsec-h > .cafe-ghead[data-f="sec"]) > .gsec-b > .gsec-rows { display: block; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)):has(> .gsec-h > .cafe-ghead[data-f="sec"]) > .gsec-b > .gsec-peek { display: none; }
 /* 筛选条里的「标签」。默认主题把它从下拉菜单换成了带搜索的浮层：入口成了亮字的按钮、箭头在前，浮层有半个侧栏那么宽、
    每行两行高、当前项前面打勾。石墨里它和旁边的「项目」是一对，还是下拉的样子——
    入口：灰字、字在前、小箭头在后（尺寸照 .cafe-drop）；
