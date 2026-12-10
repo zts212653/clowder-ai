@@ -83,6 +83,12 @@
 
 /* 默认主题给侧栏的滚动条一直留着位置（6px）。右边距让出这 6，行的右边线才和侧栏头、侧栏底的按钮是同一条 */
 .g-shell .nav > .nav-scroll { padding-inline-end: calc(var(--sp-s) - 6px); }
+/* 侧栏里行尾的东西只有一条右边线：离行的右边 8px（侧栏宽 240 时在 224）。入口行（「待办」的数字牌）本来就是 8；
+   对话行和分组标题照默认主题是 12，行尾的数字、箭头、悬停才出的操作都比数字牌靠里 4px。
+   行尾的数字和数字牌一样宽（16），单个数字正好落在数字牌里那个数字的正下方 */
+.g-shell .nav .cafe-trow > .lr-head,
+.g-shell .nav .cafe-ghead > .cafe-gbtn { padding-inline-end: var(--sp-s); }
+.g-shell .nav .cafe-trow .badge.count { min-width: 16px; }
 
 /* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
 .g-shell .nav .cafe-trow { border-radius: 6px; }
