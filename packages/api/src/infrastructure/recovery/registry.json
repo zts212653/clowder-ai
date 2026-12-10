@@ -301,6 +301,13 @@
       "sites": ["packages/api/src/domains/plugin/desktop-window-runtime/observer.ts#DesktopWindowObserver.start.timer"]
     },
     {
+      "id": "exempt:plugin-initial-setup",
+      "owner": "plugin-manager",
+      "state": "exempt",
+      "reason": "Three process-local retries for the current official setup attempt. Host shutdown aborts the timer and read; the installer journal remains the authority for admitted receipts and owner tombstones. No periodic historical scan.",
+      "sites": ["packages/api/src/domains/plugin/manager/initial-plugin-setup.ts#createInitialPluginSetup.start.timer"]
+    },
+    {
       "id": "exempt:domains/plugin/manager/chrome-setup/personal-chrome-setup-process.ts",
       "owner": "packages/api/src/domains/plugin/manager/chrome-setup/personal-chrome-setup-process.ts",
       "state": "exempt",
