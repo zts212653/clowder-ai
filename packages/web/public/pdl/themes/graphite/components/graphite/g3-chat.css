@@ -37,10 +37,18 @@
 .g-shell :is(.composer-wrap, .vw-hero) .composer { border: 0; border-radius: 14px; background: var(--bg-raised); box-shadow: var(--yn-composer-shadow); }
 .g-shell :is(.composer-wrap, .vw-hero) .composer:is(:focus-within, :has(textarea:focus)) { box-shadow: var(--yn-composer-shadow), 0 0 0 1px var(--line-strong); }
 .g-shell :is(.composer-wrap, .vw-hero) .composer::before { display: none; }
+/* 输入框里的字：左边和下面「添加」的加号落在一条线上（离框边 16），上边留得和左边差不多——字不贴着左上角。两处输入框一个数。
+   默认主题在「消息前面还有一行」时把上边距收成 4px；新对话页前面那一行是对话名，石墨不画它（g4-pages.css），所以那里要把上边距放回来。
+   对话名真的显示出来时（草稿里带着名字）仍然用收紧的 4px */
+.g-shell :is(.composer-wrap, .vw-hero) .composer .toolbar textarea { padding: 12px 8px 4px; }
+.g-shell .vw-hero .composer .toolbar:has(.input-title:not(:placeholder-shown)) + .toolbar textarea { padding-top: 4px; }
 .g-shell .composer .target { color: var(--fg); font-size: var(--fs-m); }
 .g-shell .composer .target > svg { color: var(--fg-muted); }
-/* 工具行：左边「添加」紧挨着项目，右边「发给谁」紧挨着发送键。平时不显示的两样（话筒、「建好后置顶」，悬停才出，见 g9-reveal.css）
-   都排到中间那段空白的右端：不显示的时候它们的位置并在空白里，不会在两个看得见的按钮之间空出一块 */
+/* 工具行：左边「添加」紧挨着项目，右边「发给谁」紧挨着发送键。平时不显示的话筒（悬停才出，见 g9-reveal.css）
+   排到中间那段空白的右端：不显示的时候它的位置并在空白里，不会在两个看得见的按钮之间空出一块。
+   「建好后置顶」不画：建好以后在侧栏那一行的菜单里置顶，是同一件事。只有它已经是勾上的（以前勾过、还没发出去）才显示，
+   会生效的选项不能藏着；显示时和话筒排在一处 */
+.g-shell .composer [data-ckey="bar.pin"]:not(:has([aria-checked="true"])) { display: none; }
 .g-shell .composer .cells-row.toolbar :is([data-act="cafeMic"], .target[role="checkbox"]) { order: 1; }
 .g-shell .composer .cells-row.toolbar .target:has(.avatar) { order: 2; }
 .g-shell .composer .cells-row.toolbar .send { order: 3; }

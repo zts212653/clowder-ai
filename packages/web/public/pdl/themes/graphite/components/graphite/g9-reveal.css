@@ -53,11 +53,6 @@
   .g-shell .composer [data-act="cafeMic"] { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .composer:is(:hover, :focus-within) [data-act="cafeMic"] { opacity: 1; }
 
-  /* ── 新对话页 ── */
-  /* 「建好后置顶」（勾上了就一直在） */
-  .g-shell .composer .target[role="checkbox"]:not([aria-checked="true"]) { opacity: 0; transition: opacity var(--dur-fast); }
-  .g-shell .composer:is(:hover, :focus-within) .target[role="checkbox"] { opacity: 1; }
-
   /* ── 设置页和其它整页 ── */
   /* 说明用的问号：指到它所在的标题或那一行才出 */
   .g-shell .help-q { opacity: 0; transition: opacity var(--dur-fast); }
