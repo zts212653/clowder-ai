@@ -1090,7 +1090,7 @@ export class AcpClient {
       if (host) {
         this.providerTreeStopped = true;
         try {
-          clearWindowsJobOwner(host.job.path);
+          if (host.job) clearWindowsJobOwner(host.job.path);
         } catch (err) {
           log.warn({ err, childPid: this.pid }, 'Could not clear retired ACP provider Job record');
         }

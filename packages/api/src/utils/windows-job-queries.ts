@@ -1,6 +1,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { controllerQueryScript, INTEROP_LOAD_FAILURE, jobQueryScript, powershellArgs } from './windows-job-native.js';
+import {
+  controllerQueryScript,
+  INTEROP_LOAD_FAILURE,
+  INTEROP_UNAVAILABLE,
+  jobQueryScript,
+  powershellArgs,
+} from './windows-job-native.js';
 import type { WindowsJobOwnerRecord, WindowsJobStopEvidence } from './windows-job-owner.js';
 
 const execFileAsync = promisify(execFile);
@@ -60,7 +66,7 @@ async function queryJobBatch(batch: readonly RecordedJob[], execute: WindowsJobQ
         error instanceof Error &&
         'stdout' in error &&
         typeof error.stdout === 'string' &&
-        error.stdout.trim() === INTEROP_LOAD_FAILURE;
+        (error.stdout.includes(INTEROP_LOAD_FAILURE) || error.stdout.includes(INTEROP_UNAVAILABLE));
       reason = `job_query_failed:${loadFailed ? INTEROP_LOAD_FAILURE : String(error)}`;
     }
   }
