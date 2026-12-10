@@ -13177,3 +13177,83 @@ it.each([
     dom.window.close();
   }
 });
+
+it('pushes semantic host theme tokens to plugin frames across palette and dark-mode switches without reload', async () => {
+  const { dom, w, errors } = await boot();
+  try {
+    w.eval(`
+      PDL_VIEWS['test.themed'] = { plugin: 'test-theme-plugin', type: 'frame' };
+      S.plugins['test-theme-plugin'] = { installed: true, on: true };
+      PDL_PLUGIN_REQ['test-theme-plugin'] = { frame: { path: 'frame' } };
+      pushProjectData({ 'plugin:test-theme-plugin/frame/test.themed': { load: '', value: { html: '<p>Hi</p>' } } });
+      document.documentElement.style.setProperty('--bg-page', '#f5f1ea');
+      document.documentElement.style.setProperty('--bg-group', '#fefaf3');
+      document.documentElement.style.setProperty('--accent', '#a9624a');
+      document.documentElement.style.setProperty('--font-text', '"Inter", sans-serif');
+      S.tweaks.theme = 'light';
+    `);
+    const frame = w.document.createElement('iframe');
+    frame.dataset.frameKey = 'test.themed';
+    frame.dataset.frameOnMessage = 'pluginFrameMessage';
+    frame.srcdoc = '<p>Hi</p>';
+    w.document.body.append(frame);
+    const posted: Array<{ message: Record<string, unknown>; origin: string }> = [];
+    Object.defineProperty(frame, 'contentWindow', {
+      value: {
+        postMessage(message: Record<string, unknown>, origin: string) {
+          posted.push({ message, origin });
+        },
+      },
+      configurable: true,
+    });
+    w.testFrame = frame;
+    const nonce = w.eval("VM.pluginFrame('test-theme-plugin',{request:'frame'},{},'test.themed').name");
+    w.testReady = { channel: 'clowder-plugin-ui/v1', nonce, type: 'ready' };
+    w.eval(
+      "A.pluginFrameMessage(window.testReady, window.testFrame, { origin: 'null', source: window.testFrame.contentWindow })",
+    );
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.message).toMatchObject({
+      channel: 'clowder-plugin-ui/v1',
+      nonce,
+      type: 'theme',
+      theme: 'light',
+      mode: 'light',
+    });
+    const firstTokens = posted[0]?.message.tokens as Record<string, string>;
+    expect(firstTokens['--bg-page']).toBe('#f5f1ea');
+    expect(firstTokens['--accent']).toBe('#a9624a');
+    expect(firstTokens).not.toHaveProperty('--font-text');
+
+    // Switch palettes within light mode without reloading.
+    w.eval(`
+      document.documentElement.style.setProperty('--bg-page', '#ffffff');
+      document.documentElement.style.setProperty('--bg-group', '#ffffff');
+      document.documentElement.style.setProperty('--accent', '#0f1115');
+    `);
+    await vi.waitFor(() => {
+      const latest = posted.at(-1)?.message;
+      expect(latest).toMatchObject({ type: 'theme', theme: 'light', mode: 'light' });
+      const tokens = latest?.tokens as Record<string, string> | undefined;
+      expect(tokens?.['--bg-page']).toBe('#ffffff');
+      expect(tokens?.['--accent']).toBe('#0f1115');
+    });
+
+    // Toggle dark mode without reload.
+    w.eval(`
+      S.tweaks.theme = 'dark';
+      document.documentElement.dataset.theme = 'dark';
+      document.documentElement.style.setProperty('--bg-page', '#151517');
+    `);
+    await vi.waitFor(() => {
+      const latest = posted.at(-1)?.message;
+      expect(latest).toMatchObject({ type: 'theme', theme: 'dark', mode: 'dark' });
+      const tokens = latest?.tokens as Record<string, string> | undefined;
+      expect(tokens?.['--bg-page']).toBe('#151517');
+    });
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
