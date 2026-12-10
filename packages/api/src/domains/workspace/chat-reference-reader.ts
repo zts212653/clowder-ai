@@ -8,6 +8,7 @@ import {
   isChatCommitCandidate,
   isChatPathCandidate,
   isExplicitChatPathReference,
+  normalizeChatLocalFileUrl,
   parseChatGitHubUrl,
   parseLegacyChatPathReference,
 } from '@cat-cafe/shared';
@@ -54,7 +55,8 @@ export async function readChatReference(
     }
   }
   const blob = /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\//.test(reference);
-  let candidate = blob && coordinate ? await chatBlobPath(reference, coordinate) : reference;
+  const normalizedReference = !blob && /^file:\/\//i.test(reference) ? normalizeChatLocalFileUrl(reference) : reference;
+  let candidate = blob && coordinate ? await chatBlobPath(reference, coordinate) : normalizedReference;
   if ((blob && !coordinate) || !candidate || !isChatPathCandidate(candidate)) return null;
   if (candidate.startsWith('~/')) candidate = resolve(homedir(), candidate.slice(2));
   const relativeCandidate = !isAbsolute(candidate);
@@ -78,7 +80,10 @@ export async function readChatReference(
       ...(await readWorkspaceFileMetadata(absolutePath)),
     };
   } catch (error) {
-    return error instanceof WorkspacePathNotFoundError && !blob && isExplicitChatPathReference(reference)
+    return error instanceof WorkspacePathNotFoundError &&
+      !blob &&
+      normalizedReference &&
+      isExplicitChatPathReference(normalizedReference)
       ? { kind: 'missing' }
       : null;
   }
