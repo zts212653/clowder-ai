@@ -35048,7 +35048,7 @@ pdl:
               "true": false
               _: true
           when: "!@preview"
-        - t: t:common.status.running
+        - t: common.status.running
           when:
             of: "@status"
             map:
