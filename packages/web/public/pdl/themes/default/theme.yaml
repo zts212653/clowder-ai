@@ -33596,15 +33596,16 @@ pdl:
       sub:
         parts:
           - parts:
+              - "@source"
+              - of: "@time"
+                fmt: at
               - parts:
-                  - "@src"
-                  - " · "
-                  - "@time"
-                  - " · "
                   - t:wsSignals.tier
                   - " "
                   - "@tier"
                 sep: ""
+                when: "@tier"
+            sep: " · "
           - text: t:wsSignals.list.sub
             when: "@note"
           - text:
