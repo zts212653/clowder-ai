@@ -33,3 +33,22 @@
     return base(Object.assign({}, o, { foot: note + '<span class="g-crew">' + seen.map(cat).join('') + more + '</span>' + gear }));
   };
 })();
+/* 这一排的名片来得快、走得也快。宿主的悬停规则全站共用两个时长：指针停 --tip-delay 才出（0.7 秒）、离开后留 --reveal-hold 才关（0.6 秒），
+   是给正文里一划而过的头像定的；侧栏底这一排是专门伸手来看的，等这么久显得钝。
+   两个时长宿主都从 ms() 取。这里包一层：只有指针落在这一排上、或者离开的是从这一排打开的名片时，换成短的；别处照旧。
+   留的时间要比出的时间长：从一只猫挪到旁边一只，新名片先到，旧的那次「该关了」才来检查，名片不会闪一下 */
+(function () {
+  if (typeof ms !== 'function') return;
+  const base = ms, QUICK = { '--tip-delay': 120, '--reveal-hold': 180 };
+  let on = false, from = null;
+  ms = function (name) { return on && QUICK[name] != null ? QUICK[name] : base(name); };
+  function crew(el) { return !!(el && el.closest && el.closest('.g-crew')); }
+  document.addEventListener('mouseover', function (e) {
+    on = crew(e.target);
+    const t = e.target.closest ? e.target.closest('[data-hover]') : null;
+    if (t) from = t;
+  }, true);
+  document.addEventListener('pointerout', function (e) {
+    on = crew(e.target) || (crew(from) && !!(e.target.closest && e.target.closest('.pop-host[data-pop="' + from.dataset.hover + '"]')));
+  }, true);
+})();
