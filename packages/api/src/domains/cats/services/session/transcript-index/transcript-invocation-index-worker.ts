@@ -180,11 +180,16 @@ function collectLiveFileTouches(db: Database.Database, input: SessionIndexInput)
  * deadline by rebuilding the canonical index. Listing only needs the newest
  * summaries, so read the transcript tail instead and keep the canonical path
  * untouched for every other query kind.
+ *
+ * Only the first page takes this path. A cursor asks for a page behind the newest
+ * one, which a bounded tail cannot locate, and `total` here counts only the runs
+ * the tail proved, so paging and exact totals stay on the canonical index.
  */
 async function readTailList(
   input: SessionIndexInput,
   query: Extract<InvocationIndexRequest['query'], { kind: 'list' }>,
 ): Promise<InvocationIndexResponse | undefined> {
+  if (query.before) return undefined;
   try {
     if (!(await hasOversizedTranscript(input))) return undefined;
     const output = emptyResponse();

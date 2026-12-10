@@ -325,3 +325,42 @@ test('only an oversized source takes the tail path', async (t) => {
   assert.equal(await hasOversizedTranscript(input), false);
   assert.ok(TAIL_SCAN_MIN_SOURCE_BYTES >= 64 * 1024 * 1024);
 });
+
+test('a cursor page never repeats the newest window a tail list returned', async (t) => {
+  const { directory } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    file,
+    jsonl([
+      event('a', 0, { type: 'done' }),
+      event('b', 1, { type: 'done' }),
+      event('c', 2, { type: 'done' }),
+      event('d', 3, { type: 'done' }),
+      event('e', 4, { type: 'done' }),
+    ]),
+  );
+  const first = await reader.list([sealed], 2);
+  assert.deepEqual(
+    first.invocations.map((r) => r.invocationId),
+    ['e', 'd'],
+  );
+  assert.ok(first.nextCursor);
+  const second = await reader.list(
+    [sealed],
+    2,
+    undefined,
+    JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString('utf8')) && {
+      startedAt: first.invocations.at(-1).startedAt,
+      invocationId: first.invocations.at(-1).invocationId,
+      sessionId: first.invocations.at(-1).sessionId,
+    },
+  );
+  const overlap = second.invocations.filter((r) => first.invocations.some((p) => p.invocationId === r.invocationId));
+  assert.deepEqual(overlap, []);
+  assert.ok(second.invocations.length > 0);
+});
