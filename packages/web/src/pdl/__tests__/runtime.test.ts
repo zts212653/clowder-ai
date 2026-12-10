@@ -9170,6 +9170,14 @@ it.each([
         .closest('form')
         .dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
       await w.__settled();
+      if (bridgeOnly) {
+        // A legacy Host keeps the saved adapter behind the `plugin-agent` bridge and resolves it at
+        // launch, not at save: the member form is accepted without any DSH inspection or preparation.
+        expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+        expect(inspectionTargets).toEqual([]);
+        expect(prepared).not.toHaveBeenCalled();
+        return;
+      }
       expect(w.eval('VM.member().form.save.error')).toBeTruthy();
       expect(inspectionTargets).toEqual([]);
       expect(prepared).not.toHaveBeenCalled();
