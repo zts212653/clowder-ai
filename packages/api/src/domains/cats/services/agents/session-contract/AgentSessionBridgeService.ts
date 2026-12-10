@@ -418,7 +418,13 @@ export class AgentSessionBridgeService implements Service.AgentService {
     } finally {
       entry.pendingTurns -= 1;
     }
-    if (!session.ok) throw new SessionFailure(session.code, session.reason);
+    if (!session.ok) {
+      throw new SessionFailure(
+        session.code,
+        session.reason,
+        session.code === 'resume_requires_history' ? session.identityStatus : undefined,
+      );
+    }
     const requiresExactResume =
       this.input.requireExactResume ||
       options.requireExactResume ||
@@ -528,7 +534,13 @@ export class AgentSessionBridgeService implements Service.AgentService {
           ? { providerTeardown: 'unconfirmed' as const }
           : {}),
       });
-      if (!signal.aborted) yield this.message('error', metadata, { errorCode: failure.code, error: failure.message });
+      if (!signal.aborted) {
+        yield this.message('error', metadata, {
+          errorCode: failure.code,
+          error: failure.message,
+          ...(failure.resumeIdentityStatus ? { resumeIdentityStatus: failure.resumeIdentityStatus } : {}),
+        });
+      }
     } finally {
       if (live) {
         this.active.delete(live.sessionId);

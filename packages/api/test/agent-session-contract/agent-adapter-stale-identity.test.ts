@@ -35,10 +35,31 @@ test('a declared stale-identity policy restores history only on ordinary resume'
   const ordinary = await provider.openSession(session, lifetime.signal);
   assert.equal(ordinary.ok, false);
   assert.equal(ordinary.code, 'resume_requires_history');
+  const ordinaryMessages = await Array.fromAsync(
+    service.invoke('resume', {
+      invocationId: 'ordinary',
+      hostSessionId: 'ordinary-host',
+      sessionId: resume.nativeSessionId,
+    }),
+  );
+  const ordinaryError = ordinaryMessages.find((message) => message.type === 'error');
+  assert.equal(ordinaryError?.errorCode, 'resume_requires_history');
+  assert.equal(ordinaryError.resumeIdentityStatus, 'stale');
   const strict = await provider.openSession(
     { ...session, resume: { ...resume, onUnavailable: 'fail' } },
     lifetime.signal,
   );
   assert.equal(strict.ok, false);
   assert.equal(strict.code, 'resume_unavailable');
+  const strictMessages = await Array.fromAsync(
+    service.invoke('resume', {
+      invocationId: 'strict',
+      hostSessionId: 'strict-host',
+      sessionId: resume.nativeSessionId,
+      requireExactResume: true,
+    }),
+  );
+  const strictError = strictMessages.find((message) => message.type === 'error');
+  assert.equal(strictError?.errorCode, 'resume_unavailable');
+  assert.equal(strictError.resumeIdentityStatus, undefined);
 });

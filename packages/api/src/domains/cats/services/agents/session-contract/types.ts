@@ -77,7 +77,12 @@ export type OpenSessionResult =
       binding: NativeBinding;
       resumeFallback?: { previousSessionId: string; reason: 'stale' | 'unverifiable' | 'unavailable' };
     }
-  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'session_busy' | 'failed'; reason: string };
+  | {
+      ok: false;
+      code: 'resume_unavailable' | 'resume_requires_history' | 'session_busy' | 'failed';
+      reason: string;
+      identityStatus?: Service.AgentMessage['resumeIdentityStatus'];
+    };
 
 export type NativeBinding = { state: 'bound'; nativeSessionId: string } | { state: 'pending_first_input' };
 
@@ -114,6 +119,7 @@ export class SessionFailure extends Error {
   constructor(
     readonly code: string,
     reason?: string,
+    readonly resumeIdentityStatus?: Service.AgentMessage['resumeIdentityStatus'],
   ) {
     super(reason ?? code);
   }

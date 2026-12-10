@@ -78,7 +78,7 @@ testRecoveryCases(
     const lateContext = 'LATE_AUTHORIZED_INPUT_READY_ON_REPLAY';
     const {
       registry,
-      manager,
+      runtime,
       projectRoot: project,
       setEnabled,
     } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
@@ -103,7 +103,10 @@ testRecoveryCases(
     invalidateCliCommand('kimi');
     t.after(() => invalidateCliCommand('kimi'));
     assert.equal(await realpath(resolveCliCommand('kimi')), await realpath(cli));
-    assert.equal((await manager.get(ref.pluginId)).plugin.packageDigest, digest);
+    const installed = (await runtime.inventoryStore.snapshot()).packages.find(
+      ({ pluginId }) => pluginId === ref.pluginId,
+    );
+    assert.equal(installed?.packageDigest, digest);
 
     let identity = originalL0;
     const calls = [];
@@ -312,6 +315,15 @@ testRecoveryCases(
     }
     const seenBefore = await deliveryCursorStore.getSeenCursor(owner, catId, threadId);
     const resumed = await turn(task);
+    const freshStarts = resumed
+      .filter((event) => event.type === 'system_info' && event.content?.startsWith('{"type":"l0_resume_fresh_start",'))
+      .map((event) => JSON.parse(event.content));
+    assert.deepEqual(
+      freshStarts,
+      scenario === 'stale projection'
+        ? [{ type: 'l0_resume_fresh_start', previousSessionId: prior.cliSessionId, reason: 'stale' }]
+        : [],
+    );
     const seenAfter = await deliveryCursorStore.getSeenCursor(owner, catId, threadId);
     if (scenario === 'pre-launch refusal' || scenario === 'immutable conflict') {
       assert.equal(seenAfter, seenBefore, 'unexposed input must not advance the unread cursor');

@@ -3877,6 +3877,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     };
     let nativeAuthContinuation: NativeAuthContinuation | undefined;
     let replayNativeReplacementHistory = false;
+    let pendingL0ResumeNotice: { previousSessionId: string; replacementRecordId: string } | undefined;
     const applyContextPromptFactory = async (): Promise<boolean> => {
       if (!params.contextPromptFactory) return false;
       if (!contextContinuityHandshake || !contextEpochDecision) {
@@ -5016,6 +5017,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           'Session init: binding session',
         );
         let sessionRuntimeBindingAccepted = !deps.sessionChainStore;
+        let acceptedBindingRecordId: string | undefined;
 
         // F198 Phase C P1-1: register bg carrier daemon session for Hub observability.
         // Only fires when the provider is claude-bg; msg.sessionId is the daemon shortId.
@@ -5111,6 +5113,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 if (!bound) throw new SessionRuntimeIdBindingConflictError();
                 if (exactOwner || freshBoundary) initialRuntimeBinding = { id: bound.id, cliSessionId: msg.sessionId };
                 sessionRuntimeBindingAccepted = true;
+                acceptedBindingRecordId = bound.id;
                 await deps.sessionChainStore.update(bound.id, {
                   ...sessionWorkspaceBinding,
                   ...(params.continuityCapsule ? { continuityCapsule: params.continuityCapsule } : {}),
@@ -5431,6 +5434,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 }
               } else {
                 sessionRuntimeBindingAccepted = true;
+                acceptedBindingRecordId = existing.id;
                 if (params.continuityCapsule || hasSessionWorkspaceBinding) {
                   await deps.sessionChainStore.update(existing.id, {
                     ...sessionWorkspaceBinding,
@@ -5498,6 +5502,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
 
         if (sessionRuntimeBindingAccepted) {
+          if (
+            pendingL0ResumeNotice &&
+            acceptedBindingRecordId === pendingL0ResumeNotice.replacementRecordId &&
+            msg.sessionId !== pendingL0ResumeNotice.previousSessionId
+          ) {
+            outputs.push({
+              type: 'system_info',
+              catId,
+              timestamp: Date.now(),
+              content: JSON.stringify({
+                type: 'l0_resume_fresh_start',
+                previousSessionId: pendingL0ResumeNotice.previousSessionId,
+                reason: 'stale',
+              }),
+            });
+            pendingL0ResumeNotice = undefined;
+          }
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
           try {
             await sessionManager.store(userId, catId, threadId, msg.sessionId);
@@ -6977,6 +6998,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           );
           activeSessionRecordForResume = replacement;
           invocationPolicyRecordId = replacement.id;
+          if (
+            replayNativeReplacementHistory &&
+            suppressedMissingSessionError?.resumeIdentityStatus === 'stale' &&
+            prior.cliSessionId
+          ) {
+            pendingL0ResumeNotice = { previousSessionId: prior.cliSessionId, replacementRecordId: replacement.id };
+          }
           invocationHasAuthoritativeUsage = false;
           await refreshInvocationPolicyExecution();
         }

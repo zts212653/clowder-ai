@@ -493,6 +493,8 @@ export interface AgentMessage {
   tracing?: { traceId: string; spanId: string; parentSpanId?: string };
   /** F070: Structured error code for recoverable failures (e.g. GOVERNANCE_BOOTSTRAP_REQUIRED) */
   errorCode?: string;
+  /** Adapter identity verdict for a resume that requires Host history replay. */
+  resumeIdentityStatus?: 'stale' | 'unverifiable';
   /**
    * F183 Phase C — thread-scoped monotonic sequence number (KD-9).
    * Set by `SocketManager.broadcastAgentMessage` from `ThreadSequencer.next()`
