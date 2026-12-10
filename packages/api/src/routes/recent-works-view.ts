@@ -32,16 +32,22 @@ const SCAN_ARTIFACT_LIMIT = 512;
 const MISSING_WORKSPACE_LINK_TTL_MS = 30_000;
 const MISSING_WORKSPACE_LINK_LIMIT = 1_024;
 const missingWorkspaceLinks = new Map<string, number>();
-const RECENT_WORKS_VIEW_TTL_MS = 5_000;
+const RECENT_WORKS_VIEW_TTL_MS = 30_000;
 const RECENT_WORKS_VIEW_LIMIT = 128;
 const recentWorkScans = new Map<
   string,
   { userId: string; source: IMessageStore; expiresAt: number; value: RecentGlobalWorkScanResult }
 >();
+const inFlightScans = new Map<
+  string,
+  { source: IMessageStore; generation: number; work: Promise<RecentGlobalWorkScanResult> }
+>();
 const threadSources = new WeakMap<IThreadStore, number>();
 let nextThreadSource = 0;
 let linkGeneration = 0;
 let viewGeneration = 0;
+
+export const recentWorkReadGeneration = () => viewGeneration;
 
 export function invalidateRecentWorksViewCache(userId?: string): void {
   viewGeneration += 1;
@@ -227,9 +233,17 @@ export async function readRecentWorksView(
         return cached.value;
       }
     }
-    const scan = await (input.projectId === undefined
-      ? collectRecentGlobalWorkCandidates({ ...scanInput, store: input.messageStore, limit: input.limit })
-      : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore }));
+    const inFlight = input.cacheView ? inFlightScans.get(key) : undefined;
+    if (inFlight?.source === input.messageStore && inFlight.generation === startedAtGeneration) return inFlight.work;
+    const work =
+      input.projectId === undefined
+        ? collectRecentGlobalWorkCandidates({ ...scanInput, store: input.messageStore, limit: input.limit })
+        : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore });
+    const pending = { source: input.messageStore, generation: startedAtGeneration, work };
+    if (input.cacheView && (inFlight || inFlightScans.size < RECENT_WORKS_VIEW_LIMIT)) inFlightScans.set(key, pending);
+    const scan = await work.finally(() => {
+      if (inFlightScans.get(key) === pending) inFlightScans.delete(key);
+    });
     if (
       input.cacheView &&
       scan.complete &&

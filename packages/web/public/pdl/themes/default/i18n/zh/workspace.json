@@ -513,8 +513,7 @@
       "unknown": "provider_timeout 过期且没有恢复证据 · routing-signal:a1a5… · turn-execution:8082…"
     },
     "rosterSub": {
-      "true": "{0} · {1} · 路由状态与能力依据暂不可完整读取",
-      "false": "{0} · {1} · {2}"
+      "true": "路由状态与能力依据暂不可完整读取"
     },
     "rosterProfile": {
       "true": "擅长：{0}",

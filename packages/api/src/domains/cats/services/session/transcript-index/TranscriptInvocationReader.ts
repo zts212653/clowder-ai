@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { InvocationTrajectorySummary } from '@cat-cafe/shared';
 import { runModuleWorker } from '../../../../../utils/run-module-worker.js';
 import type { TranscriptEvent, TranscriptReader } from '../TranscriptReader.js';
@@ -31,6 +33,15 @@ export async function readInvocationIndexInWorker(input: InvocationIndexRequest)
 }
 
 export class TranscriptInvocationReader {
+  private readonly sealedLists = new Map<
+    string,
+    {
+      fingerprint: string;
+      invocations: InvocationTrajectorySummary[];
+      total: number;
+    }
+  >();
+
   constructor(
     private readonly reader: TranscriptReader,
     private readonly writer?: TranscriptWriter,
@@ -47,12 +58,33 @@ export class TranscriptInvocationReader {
     signal?.throwIfAborted();
     const snapshots = new Map<string, TranscriptEvent[]>();
     const inputs: SessionIndexInput[] = [];
+    const cached: Array<{ invocations: InvocationTrajectorySummary[]; total: number }> = [];
+    const fingerprints = new Map<string, { key: string; value: string }>();
     for (const session of sessions) {
       signal?.throwIfAborted();
       // Session rollover seals metadata atomically; transcript publication is a separate owner boundary.
       const includeLive =
         session.status !== 'sealed' ||
         !(await this.reader.hasCompleteArchive(session.id, session.threadId, session.catId));
+      const directory = this.reader.getSessionDir(session.threadId, session.catId, session.id);
+      if (!includeLive && query.kind === 'list' && query.limit <= 64) {
+        const file = await stat(join(directory, 'events.jsonl')).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return undefined;
+        });
+        if (file) {
+          const key = JSON.stringify([session.id, directory, query.limit, query.before]);
+          const value = JSON.stringify([file.mtimeMs, file.ctimeMs, file.size]);
+          const previous = this.sealedLists.get(key);
+          if (previous?.fingerprint === value) {
+            this.sealedLists.delete(key);
+            this.sealedLists.set(key, previous);
+            cached.push(previous);
+            continue;
+          }
+          fingerprints.set(session.id, { key, value });
+        }
+      }
       const snapshot =
         includeLive && this.writer
           ? await this.writer.readBufferedSnapshot({
@@ -66,7 +98,8 @@ export class TranscriptInvocationReader {
       snapshots.set(session.id, snapshot.events);
       inputs.push({
         session,
-        directory: this.reader.getSessionDir(session.threadId, session.catId, session.id),
+        directory,
+        ...(fingerprints.has(session.id) ? { cacheList: true } : {}),
         buffered: snapshot.compact,
         includeLive,
       });
@@ -75,15 +108,23 @@ export class TranscriptInvocationReader {
     const workerStarted = metrics ? performance.now() : 0;
     let result: InvocationIndexResponse;
     try {
-      result = await runModuleWorker<InvocationIndexResponse>({
-        moduleUrl: new URL(import.meta.url),
-        exportName: 'readInvocationIndexInWorker',
-        isolation: 'process',
-        input: { sessions: inputs, query } satisfies InvocationIndexRequest,
-        ...(signal ? { signal } : {}),
-        timeoutMs: 120_000,
-        ...(observer ? { onTiming: observer.onWorkerTiming } : {}),
-      });
+      result = inputs.length
+        ? await runModuleWorker<InvocationIndexResponse>({
+            moduleUrl: new URL(import.meta.url),
+            exportName: 'readInvocationIndexInWorker',
+            isolation: 'process',
+            input: { sessions: inputs, query } satisfies InvocationIndexRequest,
+            ...(signal ? { signal } : {}),
+            timeoutMs: 120_000,
+            ...(observer ? { onTiming: observer.onWorkerTiming } : {}),
+          })
+        : {
+            invocations: [],
+            total: 0,
+            pages: [],
+            filesTouched: [],
+            diagnostics: { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 },
+          };
     } finally {
       if (metrics) metrics.workerAwaitMs = performance.now() - workerStarted;
     }
@@ -91,6 +132,40 @@ export class TranscriptInvocationReader {
       metrics.sourceBytesScanned = result.diagnostics.sourceBytesScanned;
       metrics.hydratedBytes = result.diagnostics.hydratedBytes;
       metrics.summaryCacheHits = result.diagnostics.summaryCacheHits;
+    }
+    for (const page of result.sealedLists ?? []) {
+      const fingerprint = fingerprints.get(page.sessionId);
+      if (!fingerprint) continue;
+      this.sealedLists.delete(fingerprint.key);
+      this.sealedLists.set(fingerprint.key, {
+        fingerprint: fingerprint.value,
+        invocations: page.invocations,
+        total: page.total,
+      });
+      if (this.sealedLists.size > 128) {
+        const oldest = this.sealedLists.keys().next();
+        if (!oldest.done) this.sealedLists.delete(oldest.value);
+      }
+    }
+    if (query.kind === 'list' && cached.length) {
+      const compare = (a: InvocationListBoundary, b: InvocationListBoundary) =>
+        b.startedAt - a.startedAt ||
+        a.invocationId.localeCompare(b.invocationId) ||
+        a.sessionId.localeCompare(b.sessionId);
+      for (const page of cached) {
+        result.total += page.total;
+        const last = result.invocations.at(-1);
+        if (
+          result.invocations.length === query.limit &&
+          last &&
+          page.invocations[0] &&
+          compare(page.invocations[0], last) >= 0
+        )
+          continue;
+        result.invocations.push(...page.invocations);
+        result.invocations.sort(compare);
+        result.invocations.length = Math.min(result.invocations.length, query.limit);
+      }
     }
     return { result, snapshots };
   }

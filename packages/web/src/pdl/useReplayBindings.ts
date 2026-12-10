@@ -20,7 +20,11 @@ import {
   tick,
   toggleAdaptivePacing,
 } from '@/lib/story-player/replay-engine';
-import { fetchOlderThreadReplayEvents, fetchThreadReplayEvents } from '@/lib/story-player/thread-replay-fetcher';
+import {
+  fetchOlderThreadReplayEvents,
+  fetchThreadReplayEvents,
+  type ThreadReplayEvents,
+} from '@/lib/story-player/thread-replay-fetcher';
 import type { RawTranscriptEvent, ReplayEngineState, ReplayEvent, SpeedMultiplier } from '@/lib/story-player/types';
 import type { ChatMessage } from '@/stores/chat-types';
 import { request as ownerRead, write } from './owner-api';
@@ -103,8 +107,59 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       engine: createReplayEngine([]),
       typingMs: null,
     });
+    const show = ({ events: raw, partial, transcriptPartial = partial, nextBefore }: ThreadReplayEvents) => {
+      if (abort.signal.aborted || generation !== request.current) return;
+      const sourceEvents = adaptTranscriptEvents(raw);
+      const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
+      setRead((previous) => {
+        if (
+          previous.thread === thread &&
+          previous.load === '' &&
+          (previous.olderLoading || previous.nextBefore !== nextBefore)
+        )
+          return previous;
+        const initial =
+          source === 'thread'
+            ? events.findIndex(
+                (event) => (event.type === 'message' || event.type === 'cli_stdout') && Boolean(event.content.trim()),
+              )
+            : 0;
+        const cursor =
+          previous.thread === thread && previous.load === ''
+            ? previous.rawEvents[previous.engine.currentIndex]
+            : undefined;
+        const match = cursor
+          ? raw.findIndex(
+              (event) =>
+                event.sessionId === cursor.sessionId &&
+                event.t === cursor.t &&
+                event.event.type === cursor.event.type &&
+                event.threadId === cursor.threadId,
+            )
+          : -1;
+        let engine = createReplayEngine(events);
+        if (cursor) {
+          engine = setDisplayMode(setSpeed(engine, previous.engine.speed), previous.engine.displayMode);
+          if (!previous.engine.adaptivePacing) engine = toggleAdaptivePacing(engine);
+          if (previous.engine.state === 'playing') engine = play(engine);
+        }
+        return {
+          thread,
+          load: '',
+          partial,
+          transcriptPartial,
+          nextBefore,
+          olderLoading: previous.olderLoading,
+          rawEvents: raw,
+          events,
+          eventTimes: sourceEvents.map((event) => event.timestamp),
+          engine: seek(engine, match >= 0 ? match : Math.max(0, initial)),
+          typingMs: null,
+        };
+      });
+    };
     const fetchEvents = async () => {
-      if (source === 'thread') return fetchThreadReplayEvents(thread, { signal: abort.signal });
+      if (source === 'thread') return fetchThreadReplayEvents(thread, { signal: abort.signal, onProgress: show });
       const rendering = await ownerRead<FeatureStoryRenderingDTO>(
         `/api/story/feat:${encodeURIComponent(source)}/rendering`,
         { signal: abort.signal },
@@ -123,24 +178,7 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       };
     };
     void fetchEvents()
-      .then(({ events: raw, partial, transcriptPartial = partial, nextBefore }) => {
-        if (abort.signal.aborted || generation !== request.current) return;
-        const sourceEvents = adaptTranscriptEvents(raw);
-        const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
-        setRead({
-          thread,
-          load: '',
-          partial,
-          transcriptPartial,
-          nextBefore,
-          olderLoading: false,
-          rawEvents: raw,
-          events,
-          eventTimes: sourceEvents.map((event) => event.timestamp),
-          engine: createReplayEngine(events),
-          typingMs: null,
-        });
-      })
+      .then(show)
       .catch(() => {
         if (!abort.signal.aborted && generation === request.current) setRead((s) => ({ ...s, load: 'error' }));
       });

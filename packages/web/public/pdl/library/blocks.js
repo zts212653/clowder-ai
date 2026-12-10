@@ -254,6 +254,10 @@ const PDL_CATALOG = {
 const ICON_STEP = { xs: 12, s: 14, m: 16, l: 20 };
 /* 片段的角色（PDL_ROLES.part）：meta 次要信息、badge 短代码徽标（颜色来自 tone）、twisty 跟着展开状态转的箭头 */
 const PART_ROLE = { meta: 'vw-meta', badge: 'vw-badge', twisty: 'vw-ic vw-turn' };
+function letterTile(text) {
+  const label = Array.from(String(text ?? '').trim()).slice(0, 4).join('');
+  return label ? '<span class="vw-letter-tile">' + h(label) + '</span>' : '';
+}
 function pvPart(p, sc, root) {
   if (p == null) return '';
   if (typeof p === 'string') return pvText(p, sc, root);
@@ -276,7 +280,7 @@ function pvPart(p, sc, root) {
   if (p.hint !== undefined) return helpTip(pv(p.hint, sc, root));   /* hint：就是 help */
   if (p.br) return '<br>';
   if (p.swatch) return '<span class="u-v-background theme-dot" style="--u-background:' + h(pv(p.swatch, sc, root)) + '"></span>';   /* 色块：颜色来自数据（主题强调色） */
-  if (p.tile) return letterTile(pvText(p.tile, sc, root));
+  if (p.tile) return letterTile(pv(p.tile, sc, root));
   if (p.bar != null) return progBar(pv(p.bar, sc, root), pv(p.tone, sc, root));
   if (p.parts) {   /* 一组片段包在一层里（variant 给样式；form 时是一张小表单） */
     const tone = pv(p.tone, sc, root), cls = ((p.variant ? PART_ROLE[p.variant] || '' : '') + (tone ? ' vw-t-' + tone : '')).trim(), tip = pv(p.tip, sc, root), tag = p.form ? 'form' : 'span';   /* tone：整组一个色调（一层） */
@@ -315,7 +319,7 @@ function pvParts(ps, sc, root) {
 /* 片段之间用 sep 连接；排版规则：全角标点（：，。、；）前面不加分隔，紧贴前一段 */
 const PV_GLUE = /^[：，。、；）」』]/;
 function pvJoin(ps, sc, root, sep) { return pvGlue((Array.isArray(ps) ? ps : [ps]).map(function (p) { return pvPart(p, sc, root); }), sep); }
-function pvGlue(xs, sep) { return xs.filter(Boolean).reduce(function (acc, x, k) { return k && !PV_GLUE.test(x) ? acc + sep + x : acc + x; }, ''); }
+function pvGlue(xs, sep) { return xs.filter(function (x) { return x.trim(); }).reduce(function (acc, x, k) { return k && !PV_GLUE.test(x) ? acc + sep + x : acc + x; }, ''); }
 /* 一处内容：写成路径时取视图模型的值（字符串原样当文字、数组 / 对象按片段画）；写成片段时按片段画 */
 function pvAny(x, sc, root) { return x == null ? '' : typeof x === 'string' ? pvLit(pv(x, sc, root), sc, root) : pvParts(x, sc, root); }
 /* 来自视图模型的内容：字符串、数字、布尔原样当文字；数组 / 对象按片段画 */

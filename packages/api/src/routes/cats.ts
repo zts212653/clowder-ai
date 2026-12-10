@@ -81,6 +81,7 @@ import {
   loadCatConfig,
   loadResolvedCatConfig,
   loadRuntimeCatConfig,
+  loadRuntimeCatConfigAsync,
   readResolvedTemplateSource,
   resolveCatCarrier,
   toAllCatConfigs,
@@ -1162,17 +1163,19 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   // GET /api/cats - 获取所有猫猫配置
   app.get('/api/cats', async (request, reply) => {
     const projectRoot = resolveProjectRoot();
-    const resolveMetadata = buildCatResponseMetadataResolver(projectRoot);
+    const catalog = await loadRuntimeCatConfigAsync(resolveProjectTemplatePath(projectRoot)).catch(() => undefined);
+    const roster = catalog ? getRoster(catalog) : {};
+    const configs = { ...catRegistry.getAllConfigs(), ...(catalog ? toAllCatConfigs(catalog) : {}) };
     const resolveEffectiveAccountRef = buildEffectiveAccountRefResolver();
     const operator = resolveHeaderUserId(request);
     const cards = operator ? await opts.agentRoleRead?.(request, reply, operator) : undefined;
     return {
       cats: await Promise.all(
-        Object.values(getResolvedCats(projectRoot)).map((cat) =>
+        Object.values(configs).map((cat) =>
           toCatResponse(
             cat,
             projectRoot,
-            resolveMetadata(cat.id),
+            { roster: roster[cat.id] ?? null },
             resolveEffectiveAccountRef,
             opts.resolveContextCapacitySnapshot,
             opts.resolveCarrierCapability,

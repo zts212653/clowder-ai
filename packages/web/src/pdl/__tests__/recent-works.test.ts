@@ -16,7 +16,7 @@ afterEach(async () => {
   observeApiSessionOwner(null);
   vi.useRealTimers();
 });
-it('reuses a recent scoped snapshot immediately after remount and refreshes it in the background', async () => {
+it.each([0, 61_000])('keeps its scoped snapshot on remount after %d ms and revalidates', async (age) => {
   vi.useFakeTimers();
   const data = fixtureData();
   data.threadId = 'default';
@@ -62,10 +62,11 @@ it('reuses a recent scoped snapshot immediately after remount and refreshes it i
   await act(async () => vi.advanceTimersByTimeAsync(0));
   await waitFor(() => expect(first.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('cached.png'));
   await cleanup();
+  await act(async () => vi.advanceTimersByTimeAsync(age));
 
   const second = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
   expect(second.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('cached.png');
-  await act(async () => vi.advanceTimersByTimeAsync(0));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
   await waitFor(() => expect(second.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('fresh.png'));
   expect(apiFetch).toHaveBeenCalledTimes(2);
 });

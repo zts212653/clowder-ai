@@ -1,4 +1,4 @@
-import type { InvocationTrajectorySummary } from '@cat-cafe/shared';
+import type { InvocationTrajectorySummary, SessionRecord } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { resolveCanonicalInvocationTrajectory } from '../domains/cats/services/session/CanonicalInvocationTrajectoryResolver.js';
 import { catMayReadSession } from '../domains/cats/services/session/session-scope.js';
@@ -30,7 +30,7 @@ interface InvocationTrajectoryRouteDependencies {
     'invocationRecordStore' | 'turnExecutionStore' | 'sessionChainStore' | 'threadStore'
   >;
   listInvocationSummaries: (
-    sessions: ReadableSession[],
+    sessions: SessionRecord[],
     limit: number,
     userId: string,
     signal?: AbortSignal,

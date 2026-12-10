@@ -409,3 +409,34 @@ describe('fetchThreadReplayEvents', () => {
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+it('publishes canonical bubbles before a sealed transcript finishes and stops later batches on abort', async () => {
+  const transcript = Promise.withResolvers<Response>();
+  const abort = new AbortController();
+  apiFetchMock.mockImplementation(async (url) => {
+    const path = String(url);
+    if (path.startsWith('/api/messages?'))
+      return Response.json({
+        messages: [{ id: 'hub-1', type: 'user', content: 'Canonical first paint', timestamp: 100 }],
+      });
+    if (path.endsWith('/sessions'))
+      return Response.json({
+        sessions: ['a', 'b', 'c'].map((id) => ({ id, status: 'sealed' })),
+      });
+    return (await transcript.promise).clone();
+  });
+  const show = vi.fn();
+  const pending = fetchThreadReplayEvents('thread_1', { signal: abort.signal, onProgress: show });
+  const canceled = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.waitFor(() => {
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes('/events'))).toHaveLength(2);
+  });
+  expect(buildReplayChatMessages(adaptTranscriptEvents(show.mock.calls[0][0].events))[0]?.content).toBe(
+    'Canonical first paint',
+  );
+  abort.abort();
+  transcript.resolve(Response.json({ events: [] }));
+  await canceled;
+  expect(apiFetchMock.mock.calls.some(([url]) => String(url).includes('/sessions/c/events'))).toBe(false);
+});

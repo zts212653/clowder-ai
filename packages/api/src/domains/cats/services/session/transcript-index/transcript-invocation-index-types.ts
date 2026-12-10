@@ -23,6 +23,7 @@ export interface SessionIndexInput {
   directory: string;
   buffered: CompactTranscriptEvent[];
   includeLive: boolean;
+  cacheList?: boolean;
 }
 
 export interface IndexedEventPointer {
@@ -66,5 +67,6 @@ export interface InvocationIndexResponse {
   total: number;
   pages: IndexedInvocationPage[];
   diagnostics: InvocationIndexDiagnostics;
+  sealedLists?: { sessionId: string; invocations: InvocationTrajectorySummary[]; total: number }[];
   filesTouched: TranscriptFileTouch[];
 }

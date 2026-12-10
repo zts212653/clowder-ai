@@ -280,8 +280,7 @@
       "unknown": "provider_timeout expired without recovery evidence · routing-signal:a1a5… · turn-execution:8082…"
     },
     "rosterSub": {
-      "true": "{0} · {1} · Routing status and capability evidence temporarily incomplete",
-      "false": "{0} · {1} · {2}"
+      "true": "Routing status and capability evidence temporarily incomplete"
     },
     "rosterProfile": {
       "true": "Specialties: {0}",

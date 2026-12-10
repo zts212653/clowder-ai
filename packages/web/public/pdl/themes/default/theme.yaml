@@ -13739,27 +13739,17 @@ pdl:
                 "true": false
                 _: true
             sub:
-              of: "@degraded"
-              map:
-                "true":
-                  t: workbench.rosterSub.true
+              sep: " · "
+              parts:
+                - text: "@breed"
+                - text: "@model"
+                - t: workbench.rosterSub.true
+                  when: "@degraded"
+                - t: workbench.rosterProfile
+                  when: "!@degraded"
                   args:
-                    - "@breed"
-                    - "@model"
-                    - t: workbench.rosterProfile
-                      args:
-                        - "@hasProfile"
-                        - "@good"
-                "false":
-                  t: workbench.rosterSub.false
-                  args:
-                    - "@breed"
-                    - "@model"
-                    - t: workbench.rosterProfile
-                      args:
-                        - "@hasProfile"
-                        - "@good"
-                _: "@degraded"
+                    - "@hasProfile"
+                    - "@good"
             act: wsSub
             args:
               k: team

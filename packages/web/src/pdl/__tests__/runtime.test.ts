@@ -7191,7 +7191,13 @@ describe('unmodified runtime and project chat bindings', () => {
     const reading = { page: false, q: '', f: 'all', view: 'list', scope: 'thread', group: 'none', cat: '' };
     const reviews = contentRuntimeReviews();
     reviews.global.works[0].navigationId = 'global-work';
-    reviews.global.works[0].name = 'Global owner work';
+    Object.assign(reviews.global.works[0], {
+      name: 'Global owner work',
+      type: 'pr',
+      ref: 'owner/repo#7',
+      url: '',
+      sourceFacts: undefined,
+    });
     const { dom, w, action } = await boot(
       undefined,
       undefined,
@@ -7209,6 +7215,12 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() => expect(action).toHaveBeenCalledWith('worksPage', { v: 'true' }, undefined));
       await w.__settled();
       expect(w.document.body.textContent).toContain('Global owner work');
+      expect(w.document.querySelector('.vw-letter-tile')?.textContent).toBe('PR');
+      expect(w.document.body.textContent).not.toContain(w.eval("tc('common.viewError')"));
+      expect(w.eval("pvPart({tile:'$.x'}, {}, {x:'<svg>tail'})")).toContain('&lt;svg');
+      expect(
+        w.eval("pvParts({parts:[{text:'$.x'},{text:'$.y'},{text:'$.z'}],sep:' · '}, {}, {x:'Kind',y:' ',z:'Profile'})"),
+      ).toBe('Kind · Profile');
       const target = w.document.querySelector('[data-act="workOpen"][data-id="global-work"]');
       expect(target).not.toBeNull();
       target.click();

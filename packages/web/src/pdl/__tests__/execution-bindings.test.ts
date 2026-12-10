@@ -141,3 +141,25 @@ it('reads only the first twenty runs until explicitly asked to load earlier entr
   expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual(['child-owner', 'older-run']);
   expect(result.current.data.read.nextCursor).toBeUndefined();
 });
+
+it('shows sessions while the first invocation page is still pending', async () => {
+  const page = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (String(path).includes('/invocations?')) return page.promise;
+    if (String(path).startsWith('/api/external-runtime-sessions')) return response({ sessions: [] });
+    return response({
+      sessions: [{ id: 'session-now', catId: 'opus', seq: 1, status: 'active', messageCount: 0, createdAt: 1 }],
+    });
+  });
+  const data = fixtureData();
+  const hook = renderHook(() => useExecutionBindings(data, { tjMode: 'timeline' }, true));
+  await waitFor(() =>
+    expect(hook.result.current.data.read).toMatchObject({
+      load: '',
+      sessions: [expect.objectContaining({ id: 'session-now' })],
+      runs: [],
+    }),
+  );
+  await act(async () => page.resolve(response({ invocations: [summary()] })));
+  await waitFor(() => expect(hook.result.current.data.read.runs).toHaveLength(1));
+});

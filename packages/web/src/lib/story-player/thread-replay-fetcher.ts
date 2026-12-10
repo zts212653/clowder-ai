@@ -33,6 +33,7 @@ export interface ThreadReplayOptions {
   maxMessages?: number;
   before?: string;
   includeSessions?: boolean;
+  onProgress?: (result: ThreadReplayEvents) => void;
 }
 
 type TranscriptSourcePlaceholder = { eventNo: number; oversized: true };
@@ -174,23 +175,20 @@ async function fetchThreadMessages(
  */
 export async function fetchThreadReplayEvents(
   threadId: string,
-  { signal, maxEventsPerSession = 1_000, maxMessages = 200, before, includeSessions = true }: ThreadReplayOptions = {},
+  {
+    signal,
+    maxEventsPerSession = 1_000,
+    maxMessages = 200,
+    before,
+    includeSessions = true,
+    onProgress,
+  }: ThreadReplayOptions = {},
 ): Promise<ThreadReplayEvents> {
   const eventLimit = Math.max(1, Math.min(maxEventsPerSession, 5_000));
   const messageLimit = Math.max(1, Math.min(maxMessages, 1_000));
-  const [messageWindow, sessionEventSets] = await Promise.all([
-    fetchThreadMessages(threadId, signal, messageLimit, before),
-    includeSessions
-      ? fetchThreadSessionIds(threadId, signal)
-          .then((ids) => Promise.all(ids.map((id) => fetchSessionEvents(id, signal, eventLimit))))
-          .catch((error): ThreadReplayEvents[] => {
-            if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
-            return [{ events: [], partial: true }];
-          })
-      : Promise.resolve([]),
-  ]);
-
-  return {
+  const messageWindow = await fetchThreadMessages(threadId, signal, messageLimit, before);
+  const sessionEventSets: ThreadReplayEvents[] = [];
+  const result = (): ThreadReplayEvents => ({
     events: mergeHubMessagesWithTranscriptSupplements(
       messageWindow.messages,
       mergeSessionEvents(sessionEventSets.map((set) => set.events)),
@@ -199,7 +197,24 @@ export async function fetchThreadReplayEvents(
     partial: messageWindow.nextBefore !== undefined || sessionEventSets.some((set) => set.partial),
     nextBefore: messageWindow.nextBefore,
     transcriptPartial: sessionEventSets.some((set) => set.partial),
-  };
+  });
+  if (!includeSessions) return result();
+
+  onProgress?.(result());
+  try {
+    const ids = await fetchThreadSessionIds(threadId, signal);
+    for (let i = 0; i < ids.length; i += 2) {
+      signal?.throwIfAborted();
+      const batch = await Promise.all(ids.slice(i, i + 2).map((id) => fetchSessionEvents(id, signal, eventLimit)));
+      signal?.throwIfAborted();
+      sessionEventSets.push(...batch);
+      if (i + 2 < ids.length && batch.some((set) => set.events.length)) onProgress?.(result());
+    }
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+    sessionEventSets.push({ events: [], partial: true });
+  }
+  return result();
 }
 
 export async function fetchOlderThreadReplayEvents(

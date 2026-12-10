@@ -245,6 +245,13 @@ export async function readTranscriptInvocationIndex(request: InvocationIndexRequ
   for (const session of request.sessions) {
     const result = await readSession(session, request.query);
     output.total += result.total;
+    if (session.cacheList && request.query.kind === 'list') {
+      (output.sealedLists ??= []).push({
+        sessionId: session.session.id,
+        invocations: result.invocations,
+        total: result.total,
+      });
+    }
     output.pages.push(...result.pages);
     output.filesTouched.push(...result.filesTouched);
     output.invocations.push(...result.invocations);

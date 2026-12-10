@@ -73,28 +73,25 @@ export function useExecutionBindings(
     if (!needed) return; // Full trajectory and session state on appearance.
     const abort = new AbortController(),
       threadId = data.threadId;
+    const prefix = '/api/threads/' + encodeURIComponent(threadId);
     const load = async () => {
-      try {
-        const [sessions, runs] = await Promise.all([
-          request<{ sessions: SessionSummary[] }>(`/api/threads/${encodeURIComponent(threadId)}/sessions`, {
-            signal: abort.signal,
-          }),
-          request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
-            `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`,
-            { signal: abort.signal },
-          ),
-        ]);
-        if (!abort.signal.aborted)
-          setRead({
-            threadId,
-            load: '',
-            sessions: sessions.sessions,
-            runs: runs.invocations,
-            nextCursor: runs.nextCursor,
-          });
-      } catch {
-        if (!abort.signal.aborted) setRead({ threadId, load: 'error', sessions: [], runs: [] });
-      }
+      void request<{ sessions: SessionSummary[] }>(prefix + '/sessions', { signal: abort.signal }).then(
+        ({ sessions }) => {
+          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, load: '', sessions }));
+        },
+        () => {
+          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, load: 'error' }));
+        },
+      );
+      await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
+        prefix + '/invocations?limit=20',
+        { signal: abort.signal },
+      ).then(
+        ({ invocations, nextCursor }) => {
+          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, runs: invocations, nextCursor }));
+        },
+        () => {},
+      );
     };
     const loadExternal = async () => {
       try {

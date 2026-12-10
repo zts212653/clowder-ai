@@ -240,8 +240,7 @@ test('recent message scan cache keeps authorization fresh and isolates owners, p
     },
   ];
 
-  assert.deepEqual(await read(), ['owner.md']);
-  assert.deepEqual(await read(), ['owner.md']);
+  assert.deepEqual(await Promise.all([read(), read()]), [['owner.md'], ['owner.md']]);
   assert.deepEqual(authorizationReads, [owner, owner]);
   assert.deepEqual(scans, [['project', owner, true]]);
   ownerHasAccess = false;
