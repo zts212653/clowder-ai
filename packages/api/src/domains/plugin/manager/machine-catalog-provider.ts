@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
-import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
+import type { OfficialPluginCatalogEntry, OfficialPluginTaxonomy } from '../official-catalog.js';
 import { fetchPluginNetworkResource } from '../plugin-network-fetch.js';
 import {
   compareOfficialPluginVersions,
@@ -14,9 +14,53 @@ export const OFFICIAL_PLUGIN_CATALOG_URL =
 
 const DEFAULT_CATALOG_TIMEOUT_MS = 5_000;
 const DEFAULT_CATALOG_MAX_BYTES = 256 * 1024;
+const supportedPlatforms = new Set(['win32', 'darwin', 'linux']);
+const categories = new Set(['core', 'workspace', 'connector', 'agent', 'media', 'other']);
+const setupLevels = new Set(['zero-config', 'requires-config', 'requires-cli']);
+
+export function isCatalogPlatformList(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= supportedPlatforms.size &&
+    new Set(value).size === value.length &&
+    value.every((platform) => supportedPlatforms.has(platform))
+  );
+}
+
+function readTaxonomy(raw: unknown): ReadonlyMap<string, OfficialPluginTaxonomy> {
+  const taxonomy = new Map<string, OfficialPluginTaxonomy>();
+  if (typeof raw !== 'object' || raw === null) return taxonomy;
+  const { schemaVersion, plugins } = raw as { schemaVersion?: unknown; plugins?: unknown };
+  if (schemaVersion !== '1' || typeof plugins !== 'object' || plugins === null || Array.isArray(plugins))
+    return taxonomy;
+  for (const [pluginId, value] of Object.entries(plugins)) {
+    if (typeof value !== 'object' || value === null) continue;
+    const { category, setupLevel, capabilityTags, platforms, summaryZh } = value as Partial<OfficialPluginTaxonomy>;
+    if (
+      category === undefined ||
+      !categories.has(category) ||
+      setupLevel === undefined ||
+      !setupLevels.has(setupLevel) ||
+      !Array.isArray(capabilityTags) ||
+      capabilityTags.length < 1 ||
+      capabilityTags.length > 2 ||
+      !capabilityTags.every((tag) => typeof tag === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(tag)) ||
+      new Set(capabilityTags).size !== capabilityTags.length ||
+      !isCatalogPlatformList(platforms) ||
+      typeof summaryZh !== 'string' ||
+      !summaryZh.trim() ||
+      [...summaryZh].length > 28
+    )
+      continue;
+    taxonomy.set(pluginId, { category, setupLevel, capabilityTags, platforms, summaryZh });
+  }
+  return taxonomy;
+}
 
 export interface LoadMachinePluginCatalogOptions {
   readonly fetchFn?: typeof fetch;
+  readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
 }
@@ -72,10 +116,11 @@ export async function loadMachinePluginCatalog(
 ): Promise<unknown> {
   const url = assertCatalogUrl(catalogUrl);
   const fetchFn = options.fetchFn ?? fetchPluginNetworkResource;
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS);
   const response = await fetchFn(url, {
     headers: { accept: 'application/json' },
     redirect: 'error',
-    signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS),
+    signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
   });
   if (!response.ok) throw new TypeError('Machine plugin catalog request failed');
   const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
@@ -94,6 +139,7 @@ interface ValidatedMachineCatalog {
   readonly plugins: readonly {
     readonly pluginId: string;
     readonly name: string;
+    readonly keywords?: readonly string[];
     readonly description: PluginDescription;
     readonly icon: PluginIconSpec;
     readonly publisher: { readonly name: string };
@@ -114,6 +160,7 @@ export type MachineCatalogValidationResult =
 
 export interface MachineOfficialPluginCatalogOptions {
   readonly loadCatalog: () => Promise<unknown>;
+  readonly loadTaxonomy?: () => Promise<unknown>;
   /** Exact runtime export from the selected @clowder-ai/plugin-contract artifact. */
   readonly validateCatalog: (value: unknown) => MachineCatalogValidationResult;
   /** Host-shipped packages have no remote archive; installation still uses Host inventory. */
@@ -138,6 +185,7 @@ function projectEntry(plugin: ValidatedMachineCatalog['plugins'][number]): Offic
     distribution: 'registry',
     archiveUrl: release.artifact.tarballUrl,
     packageDigest: release.artifact.integrity,
+    ...(plugin.keywords === undefined ? {} : { keywords: plugin.keywords }),
     presentation: {
       displayName: plugin.name,
       description: plugin.description,
@@ -180,6 +228,10 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
 
   private async refresh(checkedAt: number): Promise<OfficialPluginCatalogSnapshot> {
     this.checkedAt = checkedAt;
+    const discoveryMetadata = Promise.resolve()
+      .then(this.options.loadTaxonomy)
+      .then(readTaxonomy)
+      .catch(() => undefined);
     let raw: unknown;
     try {
       raw = await this.options.loadCatalog();
@@ -218,7 +270,13 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
         return this.project();
       }
     }
-    this.lastGoodEntries = structuredClone(entries);
+    const metadata = await discoveryMetadata;
+    this.lastGoodEntries = structuredClone(
+      entries.map((entry) => {
+        const taxonomy = metadata?.get(entry.pluginId);
+        return taxonomy === undefined ? entry : { ...entry, taxonomy };
+      }),
+    );
     for (const entry of this.lastGoodEntries) {
       this.trustedReleases.set(entry.pluginId, entry);
       this.versionsByDigest.set(`${entry.pluginId}\0${entry.packageDigest}`, entry.version);
@@ -249,7 +307,9 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   }
 
   private project(): OfficialPluginCatalogSnapshot {
-    const bundled = (this.options.bundledEntries ?? []).filter(
+    const localEntries = this.options.bundledEntries ?? [];
+    const localIds = new Set(localEntries.map(({ pluginId }) => pluginId));
+    const bundled = localEntries.filter(
       (entry) =>
         !this.options.registryUpgradeIds?.includes(entry.pluginId) ||
         !this.lastGoodEntries.some(
@@ -262,8 +322,19 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
     const reservedIds = new Set(bundled.map((entry) => entry.pluginId));
     return {
       entries: structuredClone([
-        ...bundled,
-        ...this.lastGoodEntries.filter((entry) => !reservedIds.has(entry.pluginId)),
+        ...bundled.map((entry) => {
+          const remote = this.lastGoodEntries.find(
+            (release) => release.pluginId === entry.pluginId && release.packageName === entry.packageName,
+          );
+          return {
+            ...entry,
+            ...(remote?.keywords === undefined ? {} : { keywords: remote.keywords }),
+            ...(remote?.taxonomy === undefined ? {} : { taxonomy: remote.taxonomy }),
+          };
+        }),
+        ...this.lastGoodEntries
+          .filter((entry) => !reservedIds.has(entry.pluginId))
+          .map((entry) => (localIds.has(entry.pluginId) ? { ...entry, bundled: true as const } : entry)),
       ]),
       status: this.status,
       checkedAt: this.checkedAt,

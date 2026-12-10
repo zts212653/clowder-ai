@@ -1,4 +1,5 @@
 {
+  "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing. Check your connection and try again.","retry":"Retry setup"},
   "pluginTaxonomy": {
     "searchPlaceholder": "Search plugins by name, purpose, or tag",
     "noMatches": "No plugins match this category.",

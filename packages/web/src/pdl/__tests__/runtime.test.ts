@@ -1083,6 +1083,63 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('keeps a plugin search open and commits its query during Chinese IME composition', async () => {
+    const { dom, w, port } = await boot();
+    try {
+      w.eval(`
+        ENGINE_PARTS.pluginLoad = null;
+        const searchPlugin = 'test-ime-search';
+        const fragment = {
+          inserts: [{
+            id: 'search', anchor: 'chat.composer.tools', at: 'inside',
+            node: { title: 'Search', icon: 'bookmark', scope: 'page', open: { node: 'testIme.search', as: 'float' } },
+          }],
+          popups: { testImeSearch: { at: 'trigger', exit: ['outside', 'esc'] } },
+          views: {
+            'testIme.search': {
+              bare: true, popup: 'testImeSearch', sources: {}, blocks: [{
+                type: 'search', id: 'ime-query', placeholder: 'Search', value: '$.state.q',
+                input: 'plugSet', args: { k: 'q' },
+              }],
+            },
+          },
+        };
+        S.plugins[searchPlugin] = { installed: true, on: true };
+        pdlRegister(fragment, searchPlugin, S.plugins[searchPlugin]);
+        A.open({ ref: 'plugin:test-ime-search/search' });
+        render(true);
+      `);
+      const input = w.document.getElementById('ime-query');
+      expect(input?.getAttribute('data-input')).toBe('plugSet');
+      expect(input.getAttribute('data-plugin')).toBe('test-ime-search');
+      expect(input.getAttribute('data-k')).toBe('q');
+      input.focus();
+      input.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+      input.value = 'ni';
+      input.dispatchEvent(new w.InputEvent('input', { data: 'ni', bubbles: true, isComposing: true }));
+      for (const key of ['Enter', 'Escape']) {
+        input.dispatchEvent(
+          new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: true }),
+        );
+      }
+      expect(w.document.getElementById('ime-query')).toBe(input);
+      expect(input.value).toBe('ni');
+      expect(w.eval("S.plug['test-ime-search']?.q")).toBeUndefined();
+      expect(port.post).not.toHaveBeenCalled();
+      input.value = '你';
+      input.dispatchEvent(new w.CompositionEvent('compositionend', { data: '你', bubbles: true }));
+      expect(w.document.getElementById('ime-query')).toBe(input);
+      input.dispatchEvent(new w.InputEvent('input', { data: '你', bubbles: true, isComposing: false }));
+      expect(w.eval("S.plug['test-ime-search']?.q")).toBe('你');
+      const committed = w.document.getElementById('ime-query');
+      expect(committed.value).toBe('你');
+      committed.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(w.document.getElementById('ime-query')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('keeps guarded plugin frames open through slow or failed saves and confirms forced discard', async () => {
     const { dom, w, errors } = await boot();
     try {
@@ -1670,6 +1727,58 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each([
+    ['zh', '正在准备基础插件（已完成 1/3）', '部分基础插件还未准备好', '一键重试'],
+    ['en', 'Preparing essential plugins (1/3 completed)', 'Some essential plugins are still missing', 'Retry setup'],
+  ])(
+    'shows and retries initial plugin setup on the %s catalog page',
+    async (language, running, failed, retryLabel) => {
+      const path = '/api/plugin-manager/initial-setup';
+      const pendingRetry = Promise.withResolvers<void>();
+      const statuses = ['idle', 'running', 'partial', 'complete'];
+      let step = 0;
+      const progress = () => ({ status: statuses[step], total: 3, completed: step === 3 ? 3 : 1 });
+      const { dom, w, port } = await boot(undefined, undefined, undefined, {}, (owner) => {
+        const originalRead = owner.get;
+        owner.get = (url, params) => {
+          if (url === path) return Promise.resolve(progress());
+          return originalRead(url, params);
+        };
+        owner.post.mockImplementation(async (url) => {
+          expect(url).toBe(path + '/retry');
+          await pendingRetry.promise;
+          step = 3;
+          return progress() as never;
+        });
+      });
+      try {
+        w.eval('S.lang=' + JSON.stringify(language) + ";go('ext')");
+        const text = () => w.document.querySelector('[data-view="page.ext"]')?.textContent;
+        const retry = () => w.document.querySelector<HTMLButtonElement>('[data-act="initialPluginSetupRetry"]');
+        await vi.waitFor(() => expect(w.eval('VM.ext().setup?.status')).toBe('idle'));
+        expect(text()).not.toContain(running);
+        expect(retry()).toBeNull();
+        step = 1;
+        await vi.waitFor(() => expect(text()).toContain(running), { timeout: 4_000 });
+        step = 2;
+        await vi.waitFor(() => expect(text()).toContain(failed), { timeout: 4_000 });
+        expect(retry()?.textContent).toContain(retryLabel);
+        const button = retry();
+        button?.click();
+        button?.click();
+        expect(port.post).toHaveBeenCalledTimes(1);
+        pendingRetry.resolve();
+        await vi.waitFor(() => expect(w.eval('VM.ext().setup?.status')).toBe('complete'));
+        expect(text()).not.toContain(failed);
+        expect(retry()).toBeNull();
+      } finally {
+        pendingRetry.resolve();
+        dom.window.close();
+      }
+    },
+    20_000,
+  );
+
   it('uses the same-origin package image for plugin rows and message identity', async () => {
     const plugin = {
       pluginId: 'dev.icon',

@@ -166,7 +166,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     catalog,
     signal: new AbortController().signal,
     hostListening: Promise.resolve(),
-    loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
+    loadSelection: async () => ({ schemaVersion: 1, plugins: [{ pluginId, enabled: true }] }),
     onFailure: (_id, error) => {
       throw error;
     },

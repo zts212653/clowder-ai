@@ -3458,7 +3458,7 @@ it('filters the plugin marketplace by metadata and blocks unsupported installs',
     const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
     const row = (id: string) => page().querySelector(`[data-page="extItem-${id}"]`)?.closest('.lr');
     const category = (id: string) =>
-      page().querySelector<HTMLButtonElement>(`[data-path="extCategory"][data-v="${id}"]`)!;
+      page().querySelector<HTMLButtonElement>(`[data-path="s.extCategory"][data-v="${id}"]`)!;
     const query = async (value: string) => {
       const search = page().querySelector<HTMLInputElement>('#ext-q')!;
       search.value = value;
@@ -3466,7 +3466,7 @@ it('filters the plugin marketplace by metadata and blocks unsupported installs',
       await w.__settled();
     };
 
-    expect(page().querySelectorAll('[data-path="extCategory"]')).toHaveLength(8);
+    expect(page().querySelectorAll('[data-path="s.extCategory"]')).toHaveLength(8);
     expect(row(workspace.pluginId)?.textContent).toContain('快速预览表格和文档');
     expect(row(workspace.pluginId)?.textContent).toContain('文档与协作');
     expect(row(workspace.pluginId)?.textContent).toContain('开箱即用');

@@ -29642,6 +29642,23 @@ pdl:
                         k: ext
                     - label: t:pluginPage.page.developerDocs
                       act: openUrl
+            - type: notice
+              when: $.setup.running
+              tone: info
+              text:
+                t: pluginInitialSetup.running
+                args:
+                  - $.setup.completed
+                  - $.setup.total
+            - type: notice
+              when: $.setup.needsRetry
+              tone: warn
+              text: t:pluginInitialSetup.failed
+              action:
+                - type: button
+                  sm: true
+                  label: t:pluginInitialSetup.retry
+                  act: initialPluginSetupRetry
             - type: search
               id: ext-q
               placeholder: t:pluginTaxonomy.searchPlaceholder
@@ -29652,7 +29669,7 @@ pdl:
               value: $.category
               act: set
               args:
-                path: extCategory
+                path: s.extCategory
               options:
                 - v: all
                   label: t:pluginTaxonomy.category.all

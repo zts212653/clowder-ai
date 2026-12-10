@@ -59,6 +59,26 @@ test('bridges the canonical catalog through Electron net.fetch on loopback', asy
   assert.equal(calls[0][1].signal.aborted, false);
 });
 
+test('bridges canonical taxonomy JSON through Electron net.fetch on loopback', async (t) => {
+  const target = 'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/taxonomy.json';
+  const body = '{"schemaVersion":"1","plugins":{}}';
+  const calls = [];
+  const bridge = createPluginNetworkBridge({
+    netFetch: async (url, init) => {
+      calls.push([url, init.headers.accept, init.redirect]);
+      return new Response(body, { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const binding = await bridge.start();
+  t.after(() => bridge.close());
+
+  const response = await request(binding.endpoint, binding.token, target);
+
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), body);
+  assert.deepEqual(calls, [[target, 'application/json', 'error']]);
+});
+
 test('rejects missing credentials and non-plugin destinations before Electron fetch', async (t) => {
   let calls = 0;
   const bridge = createPluginNetworkBridge({
@@ -75,10 +95,16 @@ test('rejects missing credentials and non-plugin destinations before Electron fe
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url: 'https://registry.npmjs.org/package.tgz' }),
   });
-  const forbidden = await request(binding.endpoint, binding.token, 'https://example.com/private');
-
   assert.equal(unauthorized.status, 401);
-  assert.equal(forbidden.status, 403);
+  for (const target of [
+    'https://example.com/private',
+    'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/next/catalog/taxonomy.json',
+    'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/taxonomy.json.bak',
+    'https://raw.githubusercontent.com/other/clowder-ai-plugins/main/catalog/taxonomy.json',
+  ]) {
+    const forbidden = await request(binding.endpoint, binding.token, target);
+    assert.equal(forbidden.status, 403, target);
+  }
   assert.equal(calls, 0);
 });
 
