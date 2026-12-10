@@ -247,3 +247,7 @@ packages/api/test/__b1_parent_a__/
 var/f309-artwork-preview/
 # Host-owned build output; release afterPack compiles its own target binary.
 desktop/plugin-window/native/app-assist
+
+# Feature archives are injected by stage-bundled-agent-archives.mjs during packaging.
+packages/api/src/domains/plugin/bundled-packages/*/*/package.tgz
+!packages/api/src/domains/plugin/bundled-packages/official.agent-*/*/package.tgz

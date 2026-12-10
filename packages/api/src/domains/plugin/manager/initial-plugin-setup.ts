@@ -1,0 +1,95 @@
+import type { InitialPluginFailure, InitialPluginProgress } from './initial-plugin-installation.js';
+
+export interface InitialPluginSetupSnapshot {
+  readonly status: 'idle' | 'running' | 'complete' | 'partial' | 'failed';
+  readonly total: number;
+  readonly completed: number;
+  readonly pending: number;
+  readonly failed: readonly { pluginId: string; reason: InitialPluginFailure }[];
+  readonly lastAttemptAt: number | null;
+}
+
+export function createInitialPluginSetup(options: {
+  readonly signal: AbortSignal;
+  readonly run: (progress: InitialPluginProgress) => Promise<void>;
+  readonly onFailure: (error: unknown) => void;
+  readonly retryDelays?: readonly number[];
+}) {
+  const delays = options.retryDelays ?? [10_000, 30_000, 90_000];
+  const completed = new Set<string>();
+  const pending = new Set<string>();
+  const failures = new Map<string, InitialPluginFailure>();
+  let status: InitialPluginSetupSnapshot['status'] = 'idle';
+  let lastAttemptAt: number | null = null;
+  let timer: NodeJS.Timeout | undefined;
+  let active: Promise<void> | undefined;
+
+  const snapshot = (): InitialPluginSetupSnapshot => ({
+    status,
+    total: completed.size + pending.size + failures.size,
+    completed: completed.size,
+    pending: pending.size,
+    failed: Array.from(failures, ([pluginId, reason]) => ({ pluginId, reason })),
+    lastAttemptAt,
+  });
+
+  function clearRetry() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  options.signal.addEventListener('abort', clearRetry, { once: true });
+
+  function start(attempt: number) {
+    if (options.signal.aborted || active || status === 'complete') return;
+    clearRetry();
+    status = 'running';
+    lastAttemptAt = Date.now();
+    pending.clear();
+    failures.clear();
+    const progress: InitialPluginProgress = {
+      planned(pluginIds) {
+        for (const pluginId of pluginIds) {
+          if (!completed.has(pluginId)) pending.add(pluginId);
+        }
+      },
+      completed(pluginId) {
+        pending.delete(pluginId);
+        failures.delete(pluginId);
+        completed.add(pluginId);
+      },
+      failed(pluginId, reason) {
+        pending.delete(pluginId);
+        failures.set(pluginId, reason);
+      },
+    };
+    active = Promise.resolve()
+      .then(() => options.run(progress))
+      .then(
+        () => failures.size > 0,
+        (error: unknown) => {
+          if (!options.signal.aborted) options.onFailure(error);
+          return true;
+        },
+      )
+      .then((failed) => {
+        if (options.signal.aborted) return;
+        status = failed ? (completed.size ? 'partial' : 'failed') : 'complete';
+        const delay = delays[attempt];
+        if (failed && delay !== undefined) timer = setTimeout(() => start(attempt + 1), delay).unref();
+      })
+      .finally(() => {
+        active = undefined;
+      });
+  }
+
+  return {
+    snapshot,
+    retry() {
+      start(0);
+      return snapshot();
+    },
+    async waitForActive() {
+      await active;
+    },
+  };
+}

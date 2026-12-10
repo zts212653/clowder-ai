@@ -18,12 +18,16 @@ export function registeredBundledArchive(entry: OfficialPluginCatalogEntry) {
 }
 
 /** Shared by official installation and ephemeral candidate assets; registry policy remains unchanged. */
-export async function fetchOfficialPackageArchive(entry: OfficialPluginCatalogEntry): Promise<Uint8Array> {
-  if (entry.distribution !== 'bundled') return downloadCatalogArchive(entry);
+export async function fetchOfficialPackageArchive(
+  entry: OfficialPluginCatalogEntry,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  if (entry.distribution !== 'bundled') return downloadCatalogArchive(entry, signal);
   const registered = registeredBundledArchive(entry);
   if (!registered) throw new Error('Host does not register this bundled archive identity');
   const bytes = await readFile(
     new URL(`../../../dist/domains/plugin/bundled-packages/${registered.archivePath}`, import.meta.url),
+    { signal },
   );
   verifyPluginPackageDigest(bytes, registered.packageDigest);
   return bytes;

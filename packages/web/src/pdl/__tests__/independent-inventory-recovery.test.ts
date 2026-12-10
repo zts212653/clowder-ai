@@ -64,6 +64,7 @@ function fixture(
         return { fragment: { id } };
       },
     },
+    onRender: () => {},
     onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
     settleHold: (promise: Promise<unknown>) => promise,
     chatDataRender: async () => {},

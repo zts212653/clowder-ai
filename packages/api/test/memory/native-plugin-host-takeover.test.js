@@ -341,7 +341,7 @@ for (const version of [84, 89]) {
         catalog: catalogProvider,
         signal: new AbortController().signal,
         hostListening: Promise.resolve(),
-        loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
+        loadSelection: async () => ({ schemaVersion: 1, plugins: [{ pluginId, enabled: true }] }),
         onFailure: (_id, error) => {
           throw error;
         },

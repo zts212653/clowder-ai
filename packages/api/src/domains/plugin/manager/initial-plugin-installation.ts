@@ -1,14 +1,18 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { AGENT_ACCESS_PLUGIN_ID } from '@clowder-ai/agent-contract';
+
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
-import { MEMORY_PACKAGE_NAME, MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
+
 import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
-import { loadMachinePluginCatalog, OFFICIAL_PLUGIN_CATALOG_URL } from './machine-catalog-provider.js';
+import {
+  isCatalogPlatformList,
+  loadMachinePluginCatalog,
+  OFFICIAL_PLUGIN_CATALOG_URL,
+} from './machine-catalog-provider.js';
 import {
   compareOfficialPluginVersions,
   type OfficialPluginCatalogProvider,
@@ -17,16 +21,33 @@ import {
 
 export interface InitialPluginSelection {
   readonly schemaVersion: 1;
-  readonly plugins: readonly { readonly pluginId: string; readonly enabled: boolean }[];
+  readonly plugins: readonly {
+    readonly pluginId: string;
+    readonly enabled: boolean;
+    readonly platforms?: readonly string[];
+  }[];
 }
+export type InitialPluginFailure =
+  | 'catalog-unavailable'
+  | 'release-unavailable'
+  | 'install-failed'
+  | 'activation-failed';
+
+export interface InitialPluginProgress {
+  planned(pluginIds: readonly string[]): void;
+  completed(pluginId: string): void;
+  failed(pluginId: string, reason: InitialPluginFailure): void;
+}
+
 export interface InitialPluginInstallationOptions {
+  readonly platform?: NodeJS.Platform;
   readonly signal?: AbortSignal;
   readonly statePath: string;
   readonly inventory: PluginInventoryStore;
   readonly catalog: OfficialPluginCatalogProvider;
-  readonly installer: Pick<OfficialPluginPackageInstaller, 'install' | 'installFromSnapshot'>;
+  readonly installer: Pick<OfficialPluginPackageInstaller, 'installFromSnapshot'>;
   readonly loadSelection: () => Promise<unknown>;
-  readonly includeMemoryProvider?: boolean;
+  readonly progress?: InitialPluginProgress;
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
   readonly replaceBundledLocalArchive?: (
@@ -57,12 +78,11 @@ interface InitialPluginRecord {
 interface Journal {
   schemaVersion: 1;
   plugins: InitialPluginRecord[];
-  remoteSelectionPending?: true;
 }
 interface InitialPluginPlan {
   readonly journal: Journal;
-  readonly records?: readonly InitialPluginRecord[];
-  readonly catalogSnapshot?: OfficialPluginCatalogSnapshot;
+  readonly records: readonly InitialPluginRecord[];
+  readonly catalogSnapshot: OfficialPluginCatalogSnapshot;
 }
 
 /** Only read-only waits may be abandoned; writes keep their receipt before shutdown drains them. */
@@ -92,6 +112,7 @@ export function parseInitialPluginSelection(value: unknown): InitialPluginSelect
       typeof item.pluginId !== 'string' ||
       !item.pluginId ||
       typeof item.enabled !== 'boolean' ||
+      (item.platforms !== undefined && !isCatalogPlatformList(item.platforms)) ||
       ids.has(item.pluginId)
     )
       throw new Error('Invalid or duplicate initial plugin selection');
@@ -128,78 +149,64 @@ async function saveJournal(statePath: string, journal: Journal): Promise<void> {
   await writeFile(temporary, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
   await rename(temporary, statePath);
 }
-async function readRemoteSelection(options: InitialPluginInstallationOptions, bundledIds?: ReadonlySet<string>) {
-  const selection = parseInitialPluginSelection(await initialRead(options.loadSelection, options.signal));
-  const catalog = await initialRead(() => options.catalog.snapshot(), options.signal);
-  if (catalog.status !== 'fresh') throw new Error('Initial installation requires a current catalog');
-  const plugins = selection.plugins
-    .filter((p) => p.pluginId !== AGENT_ACCESS_PLUGIN_ID && !bundledIds?.has(p.pluginId))
-    .map((p) => {
-      const e = catalog.entries.find((e) => e.pluginId === p.pluginId);
-      if (!e) throw new Error(`Initial plugin is absent from catalog: ${p.pluginId}`);
-      return {
-        pluginId: p.pluginId,
-        enabled: p.enabled,
-        catalogId: e.catalogId,
-        version: e.version,
-        packageDigest: e.packageDigest,
-        done: false,
-      };
-    });
-  return { plugins, catalog };
-}
-async function begin(options: InitialPluginInstallationOptions): Promise<InitialPluginPlan> {
-  options.signal?.throwIfAborted();
-  const existing = await loadJournal(options.statePath);
-  // Includes uninstall tombstones and unreferenced packages without loading them.
-  if (existing || (await options.inventory.hasRecords())) {
-    options.signal?.throwIfAborted();
-    const journal: Journal = existing ?? { schemaVersion: 1, plugins: [] };
-    const catalog = await appendMemoryDefault(options, journal);
-    if (!existing || catalog) await saveJournal(options.statePath, journal);
-    return { journal, catalogSnapshot: catalog };
-  }
-  const { plugins, catalog } = await readRemoteSelection(options);
-  const journal: Journal = { schemaVersion: 1, plugins };
-  await appendMemoryDefault(options, journal, catalog);
-  options.signal?.throwIfAborted();
-  await saveJournal(options.statePath, journal);
-  return { journal, catalogSnapshot: catalog };
-}
-
-/** The first compatibility cut also reaches Hosts with older selection journals. */
-async function appendMemoryDefault(
+async function prepareRemote(
   options: InitialPluginInstallationOptions,
   journal: Journal,
-  snapshot?: OfficialPluginCatalogSnapshot,
-): Promise<OfficialPluginCatalogSnapshot | undefined> {
-  if (!options.includeMemoryProvider || journal.plugins.some((p) => p.pluginId === MEMORY_PLUGIN_ID)) return undefined;
-  if ((await options.inventory.read.instances.list(MEMORY_PLUGIN_ID)).length) return undefined;
-  const catalog = snapshot ?? (await operationCatalogSnapshot(options, { journal }));
+  bundledIds: ReadonlySet<string>,
+): Promise<InitialPluginPlan | undefined> {
+  const selection = parseInitialPluginSelection(await initialRead(options.loadSelection, options.signal));
+  const platform = options.platform ?? process.platform;
+  const candidates: { row: InitialPluginSelection['plugins'][number]; record: InitialPluginRecord | undefined }[] = [];
+  for (const row of selection.plugins) {
+    if (bundledIds.has(row.pluginId) || (row.platforms && !row.platforms.includes(platform))) continue;
+    const record = journal.plugins.find((p) => p.pluginId === row.pluginId);
+    if (record?.done || (!record && (await options.inventory.read.instances.list(row.pluginId)).length)) continue;
+    candidates.push({ row, record });
+  }
+  if (!candidates.length) return;
+  options.progress?.planned(candidates.map(({ row }) => row.pluginId));
+  const catalog = await initialRead(() => options.catalog.snapshot(), options.signal)
+    .then((snapshot) => {
+      if (snapshot.status !== 'fresh') throw new Error('Initial installation requires a current catalog');
+      return snapshot;
+    })
+    .catch((error: unknown) => {
+      options.signal?.throwIfAborted();
+      for (const { row } of candidates) options.progress?.failed(row.pluginId, 'catalog-unavailable');
+      throw error;
+    });
+
+  const records = [];
+  for (const { row, record } of candidates) {
+    const entry = catalog.entries.find((candidate) => candidate.pluginId === row.pluginId);
+    if (!entry) {
+      options.progress?.failed(row.pluginId, 'release-unavailable');
+      options.onFailure(row.pluginId, new Error('Initial plugin is absent from the current catalog'));
+      continue;
+    }
+    const release = { catalogId: entry.catalogId, version: entry.version, packageDigest: entry.packageDigest };
+    if (record) {
+      // A receipt that already admitted an instance stays bound to that exact instance and revision.
+      if (!record.instanceId) Object.assign(record, release);
+      records.push(record);
+    } else {
+      const pending = { ...release, pluginId: row.pluginId, enabled: row.enabled, done: false };
+      journal.plugins.push(pending);
+      records.push(pending);
+    }
+  }
   options.signal?.throwIfAborted();
-  if (catalog.status !== 'fresh') return undefined;
-  const release = catalog.entries.find(
-    (entry) =>
-      entry.pluginId === MEMORY_PLUGIN_ID &&
-      entry.catalogId === MEMORY_PLUGIN_ID &&
-      entry.packageName === MEMORY_PACKAGE_NAME,
-  );
-  if (!release) return undefined;
-  journal.plugins.push({
-    pluginId: MEMORY_PLUGIN_ID,
-    enabled: true,
-    catalogId: release.catalogId,
-    version: release.version,
-    packageDigest: release.packageDigest,
-    done: false,
-  });
-  return catalog;
+  if (records.length) await saveJournal(options.statePath, journal);
+  const plan = { journal, records, catalogSnapshot: catalog };
+  await installPending(options, plan);
+  return plan;
 }
+
 async function prepareInstance(
   options: InitialPluginInstallationOptions,
   journal: Journal,
   p: InitialPluginRecord,
-  catalogSnapshot?: OfficialPluginCatalogSnapshot,
+  catalogSnapshot: OfficialPluginCatalogSnapshot,
 ): Promise<void> {
   options.signal?.throwIfAborted();
   if (!p.instanceId) {
@@ -212,7 +219,13 @@ async function prepareInstance(
       return;
     }
     options.signal?.throwIfAborted();
-    const installed = await installInitialRelease(options, p, catalogSnapshot);
+    const installed = await options.installer.installFromSnapshot(
+      catalogSnapshot,
+      p.catalogId,
+      { version: p.version, packageDigest: p.packageDigest },
+      undefined,
+      options.signal,
+    );
     const instance = await options.inventory.read.instances.get(installed.pluginInstanceId);
     if (!instance) throw new Error('Initial installed instance disappeared');
     p.instanceId = instance.pluginInstanceId;
@@ -245,51 +258,24 @@ async function prepareInstance(
   }
   await saveJournal(options.statePath, journal);
 }
-async function installInitialRelease(
-  options: InitialPluginInstallationOptions,
-  p: InitialPluginRecord,
-  catalogSnapshot?: OfficialPluginCatalogSnapshot,
-) {
-  const release = { version: p.version, packageDigest: p.packageDigest };
-  return catalogSnapshot
-    ? options.installer.installFromSnapshot(catalogSnapshot, p.catalogId, release)
-    : options.installer.install(p.catalogId, release);
-}
 async function installPending(options: InitialPluginInstallationOptions, plan: InitialPluginPlan): Promise<void> {
-  const { journal, catalogSnapshot, records = journal.plugins } = plan;
+  const { journal, catalogSnapshot, records } = plan;
   for (const p of records) {
-    if (p.done) continue;
-    if (p.pluginId === AGENT_ACCESS_PLUGIN_ID) {
-      p.done = true;
-      await saveJournal(options.statePath, journal);
-      continue;
-    }
-    if (p.prepared) continue;
+    if (p.done || p.prepared) continue;
     try {
       await prepareInstance(options, journal, p, catalogSnapshot);
+      if (p.done) options.progress?.completed(p.pluginId);
     } catch (error) {
       options.signal?.throwIfAborted();
+      options.progress?.failed(p.pluginId, 'install-failed');
       options.onFailure(p.pluginId, error);
     }
   }
 }
-async function operationCatalogSnapshot(
-  options: InitialPluginInstallationOptions,
-  plan: InitialPluginPlan,
-): Promise<OfficialPluginCatalogSnapshot> {
-  if (plan.catalogSnapshot) return plan.catalogSnapshot;
-  try {
-    return await initialRead(() => options.catalog.snapshot(), options.signal);
-  } catch {
-    options.signal?.throwIfAborted();
-    return { entries: [], status: 'degraded', checkedAt: null, errorCode: 'CATALOG_FETCH_FAILED' };
-  }
-}
+
 async function activateInstalled(options: InitialPluginInstallationOptions, plan: InitialPluginPlan): Promise<void> {
   options.signal?.throwIfAborted();
-  const { journal, records = journal.plugins } = plan;
-  if (!records.some((p) => !p.done && p.prepared && p.instanceId && p.revision !== undefined)) return;
-  const catalogSnapshot = await operationCatalogSnapshot(options, plan);
+  const { journal, records, catalogSnapshot } = plan;
   for (const p of records) {
     if (p.done || !p.prepared || !p.instanceId || p.revision === undefined) continue;
     try {
@@ -300,21 +286,20 @@ async function activateInstalled(options: InitialPluginInstallationOptions, plan
         await options.activate(p.pluginId, p.instanceId, p.revision, catalogSnapshot);
       p.done = true;
       await saveJournal(options.statePath, journal);
+      options.progress?.completed(p.pluginId);
     } catch (error) {
       options.signal?.throwIfAborted();
+      options.progress?.failed(p.pluginId, 'activation-failed');
       options.onFailure(p.pluginId, error);
     }
   }
 }
 async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
+  journal: Journal,
   entries: readonly OfficialPluginCatalogEntry[],
+  bundledIds: ReadonlySet<string>,
 ) {
-  const bundledIds = new Set(entries.map(({ pluginId }) => pluginId));
-  options.signal?.throwIfAborted();
-  const previous = await loadJournal(options.statePath);
-  const journal: Journal = previous ?? { schemaVersion: 1, plugins: [] };
-  if (!previous && !(await options.inventory.hasRecords())) journal.remoteSelectionPending = true;
   for (const entry of entries) {
     options.signal?.throwIfAborted();
     if (entry.distribution !== 'bundled') throw new Error('Initial distribution defaults require bundled archives');
@@ -360,47 +345,33 @@ async function prepareWithBundledDefaults(
     records: journal.plugins.filter((p) => bundledIds.has(p.pluginId)),
     catalogSnapshot: { entries, status: 'fresh', checkedAt: null },
   };
+  options.progress?.planned(bundled.records.filter((record) => !record.done).map(({ pluginId }) => pluginId));
   await installPending(options, bundled);
+  return bundled;
+}
+
+/** Installation uses the current selection and activates only after the caller permits it. */
+export async function prepareInitialPluginInstallation(options: InitialPluginInstallationOptions) {
+  options.signal?.throwIfAborted();
+  const journal = (await loadJournal(options.statePath)) ?? { schemaVersion: 1, plugins: [] };
+  const entries = options.bundledDefaults ?? [];
+  const bundledIds = new Set(entries.map(({ pluginId }) => pluginId));
+  if (!entries.length) {
+    const remote = await prepareRemote(options, journal, bundledIds);
+    return {
+      activate: async () => {
+        if (remote) await activateInstalled(options, remote);
+      },
+    };
+  }
+  const bundled = await prepareWithBundledDefaults(options, journal, entries, bundledIds);
   return {
     async activate() {
       await activateInstalled(options, bundled);
-      let catalogSnapshot: OfficialPluginCatalogSnapshot | undefined;
-      if (journal.remoteSelectionPending) {
-        const remote = await readRemoteSelection(options, bundledIds).catch((error: unknown) => {
-          options.signal?.throwIfAborted();
-          options.onFailure('initial-plugins', error);
-        });
-        if (remote) {
-          journal.plugins.push(...remote.plugins);
-          delete journal.remoteSelectionPending;
-          await appendMemoryDefault(options, journal, remote.catalog);
-          await saveJournal(options.statePath, journal);
-          catalogSnapshot = remote.catalog;
-        }
-      } else {
-        catalogSnapshot = await appendMemoryDefault(options, journal);
-        if (catalogSnapshot) await saveJournal(options.statePath, journal);
-      }
-      const records = journal.plugins.filter((p) => !bundledIds.has(p.pluginId));
-      if (!records.some((p) => !p.done)) return;
-      const plan = { journal, records, catalogSnapshot };
-      plan.catalogSnapshot ??= await operationCatalogSnapshot(options, plan);
-      await installPending(options, plan);
-      await activateInstalled(options, plan);
+      const remote = await prepareRemote(options, journal, bundledIds);
+      if (remote) await activateInstalled(options, remote);
     },
   };
-}
-
-/** Called before recovery; activation is explicitly deferred until the Host has listened. */
-export async function prepareInitialPluginInstallation(options: InitialPluginInstallationOptions) {
-  if (options.bundledDefaults?.length) return prepareWithBundledDefaults(options, options.bundledDefaults);
-  const initialPlan = await begin(options);
-  const plan =
-    initialPlan.catalogSnapshot || !initialPlan.journal.plugins.some((p) => !p.done)
-      ? initialPlan
-      : { ...initialPlan, catalogSnapshot: await operationCatalogSnapshot(options, initialPlan) };
-  await installPending(options, plan);
-  return { activate: () => activateInstalled(options, plan) };
 }
 
 /** The same Manager installation/configuration/lifecycle used by explicit owner operations. */
@@ -413,6 +384,7 @@ export async function prepareHostInitialPlugins(options: {
   readonly loadSelection?: () => Promise<unknown>;
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
+  readonly progress?: InitialPluginProgress;
   readonly onFailure: InitialPluginInstallationOptions['onFailure'];
 }) {
   await initialRead(() => options.hostListening, options.signal);
@@ -423,7 +395,7 @@ export async function prepareHostInitialPlugins(options: {
     inventory: runtime.inventoryStore,
     catalog: options.catalog,
     installer: managerRuntime.officialInstaller,
-    includeMemoryProvider: true,
+    progress: options.progress,
     bundledDefaults: options.bundledDefaults,
     bundledLocalArchiveMigrations: options.bundledLocalArchiveMigrations,
     replaceBundledLocalArchive: async (entry, inventory) => {
@@ -432,11 +404,15 @@ export async function prepareHostInitialPlugins(options: {
         entry.catalogId,
         { version: entry.version, packageDigest: entry.packageDigest },
         (candidate) => managerRuntime.localAdmission.admitVerifiedCatalogCandidate(inventory, candidate),
+        options.signal,
       );
     },
     loadSelection:
       options.loadSelection ??
-      (() => loadMachinePluginCatalog(new URL('initial-plugins.json', OFFICIAL_PLUGIN_CATALOG_URL).href)),
+      (() =>
+        loadMachinePluginCatalog(new URL('initial-plugins.json', OFFICIAL_PLUGIN_CATALOG_URL).href, {
+          signal: options.signal,
+        })),
     reconcile: (pluginId, instanceId) => managerRuntime.configuration.reconcile(pluginId, instanceId),
     activate: async (pluginId, instanceId, expectedRevision, catalogSnapshot) => {
       const instance = await runtime.inventoryStore.read.instances.get(instanceId);

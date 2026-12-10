@@ -250,7 +250,7 @@ document.addEventListener('input', function (e) {
 /* 搜索框的放大镜就是“搜”：纯图标按钮（墨色，悬停变强调色）。在表单里就提交表单（回车也提交），不在表单里就把焦点放进框里；不另放“搜索”文字按钮 */
 function searchGo() { return '<button type="button" class="search-go" data-act="searchGo" aria-label="' + h(tc('common.search')) + '" data-tip="' + h(tc('common.search')) + '">' + icon('search', 14) + '</button>'; }
 A.searchGo = function (d, el) { const f = el.closest('form'), i = el.parentElement.querySelector('input'); if (f) f.requestSubmit(); else if (i) i.focus(); };
-function search(id, ph, val, inputKey, cls) { return '<div class="search' + (cls ? ' ' + cls : '') + '">' + searchGo() + '<input class="input" id="' + id + '" placeholder="' + h(ph) + '" aria-label="' + h(ph) + '" value="' + h(val || '') + '"' + (inputKey ? ' data-input="' + inputKey + '"' : '') + '></div>'; }
+function search(id, ph, val, inputKey, cls, data = '') { return '<div class="search' + (cls ? ' ' + cls : '') + '">' + searchGo() + '<input class="input" id="' + id + '" placeholder="' + h(ph) + '" aria-label="' + h(ph) + '" value="' + h(val || '') + '"' + (inputKey ? ' data-input="' + inputKey + '"' : '') + data + '></div>'; }
 /* 返回：唯一的画法（back 含义的图标 + 去处的名字）；没有名字时只有图标，名字进 aria-label */
 /* 缩略图单选的一项（组件库）：一个小窗口（窄栏、侧栏、页面、一张卡片、强调色的一笔），颜色是数据（这套主题在某个外观下的几个值），写成 --u-* 交给样式。
    thumb 给一份就是一个窗口；给两份就左右各半（自动 = 左浅右深）。下面是名字；当前项用标准的选中样式 */

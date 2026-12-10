@@ -18,7 +18,8 @@ function targetPolicy(value) {
   if (
     url.hostname === 'raw.githubusercontent.com' &&
     (url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/catalog.json' ||
-      url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/initial-plugins.json')
+      url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/initial-plugins.json' ||
+      url.pathname === '/zts212653/clowder-ai-plugins/main/catalog/taxonomy.json')
   ) {
     return { url, maxBytes: CATALOG_MAX_BYTES };
   }
