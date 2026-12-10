@@ -26,6 +26,7 @@
 | 侧栏里的「新对话」 | 点了去新对话页，自己不标成当前项 | 在新对话页时它是当前项 |
 | 侧栏底 | 一行「回收站」 | 这个家：一排成员头像（在跑的外面有一圈，点一下去这只猫的成员页），行尾是进设置的齿轮，一直在，和顶上的搜索同一条右边线 |
 | 回收站 | 侧栏底的一行，带条数 | 侧栏标题行「更多操作」菜单里的一项（排在「收起侧栏」前面），命令面板里也能去。挨着猫的回收站图标会被读成「把猫删掉」，它又是很少去的地方 |
+| 插件入口的读取状态 | 侧栏标题和列表之间占一行的「正在读取插件入口…」，读完一撤，下面整栏往上跳一行 | 浮在侧栏底那排猫的正上方、压在列表尾巴上，不占位；行首是对话行「正在跑」的那个圈，淡入上落、淡出下沉。读取失败和「重试」也在这里 |
 | 对话顶栏 | 只有标题 | 标题前面是它所在的项目，读起来像一条路径（reading-notes / 年份筛选）；不属于项目的对话只有标题，手机宽度只留标题 |
 | 对话行 | 两行，带参与者和状态短语；行尾的角标一直在，时间和操作共用后面一格 | 一行标题；在跑的前面转一圈，等你决定的前面一个点，行尾的件数是警示色；指到这一行时行首让给置顶按钮，行尾的角标让给操作（同一格，谁出现谁占位，没有角标的行平时不占宽度） |
 | 列表末尾的「展开其余 N 条更早会话」 | 居中的一行，上面一条分隔线 | 一行灰字，和对话标题同一条左边线，不画线 |
@@ -76,7 +77,7 @@
 | `graphite/components/graphite/g1-portrait.js` | 自带的卡通头像按品种换成照片 |
 | `graphite/components/graphite/g1-catfood.js` | 默认主题脚本里拼出来的「额度」换成「猫粮」 |
 | `graphite/components/graphite/g1-inbox.js` | 待办是整页：换对话、换页面时把它收起 |
-| `graphite/components/graphite/g1-crew.js` | 侧栏底：那排猫和进设置的齿轮 |
+| `graphite/components/graphite/g1-crew.js` | 侧栏底：那排猫和进设置的齿轮；猫上面浮着的插件入口读取状态 |
 | `graphite/components/graphite/g1-wording.js` | 跟着数字变的几句话（消息下面的工具统计） |
 | `graphite/components/graphite/g1-navback.js` | 每个页头都带上「打开列表 / 展开侧栏」（没有窄栏之后把侧栏叫回来的入口） |
 | `graphite/components/graphite/g1-return.js` | 设置第一行的动作 `gReturn`：回到进设置之前开着的那个对话 |
@@ -139,6 +140,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 - `g1-base.js` 接的两处状态：壁纸的地址函数 `bgUrl`（`.app` 上的 `bg-shell` 只从它来）和 `S.layout`（`layout-two` 只从它来）。默认主题换了取法的话，旧偏好会重新漏进来：在本机存一个两栏加壁纸的偏好再进石墨看一眼。
 - `g1-inbox.js` 接的 `NAV_RESET`（引擎「换地方时收起弹出来的东西」的钩子表）和状态 `S.inboxOpen`。推导脚本里待办弹层认的是 `popups.inbox`，默认主题没有这一条了脚本会报错。
 - `g1-crew.js` 接的侧栏外壳函数 `navShell`（认 `scrollId` 是 `cafe-nav-scroll` 的那一个，页脚位 `foot` 整个由它画），头像 `whoAva`，名单 `WHO_DATA.members()`，图标按钮 `btn`，动作 `open { ref: settings }`。「设置」这个入口推导脚本留在默认主题放它的槽 `rail.bottom` 里（石墨不画窄栏，槽不出现，但入口要登记着才能按名字打开——齿轮和命令面板都靠它）。回收站：推导脚本抄了一份侧栏外壳视图 `nav.cafe.shell`，认它页脚的 `to: trash` 和头部 `type: more` 的菜单，去掉页脚、在菜单里「收起侧栏」（`cs.navHidden`）前面加一项 `open { page: trash }`，认不到会报错；命令面板 `g5-palette.js` 的去处里也有它。看法：侧栏底右端是齿轮，点它进设置、第一行回来；标题行的 ⋯ 里有「回收站」，点它到回收站页；⌘K 里「设置」「回收站」都去得了。
+- 插件入口的读取状态：宿主外壳里的 `pluginEntriesStatus()`（`library/shell.js`）画出 `.nav-plugin-status[data-plugin-entries-status="loading|error"]`，放在 `.nav` 下、标题和列表之间。石墨用 `.g-shell .nav > .nav-plugin-status { display: none }` 藏掉那一条，`g1-crew.js` 再调一次这个函数，把结果放进页脚里常在的 `.g-note`（有状态时带 `data-on`，没有时留着上一次的内容淡出）。靠的是：这个函数名、这两个类名和属性名、宿主重画时按「同标签同类名」就地改而不是换掉元素（换掉了淡出就没了）、页脚 `.nav-foot` 是定位容器。默认主题改了其中一样，会变回占一行、或者两处都不见。看法：刷新时盯着侧栏第一行，「新对话」从头到尾不动；猫上面那行字淡入、读完淡出。读得快看不清时，拦住 `/api/plugin-manager/pdl/<id>/index` 拖几秒或让它失败（只在无头浏览器里拦）。
 - `g1-wording.js` 接的三个文案键 `chatMessage.process.sum` / `text` / `subagentCountSuffix`，和它们在片段 `CHAT_META` 里的拼法（先后、中间不另加分隔）。默认主题改了拼法，这句话会多出或少掉一个「 · 」：找一条带工具调用的消息看一眼。
 - 对话行行尾的结构：`.lr-aside` 里先是角标 `.lr-aside-b`，再是「时间 / 操作」共用的一格 `.lr-aside-swap`（里面 `.lr-aside-t` 和 `.lr-acts.swap`）。石墨把这两样叠进同一格、平时把操作 `display: none`，操作出现时往标题那边借 16px（`g2-shell.css`）。默认主题再改这一块的结构，对话行会变回两行或者标题被截短：在侧栏里看一眼有没有副行、标题是不是写全了、指到时操作出不出、指到一个中等长度的标题它动不动。副行（`.lr-sub`、`.yn-lr-sub`）那条隐藏规则挂在 `:root[data-look="graphite"]` 上，默认主题把显示它的选择器写得再长也盖得住。
 - 对话行里标题和行尾的间距：默认主题在窄侧栏里（`@container sidebar-thread`）把 `.lr-head` 的列间距和 `.lr-main` 的右内边距都收掉，石墨放回 12 + 8。

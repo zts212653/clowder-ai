@@ -159,6 +159,25 @@
 .g-shell .g-crew > .avatar { position: relative; flex: none; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; box-shadow: 0 0 0 2px var(--bg-nav); }
 .g-shell .g-crew > .avatar:is(:hover, :focus-visible) { z-index: 1; }
 .g-shell .nav-foot > .btn { flex: none; }
+/* 插件入口的读取状态（「正在读取插件入口…」、读取失败和重试）：浮在那排猫的正上方、压在列表尾巴上，不占位——
+   它来、它走，栏里别的东西都不动。宿主画在标题下面占一行的那一条藏掉，这里的是 g1-crew.js 照宿主的画法放进页脚的那一份。
+   摆法跟上面的入口行同一套格子：行首 16 宽的一格放状态（读取中是对话行「正在跑」的那个圈，失败是「等你决定」的那个点），字从 42 起。
+   进：等一拍再淡入、往上落 4（读得快就不露面）；出：停一拍再淡出、往下沉 4。时长跟着 --dur-med，「减少动态效果」时一起归零。
+   平时点得穿它（下面的对话行照常点），只有重试按钮接得住点击；失败是留着不走的，列表底下多垫一段，最后几行滚得出来 */
+.g-shell .nav > .nav-plugin-status { display: none; }
+.g-shell .g-note { position: absolute; inset-inline: 0; inset-block-end: 100%; padding: 20px 14px 4px 16px; background: linear-gradient(to top, var(--bg-nav) 58%, transparent); pointer-events: none;
+  opacity: 0; translate: 0 4px; visibility: hidden; transition: opacity calc(var(--dur-med) * 1.5) ease-in var(--dur-med), translate calc(var(--dur-med) * 1.5) ease-in var(--dur-med), visibility 0s linear calc(var(--dur-med) * 2.5); }
+.g-shell .g-note[data-on] { opacity: 1; translate: 0 0; visibility: visible; transition: opacity var(--dur-med) ease-out calc(var(--dur-med) * 1.5), translate var(--dur-med) ease-out calc(var(--dur-med) * 1.5), visibility 0s; }
+@starting-style { .g-shell .g-note[data-on] { opacity: 0; translate: 0 4px; } }
+.g-shell .g-note > .nav-plugin-status { flex-wrap: nowrap; gap: 10px; padding: 0; font-size: var(--fs-xs); line-height: 16px; }
+.g-shell .g-note > .nav-plugin-status > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-shell .g-note > .nav-plugin-status::before { content: ""; flex: none; box-sizing: border-box; border-radius: 50%; }
+.g-shell .g-note > [data-plugin-entries-status="loading"]::before { width: 9px; height: 9px; margin-inline: 3.5px; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
+.g-shell .g-note > [data-plugin-entries-status="error"]::before { width: 6px; height: 6px; margin-inline: 5px; background: var(--warn); }
+.g-shell .g-note .btn { flex: none; margin-inline-start: auto; pointer-events: auto; }
+.g-shell .nav:has(.g-note[data-on] > [data-plugin-entries-status="error"]) > .nav-scroll { padding-block-end: 48px; }
+:root[data-motion="reduce"] .g-shell .g-note > .nav-plugin-status::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { .g-shell .g-note, .g-shell .g-note[data-on] { translate: none; } .g-shell .g-note > .nav-plugin-status::before { animation: none; } }
 /* 标题前面是它所在的项目（theme.yaml 里加进顶栏的那一项），读起来像一条路径：reading-notes / 年份筛选。
    项目名是灰的、不可点，太长就截断；标题自己的内边距收掉一截，斜杠两边才一样宽。手机宽度放不下，只留标题 */
 .g-shell .chat-head [data-ckey="project"] { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 8px; min-inline-size: 0; color: var(--fg-muted); font-size: var(--fs-l); }
