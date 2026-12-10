@@ -3727,10 +3727,12 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
   it('opens inbox batch cleanup from the rendered toolbar and confirms a non-inline profile rejection', async () => {
+    let refreshGate: Promise<void> | undefined;
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
-      port.get = async (path, params) =>
-        path === '/api/concierge/work/decisions'
+      port.get = async (path, params) => {
+        if (path === '/api/concierge/work/decisions' && refreshGate) await refreshGate;
+        return path === '/api/concierge/work/decisions'
           ? {
               status: 'available',
               identity: { ownerUserId: 'owner' },
@@ -3771,6 +3773,7 @@ describe('unmodified runtime and project chat bindings', () => {
                     ]),
             }
           : original(path, params);
+      };
     });
     try {
       action.mockClear();
@@ -3780,6 +3783,21 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() =>
         expect(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.disabled).toBe(false),
       );
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
+      let releaseRefresh = () => {};
+      refreshGate = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      w.eval("A.set({path:'cs.ib.time',v:'today'})");
+      await vi.waitFor(() =>
+        expect(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]')!.disabled).toBe(true),
+      );
+      const waitingButton = w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]')!;
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0);
+      refreshGate = undefined;
+      releaseRefresh();
+      await vi.waitFor(() => expect(waitingButton.disabled).toBe(false));
+      expect(waitingButton).toBe(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]'));
       expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
       w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.click();
       expect(w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="accept"]')!.disabled).toBe(true);

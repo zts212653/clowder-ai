@@ -11405,6 +11405,7 @@ pdl:
             v: main
       blocks:
         - type: toolbar
+          id: ib-tb-display-only
           when: $.displayOnly
           items:
             - type: status
@@ -11460,6 +11461,7 @@ pdl:
                   disabled: $.displayOnly
           close: inbox
         - type: toolbar
+          id: ib-tb-bulk-pick
           when: $.bulk.active
           items:
             - type: text
@@ -11498,6 +11500,7 @@ pdl:
                 kind: mention
               disabled: $.bulk.disabled
         - type: toolbar
+          id: ib-tb-bulk-actions
           when: $.bulk.active
           items:
             - type: button
@@ -11522,6 +11525,7 @@ pdl:
               text: t:inbox.bulk.running
               when: $.bulk.busy
         - type: toolbar
+          id: ib-tb-bulk-results
           when: $.bulk.results
           items:
             - type: text
@@ -11545,6 +11549,7 @@ pdl:
             sub: "@error"
           row: inbox.item
         - type: toolbar
+          id: ib-tb-undo
           when: $.undoReceipt
           items:
             - type: button
@@ -32521,7 +32526,6 @@ pdl:
             args:
               path: cs.ib.apPick
               id: "@pickKey"
-            disabled: "@pickDisabled"
           when: "@pickable"
       title:
         - text:

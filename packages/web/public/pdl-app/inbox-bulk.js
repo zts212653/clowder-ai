@@ -134,8 +134,7 @@ function bindInboxBulk(service) {
       const entry = entries().find(function (r) { return r.key === key; });
       row.pickKey = key;
       row.picked = !!CS.ib.apPick[key];
-      row.pickable = CS.ib.bulk && !!entry && entry.canReject;
-      row.pickDisabled = !service.confirmed() || CS.ib.bulkRunning;
+      row.pickable = CS.ib.bulk && !!entry && entry.canReject && service.confirmed() && !CS.ib.bulkRunning;
       return row;
     },
     model: function () {

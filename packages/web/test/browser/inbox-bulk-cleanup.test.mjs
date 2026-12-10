@@ -244,8 +244,7 @@ test(
       );
       await inbox.locator('[data-act="set"][data-path="cs.ib.time"][data-v="today"]').click();
       await inbox.getByText('Second taste approval', { exact: false }).waitFor();
-      await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="taste"]:enabled').waitFor();
-      await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="taste"]:enabled').click();
+      await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="taste"]').click();
       assert.equal(await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').isDisabled(), false);
       await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').click();
       const approved = page.waitForResponse(
