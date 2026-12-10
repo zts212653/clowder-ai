@@ -7,7 +7,12 @@ import {
   parseInitialPluginSelection,
   prepareInitialPluginInstallation,
 } from '../../../dist/domains/plugin/manager/initial-plugin-installation.js';
-import { MachineOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
+import { createHostOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/host-official-catalog.js';
+import { projectPluginManagerCatalogCandidate } from '../../../dist/domains/plugin/manager/plugin-manager-projection.js';
+import {
+  loadMachinePluginCatalog,
+  MachineOfficialPluginCatalog,
+} from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
 
 const pluginId = 'test.platform-plugin';
 const selection = { schemaVersion: 1, plugins: [{ pluginId, enabled: true, platforms: ['darwin'] }] };
@@ -144,4 +149,99 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.equal(snapshot.status, 'fresh');
   assert.deepEqual(snapshot.entries.find((item) => item.pluginId === pluginId)?.keywords, ['platform']);
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
+});
+
+test('official cold start and failed catalog refresh keep seven Agent entries after taxonomy returns 404', async () => {
+  const catalog = createHostOfficialPluginCatalog(
+    async () => {
+      throw new Error('Offline catalog');
+    },
+    () =>
+      loadMachinePluginCatalog('https://example.test/taxonomy.json', {
+        fetchFn: async () => new Response(null, { status: 404 }),
+      }),
+  );
+  const cold = catalog.localSnapshot();
+  assert.equal(cold.status, 'bootstrap');
+  assert.equal(cold.entries.filter((entry) => entry.taxonomy?.category === 'agent').length, 7);
+  const offline = await catalog.snapshot();
+  assert.equal(offline.status, 'degraded');
+  assert.deepEqual(offline.entries, cold.entries);
+});
+
+test('remote taxonomy overrides valid rows and retains the fallback on invalid rows and failed refreshes', async () => {
+  const bundledRow = { ...entry, distribution: 'bundled', archiveUrl: 'builtin://test' };
+  const registryId = 'test.registry-only';
+  const fallbackRow = {
+    category: 'agent',
+    setupLevel: 'requires-cli',
+    capabilityTags: ['panel'],
+    platforms: ['darwin'],
+    summaryZh: '本地分类',
+  };
+  const onlineRow = { ...fallbackRow, category: 'workspace', summaryZh: '在线分类' };
+  const fallbackTaxonomy = {
+    schemaVersion: '1',
+    plugins: { [pluginId]: fallbackRow, [registryId]: fallbackRow },
+  };
+  let offline = false;
+  const catalog = new MachineOfficialPluginCatalog({
+    bundledEntries: [bundledRow],
+    fallbackTaxonomy,
+    loadCatalog: async () => {
+      if (offline) throw new Error('Offline catalog');
+      return {
+        plugins: [
+          {
+            pluginId: registryId,
+            name: 'Registry',
+            description: 'Registry',
+            icon: 'test',
+            publisher: { name: 'Test' },
+            versions: [
+              {
+                version: '1.0.0',
+                artifact: {
+                  packageName: '@test/registry',
+                  integrity: 'registry-digest',
+                  tarballUrl: 'https://example.test/registry.tgz',
+                },
+              },
+            ],
+          },
+        ],
+      };
+    },
+    validateCatalog: (catalog) => ({ valid: true, catalog }),
+    loadTaxonomy: async () => {
+      if (offline) throw new Error('Offline taxonomy');
+      return {
+        schemaVersion: '1',
+        plugins: { [pluginId]: onlineRow, [registryId]: { ...fallbackRow, platforms: ['future'] } },
+      };
+    },
+  });
+  assert.deepEqual(catalog.localSnapshot().entries[0].taxonomy, fallbackRow);
+  const online = await catalog.snapshot();
+  assert.equal(online.status, 'fresh');
+  assert.deepEqual(
+    online.entries.map(({ taxonomy }) => taxonomy),
+    [onlineRow, fallbackRow],
+  );
+  offline = true;
+  const degraded = await catalog.snapshot();
+  assert.equal(degraded.status, 'degraded');
+  assert.deepEqual(
+    degraded.entries.map(({ taxonomy }) => taxonomy),
+    [fallbackRow, fallbackRow],
+  );
+  assert.deepEqual(catalog.localSnapshot().entries, degraded.entries);
+  const registry = degraded.entries.find((item) => item.pluginId === registryId);
+  assert.ok(registry);
+  const projected = projectPluginManagerCatalogCandidate(
+    { ...registry, displayName: 'Registry', ownerAuthRequired: false },
+    { schemaVersion: 1, packages: [], instances: [] },
+  );
+  assert.equal(projected.platformSupported, process.platform === 'darwin');
+  assert.equal(projected.actions.install, process.platform === 'darwin');
 });

@@ -1,0 +1,412 @@
+{
+  "schemaVersion": "1",
+  "categories": [
+    "core",
+    "workspace",
+    "connector",
+    "agent",
+    "media",
+    "other"
+  ],
+  "plugins": {
+    "dev.clowder.genoffice-docx": {
+      "category": "workspace",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "document-preview",
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "协同编辑文档并预览常见办公文件"
+    },
+    "dev.clowder.video-analysis": {
+      "category": "media",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "media",
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "分析在线视频并提取关键信息"
+    },
+    "dev.clowder.video-generation": {
+      "category": "media",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "media",
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "提交并跟踪图片和视频生成任务"
+    },
+    "dev.clowder.xiangqi": {
+      "category": "other",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "在对话中下中国象棋并分析局面"
+    },
+    "official.agent-a2a": {
+      "category": "agent",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过 HTTP A2A 接入远程 Agent"
+    },
+    "official.agent-agy": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 Antigravity 命令行与原生会话"
+    },
+    "official.agent-claude-code": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 Claude Code 命令行与原生会话"
+    },
+    "official.agent-codex": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 Codex 命令行与 App Server 会话"
+    },
+    "official.agent-dsh": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 DeepSeek Harness 桌面端与原生会话"
+    },
+    "official.agent-kimi": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 Kimi Code 命令行与原生会话"
+    },
+    "official.agent-opencode": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": [
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接入 OpenCode 命令行与原生会话"
+    },
+    "official.collective-connector": {
+      "category": "workspace",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "workflow",
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "连接 Collective 并处理跨空间协作任务"
+    },
+    "official.companion": {
+      "category": "core",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "desktop-overlay",
+        "memory"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过桌面伙伴语音对话并回顾共同记忆"
+    },
+    "official.companion.personal-chrome": {
+      "category": "other",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "browser-bridge"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过个人浏览器桥接已授权对话"
+    },
+    "official.connector.dingtalk": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "收发钉钉消息并接入工作对话"
+    },
+    "official.connector.feishu": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "收发飞书与 Lark 消息"
+    },
+    "official.connector.telegram": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过机器人收发 Telegram 消息"
+    },
+    "official.connector.wecom-agent": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过企微应用接收回调并回复消息"
+    },
+    "official.connector.wecom-bot": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "通过企微智能机器人收发消息"
+    },
+    "official.connector.weixin": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "连接个人微信并收发消息"
+    },
+    "official.connector.xiaoyi": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "连接小艺 OpenClaw 并收发消息"
+    },
+    "official.enterprise-workflow": {
+      "category": "workspace",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "workflow",
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "在企微与飞书创建文档、任务和日程"
+    },
+    "official.feedback": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "整理截图与诊断信息并生成脱敏反馈"
+    },
+    "official.feishu-meeting-intake": {
+      "category": "workspace",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "workflow",
+        "messaging"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "接收飞书会议记录与通知"
+    },
+    "official.github-operations": {
+      "category": "workspace",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "workflow",
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "跟踪 GitHub 审查、检查和议题"
+    },
+    "official.memory": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "memory",
+        "agent-tools"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "保存并检索会话、证据和个人记忆"
+    },
+    "official.quick-phrases": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "在聊天输入框保存并复用常用用语"
+    },
+    "official.storage-governance": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": [
+        "panel"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "按卷统计数据占用并管理隔离工位"
+    },
+    "official.wechat-visible-reader": {
+      "category": "other",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "desktop-overlay",
+        "messaging"
+      ],
+      "platforms": [
+        "darwin"
+      ],
+      "summaryZh": "按本机授权读取 Mac 微信可见消息"
+    },
+    "official.weixin-mp": {
+      "category": "media",
+      "setupLevel": "requires-config",
+      "capabilityTags": [
+        "workflow",
+        "media"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ],
+      "summaryZh": "准备并发布微信公众号内容"
+    }
+  }
+}

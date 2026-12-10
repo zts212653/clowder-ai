@@ -161,6 +161,7 @@ export type MachineCatalogValidationResult =
 export interface MachineOfficialPluginCatalogOptions {
   readonly loadCatalog: () => Promise<unknown>;
   readonly loadTaxonomy?: () => Promise<unknown>;
+  readonly fallbackTaxonomy?: unknown;
   /** Exact runtime export from the selected @clowder-ai/plugin-contract artifact. */
   readonly validateCatalog: (value: unknown) => MachineCatalogValidationResult;
   /** Host-shipped packages have no remote archive; installation still uses Host inventory. */
@@ -200,6 +201,8 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   private readonly now: () => number;
   private readonly trustedReleases = new Map<string, OfficialPluginCatalogEntry>();
   private readonly versionsByDigest = new Map<string, string>();
+  private readonly fallbackTaxonomy: ReadonlyMap<string, OfficialPluginTaxonomy>;
+  private onlineTaxonomy: ReadonlyMap<string, OfficialPluginTaxonomy> = new Map();
   private lastGoodEntries: readonly OfficialPluginCatalogEntry[] = [];
   private checkedAt: number | null = null;
   private status: OfficialPluginCatalogSnapshot['status'] = 'bootstrap';
@@ -211,6 +214,7 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
       throw new TypeError('Host bundled discovery accepts only bundled package entries');
     }
     this.now = options.now ?? Date.now;
+    this.fallbackTaxonomy = readTaxonomy(options.fallbackTaxonomy);
   }
 
   async snapshot(): Promise<OfficialPluginCatalogSnapshot> {
@@ -228,14 +232,12 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
 
   private async refresh(checkedAt: number): Promise<OfficialPluginCatalogSnapshot> {
     this.checkedAt = checkedAt;
-    const discoveryMetadata = Promise.resolve()
-      .then(this.options.loadTaxonomy)
-      .then(readTaxonomy)
-      .catch(() => undefined);
-    let raw: unknown;
-    try {
-      raw = await this.options.loadCatalog();
-    } catch {
+    const [catalog, taxonomy] = await Promise.allSettled([
+      (async () => this.options.loadCatalog())(),
+      Promise.resolve().then(this.options.loadTaxonomy).then(readTaxonomy),
+    ]);
+    this.onlineTaxonomy = taxonomy.status === 'fulfilled' ? taxonomy.value : new Map();
+    if (catalog.status === 'rejected') {
       this.status = 'degraded';
       this.errorCode = 'CATALOG_FETCH_FAILED';
       return this.project();
@@ -243,7 +245,7 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
 
     let validation: MachineCatalogValidationResult;
     try {
-      validation = this.options.validateCatalog(raw);
+      validation = this.options.validateCatalog(catalog.value);
     } catch {
       this.status = 'degraded';
       this.errorCode = 'CATALOG_CONTRACT_INVALID';
@@ -270,13 +272,7 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
         return this.project();
       }
     }
-    const metadata = await discoveryMetadata;
-    this.lastGoodEntries = structuredClone(
-      entries.map((entry) => {
-        const taxonomy = metadata?.get(entry.pluginId);
-        return taxonomy === undefined ? entry : { ...entry, taxonomy };
-      }),
-    );
+    this.lastGoodEntries = structuredClone(entries);
     for (const entry of this.lastGoodEntries) {
       this.trustedReleases.set(entry.pluginId, entry);
       this.versionsByDigest.set(`${entry.pluginId}\0${entry.packageDigest}`, entry.version);
@@ -321,21 +317,25 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
     );
     const reservedIds = new Set(bundled.map((entry) => entry.pluginId));
     return {
-      entries: structuredClone([
-        ...bundled.map((entry) => {
-          const remote = this.lastGoodEntries.find(
-            (release) => release.pluginId === entry.pluginId && release.packageName === entry.packageName,
-          );
-          return {
-            ...entry,
-            ...(remote?.keywords === undefined ? {} : { keywords: remote.keywords }),
-            ...(remote?.taxonomy === undefined ? {} : { taxonomy: remote.taxonomy }),
-          };
+      entries: structuredClone(
+        [
+          ...bundled.map((entry) => {
+            const remote = this.lastGoodEntries.find(
+              (release) => release.pluginId === entry.pluginId && release.packageName === entry.packageName,
+            );
+            return {
+              ...entry,
+              ...(remote?.keywords === undefined ? {} : { keywords: remote.keywords }),
+            };
+          }),
+          ...this.lastGoodEntries
+            .filter((entry) => !reservedIds.has(entry.pluginId))
+            .map((entry) => (localIds.has(entry.pluginId) ? { ...entry, bundled: true as const } : entry)),
+        ].map((entry) => {
+          const taxonomy = this.onlineTaxonomy.get(entry.pluginId) ?? this.fallbackTaxonomy.get(entry.pluginId);
+          return taxonomy === undefined ? entry : { ...entry, taxonomy };
         }),
-        ...this.lastGoodEntries
-          .filter((entry) => !reservedIds.has(entry.pluginId))
-          .map((entry) => (localIds.has(entry.pluginId) ? { ...entry, bundled: true as const } : entry)),
-      ]),
+      ),
       status: this.status,
       checkedAt: this.checkedAt,
       ...(this.errorCode === undefined ? {} : { errorCode: this.errorCode }),
