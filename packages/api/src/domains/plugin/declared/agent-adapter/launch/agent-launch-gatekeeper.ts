@@ -384,7 +384,10 @@ export async function captureAgentLaunchInput(
     ? undefined
     : nativeInput.registeredAcp
       ? registeredAcpLaunch && {
-          executable: await resolvePhysicalExecutable(registeredAcpLaunch.command),
+          // The registered ACP launcher arrives already resolved to its physical path by the
+          // transport, and it is a host-installed CLI rather than package content, so the strict
+          // check is kept here: it is never a package escape and needs no relaxation.
+          executable: await physicalFile(registeredAcpLaunch.command),
           script: undefined,
         }
       : nativeInput.command

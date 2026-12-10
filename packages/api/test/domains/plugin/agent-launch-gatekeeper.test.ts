@@ -522,6 +522,60 @@ test('external PATH executables pin through an administrator symlink while packa
   );
 });
 
+test('the registered ACP helper command stays symlink-strict inside a package-sourced plan', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-registered-acp-strict-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packageRoot = join(root, 'package');
+  const workspace = join(root, 'workspace');
+  const cliHome = join(root, 'cli-home');
+  await Promise.all([mkdir(packageRoot), mkdir(workspace), mkdir(cliHome)]);
+  await writeFile(join(packageRoot, 'helper.mjs'), '');
+  const physicalCommand = join(cliHome, 'registered-acp');
+  await writeFile(physicalCommand, '');
+  const linkedHome = join(root, 'linked-cli-home');
+  await symlink(cliHome, linkedHome, process.platform === 'win32' ? 'junction' : 'dir');
+  const plan = agentAdapterLaunchPlanSchema.parse({
+    ...node,
+    executable: {
+      source: 'packageNode',
+      command: 'helper.mjs',
+      nativeInput: { registeredAcp: { homeEnvironment: 'FIXTURE_HOME' } },
+    },
+    cwd: 'workspace',
+  });
+  const scope = {
+    packageRoot,
+    workspace,
+    sessionId: 'registered-acp',
+    model: 'fixture-model',
+    activation: t.signal,
+    assertCurrent: async () => {},
+  };
+  const accepted = await captureAgentLaunchInput(plan, {
+    ...scope,
+    registeredAcpLaunch: {
+      command: physicalCommand,
+      args: [],
+      cwd: workspace,
+      environment: { FIXTURE_HOME: cliHome },
+    },
+  });
+  assert.equal(accepted.helperCommand?.executable.path, physicalCommand);
+  // The host resolves this CLI before handing it over; a link reaching this point is not admitted.
+  await assert.rejects(
+    captureAgentLaunchInput(plan, {
+      ...scope,
+      registeredAcpLaunch: {
+        command: join(linkedHome, 'registered-acp'),
+        args: [],
+        cwd: workspace,
+        environment: { FIXTURE_HOME: cliHome },
+      },
+    }),
+    /declared source/,
+  );
+});
+
 test('detection checks the package helper and only requires PATH for PATH-backed native inputs', async (t) => {
   const packageRoot = await realpath(await mkdtemp(join(tmpdir(), 'declared-launch-inspection-')));
   t.after(() => rm(packageRoot, { recursive: true, force: true }));
