@@ -290,6 +290,45 @@ export interface CliPlainTextResult {
   command: string;
 }
 
+function splitNodeOptions(value: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | undefined;
+  for (const char of value) {
+    if (quote !== undefined) {
+      current += char;
+      if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      current += char;
+      quote = char;
+    } else if (/\s/.test(char)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += char;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+/**
+ * Host isolation may start the API with Node permission flags (`--permission` / `--allow-*`).
+ * Those flags belong to the Host process only: forwarding them through NODE_OPTIONS makes every
+ * Node-based CLI and its helper scripts emit SecurityWarning output, and can deny the reads/writes
+ * those tools need. Keep the operator's other Node options byte-for-byte.
+ */
+export function sanitizeChildNodeOptions(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const kept = splitNodeOptions(value).filter((token) => {
+    const flag = token.replace(/^['"]|['"]$/g, '');
+    return !/^--(?:experimental-)?permission(?:=|$)/.test(flag) && !/^--allow-[a-z-]+(?:=|$)/.test(flag);
+  });
+  return kept.length ? kept.join(' ') : undefined;
+}
+
 function terminationStageForSignal(signal: NodeJS.Signals | undefined): CliTimeoutTerminalContext['finalStage'] {
   if (signal === 'SIGINT') return 'interrupt';
   if (signal === 'SIGTERM') return 'terminate';
@@ -338,6 +377,11 @@ export function buildChildEnv(
   if (options.inheritParentEnv !== false) {
     for (const [key, value] of Object.entries(process.env)) {
       if (ENV_VARS_TO_STRIP.has(key)) continue;
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized !== undefined) merged[key] = sanitized;
+        continue;
+      }
       merged[key] = value;
     }
   }
@@ -352,6 +396,12 @@ export function buildChildEnv(
       }
       if (value === null) {
         delete merged[key];
+        continue;
+      }
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized === undefined) delete merged[key];
+        else merged[key] = sanitized;
         continue;
       }
       merged[key] = value;

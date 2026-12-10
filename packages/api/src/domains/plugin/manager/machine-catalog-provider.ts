@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
 import type { CatalogPluginEntry, CatalogPluginVersion, PluginCatalog } from '@clowder-ai/plugin-contract';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { isManifestContractSupported, PLUGIN_MANIFEST_CONTRACT_RANGE } from '../host-inventory/contract-policy.js';
 import type { OfficialPluginCatalogEntry, OfficialPluginTaxonomy } from '../official-catalog.js';
 import { fetchPluginNetworkResource } from '../plugin-network-fetch.js';
@@ -13,6 +14,8 @@ import {
 
 export const OFFICIAL_PLUGIN_CATALOG_URL =
   'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/catalog.json';
+
+const log = createModuleLogger('plugin/machine-catalog');
 
 const DEFAULT_CATALOG_TIMEOUT_MS = 5_000;
 const DEFAULT_CATALOG_MAX_BYTES = 256 * 1024;
@@ -236,9 +239,19 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   async snapshot(): Promise<OfficialPluginCatalogSnapshot> {
     const now = this.now();
     if (this.inFlight) return this.inFlight;
-    this.inFlight = this.refresh(now).finally(() => {
-      this.inFlight = undefined;
-    });
+    this.inFlight = this.refresh(now)
+      .catch((error: unknown) => {
+        // Discovery is optional startup work. A transport/framework error that escapes refresh must
+        // degrade to the bundled catalog instead of rejecting a startup promise with no owner.
+        log.warn(
+          { err: error, event: 'machine_catalog_refresh_failed', errorCode: 'CATALOG_FETCH_FAILED' },
+          'Machine plugin catalog refresh failed; serving the bundled catalog',
+        );
+        return this.reject('CATALOG_FETCH_FAILED');
+      })
+      .finally(() => {
+        this.inFlight = undefined;
+      });
     return this.inFlight;
   }
 
@@ -250,15 +263,27 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
     this.checkedAt = checkedAt;
     const { contractOverlay, loadCatalog, validateCatalog } = this.options;
     const taxonomyPromise = Promise.resolve().then(this.options.loadTaxonomy).then(readTaxonomy);
+    const settleTaxonomy = () =>
+      taxonomyPromise.catch((error: unknown) => {
+        log.warn(
+          { err: error, event: 'machine_catalog_taxonomy_failed', errorCode: 'CATALOG_FETCH_FAILED' },
+          'Machine plugin taxonomy refresh failed; serving the bundled taxonomy',
+        );
+        return new Map<string, OfficialPluginTaxonomy>();
+      });
     let raw: unknown;
     let rawOverlay: unknown;
     try {
       [raw, rawOverlay] = await Promise.all([loadCatalog(), contractOverlay?.load()]);
-    } catch {
-      this.onlineTaxonomy = await taxonomyPromise.catch(() => new Map());
+    } catch (error) {
+      log.warn(
+        { err: error, event: 'machine_catalog_refresh_failed', errorCode: 'CATALOG_FETCH_FAILED' },
+        'Machine plugin catalog refresh failed; serving the bundled catalog',
+      );
+      this.onlineTaxonomy = await settleTaxonomy();
       return this.reject('CATALOG_FETCH_FAILED');
     }
-    this.onlineTaxonomy = await taxonomyPromise.catch(() => new Map());
+    this.onlineTaxonomy = await settleTaxonomy();
 
     let validation: MachineCatalogValidationResult;
     let overlay: MachineCatalogValidationResult | undefined;
