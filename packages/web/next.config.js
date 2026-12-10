@@ -167,6 +167,7 @@ const runtimeCaching = [
 module.exports = withPWA({
   dest: 'public',
   disable: pwaDisabled,
+  register: false,
   reloadOnOnline: false,
   // The document shell carries build-specific chunk references. Resolve it
   // NetworkFirst so an online navigation cannot be trapped on an older build,

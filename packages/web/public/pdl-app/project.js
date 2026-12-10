@@ -440,6 +440,11 @@ function bindProject() {
       S.lang = value === 'en' ? 'en' : 'zh';
       CS.lang = S.lang;
       store.set('lang', S.lang);
+      if (typeof pdlThemeRelocalize === 'function') {
+        pdlThemeRelocalize();
+        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+      }
     }
     if (key === 'record') {
       S.sys.record = value;

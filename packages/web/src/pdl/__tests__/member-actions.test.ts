@@ -1407,3 +1407,55 @@ it.each([
   });
   expect(initialState(saved)).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
 });
+
+it('distributes native and required account models and preserves a manual model selection', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const candidate = {
+    id: 'plugin:sample.runner/example',
+    label: 'Sample',
+    clientId: 'acp',
+    installed: true,
+    requiresSetup: false,
+    configuredModel: 'local',
+    models: [],
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (path === '/api/agent-providers/models') {
+      const { accountRef } = JSON.parse(String(init?.body));
+      const values = accountRef ? [] : ['other', 'local', 'third'];
+      return Response.json({ status: 'live', models: values.map((value) => ({ value, label: value })) });
+    }
+    return read(path, init);
+  });
+  const {
+    roleSlots,
+    detectedRuntimes: [runtime],
+  } = await detectNativeMembers('journey', false);
+  const chosen = await Promise.all(
+    roleSlots.slice(0, 3).map((slot) => readQuickStartRoleModels(JSON.stringify({ slot, runtime }))),
+  );
+  expect(chosen.map(({ slot }) => slot.form.defaultModel)).toEqual(['', 'other', 'third']);
+  const manual = await readQuickStartRoleModels(JSON.stringify({ slot: chosen[1].slot, runtime, model: '' }));
+  expect(manual.slot.form.defaultModel).toBe('');
+
+  const managed = {
+    ...runtime,
+    nativeReady: false,
+    accounts: [{ id: 'gateway', label: 'Gateway', models: ['a', 'b'], requiresModel: true }],
+  };
+  const configured = await Promise.all(
+    roleSlots
+      .slice(0, 3)
+      .map((slot) =>
+        readQuickStartRoleModels(JSON.stringify({ slot: { ...slot, selected: false }, runtime: managed })),
+      ),
+  );
+  expect(configured.map(({ slot }) => [slot.form.defaultModel, slot.selected, slot.selectable])).toEqual([
+    ['a', true, true],
+    ['b', true, true],
+    ['a', true, true],
+  ]);
+});

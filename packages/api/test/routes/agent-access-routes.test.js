@@ -6,7 +6,7 @@ import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agen
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], waitForInitialPlugins) {
+async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup) {
   const app = Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -22,7 +22,8 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     agentAdaptersV2,
     findDshDesktop,
     readCustomAcp,
-    waitForInitialPlugins,
+    waitForInitialPlugins: startup?.waitForInitialPlugins,
+    initialPluginsStarting: startup?.initialPluginsStarting,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
@@ -214,7 +215,7 @@ test('cold discovery waits before reading either the adapter list or the selecte
 test('timed out or failed installation produces a retry state for empty discovery', async (t) => {
   const installation = Promise.withResolvers();
   const wait = createInitialPluginWaiter(installation.promise, 10);
-  const f = await fixture(t, undefined, undefined, undefined, wait);
+  const f = await fixture(t, undefined, undefined, undefined, { waitForInitialPlugins: wait });
   const selected = { adapterRef: 'plugin:official.agent-codex/codex-app-server' };
   const [list, adapter] = await Promise.all([f.request(), f.request(selected)]);
   assert.equal(list.statusCode, 200);
@@ -491,4 +492,26 @@ test('native runtime compatibility discovery forwards the current operator and k
   assert.equal(authed.statusCode, 200, authed.body);
   assert.deepEqual(authed.json(), { authenticationStatus: 'local_checked', runtimes: [official, saved] });
   assert.equal(scans, 1);
+});
+
+test('initial plugin startup returns a retryable response until the startup window ends', async (t) => {
+  let starting = true;
+  let listCalls = 0;
+  const f = await fixture(
+    t,
+    {
+      list: async () => {
+        listCalls++;
+        return [];
+      },
+    },
+    undefined,
+    undefined,
+    { initialPluginsStarting: () => starting },
+  );
+  assert.deepEqual((await f.request()).json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  assert.equal(listCalls, 0);
+  starting = false;
+  assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
+  assert.equal(listCalls, 1);
 });

@@ -1297,21 +1297,25 @@
             today: read.stats?.todayCount,
             unread: read.stats?.unreadCount,
             week: read.stats?.weekCount,
-            items: read.articles.map((a) => ({
-              ...a,
-              id: a.id,
-              checked: !!ui.sigSel[a.id],
-              selected: !!ui.sigSel[a.id],
-              sourceName: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
-              starred: a.status === 'starred',
-              sum: a.summary,
-              st: a.status,
-              study: a.studyCount,
-              source: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
-              time: a.publishedAt,
-              year: new Date(a.publishedAt).getFullYear(),
-              state: a.status,
-            })),
+            items: read.articles.map((a) => {
+              const source =
+                String(read.sources.find((s) => s.id === a.source)?.name ?? '').trim() || String(a.source ?? '').trim();
+              return {
+                ...a,
+                id: a.id,
+                checked: !!ui.sigSel[a.id],
+                selected: !!ui.sigSel[a.id],
+                sourceName: source,
+                starred: a.status === 'starred',
+                sum: a.summary,
+                st: a.status,
+                study: a.studyCount,
+                source,
+                time: a.publishedAt,
+                year: new Date(a.publishedAt).getFullYear(),
+                state: a.status,
+              };
+            }),
           },
         },
       };

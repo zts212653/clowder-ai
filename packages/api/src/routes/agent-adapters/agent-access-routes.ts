@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type AgentAccessDetection,
   type AgentAccessReadiness,
@@ -78,12 +79,14 @@ export function registerAgentAccessRoutes(
     readCustomAcp = readRegisteredAcpCandidates,
     findDshDesktop = findDshAdapterDesktop,
     waitForInitialPlugins,
+    initialPluginsStarting,
   }: {
     inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
     readCustomAcp?: typeof readRegisteredAcpCandidates;
     agentAdaptersV2?: AdapterDiscovery;
     findDshDesktop?: typeof findDshAdapterDesktop;
     waitForInitialPlugins?: ReturnType<typeof createInitialPluginWaiter>;
+    initialPluginsStarting?: () => boolean;
   },
 ) {
   app.get('/api/agent-access/v1/clients', async (request, reply) => {
@@ -156,6 +159,16 @@ export function registerAgentAccessRoutes(
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
     try {
+      // Bounded first-run poll (#2382): while the initial setup pass is still booting,
+      // answer retryable 'starting' quickly instead of a misleading empty discovery.
+      const deadline = performance.now() + 5000;
+      while (initialPluginsStarting?.()) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+        await delay(Math.min(100, remaining), undefined, { signal: lifetime.signal });
+      }
+      lifetime.signal.throwIfAborted();
+      // Installation outcome waiter: a settled failure must not read as 'ready'.
       const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
       const state = typeof startup === 'string' ? startup : await startup;
       if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };

@@ -5448,6 +5448,14 @@ async function initializeApi(
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
   } = registerAgentAccessRoutes(app, {
+    // F-first-run: readiness reported as 'starting' only while the initial
+    // plugin setup pass is booting or activating; settled states (complete,
+    // partial, failed) report detection normally so cold-start never misreads
+    // as "0 available clients".
+    initialPluginsStarting: () => {
+      const status = initialPluginSetup.snapshot().status;
+      return status === 'idle' || status === 'running';
+    },
     inventory: pluginRuntime.inventoryStore,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
     waitForInitialPlugins: createInitialPluginWaiter(
