@@ -1,7 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
-import type { BootstrapProgress, ExpeditionBootstrapService } from '../domains/memory/ExpeditionBootstrapService.js';
-import type { ProjectIndexStatePort } from '../domains/memory/IndexStateManager.js';
 import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import type {
+  ProjectBootstrapStarter,
+  ProjectIndexProvider,
+} from '../domains/plugin/host-surface/memory/project-index-provider.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveDirectLocalAuthorizationUserId, resolveHeaderUserId } from '../utils/request-identity.js';
 import { addLocalOwnerGate } from './local-owner-gate.js';
@@ -11,11 +13,11 @@ interface SocketManagerLike {
 }
 
 export interface BootstrapRoutesOptions {
-  stateManager: ProjectIndexStatePort;
-  bootstrapService: { bootstrap: ExpeditionBootstrapService['bootstrap'] };
+  stateManager: ProjectIndexProvider;
+  bootstrapService: { bootstrap: ProjectBootstrapStarter };
   isMemoryReady?: () => boolean;
   socketManager: SocketManagerLike;
-  getFingerprint?: (projectPath: string) => string;
+  getFingerprint?: (projectPath: string) => string | Promise<string>;
 }
 
 export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions> = async (app, opts) => {
@@ -43,7 +45,7 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
         return { error: 'Project path not allowed' };
       }
 
-      const fingerprint = request.query.fingerprint ?? opts.getFingerprint?.(validated);
+      const fingerprint = request.query.fingerprint ?? (await opts.getFingerprint?.(validated));
       try {
         return await stateManager.getState(validated, fingerprint, userId);
       } catch (error) {
@@ -77,7 +79,7 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
     bootstrapService
       .bootstrap(validated, {
         ownerUserId: userId,
-        onProgress: (p: BootstrapProgress) => {
+        onProgress: (p) => {
           socketManager.emitToUser(userId, 'index:progress', { projectPath: validated, ...p });
         },
       })

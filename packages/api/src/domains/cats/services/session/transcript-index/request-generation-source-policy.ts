@@ -1,7 +1,5 @@
 import type { RequestGenerationSegmentState, RequestGenerationSourceRef } from '@cat-cafe/shared';
 import { renderUserCapsuleSection } from '@cat-cafe/shared/profile-contract';
-import type { MemoryCueSourceReader } from '../../../../memory/cue/MemoryCueSourceReader.js';
-import type { FileProfileRepository } from '../../profile/ProfileRepository.js';
 import type { IMessageStore } from '../../stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../stores/ports/ThreadStore.js';
 
@@ -61,6 +59,14 @@ export function encodeProfileSourceRef(kind: 'capsule' | 'primer', digest: strin
   return `profile-${kind}:${digest}`;
 }
 
+export type CueAvailabilityReader = (source: Pick<MemoryCueSourceCoordinate, 'anchor' | 'revision'>) => Promise<
+  | { status: 'ok' }
+  | {
+      status: 'not_available';
+      invalidationReason?: 'source_forgotten' | 'source_corrected' | 'scope_revoked' | 'expired' | 'superseded';
+    }
+>;
+
 export interface RequestGenerationSourcePolicyInput {
   readonly userId: string;
   readonly threadId: string;
@@ -69,8 +75,19 @@ export interface RequestGenerationSourcePolicyInput {
   readonly keyedContentDigest?: (value: string) => Promise<string>;
   readonly messageStore?: Pick<IMessageStore, 'getById'>;
   readonly threadStore?: Pick<IThreadStore, 'get'>;
-  readonly profileRepository?: Pick<FileProfileRepository, 'readCapsule' | 'scope' | 'readPrimer'>;
-  readonly memoryCueSourceReader?: MemoryCueSourceReader;
+  readonly readProfile?: (
+    owner: string,
+    layer: 'capsule' | 'primer',
+    catId?: string,
+  ) => Promise<{ content: string } | null>;
+  readonly readPersonCueAvailability?: CueAvailabilityReader;
+  readonly readTasteCueAvailability?: CueAvailabilityReader;
+  readonly readEventCueAvailability?: CueAvailabilityReader;
+  readonly readProfileCueAvailability?: CueAvailabilityReader;
+  readonly readEvidenceCueAvailability?: CueAvailabilityReader;
+  readonly readMatterCueAvailability?: CueAvailabilityReader;
+  readonly readThreadOverviewCueAvailability?: CueAvailabilityReader;
+  readonly readOwnedSeedCueAvailability?: CueAvailabilityReader;
 }
 
 export function requestGenerationSourceKey(sourceRef: RequestGenerationSourceRef): string {
@@ -99,16 +116,18 @@ async function resolveMemorySource(
   input: RequestGenerationSourcePolicyInput,
 ): Promise<RequestGenerationSegmentState> {
   const coordinate = decodeMemoryCueSourceRef(sourceRef.ref);
-  if (!coordinate || !input.memoryCueSourceReader) return 'unknown';
-  const result = await input.memoryCueSourceReader
-    .read({
-      family: coordinate.family,
-      anchor: coordinate.anchor,
-      expectedRevision: coordinate.revision,
-      scope: { ownerUserId: input.userId, threadId: input.threadId, invocationId: input.invocationId },
-      ...(input.catId ? { consumerCatId: input.catId } : {}),
-    })
-    .catch(() => null);
+  if (!coordinate) return 'unknown';
+  const availability: Partial<Record<MemoryCueSourceCoordinate['family'], CueAvailabilityReader>> = {
+    person_memory: input.readPersonCueAvailability,
+    taste: input.readTasteCueAvailability,
+    event: input.readEventCueAvailability,
+    profile: input.readProfileCueAvailability,
+    evidence: input.readEvidenceCueAvailability,
+    matter: input.readMatterCueAvailability,
+    thread_overview: input.readThreadOverviewCueAvailability,
+    owned_seed: input.readOwnedSeedCueAvailability,
+  };
+  const result = await availability[coordinate.family]?.(coordinate).catch(() => null);
   if (!result) return 'unknown';
   if (result.status === 'ok') return 'available';
   if (result.invalidationReason === 'source_forgotten') return 'deleted';
@@ -120,7 +139,7 @@ async function resolveProfileSource(
   sourceRef: RequestGenerationSourceRef,
   input: RequestGenerationSourcePolicyInput,
 ): Promise<RequestGenerationSegmentState> {
-  if (!input.profileRepository) return 'unknown';
+  if (!input.readProfile) return 'unknown';
   const capsulePrefix = 'profile-capsule:';
   const primerPrefix = 'profile-primer:';
   let current: { content: string } | null;
@@ -128,10 +147,10 @@ async function resolveProfileSource(
   try {
     if (sourceRef.ref.startsWith(capsulePrefix)) {
       expectedDigest = sourceRef.ref.slice(capsulePrefix.length);
-      current = input.profileRepository.readCapsule(input.userId);
+      current = await input.readProfile(input.userId, 'capsule');
     } else if (sourceRef.ref.startsWith(primerPrefix) && input.catId) {
       expectedDigest = sourceRef.ref.slice(primerPrefix.length);
-      current = input.profileRepository.readPrimer(input.profileRepository.scope(input.userId, input.catId));
+      current = await input.readProfile(input.userId, 'primer', input.catId);
     } else {
       return 'unknown';
     }

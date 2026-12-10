@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 // dynamic_task_defs lives in the evidence database and keeps every historical hold, reminder and
 // managed command with large JSON columns. Hold-ball and thread task reads run synchronously on the
 // API thread, so a full scan here reads overflow pages for the whole history on every call.
 function plannedThreadReads() {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new DynamicTaskStore(db);
   const statements = [];
   const prepare = db.prepare.bind(db);

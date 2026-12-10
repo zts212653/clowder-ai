@@ -18,8 +18,8 @@ import { TaskStore } from '../dist/domains/cats/services/stores/ports/TaskStore.
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { createWorkAuthorizer } from '../dist/domains/collaborative-content/works/access.js';
 import { PublishedMediaAccess } from '../dist/domains/content-owner/published-media-access.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { reminderTemplate } from '../dist/infrastructure/scheduler/templates/reminder.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { cancelWakeWhenRunner, registerCallbackHoldBallRoutes } from '../dist/routes/callback-hold-ball-routes.js';
@@ -66,7 +66,7 @@ async function waitFor(predicate) {
 for (const scenario of cases) {
   test(`managed completion preserves ${scenario.name} authority through actual receiver authentication`, async (t) => {
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     t.after(() => db.close());
     const tasks = new DynamicTaskStore(db);
     const messages = new MessageStore();

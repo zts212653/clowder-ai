@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
-import { AutoDreamStore, AutoDreamStoreError } from '../dist/domains/auto-dream/AutoDreamStore.js';
+import {
+  AutoDreamStore,
+  AutoDreamStoreError,
+  readOwnedSeedAvailability,
+} from '../dist/domains/auto-dream/AutoDreamStore.js';
+import { ownedSeedSourceRevision } from '../dist/domains/auto-dream/private-seed-contract.js';
 
 const OWNER = 'owner-a';
 const CAT = 'codex-sol';
@@ -62,6 +67,40 @@ describe('F255 private cue and owned seed store', () => {
       ...overrides,
     });
   }
+
+  test('checks a retained private seed for only its exact owner and cat without returning the claim', async () => {
+    const { cueId } = await store.ingestPendingCue(pendingCue());
+    const run = await begin('source-availability');
+    const { seed } = await store.decidePrivateSeed(principal(), {
+      runId: run.run.runId,
+      decision: { kind: 'adopt', cueId },
+    });
+    assert.ok(seed);
+    const input = {
+      ownerUserId: OWNER,
+      consumerCatId: CAT,
+      anchor: 'owned-seed:' + encodeURIComponent(CAT) + ':' + encodeURIComponent(seed.seedId),
+      revision: ownedSeedSourceRevision(seed),
+    };
+    assert.deepEqual(await readOwnedSeedAvailability(store, input), { status: 'ok' });
+    assert.deepEqual(await readOwnedSeedAvailability(store, { ...input, revision: 'stale' }), {
+      status: 'not_available',
+      invalidationReason: 'source_corrected',
+    });
+    assert.deepEqual(await readOwnedSeedAvailability(store, { ...input, ownerUserId: 'foreign' }), {
+      status: 'not_available',
+      invalidationReason: 'source_forgotten',
+    });
+    assert.deepEqual(await readOwnedSeedAvailability(store, { ...input, consumerCatId: 'another-cat' }), {
+      status: 'not_available',
+      invalidationReason: 'scope_revoked',
+    });
+    assert.deepEqual(await readOwnedSeedAvailability(store, { ...input, anchor: 'owned-seed:%zz:invalid' }), {
+      status: 'not_available',
+      invalidationReason: 'source_forgotten',
+    });
+    store.close();
+  });
 
   test('ingests one pending cue idempotently, returns only cueId, and rejects a conflicting retry', async () => {
     const first = await store.ingestPendingCue(pendingCue());

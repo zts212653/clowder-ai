@@ -1,12 +1,11 @@
 import { matterWriteInputSchema } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import type { MatterMemoryService } from '../domains/memory/matters/MatterMemoryService.js';
-import { type MatterActor, MatterMemoryError } from '../domains/memory/matters/matter-source.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
+import { type MatterActor, MatterRouteError, type MatterRouteProvider } from './memory-matter-provider.js';
 import { authorizeOwnerBrowserAction } from './owner-memory-browser-auth.js';
 
 const catalogQuery = z
@@ -28,7 +27,7 @@ function failure(reply: FastifyReply, error: unknown) {
     return reply.status(503).send({ error: 'matter_memory_unavailable', effect: error.effect });
   }
   if (error instanceof z.ZodError) return reply.status(400).send({ error: 'invalid_input', details: error.issues });
-  if (error instanceof MatterMemoryError) {
+  if (error instanceof MatterRouteError) {
     const status =
       error.code === 'not_available'
         ? 404
@@ -53,9 +52,8 @@ function failure(reply: FastifyReply, error: unknown) {
   }
   throw error;
 }
-export type MatterRouteProvider = (
-  caller: PluginCallContext,
-) => Pick<MatterMemoryService, 'catalog' | 'read' | 'readForInvocation' | 'selectSource' | 'write' | 'writeSnapshot'>;
+
+export type { MatterRouteProvider } from './memory-matter-provider.js';
 
 function callbackMatterCaller(record: NonNullable<ReturnType<typeof requireCallbackAuth>>, reply: FastifyReply) {
   return {

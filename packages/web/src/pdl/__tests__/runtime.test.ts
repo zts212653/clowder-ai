@@ -1067,6 +1067,149 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('renders canonical Memory health records and keeps loading and unavailable metrics readable', async () => {
+    const { memory } = ownerData();
+    const read = <T>(data: T) => ({ data, loading: false, error: false });
+    const { dom, w, port, push, errors } = await boot(undefined, undefined, undefined, {}, undefined, {}, { memory });
+    try {
+      w.eval(
+        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});CS.m.hubTab='feed';CS.m.view='status';go('memory');render(true)",
+      );
+      const health = () => {
+        const page = w.document.querySelector('[data-view="cafe.memory"]') as HTMLElement;
+        expect(page).not.toBeNull();
+        expect(page.textContent).not.toMatch(/undefined|\[object Object\]/);
+        const elements = Array.from(page.querySelectorAll<HTMLElement>('*'));
+        expect(elements.some((element) => element.textContent?.trim() === '/')).toBe(false);
+        return page;
+      };
+      const publish = (reads: Record<string, ReturnType<typeof read>>) => {
+        port.data = {
+          ...port.data,
+          project: { ...(port.data.project as object), memory: { ...memory, explore: { ...memory.explore, reads } } },
+        };
+        push();
+      };
+      const { reads } = memory.explore;
+      publish({
+        ...reads,
+        maintenance: { ...reads.maintenance, loading: true },
+        healthReport: { ...reads.healthReport, loading: true },
+        toolUsage: { ...reads.toolUsage, loading: true },
+      });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().load')).toBe('loading');
+      health();
+
+      const generatedAt = '2026-12-10T00:00:00.000Z';
+      const maintenance = read({
+        checks: [
+          { key: 'constitutional', label: 'Constitutional', count: 0 },
+          { key: 'contradictions', label: 'Contradictions', count: 2 },
+          { key: 'overdue', label: 'Overdue', count: 3 },
+          { key: 'unverified', label: 'Unverified', count: 4 },
+          { key: 'stale', label: 'Stale source files', count: 7 },
+          { key: 'orphan', label: 'Orphan links', count: 0 },
+        ],
+        pendingChecks: 4,
+        passedChecks: 2,
+        generatedAt,
+      });
+      const report = read({
+        totalDocs: 1012,
+        byKind: { feature: 1012 },
+        byAuthority: { rule: 1012 },
+        contradictions: { total: 8, unresolved: 2 },
+        staleReview: { warning: 10, overdue: 3 },
+        unverified: 4,
+        backstopRatio: 0.25,
+        compressionRatio: 0.5,
+        generatedAt,
+        staleAnchors: { count: 7, items: [] },
+        orphanEdges: { count: 0 },
+        verificationDebt: { needsReviewCount: 4, escalatedCount: 0, trustedLegacyCount: 0 },
+        searchQuality: {
+          totalSearches: 20,
+          observedSearches: 18,
+          zeroHitCount: 2,
+          lowHitCount: 3,
+          identifierProbeZeroHitCount: 2,
+          recentMisses: [],
+        },
+        replayDrift: { available: true, sampleCount: 12, avgSimilarity: 0.925 },
+        knowledgeFeed: { pendingCount: 0, needsReviewCount: 0 },
+      });
+      const ratio = { value: 25, unit: '%', sampleN: 40, sufficient: true, threshold: 20 };
+      const usage = read({
+        generatedAt,
+        threadCount: 8,
+        distribution: { searchEvidence: ratio, graphResolve: ratio, listRecent: ratio },
+        grepAfterSearchRate: ratio,
+        candidateSelectionDistribution: ratio,
+        listRecentAdoptionRate: ratio,
+        nudgeFailureRate: ratio,
+        expansionFollowupRate: ratio,
+        recallEventStats: { total: 17, consumed: 8, reformulated: 2, abandoned: 4, fellBackToGrep: 3 },
+      });
+      const index = read({
+        backend: 'sqlite',
+        healthy: true,
+        docs_count: 1012,
+        threads_count: 3,
+        passages_count: 9,
+        vectors_count: 9,
+        edges_count: 4,
+        configWarnings: [],
+      });
+      publish({ ...reads, index, maintenance, healthReport: report, toolUsage: usage });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status')).toMatchObject({
+        totalDocs: 1012,
+        maintenance: { contradictions: 2, stale: 3, unverified: 4, staleAnchors: 7 },
+        staleAnchors: 7,
+        hitRate: '87.5%',
+        replayDrift: '92.5%',
+        searches: '20',
+        reflections: '—',
+        recallCount: '17',
+        windowDays: 1,
+      });
+      expect(health().textContent).toContain('3 / 4');
+
+      publish({ ...reads, maintenance: { ...maintenance, data: null }, healthReport: report, toolUsage: usage });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
+        contradictions: 2,
+        stale: 3,
+        unverified: 4,
+        staleAnchors: 7,
+      });
+      health();
+
+      publish({ ...reads, maintenance, healthReport: reads.healthReport });
+      w.eval("CS.m.view='library';render(true)");
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
+      expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
+        w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
+      );
+
+      publish(reads);
+      w.eval("CS.m.view='status';render(true)");
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
+        contradictions: 0,
+        stale: 0,
+        unverified: 0,
+        staleAnchors: 0,
+      });
+      health();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('provides the v2 memory environment from the existing projected settings owner', async () => {
     const { dom, w, port, errors } = await boot();
     try {
@@ -5255,12 +5398,12 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('opens the memory workbench from the official plugin sidebar entry', async () => {
+  it.each(['enabled', 'disabled', 'uninstalled'])('keeps the official Memory sidebar safe when %s', async (state) => {
     const plugin = {
       pluginId: 'official.memory',
       displayName: 'Memory',
       artifact: 'installed',
-      intent: 'enabled',
+      intent: state === 'enabled' ? 'enabled' : 'disabled',
       actions: {},
       source: { kind: 'catalog' },
     };
@@ -5277,6 +5420,7 @@ describe('unmodified runtime and project chat bindings', () => {
       ],
     };
     const owners = ownerData();
+    let workbenchLoads = 0;
     const { dom, w, errors } = await boot(
       undefined,
       undefined,
@@ -5284,12 +5428,14 @@ describe('unmodified runtime and project chat bindings', () => {
       {},
       (port) => {
         const original = port.get;
-        port.get = async (path, params) =>
-          path === '/api/plugin-manager/plugins'
-            ? { plugins: [plugin] }
-            : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
-              ? { fragment }
-              : original(path, params);
+        port.get = async (path, params) => {
+          if (path === '/api/plugin-manager/plugins') return { plugins: state === 'uninstalled' ? [] : [plugin] };
+          if (path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index') {
+            workbenchLoads++;
+            return { fragment };
+          }
+          return original(path, params);
+        };
       },
       {},
       owners,
@@ -5306,6 +5452,14 @@ describe('unmodified runtime and project chat bindings', () => {
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
+      if (state !== 'enabled') {
+        expect(pluginEntry).toBeNull();
+        expect(workbenchLoads).toBe(0);
+        expect(w.location.hash).toBe(conversationHash);
+        expect(errors).not.toHaveBeenCalled();
+        return;
+      }
+      expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
       await w.__settled();

@@ -20,6 +20,7 @@ import {
   removeDeclaredStaticResources,
   restoreDeclaredSkillPolicy,
 } from '../declared/declared-static-resources.js';
+import type { LifecycleHookInvoker } from '../declared/lifecycle/declared-lifecycle-hooks.js';
 import { inspectPluginMcpSchema } from '../declared/mcp-schema-admission.js';
 import { NativeMcpLaunches, type NativeMcpServer } from '../declared/native-mcp-launches.js';
 import { NativePluginActions } from '../declared/native-plugin-actions.js';
@@ -113,6 +114,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     private readonly projectOutputs?: PluginProjectOutputs,
     private readonly afterStart?: (instanceId: string) => void,
     private readonly beforeStart?: (instanceId: string) => void,
+    private readonly invokeLifecycleHook?: LifecycleHookInvoker,
   ) {
     this.#memoryProvider = runtimeContributions?.memoryProvider;
     this.nativeActions = new NativePluginActions((id) => this.#admission(id));
@@ -163,6 +165,9 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
           {
             attempt: (instanceId, method, params) => this.attemptInvoke(instanceId, method, params),
             exposes: (instanceId, method) => this.exposesAction(instanceId, method),
+            ...(admission.packageRecord.manifest.runtime?.transport === 'builtin' && this.invokeLifecycleHook
+              ? { invokeLifecycleHook: this.invokeLifecycleHook }
+              : {}),
           },
           (instanceId, contributionId, request) => this.handleWebhook(instanceId, contributionId, request),
         );
@@ -170,8 +175,6 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         this.#nativeMcpLaunches.activate(admission, generation, launches, shared.factories, shared.unavailable);
       })());
     try {
-      const hostMemoryDrain = this.#memoryProvider?.beginMemoryStart(admission);
-      if (hostMemoryDrain) await hostMemoryDrain;
       const result = await carrier.start(pluginInstanceId, admitContributions, async () => {
         if (this.nativeActions.generation(pluginInstanceId) !== generation) return;
         // The generation fence invalidates captured views immediately. Keep the MCP
@@ -193,8 +196,6 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
         throw error;
       }
       await this.#rollbackStartedRuntime(error, carrier, admission, previousSkillPolicy);
-    } finally {
-      this.#memoryProvider?.finishMemoryStart(pluginInstanceId);
     }
   }
 
@@ -269,7 +270,7 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
       (result): result is PromiseRejectedResult => result.status === 'rejected',
     );
     if (carrierFailure) throw carrierFailure.reason;
-    await Promise.all(instances.map((instance) => this.#memoryProvider?.finishStop(instance.pluginInstanceId, false)));
+    await Promise.all(instances.map((instance) => this.#memoryProvider?.finishStop(instance.pluginInstanceId)));
   }
 
   async recoverAfterRestart(): Promise<number> {
@@ -362,6 +363,10 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
       throw new ExternalPluginRuntimeError('DELIVERY_REJECTED', `${pluginInstanceId} has no fixed webhook surface`);
     }
     return carrier.handleWebhook(pluginInstanceId, contributionId, request);
+  }
+
+  triggerSchedule(pluginInstanceId: string, packageDigest: string, contributionId: string) {
+    return this.#runtimeContributions.triggerSchedule(pluginInstanceId, packageDigest, contributionId);
   }
 
   async invoke(pluginInstanceId: string, method: string, params: unknown): Promise<unknown> {

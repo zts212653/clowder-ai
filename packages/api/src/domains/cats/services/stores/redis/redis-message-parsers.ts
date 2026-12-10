@@ -60,6 +60,10 @@ import {
 import { parsePersistedPluginMessageExtra } from '../../../../messaging/envelope.js';
 import { MAX_PERSISTED_SUBEXECUTION_EVENTS, type MessageMetadata } from '../../types.js';
 import { liveResultNoticeSchema, liveReturnProjectionSchema } from '../live-result-carriers.js';
+import {
+  explicitPostProducerSchema,
+  pluginRichAttachmentBindingSchema,
+} from '../message-content/message-rich-attachment.js';
 import { parseMessageDeliveryBoundary } from '../message-delivery-boundary.js';
 import { MessageRecallMarker, StoredMessage, StoredPluginMessage, StoredToolEvent } from '../ports/MessageStore.js';
 import type { TurnExecutionMessageProjection } from '../ports/TurnExecutionStore.js';
@@ -299,8 +303,10 @@ type ExtraCarrierPersistence = ExtraCarrierPersistenceClassification<{
   rich: 'parsed';
   richBlockPublicationId: 'parsed';
   messageSearchAnswer: 'parsed';
+  richAttachments: 'parsed';
   callbackRichRequestDigest: 'parsed';
   isExplicitPost: 'parsed';
+  explicitPostProducer: 'parsed';
   mediaPublication: 'parsed';
   stream: 'parsed';
   causal: 'parsed';
@@ -754,6 +760,16 @@ export function safeParseExtra(raw: string | undefined): StoredMessage['extra'] 
     const messageSearchAnswer = messageSearchAnswerBindingSchema.safeParse(parsed.messageSearchAnswer);
     if (messageSearchAnswer.success) {
       result.messageSearchAnswer = messageSearchAnswer.data;
+      hasField = true;
+    }
+    const explicitPostProducer = explicitPostProducerSchema.safeParse(parsed.explicitPostProducer);
+    if (explicitPostProducer.success) {
+      result.explicitPostProducer = explicitPostProducer.data;
+      hasField = true;
+    }
+    const richAttachments = pluginRichAttachmentBindingSchema.array().safeParse(parsed.richAttachments);
+    if (richAttachments.success) {
+      result.richAttachments = richAttachments.data;
       hasField = true;
     }
     if (parsed.rich && typeof parsed.rich === 'object' && parsed.rich.v === 1 && Array.isArray(parsed.rich.blocks)) {

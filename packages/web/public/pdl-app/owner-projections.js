@@ -2124,6 +2124,15 @@
       collections = catalog.data?.collections ?? [],
       pending = feed.data?.pending ?? [],
       events = recall.events;
+    const maintenanceCounts = (report) => {
+      const checks = Object.fromEntries((maintenance.data?.checks ?? []).map(({ key, count }) => [key, count]));
+      return {
+        contradictions: checks.contradictions ?? report?.contradictions.unresolved ?? 0,
+        stale: checks.overdue ?? report?.staleReview.overdue ?? 0,
+        unverified: checks.unverified ?? report?.unverified ?? 0,
+        staleAnchors: report?.staleAnchors?.count ?? checks.stale ?? 0,
+      };
+    };
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2272,7 +2281,7 @@
         candidateCount: pending.length,
         collectionCount: collections.length,
         evidence: index.data ?? {},
-        maintenance: maintenance.data?.health ?? maintenance.data ?? {},
+        maintenance: maintenanceCounts(),
         error: libraryError,
         cands: pending.map((c) => {
           const id =
@@ -2400,8 +2409,16 @@
       if (projectionNeeded) projectionNeeded.add('envConfig');
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
-        health = maintenance.data?.health ?? maintenance.data,
-        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0);
+        health = maintenanceCounts(report),
+        searchQuality = report?.searchQuality,
+        contentSearches = searchQuality
+          ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
+          : 0,
+        drift = report?.replayDrift,
+        recallStats = toolUsage.data?.recallEventStats,
+        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0),
+        unavailable = '—';
+      const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
       result.status = {
         healthReport: report,
         toolUsage: toolUsage.data,
@@ -2442,19 +2459,23 @@
         passages: stats?.passageVectorsCount,
         vectors: stats?.vectorsCount,
         evidence: index.data,
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
         distribution: collections
           .filter((c) => c.status !== 'archived')
           .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
-        staleAnchors: report?.staleAnchors?.count,
+        staleAnchors: health.staleAnchors,
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate: health?.searchHitRate,
-        windowDays: health?.windowDays,
-        replayDrift: report?.replayDrift,
-        searches: health?.searches,
-        reflections: health?.reflections,
+        hitRate:
+          contentSearches > 0 ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches) : unavailable,
+        // recall.tool_usage counts recall events over a rolling 24 hours.
+        windowDays: recallStats ? 1 : null,
+        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
+        replayDrift: drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
+        searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
+        reflections: unavailable,
         flags: flags.data
           ? [
               {

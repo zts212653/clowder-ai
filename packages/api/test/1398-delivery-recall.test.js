@@ -28,15 +28,9 @@ describe('recall after delivery', () => {
       threadStore,
       invocationQueue: new InvocationQueue(),
       queueProcessor: { registerCallerDispatchQueueWithdrawal() {}, unregisterEntryCompleteHook() {} },
-      indexBuilder: {
-        async suppressMessagePassage(threadId, messageId) {
-          suppressed.push(messageId);
-          return { threadId, messageId, leaseId: 'lease' };
-        },
-        async releaseMessagePassageSuppression() {
-          return true;
-        },
-        async finalizeMessagePassageSuppression() {},
+      async recallIndex({ kind, messageId }) {
+        if (kind === 'prepare') suppressed.push(messageId);
+        return true;
       },
       socketManager: { broadcastAgentMessage() {}, broadcastToRoom() {}, emitToUser() {} },
     });

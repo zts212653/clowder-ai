@@ -166,6 +166,20 @@ immediately. Discard confirmation reuses `ConfirmDialog` inside the native panel
 so it remains visible and usable when an embedding frame forbids native browser modals.
 The Host toolbar reserves its own themed surface above the plugin instead of covering it.
 
+## Conversation lifecycle contributions
+
+The Host dispatches declared `session.init`, `turn.init` and `turn.ended` hooks within
+the admitted conversation scope. The opening hook is read-only. To contribute
+`identity_context`, a package must declare `sessionIdentityWrite: true`, pass verified
+catalog admission and run within the admitted Owner scope. The Owner profile uses
+the same canonical renderer in native admission, preview and budget audit. A native session's
+accepted L0 remains frozen for that session's lifetime. Changes to a plugin, its
+opening contribution settings or the Owner profile affect the next native session.
+Disabling a contribution, disabling its plugin or uninstalling the plugin revokes its
+lifetime immediately. The Host emits observed delivery evidence only for a current
+lifetime and content that the provider actually accepted. Already accepted native
+L0 stays in the open session until the session is replaced.
+
 ## Verification boundaries
 
 Exercise package admission and lifecycle against isolated data, including invalid archives, revoked

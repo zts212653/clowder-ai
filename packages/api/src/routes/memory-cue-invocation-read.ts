@@ -1,11 +1,10 @@
 import type { CatId } from '@cat-cafe/shared';
-import type Database from 'better-sqlite3';
 import type { FastifyPluginAsync } from 'fastify';
 import type { IInvocationRecordStore } from '../domains/cats/services/stores/ports/InvocationRecordStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/TurnExecutionStore.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
-import { type CueInvocationReader, createInvocationCueReader } from '../domains/memory/cue/project-invocation-cues.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveHeaderUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import { parseCueInvocationBatch, readOwnerCueBatch } from './memory-cue-batch-read.js';
 import { cueThreadAccess, readOwnerCueInvocation } from './memory-cue-read-projection.js';
@@ -13,10 +12,11 @@ import { memoryInvocationAccess } from './memory-invocation-access.js';
 import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 import { withRecallMetricsSignal } from './recall-metrics-request.js';
 
+export type CueInvocationReader = MemoryPluginHost['readInvocationCues'];
+
 export interface MemoryCueInvocationReadOptions {
+  readInvocationCues: CueInvocationReader;
   readMatterReceipt?: ReturnType<typeof createMatterCueReadProvider>['readMatterReceipt'];
-  evidenceDb: Database.Database;
-  readInvocationCues?: CueInvocationReader;
   threadStore?: Pick<IThreadStore, 'get' | 'list'>;
   invocationRecordStore?: Pick<IInvocationRecordStore, 'get'>;
   turnExecutionStore?: Pick<ITurnExecutionStore, 'get'>;
@@ -24,7 +24,7 @@ export interface MemoryCueInvocationReadOptions {
 
 /** F321 A1: owner-readable projection over F287's content-free event ledger. */
 export const memoryCueInvocationReadRoutes: FastifyPluginAsync<MemoryCueInvocationReadOptions> = async (app, opts) => {
-  const readCues = opts.readInvocationCues ?? createInvocationCueReader(opts.evidenceDb);
+  const readCues = opts.readInvocationCues;
   app.get<{
     Params: { threadId: string; invocationId: string };
   }>('/api/threads/:threadId/invocations/:invocationId/memory-cues', async (request, reply) => {

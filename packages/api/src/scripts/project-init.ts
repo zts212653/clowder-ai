@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KIND_DIRS } from '../domains/memory/IndexBuilder.js';
+import { KIND_DIRS } from '@cat-cafe/shared/scanner-discovery-pure';
 
 export interface InitResult {
   created: string[];
