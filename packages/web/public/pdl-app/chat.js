@@ -645,7 +645,12 @@ function sidebarThreadRouteChanged(event) {
 }
 window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
+/* The engine scripts may already be in the document (server-rendered tags), so React can publish
+   data during its first render, before start() has read the theme document. Until boot completes
+   the engine has no layout tree; keep that publish for after start(), which reads the port itself. */
+let CHAT_STARTED = false;
 function chatUpdate(port) {
+  if (!CHAT_STARTED) return;
   let streamOnly = false;
   if (port) {
     chatPort = port;
@@ -1963,5 +1968,6 @@ window.clowderChat = {
       } else go(threadPage);
     });
     await pdlStart();
+    CHAT_STARTED = true;
   },
 };
