@@ -200,8 +200,15 @@ export function parseShimFile(cmdPath: string): string | null {
     candidates.push(join(envValue, raw));
   }
 
+  // Absolute quoted paths, e.g. "\"C:\...\node.exe\" \"C:\...\cli.cjs\" %*".
+  // Some installers and generated shims pin both the runtime and entry script
+  // by full path instead of using %~dp0, so resolve those literals directly.
+  for (const match of shimContent.matchAll(/"([A-Za-z]:[\\/][^"\r\n]+)"/g)) {
+    candidates.push(match[1]);
+  }
+
   for (const scriptPath of candidates) {
-    if (/\.js$/i.test(scriptPath) && existsSync(scriptPath)) return scriptPath;
+    if (/\.(?:c|m)?js$/i.test(scriptPath) && existsSync(scriptPath)) return scriptPath;
   }
 
   for (const scriptPath of candidates) {

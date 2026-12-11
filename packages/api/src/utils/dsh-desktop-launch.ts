@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -125,6 +126,39 @@ export function clearDshDesktopDiscoveryCache(): void {
   desktopCommandsCache = undefined;
 }
 
+/** Decode InstallLocation from a UTF-16LE `reg.exe export` file (preserves Unicode paths). */
+export function parseDshDesktopRegExport(content: string): string | undefined {
+  const unfolded = content.replace(/^\uFEFF/, '').replace(/\\\r?\n[ \t]*/g, '');
+  const szMatch = /^"InstallLocation"="((?:\\.|[^"\r\n])*)"\s*$/im.exec(unfolded);
+  if (szMatch) {
+    return szMatch[1]!.replace(/\\(.)/g, '$1').trim() || undefined;
+  }
+  const expandMatch = /^"InstallLocation"=hex\(2\):([0-9a-f,\s]+)$/im.exec(unfolded);
+  if (!expandMatch) return undefined;
+  const bytes = expandMatch[1]!
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((hex) => Number.parseInt(hex, 16));
+  if (!bytes.length) return undefined;
+  const decoded = Buffer.from(bytes).toString('utf16le').replace(/\0+$/u, '').trim();
+  return decoded || undefined;
+}
+
+async function readRegistryInstallLocation(key: string): Promise<string | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-reg-'));
+  const exportFile = join(dir, 'key.reg');
+  try {
+    await queryRegistry(['export', key, exportFile, '/y']);
+    const content = await readFile(exportFile, 'utf16le');
+    return parseDshDesktopRegExport(content);
+  } catch {
+    return undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Read Desktop installation metadata; no Harness process or package manager is started.
  *
@@ -203,14 +237,6 @@ function exactDisplayNameKeys(stdout: string) {
   return [...keys];
 }
 
-function installLocation(stdout: string) {
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s+InstallLocation\s+REG_\w+\s+(.+?)\s*$/i.exec(line);
-    if (match?.[1]) return match[1];
-  }
-  return undefined;
-}
-
 /**
  * Locate `DeepSeek Harness` install roots without starting PowerShell.
  *
@@ -223,9 +249,7 @@ async function readDesktopUninstallRoots(): Promise<string[]> {
     DESKTOP_UNINSTALL_KEYS.map((key) => queryRegistry(['query', key, '/s', '/f', 'DeepSeek Harness', '/d'])),
   );
   const keys = [...new Set(searches.flatMap(exactDisplayNameKeys))];
-  const roots = await Promise.all(
-    keys.map(async (key) => installLocation(await queryRegistry(['query', key, '/v', 'InstallLocation']))),
-  );
+  const roots = await Promise.all(keys.map((key) => readRegistryInstallLocation(key)));
   return [...new Set(roots.filter((root): root is string => typeof root === 'string' && root.trim() !== ''))];
 }
 

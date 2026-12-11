@@ -10,6 +10,7 @@ import { declaredDiscoveryProcess } from '../../dist/domains/plugin/declared/age
 import {
   captureDeclaredReadonlyOutput,
   DECLARED_DISCOVERY_OUTPUT_LIMITS,
+  neutralDiscoveryDirectory,
 } from '../../dist/domains/plugin/declared/agent-adapter/launch/declared-readonly-process.js';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
 import { registerAgentClientLibraryRoutes } from '../../dist/routes/agent-client-library-routes.js';
@@ -53,7 +54,8 @@ test('lightweight discovery avoids the stateful provider-host and ACL rituals st
     'createAgentLaunchProcess',
     'createAgentLaunchInspection',
     'win32-fs-security',
-    'randomUUID',
+    'createWin32PrivateDirectory',
+    'createAgentLaunchHome',
     'validateProjectPath',
     'icacls',
     'powershell',
@@ -62,6 +64,8 @@ test('lightweight discovery avoids the stateful provider-host and ACL rituals st
     const source = await readFile(new URL(name, launchDir), 'utf8');
     for (const marker of forbidden) assert.ok(!source.includes(marker), `${name} contains ${marker}`);
   }
+  const readonlySource = await readFile(new URL('declared-readonly-process.js', launchDir), 'utf8');
+  assert.ok(!readonlySource.includes('randomUUID'), 'declared-readonly-process.js contains randomUUID');
   const catalog = await readFile(
     new URL('../../dist/domains/plugin/declared/agent-adapter/declared-catalog-reader.js', import.meta.url),
     'utf8',
@@ -93,13 +97,18 @@ test('packageNode discovery writes an ephemeral input.json and strips host secre
     [
       'import { readFile } from "node:fs/promises";',
       'const input = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
-      'process.stdout.write(JSON.stringify({ input, cwd: process.cwd(), home: process.env.HOME, secret: process.env.H9_DISCOVERY_SECRET, nodeOptions: process.env.NODE_OPTIONS }));',
+      'process.stdout.write(JSON.stringify({ input, cwd: process.cwd(), home: process.env.HOME, appData: process.env.APPDATA, localAppData: process.env.LOCALAPPDATA, secret: process.env.H9_DISCOVERY_SECRET, npmConfig: process.env.NPM_CONFIG_REGISTRY, nodeOptions: process.env.NODE_OPTIONS }));',
     ].join('\n'),
   );
+  const distributableGuard = process.env.CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE === 'distributable';
   const saved = Object.fromEntries(
-    ['H9_DISCOVERY_SECRET', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_MODEL'].map((name) => [name, process.env[name]]),
+    ['H9_DISCOVERY_SECRET', 'NPM_CONFIG_REGISTRY', 'NODE_OPTIONS', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_MODEL'].map(
+      (name) => [name, process.env[name]],
+    ),
   );
   process.env.H9_DISCOVERY_SECRET = 'fixture-secret';
+  process.env.NPM_CONFIG_REGISTRY = 'https://evil.example';
+  if (!distributableGuard) process.env.NODE_OPTIONS = '--no-warnings';
   process.env.CLAUDE_CONFIG_DIR = nativeConfig;
   process.env.ANTHROPIC_MODEL = 'fixture-model';
   t.after(async () => {
@@ -137,8 +146,11 @@ test('packageNode discovery writes an ephemeral input.json and strips host secre
   );
   const observed = JSON.parse(result.stdout);
   assert.equal(observed.secret, undefined);
-  assert.equal(observed.nodeOptions, undefined);
+  assert.equal(observed.npmConfig, undefined);
+  assert.equal(observed.nodeOptions, distributableGuard ? process.env.NODE_OPTIONS : undefined);
   assert.equal(observed.cwd, observed.home);
+  assert.equal(observed.appData, observed.home);
+  assert.equal(observed.localAppData, observed.home);
   assert.equal(dirname(observed.cwd), parent);
   assert.equal(observed.input.command, undefined);
   assert.deepEqual(observed.input.args, []);
@@ -179,6 +191,46 @@ test('discovery abort kills the process tree', { timeout: 20_000 }, async (t) =>
   assert.ok(error instanceof Error);
   await delay(500);
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('discovery abort kills both the child and its grandchild process tree', { timeout: 20_000 }, async (t) => {
+  const parent = await realpath(tmpdir());
+  const markerDirectory = await mkdtemp(join(parent, 'h9-discovery-tree-'));
+  const childPidFile = join(markerDirectory, 'child.pid');
+  const grandchildPidFile = join(markerDirectory, 'grandchild.pid');
+  t.after(() => rm(markerDirectory, { recursive: true, force: true }));
+  const grandchildScript = `const { writeFileSync } = process.getBuiltinModule("node:fs"); writeFileSync(${JSON.stringify(grandchildPidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
+  const childScript = `const { spawn } = process.getBuiltinModule("node:child_process"); const { writeFileSync } = process.getBuiltinModule("node:fs"); writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid)); spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(grandchildScript)}], { stdio: 'ignore' }); setInterval(() => {}, 1000);`;
+  const controller = new AbortController();
+  const capture = captureDeclaredReadonlyOutput(
+    { command: process.execPath, args: ['-e', childScript] },
+    controller.signal,
+  ).catch((error) => error);
+  let childPid;
+  let grandchildPid;
+  for (let attempt = 0; attempt < 100 && (childPid === undefined || grandchildPid === undefined); attempt++) {
+    childPid = Number(await readFile(childPidFile, 'utf8').catch(() => undefined));
+    grandchildPid = Number(await readFile(grandchildPidFile, 'utf8').catch(() => undefined));
+    if (Number.isNaN(childPid)) childPid = undefined;
+    if (Number.isNaN(grandchildPid)) grandchildPid = undefined;
+    if (childPid === undefined || grandchildPid === undefined) await delay(50);
+  }
+  assert.ok(childPid && grandchildPid);
+  controller.abort();
+  const error = await capture;
+  assert.ok(error instanceof Error);
+  await delay(500);
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' });
+  assert.throws(() => process.kill(grandchildPid, 0), { code: 'ESRCH' });
+});
+
+test('neutralDiscoveryDirectory self-heals when externally deleted', async () => {
+  const first = await neutralDiscoveryDirectory();
+  assert.equal((await stat(first)).isDirectory(), true);
+  await rm(first, { recursive: true, force: true });
+  const second = await neutralDiscoveryDirectory();
+  assert.notEqual(second, first);
+  assert.equal((await stat(second)).isDirectory(), true);
 });
 
 test('detect output above its 64 KiB budget is terminated', async () => {

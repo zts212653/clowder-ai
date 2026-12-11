@@ -44,6 +44,7 @@ test('accepts literal stateless detect and catalog plans', () => {
     true,
     'catalog model flag',
   );
+  assert.equal(parse({ ...catalog, cwd: 'workspace' }).success, true, 'catalog workspace cwd');
 });
 
 test('rejects stateful controls on read-only discovery plans', () => {
@@ -52,7 +53,12 @@ test('rejects stateful controls on read-only discovery plans', () => {
   rejects({ ...detect, frozenStdin: { input: 'prompt', jsonLine: '{"input":{{input}}}' } }, 'frozenStdin');
   rejects({ ...detect, privateCwd: '.profile' }, 'privateCwd');
   rejects({ ...detect, diagnosticOnly: true }, 'diagnosticOnly');
-  rejects({ ...detect, cwd: 'workspace' }, 'workspace cwd');
+  rejects({ ...detect, cwd: 'workspace' }, 'detect workspace cwd');
+  rejects({ ...catalog, credentialEnv: ['OPENAI_API_KEY'] }, 'catalog credentialEnv');
+  rejects({ ...catalog, requiresNativeProfile: true }, 'catalog requiresNativeProfile');
+  rejects({ ...catalog, frozenStdin: { input: 'prompt', jsonLine: '{"input":{{input}}}' } }, 'catalog frozenStdin');
+  rejects({ ...catalog, cwd: 'workspace', privateCwd: '.profile' }, 'catalog privateCwd');
+  rejects({ ...catalog, diagnosticOnly: true }, 'catalog diagnosticOnly');
 });
 
 test('rejects non-literal arguments outside the catalog model grant', () => {

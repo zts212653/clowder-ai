@@ -342,7 +342,7 @@ export const agentAdapterLaunchPlanSchema = z
         frozenStdin === undefined &&
         privateCwd === undefined &&
         diagnosticOnly === undefined &&
-        cwd === 'privateHome'),
+        (action !== 'detect' || cwd === 'privateHome')),
     'A read-only discovery plan cannot declare session, credential or private-profile controls',
   )
   .refine(
