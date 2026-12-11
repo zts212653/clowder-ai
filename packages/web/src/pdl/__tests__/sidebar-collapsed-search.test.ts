@@ -148,7 +148,7 @@ describe('collapsed sidebar search', () => {
   it('expands the sidebar and focuses the search field when the entry is activated', () => {
     const focused: string[] = [];
     const CS = { navHidden: true, navFind: false };
-    let anchored: string[] = [];
+    const anchored: string[] = [];
     const context = createContext({
       document,
       window,
