@@ -387,6 +387,81 @@ pdl:
       blocks:
         - type: component
           use: gPalette
+    cafe.home:
+      vm: cafeHome
+      blocks:
+        - type: toolbar
+          variant: head
+          items:
+            - type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
+            - type: grow
+        - type: box
+          variant: hero
+          blocks:
+            - type: head
+              variant: hero
+              title: t:home.greeting
+              note: "1"
+            - type: notice
+              when: $.state
+              tone:
+                of: $.state
+                map:
+                  failed: danger
+                  _: ""
+              strong:
+                of: $.state
+                map:
+                  failed: t:chat.homeStrong.failed
+                  _: ""
+              text:
+                t: chat.homeState
+                args:
+                  - $.state
+              action:
+                type: button
+                label: t:home.reconnect
+                act: cafeReconnect
+                when:
+                  of: $.state
+                  map:
+                    failed: true
+                    _: false
+            - type: view
+              id: chat.composer
+              when: "!$.preview"
+            - type: toolbar
+              note: "4"
+              items:
+                - type: slot
+                  slot: home.actions
+            - type: view
+              id: works.recent
+        - type: box
+          variant: dock
+          when: $.preview
+          blocks:
+            - type: view
+              id: chat.composer
+        - type: app
+          name: handle
+          region: panel
     nav.cafe.shell:
       vm: ynNavShell
       bare: true
@@ -410,6 +485,10 @@ pdl:
                 variant: row
                 label: t:chat.sidebar.moreActions
                 items:
+                  - label: t:graphite.sidebar.attach
+                    act: modal
+                    args:
+                      v: import
                   - label:
                       t: chat.sidebar.menu.label
                       args:
@@ -1075,6 +1154,20 @@ pdl:
           open:
             space: settings
           essential: true
+    home.actions:
+      display: button
+      label: t:home.guide
+      scope: page
+      accepts: page-item
+      kids:
+        - id: guide
+          title: t:home.guide
+          icon: play
+          scope: page
+          open:
+            node: guide.window
+            as: float
+          hidden: true
     nav.cafe:
       display: row
       label: t:entryLayout.slot.conversationSidebar

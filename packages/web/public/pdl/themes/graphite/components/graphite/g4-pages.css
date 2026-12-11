@@ -39,8 +39,10 @@
 .g-shell .vw-hero .composer .toolbar:has(.input-title) { height: 34px; min-height: 0; }
 .g-shell .vw-hero .composer .toolbar:has(.input-title:placeholder-shown) { display: none; }
 .g-shell .vw-hero .composer .input-title { height: 34px; padding: 10px 4px 0; font-size: var(--fs-l); font-weight: 500; }
-/* 两个入口（协作引导、接上已有会话）：放在页头那一行的右端（这一页的页头是空的），一行灰字，不带图标，指到才亮。
-   它们在结构里排在输入框后面；输入框贴底以后下面没有地方了，所以用定位放上去 */
+/* 这一页的动作槽（home.actions）：石墨里平时是空的——协作引导标成隐藏，「接上已有会话」挪到侧栏的 ⋯ 菜单和命令面板
+   （见推导脚本的 homeActions、home），空的时候这一行不画。插件往这个槽里插了东西才有：放在页头那一行的右端
+   （这一页的页头是空的），一行灰字，不带图标，指到才亮。它在结构里排在输入框后面；输入框贴底以后下面没有地方了，
+   所以用定位放上去 */
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar { position: absolute; inset-block-start: calc(-1 * var(--row-h)); inset-inline-end: var(--sp-l); block-size: var(--row-h); gap: 2px; flex-wrap: nowrap; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn > svg { display: none; }

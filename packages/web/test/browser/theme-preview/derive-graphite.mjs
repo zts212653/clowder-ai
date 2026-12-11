@@ -160,11 +160,43 @@ const palette = () => {
     throw new Error("The default theme's nav.find view no longer reads the navFind view model");
   return { vm: 'navFind', bare: true, blocks: [{ type: 'component', use: 'gPalette' }] };
 };
+// The new-conversation page keeps one thing to do: the composer. The default theme puts two buttons under it.
+// "Collaboration guide" leaves the page. A built-in module inserts it into the page's action slot, and by the
+// time this package loads the insert is already part of the default slot; a package replaces a slot as a whole,
+// so restating the slot decides what stays in it: the same entry, hidden. It has to remain an entry: the
+// first-run setup dialog opens the guide through it (act: open, ref: guide), and the layout editor can show it
+// again.
+const GUIDE = 'guide';
+const homeActions = () => {
+  const insert = base.modules?.find((module) => module.id === GUIDE)?.inserts?.find((item) => item.id === GUIDE);
+  if (insert?.anchor !== 'home.actions' || !insert.node?.open)
+    throw new Error("The default theme's guide module no longer inserts its entry into home.actions");
+  return slot('home.actions', [{ id: insert.id, ...inline(insert.node), hidden: true }]);
+};
+// "Attach an existing Claude Code / Codex session" adds a conversation to the list, so it is offered where the
+// list is: first in the sidebar's own menu (see sidebarShell), and in the command palette (g5-palette.js). The
+// button leaves the page and the menu item runs its action. The page's action row stays, for whatever a package
+// inserts into the slot.
+const home = (() => {
+  const view = inline(base.views['cafe.home']);
+  const row = view.blocks
+    ?.find((block) => block.variant === 'hero')
+    ?.blocks?.find((block) => block.type === 'toolbar' && block.items?.some((item) => item.slot === 'home.actions'));
+  const button = row?.items.find((item) => item.label === 't:home.importSession');
+  if (!button?.act)
+    throw new Error(
+      "The default theme's new-conversation page no longer has the attach-session button in its action row",
+    );
+  row.items = row.items.filter((item) => item !== button);
+  return { view, attach: { act: button.act, args: button.args } };
+})();
 // The sidebar's footer is the house in graphite: its cats, and the way into settings at the row's end (g1-crew.js
 // draws both). The default theme keeps the recycle bin there. Beside the cats, a bin reads as "remove a cat", and
 // it is a place one goes to rarely: it becomes an item of the sidebar's own menu (the ⋯ beside search), which
 // already holds what applies to the whole list, just before "collapse the sidebar". The item opens the very page
 // the footer entry opened and carries its label.
+// The menu's first item attaches an existing Claude Code / Codex session: the action of the button the default
+// theme keeps on the new-conversation page (see `home` above), under graphite's own shorter label.
 const sidebarShell = () => {
   const view = inline(base.views['nav.cafe.shell']);
   const shell = view.blocks?.find((block) => block.use === 'navShell');
@@ -178,6 +210,7 @@ const sidebarShell = () => {
     act: 'open',
     args: { page: foot.to },
   });
+  menu.items.unshift({ label: 't:graphite.sidebar.attach', ...home.attach });
   shell.props = props;
   return view;
 };
@@ -203,6 +236,7 @@ const delta = {
   views: {
     'chat.header': chatHeader(),
     'nav.find': palette(),
+    'cafe.home': home.view,
     'nav.cafe.shell': sidebarShell(),
     'member.card': memberCard(),
     ynOpsQuota: reworded('ynOpsQuota', {
@@ -220,6 +254,7 @@ const delta = {
     // Settings stays an entry of the slot the default theme keeps it in. With no rail the slot is not drawn:
     // the sidebar's footer opens the entry by its id (g1-crew.js), and so does the command palette.
     'rail.bottom': slot('rail.bottom', [entry('rail.bottom', 'settings')]),
+    'home.actions': homeActions(),
     'nav.cafe': slot('nav.cafe', [
       // The default theme opens this entry through an action, so nothing says which page it stands for and the row
       // is never the current one. Keeping the page beside the action marks it on the new-conversation page;
