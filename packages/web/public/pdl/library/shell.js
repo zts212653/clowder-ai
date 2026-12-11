@@ -52,6 +52,53 @@ function sidebarEarlierControl() {
     : h(tc('sidebarHistory.earlier'));
   return '<button type="button" class="nav-earlier" data-act="sidebarLoadEarlier"' + (loading ? ' disabled aria-busy="true"' : '') + '>' + icon(loading ? 'refresh' : 'down', 14) + '<span>' + label + '</span></button>';
 }
+/* 导航里的入口去向（去重的键）：页面按“同一个页面”认——应用登记的同名页面函数是同一个页面（别名），
+   所以不用知道任何具体页面名；其余按它打开的东西认。同一个去向在一个导航容器里只留一个入口：
+   插件提供的入口优先于主题里静态写死的旧入口（插件就是这一项的当前主人） */
+function navPageAlias(page) {
+  const fn = typeof PAGES !== 'undefined' ? PAGES[page] : null;
+  if (!fn || typeof fn !== 'function') return page;
+  const keys = Object.keys(PAGES);
+  for (let i = 0; i < keys.length; i++) if (PAGES[keys[i]] === fn) return keys[i];
+  return page;
+}
+function navEntryDest(e) {
+  const o = (e && e.open) || {};
+  if (o.ref) return 'ref:' + o.ref;
+  if (o.page != null) return 'page:' + navPageAlias(o.page);
+  if (o.node != null) return 'node:' + o.node;
+  if (o.action != null) return 'action:' + o.action + ':' + JSON.stringify(o.args || {});
+  if (o.space != null) return 'space:' + o.space;
+  return null;
+}
+/* 一个导航插槽：和 pdlSlot 同一种画法（分组标题、入口），只是先去重：同一个去向只画一个，插件入口优先 */
+function navSlot(slot) {
+  if (pdlNodeHidden(slot)) return '';
+  const ids = pdlKids(slot), byDest = {};
+  ids.forEach(function (id) {
+    if (!id || id[0] === '#') return;
+    const e = pdlEntry(id); if (!e || !pdlWhen(e.when) || pdlNodeHidden(id)) return;
+    const dest = navEntryDest(e); if (!dest) return;
+    (byDest[dest] = byDest[dest] || []).push({ id: id, entry: e });
+  });
+  const keep = {};
+  Object.keys(byDest).forEach(function (dest) {
+    const list = byDest[dest], pick = list.find(function (x) { return x.entry.plugin; }) || list[0];
+    keep[pick.id] = true;
+  });
+  const head = function (id) {
+    const ed = S.editLayout;
+    return lrSection(pdlHeadLabel(id), ed ? btn(tc('common.rename'), { sm: true, iconOnly: true, icon: 'pen', act: 'rename', cls: 'pdl-head-act', data: argAttrs({ entity: 'navHead', id: id }) }) : '', { v: 'nav', attrs: ' data-head="' + h(id) + '" data-from="' + slot + '"' + (ed ? ' data-edit="head"' : '') });
+  };
+  return '<div class="pdl-slot" data-slot="' + h(slot) + '">' + ids.map(function (id) {
+    if (!id) return '';
+    if (id[0] === '#') return head(id);
+    const dest = navEntryDest(pdlEntry(id));
+    if (dest && !keep[id]) return '';
+    return pdlItem(id, slot);
+  }).join('') + '</div>';
+}
+
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
   const cls = o.hidden ? 'cafe-hidden' : o.cls;
@@ -91,7 +138,7 @@ document.addEventListener('scroll', function (e) {
 PDL_COMPONENTS.navShell = function (p, sc, root) {
   const P = function (x) { return pv(x, sc, root); }, bar = p.bar;
   return navShell({ label: P(p.label), hidden: P(p.hidden), title: P(p.title), acts: pvControls(p.actions, sc, root), scrollId: P(p.scrollId),
-    body: (p.slot ? pdlSlot(P(p.slot)) : '') + (bar ? listBar({ key: bar.key, note: P(bar.note), items: bar.items.filter(function (x) { return pvOk(x.when, sc, root); }).map(function (x) { return { key: x.key, html: pvControl(x.control, sc, root), span: x.span || 's', anchor: x.anchor || 'start' }; }) }) : '') + (p.body ? listWrap(pvBlocks(p.body, sc, root)) : ''),
+    body: (p.slot ? navSlot(P(p.slot)) : '') + (bar ? listBar({ key: bar.key, note: P(bar.note), items: bar.items.filter(function (x) { return pvOk(x.when, sc, root); }).map(function (x) { return { key: x.key, html: pvControl(x.control, sc, root), span: x.span || 's', anchor: x.anchor || 'start' }; }) }) : '') + (p.body ? listWrap(pvBlocks(p.body, sc, root)) : ''),
     foot: p.foot ? navItem(P(p.foot.to), P(p.foot.icon), P(p.foot.label), P(p.foot.trail), p.foot.key) : '' });
 };
 PDL_COMPONENTS.navShell.catalog = { g: 'structure', props: { label: '$.label', title: '$.label', scrollId: { lit: 'cat-nav-scroll' }, body: [{ type: 'text', variant: 'para', text: '$.sub' }] } };   /* 静态示例：真的侧栏里的操作会作用到整页 */
@@ -113,10 +160,15 @@ function integratedPanelToggles() {
   return toggles?.shown ? toggles : null;
 }
 function collapsedPanelControls() {
-  const t = integratedPanelToggles();
-  if (!t) return '';
-  const controls = (t.navExpanded ? '' : t.nav) + (t.workbenchExpanded ? '' : t.workbench);
-  return controls ? '<div class="panel-toggle-head">' + controls + '</div>' : '';
+  const t = integratedPanelToggles(), label = tc('common.search');
+  /* 侧栏收起后标题行整块不画（.nav.cafe-hidden），入口里的搜索也就点不到了：在主区顶上留一个同义的搜索图标，
+     点了走同一个动作（展开侧栏并聚焦搜索框）；快捷键（Ctrl/Cmd+K）不变 */
+  const search = space() === 'cafe' && (!t || !t.navExpanded)
+    ? btn(label, { iconOnly: true, icon: 'search', cls: 'panel-toggle', aria: label, tip: label, act: 'searchOpen', data: ' data-nav-collapsed-search="1" aria-keyshortcuts="Control+K Meta+K"' })
+    : '';
+  const controls = (t ? (t.navExpanded ? '' : t.nav) + (t.workbenchExpanded ? '' : t.workbench) : '');
+  const all = search + controls;
+  return all ? '<div class="panel-toggle-head">' + all + '</div>' : '';
 }
 CT_DRAW.main = function () {
   const c = ctPages(), s = navStack(c), top = s[s.length - 1], fr = navNodeOf(top), focus = !!(fr && fr.focus);

@@ -5708,21 +5708,22 @@ describe('unmodified runtime and project chat bindings', () => {
       const conversationHash = w.location.hash;
       const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
       const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
-      expect(memoryEntry).not.toBeNull();
-      memoryEntry.click();
-      await w.__settled();
-      expect(w.location.hash).toBe(conversationHash);
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
       if (state !== 'enabled') {
+        expect(memoryEntry).not.toBeNull();
+        memoryEntry.click();
+        await w.__settled();
+        expect(w.location.hash).toBe(conversationHash);
+        expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
         expect(pluginEntry).toBeNull();
         expect(workbenchLoads).toBe(0);
         expect(w.location.hash).toBe(conversationHash);
         expect(errors).not.toHaveBeenCalled();
         return;
       }
+      expect(memoryEntry).toBeNull();
       expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
