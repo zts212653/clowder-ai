@@ -192,7 +192,8 @@
 .g-shell .g-cat:has(~ .g-cat[data-on]) { --g-dx: -6px; }
 .g-shell .g-more { display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--bg-nav); box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 1.5px var(--line-strong); color: var(--fg-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
 .g-shell .g-more:hover { color: var(--fg-strong); }
-.g-shell .g-more:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 2px var(--focus); }
+.g-shell .g-more:focus-visible { outline: none; }
+:root[data-g-keys] .g-shell .g-more:focus-visible { box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 2px var(--focus); }
 .g-shell .nav-foot > .btn { flex: none; }
 /* 插件入口的读取状态（「正在读取插件入口…」、读取失败和重试）：浮在那排猫的正上方、压在列表尾巴上，不占位——
    它来、它走，栏里别的东西都不动。宿主画在标题下面占一行的那一条藏掉，这里的是 g1-crew.js 照宿主的画法放进页脚的那一份。

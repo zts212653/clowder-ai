@@ -50,10 +50,12 @@
 
 /* ── 悬停和键盘焦点的反馈 ── */
 /* 默认主题的图标按钮靠「悬停变成强调色」表达，又全局关掉了焦点框；石墨的强调色就是墨色，变了等于没变。
-   图标按钮悬停给一块底色，键盘走到的东西补一圈焦点环（输入框有自己的焦点样式，不重复） */
-:root[data-look="graphite"] .btn-icon:not([aria-pressed]):is(:hover, :focus-visible) { background: var(--bg-hover); }
-:root[data-look="graphite"] :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--focus); outline-offset: 1px; }
-:root[data-look="graphite"] :is(.lr-head, .nav-item, .cafe-ghead, .cafe-trow, .row):focus-visible { outline-offset: -2px; }
+   图标按钮悬停给一块底色，键盘走到的东西补一圈焦点环（输入框有自己的焦点样式，不重复）。
+   「键盘走到」= 浏览器认它是键盘焦点（:focus-visible），而且最近确实在用键盘挪焦点（根节点上的 data-g-keys，g1-keys.js 记的）：
+   光看前一条的话，鼠标点过的按钮在按下任何键（截图快捷键里的 Shift 也算）时会冒出一圈 */
+:root[data-look="graphite"] .btn-icon:not([aria-pressed]):hover, :root[data-look="graphite"][data-g-keys] .btn-icon:not([aria-pressed]):focus-visible { background: var(--bg-hover); }
+:root[data-look="graphite"][data-g-keys] :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--focus); outline-offset: 1px; }
+:root[data-look="graphite"][data-g-keys] :is(.lr-head, .nav-item, .cafe-ghead, .cafe-trow, .row):focus-visible { outline-offset: -2px; }
 
 /* ── 头像 ── */
 /* 一圈细线收边：底色很深或很浅的头像不会化进背景里 */

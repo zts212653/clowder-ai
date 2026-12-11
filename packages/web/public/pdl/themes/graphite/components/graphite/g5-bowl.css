@@ -24,7 +24,7 @@
 .g-shell .g-cat[data-on] > .avatar.run::after { inset: -3px; }
 .g-shell .g-cat[data-on]:has(> .avatar.run) > .g-ring { opacity: 0; }
 .g-shell .g-cat > .avatar:focus-visible { outline: none; }
-.g-shell .g-cat:has(> .avatar:focus-visible) > .g-ring > circle:first-child { stroke: var(--focus); stroke-width: 2; }
+:root[data-g-keys] .g-shell .g-cat:has(> .avatar:focus-visible) > .g-ring > circle:first-child { stroke: var(--focus); stroke-width: 2; }
 
 :root[data-look="graphite"]:has(.g-crew > .g-cat[data-on]) .pop-host[data-pop="memberCard"] > .member-card { position-anchor: --g-crew; position-area: top span-right; margin-block: 0 10px; transition: opacity var(--dur-fast) ease-out, translate var(--dur-med) cubic-bezier(.2, .8, .2, 1); }
 @starting-style { :root[data-look="graphite"]:not([data-g-swap]):has(.g-crew > .g-cat[data-on]) .pop-host[data-pop="memberCard"] > .member-card { opacity: 0; translate: 0 4px; } }
