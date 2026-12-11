@@ -3,6 +3,9 @@
    页面标题 15/600 · 小节标题 13/600 · 一行的名字 13/400（选中或当前 500）· 控件 12.5 · 次要信息 12 · 标签 11。
    浮层（菜单、对话框、待办）画在 .app 外面，所以前缀用根节点上的 data-look */
 
+/* 新对话页中间那句话：20 / 500，界面的字体（默认主题给它的是展示字体和 600），行高 1.4 */
+:root[data-look="graphite"] .greet { font-family: var(--font-text); font-weight: 500; line-height: 1.4; }
+
 /* 小节标题（页面里一节的标题、浮层和面板的标题）：和正文一样大，靠字重 */
 :root[data-look="graphite"] :is(.section-title, .ws-h) { font-size: var(--fs-l); font-weight: 600; }
 /* 读的字：比界面上的字深一档，不用最深的那档（最深的留给标题和名字） */

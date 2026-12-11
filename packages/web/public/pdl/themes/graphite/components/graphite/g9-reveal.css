@@ -27,6 +27,15 @@
   .g-shell .cafe-navbar:has(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) :is(.btn, .cafe-drop > svg),
   :root:has([data-pop="navTags"], [data-pop="menu"] [data-path="cs.group"]) .g-shell .cafe-navbar :is(.btn, .cafe-drop > svg) { opacity: 1; }
 
+  /* ── 新对话页 ── */
+  /* 中间那句话里的项目名：说明它能点的那道虚线，指到这句话才出；键盘走到它、项目菜单开着时一直在
+     （菜单画在页面外面，入口自己不带展开的标记，所以看的是菜单在不在——从输入框里那个按钮打开的也算）。
+     同一件事输入框里的项目按钮一直能做，所以这里可以藏 */
+  .g-shell .greet > .g-say-pick { text-decoration-color: transparent; transition: text-decoration-color var(--dur-fast); }
+  .g-shell .greet:hover > .g-say-pick,
+  .g-shell .greet > .g-say-pick:focus-visible,
+  :root[data-look="graphite"]:has(.pop-host[data-pop="chat.pop"] [data-page^="projPick"]) .greet > .g-say-pick { text-decoration-color: color-mix(in oklab, currentColor 45%, transparent); }
+
   /* ── 对话 ── */
   /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */
   /* （打开列表、展开侧栏这两个不藏：侧栏收起之后，它们是把侧栏叫回来的唯一入口） */

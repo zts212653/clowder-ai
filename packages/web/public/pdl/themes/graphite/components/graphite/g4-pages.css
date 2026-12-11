@@ -1,23 +1,47 @@
 /* 石墨 · 新对话页、设置页、工作台面板（常态隐藏、悬停才出的那些在 g9-reveal.css） */
 
 /* ── 新对话页、空的对话 ── */
-/* 不写问候语：一页空白、一个输入框，本身就说明了这里做什么。空对话里那三张提示卡（说说要做的事 / @ 一只猫 / 引用上下文）也不出现，
-   它们做的事输入框里都有 */
-.g-shell :is([data-view="cafe.home"], [data-view="chat.welcome"]) .cafe-greet,
-.g-shell [data-view="chat.welcome"] .tpl-grid { display: none; }
-/* 这一页只有一个输入框，摆在主区中间：它的下沿定在半屏的位置，内容多了往上长，打字的那一行不动。
+/* 空的对话不写问候语，那三张提示卡（说说要做的事 / @ 一只猫 / 引用上下文）也不出现：它们做的事输入框里都有 */
+.g-shell [data-view="chat.welcome"] :is(.cafe-greet, .tpl-grid) { display: none; }
+/* 新对话页：输入框停在底部，和对话页的输入框同一个位置、同一个宽度（这一块的留白抄的是对话页的 .composer-wrap），
+   发出第一条消息、页面换成对话时它不动。中间是一句话，上沿后面躲着一只猫（g1-peek.js）；
+   这一块在页头和输入框之间居中、略偏上。连不上后端的提示条贴在输入框上面，和它一样宽。
    「最近的作品」不在这一页出现（侧栏里「全部作品」就在手边） */
-.g-shell [data-view="cafe.home"] .vw-hero { box-sizing: border-box; min-height: calc(100dvh - var(--row-h)); justify-content: safe flex-end; padding-top: var(--sp-xl); padding-bottom: calc(50dvh - 56px); }
+.g-shell [data-view="cafe.home"] .vw-hero { position: relative; box-sizing: border-box; max-width: none; min-height: calc(100dvh - var(--row-h)); padding: 0 var(--gutter-main) var(--sp-l); gap: 0; }
+.g-shell [data-view="cafe.home"] .vw-hero .composer { width: 100%; margin-inline: auto; }
+.g-shell [data-view="cafe.home"] .vw-hero > .notice { align-self: center; box-sizing: border-box; width: 100%; max-width: var(--g-w); margin-block-end: var(--sp-l); }
 .g-shell [data-view="cafe.home"] [data-view="works.recent"] { display: none; }
+/* 那句话和猫：猫的盒子底边就是墙头（那句话的上沿），离字 2px；盒子底边往上 7px 渐隐，猫像是从字后面探出来的。
+   平时猫沉在下面，只有两个耳尖高过墙头；探头（.up）时升到眼睛刚好露出来。眼睛跟着 --lx / --ly 挪（脚本给），头也跟着偏一点。
+   升降用侧栏那排猫的同一条弹簧；时长都从宿主的时长变量算，「减少动态效果」时它们是 0 */
+.g-shell [data-view="cafe.home"] .cafe-greet { position: relative; inset-block-end: 1.5dvh; align-self: center; max-inline-size: 100%; margin-block: auto; padding-block: var(--sp-l); gap: 2px; }
+.g-shell [data-view="cafe.home"] .greet { overflow-wrap: anywhere; }
+.g-shell .g-peek { flex: none; inline-size: 96px; block-size: 72px; color: var(--fg); pointer-events: none; transition: color var(--dur-med);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 7px), transparent calc(100% - 1px)); mask-image: linear-gradient(#000 calc(100% - 7px), transparent calc(100% - 1px)); }
+.g-shell .g-peek > svg { display: block; inline-size: 96px; block-size: 72px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.g-shell .g-peek-cat { translate: 0 30px; transition: translate calc(var(--dur-slow) * .8) var(--g-spring); }
+.g-shell .g-peek-head { fill: var(--bg-page); stroke: currentColor; stroke-width: 1.8; transition: d calc(var(--dur-med) * 1.5) var(--g-spring); }
+.g-shell .g-peek-look { translate: calc(var(--lx, 0) * 1px) calc(var(--ly, 0) * 1px); transition: translate var(--dur-fast) ease-out; }
+.g-shell .g-peek-eyes { fill: var(--fg-strong); opacity: 0; transform-box: fill-box; transform-origin: center; transition: opacity var(--dur-med), scale calc(var(--dur-fast) * .75) ease-in; }
+.g-shell .g-peek.blink .g-peek-eyes { scale: 1 .1; }
+.g-shell .g-peek.up { color: var(--fg-strong); }
+.g-shell .g-peek.up .g-peek-cat { translate: calc(var(--lx, 0) * .32px) 3px; }
+.g-shell .g-peek.up .g-peek-eyes { opacity: 1; }
+.g-shell .g-peek[data-off] { color: var(--fg-muted); }
+.g-shell .g-peek[data-off] .g-peek-cat { translate: 0 35px; }
+.g-shell .g-peek[data-now] :is(.g-peek-cat, .g-peek-head, .g-peek-look, .g-peek-eyes) { transition: none; }
+/* 句子里的项目名：一个不带样子的按钮，字和句子一样；下面一道虚线说明它能点（指到这句话才出，见 g9-reveal.css） */
+.g-shell .greet > .g-say-pick { appearance: none; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; cursor: pointer;
+  text-decoration: underline dotted 1px color-mix(in oklab, currentColor 45%, transparent); text-underline-offset: 6px; }
 /* 对话名：这一页不问名字。发出第一条消息时后端按内容起一个，进了对话点顶栏的标题随时能改。
    默认主题在消息上面常放着一个「对话名」输入框；石墨不画它——点进输入框时也不冒出来，输入框的大小不因为点了一下就变。
    只有草稿里已经带着名字（以前填过、还没发出去）时才显示：会被用上的名字不能藏着 */
 .g-shell .vw-hero .composer .toolbar:has(.input-title) { height: 34px; min-height: 0; }
 .g-shell .vw-hero .composer .toolbar:has(.input-title:placeholder-shown) { display: none; }
 .g-shell .vw-hero .composer .input-title { height: 34px; padding: 10px 4px 0; font-size: var(--fs-l); font-weight: 500; }
-.g-shell .vw-hero .composer .ta-wrap { min-height: 64px; }
-/* 输入框下面的两个入口（协作引导、接上已有会话）：居中的一行灰字，不带图标，指到才亮 */
-.g-shell [data-view="cafe.home"] .vw-hero > .toolbar { justify-content: center; }
+/* 两个入口（协作引导、接上已有会话）：放在页头那一行的右端（这一页的页头是空的），一行灰字，不带图标，指到才亮。
+   它们在结构里排在输入框后面；输入框贴底以后下面没有地方了，所以用定位放上去 */
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar { position: absolute; inset-block-start: calc(-1 * var(--row-h)); inset-inline-end: var(--sp-l); block-size: var(--row-h); gap: 2px; flex-wrap: nowrap; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn > svg { display: none; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
