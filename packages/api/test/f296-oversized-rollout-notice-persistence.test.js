@@ -172,6 +172,14 @@ describe('F296 oversized native rollover response-owned diagnostics', () => {
       sessionSeq: 1,
       reason: 'native_binding_changed',
     });
+    const identitySeal = JSON.stringify({
+      type: 'session_seal_requested',
+      catId: 'gemini38',
+      sessionId: 'sess-native-identity-2',
+      sessionSeq: 2,
+      reason: 'native_binding_changed',
+      identityChanged: true,
+    });
     const runtimeReplacement = JSON.stringify({
       type: 'session_seal_requested',
       catId: 'gemini38',
@@ -192,13 +200,20 @@ describe('F296 oversized native rollover response-owned diagnostics', () => {
       messageStore: store,
       threadId: 'thread-owner',
       catId: 'gemini38',
-      contents: [nativeSeal, nativeSeal, runtimeReplacement, contextThreshold],
+      contents: [nativeSeal, nativeSeal, identitySeal, runtimeReplacement, contextThreshold],
     });
 
     const rows = await store.getByThread('thread-owner');
-    assert.equal(rows.length, 1, 'only native_binding_changed is persisted and duplicate sessionId is deduplicated');
+    assert.equal(
+      rows.length,
+      2,
+      'only native_binding_changed notices are persisted and duplicate sessionId is deduplicated',
+    );
     assert.equal(rows[0].source?.connector, 'native-session-seal');
     assert.equal(rows[0].ttlSeconds, undefined, 'persisted user-visible notice must have TTL=0');
-    assert.match(rows[0].content, /原生配置已更新，会话 #1 已封存；正在带上历史继续/);
+    assert.match(rows[0].content, /原生配置已更新，会话 #1 已封存（原历史已保留）；本轮已在新会话中继续/);
+    assert.doesNotMatch(rows[0].content, /带上历史/);
+    assert.match(rows[1].content, /角色身份已更新，会话 #2 已封存（原历史已保留）；本轮已在新会话中继续/);
+    assert.doesNotMatch(rows[1].content, /带上历史/);
   });
 });
