@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
@@ -7,6 +7,7 @@ import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inven
 import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
+import { saveInitialPluginJournal } from './initial-plugin-journal.js';
 import {
   isCatalogPlatformList,
   loadMachinePluginCatalog,
@@ -17,6 +18,32 @@ import {
   type OfficialPluginCatalogProvider,
   type OfficialPluginCatalogSnapshot,
 } from './official-catalog-provider.js';
+
+/**
+ * Priority bundled plugins are independent until activation settles. Four workers
+ * keep archive staging (tar/hash), inventory commits and worker handshakes overlapped
+ * without saturating small UAT machines; the flag stays bounded and configurable.
+ */
+const DEFAULT_INITIAL_PLUGIN_CONCURRENCY = 4;
+
+/** Run independent plugin steps with a bounded number of in-flight operations. */
+async function forEachWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  const workers = Math.max(1, Math.min(Math.trunc(concurrency) || 1, items.length));
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (true) {
+        const index = next++;
+        if (index >= items.length) return;
+        await run(items[index]);
+      }
+    }),
+  );
+}
 
 export interface InitialPluginSelection {
   readonly schemaVersion: 1;
@@ -50,6 +77,8 @@ export interface InitialPluginInstallationOptions {
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
   readonly priorityBundledIds?: ReadonlySet<string>;
   readonly onPriorityBundledSettled?: (outcome: 'ready' | 'failed') => void;
+  /** Bounded parallelism for independent priority bundled installs/activations. */
+  readonly priorityConcurrency?: number;
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
   readonly replaceBundledLocalArchive?: (
     entry: OfficialPluginCatalogEntry,
@@ -160,11 +189,8 @@ async function loadJournal(statePath: string): Promise<Journal | undefined> {
   }
   return journal;
 }
-async function saveJournal(statePath: string, journal: Journal): Promise<void> {
-  await mkdir(dirname(statePath), { recursive: true, mode: 0o700 });
-  const temporary = join(dirname(statePath), '.initial-plugin-installation.tmp');
-  await writeFile(temporary, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
-  await rename(temporary, statePath);
+function saveJournal(statePath: string, journal: Journal): Promise<void> {
+  return saveInitialPluginJournal(statePath, journal);
 }
 async function prepareRemote(
   options: InitialPluginInstallationOptions,
@@ -277,44 +303,57 @@ async function prepareInstance(
 }
 async function installPending(options: InitialPluginInstallationOptions, plan: InitialPluginPlan): Promise<boolean> {
   const { journal, catalogSnapshot, records } = plan;
+  const pending = records.filter((p) => !p.done && !p.prepared);
+  if (!pending.length) return false;
   let hadFailure = false;
-  for (const p of records) {
-    if (p.done || p.prepared) continue;
+  await forEachWithConcurrency(pending, options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY, async (p) => {
     try {
       await prepareInstance(options, journal, p, catalogSnapshot);
       if (p.done) options.progress?.completed(p.pluginId);
     } catch (error) {
-      options.signal?.throwIfAborted();
+      if (options.signal?.aborted) return;
       hadFailure = true;
       options.progress?.failed(p.pluginId, 'install-failed');
       options.onFailure(p.pluginId, error);
     }
-  }
+  });
+  options.signal?.throwIfAborted();
   return hadFailure;
 }
 
 async function activateInstalled(options: InitialPluginInstallationOptions, plan: InitialPluginPlan): Promise<boolean> {
   options.signal?.throwIfAborted();
   const { journal, records, catalogSnapshot } = plan;
+  const activatable = records.filter(
+    (p) => !p.done && p.prepared && p.instanceId !== undefined && p.revision !== undefined,
+  );
+  if (!activatable.length) return false;
   let hadFailure = false;
-  for (const p of records) {
-    if (p.done || !p.prepared || !p.instanceId || p.revision === undefined) continue;
-    try {
-      const instance = await options.inventory.read.instances.get(p.instanceId);
-      options.signal?.throwIfAborted();
-      // Any user/lifecycle change wins over the initial default, including uninstall.
-      if (instance?.lifecycleState === 'installed' && instance.lifecycleRevision === p.revision)
-        await options.activate(p.pluginId, p.instanceId, p.revision, catalogSnapshot);
-      p.done = true;
-      await saveJournal(options.statePath, journal);
-      options.progress?.completed(p.pluginId);
-    } catch (error) {
-      options.signal?.throwIfAborted();
-      hadFailure = true;
-      options.progress?.failed(p.pluginId, 'activation-failed');
-      options.onFailure(p.pluginId, error);
-    }
-  }
+  await forEachWithConcurrency(
+    activatable,
+    options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY,
+    async (p) => {
+      const instanceId = p.instanceId;
+      const revision = p.revision;
+      if (instanceId === undefined || revision === undefined) return;
+      try {
+        const instance = await options.inventory.read.instances.get(instanceId);
+        options.signal?.throwIfAborted();
+        // Any user/lifecycle change wins over the initial default, including uninstall.
+        if (instance?.lifecycleState === 'installed' && instance.lifecycleRevision === revision)
+          await options.activate(p.pluginId, instanceId, revision, catalogSnapshot);
+        p.done = true;
+        await saveJournal(options.statePath, journal);
+        options.progress?.completed(p.pluginId);
+      } catch (error) {
+        if (options.signal?.aborted) return;
+        hadFailure = true;
+        options.progress?.failed(p.pluginId, 'activation-failed');
+        options.onFailure(p.pluginId, error);
+      }
+    },
+  );
+  options.signal?.throwIfAborted();
   return hadFailure;
 }
 export function isBundledArchivePromotion(
@@ -428,6 +467,8 @@ export async function prepareHostInitialPlugins(options: {
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
   readonly priorityBundledIds?: ReadonlySet<string>;
   readonly onPriorityBundledSettled?: (outcome: 'ready' | 'failed') => void;
+  /** Bounded parallelism for independent priority bundled installs/activations. */
+  readonly priorityConcurrency?: number;
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
   readonly progress?: InitialPluginProgress;
   readonly onFailure: InitialPluginInstallationOptions['onFailure'];
@@ -444,6 +485,7 @@ export async function prepareHostInitialPlugins(options: {
     bundledDefaults: options.bundledDefaults,
     priorityBundledIds: options.priorityBundledIds,
     onPriorityBundledSettled: options.onPriorityBundledSettled,
+    priorityConcurrency: options.priorityConcurrency,
     bundledLocalArchiveMigrations: options.bundledLocalArchiveMigrations,
     replaceBundledLocalArchive: async (entry, inventory) => {
       await managerRuntime.officialInstaller.installFromSnapshot(
