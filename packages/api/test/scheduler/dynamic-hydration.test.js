@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { templateRegistry } from '../../dist/infrastructure/scheduler/templates/registry.js';
 import { reminderTemplate } from '../../dist/infrastructure/scheduler/templates/reminder.js';
@@ -20,7 +20,7 @@ describe('Dynamic Task Hydration', () => {
 
   beforeEach(() => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     runner = new TaskRunnerV2({
       logger: { info: () => {}, error: () => {} },

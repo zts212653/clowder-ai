@@ -5,9 +5,9 @@ import Database from 'better-sqlite3';
 import { AutoDreamStore } from '../../src/domains/auto-dream/AutoDreamStore.js';
 import { CatLifeSettingsService } from '../../src/domains/auto-dream/CatLifeSettingsService.js';
 import { ThreadStore } from '../../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { type DynamicTaskDef, DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../src/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../src/infrastructure/scheduler/TaskRunnerV2.js';
 import {
   countHydratedRows,
@@ -19,7 +19,7 @@ import {
 
 test('startup hydration excludes inactive payload history but retains private-return eligibility', (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const store = new DynamicTaskStore(db);
   history(store);
@@ -66,7 +66,7 @@ test('startup hydration excludes inactive payload history but retains private-re
 
 test('CatLife config and orphan reconciliation read only present-loop definitions without losing legacy identities', async (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const dynamic = new DynamicTaskStore(db);
   history(dynamic);
@@ -129,7 +129,7 @@ test('CatLife config and orphan reconciliation read only present-loop definition
 
 test('narrow readers preserve canonical projections, private-return precedence, ordering and native errors', (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const store = new DynamicTaskStore(db);
   store.insert(definition('active', true));

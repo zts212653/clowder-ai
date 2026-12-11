@@ -253,7 +253,8 @@ it('hands Markdown source to the body component without parsing during message p
       window.projectedMessage = chatMessageVM(window.sourceMessage);
     `);
     expect(w.projectedMessage.md).toBe('**原始正文**\n\n后续输出');
-    expect(Object.keys(w.projectedMessage)).not.toContain('html');
+    expect(Object.keys(w.projectedMessage)).toContain('html');
+    expect(JSON.parse(JSON.stringify(w.projectedMessage))).not.toHaveProperty('html');
     expect(w.projectionParses).toBe(0);
     expect(w.projectedMessage.html).toContain('<b>原始正文</b>');
     expect(w.projectionParses).toBe(1);
@@ -283,25 +284,27 @@ it('keeps header getter results fixed after host receipts change, including an u
   }
 });
 
-it('keeps native preference getter results fixed after its form changes without reading before access', async () => {
+it('holds quick-start model values in an existing projection without issuing a catalog read', async () => {
   const { dom, w, action } = await boot();
   try {
     action.mockClear();
     const result = w.eval(`
-      S.nativeSetup = {partners: [{id: 'lazy-partner', runtime: {id: 'test-cli', installed: true}, form: {displayName: 'Lazy', defaultModel: 'original', cliEffort: '', cliConfigArgs: [], accountRef: 'bound-account', configurationSource: 'managed_account'}, selected: true, selectable: true}]};
+      const slot = {
+        id: 'sample-role', roleLabel: 'Sample', selected: true, selectable: true,
+        form: { displayName: 'Sample', defaultModel: 'original', mentionPatterns: '@sample' },
+      };
+      S.nativeSetup = { rows: [{ slot }], detectedRuntimes: [] };
       projectionNeeded = new Set();
       const before = VM.nativeSetup().items[0];
-      const deferred = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
-      const first = before.preferences.model;
-      const discovered = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
-      S.nativeSetup.partners[0].form.defaultModel = 'changed';
-      const after = VM.nativeSetup().items[0];
-      const result = {first, held: before.preferences.model, next: after.preferences.model, deferred, discovered};
+      const first = before.modelInput;
+      slot.form.defaultModel = 'changed';
+      const next = VM.nativeSetup().items[0].modelInput;
+      const catalogs = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
       projectionNeeded = null;
-      result;
+      ({ first, held: before.modelInput, next, catalogs });
     `);
-    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', deferred: 0, discovered: 1 });
-    expect(action.mock.calls.some(([name]) => name === 'memberRuntimeModels')).toBe(false);
+    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', catalogs: 0 });
+    expect(action.mock.calls.some(([name]) => name === 'qsRuntimeModels')).toBe(false);
   } finally {
     dom.window.close();
   }
@@ -2018,6 +2021,74 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('shows a plugin injection diagnostic and toggles the contribution from Rules', async () => {
+    const { dom, w, get, post, errors } = await boot();
+    const original = get.getMockImplementation()!;
+    const file = { path: 'rules.md', exists: true, content: 'Owner rules', consumption: { label: 'actual' } };
+    let enabled = true;
+    get.mockImplementation(async (name, params) =>
+      name === '/api/rules'
+        ? { sharedRules: [file], providerGuides: [], l0Prompts: { template: file } }
+        : name === '/api/prompt-injection/manifest'
+          ? {
+              segments: [
+                {
+                  id: 'test.plugin/recall',
+                  name: 'recall',
+                  lifecycleStage: 'session-init',
+                  sourceType: 'plugin-lifecycle-hook',
+                  source: 'test.plugin',
+                  pluginContribution: {
+                    pluginId: 'test.plugin',
+                    contributionId: 'recall',
+                    enabled,
+                    canToggle: true,
+                    lastFailure: { reason: 'deadline', observedAt: 100 },
+                  },
+                },
+              ],
+            }
+          : original(name, params),
+    );
+    post.mockImplementation(async (_path, _params, body) => {
+      enabled = (body as { enabled: boolean }).enabled;
+      return { enabled };
+    });
+    try {
+      w.eval("go('rules'); S.lifeOpen=1; render(true)");
+      await w.__settled();
+      expect(w.eval('VM.rules().stage.groups[0].items[0]')).toMatchObject({
+        kind: 'plugin-hook',
+        failed: true,
+        viewable: false,
+      });
+      w.eval("A.fold({path:'ss.lifeItem',v:'test.plugin/recall'});");
+      await w.__settled();
+      const toggle = w.document.querySelector('[data-act="togglePromptContribution"]') as HTMLButtonElement;
+      expect(toggle).not.toBeNull();
+      expect(toggle.textContent).toMatch(/停用注入|Disable injection/);
+      const rules = w.document.querySelector('[data-view="page.rules"]')?.textContent;
+      expect(rules).toMatch(/最近一次跳过的片段|Most recent skipped fragment/);
+      expect(rules).toMatch(/插件处理超时|The plugin timed out/);
+      toggle.click();
+      await w.__settled();
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/prompt-injection/manifest/contribution',
+        {},
+        {
+          pluginId: 'test.plugin',
+          contributionId: 'recall',
+          enabled: false,
+        },
+      );
+      expect(w.eval('VM.rules().stage.groups[0].items[0].pluginContribution.enabled')).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
   it('reads the rule manifest and segment, preserves a rejected edit and dispatches reset/restore to the existing owners', async () => {
     const { dom, w, get, post, action, errors } = await boot(),
       original = get.getMockImplementation()!;
@@ -2099,7 +2170,9 @@ describe('r136 setting owners through copied views', () => {
   });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
-    action.mockImplementation(async (name) => (name === 'nativeDetect' ? [] : undefined));
+    action.mockImplementation(async (name) =>
+      name === 'nativeDetect' ? { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' } } : undefined,
+    );
     const replay = {
       load: '',
       thread: null,
@@ -3406,6 +3479,95 @@ it('clears a set optional secret field via pcfOp clear and saves null without ex
 
     await w.eval("pcfSave('secret-clear-test')");
     expect(saved).toEqual([[{ key: 'token', value: null }]]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('filters the plugin marketplace by metadata and blocks unsupported installs', async () => {
+  const source = { kind: 'catalog', trust: 'official' };
+  const actions = { install: true, setEnabled: false, uninstall: false, blockingReasons: [] };
+  const workspace = {
+    pluginId: 'fixture.preview',
+    displayName: 'Preview fixture',
+    source,
+    artifact: 'absent',
+    actions,
+    category: 'workspace',
+    bundled: true,
+    setupLevel: 'zero-config',
+    capabilityTags: ['document-preview'],
+    platforms: ['win32', 'darwin', 'linux'],
+    platformSupported: true,
+    summaryZh: '快速预览表格和文档',
+    keywords: ['spreadsheet'],
+    description: { default: 'Preview documents and spreadsheets' },
+  };
+  const connector = {
+    ...workspace,
+    pluginId: 'fixture.messages',
+    displayName: 'Messages fixture',
+    bundled: false,
+    category: 'connector',
+    setupLevel: 'requires-config',
+    capabilityTags: ['messaging'],
+    platforms: ['darwin'],
+    platformSupported: false,
+    summaryZh: '接收桌面消息',
+    keywords: ['messenger'],
+    description: { default: 'Read desktop messages' },
+  };
+  const { dom, w, action, errors } = await boot([workspace, connector]);
+  try {
+    w.eval("S.lang = 'zh'; go('ext')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
+    const row = (id: string) => page().querySelector(`[data-page="extItem-${id}"]`)?.closest('.lr');
+    const category = (id: string) =>
+      page().querySelector<HTMLButtonElement>(`[data-path="s.extCategory"][data-v="${id}"]`)!;
+    const query = async (value: string) => {
+      const search = page().querySelector<HTMLInputElement>('#ext-q')!;
+      search.value = value;
+      search.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+    };
+
+    expect(page().querySelectorAll('[data-path="s.extCategory"]')).toHaveLength(8);
+    expect(row(workspace.pluginId)?.textContent).toContain('快速预览表格和文档');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档与协作');
+    expect(row(workspace.pluginId)?.textContent).toContain('开箱即用');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档预览');
+    expect(row(connector.pluginId)?.textContent).toContain('仅 macOS · 当前系统不支持');
+    expect(row(connector.pluginId)?.querySelector('button:disabled')).toBeTruthy();
+    expect(row(connector.pluginId)?.querySelector('[data-act="install"]')).toBeNull();
+
+    for (const value of ['spreadsheet', '预览表格', '文档预览', 'document-preview']) {
+      await query(value);
+      expect(row(workspace.pluginId)).toBeTruthy();
+      expect(row(connector.pluginId)).toBeUndefined();
+    }
+    await query('');
+    category('bundled').click();
+    await w.__settled();
+    expect(category('bundled').getAttribute('aria-pressed')).toBe('true');
+    expect(row(workspace.pluginId)).toBeTruthy();
+    expect(row(connector.pluginId)).toBeUndefined();
+
+    category('connector').click();
+    await w.__settled();
+    expect(row(workspace.pluginId)).toBeUndefined();
+    expect(row(connector.pluginId)).toBeTruthy();
+    expect(page().querySelectorAll('button:disabled')).toHaveLength(2);
+    w.eval("A.install({ k: 'fixture.messages' })");
+    expect(action.mock.calls.some(([name]) => name === 'settingsPluginInstall')).toBe(false);
+
+    w.eval("S.lang = 'en'; render(true)");
+    await w.__settled();
+    expect(row(connector.pluginId)?.textContent).toContain('Only macOS · Unsupported on this system');
+    expect(row(connector.pluginId)?.textContent).toContain('Read desktop messages');
+    expect(category('connector').textContent).toContain('Messaging');
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();

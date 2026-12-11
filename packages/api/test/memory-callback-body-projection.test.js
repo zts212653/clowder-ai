@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { coCreatorDisplay } from '@cat-cafe/shared';
@@ -12,7 +13,10 @@ import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores
 import { DeliveryCursorStore } from '../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { projectQueuedCallbackMessageBody } from '../dist/routes/callback-message-body.js';
+import {
+  matchesCallbackSourceSelection,
+  projectQueuedCallbackMessageBody,
+} from '../dist/routes/callback-message-body.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
 import { createCallbackContextFixture } from './helpers/callback-context-fixture.js';
 import { adaptMessageStore } from './helpers/message-from-fixtures.js';
@@ -701,4 +705,54 @@ test('adversarial schema-valid richBlocks (25KB id, 150 widgets, 25KB mimeType) 
   } finally {
     await app.close();
   }
+});
+
+test('callback citation accepts the original revision and rejects changed text or a different quote attachment', () => {
+  const author = { kind: 'user', userId: 'owner' };
+  const attachment = { kind: 'quote', id: 'quote-one', text: 'Original', comment: 'Owner comment' };
+  const message = {
+    id: 'message',
+    threadId: 'thread',
+    from: author,
+    userId: 'owner',
+    timestamp: 1000,
+    content: 'Body',
+    contentBlocks: [
+      { type: 'text', text: 'Body' },
+      { type: 'context_attachment', attachment },
+    ],
+  };
+  const coordinate = {
+    threadId: 'thread',
+    messageId: 'message',
+    segment: 'quote_comment',
+    contentBlockIndex: 1,
+    attachmentId: 'quote-one',
+    start: 0,
+    end: 5,
+  };
+  const sourceHash = createHash('sha256')
+    .update(JSON.stringify({ coordinate, author, timestamp: 1000, text: 'Owner comment', attachment }))
+    .digest('hex');
+  const selection = {
+    segment: 'quote_comment',
+    start: 0,
+    end: 5,
+    attachmentId: 'quote-one',
+    contentBlockIndex: 1,
+    expectedRevision: 'sha256:' + sourceHash,
+  };
+  assert.equal(matchesCallbackSourceSelection(message, selection), true);
+  assert.equal(matchesCallbackSourceSelection(message, { ...selection, attachmentId: 'other' }), false);
+  const changed = {
+    ...message,
+    contentBlocks: [
+      message.contentBlocks[0],
+      {
+        type: 'context_attachment',
+        attachment: { ...attachment, comment: 'New comment' },
+      },
+    ],
+  };
+  assert.equal(matchesCallbackSourceSelection(changed, selection), false);
 });

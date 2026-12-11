@@ -64,7 +64,7 @@ const boundary = {
       principal: 'invocation-cat',
       credentialSource: 'invocation-record',
       scope: { kind: 'owner-private' },
-      enforcementRef: 'file:packages/api/src/routes/callback-person-memory-routes.ts',
+      enforcementRef: 'file:packages/api/src/routes/memory/people-callback-mutation-routes.ts',
     },
   ],
 } as const;

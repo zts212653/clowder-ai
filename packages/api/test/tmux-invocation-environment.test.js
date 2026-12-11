@@ -5,7 +5,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createTmuxAgentCarrierSessionFactory } from '../dist/domains/terminal/tmux-agent-carrier-session.js';
 import { spawnCliInTmux } from '../dist/domains/terminal/tmux-agent-spawner.js';
 import { TmuxGateway } from '../dist/domains/terminal/tmux-gateway.js';
 
@@ -109,50 +108,6 @@ test(
     } finally {
       if (previous === undefined) delete process.env.F212_DELETE_ME;
       else process.env.F212_DELETE_ME = previous;
-      await gateway.destroyServer(wt);
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  'the real duplex factory uses the same private invocation environment transport',
-  { timeout: 12000 },
-  async (t) => {
-    const gateway = new TmuxGateway();
-    const wt = `test-carrier-env-${randomUUID()}`;
-    const dir = mkdtempSync(join(tmpdir(), 'catcafe-carrier-env-'));
-    const readArguments = recordTmuxArguments(gateway, dir);
-    const secret = `CARRIER_SYNTHETIC_${randomUUID()}`;
-    const factory = createTmuxAgentCarrierSessionFactory({ worktreeId: wt, userId: 'test-user', tmuxGateway: gateway });
-    let session;
-    try {
-      session = await factory({
-        command: process.execPath,
-        args: [
-          '-e',
-          'console.log(JSON.stringify({type:"env",allowed:process.env.F212_CALL_SECRET,hook:process.env.CAT_CAFE_HOOK_TOKEN}));process.stdin.once("data",()=>process.exit(0))',
-        ],
-        env: { F212_CALL_SECRET: secret, CAT_CAFE_HOOK_TOKEN: 'forbidden-carrier-override' },
-        cwd: dir,
-        invocationId: randomUUID(),
-        signal: t.signal,
-      });
-      const reader = session.read()[Symbol.asyncIterator]();
-      const event = await reader.next();
-      assert.equal(event.value.allowed, secret, 'the real factory child must receive the value');
-      assert.equal(event.value.hook, undefined);
-      assert.equal(
-        readArguments().some((args) => args.some((arg) => arg.includes(secret))),
-        false,
-      );
-      assert.equal(serverEnvironment(gateway, wt).includes(secret), false);
-      const completion = reader.next();
-      await session.write({ finish: true });
-      assert.equal((await completion).done, true);
-      await session.close();
-    } finally {
-      await session?.close().catch(() => {});
       await gateway.destroyServer(wt);
       rmSync(dir, { recursive: true, force: true });
     }

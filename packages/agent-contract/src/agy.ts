@@ -1,3 +1,4 @@
+/** @deprecated Compatibility contract for stored AGY account and quota records. New adapter integrations use V2 declarations. */
 import { z } from 'zod';
 
 const stepState = z.enum(['ACTIVE', 'DONE', 'ERROR', 'UNKNOWN']);

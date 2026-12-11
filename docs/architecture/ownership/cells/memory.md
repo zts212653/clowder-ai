@@ -9,123 +9,43 @@ mcp_admission_claims:
     boundaryKind: resource-entry
     decision: accepted
 title: Memory / Evidence
-summary: Evidence indexing、retrieval、scanner selection、bootstrap、library memory，以及带 append-only content-free owner outcome refs 的 execution-time cue orchestration。
+summary: The official Memory plugin owns indexing、retrieval、library、proposals and Cue lifecycle. Host owns existing authorized HTTP/MCP adapters、neutral lifecycle delivery and canonical conversation sources.
 canonical_features: [F102, F152, F209, F221, F227, F231, F255, F260, F263, F271, F276, F282, F287, F321, F332]
 code_anchors:
-  - packages/api/src/domains/memory/read-usage/MemoryDirectReadEvidence.ts
-  - packages/api/src/domains/memory/read-usage/MemoryReadUsageReader.ts
-  - packages/api/src/routes/event-memory-read-usage.ts
-  - packages/api/src/routes/memory-direct-read-response.ts
-  - packages/api/src/domains/memory/matters/MatterMemoryService.ts
-  - packages/api/src/domains/memory/matters/MatterMemoryStore.ts
-  - packages/api/src/routes/memory-matter-routes.ts
-  - packages/mcp-server/src/tools/matter-memory-tools.ts
-  - packages/api/src/domains/memory/MessageSearchAnswerPublicationService.ts
-  - packages/api/src/domains/memory/MessageSearchAnswerPublicationStore.ts
+  - packages/api/src/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.ts
+  - packages/api/src/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.ts
+  - packages/api/src/domains/plugin/host-surface/memory/memory-plugin-host.ts
+  - packages/api/src/domains/plugin/host-surface/memory/memory-source-host.ts
+  - packages/api/src/domains/plugin/host-surface/memory/profile-memory-provider.ts
+  - packages/api/src/routes/memory-page-read.ts
+  - packages/api/src/routes/memory-search.ts
+  - packages/api/src/routes/recall-metrics.ts
+  - packages/api/src/routes/evidence.ts
+  - packages/api/src/routes/profile-memory-owner.ts
+  - packages/api/src/routes/owner-memory-browser-auth.ts
+  - packages/api/src/routes/callback-read-profile-routes.ts
+  - packages/api/src/routes/events.ts
+  - packages/api/src/routes/entity-memory-owner.ts
+  - packages/api/src/routes/memory/people-owner-plugin-routes.ts
+  - packages/api/src/routes/memory/cue-callback-routes.ts
+  - packages/api/src/routes/memory/f163-governance-routes.ts
+  - packages/api/src/routes/memory/perspectives-plugin-routes.ts
+  - packages/api/src/routes/memory/knowledge-plugin-routes.ts
+  - packages/api/src/routes/memory/distillation-plugin-routes.ts
+  - packages/api/src/routes/memory/taste-browser-plugin-routes.ts
+  - packages/api/src/routes/memory/curation-routes.ts
   - packages/api/src/routes/callback-message-search-answer-routes.ts
   - packages/api/src/routes/message-search-answer-route.ts
-  - packages/mcp-server/src/tools/message-search-answer-tool.ts
-  - packages/api/src/domains/memory/MessageSearchService.ts
-  - packages/api/src/domains/memory/LunaCurationClient.ts
-  - packages/api/src/domains/memory/curation/ThreadOverviewRepository.ts
-  - packages/api/src/domains/memory/curation/ThreadOverviewBackfill.ts
-  - packages/api/src/domains/memory/summary-pending-input.ts
-  - packages/api/src/domains/memory/cue/sources/ThreadOverviewMemoryCueSource.ts
-  - packages/api/src/domains/memory/owner/OwnerMemoryActionCoordinator.ts
-  - packages/api/src/domains/memory/owner/OwnerMemoryActionReceiptStore.ts
-  - packages/api/src/domains/memory/EventMemoryStore.ts
-  - packages/api/src/domains/memory/event/EventMemoryLifecycleService.ts
-  - packages/api/src/domains/memory/event/EventMemoryCorrectionProposalStore.ts
-  - packages/api/src/domains/memory/entity/EntityMemoryLifecycleStore.ts
-  - packages/api/src/domains/memory/entity/EntityMemoryLifecycleService.ts
-  - packages/api/src/domains/memory/profile/ProfileMemoryLifecycleStore.ts
-  - packages/api/src/domains/memory/profile/ProfileMemoryLifecycleService.ts
-  - packages/api/src/domains/memory/taste/TasteMemoryLifecycleService.ts
-  - packages/api/src/domains/memory/taste/TasteMemoryLifecycleStore.ts
-  - packages/api/src/domains/memory/taste/TasteMemoryProjectionWriter.ts
-  - packages/api/src/domains/memory/taste/TasteTakeawayCandidateImporter.ts
-  - packages/api/src/domains/cats/services/profile/ProfileRepository.ts
-  - packages/api/src/domains/cats/services/profile/writeProfileUpdate.ts
-  - packages/api/src/routes/owner-memory-browser-auth.ts
-  - packages/api/src/routes/entity-memory-owner.ts
-  - packages/api/src/routes/profile-memory-owner.ts
-  - packages/api/src/routes/event-memory-correction-decision-routes.ts
-  - packages/shared/src/types/memory-owner-lifecycle.ts
-  - packages/api/src/domains/memory/interfaces.ts
-  - packages/api/src/domains/memory/IndexBuilder.ts
-  - packages/api/src/domains/memory/SqliteEvidenceStore.ts
-  - packages/api/src/domains/memory/EntityRegistry.ts
-  - packages/api/src/domains/memory/MemoryProcess.ts
-  - packages/api/src/domains/memory/checkpoint-memory-database.ts
-  - packages/api/src/domains/memory/projection-checkpoints.ts
-  - packages/api/src/domains/memory/publish-entity-mentions.ts
-  - packages/api/src/domains/memory/entity-mention-generation-fence.ts
-  - packages/api/src/domains/memory/entity-mention-projection-schema.ts
-  - packages/api/src/domains/memory/entity-registry-mutation.ts
-  - packages/api/src/domains/memory/entity-conflict-resolution.ts
-  - packages/api/src/domains/memory/entity-conflict-mutation.ts
-  - packages/api/src/domains/memory/CatCafeScanner.ts
-  - packages/shared/src/scanner-discovery-pure.ts
-  - packages/api/src/domains/memory/GenericRepoScanner.ts
-  - packages/api/src/domains/memory/ExpeditionBootstrapService.ts
-  - packages/api/src/domains/memory/KnowledgeResolver.ts
-  - packages/api/src/domains/memory/PerspectivePlanLoader.ts
-  - packages/api/src/domains/memory/PerspectiveRunner.ts
-  - packages/api/src/domains/memory/reflection-extractor.ts
-  - packages/api/src/domains/memory/pull-only-ranking.ts
-  - packages/api/src/domains/memory/MemoryReflectionStore.ts
-  - packages/api/src/domains/memory/SessionReflectionProducer.ts
-  - packages/api/src/domains/memory/DailyContextReflectionProducer.ts
-  - packages/api/src/domains/memory/DailyContextReflectionTaskSpec.ts
-  - packages/api/src/routes/perspectives.ts
-  - packages/mcp-server/src/tools/perspective-tools.ts
   - packages/api/src/domains/auto-dream/AutoDreamStore.ts
   - packages/api/src/domains/auto-dream/DiaryEvidenceProjector.ts
-  - packages/api/src/domains/auto-dream/AutoDreamServices.ts
-  - packages/api/src/domains/auto-dream/private-seed-contract.ts
   - packages/api/src/domains/auto-dream/private-seed-operations.ts
-  - packages/api/src/routes/auto-dream.ts
-  - packages/api/src/routes/callback-auto-dream-routes.ts
-  - packages/mcp-server/src/tools/auto-dream-tools.ts
-  - packages/api/src/domains/memory/f263-lifecycle-types.ts
-  - packages/api/src/domains/memory/LifecycleTraceStore.ts
-  - packages/api/src/domains/memory/f263-lifecycle-collector.ts
-  - packages/api/src/domains/memory/ProactiveMemoryCandidateDetector.ts
-  - packages/api/src/domains/memory/ProactiveMemoryNudgeService.ts
-  - packages/api/src/domains/memory/ProactiveMemoryOpportunityEvaluator.ts
-  - packages/api/src/domains/memory/proactive-memory-cold-start-contract.ts
-  - packages/api/src/domains/memory/proactive-memory-opportunity-ref.ts
-  - packages/api/src/domains/memory/people/PersonMemorySourceBundleResolver.ts
-  - packages/api/src/domains/memory/people/PersonMemoryInformedEvidence.ts
-  - packages/api/src/domains/memory/people/person-memory-provenance.ts
-  - packages/api/src/domains/memory/people/person-memory-proposal-forget.ts
-  - packages/api/src/domains/memory/people/AsrPersonMemoryContractTrial.ts
-  - packages/api/src/domains/memory/people/AsrPersonMemoryOpportunityPromptService.ts
-  - packages/shared/src/types/memory-write-opportunity.ts
-  - packages/mcp-server/src/tools/person-memory-lifecycle-tools.ts
-  - packages/api/src/routes/person-memory-proposal-preflight.ts
-  - packages/api/src/scripts/f282-proactive-memory-phase-d-replay.ts
-  - packages/mcp-server/src/tools/proactive-memory-opportunity-tool.ts
-  - cat-cafe-skills/proactive-memory-judgment/SKILL.md
+  - packages/api/src/infrastructure/scheduler/host-scheduler-database.ts
+  - packages/shared/src/types/memory-owner-lifecycle.ts
   - packages/shared/src/types/memory-cue.ts
-  - packages/api/src/domains/memory/cue/RecallOpportunityCatalog.ts
-  - packages/api/src/domains/memory/cue/ExplicitApprovedTasteTriggerCatalog.ts
-  - packages/api/src/domains/memory/cue/MemoryCuePlaneService.ts
-  - packages/api/src/domains/memory/cue/MemoryCueResolverRegistry.ts
-  - packages/api/src/domains/memory/cue/MemoryCueInvocationPromptService.ts
-  - packages/api/src/domains/memory/cue/MemoryCueEpisodeStore.ts
-  - packages/api/src/domains/memory/cue/project-invocation-cues.ts
-  - packages/api/src/domains/memory/cue/MemoryCueSourceSummaryReader.ts
-  - packages/api/src/domains/memory/taste/TasteObservatoryReader.ts
-  - packages/api/src/domains/memory/cue/MemoryCueDrillHandleService.ts
-  - packages/api/src/domains/memory/cue/MemoryCueSourceReader.ts
-  - packages/api/src/domains/memory/cue/MemoryCueTrustedConnector.ts
-  - packages/api/src/domains/memory/cue/createMemoryCueRuntime.ts
-  - packages/api/src/routes/callback-memory-cue-routes.ts
-  - packages/api/src/routes/memory-cue-invocation-read.ts
-  - packages/api/src/routes/memory-cue-source-summary.ts
-  - packages/api/src/routes/taste-observatory.ts
+  - packages/shared/src/types/memory-write-opportunity.ts
   - packages/mcp-server/src/tools/memory-cue-tools.ts
+  - packages/mcp-server/src/tools/matter-memory-tools.ts
+  - packages/mcp-server/src/tools/perspective-tools.ts
 doc_anchors:
   - docs/architecture/f332-matter-memory-contract.md
   - docs/architecture/f322-message-search-answer-contract.md
@@ -188,25 +108,32 @@ cited_by:
 
 # Memory / Evidence
 
+## Stage 1 S1-3 runtime ownership
+
+`clowder-ai-plugins/packages/memory-plugin` owns memory state and writes. Start with `plugin-entrypoint.ts` and `open-memory-storage.ts` for activation and the private writer. The `people/` and `cue/` implementations own person and deferred state, opportunities and observed Cue receipts. `operations/` contains proposal decisions, answer publication, evidence search, F163, Perspectives and Distillation. `library/`, `reflection/`, `curation/` and Taste Observatory use plugin-owned catalog, ledgers and projections.
+
+Host owns canonical conversation and member facts, source-message visibility, delivery, generic schedules and the original browser/MCP authentication. Existing memory routes bind the request to a current actor and forward the typed operation. Appointed boundaries keep Profile proposal approval and owner actions under the same target writer. Relation-opening material is read from the configured member's current approved primer, revalidated at provider submission, and recorded after the actual provider observation. `session.init` uses startup projections without reading or writing files.
+
+Auto-Dream's diary, sleep posture, pending cues, seed and intent delivery retain their original Host owner. The plugin can project the admitted diary into `world:diary`. The Host scheduler reads legacy table snapshots once into its own sidecar, while the plugin opens its own SQLite and data directory. Formal upgrades can read the legacy thread-memory Redis prefix configured for the instance once. The plugin imports the attachment in a private SQLite transaction and keeps any values already present. Old Redis keys receive no writes. Cold acceptance operates on isolated copies and checks visibility, revision and replay after restart. See the [S1-3 retirement table and historical data cutover](../../memory-system-overview.md#host-内核白皮书-42-q3-过渡代码退场契约).
+
 ## F321 owner lifecycle consumers
 
-Architecture cell: memory, with the original Profile repository and proposal writer retained.
-Map delta: new browser owner read/action adapters and lane lifecycle services. `OwnerMemoryActionCoordinator`
-coordinates exact owner/lane/target/request receipts; it is not a replacement memory authority or a universal M3 writer.
+The browser owner read/action adapters retain the original target and receipt semantics. The plugin's lane implementations
+coordinate exact owner, target, revision and request identity in their private storage.
 Why: the owner page must inspect, correct, retire or forget the same memory used by existing readers.
 
-Canonical source: Event uses `EventMemoryStore`; Entity uses the original registry/evidence database;
-Profile uses the original `ProfileRepository` targets and shares `profileUpdateLock` with proposal approvals.
-Taste retains the original repository/F221 proposal store and disposable Git publisher; integrated V62 stores lifecycle,
+Event uses the plugin-owned Event database. Entity uses the plugin-owned registry and evidence database.
+Profile uses canonical targets in the plugin data directory and shares target serialization with proposal approvals.
+Taste uses plugin-owned proposals and the disposable Git publisher. Its private SQLite stores lifecycle,
 candidate and exact request evidence. Confirming an older takeaway requires both source and candidate revisions.
-Person continues `people/OwnerMemoryActionService`. Browser writes require session, allowed Origin/Referer and CSRF;
+Person writes use the plugin-owned People lifecycle. Browser writes require session, allowed Origin/Referer and CSRF;
 callback, agent-key and self-reported owner credentials do not substitute for that adapter.
 Event cat corrections publish through the existing Approval Hub with server-bound original source coordinates.
 The MCP admission records the existing F321 Phase A Event correction entry landed in #5227:
 `cat_cafe_propose_event_memory_correction` binds the exact Event ID, revision and original source to a pending
 owner decision in `identity-proposal`; `EventMemoryLifecycleService` remains the canonical writer.
 
-Consumer evidence: `rg -n 'new (ProfileMemory|EntityMemory|EventMemory|OwnerMemory)|profileMemoryOwnerRoutes|entityMemoryOwnerRoutes|eventsRoutes' packages/api/src/index.ts`.
+The Host composition still registers `profileMemoryOwnerRoutes`, `entityMemoryOwnerRoutes` and `eventsRoutes` with the admitted provider. The plugin manifest and entry point own the implementation behind those operations.
 Claim guards: `event-correction-owner-auth.test.ts`, original owner-lifecycle route tests, exact recovery-boundary tests,
 `owner-lifecycle-durable-redis.test.ts` and `MemoryEventCorrections.test.tsx` reject forged authority, stale revision,
 unconfirmed results and a second mutation on retry. Frozen historical writes and reopen reconciliation are guarded by
@@ -228,7 +155,7 @@ and uncertain-result recovery only; Event and Taste still use separate original 
 
 ## Canonical Owner
 
-F321 AC-A2 direct Person/Event read observations remain in the existing Evidence SQLite owner.
+F321 AC-A2 direct Person/Event read observations live in the plugin's private Evidence SQLite.
 The original authenticated read entry records content-free caller/source/version identities with a stable
 request ID; an owner browser GET is not a cat read. The original Person/Event store still owns lifecycle
 and current-version eligibility. Usage is a read-only, revision-checked projection over direct observations
@@ -250,7 +177,7 @@ exact primary-key read. A successful authenticated applied/dismissed callback re
 `F287/memory-cue-consumption:<eventId>@<createdAt>`; the F287 Paw Feel owner adapter may reread and verify that event,
 owner and time, but F278 stores only the ref and never receives the cue body or rationale.
 
-F321 Luna keeps source-thread current overviews in F102, with commit-bound native session and resumable historical cursor metadata. The first-owner-message typed opportunity admits only the thread_overview resolver, whose clean librarian reads the whole readable directory and then complete chosen overviews. It remains historical T2 evidence; only the exact F296 clue policy may carry its bounded body. MemoryCueEpisodeStore records actual presentation/drill/application; current work truth must be reread from Task/PR.
+F321 keeps source-thread overviews with commit-bound native session and resumable historical cursor metadata. For the first authenticated Owner message, the plugin selects bounded candidates from its private index, checks the original source and overview revision, and issues a historical T2 clue under the F296 presentation policy. The opening hook has a 400 ms deadline. An unsubmitted Queue opening can reuse a current offer on provider replacement. The plugin records presentation only after provider acknowledgement and checks the original source again before drill. Current work state remains in Task and PR records.
 
 F321 input accounting consumes MessageStore's canonical visibilitySeq order. Append/publication/terminal notifications only invalidate derived pending hints; bounded reconciliation uses watermark and input-revision CAS on the existing writer queue. Frozen backfill frontiers and live watermarks use canonical v2 coordinates, while fact provenance retains raw source IDs. MessageStore remains the publication authority; no parallel timeline or accounting source is created.
 
@@ -365,7 +292,7 @@ score, acceptance KPI, cat ranking, automatic tuning, or prompt feedback loop.
 - Route every approved entity conflict mutation, revision write, and mention refresh through one registry transaction; treat a stale fingerprint, invalid canonical replacement, revision failure, or refresh failure as a zero-side-effect rejection.
 - Keep corpus-sized SQLite reads and scanner computation in bounded child processes; propagate HTTP deadlines and disconnects through every lexical, semantic, coverage and expansion subquery. Native SQLite cancellation requires terminating the process, without a synchronous fallback on the API loop. Child failure diagnostics retain at most 8 KiB of request-framed stderr; late bytes from an earlier request cannot appear in a later failure.
 - Compile entity mentions from a revision-fenced WAL snapshot into private staging. The evidence writer queue copies bounded batches, then atomically publishes registry truth, its revision event and generation heads. The current mention view exposes only published generations; per-document and per-entity heads share one monotonic sequence. Publication reserves the SQLite writer before reading fences, rejects any newer overlapping document/entity head, and advances heads monotonically; garbage collection excludes all in-flight staging generations. A rejected publisher rolls back its source mutation and returns a retryable conflict. Preserve older `INSERT OR IGNORE` / `DELETE` consumers through compatibility triggers, and recover interrupted projection cleanup and pending document publications on startup.
-- Keep long projection computation outside the live SQLite writer lock: scheduler ledgers and recall telemetry share that database and still perform synchronous writes. Corpus rebuilds yield between document / message units instead of making one corpus-sized native transaction.
+- Compute long projections outside the plugin's SQLite writer lock. Recall telemetry still shares that writer, while scheduler ledgers use the separate Host sidecar. Corpus rebuilds yield between document and message units.
 - Projection batches also own their WAL checkpoint cost: a connection-scoped lease temporarily disables automatic checkpoints and awaits PASSIVE maintenance in the existing projection process. The maintenance job opens only an existing main database, without migrations or a writer transaction. Observe actual frame progress at batch boundaries, apply finite backpressure when readers prevent reclamation, and restore the exact prior connection setting. Maintenance failure cannot revoke published registry/head truth; retain the generation recovery receipt for deferred cleanup. Concurrent checkpoints require a SQLite build containing the WAL-reset fix. This removes bulk checkpoint work from incidental ledger commits, not the physical I/O latency of every individual write.
 - Document, message and transcript indexing batches use `SqliteEvidenceStore.runCheckpointedBatch` under the same writer queue and checkpoint lease. Each file-backed batch awaits PASSIVE maintenance before restoring the connection policy and releasing its queue slot; the next indexing batch yields through that queue. A pinned reader can stop indexing with retryable backpressure after a committed batch, so callers retain that progress and may retry after the reader releases. Markdown source hashes become complete in the passage replacement transaction; message retries consume the existing durable pending-mention marker; failed dirty flushes restore unfinished thread IDs without clearing concurrent marks. The in-memory path stays local. This preserves passage transactions and sync settings while keeping bulk checkpoint I/O off the API thread; it does not bound every WAL write, header sync or OS scheduling delay.
 - Treat F211 runtime session output as evidence after transcript/digest materialization; do not reach back into live runtime binding state, external runtime registration, or agent-key auth from memory indexing code.
@@ -402,8 +329,7 @@ score, acceptance KPI, cat ranking, automatic tuning, or prompt feedback loop.
 
 ## Shared Touchpoints
 
-- `signal-intake` owns admitted meeting truth, mechanical ASR scene construction, and binding to an
-  exact live owner message. `memory` consumes only the shared typed WriteOpportunity, owns its
+- The meeting producer owns admitted meeting truth. The Host lifecycle projects the canonical message and authenticates the live invocation. The memory plugin consumes the shared typed WriteOpportunity and owns its
   disposition/defer/destination lifecycle, and never lets the producer decide intent, importance,
   transcript truth, or canonical person-memory truth.
 

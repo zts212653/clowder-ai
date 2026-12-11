@@ -5345,7 +5345,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/library-verification-tool.js#handleLibraryVerify",
-      "protectedImplementationDigest": "sha256:72d28a7063d5e603aee7d100247b21972bd6f068ed72ff43aa8056b5cbc0e944"
+      "protectedImplementationDigest": "sha256:9f749ac2f392a04ecd4d3707723a00d6a78978ebfbde192c02e16795d24ecd9d"
     },
     {
       "name": "cat_cafe_list_diaries",
@@ -14324,7 +14324,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/evidence-tools.js#handleSearchEvidence",
-      "protectedImplementationDigest": "sha256:15f90e22e80a66a7ab0ecce9c98d4f790a4cd8694cae8309f353264686d3f229"
+      "protectedImplementationDigest": "sha256:bfd5429f7e475342e46aaa3b669f347e2713af69e97f8a8b37bd2e1c5d73dbb7"
     },
     {
       "name": "cat_cafe_set_read_mode",

@@ -9,13 +9,13 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { routeParallel } from '../../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
-import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { SessionChainStore } from '../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { buildCancelMessages, SocketManager } from '../../dist/infrastructure/websocket/SocketManager.js';
+import { openAcpFixture } from '../helpers/configured-acp-member.js';
 import { appendTestLifecycleResponseSource } from '../helpers/message-from-fixtures.js';
 import { deferred } from './fake-session-provider.js';
 
@@ -68,7 +68,7 @@ for (const { route, mixed } of [
             [
               'invocation/invoke-single-cat.js',
               'invocation/stream-merge.js',
-              'providers/acp/AcpAgentService.js',
+              'session-contract/acp-stdio-session-provider.js',
               'routing/route-parallel.js',
               'routing/route-serial.js',
             ].map(async (name) => ({
@@ -94,49 +94,39 @@ for (const { route, mixed } of [
           nativeCredentialsUsed: false,
           startedAt: new Date().toISOString(),
         };
-        const pools = new Map();
+        let member;
         const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
         // This fixture verifies cancel delivery, not trust in the machine's Temp ancestors.
         // Strict-mode rejection remains covered by the native bootstrap security tests.
         if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
         try {
-          const native = await createAcpServiceForConfig({
-            projectRoot: root,
-            bootstrapRoot: join(root, 'bootstrap'),
-            profileId: 'codex',
-            config,
-            effectiveModel: '',
-            acpConfig: {
-              command: process.execPath,
-              startupArgs: [fixture, '--state-dir', root],
+          const opened = await openAcpFixture(
+            t,
+            {
+              projectRoot: root,
+              config,
+              model: '',
+              acpConfig: {
+                bootstrapRoot: join(root, 'bootstrap'),
+                command: process.execPath,
+                startupArgs: [fixture, '--state-dir', root],
+              },
             },
-            poolRegistry: pools,
-            log: { info() {}, warn() {} },
+            bridged,
+          );
+          const { service } = opened;
+          member = opened.member;
+          const initialize = AcpClient.prototype.initialize;
+          t.mock.method(AcpClient.prototype, 'initialize', function (...args) {
+            client = this;
+            return initialize.apply(this, args);
           });
-          assert.ok(native);
-          const pool = pools.get('codex'),
-            createClient = pool.clientFactory;
-          pool.clientFactory = (...args) => {
-            client = createClient(...args);
-            // Cancellation witness only: isolate mock native state at the existing client test seam.
-            client.config.env = { HOME: root, USERPROFILE: root };
-            client.config.inheritParentEnv = false;
-            const close = client.close.bind(client);
-            client.close = async () => {
-              closing.resolve();
-              await stop.promise;
-              await close();
-            };
-            return client;
-          };
-          const service = bridged
-            ? new AgentSessionBridgeService({
-                catId: 'codex',
-                provider: new AcpSessionProvider({ catId: 'codex', service: native }),
-                passHostOptions: true,
-                resolveHostSession: () => ({ sessionId: 'host' }),
-              })
-            : native;
+          const close = AcpClient.prototype.close;
+          t.mock.method(AcpClient.prototype, 'close', async function () {
+            closing.resolve();
+            await stop.promise;
+            return close.call(this);
+          });
           const tracker = new InvocationTracker();
           const threadId = `cancel-acp-${bridged}`;
           const targets = mixed ? ['codex', 'kimi'] : ['codex'];
@@ -169,6 +159,7 @@ for (const { route, mixed } of [
                 create: () => ({ invocationId: `child-turn-${++invocationSeq}`, callbackToken: 'fixture-token' }),
                 verify: () => ({ ok: false }),
               },
+              sessionChainStore: new SessionChainStore(),
               sessionManager: {
                 get: async () => null,
                 getOrCreate: async () => ({}),
@@ -227,7 +218,10 @@ for (const { route, mixed } of [
               }
             }
           })();
-          await closing.promise;
+          await Promise.race([
+            closing.promise,
+            run.then(() => assert.fail('ACP turn ended before native retirement: ' + JSON.stringify(errors))),
+          ]);
           await writeFile(
             join(root, 'instance.json'),
             JSON.stringify({ ...instance, pid: client.pid, status: 'running' }, null, 2),
@@ -261,11 +255,11 @@ for (const { route, mixed } of [
           assert.equal(store.getById(responseMessageId).lifecycle.status, 'canceled');
           assert.equal(store.getById(responseMessageId).lifecycle.invocationId, responseInvocationId);
           assert.ok(requests[0].message.seq < done[0].message.seq);
-          assert.equal(pools.get('codex').getMetrics().activeLeaseCount, 0);
+          assert.equal(member.getMetrics().activeLeaseCount, 0);
         } finally {
           stop.resolve();
           await run;
-          await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
+          await member?.stop();
           await writeFile(
             join(root, 'instance.json'),
             JSON.stringify(

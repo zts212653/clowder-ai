@@ -48,8 +48,6 @@ describe('Callback Routes', () => {
   let registry;
   let messageStore;
   let socketManager;
-  let evidenceStore;
-  let reflectionService;
   let markerQueue;
   let threadStore;
   let taskStore;
@@ -73,17 +71,6 @@ describe('Callback Routes', () => {
     const { createLabelStore } = await import('../dist/domains/cats/services/stores/factories/LabelStoreFactory.js');
     labelStore = createLabelStore();
     socketManager = createMockSocketManager();
-    evidenceStore = {
-      search: async () => [],
-      health: async () => true,
-      initialize: async () => {},
-      upsert: async () => {},
-      deleteByAnchor: async () => {},
-      getByAnchor: async () => null,
-    };
-    reflectionService = {
-      reflect: async () => '',
-    };
     markerQueue = {
       submit: async (marker) => ({ id: 'mk-1', createdAt: new Date().toISOString(), ...marker }),
       list: async () => [],
@@ -100,8 +87,6 @@ describe('Callback Routes', () => {
       messageStore,
       socketManager,
       threadStore,
-      evidenceStore,
-      reflectionService,
       markerQueue,
       ...overrides,
     };
@@ -703,8 +688,6 @@ describe('Callback Routes', () => {
       messageStore,
       socketManager,
       threadStore,
-      evidenceStore,
-      reflectionService,
       markerQueue,
       outboundHook,
     });
@@ -3572,21 +3555,34 @@ describe('Callback Routes', () => {
     assert.ok(m.message.length < longContent.length, 'anchor mode must truncate long content');
   });
 
-  // ---- SQLite memory service callbacks (F102 Phase D1) ----
+  // ---- Memory Plugin callbacks ----
 
-  test('GET search-evidence returns results from evidence store', async () => {
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    evidenceStore.search = async () => [
-      {
-        anchor: 'docs/decisions/005-hindsight-integration-decisions.md',
-        kind: 'decision',
-        status: 'active',
-        title: 'ADR-005',
-        summary: 'ADR-005 decided single shared bank',
-        updatedAt: '2026-01-01T00:00:00Z',
+  test('GET search-evidence returns Plugin evidence in the callback response', async () => {
+    const app = await createApp({
+      documentSearch: {
+        async attempt(_command, caller) {
+          await caller.assertCurrent();
+          return {
+            status: 'returned',
+            value: {
+              degraded: false,
+              results: [
+                {
+                  anchor: 'docs/decisions/005-hindsight-integration-decisions.md',
+                  title: 'ADR-005',
+                  snippet: 'ADR-005 decided single shared bank',
+                  sourceType: 'decision',
+                  matchRank: 'high',
+                  relevance: { state: 'exact_anchor' },
+                  rank: 1,
+                },
+              ],
+            },
+          };
+        },
       },
-    ];
+    });
+    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
 
     const response = await app.inject({
       method: 'GET',
@@ -3603,61 +3599,48 @@ describe('Callback Routes', () => {
     assert.equal(body.degraded, false);
   });
 
-  test('GET search-evidence passes query and limit to evidence store', async () => {
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    let capturedArgs;
-    evidenceStore.search = async (query, opts) => {
-      capturedArgs = { query, opts };
-      return [];
-    };
-
-    await app.inject({
-      method: 'GET',
-      url: `/api/callbacks/search-evidence?q=bank-policy&limit=3`,
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
+  test('GET search-evidence sends the query and effective limit under the verified invocation', async () => {
+    const calls = [];
+    const app = await createApp({
+      documentSearch: {
+        async attempt(command, actor) {
+          await actor.assertCurrent();
+          calls.push({ command, userId: actor.userId, threadId: actor.threadId, invocationId: actor.invocationId });
+          return { status: 'returned', value: { results: [], degraded: false } };
+        },
+      },
     });
-
-    assert.equal(capturedArgs.query, 'bank-policy');
-    assert.equal(capturedArgs.opts.limit, 3);
+    const { invocationId, callbackToken } = await registry.create('user-1', 'codex', 'search-thread');
+    const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
+    for (const suffix of ['&limit=3', '']) {
+      const response = await app.inject({ url: '/api/callbacks/search-evidence?q=bank-policy' + suffix, headers });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().degraded, false);
+    }
+    assert.deepEqual(
+      calls,
+      [3, 5].map((limit) => ({
+        command: { operation: 'search.callback_evidence', input: { query: 'bank-policy', limit } },
+        userId: 'user-1',
+        threadId: 'search-thread',
+        invocationId,
+      })),
+    );
   });
 
-  test('GET search-evidence defaults limit to 5', async () => {
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    let capturedOpts;
-    evidenceStore.search = async (_q, opts) => {
-      capturedOpts = opts;
-      return [];
-    };
-
-    await app.inject({
-      method: 'GET',
-      url: `/api/callbacks/search-evidence?q=test`,
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
+  test('GET search-evidence degrades when the Plugin invocation fails', async () => {
+    const app = await createApp({
+      documentSearch: {
+        attempt: async () => ({ status: 'failed', effect: 'unknown', error: new Error('SQLite error') }),
+      },
     });
-
-    assert.equal(capturedOpts.limit, 5);
-  });
-
-  test('GET search-evidence degrades when evidence store throws', async () => {
-    const app = await createApp();
     const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    evidenceStore.search = async () => {
-      throw new Error('SQLite error');
-    };
-
     const response = await app.inject({
-      method: 'GET',
-      url: `/api/callbacks/search-evidence?q=bank-policy`,
+      url: '/api/callbacks/search-evidence?q=bank-policy',
       headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
     });
-
     assert.equal(response.statusCode, 200);
-    const body = JSON.parse(response.body);
-    assert.equal(body.degraded, true);
-    assert.equal(body.degradeReason, 'evidence_store_error');
-    assert.deepEqual(body.results, []);
+    assert.deepEqual(response.json(), { results: [], degraded: true, degradeReason: 'evidence_store_error' });
   });
 
   test('GET search-evidence returns 401 for invalid credentials', async () => {
@@ -3673,14 +3656,16 @@ describe('Callback Routes', () => {
     assert.equal(response.statusCode, 401);
   });
 
-  test('POST reflect returns reflection text', async () => {
-    const app = await createApp();
+  test('POST reflect returns the Plugin reflection under the verified invocation', async () => {
+    let captured;
+    const app = await createApp({
+      async reflectMemory(query, actor) {
+        await actor.assertCurrent();
+        captured = { query, userId: actor.userId, invocationId: actor.invocationId };
+        return { reflection: 'Phase 5 focused on evidence-first governance.', degraded: false };
+      },
+    });
     const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    let capturedQuery;
-    reflectionService.reflect = async (query) => {
-      capturedQuery = query;
-      return 'Phase 5 focused on evidence-first governance.';
-    };
 
     const response = await app.inject({
       method: 'POST',
@@ -3695,15 +3680,16 @@ describe('Callback Routes', () => {
     const body = JSON.parse(response.body);
     assert.equal(body.reflection, 'Phase 5 focused on evidence-first governance.');
     assert.equal(body.degraded, false);
-    assert.equal(capturedQuery, 'What changed in phase 5?');
+    assert.deepEqual(captured, { query: 'What changed in phase 5?', userId: 'user-1', invocationId });
   });
 
-  test('POST reflect degrades when reflection service throws', async () => {
-    const app = await createApp();
+  test('POST reflect degrades when the Plugin invocation throws', async () => {
+    const app = await createApp({
+      async reflectMemory() {
+        throw new Error('reflection failure');
+      },
+    });
     const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-    reflectionService.reflect = async () => {
-      throw new Error('reflection failure');
-    };
 
     const response = await app.inject({
       method: 'POST',

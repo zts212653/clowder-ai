@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
+import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { AgentRegistry } from '../src/domains/cats/services/agents/registry/AgentRegistry.js';
-import { FileProfileRepository } from '../src/domains/cats/services/profile/ProfileRepository.js';
 import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
@@ -43,13 +43,12 @@ test('production Root creates a protected thread using canonical profiles and ex
   await mkdir(dirname(accounts), { recursive: true });
   await writeFile(accounts, JSON.stringify({ subscription: { clientId: 'openai', authType: 'oauth' } }));
   const before = await readFile(accounts, 'utf8');
-  const profiles = new FileProfileRepository({
-    dataDir: join(root, 'profiles'),
-    relationshipKeyForCat: () => 'maine-coon',
-  });
-  const corpus = profiles.corpusPath('owner');
-  await mkdir(dirname(corpus), { recursive: true });
-  await writeFile(corpus, 'APPROVED_OWNER_HISTORY');
+  let corpus = 'APPROVED_OWNER_HISTORY';
+  const profiles: Parameters<typeof createRootMemberSessions>[0]['profiles'] = async (owner, layer, catId) => {
+    assert.equal(owner, 'owner');
+    assert.equal(catId, 'codex');
+    return layer === 'corpus' ? { content: corpus, revision: profileRevisionOf(corpus) } : null;
+  };
   const redis = new FakeStorageRedis(),
     threads = new ThreadStore(),
     messages = new MessageStore(),
@@ -306,7 +305,7 @@ test('production Root creates a protected thread using canonical profiles and ex
   assert.equal(recovered.phase, 'queued');
   assert.ok(targetReads > 0, 'production Root must query canonical Queue recipients, not invent a successful route');
   assert.equal(modelStarts, 0);
-  await writeFile(corpus, 'CHANGED_OWNER_HISTORY');
+  corpus = 'CHANGED_OWNER_HISTORY';
   const { title: _title, ...prepared } = input;
   await assert.rejects(
     f.owner(
@@ -321,6 +320,7 @@ test('production Root creates a protected thread using canonical profiles and ex
   assert.equal(await readFile(accounts, 'utf8'), before);
   assert.equal(modelStarts, 0);
   assert.ok(!JSON.stringify(session).includes('APPROVED_OWNER_HISTORY'));
+  codex.unregister();
   codex.lifetime.abort();
   const expired = await readResources('expired-official-source');
   assert.equal(expired.available, false);

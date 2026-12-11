@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync }
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { ensureWindowsAcpBootstrapDirectories } from '../../src/domains/cats/services/agents/providers/acp/acp-bootstrap-windows-directory.ts';
+import { ensureWindowsAcpBootstrapDirectories } from '../../src/config/acp-bootstrap/acp-bootstrap-windows-directory.ts';
 
 test(
   'trusted-host opt-in skips only ancestor trust and never repairs existing ACLs',

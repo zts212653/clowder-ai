@@ -1,4 +1,44 @@
 {
+  "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing. Check your connection and try again.","retry":"Retry setup"},
+  "pluginTaxonomy": {
+    "searchPlaceholder": "Search plugins by name, purpose, or tag",
+    "noMatches": "No plugins match this category.",
+    "category": {
+      "all": "All",
+      "bundled": "Bundled",
+      "core": "Core & productivity",
+      "workspace": "Docs & collaboration",
+      "connector": "Messaging",
+      "agent": "Agent engines",
+      "media": "Media & creation",
+      "other": "Desktop & extras"
+    },
+    "setup": {
+      "zero-config": "Ready to use",
+      "requires-config": "Credentials required",
+      "requires-cli": "Local CLI required"
+    },
+    "capability": {
+      "panel": "Panel",
+      "document-preview": "Document preview",
+      "agent-tools": "Agent tools",
+      "messaging": "Messaging",
+      "memory": "Memory",
+      "desktop-overlay": "Desktop overlay",
+      "workflow": "Workflow",
+      "media": "Media",
+      "browser-bridge": "Browser bridge"
+    },
+    "platform": {
+      "win32": "Windows",
+      "darwin": "macOS",
+      "linux": "Linux"
+    },
+    "allPlatforms": "All platforms",
+    "onlyPlatform": "Only {0}",
+    "unsupportedWithPlatforms": "{0} · Unsupported on this system",
+    "unsupported": "Unsupported on this system"
+  },
   "member": {
     "availability": {
       "label": {
@@ -743,14 +783,21 @@
     "content": "Text"
   },
   "nativeSetup": {
-    "title": "Detect available clients",
+    "followNative": "Use local default",
+    "modelDefaultHint": "Local default model {0}",
+    "effortDefaultHint": "Local default reasoning effort {0}",
+    "effort": "Reasoning effort",
+    "chooseClient": "Choose a client",
+    "createGuide": "Create {0} cats and enter chat",
+    "continue": "Create the remaining {0} cats",
+    "title": "Build your cat team",
     "detect": "Detect again",
-    "create": "Create selected members",
+    "create": "Create {0} cats",
     "created": "Created",
     "ready": "Available",
     "adjust": "Adjust",
     "createFailed": "Could not create {0} ({1}):",
-    "conflict": "A member with this name already exists",
+    "conflict": "Another team member uses this name or @ handle. Edit the profile and try again.",
     "dshAuto": "Installed · Configured automatically when added",
     "loginRequired": "Sign-in required",
     "copyLogin": "Copy sign-in command",
@@ -768,6 +815,30 @@
       "enable": "Enable",
       "retry": "Retry",
       "repair": "Repair"
+    },
+    "skip": "Skip and set up later",
+    "enter": "Enter conversation",
+    "summary": "{0} available clients / {1} detected clients",
+    "unavailable": "Not installed",
+    "client": "Client",
+    "role": "Team roles and responsibilities",
+    "supplemental": "Optional roles",
+    "personality": "Profile",
+    "handle": "@ handle",
+    "speed": "Speed",
+    "carrier": "Connection method",
+    "managedEffort": "Model-managed",
+    "fast": "Fast",
+    "standard": "Standard",
+    "modelRequired": "Choose or enter a model for this connection.", "fastUnavailable": "This model does not support Fast. Speed was reset to its default.",
+    "singleClient": "One client is available. Team members can share it and choose their own model and reasoning effort.",
+    "noClients": "No clients are ready. Sign in to an installed client or go to plugin settings.",
+    "openSettings": "Open plugin settings",
+    "roles": {
+      "architect": "Architecture and implementation",
+      "reviewer": "Review and verification",
+      "creative": "Creative and experience",
+      "supplemental": "Additional role"
     }
   },
   "mcpPreview": {
@@ -945,6 +1016,7 @@
     },
     "contribution": {
       "kind": {
+        "lifecycle-hook": "Plugin lifecycle",
         "events": "Events"
       }
     },
@@ -963,6 +1035,19 @@
       }
     },
     "rules": {
+        "pluginHookEnabled": "Plugin fragment enabled",
+        "pluginHookDisabled": "Plugin fragment disabled",
+        "pluginHookFailure": "Most recent skipped fragment",
+        "pluginHookFailureReason": {
+          "unauthorized_section": "The plugin cannot write to this prompt section",
+          "over_budget": "The fragment exceeded the remaining space",
+          "deadline": "The plugin timed out",
+          "dispatch_budget": "The injection deadline was already reached",
+          "invalid_result": "The plugin returned an invalid fragment",
+          "action_failed": "The plugin action failed"
+        },
+        "disablePluginHook": "Disable injection",
+        "enablePluginHook": "Enable injection",
       "segmentMeta": {
         "true": "Variables: {{catName}}, {{catId}}, {{teammates}} · Takes effect in the next session after saving",
         "false": "Variables: {{catName}}, {{catId}}, {{teammates}} · Read-only"

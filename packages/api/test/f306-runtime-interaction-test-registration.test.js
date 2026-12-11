@@ -11,8 +11,8 @@ const REQUIRED_TESTS = [
   'test/runtime-interaction-card-publisher.test.ts',
   'test/runtime-interaction-question-extension.test.ts',
   'test/runtime-interaction-downgrade.test.ts',
-  'test/codex-runtime-interaction-adapter.test.ts',
-  'test/codex-runtime-interaction-wire-edge.test.ts',
+  'test/callback-runtime-interaction-routes.test.ts',
+  'test/runtime-interaction-record-model.test.ts',
   'test/approval-hub/f306-approval-adapter.test.ts',
   'test/codex-app-server-protocol-resilience.test.mjs',
 ];

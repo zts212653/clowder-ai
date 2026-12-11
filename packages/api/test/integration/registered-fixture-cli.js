@@ -4,11 +4,13 @@ import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { createWin32PrivateDirectory } from '../../dist/config/win32-fs-security.js';
 import { InvocationRegistry } from '../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { AgentRegistry } from '../../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { AgentRouter } from '../../dist/domains/cats/services/agents/routing/AgentRouter.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { ContextEpochOwner } from '../../dist/domains/cats/services/session/context/ContextEpochOwner.js';
+import { TranscriptWriter } from '../../dist/domains/cats/services/session/TranscriptWriter.js';
 import { InMemoryContextEpochStore } from '../../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { SessionChainStore } from '../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
@@ -24,7 +26,7 @@ const roles = {
   gemini: { pluginId: 'official.agent-agy', contributionId: 'agy', command: 'agy' },
 };
 
-export async function prepareWiring(t, activeRoles) {
+export async function prepareWiring(t, activeRoles, { mcpTransport = 'shared' } = {}) {
   t.after(isolateAccountAuthEnvironment());
   const { registry: nativeRegistry, projectRoot } = await setupBundledOfficialAgentRuntime(
     t,
@@ -62,14 +64,20 @@ export async function prepareWiring(t, activeRoles) {
     socketManager: { broadcastAgentMessage: (message) => broadcasts.push(message) },
   });
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const codexHome = activeRoles.includes('codex') ? join(root, 'codex-home') : undefined;
+  if (codexHome) {
+    if (process.platform === 'win32') createWin32PrivateDirectory(codexHome);
+    else await mkdir(codexHome, { mode: 0o700 });
+  }
   const env = {
     PATH: root + delimiter + (process.env.PATH ?? ''),
     CAT_CAFE_CONFIG_ROOT: root,
     CAT_CAFE_GLOBAL_CONFIG_ROOT: root,
     CAT_CAFE_DATA_DIR: join(root, 'data'),
     CAT_CAFE_MCP_CREDS_DIR: join(root, 'credentials'),
-    CAT_CAFE_MCP_TRANSPORT: 'shared',
+    CAT_CAFE_MCP_TRANSPORT: mcpTransport,
     API_SERVER_PORT: new URL(origin).port,
+    ...(codexHome ? { CODEX_HOME: codexHome } : {}),
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -102,6 +110,7 @@ export async function prepareWiring(t, activeRoles) {
     registry,
     messageStore,
     broadcasts,
+    service: (catId) => agentRegistry.get(catId),
     async register(id, lines, overrides = {}) {
       const ref = { pluginId: roles[id].pluginId, contributionId: roles[id].contributionId };
       assert.ok(nativeRegistry.has(ref), id);
@@ -133,6 +142,7 @@ export async function prepareWiring(t, activeRoles) {
         messageStore,
         threadStore,
         sessionChainStore: new SessionChainStore(),
+        transcriptWriter: new TranscriptWriter({ dataDir: join(root, 'transcripts') }),
         contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
       });
       const messages = await Array.fromAsync(router.route(userId, prompt, thread.id));
@@ -167,9 +177,7 @@ async function installRegisteredFixtureCli({ root, origin, command, lines }) {
       `const receipt = ${JSON.stringify(receipt)};`,
       `const origin = ${JSON.stringify(origin)};`,
       'const codexConfigParser = ' +
-        JSON.stringify(
-          new URL('../../dist/domains/cats/services/agents/providers/codex-config-overrides.js', import.meta.url).href,
-        ) +
+        JSON.stringify(new URL('../helpers/codex-launch-config.js', import.meta.url).href) +
         ';',
       'const run = async () => {',
       ...lines,

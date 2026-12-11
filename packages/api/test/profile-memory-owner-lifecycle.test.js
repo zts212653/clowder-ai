@@ -1,245 +1,212 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { test } from 'node:test';
+import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import cookie from '@fastify/cookie';
-import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { SessionMutex } from '../dist/domains/cats/services/agents/invocation/SessionMutex.js';
-import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
-import {
-  InMemoryOwnerMemoryActionReceiptStore,
-  OwnerMemoryActionCoordinator,
-} from '../dist/domains/memory/owner/OwnerMemoryActionCoordinator.js';
-import { ProfileMemoryLifecycleService } from '../dist/domains/memory/profile/ProfileMemoryLifecycleService.js';
-import { ProfileMemoryLifecycleStore } from '../dist/domains/memory/profile/ProfileMemoryLifecycleStore.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { profileMemoryOwnerRoutes } from '../dist/routes/profile-memory-owner.js';
-import { profileOwnerActionFixture, profileOwnerFixture } from './helpers/profile-owner-fixture.js';
 
 const ownerUserId = 'profile-owner';
 const origin = 'http://localhost:3003';
+const api = '/api/memory/profile';
+const corpus = {
+  id: 'corpus',
+  type: 'profile',
+  layer: 'corpus',
+  status: 'active',
+  relationshipKey: null,
+  uri: 'cat-cafe-profile://corpus/current',
+  title: 'Corpus',
+  content: 'Private corpus fixture',
+  revision: profileRevisionOf('Private corpus fixture'),
+};
+const primer = {
+  ...corpus,
+  id: 'primer:maine-coon',
+  layer: 'primer',
+  relationshipKey: 'maine-coon',
+  uri: 'cat-cafe-profile://relationship/current',
+  title: 'Primer',
+  content: 'Private primer fixture',
+  revision: profileRevisionOf('Private primer fixture'),
+};
 
-function cookieHeader(response) {
-  const raw = response.headers['set-cookie'];
-  assert.ok(raw);
-  return raw.split(';', 1)[0];
+async function setup(t) {
+  const app = Fastify();
+  t.after(() => app.close());
+  const calls = [];
+  const entries = new Map([
+    ['corpus', corpus],
+    [primer.id, primer],
+  ]);
+  let sourceOwner = ownerUserId;
+  let mutation;
+  await app.register(cookie);
+  await app.register(sessionAuthPlugin);
+  await app.register(sessionRoute, { ownerUserId });
+  await app.register(profileMemoryOwnerRoutes, {
+    ownerUserId,
+    store: {
+      async list(user) {
+        assert.equal(user, ownerUserId);
+        return [...entries.values()];
+      },
+      async get(user, id) {
+        assert.equal(user, ownerUserId);
+        return entries.get(id) ?? null;
+      },
+      async provenance(user, id, revision) {
+        assert.equal(user, ownerUserId);
+        assert.equal(revision, entries.get(id)?.revision);
+        return {
+          outcome: 'found',
+          coordinates: [{ threadId: 'source-thread', messageId: 'source-message', occurredAt: 12 }],
+        };
+      },
+      async usage() {
+        return { outcome: 'not_available' };
+      },
+    },
+    readProposals: async (user, targetPath, assertCurrent) => {
+      assert.equal(user, ownerUserId);
+      assertCurrent();
+      return [{ fixture: targetPath }];
+    },
+    ownerActionProvider: {
+      async attempt(command, actor) {
+        await actor.assertCurrent();
+        calls.push([command, actor]);
+        return mutation === undefined
+          ? { status: 'failed', effect: 'not_started', error: new Error('disabled') }
+          : { status: 'returned', value: mutation };
+      },
+    },
+    sourceReaders: {
+      threadStore: {
+        get: async (id) => (id === 'source-thread' ? { id, title: 'Approved source', createdBy: sourceOwner } : null),
+        list: async () => [],
+      },
+      messageStore: {
+        getById: async (id) =>
+          id === 'source-message'
+            ? {
+                id,
+                threadId: 'source-thread',
+                userId: ownerUserId,
+                catId: null,
+                timestamp: 12,
+                content: 'Private conversation only',
+                deliveryStatus: 'delivered',
+              }
+            : null,
+      },
+    },
+  });
+  const login = await app.inject({ url: '/api/session', headers: { origin } });
+  const headers = { cookie: login.headers['set-cookie'].split(';', 1)[0] };
+  const auth = { ...headers, origin, 'x-csrf-token': login.json().csrfToken };
+  return {
+    app,
+    headers,
+    auth,
+    calls,
+    entries,
+    setMutation(value) {
+      mutation = value;
+    },
+    shareSourceWith(user) {
+      sourceOwner = user;
+    },
+  };
 }
 
-describe('F321 Profile owner lifecycle', () => {
-  let app;
-  let db;
-  let dataDir;
-  let repository;
-  let profileDir;
-  let session;
-  let invalidations;
-
-  beforeEach(async () => {
-    dataDir = mkdtempSync(join(tmpdir(), 'f321-profile-owner-'));
-    repository = new FileProfileRepository({ dataDir, relationshipKeyForCat: () => 'maine-coon' });
-    profileDir = repository.profileDir(ownerUserId);
-    mkdirSync(join(profileDir, 'relationship'), { recursive: true });
-    mkdirSync(join(profileDir, 'provenance'), { recursive: true });
-    mkdirSync(dirname(repository.corpusPath(ownerUserId)), { recursive: true });
-    writeFileSync(repository.corpusPath(ownerUserId), '先给结果，再按需展开过程。', 'utf8');
-    writeFileSync(join(profileDir, 'relationship', 'maine-coon-primer.md'), '我们会一起把复杂问题讲成人话。', 'utf8');
-    writeFileSync(
-      join(profileDir, 'provenance', 'proposal-profile-corpus.md'),
-      [
-        '# Provenance: profile-update proposal-profile',
-        '',
-        '- cat: codex-sol',
-        '- layer: corpus',
-        '- target: corpus/shared-facts.md',
-        '- thread: thread-profile-source',
-        '- signalSourceThread: thread-profile-source',
-        '- signalSourceMessage: message-profile-source',
-        '',
-        '## Before (pinned at propose)',
-        '',
-        '旧画像',
-        '',
-        '## After',
-        '',
-        '先给结果，再按需展开过程。',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
-    db = new Database(':memory:');
-    applyMigrations(db);
-    const store = new ProfileMemoryLifecycleStore({ db, repository });
-    invalidations = [];
-    const lifecycle = new ProfileMemoryLifecycleService({
-      store: profileOwnerActionFixture(store),
-      coordinator: new OwnerMemoryActionCoordinator({
-        store: new InMemoryOwnerMemoryActionReceiptStore(),
-        lock: new SessionMutex(),
-      }),
-      targetLock: new SessionMutex(),
-      invalidateDerived: async (input) => invalidations.push(input),
-    });
-    app = Fastify();
-    await app.register(cookie);
-    await app.register(sessionAuthPlugin);
-    await app.register(sessionRoute, { ownerUserId });
-    await app.register(profileMemoryOwnerRoutes, {
-      ownerUserId,
-      store: profileOwnerFixture(db, store),
-      lifecycle,
-      proposalStore: { listByTarget: async () => [] },
-      sourceReaders: {
-        threadStore: {
-          get: async (id) =>
-            id === 'thread-profile-source'
-              ? { id, title: '画像来源', createdBy: ownerUserId, visibility: 'private' }
-              : null,
-          list: async () => [],
-        },
-        messageStore: {
-          getById: async (id) =>
-            id === 'message-profile-source'
-              ? {
-                  id,
-                  threadId: 'thread-profile-source',
-                  userId: ownerUserId,
-                  catId: null,
-                  content: '原始画像来源',
-                  timestamp: 100,
-                  deliveryStatus: 'delivered',
-                }
-              : null,
-        },
+test('Profile owner lists plugin targets and opens only retained, canonically visible source coordinates', async (t) => {
+  const f = await setup(t);
+  assert.equal((await f.app.inject(api)).statusCode, 401);
+  const all = await f.app.inject({ url: api, headers: f.headers });
+  assert.equal(all.statusCode, 200, all.body);
+  assert.deepEqual(
+    all.json().entries.map(({ id, proposals }) => [id, proposals[0].fixture]),
+    [
+      ['corpus', 'corpus/shared-facts.md'],
+      ['primer:maine-coon', 'relationship/maine-coon-primer.md'],
+    ],
+  );
+  assert.equal(all.json().capsuleSetup.revision, profileRevisionOf(''));
+  const base = api + '/primer:maine-coon/source';
+  assert.equal((await f.app.inject({ url: base, headers: f.headers })).statusCode, 400);
+  assert.equal(
+    (await f.app.inject({ url: base + '?revision=' + corpus.revision, headers: f.headers })).statusCode,
+    409,
+  );
+  const url = base + '?revision=' + primer.revision;
+  const found = await f.app.inject({ url, headers: f.headers });
+  assert.deepEqual(found.json(), {
+    status: 'ready',
+    sources: [
+      {
+        label: 'Approved source',
+        occurredAt: 12,
+        canOpen: true,
+        threadId: 'source-thread',
+        messageId: 'source-message',
       },
-    });
-    await app.ready();
-    const login = await app.inject({ method: 'GET', url: '/api/session', headers: { origin } });
-    session = { cookie: cookieHeader(login), csrf: login.json().csrfToken };
+    ],
   });
+  assert.doesNotMatch(found.body, /Private conversation only/);
+  f.shareSourceWith('other-owner');
+  assert.deepEqual((await f.app.inject({ url, headers: f.headers })).json(), { status: 'unavailable', sources: [] });
+});
 
-  afterEach(async () => {
-    await app.close();
-    db.close();
-    rmSync(dataDir, { recursive: true, force: true });
-  });
-
-  const readHeaders = () => ({ cookie: session.cookie });
-  const actionHeaders = () => ({
-    cookie: session.cookie,
-    origin,
-    'x-csrf-token': session.csrf,
-    'content-type': 'application/json',
-  });
-
-  it('opens selected relationship sources through the same owner visibility checks', async () => {
-    const content = `---
-opening:
-  asOf: '2026-10-03'
-  excerpts:
-    - kind: relationship
-      text: 一起完成示例合奏。
-      source: {threadId: thread-profile-source, messageId: message-profile-source}
-    - kind: model_capability
-      model: example-model-v1
-      text: 当时模型的历史判断。
-      source: {threadId: private-other-owner, messageId: hidden-message}
----
-原关系正文。`;
-    writeFileSync(join(profileDir, 'relationship', 'maine-coon-primer.md'), content);
-    const list = await app.inject({ method: 'GET', url: '/api/memory/profile', headers: readHeaders() });
-    const primer = list.json().entries.find((entry) => entry.layer === 'primer');
-    const source = await app.inject({
-      method: 'GET',
-      url: `/api/memory/profile/${encodeURIComponent(primer.id)}/source?revision=${primer.revision}`,
-      headers: readHeaders(),
-    });
-    assert.equal(source.statusCode, 200);
-    assert.equal(source.json().status, 'ready');
-    assert.equal(source.json().sources.length, 1);
-    assert.equal(source.json().sources[0].messageId, 'message-profile-source');
-    assert.doesNotMatch(source.body, /private-other-owner|hidden-message/);
-  });
-
-  async function postAction(memoryId, payload) {
-    return app.inject({
-      method: 'POST',
-      url: `/api/memory/profile/${encodeURIComponent(memoryId)}/actions`,
-      headers: actionHeaders(),
-      payload,
-    });
-  }
-
-  it('lists corpus and relationship primers, fences detail/source reads, and replaces content idempotently', async () => {
-    const list = await app.inject({ method: 'GET', url: '/api/memory/profile', headers: readHeaders() });
-    assert.equal(list.statusCode, 200, list.body);
-    const entries = list.json().entries;
-    assert.deepEqual(
-      entries.map((entry) => entry.id),
-      ['corpus', 'primer:maine-coon'],
-    );
-    const corpus = entries[0];
-    assert.match(corpus.revision, /^sha256:[a-f0-9]{64}$/);
-
-    const staleDetail = await app.inject({
-      method: 'GET',
-      url: `/api/memory/profile/corpus?revision=sha256:${'f'.repeat(64)}`,
-      headers: readHeaders(),
-    });
-    assert.equal(staleDetail.statusCode, 409);
-
-    const source = await app.inject({
-      method: 'GET',
-      url: `/api/memory/profile/corpus/source?revision=${corpus.revision}`,
-      headers: readHeaders(),
-    });
-    assert.deepEqual(source.json(), {
-      status: 'ready',
-      sources: [
-        {
-          label: '画像来源',
-          occurredAt: 100,
-          canOpen: true,
-          threadId: 'thread-profile-source',
-          messageId: 'message-profile-source',
-        },
-      ],
-    });
-
-    const command = {
-      action: 'replace_content',
-      requestId: 'profile-replace:018f2d5e-9f45-7d8c-a829-88f6440a4f15',
-      expectedRevision: corpus.revision,
-      content: '先给清楚的结论，再展开必要过程。',
-    };
-    const replaced = await postAction('corpus', command);
-    assert.equal(replaced.statusCode, 200, replaced.body);
-    assert.equal(readFileSync(repository.corpusPath(ownerUserId), 'utf8'), command.content);
-    assert.equal((await postAction('corpus', command)).json().outcome, 'replayed');
-    assert.deepEqual(invalidations, [{ ownerUserId, memoryId: 'corpus', action: 'replace_content' }]);
-  });
-
-  it('hard-forgets canonical content and indexed provenance while honestly retaining proposal audit', async () => {
-    const list = await app.inject({ method: 'GET', url: '/api/memory/profile', headers: readHeaders() });
-    const corpus = list.json().entries.find((entry) => entry.id === 'corpus');
-    const forgotten = await postAction('corpus', {
-      action: 'hard_forget',
-      requestId: 'profile-forget:018f2d5e-9f45-7d8c-a829-88f6440a4f15',
-      expectedRevision: corpus.revision,
-      confirmed: true,
-    });
-    assert.equal(forgotten.statusCode, 200, forgotten.body);
-    assert.deepEqual(forgotten.json().forgetScope, {
+test('confirmed Profile Owner mutation forwards exact requests and replay/forget/error results', async (t) => {
+  const f = await setup(t);
+  const url = api + '/corpus/actions';
+  const command = {
+    action: 'replace_content',
+    requestId: 'profile-owner-replacement-request-123',
+    expectedRevision: corpus.revision,
+    content: 'Corrected',
+  };
+  const action = (payload, headers = f.auth) => f.app.inject({ method: 'POST', url, headers, payload });
+  assert.equal((await action(command, f.headers)).statusCode, 403);
+  assert.equal((await action(command, { ...f.auth, 'x-cat-cafe-user': ownerUserId })).statusCode, 403);
+  assert.deepEqual(f.calls, []);
+  assert.equal((await action(command)).statusCode, 503);
+  const revised = profileRevisionOf(command.content);
+  const written = {
+    memoryId: 'corpus',
+    action: 'replace_content',
+    outcome: 'applied',
+    revision: revised,
+    status: 'active',
+  };
+  f.setMutation(written);
+  assert.deepEqual((await action(command)).json(), written);
+  assert.deepEqual(f.calls.at(-1)[0], { operation: 'profile.owner_action', input: { memoryId: 'corpus', command } });
+  assert.equal(f.calls.at(-1)[1].browserAuthority, 'confirmed');
+  assert.equal(f.calls.at(-1)[1].memoryPrivateOwnerAccess, true);
+  f.setMutation({ ...written, outcome: 'replayed' });
+  assert.equal((await action(command)).json().outcome, 'replayed');
+  f.setMutation({ error: 'stale_revision' });
+  assert.equal((await action(command)).statusCode, 409);
+  const forget = {
+    action: 'hard_forget',
+    requestId: 'profile-owner-forget-request-12345',
+    expectedRevision: revised,
+    confirmed: true,
+  };
+  f.setMutation({
+    action: 'hard_forget',
+    outcome: 'applied',
+    memoryId: 'corpus',
+    forgetScope: {
       canonicalMemory: 'deleted',
       derivedProjections: 'invalidated',
       originalSource: 'preserved',
       immutableAudit: 'retained',
-    });
-    assert.equal(repository.readCorpus(ownerUserId), null);
-    assert.equal(existsSync(repository.corpusPath(ownerUserId)), false);
-    assert.equal(existsSync(join(profileDir, 'provenance', 'proposal-profile-corpus.md')), false);
-    assert.deepEqual(invalidations, [{ ownerUserId, memoryId: 'corpus', action: 'hard_forget' }]);
+    },
   });
+  const result = await action(forget);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().forgetScope.immutableAudit, 'retained');
 });

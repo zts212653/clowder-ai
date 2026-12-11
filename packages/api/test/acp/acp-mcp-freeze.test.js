@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const source of [
   'capabilities',
@@ -128,21 +128,24 @@ for (const source of [
       offCapacity() {},
       clearRecentCapacitySignal() {},
     };
-    const service = new AcpAgentService({
-      catId: id,
+    const service = scriptedAcpMember({
+      config: {
+        id,
+        clientId: 'acp',
+        defaultModel: '',
+        mcpSupport: !['member-on', 'member-implicit-on'].includes(source),
+      },
       projectRoot: host,
-      mcpWhitelist: source !== 'project-mcp' ? [capabilityId] : [],
-      mcpSupport: !['member-on', 'member-implicit-on'].includes(source),
-      poolKey: { projectPath: host, providerProfile: id },
-      pool: {
-        async releaseSession() {},
-        async acquire() {
+      acpConfig: { mcpWhitelist: source !== 'project-mcp' ? [capabilityId] : [] },
+      client: {
+        ...client,
+        async initialize() {
           enter();
           await gate;
-          return { client, release() {} };
         },
       },
     });
+    t.after(() => service.stop());
     let invocationService = service;
     if (source === 'registered-plugin') {
       const implementationRegistry = new SessionImplementationRegistry();

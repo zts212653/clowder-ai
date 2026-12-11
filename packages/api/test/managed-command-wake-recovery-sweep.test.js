@@ -174,7 +174,9 @@ for (const invalid of ['origin', 'path', 'recovery-config']) {
 
 test('SQLite restart repairs enabled not_started and the existing queued gate owner without completion wake', async () => {
   const { default: Database } = await import('better-sqlite3');
-  const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+  const { initializeHostSchedulerSchema } = await import(
+    '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+  );
   const { DynamicTaskStore } = await import('../dist/infrastructure/scheduler/DynamicTaskStore.js');
   const { createDurableManagedGateJob, initializeDurableManagedGateJob } = await import(
     '../dist/domains/ball-custody/durable-managed-gate-job.js'
@@ -186,7 +188,7 @@ test('SQLite restart repairs enabled not_started and the existing queued gate ow
   const dbPath = path.join(root, 'fixture.sqlite');
   let db = new Database(dbPath);
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const task = makeTask();
     const job = createDurableManagedGateJob(
       task.id,

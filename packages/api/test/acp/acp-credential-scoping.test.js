@@ -25,9 +25,12 @@ const credsDir = mkdtempSync(join(tmpdir(), 'cat-cafe-acp-creds-'));
 process.env.CAT_CAFE_MCP_CREDS_DIR = credsDir;
 
 const { prepareSessionCredentialFile, bindSessionCredentialFile } = await import(
-  '../../dist/domains/cats/services/agents/providers/acp/acp-credential-file.js'
+  '../../dist/config/capabilities/agent-mcp/mcp-session-credentials.js'
 );
-const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
+const { captureSessionMcpServers } = await import(
+  '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js'
+);
+const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 
 after(() => {
   delete process.env.CAT_CAFE_MCP_CREDS_DIR;
@@ -50,9 +53,9 @@ function readCreds(path) {
 
 describe('prepareSessionCredentialFile (unit)', () => {
   it('returns null when invocation credentials are missing', async () => {
-    assert.equal(await prepareSessionCredentialFile(undefined), null);
+    assert.equal(await prepareSessionCredentialFile('acp', undefined), null);
     assert.equal(
-      await prepareSessionCredentialFile({ CAT_CAFE_THREAD_ID: 't', CAT_CAFE_CAT_ID: 'c' }),
+      await prepareSessionCredentialFile('acp', { CAT_CAFE_THREAD_ID: 't', CAT_CAFE_CAT_ID: 'c' }),
       null,
       'no invocationId/token → nothing to protect',
     );
@@ -60,7 +63,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('new session gets a nonce path and does not mutate the input env', async () => {
     const callbackEnv = makeCallbackEnv({ threadId: 'th-unit', invocationId: 'inv-1', callbackToken: 'tok-1' });
-    const prepared = await prepareSessionCredentialFile(callbackEnv);
+    const prepared = await prepareSessionCredentialFile('acp', callbackEnv);
     assert.ok(prepared, 'creds present → file prepared');
     assert.match(
       prepared.path,
@@ -77,11 +80,13 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('bound resume rewrites the SAME file with fresh credentials', async () => {
     const first = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-resume', invocationId: 'inv-1', callbackToken: 'tok-1' }),
     );
-    bindSessionCredentialFile('sess-r1', first.path);
+    bindSessionCredentialFile('acp', 'sess-r1', first.path);
 
     const second = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-resume', invocationId: 'inv-2', callbackToken: 'tok-2' }),
       'sess-r1',
     );
@@ -91,6 +96,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('unknown resume target falls back to a fresh nonce path', async () => {
     const prepared = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-unknown', invocationId: 'inv-1', callbackToken: 'tok-1' }),
       'sess-never-bound',
     );
@@ -100,12 +106,14 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('P1 regression: a newer session never overwrites an older session file', async () => {
     const older = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-vuln', invocationId: 'inv-old', callbackToken: 'tok-old' }),
     );
-    bindSessionCredentialFile('sess-old', older.path);
+    bindSessionCredentialFile('acp', 'sess-old', older.path);
 
     // Newer invocation, same (thread, cat), NEW session — the supersede scenario.
     const newer = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-vuln', invocationId: 'inv-new', callbackToken: 'tok-new' }),
     );
     assert.notEqual(newer.path, older.path, 'sessions must not share a credential file');
@@ -117,9 +125,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
   });
 });
 
-// ── Integration through AcpAgentService ──────────────────────
-
-const TEST_POOL_KEY = { projectPath: '/tmp', providerProfile: 'test' };
+// ── Integration through the configured ACP provider ─────────
 
 function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {}) {
   const client = {
@@ -140,11 +146,12 @@ function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {})
     cancelSession() {},
     async *promptStream(sessionId) {
       client.prompts.push(sessionId);
-      if (zeroEventResume && sessionId === 'sess-1') return;
+      if (zeroEventResume && sessionId === 'sess-1') return 'end_turn';
       yield {
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
@@ -155,27 +162,22 @@ function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {})
 }
 
 function makeAdapter(client) {
-  return new AcpAgentService({
-    catId: 'kimi',
-    pool: {
-      async acquire(poolKey) {
-        return { client, poolKey, release() {} };
-      },
-      rememberSession() {},
-    },
-    poolKey: TEST_POOL_KEY,
+  const member = scriptedAcpMember({
+    config: { id: 'kimi', clientId: 'acp', defaultModel: 'kimi-acp' },
+    client,
     projectRoot: '/tmp',
-    providerName: 'kimi',
-    modelName: 'kimi-acp',
-    mcpServers: [
-      {
-        name: 'cat-cafe-collab',
-        command: process.execPath,
-        args: [fileURLToPath(new URL('../../../mcp-server/dist/collab.js', import.meta.url))],
-        env: [],
-      },
-    ],
   });
+  const frozenAcpMcpServers = captureSessionMcpServers([
+    {
+      name: 'cat-cafe-collab',
+      command: process.execPath,
+      args: [fileURLToPath(new URL('../../../mcp-server/dist/collab.js', import.meta.url))],
+      env: [],
+    },
+  ]);
+  return {
+    invoke: (prompt, options) => member.invoke(prompt, { frozenAcpMcpServers, ...options }),
+  };
 }
 
 function credentialPathFrom(mcpServers) {
@@ -189,7 +191,7 @@ async function drain(iterable) {
   return out;
 }
 
-describe('AcpAgentService session-scoped credential injection (integration)', () => {
+describe('ACP session-scoped credential injection (integration)', () => {
   it('does not start an ACP session after a stop during managed MCP credential read', async (t) => {
     const client = makeCapturingClient();
     const adapter = makeAdapter(client);

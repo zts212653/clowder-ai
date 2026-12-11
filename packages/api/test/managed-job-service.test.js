@@ -12,10 +12,10 @@ import {
   writeDurableGateRecord,
 } from '../dist/domains/managed-job/durable-managed-gate-job-store.js';
 import { ManagedJobService } from '../dist/domains/managed-job/ManagedJobService.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { ManagedRunner } from '../dist/infrastructure/managed-runner.js';
 import { buildManagedRunnerEnvironment } from '../dist/infrastructure/managed-runner-environment.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { isCancelableHoldBallTask } from '../dist/routes/hold-ball-cancel.js';
 import { tryAutoCancelPendingHolds } from '../dist/routes/messages.js';
 import { readUnixProcessSnapshotSync, sameUnixProcess } from '../dist/utils/cli-process-ownership.js';
@@ -476,7 +476,7 @@ test(
   async (t) => {
     const { root, service, submit } = fixture(t);
     const db = new Database(join(root, 'scheduler.sqlite'));
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const tasks = new DynamicTaskStore(db);
     const messages = new Map();
     const deliveries = new Map();

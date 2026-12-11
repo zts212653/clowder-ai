@@ -122,8 +122,17 @@ export function getCliEffortOptionsForProvider(
   return CLI_EFFORT_OPTIONS_BY_PROVIDER[provider];
 }
 
-export function getDefaultCliEffortForProvider(provider: CatProvider | string): CliEffortPreset | null {
-  return isCliEffortProvider(provider) ? CLI_EFFORT_DEFAULT_BY_PROVIDER[provider] : null;
+const effortFromModel: Partial<Record<CliEffortProvider, typeof inferGoogleModelEffort>> = {
+  google: inferGoogleModelEffort,
+  antigravity: inferGoogleModelEffort,
+};
+
+export function getDefaultCliEffortForProvider(
+  provider: CatProvider | string,
+  model?: string | null,
+): CliEffortPreset | null {
+  if (!isCliEffortProvider(provider)) return null;
+  return effortFromModel[provider]?.(model) ?? CLI_EFFORT_DEFAULT_BY_PROVIDER[provider];
 }
 
 export function isValidCliEffortForProvider(

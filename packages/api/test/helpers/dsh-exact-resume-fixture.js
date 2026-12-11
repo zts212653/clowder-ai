@@ -3,16 +3,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
 import { QueueProcessor } from '../../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
-import {
-  AcpProtocolError,
-  AcpStreamIdleError,
-} from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { AcpStreamIdleError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
+import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { HostProviderLaunchRejected } from '../../dist/domains/cats/services/agents/session-contract/types.js';
 import { InvocationRecordStore } from '../../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
-import { grantAgentAdapterDshDesktop } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import { bundledAgentRegistry } from './bundled-agent-registry.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './message-from-fixtures.js';
 import { routingJourneyDeps } from './routing-journey-deps.js';
@@ -49,125 +47,80 @@ export function fixture(
   const seen = [];
   const workerResumes = [];
   const workerTurns = [];
-  let reportIdle;
-  let retired = false;
-  const acp = createAgentAdapterAcpRuntime(
-    async () => ({
-      cwd,
-      client: {
-        async resumeSession(id) {
-          calls.push(['resume', id]);
-          if (nativeSessions.includes(id)) return { sessionId: id };
-          throw new AcpProtocolError(-32602, 'No such native session');
-        },
-        async newSession() {
-          calls.push(['new']);
-          return { sessionId: 'replacement' };
-        },
-        isSafeForSingleFlightReuse: true,
-        hasPromptFinalResponse: () => true,
-        async *promptStream(id, prompt) {
-          calls.push(['prompt', id, prompt]);
-          if (idleFailure && prompt.includes('fixture idle')) throw new AcpStreamIdleError(id, 90_018, 0, 90_000);
-          if (answer) yield { sessionId: id, update: { content: { type: 'text', text: answer } } };
-          return 'end_turn';
-        },
-        async close() {
-          calls.push(['close']);
-          if (closeFails) throw new Error('ACP process did not exit after forced shutdown');
-        },
-        async closeSession() {},
-      },
-    }),
-    activation.signal,
-    undefined,
-    idleFailure
-      ? (_id, error) => {
-          retired = true;
-          reportIdle({ code: 'stream_idle_stall', message: error.message });
-        }
-      : undefined,
-  );
+  const sessions = new Map();
   const ref = { pluginId, contributionId };
-  const registry = bundledAgentRegistry({
-    ref,
-    pluginInstanceId: 'dsh-instance',
-    packageRoot: cwd,
-    lifetime: activation.signal,
-    localArchive,
-    async invoke(_instanceId, action, input, context) {
-      if (action === 'describe') {
-        return {
-          title: 'DeepSeek Harness',
-          input: { readReceipt: true, completionReceipt: true, inspect: true },
-        };
-      }
-      if (action === 'release') {
-        await context.nativeRuntime.acp.release(input.sessionId);
-        return { ok: true };
-      }
-      if (action === 'startTurn') {
-        workerTurns.push(input.invocationId);
-        return (async function* () {
-          const acp = context.nativeRuntime?.acp;
-          if (!acp) throw new Error('DeepSeek Harness session unavailable');
-          const events = await acp.prompt({ hostSessionId: input.sessionId, prompt: input.prompt }, context.signal);
-          for await (const event of events) {
-            if (event.kind === 'terminal')
-              yield {
-                type: 'done',
-                outcome: event.finalResponse && event.stopReason === 'end_turn' ? 'completed' : 'failed',
-              };
-            else yield { type: 'output', text: event.update.update.content.text };
-          }
-        })();
-      }
-      assert.equal(action, 'openSession');
-      workerResumes.push(input.resume);
-      if (!context.nativeRuntime?.acp) return { ok: false, code: 'failed' };
-      const result = await context.nativeRuntime.acp.open(
-        { hostSessionId: input.sessionId, resumeNativeSessionId: input.resume?.nativeSessionId },
-        context.signal,
-      );
-      return result.ok
-        ? { ok: true, binding: { state: 'bound', nativeSessionId: result.nativeSessionId } }
-        : { ...result, reason: 'DeepSeek Harness could not open the native session' };
-    },
-    grant(request) {
-      if (request.action === 'describe') {
-        assert.equal(request.hostSession, undefined);
-        return;
-      }
-      const { hostSession } = request;
-      if (hostSession.hostOptions?.contentBlocks?.length) return grantAgentAdapterDshDesktop(request);
+  const registry = localArchive
+    ? bundledAgentRegistry({
+        ref,
+        pluginInstanceId: 'dsh-instance',
+        packageRoot: cwd,
+        lifetime: activation.signal,
+        localArchive,
+      })
+    : new SessionImplementationRegistry();
+  const provider = createAgentAdapterSessionProvider(async (action, input, signal, scope) => {
+    if (action === 'describe') {
       return {
-        acp: {
-          open(input, signal) {
-            seen.push({
-              nativeId: input.resumeNativeSessionId,
-              policy: hostSession.resumePolicy,
-              saved: hostSession.hostOptions?.registeredAcpLaunch,
-            });
-            return acp.open(input, signal, hostSession.resumePolicy === 'fail');
-          },
-          async prompt(input, signal) {
-            reportIdle = hostSession.recordNativeExitDetail;
-            if (retired) {
-              const reopened = await acp.open(
-                { hostSessionId: input.hostSessionId, resumeNativeSessionId: hostSession.nativeSessionId },
-                signal,
-                true,
-              );
-              assert.equal(reopened.nativeSessionId, hostSession.nativeSessionId);
-              retired = false;
-            }
-            return acp.prompt(input, signal);
-          },
-          release: acp.release,
-        },
+        title: 'DeepSeek Harness',
+        input: { readReceipt: true, completionReceipt: true, inspect: true },
       };
-    },
-  });
+    }
+    if (action === 'release') {
+      if (sessions.delete(input.sessionId)) calls.push(['close']);
+      return { ok: true };
+    }
+    if (action === 'startTurn') {
+      if (scope.hostOptions?.contentBlocks?.some((block) => block.type !== 'text'))
+        throw new HostProviderLaunchRejected('DeepSeek Harness Desktop ACP 仅支持文本');
+      workerTurns.push(input.invocationId);
+      return (async function* () {
+        signal.throwIfAborted();
+        let nativeId = sessions.get(input.sessionId);
+        if (!nativeId) {
+          nativeId = scope.nativeSessionId;
+          assert.ok(nativeSessions.includes(nativeId));
+          calls.push(['resume', nativeId]);
+          sessions.set(input.sessionId, nativeId);
+        }
+        calls.push(['prompt', nativeId, input.prompt]);
+        if (idleFailure && input.prompt.includes('fixture idle')) {
+          const error = new AcpStreamIdleError(nativeId, 90_018, 0, 90_000);
+          sessions.delete(input.sessionId);
+          calls.push(['close']);
+          scope.recordNativeExitDetail({ code: 'stream_idle_stall', message: error.message });
+          yield { type: 'done', outcome: 'failed' };
+          return;
+        }
+        if (answer) yield { type: 'output', text: answer };
+        yield { type: 'done', outcome: 'completed' };
+      })();
+    }
+    assert.equal(action, 'openSession');
+    if (scope.hostOptions?.contentBlocks?.some((block) => block.type !== 'text'))
+      throw new HostProviderLaunchRejected('DeepSeek Harness Desktop ACP 仅支持文本');
+    workerResumes.push(input.resume);
+    const nativeId = input.resume?.nativeSessionId;
+    seen.push({ nativeId, policy: scope.resumePolicy, saved: scope.hostOptions?.registeredAcpLaunch });
+    if (nativeId) {
+      calls.push(['resume', nativeId]);
+      if (!nativeSessions.includes(nativeId)) {
+        calls.push(['close']);
+        if (closeFails && scope.resumePolicy !== 'fail')
+          throw new Error('ACP process did not exit after forced shutdown');
+        return { ok: false, code: 'resume_unavailable', reason: 'DeepSeek Harness could not open the native session' };
+      }
+    } else {
+      calls.push(['new']);
+    }
+    const bound = nativeId ?? 'replacement';
+    sessions.set(input.sessionId, bound);
+    return { ok: true, binding: { state: 'bound', nativeSessionId: bound } };
+  }, activation.signal);
+  if (!localArchive) {
+    registry.register(ref, () =>
+      Object.assign(provider, { requiresExactSavedResume: (options) => Boolean(options.registeredAcpLaunch) }),
+    );
+  }
   const options = {
     invocationId: 'fixture-turn',
     hostSessionId: 'fixture-host',

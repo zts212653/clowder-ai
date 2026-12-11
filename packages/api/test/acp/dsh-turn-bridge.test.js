@@ -6,7 +6,6 @@ import {
   promptMatches,
   textOf,
 } from '../../../../scripts/dsh-turn-bridge.mjs';
-import { DSH_TURN_METHODS as CLIENT_METHODS } from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-turn-protocol.js';
 
 function fixture({ prompt = '先只分析，不修改文件', turn = 7, sessionId = 'session-1' } = {}) {
   const events = [];
@@ -38,10 +37,6 @@ function claim(state, agent, text, turn, { id = 'native-message', source = { kin
 function userMessage(id, text, source = { kind: 'user' }) {
   return { type: 'user/message', data: { role: 'user', source, id, content: { type: 'text', text } } };
 }
-
-test('the bridge protocol stays byte-identical with the client constants', () => {
-  assert.deepEqual(DSH_TURN_METHODS, CLIENT_METHODS);
-});
 
 test('the prompt binds only on its exact native claim; internal/user-context claims never bind', () => {
   const { state, events, agent, turn } = fixture();

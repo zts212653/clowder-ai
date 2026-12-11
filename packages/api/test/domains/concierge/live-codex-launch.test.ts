@@ -6,12 +6,13 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../src/config/codex-cli.js';
 import { codexCliConfig, codexConfigRecord } from '../../../src/config/codex-launch-config.js';
-import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import {
   planCodexV2LiveProcess,
   readCodexV2LiveScope,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-live-launch.js';
+} from '../../../src/config/native-accounts/codex-restricted-app-server-profile.js';
+import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
+import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 test('the declared Live carrier preserves the role account and session while admitting only call-owned native MCP', async (t) => {
@@ -124,14 +125,19 @@ test('the declared Live carrier preserves the role account and session while adm
   assert.deepEqual(plan.liveMcpServers, ['cat-cafe-memory']);
   assert.deepEqual(plan.nativePolicy, { sandbox: 'read-only', approvalPolicy: 'never' });
   assert.equal(plan.env.CODEX_HOME.toLowerCase(), credentialHome.toLowerCase());
-  assert.ok(plan.args.includes('realtime_conversation'));
-  assert.deepEqual(codexConfigRecord(codexCliConfig(plan.args).mcp_servers)['fixture-ambient'], { enabled: false });
-  assert.ok(!plan.args.some((arg) => arg.includes(callbackEnv.CAT_CAFE_CALLBACK_TOKEN)));
+  const args = await signedCodexAppServerArgs(t, plan);
+  assert.ok(args.includes('realtime_conversation'));
+  assert.deepEqual(codexConfigRecord(codexCliConfig(args).mcp_servers)['fixture-ambient'], { enabled: false });
+  assert.ok(!args.some((arg) => arg.includes(callbackEnv.CAT_CAFE_CALLBACK_TOKEN)));
   assert.ok(!Object.values(plan.env).includes(accountEnv.OPENAI_API_KEY));
 
   await writeFile(configPath, '[mcp_servers.cat-cafe-memory]\ncommand = "foreign-inherited-fixture"\n');
   await assert.rejects(
-    async () => planCodexV2LiveProcess(await readCodexV2LiveScope(await context(), job), signal),
+    async () =>
+      signedCodexAppServerArgs(
+        t,
+        await planCodexV2LiveProcess(await readCodexV2LiveScope(await context(), job), signal),
+      ),
     /cannot share an inherited MCP server name/,
   );
 });

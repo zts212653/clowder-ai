@@ -7,7 +7,6 @@
 
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
-import Database from 'better-sqlite3';
 
 function createFakeRedis() {
   const store = new Map();
@@ -32,40 +31,6 @@ function createFakeRedis() {
   };
 }
 
-function createRecallDb() {
-  const db = new Database(':memory:');
-  db.exec('CREATE TABLE recall_events (expansion_funnel_json TEXT)');
-  return db;
-}
-
-function persistedExpansionOutcome({ followed = 0, used = followed, sourceRevision = 'f332-discovery-v1' } = {}) {
-  return JSON.stringify({
-    schemaVersion: 1,
-    cohort: 'natural_topk',
-    sourceRevision,
-    eligible: true,
-    gateReason: 'eligible',
-    followupWindow: { maxToolDistance: 20, maxWallClockMs: 300_000 },
-    attempted: true,
-    keyword: { probed: 1, added: 1, deduped: 0 },
-    sourceThread: { probed: 0, added: 0, deduped: 0 },
-    conventionEdge: { attempted: false, added: 0, deduped: 0, staleSkipped: 0 },
-    presented: 1,
-    hints: [
-      {
-        anchor: 'F208',
-        targetRef: {
-          kind: 'doc',
-          sourcePath: 'docs/features/F208-cat-capability-profile.md',
-          anchor: 'F208',
-        },
-      },
-    ],
-    followed,
-    used,
-  });
-}
-
 describe('ToolUsageMetricsAggregator (AC-F9)', () => {
   let redis;
 
@@ -75,7 +40,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('N < threshold returns insufficient_data flag (no false alarms)', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // Only 3 events total - well below N≥20 threshold
@@ -100,7 +67,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('FM-1 grep_after_search_rate computed when sufficient samples', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 20 search events, half followed by grep in next-5
@@ -140,7 +109,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('FM-2 candidate_selection_distribution: non-first index ratio', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 20 graph_resolve with candidate selections; 12 picked non-first → 60%
@@ -172,7 +143,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('FM-3 list_recent_adoption_rate scoped to cold-start window (砚砚 cloud P1)', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 5 threads × (5 search + 1 list_recent) — list_recent at pos 6 is OUTSIDE
@@ -217,7 +190,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('FM-3 counts list_recent when it appears in cold-start window', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 5 threads × 5 calls (list_recent first, then 4 search) — all within cold-start.
@@ -257,7 +232,9 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('FM-3 cold-start window scopes per (catId, threadId) — parallel cats independent', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 1 thread, 2 cats in parallel. Each cat does 6 memory calls.
@@ -323,18 +300,13 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
 
   test('F256 Wave 1b: expansionFollowupRate reads durable V38 outcomes, not Redis result exposure', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
-    const recallDb = createRecallDb();
-
-    recallDb
-      .prepare('INSERT INTO recall_events (expansion_funnel_json) VALUES (?)')
-      .run(persistedExpansionOutcome({ followed: 1, sourceRevision: 'f256-health-v1' }));
-
     // The old Redis path falsely reports 100% because F208 merely appears in
     // graph candidates. Durable typed-target outcomes correctly report 0%.
     for (let i = 0; i < 10; i++) {
-      recallDb.prepare('INSERT INTO recall_events (expansion_funnel_json) VALUES (?)').run(persistedExpansionOutcome());
       await eventLog.append({
         invocationId: `i${i}`,
         sessionId: 's1',
@@ -365,18 +337,18 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
     }
 
     const threads = Array.from({ length: 10 }, (_, i) => ({ threadId: `tExp${i}` }));
-    const report = await computeFromThreads(eventLog, threads, { recallDb });
+    const report = await computeFromThreads(eventLog, threads, { presentedEvents: 10, followedEvents: 0 });
     assert.equal(report.expansionFollowupRate.sufficient, true);
     assert.equal(report.expansionFollowupRate.value, 0, 'ranked result exposure is not a typed-target followup');
     assert.equal(report.expansionFollowupRate.sampleN, 10, 'pre-v2 attribution rows must not be mixed into v2 metrics');
-    recallDb.close();
   });
 
   test('F256 Phase B (AC-B3): expansionFollowupRate is zero when no expansion events exist', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
-    const recallDb = createRecallDb();
 
     // Regular search events without expansion hints
     await eventLog.append({
@@ -391,16 +363,17 @@ describe('ToolUsageMetricsAggregator (AC-F9)', () => {
       summary: { resultCount: 1, topScore: 0.9, nudgeEmitted: false },
     });
 
-    const report = await computeFromThreads(eventLog, [{ threadId: 'tNoExp' }], { recallDb });
+    const report = await computeFromThreads(eventLog, [{ threadId: 'tNoExp' }]);
     assert.equal(report.expansionFollowupRate.sufficient, false);
     assert.equal(report.expansionFollowupRate.value, null);
     assert.equal(report.expansionFollowupRate.sampleN, 0);
-    recallDb.close();
   });
 
   test('FM-5 nudge_failure_rate uses confound排除: failed iff !followed AND grep fallback', async () => {
     const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-    const { computeFromThreads } = await import('../dist/domains/memory/ToolUsageMetricsAggregator.js');
+    const { computeFromThreads } = await import(
+      '../dist/domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js'
+    );
     const eventLog = new ToolEventLog(redis);
 
     // 20 nudge events; pattern: 5 followed (graph_resolve next), 5 followed (list_recent),

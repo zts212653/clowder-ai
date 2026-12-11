@@ -5,8 +5,8 @@ import Fastify from 'fastify';
 import { AutoDreamStore } from '../dist/domains/auto-dream/AutoDreamStore.js';
 import { CatLifeSettingsService } from '../dist/domains/auto-dream/CatLifeSettingsService.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { registerAutoDreamRoutes } from '../dist/routes/auto-dream.js';
 
 const OWNER = 'owner-a';
@@ -46,7 +46,7 @@ describe('F255 owner-session cat-life and diary engagement routes', () => {
     store = new AutoDreamStore(':memory:');
     await store.initialize();
     dynamicDb = new Database(':memory:');
-    applyMigrations(dynamicDb);
+    initializeHostSchedulerSchema(dynamicDb);
     dynamicStore = new DynamicTaskStore(dynamicDb);
     const threadStore = new ThreadStore();
     const registered = new Map();

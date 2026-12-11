@@ -13,6 +13,11 @@ export function usesNativeToolConfiguration(
   return catConfig?.configurationSource === 'native_tool' && !trimBinding(catConfig.accountRef);
 }
 
+/** Older saved profiles can require their packaged launcher even on a generic ACP member. */
+export function usesDelegatedAcpProfile(catConfig: Pick<CatConfig, 'agyProfile'>): boolean {
+  return catConfig.agyProfile?.carrier === 'acp';
+}
+
 /**
  * Resolve the bound accountRef for runtime and editor flows.
  *

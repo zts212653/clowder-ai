@@ -22,9 +22,6 @@ export async function copyBundledBuildDependencies(root, fromSource = false) {
       join(root, mode, 'domains/plugin', `${name}.${extension}`),
     );
   }
-  const declaration = join('domains/plugin/declared/agent-adapter', `agent-adapter-contract.${extension}`);
-  await mkdir(dirname(join(root, mode, declaration)), { recursive: true });
-  await cp(join(api, mode, declaration), join(root, mode, declaration));
   await symlink(
     join(api, mode, 'domains/cats'),
     join(root, mode, 'domains/cats'),

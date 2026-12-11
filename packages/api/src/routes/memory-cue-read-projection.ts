@@ -1,17 +1,13 @@
 import type { CatId, MatterReadSummary } from '@cat-cafe/shared';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
-import type {
-  CueInvocationReader,
-  MemoryCueInvocationCueEntry,
-} from '../domains/memory/cue/project-invocation-cues.js';
-import type { MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
+import type { CueInvocationReader, MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
 import { memoryInvocationAccess } from './memory-invocation-access.js';
 
 interface ReadFailure {
   status: 403 | 404 | 409 | 503;
   error: string;
 }
-interface OwnerCue extends Omit<MemoryCueInvocationCueEntry, 'readDetails'> {
+interface OwnerCue extends Omit<Awaited<ReturnType<CueInvocationReader>>[number], 'readDetails'> {
   matterRead?: MatterReadSummary;
 }
 export type OwnerCueRead = ReadFailure | { status: 200; cues: OwnerCue[] };

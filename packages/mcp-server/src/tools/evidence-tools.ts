@@ -26,7 +26,7 @@ import { composeCoverageIntentNudge } from './evidence-coverage-nudge.js';
 import { type CoverageToolData, renderCoverageToolResponse } from './evidence-coverage-response.js';
 import type { ToolResult } from './file-tools.js';
 import { errorResult, successResult } from './file-tools.js';
-import { resolveInvocationEnv } from './invocation-auth.js';
+import { resolveInvocationCredentials, resolveInvocationEnv } from './invocation-auth.js';
 import { type DocsGroupOptions, runFind } from './memory-find.js';
 import { GRAPH_RELATION_TYPES } from './memory-find-graph.js';
 import type { GroupName } from './memory-find-group.js';
@@ -317,6 +317,11 @@ async function searchDocuments(
     const internalHeaders: Record<string, string> = {};
     if (userId) internalHeaders['x-cat-cafe-user'] = userId;
     if (currentThreadId) internalHeaders['x-cat-cafe-thread-id'] = currentThreadId;
+    const { invocationId, callbackToken } = resolveInvocationCredentials();
+    if (invocationId && callbackToken) {
+      internalHeaders['x-invocation-id'] = invocationId;
+      internalHeaders['x-callback-token'] = callbackToken;
+    }
     const response = await invocationFetch(url, {
       headers: Object.keys(internalHeaders).length > 0 ? internalHeaders : undefined,
       signal: requestSignal,

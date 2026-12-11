@@ -76,28 +76,6 @@ export async function createProducer(producerId, db, t) {
       settle = (action) => store[action === 'approve' ? 'approve' : 'reject'](proposal.proposalId, OWNER);
       break;
     }
-    case 'F221': {
-      const { InMemoryTasteProposalStore } = await import(
-        '../../dist/domains/taste/stores/InMemoryTasteProposalStore.js'
-      );
-      store = new InMemoryTasteProposalStore();
-      proposal = store.create({
-        userId: OWNER,
-        catId: 'codex-sol',
-        threadId: common.sourceThreadId,
-        scene: SECRET,
-        quote: SECRET,
-        tags: ['clarity'],
-        dimension: 'authentic-expression',
-        privacy: 'private',
-      });
-      settle = async (action) => {
-        if (action === 'reject') return store.markRejected(proposal.id, REASON, OWNER);
-        store.claimForApproval(proposal.id, OWNER);
-        return store.finalizeApproval(proposal.id, OWNER, 'receipt', '/receipt.md');
-      };
-      break;
-    }
     case 'F225': {
       const { InMemorySessionHandoffProposalStore } = await import(
         '../../dist/domains/cats/services/stores/ports/SessionHandoffProposalStore.js'
@@ -119,54 +97,6 @@ export async function createProducer(producerId, db, t) {
         store.claimForApproval(proposal.proposalId);
         return store.finalizeApproval(proposal.proposalId);
       };
-      break;
-    }
-    case 'F231': {
-      const { InMemoryProfileUpdateProposalStore } = await import(
-        '../../dist/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js'
-      );
-      store = new InMemoryProfileUpdateProposalStore();
-      proposal = store.create({
-        ...common,
-        sourceInvocationId: 'inv',
-        targetLayer: 'primer',
-        targetPath: '/primer.md',
-        beforeContent: SECRET,
-        baseContentHash: 'a'.repeat(64),
-        afterContent: SECRET,
-        rationale: SECRET,
-        signalProvenance: { kind: 'cat-declared', sourceThreadId: common.sourceThreadId },
-      });
-      settle = async (action) => {
-        if (action === 'reject') return store.markRejected(proposal.proposalId, OWNER, REASON);
-        store.claimForApproval(proposal.proposalId, OWNER);
-        store.recordCheckpoint(proposal.proposalId, { writtenPath: '/primer.md', provenancePath: '/provenance.json' });
-        return store.finalizeApproval(proposal.proposalId);
-      };
-      break;
-    }
-    case 'F260': {
-      const { InMemoryEntityProposalStore } = await import(
-        '../../dist/domains/approval-hub/stores/ports/IEntityProposalStore.js'
-      );
-      store = new InMemoryEntityProposalStore();
-      proposal = store.create({
-        entityId: 'concept:receipt',
-        entityType: 'concept',
-        canonicalName: SECRET,
-        aliases: [],
-        stance: 'endorsed',
-        visibilityScope: 'workspace',
-        provenance: [{ source: 'cat-proposed', anchor: 'test' }],
-        rationale: SECRET,
-        sourceThreadId: common.sourceThreadId,
-        sourceCatId: 'codex-sol',
-        ownerUserId: OWNER,
-      });
-      settle = (action) =>
-        action === 'reject'
-          ? store.markRejected(proposal.proposalId, OWNER, REASON)
-          : store.markApproved(proposal.proposalId, OWNER);
       break;
     }
     default:

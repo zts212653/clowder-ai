@@ -1,8 +1,16 @@
-import { type MessageContent, type RichBlock, serializeContextAttachmentsPrompt } from '@cat-cafe/shared';
+import { createHash } from 'node:crypto';
+import {
+  type MemoryMessageSelection,
+  type MessageContent,
+  type MessageSourcePart,
+  type QuoteContextAttachment,
+  type RichBlock,
+  serializeContextAttachmentsPrompt,
+} from '@cat-cafe/shared';
 import { messageContentRevision } from '../domains/cats/services/stores/message-content-projection.js';
-import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import { messageFrom } from '../domains/cats/services/stores/message-from.js';
+import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import { canViewMessage, type Viewer } from '../domains/cats/services/stores/visibility.js';
-import { messageSourceParts } from '../domains/memory/message-source-parts.js';
 
 /** Only a single persisted original owns citation coordinates; merged Queue text does not. */
 export function projectCallbackMessageCitation(message: Parameters<typeof projectCallbackMessageBody>[0]) {
@@ -11,13 +19,82 @@ export function projectCallbackMessageCitation(message: Parameters<typeof projec
     contentBlocks: message.contentBlocks,
     richBlocks: message.extra?.rich?.blocks,
   });
-  return {
-    contentRevision,
-    sourceParts: messageSourceParts(message.content, message.contentBlocks).map(({ part, text }) => ({
-      part,
-      length: text.length,
-    })),
+  const blocks = message.contentBlocks;
+  if (!blocks?.some((block) => ['text', 'context_attachment', 'code'].includes(block.type))) {
+    return { contentRevision, sourceParts: [{ part: { kind: 'body' as const }, length: message.content.length }] };
+  }
+  const sourceParts = blocks.flatMap((block, blockIndex): { part: MessageSourcePart; length: number }[] => {
+    if (block.type === 'text') return [{ part: { kind: 'text', blockIndex }, length: block.text.length }];
+    if (block.type === 'code') return [{ part: { kind: 'code', blockIndex }, length: block.code.length }];
+    if (block.type !== 'context_attachment' || block.attachment.kind !== 'quote') return [];
+    const { text, comment } = block.attachment;
+    return [
+      ...(text ? [{ part: { kind: 'quote' as const, blockIndex }, length: text.length }] : []),
+      ...(comment ? [{ part: { kind: 'comment' as const, blockIndex }, length: comment.length }] : []),
+    ];
+  });
+  if (!blocks.some((block) => block.type === 'text')) {
+    const attachments = blocks.flatMap((block) => (block.type === 'context_attachment' ? [block.attachment] : []));
+    const suffix = attachments.length ? serializeContextAttachmentsPrompt(attachments) : '';
+    const spoken =
+      suffix && message.content.endsWith(suffix) ? message.content.slice(0, -suffix.length).trimEnd() : message.content;
+    if (spoken.trim()) sourceParts.unshift({ part: { kind: 'body' }, length: spoken.length });
+  }
+  return { contentRevision, sourceParts };
+}
+
+/** Verify an exact historical selection against the already authorized original message. */
+export function matchesCallbackSourceSelection(message: StoredMessage, selection: MemoryMessageSelection): boolean {
+  const { segment, start, end, expectedRevision } = selection;
+  const blocks = message.contentBlocks;
+  let contentBlockIndex = selection.contentBlockIndex;
+  let text = message.content;
+  let attachment: QuoteContextAttachment | undefined;
+  if (segment === 'body') {
+    if (selection.attachmentId) return false;
+    if (blocks?.length) {
+      const textBlocks = blocks.flatMap((block, index) => (block.type === 'text' ? [{ index, text: block.text }] : []));
+      const selected =
+        contentBlockIndex === undefined && textBlocks.length === 1
+          ? textBlocks[0]
+          : textBlocks.find(({ index }) => index === contentBlockIndex);
+      if (!selected) return false;
+      contentBlockIndex = selected.index;
+      text = selected.text;
+    } else if (contentBlockIndex !== undefined) return false;
+  } else {
+    if (contentBlockIndex === undefined || !selection.attachmentId) return false;
+    const block = blocks?.[contentBlockIndex];
+    if (
+      block?.type !== 'context_attachment' ||
+      block.attachment.kind !== 'quote' ||
+      block.attachment.id !== selection.attachmentId
+    )
+      return false;
+    attachment = block.attachment;
+    text = segment === 'quote_comment' ? (attachment.comment ?? '') : attachment.text;
+  }
+  const coordinate = {
+    threadId: message.threadId,
+    messageId: message.id,
+    segment,
+    ...(contentBlockIndex === undefined ? {} : { contentBlockIndex }),
+    ...(attachment ? { attachmentId: attachment.id } : {}),
+    start,
+    end,
   };
+  const revision = createHash('sha256')
+    .update(
+      JSON.stringify({
+        coordinate,
+        author: messageFrom(message),
+        timestamp: message.timestamp,
+        text,
+        ...(attachment ? { attachment } : {}),
+      }),
+    )
+    .digest('hex');
+  return 'sha256:' + revision === expectedRevision;
 }
 
 /** Reader projection of stored attachments; writer admission already owns validation.

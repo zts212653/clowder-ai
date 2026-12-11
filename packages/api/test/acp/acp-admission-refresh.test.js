@@ -8,8 +8,8 @@ import { catRegistry } from '@cat-cafe/shared';
 import { configStore } from '../../dist/config/ConfigStore.js';
 import { InvocationServiceScope } from '../../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import { agentServiceGeneration } from '../../dist/domains/cats/services/agents/registry/AgentRegistry.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 test('stale ACP admission rebuilds its source before the one configuration retry', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'acp-admission-refresh-'));
@@ -32,14 +32,9 @@ test('stale ACP admission rebuilds its source before the one configuration retry
   const oldBaseUrl = process.env.KIMI_MODEL_BASE_URL;
   const baseUrl = 'https://after.example.invalid';
   process.env.KIMI_MODEL_BASE_URL = 'https://before.example.invalid';
-  const pools = new Map();
-  const services = [];
-  const warnings = [];
   const scope = new InvocationServiceScope();
   t.after(async () => {
     await scope.dispose();
-    await Promise.allSettled(services.map((service) => service.disposeHostService()));
-    await Promise.allSettled([...pools.values()].map((pool) => pool.closeAll()));
     configStore.reset();
     if (oldTimeout === undefined) delete process.env.CLI_TIMEOUT_MS;
     else process.env.CLI_TIMEOUT_MS = oldTimeout;
@@ -49,56 +44,47 @@ test('stale ACP admission rebuilds its source before the one configuration retry
     Object.entries(configs).forEach(([id, value]) => catRegistry.register(id, value));
     rmSync(root, { recursive: true, force: true });
   });
-  const create = async () => {
-    const service = await createAcpServiceForConfig({
-      projectRoot: root,
+  const input = {
+    projectRoot: root,
+    config,
+    model: 'fixture-model',
+    acpConfig: {
+      command: process.execPath,
+      startupArgs: [],
+      transport: 'stdio',
       bootstrapRoot: join(root, 'bootstrap'),
-      profileId: catId,
-      config,
-      effectiveModel: 'fixture-model',
-      acpConfig: { command: process.execPath, startupArgs: [], transport: 'stdio' },
-      poolRegistry: pools,
-      log: {
-        info() {},
-        warn(fields) {
-          warnings.push(fields);
-        },
-      },
-    });
-    assert.ok(service);
-    services.push(service);
-    return service;
+    },
   };
-  let current = await create();
-  const originalPool = pools.get(catId);
-  const pinned = scope.pin(current);
+  const create = () => configuredAcpMemberForAdmission(t, input);
+  let current = create();
+  const original = current;
+  const pinned = scope.pin(current.service);
   const capture = (service) =>
     prepareInvocationExecutionBinding(
       { threadStore: null, apiUrl: 'http://127.0.0.1:13004' },
       { catId, threadId: 'fixture-thread', userId: 'owner', service, workingDirectory: root },
     );
   await capture(pinned);
-  const frozenTimeout = originalPool.clientFactory().config.preparedEnv.CLI_TIMEOUT_MS;
   configStore.set('cli.timeoutMs', timeout);
   let refreshed = 0;
   const refresh = async () => {
     refreshed++;
-    current = await create();
+    const previous = current;
+    current = create();
+    current.deferAcquireUntil(previous.retire());
   };
-  const unchanged = await scope.admit(pinned, () => current, capture, undefined, refresh);
+  const unchanged = await scope.admit(pinned, () => current.service, capture, undefined, refresh);
   assert.equal(refreshed, 0, 'an undeclared Host key must not rebuild the service');
   assert.equal(agentServiceGeneration(unchanged.service), agentServiceGeneration(pinned));
-  assert.equal(pools.get(catId), originalPool, 'an unrelated change must keep the compatible pool');
-  assert.equal(originalPool.clientFactory().config.preparedEnv.CLI_TIMEOUT_MS, frozenTimeout);
+  assert.equal(current, original);
+  assert.equal(original.matches(input), true, 'an unrelated change must keep the compatible member');
 
   process.env.KIMI_MODEL_BASE_URL = baseUrl;
-  const admitted = await scope.admit(unchanged.service, () => current, capture, undefined, refresh);
+  const admitted = await scope.admit(unchanged.service, () => current.service, capture, undefined, refresh);
   assert.equal(refreshed, 1, 'a fresh pin of the same stale factory cannot recover admission');
   assert.notEqual(agentServiceGeneration(admitted.service), agentServiceGeneration(pinned));
-  assert.notEqual(pools.get(catId), originalPool, 'the refreshed factory must own the new frozen process plan');
-  assert.equal(pools.get(catId).clientFactory().config.preparedEnv.KIMI_MODEL_BASE_URL, baseUrl);
-  assert.equal(pools.get(catId).clientFactory().config.preparedEnv.CLI_TIMEOUT_MS, timeout);
+  assert.notEqual(current, original);
+  assert.equal(original.matches(input), false);
+  assert.equal(current.matches(input), true, 'fresh admission owns the independent launch source');
   assert.ok(admitted.executionBinding);
-  assert.ok(warnings.some((entry) => entry.changedEnvironmentKeys?.includes('KIMI_MODEL_BASE_URL')));
-  assert.ok(!JSON.stringify(warnings).includes(baseUrl), 'diagnostics must never retain environment values');
 });

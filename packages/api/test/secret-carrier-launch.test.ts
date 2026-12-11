@@ -1,23 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from 'smol-toml';
-import { buildCodexNativeEffectGuardArgs } from '../src/domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { withClaudeSecretHooks } from '../src/domains/cats/services/agents/providers/claude-secret-hook-settings.js';
+import { loadCodexEffectGuard } from './helpers/declared-codex-exec.js';
 
-test('Codex native launch installs both content pre-checks and exposure post checks', () => {
+test('Codex native launch installs both content pre-checks and exposure post checks', async (t) => {
+  const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
   const config = buildCodexNativeEffectGuardArgs().find((arg) => arg.startsWith('hooks=')) ?? '';
   assert.match(config, /secret-native-hook\.mjs/);
   assert.match(config, /PostToolUse/);
   assert.match(config, /PreToolUse/);
 });
 
-test('Claude managed settings retain native content checks when a project supplies settings', () => {
-  const settings = withClaudeSecretHooks('{"hooks":{"PreToolUse":[],"PostToolUse":[]}}');
-  assert.match(settings, /secret-native-hook\.mjs/);
-  assert.match(settings, /PostToolUse/);
-});
-
-test('Codex secret hooks run for native shell, never for an MCP tool', () => {
+test('Codex secret hooks run for native shell, never for an MCP tool', async (t) => {
+  const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
   const args = buildCodexNativeEffectGuardArgs();
   const expression = args.find((arg) => arg.startsWith('hooks='));
   assert.ok(expression);

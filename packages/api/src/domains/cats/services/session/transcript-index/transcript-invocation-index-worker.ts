@@ -2,9 +2,9 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InvocationTrajectorySummary } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import { materializeFilesTouched, type TranscriptFileTouch } from '../file-evidence/transcript-file-touches.js';
 import { normalizeTranscriptEvent } from '../TranscriptEventEnvelope.js';
 import type { TranscriptEvent } from '../TranscriptReader.js';
-import { materializeFilesTouched, type TranscriptFileTouch } from '../transcript-file-touches.js';
 import { projectRequestGenerationEvidence } from './request-generation-evidence.js';
 import { updateCanonicalInvocationIndex } from './transcript-invocation-canonical-index.js';
 import {
@@ -234,7 +234,9 @@ async function readSession(input: SessionIndexInput, query: InvocationIndexReque
 export async function readTranscriptInvocationIndex(request: InvocationIndexRequest): Promise<InvocationIndexResponse> {
   const output = emptyResponse();
   for (const session of request.sessions) {
-    const result = await readSession(session, request.query);
+    const result = request.ephemeralIndex
+      ? await readSessionIndex(session, request.query, false)
+      : await readSession(session, request.query);
     output.total += result.total;
     output.pages.push(...result.pages);
     output.filesTouched.push(...result.filesTouched);

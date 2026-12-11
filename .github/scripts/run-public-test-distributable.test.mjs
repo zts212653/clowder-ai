@@ -351,7 +351,7 @@ print('supervised-command')
     it('acquires and fences a Native profile lease with the actual namespace process identity', () => {
       const ownership = new URL('../../packages/api/src/utils/cli-process-ownership.ts', import.meta.url).href;
       const lease = new URL(
-        '../../packages/api/src/domains/cats/services/agents/providers/agy-native/agy-native-profile-turn.ts',
+        '../../packages/api/src/domains/plugin/declared/agent-adapter/native-profile-lease/acquire.ts',
         import.meta.url,
       ).href;
       const tsxLoader = createRequire(new URL('../../packages/api/package.json', import.meta.url)).resolve('tsx');
@@ -369,7 +369,7 @@ print('supervised-command')
           const os = require('node:os');
           const path = require('node:path');
           const { readUnixProcessSnapshotSync, readUnixProcessSnapshot } = await import(${JSON.stringify(ownership)});
-          const { acquireAgyNativeProfileTurn, AgyNativeProfileBusyError } = await import(${JSON.stringify(lease)});
+          const { acquireNativeProfileTurnAsync } = await import(${JSON.stringify(lease)});
           const identity = readUnixProcessSnapshotSync({pids:[process.pid]})?.get(process.pid);
           console.log('namespace identity=' + JSON.stringify(identity));
           assert.ok(identity?.startedAt);
@@ -378,10 +378,12 @@ print('supervised-command')
           const home = fs.mkdtempSync(path.join(os.tmpdir(),'native-lease-namespace-'));
           process.env.CAT_CAFE_DATA_DIR = home;
           try {
-            const release = acquireAgyNativeProfileTurn(home, 'namespace-owned-turn');
-            try { assert.throws(() => acquireAgyNativeProfileTurn(home, 'other-turn'), AgyNativeProfileBusyError); }
-            finally { release(); }
-            acquireAgyNativeProfileTurn(home, 'successor-turn')();
+            const layout = { runDirectory: '.runs', runMarker: { prefix: '--profile=', path: 'profile' }, orphanCredentialDirectory: ['credentials'] };
+            const release = await acquireNativeProfileTurnAsync(home, layout, 'namespace-owned-turn');
+            try { await assert.rejects(acquireNativeProfileTurnAsync(home, layout, 'other-turn'), /Another native turn/); }
+            finally { await release(); }
+            const successor = await acquireNativeProfileTurnAsync(home, layout, 'successor-turn');
+            await successor();
           } finally { fs.rmSync(home, {recursive:true,force:true}); }
         })().catch(error => { console.error(error); process.exitCode = 2; });
       `,

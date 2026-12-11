@@ -11,6 +11,7 @@ import {
   readMemberClientSettings,
   readMemberRuntimeModels,
   readMemberSettings,
+  readQuickStartRoleModels,
   removeMember,
   runMemberProviderSetup,
   saveMember,
@@ -141,6 +142,10 @@ it('projects actual strategy capability and native launch choices without turnin
   const adapter = 'plugin:official.agent-dsh/dsh';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref: adapter, available: true, clientId: 'acp', carriers: ['acp'] }] }],
+      });
     if (path === '/api/config/session-strategy')
       return Response.json({
         cats: [
@@ -400,36 +405,34 @@ it('uses native readiness and preserves the original create body and idempotency
     if (path === '/api/cats') return Response.json({ cats: [] });
     throw new Error(String(path));
   });
-  const {
-    candidates: partners,
-    readiness,
-    partialFailures,
-  } = await detectNativeMembers('journey-member-settings', true);
+  const { detectedRuntimes, roleSlots, readiness, partialFailures } = await detectNativeMembers(
+    'journey-member-settings',
+    true,
+  );
   expect(readiness).toEqual({ state: 'ready' });
   expect(partialFailures).toEqual(['broken']);
   expect(apiFetch).toHaveBeenCalledWith(
     '/api/agent-access/v1/detect',
     expect.objectContaining({ method: 'POST', body: '{"refresh":true}' }),
   );
-  expect(partners.find((partner) => partner.runtime.id === 'claude')).toMatchObject({
-    selected: false,
-    selectable: false,
-  });
-  const partner = partners.find((candidate) => candidate.runtime.id === 'codex')!;
+  expect(detectedRuntimes.find((runtime) => runtime.id === 'claude')).toMatchObject({ selectable: false });
+  const partner = roleSlots.find((slot) => slot.runtime?.id === 'codex')!;
   expect(partner.selectable).toBe(true);
   expect(partner.form.accountRef).toBe('');
+  partner.serviceTier = 'fast';
   await expect(createNativeMember(partner, 'journey-member-settings')).rejects.toThrow('reply uncertain');
   expect(await createNativeMember(partner, 'journey-member-settings')).toMatchObject({ id: 'native-codex' });
   const calls = vi.mocked(apiFetch).mock.calls.filter(([url, init]) => url === '/api/cats' && init?.method === 'POST');
   expect(calls[1]).toEqual(calls[0]);
   expect(calls[1][2]).toEqual({ mutationTimeoutMs: 90_000 });
   expect(calls[1][1]?.headers).toMatchObject({
-    'Idempotency-Key': `onboarding:journey-member-settings:cat:${partner.creationRequestKey}`,
+    'Idempotency-Key': `onboarding:journey-member-settings:role:${partner.creationRequestKey}`,
   });
   expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({
     configurationSource: 'native_tool',
     clientId: 'openai',
     defaultModel: '',
+    cli: { serviceTier: 'fast' },
   });
   expect(JSON.parse(String(calls[1][1]?.body)).accountRef).toBeUndefined();
   expect(refreshCatsNow).toHaveBeenCalledOnce();
@@ -440,18 +443,21 @@ it('keeps readiness distinct from a successful empty probe and skips context IO 
     .mockResolvedValueOnce(Response.json({ readiness: { state: 'disabled', action: 'enable' }, candidates: [] }))
     .mockResolvedValueOnce(Response.json({ readiness: { state: 'ready' }, candidates: [{ id: 'bad' }] }))
     .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }));
-  await expect(detectNativeMembers('journey', false)).resolves.toEqual({
+  await expect(detectNativeMembers('journey', false)).resolves.toMatchObject({
     readiness: { state: 'disabled', action: 'enable' },
-    candidates: [],
+    roleSlots: [],
+    detectedRuntimes: [],
     partialFailures: [],
   });
   await expect(detectNativeMembers('journey', true)).resolves.toMatchObject({
     readiness: { state: 'failed', action: 'retry', reason: 'Invalid Agent Access detection response' },
-    candidates: [],
+    roleSlots: [],
+    detectedRuntimes: [],
   });
   await expect(detectNativeMembers('journey', true)).resolves.toMatchObject({
     readiness: { state: 'failed', action: 'retry', reason: 'HTTP 503' },
-    candidates: [],
+    roleSlots: [],
+    detectedRuntimes: [],
   });
   expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual(Array(3).fill('/api/agent-access/v1/detect'));
 });
@@ -532,35 +538,172 @@ it('derives account options from real account families and exposes only actual c
   expect(data.clients.find((client) => client.id === 'acp')?.acpMaxDefault).toBe(20);
 });
 
+it('projects loaded adapters as new choices and keeps legacy clients available for existing members only', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const active = 'plugin:fixture.native/cli';
+  const inactive = 'plugin:fixture.disabled/cli';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/clients')
+      return Response.json({
+        windowsPluginOnlyRouting: true,
+        clients: [
+          { id: 'openai', label: 'Saved Codex' },
+          { id: 'kimi', label: 'Inactive directory client' },
+        ],
+      });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [
+          {
+            clients: [
+              { ref: active, name: 'Native fixture', available: true, clientId: 'new-native', carriers: ['cli'] },
+            ],
+          },
+          {
+            clients: [
+              { ref: inactive, name: 'Retired fixture', available: false, clientId: 'kimi', carriers: ['cli'] },
+            ],
+          },
+        ],
+      });
+    return base(path, init);
+  });
+  const result = await readMemberSettings();
+  expect(
+    result.clients.map(({ id, label, carriers, historicalOnly }) => ({ id, label, carriers, historicalOnly })),
+  ).toEqual([
+    { id: 'new-native', label: 'Native fixture', carriers: [['cli', 'CLI']], historicalOnly: false },
+    { id: 'openai', label: 'Saved Codex', carriers: [], historicalOnly: true },
+  ]);
+});
+
+it('uses declared transport, model and effort options and disables Fast when that model does not support it', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:sample.runner/example';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [{ id: ref, label: 'Sample', clientId: 'acp', installed: true, models: [] }],
+      });
+    if (path === '/api/agent-providers/models')
+      return Response.json({
+        status: 'live',
+        defaultModel: 'ready',
+        models: [
+          {
+            value: 'ready',
+            label: 'Ready',
+            serviceTiers: ['standard', 'fast'],
+            efforts: [{ value: 'high', label: 'High' }],
+          },
+          { value: 'other', label: 'Other', serviceTiers: ['standard'] },
+        ],
+      });
+    return read(path, init);
+  });
+  const { roleSlots, detectedRuntimes } = await detectNativeMembers('journey', false);
+  const runtime = {
+    ...detectedRuntimes[0]!,
+    capabilities: { carriers: ['acp' as const, 'cli' as const], serviceTiers: ['standard' as const, 'fast' as const] },
+    configuredModel: 'ready',
+  };
+  const current = await readQuickStartRoleModels(JSON.stringify({ slot: roleSlots[0], runtime, carrier: 'cli' }));
+  expect(current.slot.form).toMatchObject({ carrier: 'cli', defaultModel: '', cliEffort: '' });
+  expect(current.capabilities.defaultModelLabel).toBe('ready');
+  expect(current.capabilities.speed?.options.map(({ value }) => value)).toContain('fast');
+  const switched = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: { ...current.slot, serviceTier: 'fast' },
+      runtime,
+      model: 'other',
+    }),
+  );
+  expect(switched.slot.serviceTier).toBeUndefined();
+  expect(switched.capabilities.speed?.fastDisabledReason).toBe(true);
+  expect(switched.capabilities.effortOptions).toBeNull();
+  expect(switched.slot.form.defaultModel).toBe('other');
+});
+
+it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:sample.runner/example';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [{ id: ref, label: 'Sample', clientId: 'acp', installed: true, models: [] }],
+      });
+    if (path === '/api/agent-providers/models')
+      return Response.json({
+        status: 'live',
+        defaultModel: 'default',
+        serviceTiers: ['standard', 'fast'],
+        models: [{ value: 'default', label: 'Default', serviceTiers: ['standard'] }],
+      });
+    return read(path, init);
+  });
+  const { roleSlots, detectedRuntimes } = await detectNativeMembers('journey', false);
+  const runtime = {
+    ...detectedRuntimes[0]!,
+    nativeReady: true,
+    capabilities: { carriers: ['acp' as const, 'cli' as const], serviceTiers: ['standard' as const] },
+    accounts: [{ id: 'managed', label: 'Managed', models: [], requiresModel: false }],
+  };
+  const custom = await readQuickStartRoleModels(
+    JSON.stringify({ slot: roleSlots[0], runtime, carrier: 'cli', model: 'custom-model', customModel: true }),
+  );
+  expect(custom.capabilities.speed?.options.map(({ value }) => value)).toContain('fast');
+  expect(custom.capabilities.speed?.fastDisabledReason).toBe(false);
+
+  const managed = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: {
+        ...custom.slot,
+        form: { ...custom.slot.form, accountRef: 'managed' },
+        serviceTier: 'fast',
+      },
+      runtime,
+      carrier: 'cli',
+      accountRef: 'managed',
+    }),
+  );
+  expect(managed.capabilities.speed).toBeUndefined();
+  expect(managed.slot.serviceTier).toBeUndefined();
+});
+
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {
   const read = vi.mocked(apiFetch).getMockImplementation()!;
-  vi.mocked(apiFetch).mockImplementation(async (path, init) =>
-    path === '/api/agent-access/v1/detect'
-      ? Response.json({
-          readiness: { state: 'ready' },
-          candidates: [
-            {
-              id: 'agy-native',
-              label: 'AGY Native',
-              clientId: 'google',
-              agyCarrier: 'native',
-              installed: true,
-              models: [],
-              readiness: { status: 'unknown', checkedAt: 1 },
-            },
-          ],
-        })
-      : path === '/api/cats' && !init?.method
-        ? Response.json({ cats: [] })
-        : read(path, init),
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [
+          {
+            id: 'agy-native',
+            label: 'AGY Native',
+            clientId: 'google',
+            agyCarrier: 'native',
+            installed: true,
+            models: [],
+            requiresSetup: false,
+            requiresExplicitModel: true,
+            capabilities: { effortOptions: [{ value: 'high', label: 'High' }] },
+          },
+        ],
+      });
+    return read(path, init);
+  });
+  const { roleSlots, detectedRuntimes } = await detectNativeMembers('journey', false);
+  const { slot } = await readQuickStartRoleModels(
+    JSON.stringify({ slot: roleSlots[0], runtime: detectedRuntimes[0], model: 'gemini-native' }),
   );
-  const { candidates: partners } = await detectNativeMembers('journey', false),
-    partner = partners[0];
-  expect(partner.selectable).toBe(true);
-  expect(partner.form.defaultModel).toBe('');
-  partner.form.defaultModel = 'gemini-native';
-  partner.form.cliEffort = 'high';
-  await createNativeMember(partner, 'journey');
+  expect(slot.selectable).toBe(true);
+  slot.form.cliEffort = 'high';
+  await createNativeMember(slot, 'journey');
   expect(writes.at(-1)?.body).toMatchObject({
     defaultModel: 'gemini-native',
     cli: { effort: 'high' },
@@ -914,9 +1057,12 @@ it.each([
   ['plugin:acme/agent', 'acp'],
 ])('projects and saves the exact plugin runtime %s as %s', async (ref, clientId) => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const declared = clientId === 'opencode' ? { clientId, carriers: ['acp'], isFirstParty: true } : {};
   vi.mocked(apiFetch).mockImplementation((path, init) =>
     path === '/api/agent-providers'
-      ? Promise.resolve(Response.json({ libraries: [{ clients: [{ ref, name: 'Plugin client', available: true }] }] }))
+      ? Promise.resolve(
+          Response.json({ libraries: [{ clients: [{ ref, name: 'Plugin client', available: true, ...declared }] }] }),
+        )
       : base(path, init),
   );
 
@@ -1260,4 +1406,56 @@ it.each([
     acp: { command: 'plugin-agent', startupArgs: [] },
   });
   expect(initialState(saved)).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
+});
+
+it('distributes native and required account models and preserves a manual model selection', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const candidate = {
+    id: 'plugin:sample.runner/example',
+    label: 'Sample',
+    clientId: 'acp',
+    installed: true,
+    requiresSetup: false,
+    configuredModel: 'local',
+    models: [],
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (path === '/api/agent-providers/models') {
+      const { accountRef } = JSON.parse(String(init?.body));
+      const values = accountRef ? [] : ['other', 'local', 'third'];
+      return Response.json({ status: 'live', models: values.map((value) => ({ value, label: value })) });
+    }
+    return read(path, init);
+  });
+  const {
+    roleSlots,
+    detectedRuntimes: [runtime],
+  } = await detectNativeMembers('journey', false);
+  const chosen = await Promise.all(
+    roleSlots.slice(0, 3).map((slot) => readQuickStartRoleModels(JSON.stringify({ slot, runtime }))),
+  );
+  expect(chosen.map(({ slot }) => slot.form.defaultModel)).toEqual(['', 'other', 'third']);
+  const manual = await readQuickStartRoleModels(JSON.stringify({ slot: chosen[1].slot, runtime, model: '' }));
+  expect(manual.slot.form.defaultModel).toBe('');
+
+  const managed = {
+    ...runtime,
+    nativeReady: false,
+    accounts: [{ id: 'gateway', label: 'Gateway', models: ['a', 'b'], requiresModel: true }],
+  };
+  const configured = await Promise.all(
+    roleSlots
+      .slice(0, 3)
+      .map((slot) =>
+        readQuickStartRoleModels(JSON.stringify({ slot: { ...slot, selected: false }, runtime: managed })),
+      ),
+  );
+  expect(configured.map(({ slot }) => [slot.form.defaultModel, slot.selected, slot.selectable])).toEqual([
+    ['a', true, true],
+    ['b', true, true],
+    ['a', true, true],
+  ]);
 });

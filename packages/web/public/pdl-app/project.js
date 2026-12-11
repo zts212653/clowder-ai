@@ -240,6 +240,8 @@ function bindProject() {
     },
     set: function (value) {
       if (value == null) {
+        if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
+          S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
         return;
       }
@@ -437,6 +439,11 @@ function bindProject() {
       S.lang = value === 'en' ? 'en' : 'zh';
       CS.lang = S.lang;
       store.set('lang', S.lang);
+      if (typeof pdlThemeRelocalize === 'function') {
+        pdlThemeRelocalize();
+        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+      }
     }
     if (key === 'record') {
       S.sys.record = value;
@@ -1561,7 +1568,8 @@ function bindProject() {
       return Promise.resolve(true);
     }
     return chatAction('fileOpen', data).then(function (result) {
-      if (result !== false) {
+      if (result !== false && (!d.allowOpen || d.allowOpen())) {
+        if (d.renderHtml) S.ws.fileMode = 'render';
         rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
         render(true);
         return true;

@@ -148,7 +148,7 @@ test('separate processes cannot commit two successors for the same owner/Task', 
       fileURLToPath(new URL('../helpers/development-return-race-worker.mjs', import.meta.url)),
       [path, JSON.stringify({ state, definition })],
       {
-        execArgv: ['--import', fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))],
+        execArgv: ['--import', new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url).href],
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       },
     );

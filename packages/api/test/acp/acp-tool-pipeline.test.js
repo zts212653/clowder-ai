@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import { parseRecallMetaFromText } from '@cat-cafe/shared';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpStreamIdleError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { toStoredToolEvent } from '../../dist/domains/cats/services/agents/routing/route-helpers.js';
 import { TranscriptWriter } from '../../dist/domains/cats/services/session/TranscriptWriter.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 it('passes DSH tool facts through the actual service, UI history projection, and transcript storage', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'acp-tool-pipeline-'));
@@ -16,7 +16,6 @@ it('passes DSH tool facts through the actual service, UI history projection, and
     { type: 'content', content: { type: 'text', text: 'fixture error '.repeat(160) } },
     { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'raw-fixture-bytes' } },
   ];
-  let released = 0;
   const client = {
     recentCapacitySignal: null,
     onCapacity() {},
@@ -49,25 +48,13 @@ it('passes DSH tool facts through the actual service, UI history projection, and
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixture done.' } },
       };
+      return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: 'dsh',
-    providerName: 'dsh',
-    modelName: 'fixture-profile',
+  const service = scriptedAcpMember({
+    config: { id: 'dsh', clientId: 'acp', defaultModel: 'fixture-profile', mcpSupport: false },
+    client,
     projectRoot: dataDir,
-    poolKey: { projectPath: dataDir, providerProfile: 'fixture' },
-    pool: {
-      async acquire() {
-        return {
-          client,
-          release() {
-            released++;
-          },
-        };
-      },
-    },
-    mcpSupport: false,
   });
   const outputs = [];
   for await (const msg of service.invoke('Deterministic transport fixture')) outputs.push(msg);
@@ -75,7 +62,7 @@ it('passes DSH tool facts through the actual service, UI history projection, and
     outputs.some((msg) => msg.type === 'error'),
     false,
   );
-  assert.equal(released, 1);
+  assert.equal(service.getMetrics().activeLeaseCount, 0);
   const use = outputs.find((msg) => msg.type === 'tool_use');
   const result = outputs.find((msg) => msg.type === 'tool_result');
   assert.equal(use.toolUseId, 'fixture-call');
@@ -136,18 +123,10 @@ for (const terminal of ['timeout', 'cancelled', 'unobserved']) {
         return 'end_turn';
       },
     };
-    const service = new AcpAgentService({
-      catId: 'dsh',
-      providerName: 'dsh',
-      modelName: 'fixture-profile',
+    const service = scriptedAcpMember({
+      config: { id: 'dsh', clientId: 'acp', defaultModel: 'fixture-profile', mcpSupport: false },
+      client,
       projectRoot: process.cwd(),
-      poolKey: { projectPath: process.cwd(), providerProfile: 'recall-fixture' },
-      pool: {
-        async acquire() {
-          return { client, release() {} };
-        },
-      },
-      mcpSupport: false,
     });
     const output = await Array.fromAsync(service.invoke('Deterministic recall transport fixture'));
     const inputUpdates = output.filter((message) => message.type === 'recall_input_update');

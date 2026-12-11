@@ -176,15 +176,13 @@ jobs:
           --test --test-concurrency=2
           test/plugin-member-runtime.test.ts
           test/scoped-member-invocation.test.ts
-          test/native-member-frozen-l0.test.js
-          test/claude-scoped-native.test.ts
-          test/claude-sdk-scoped-native.test.ts
-          test/kimi-scoped-native.test.ts
+          test/acp/native-member-frozen-l0.test.js
+          test/acp/kimi-native-member-account.test.ts
           test/plugin-member-router.test.ts
           test/plugin-member-execution.test.ts
           test/plugin-member-settlement-recovery.test.ts
-          test/plugin-member-root-codex.test.ts
-          test/codex-plugin-native-launch.test.js
+          test/plugin-member-root.test.ts
+          test/domains/plugin/plugin-agent-codex-app-server-transport.test.js
       - name: Owner-confirmed plugin feedback and private-context suppression
         if: needs.changes.outputs.run_api_build == 'true'
         run: pnpm --filter @cat-cafe/api test:plugin-feedback
@@ -194,7 +192,7 @@ jobs:
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1 --env DEFAULT_OWNER_USER_ID=owner
           node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-concurrency=2
-          test/mind-pr1762-review.test.js
+          test/domains/session-import/mind-pr1762-review.test.js
           test/host-execution-boundary.test.js
           test/agent-session-contract/persisted-execution-boundary.test.js
           test/agent-session-contract/late-execution-boundary.test.js
@@ -204,8 +202,11 @@ jobs:
           pnpm --filter @cat-cafe/api exec node scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-concurrency=2
-          test/f322-import-route.test.ts
-          test/f322-recent-sessions.test.ts
+          test/domains/session-import/f322-import-route.test.ts
+          test/domains/session-import/f322-open-code-route.test.ts
+          test/domains/session-import/f322-recent-sessions.test.ts
+          test/domains/session-import/f322-session-human-prompt.test.ts
+          test/routes/local-session-adapter-access.test.ts
           test/plugin-ui-resource.test.ts
       - name: Provider EOF preserves lifecycle fences
         if: needs.changes.outputs.run_api_build == 'true'
@@ -236,12 +237,12 @@ jobs:
       - name: Audit diagnostics respect explicit paths
         if: needs.changes.outputs.run_api_build == 'true'
         run: node --test scripts/logs-health-audit.test.mjs
-      - name: Plugin native auth link diagnostic
+      - name: Plugin native account isolation
         if: needs.changes.outputs.run_api_build == 'true'
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
-          test/f320-plugin-account.test.ts
+          node --import tsx --test --test-timeout=60000
+          test/f320-api-auth-consumers.test.ts
       - name: Native PR and Issue tracking source fence (original candidate bytes)
         if: needs.changes.outputs.run_api_build == 'true'
         shell: bash

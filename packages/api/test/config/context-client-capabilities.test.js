@@ -12,7 +12,7 @@ const { resolveAuthoritativeContextUsage } = await import(
 const { resolveContextLifecycleSupport, resolveSessionExecutionStatus } = await import(
   '../../dist/domains/cats/services/agents/context-lifecycle-capability.js'
 );
-const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
+const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 
 const baseCapability = {
   provider: 'test',
@@ -214,64 +214,16 @@ describe('#1208 concrete Client/carrier capability matrix', () => {
     assert.equal(capability.observesCompression, false);
   });
 
-  const call = (Service, state = {}) => Service.prototype.contextCapability.call(state);
-  const rows = [
-    [
-      'generic/acp-before-usage',
-      call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: false }),
-      'conditional',
-      true,
-      false,
-      false,
-      false,
-    ],
-    [
-      'generic/acp-after-usage',
-      call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: true }),
-      'available',
-      true,
-      false,
-      false,
-      false,
-    ],
-    [
-      'kimi/acp-after-usage',
-      call(AcpAgentService, { providerName: 'kimi', observedUsageUpdate: true }),
-      'available',
-      true,
-      true,
-      false,
-      false,
-    ],
-    [
-      'opencode/acp-after-usage',
-      call(AcpAgentService, { providerName: 'opencode', observedUsageUpdate: true }),
-      'available',
-      true,
-      true,
-      false,
-      false,
-    ],
-  ];
-
-  for (const [
-    name,
-    capability,
-    usageTelemetry,
-    authoritativeUsage,
-    nativeWindowControl,
-    nativeCompressionControl,
-    observesCompression,
-  ] of rows) {
-    it(name, () => {
-      assert.equal(capability.usageTelemetry, usageTelemetry);
-      assert.equal(capability.authoritativeUsage, authoritativeUsage);
-      assert.equal(capability.nativeWindowControl, nativeWindowControl);
-      assert.equal(capability.nativeCompressionControl, nativeCompressionControl);
-      assert.equal(capability.observesCompression, observesCompression);
-      assert.ok(capability.provider);
-      assert.ok(capability.carrier);
-      assert.ok(capability.reason);
+  it('generic ACP reports conditional authority before an actual usage event', () => {
+    const { contextCapability } = scriptedAcpMember({
+      projectRoot: '/tmp',
+      config: { id: 'fixture', clientId: 'acp', defaultModel: '', mcpSupport: false },
     });
-  }
+    const actual = contextCapability();
+    assert.equal(actual.usageTelemetry, 'conditional');
+    assert.equal(actual.authoritativeUsage, true);
+    assert.equal(actual.nativeWindowControl, false);
+    assert.equal(actual.nativeCompressionControl, false);
+    assert.equal(actual.observesCompression, false);
+  });
 });

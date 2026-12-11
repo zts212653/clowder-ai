@@ -196,7 +196,10 @@ test('list rejects malformed cursors and unknown options before consulting the s
   ]) {
     await assert.rejects(() => f.host.list({ before }), /before/);
   }
-  await assert.rejects(() => f.host.list({ ownerUserId: 'other' }), /options/);
+  await assert.rejects(() => f.host.list({ ownerUserId: 'other' }), {
+    name: 'TypeError',
+    message: 'Unsupported thread list option',
+  });
 });
 
 test('history uses owner visibility, chronological order and a strict bounded safe projection', async () => {

@@ -4,14 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations, SCHEMA_V5, SCHEMA_V8_DYNAMIC_TASKS } from '../../dist/domains/memory/schema.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import {
+  legacyDynamicTasksSchema,
+  legacyRunLedgerSchema,
+  migrateSchedulerFixture,
+  rejectSchemaCommit,
+} from '../helpers/scheduler-migration-fixture.js';
 import { installV43CueLedgerSchemaFixture } from '../helpers/v43-memory-cue-ledger-fixture.js';
 
 function legacyDatabase(path = ':memory:') {
   const db = new Database(path);
-  db.exec(SCHEMA_V5);
-  db.exec(SCHEMA_V8_DYNAMIC_TASKS);
+  db.exec(legacyRunLedgerSchema);
+  db.exec(legacyDynamicTasksSchema);
   installV43CueLedgerSchemaFixture(db);
   db.exec('ALTER TABLE dynamic_task_defs ADD COLUMN entrusted_work_reevaluation_json TEXT');
   db.exec('ALTER TABLE dynamic_task_defs ADD COLUMN owner_auth_provenance TEXT');
@@ -44,7 +49,7 @@ test('schedule counters do not rescan retained run history on a read', (t) => {
   const queries = [];
   const db = new Database(':memory:', { verbose: (sql) => queries.push(sql) });
   t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   db.transaction(() => {
     for (let i = 0; i < 2000; i += 1) insert(db, 'busy-poller', i % 2 ? 'RUN_DELIVERED' : 'SKIP_NO_SIGNAL');
   })();
@@ -61,9 +66,12 @@ test('schedule counters do not rescan retained run history on a read', (t) => {
 
 test('V45 backfills legacy history atomically and repeated startup preserves exact rows and counters', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-ledger-stats-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = join(root, 'scheduler.sqlite');
   let db = legacyDatabase(path);
+  t.after(() => {
+    if (db.open) db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
   const outcomes = [
     'RUN_DELIVERED',
     'RUN_FAILED',
@@ -74,31 +82,48 @@ test('V45 backfills legacy history atomically and repeated startup preserves exa
   ];
   for (const outcome of outcomes) insert(db, 'poller', outcome);
   insert(db, 'second-task', 'RUN_DELIVERED');
-  const before = db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all();
-  applyMigrations(db);
+  const before = db
+    .prepare(
+      'SELECT id, task_id, subject_key, outcome, signal_summary, duration_ms, started_at FROM task_run_ledger ORDER BY id',
+    )
+    .all();
+  migrateSchedulerFixture(db);
   const expected = { total: 6, delivered: 1, failed: 1, skipped: 3 };
   assert.deepEqual(new RunLedger(db).stats('poller'), expected);
-  assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all(), before);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT id, task_id, subject_key, outcome, signal_summary, duration_ms, started_at FROM task_run_ledger ORDER BY id',
+      )
+      .all(),
+    before,
+  );
   db.close();
 
   db = new Database(path);
-  t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   assert.deepEqual(new RunLedger(db).stats('poller'), expected);
-  assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all(), before);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_version WHERE version = 45').get().count, 1);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT id, task_id, subject_key, outcome, signal_summary, duration_ms, started_at FROM task_run_ledger ORDER BY id',
+      )
+      .all(),
+    before,
+  );
+  assert.equal(db.pragma('user_version', { simple: true }), 1);
 });
 
 test('old SQL writers, transaction rollback, corrections and a second connection keep counters exact', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-ledger-concurrent-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = join(root, 'scheduler.sqlite');
   const writer = legacyDatabase(path);
-  applyMigrations(writer);
+  migrateSchedulerFixture(writer);
   const reader = new Database(path);
   t.after(() => {
     reader.close();
     writer.close();
+    rmSync(root, { recursive: true, force: true });
   });
   const ledger = new RunLedger(reader);
   const rowId = insert(writer, 'first', 'RUN_DELIVERED');
@@ -127,14 +152,13 @@ test('a failed V45 migration leaves history, version and schema intact before re
   insert(db, 'retained', 'RUN_DELIVERED');
   const before = db.prepare('SELECT * FROM task_run_ledger').all();
   const beforeSchema = db.prepare('SELECT name FROM sqlite_master ORDER BY name').all();
-  db.exec(`CREATE TRIGGER reject_v45 BEFORE INSERT ON schema_version WHEN NEW.version = 45
-    BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END`);
-  assert.throws(() => applyMigrations(db), /injected migration failure/);
+  const restoreSchemaCommit = rejectSchemaCommit(db, 'injected migration failure');
+  assert.throws(() => migrateSchedulerFixture(db), /injected migration failure/);
   assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger').all(), before);
-  assert.equal(db.prepare('SELECT MAX(version) AS version FROM schema_version').get().version, 44);
-  db.exec('DROP TRIGGER reject_v45');
+  assert.equal(db.pragma('user_version', { simple: true }), 0);
+  restoreSchemaCommit();
   assert.deepEqual(db.prepare('SELECT name FROM sqlite_master ORDER BY name').all(), beforeSchema);
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   assert.deepEqual(new RunLedger(db).stats('retained'), { total: 1, delivered: 1, failed: 0, skipped: 0 });
 });
 
@@ -142,14 +166,25 @@ test('a rewound V45 marker rebuilds existing counters without double counts or p
   const db = legacyDatabase();
   t.after(() => db.close());
   insert(db, 'retained', 'RUN_DELIVERED');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   insert(db, 'retained', 'RUN_FAILED');
-  const before = db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all();
+  const before = db
+    .prepare(
+      'SELECT id, task_id, subject_key, outcome, signal_summary, duration_ms, started_at FROM task_run_ledger ORDER BY id',
+    )
+    .all();
   db.exec(`INSERT INTO task_run_stats VALUES ('stale-projection', 1, 1, 0, 0);
-    DELETE FROM schema_version WHERE version >= 45;`);
-  applyMigrations(db);
+    PRAGMA user_version = 0;`);
+  migrateSchedulerFixture(db);
   const ledger = new RunLedger(db);
   assert.deepEqual(ledger.stats('retained'), canonicalStats(db, 'retained'));
   assert.deepEqual(ledger.stats('stale-projection'), { total: 0, delivered: 0, failed: 0, skipped: 0 });
-  assert.deepEqual(db.prepare('SELECT * FROM task_run_ledger ORDER BY id').all(), before);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT id, task_id, subject_key, outcome, signal_summary, duration_ms, started_at FROM task_run_ledger ORDER BY id',
+      )
+      .all(),
+    before,
+  );
 });

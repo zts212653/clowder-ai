@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { relationshipPrimerRelativePath } from '@cat-cafe/shared/profile-contract';
 import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
 
 const { bootstrapCatCatalog, resolveCatCatalogPath, writeCatCatalog } = await import(
@@ -13,7 +14,6 @@ const { createRuntimeCat, deleteRuntimeCat, readRuntimeCatCatalog, updateRuntime
   '../dist/config/runtime-cat-catalog.js'
 );
 const { resolveCatGitAuthorName } = await import('../dist/config/cat-git-identity.js');
-const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
 const { getAcpConfig, getRoster, loadResolvedCatConfig, toAllCatConfigs, _resetCachedConfig } = await import(
   '../dist/config/cat-config-loader.js'
 );
@@ -948,11 +948,7 @@ describe('cat-catalog-store', () => {
       cli: { command: 'claude', outputFormat: 'stream-json' },
     });
     const before = toAllCatConfigs(readRuntimeCatCatalog(projectRoot)).opus55;
-    const beforeProfiles = new FileProfileRepository({
-      dataDir: projectRoot,
-      relationshipKeyForCat: () => before.relationshipKey,
-    });
-    const beforePrimer = beforeProfiles.primerPath(beforeProfiles.scope('default-user', 'opus55'));
+    const beforePrimer = relationshipPrimerRelativePath(before.relationshipKey);
 
     updateRuntimeCat(projectRoot, 'opus55', { breedId: 'ragdoll' });
 
@@ -989,16 +985,8 @@ describe('cat-catalog-store', () => {
       before.relationshipKey,
       'breed migration must not collapse relationship identity',
     );
-    const afterProfiles = new FileProfileRepository({
-      dataDir: projectRoot,
-      relationshipKeyForCat: () => after.relationshipKey,
-    });
-    assert.equal(afterProfiles.primerPath(afterProfiles.scope('default-user', 'opus55')), beforePrimer);
-    assert.equal(
-      afterProfiles.scopeForPinnedPrimerTarget('default-user', 'opus55', 'relationship/opus55-primer.md')
-        .relationshipKey,
-      'opus55',
-    );
+    assert.equal(relationshipPrimerRelativePath(after.relationshipKey), beforePrimer);
+    assert.equal(beforePrimer, 'relationship/opus55-primer.md');
     assert.equal(resolveCatGitAuthorName('opus55', after.breedId, after.defaultModel), 'Ragdoll-Opus-5.5');
     assert.equal(toAllCatConfigs(catalog).opus.name, '布偶猫');
   });

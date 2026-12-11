@@ -2,8 +2,8 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type CatCarrier, catRegistry } from '@cat-cafe/shared';
+import { kimiNativeMemberPreparation } from '../src/config/native-accounts/kimi-member-preparation.js';
 import { sessionCacheRuntimeKey } from '../src/domains/cats/services/session/cache/session-cache-runtime.js';
-import { kimiNativeMemberPreparation } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { resolveRuntimeMemberSessionRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
 test('official catalog bindings and persisted carrier aliases share canonical cache keys', () => {

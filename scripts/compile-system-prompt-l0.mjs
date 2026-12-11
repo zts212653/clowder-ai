@@ -85,7 +85,9 @@ async function captureDiagnosticL0(options) {
   const dataDir = resolve(process.env.CAT_CAFE_DATA_DIR ?? resolve(homedir(), '.cat-cafe'));
   return captureFrozenL0Input({
     ...content,
-    profileDir: options.profileDir ?? resolve(dataDir, ...profileUserRelativePath(DEFAULT_PROFILE_USER_ID).split('/')),
+    profileDir: options.withoutProfile
+      ? undefined
+      : (options.profileDir ?? resolve(dataDir, ...profileUserRelativePath(DEFAULT_PROFILE_USER_ID).split('/'))),
     governanceText: loadCompiledGovernanceL0Sync(REPO_ROOT).content,
   });
 }
@@ -134,6 +136,7 @@ if (isCliEntrypoint(import.meta.url, process.argv[1])) {
     snapshot = await captureDiagnosticL0({
       catId,
       profileDir: value('--profile-dir'),
+      withoutProfile: args.includes('--without-profile'),
       projection,
       runtimeModel: value('--runtime-model'),
     });

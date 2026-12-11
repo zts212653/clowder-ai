@@ -1,56 +1,96 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { SqliteEvidenceStore } from '../src/domains/memory/SqliteEvidenceStore.js';
+import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
 
 async function setup() {
-  const evidence = new SqliteEvidenceStore(':memory:');
-  await evidence.initialize();
-  await evidence.upsert([
-    {
-      anchor: 'public-feature',
-      kind: 'feature',
-      status: 'active',
-      title: '真实文档',
-      updatedAt: '2026-09-01',
-      authority: 'constitutional',
-    },
-  ]);
-  const db = evidence.getDb();
-  const manifest = {
-    id: 'project:public',
-    kind: 'project',
-    displayName: '公共资料库',
-    sensitivity: 'public',
-    root: '/secret/path',
-    status: 'active',
-  };
   const app = Fastify();
+  const maintenanceCalls: unknown[] = [];
+  let maintenanceEnabled = true;
   app.addHook('preHandler', async (request) => {
     request.sessionUserId = request.headers['x-test-session'] as string | undefined;
   });
   await app.register(memoryPageReadRoutes, {
     ownerUserId: 'owner',
-    catalog: { list: () => [manifest] },
-    stores: new Map([[manifest.id, evidence]]),
-    evidenceDb: db,
-    markerQueue: {
-      list: async () => [
-        { id: 'm1', content: '教训内容', source: 'private raw ref', status: 'approved', createdAt: '2026-10-01' },
-        {
-          id: 'm2',
-          content: '外人私有内容',
-          source: 'other',
-          status: 'captured',
-          createdAt: '2026-10-01',
-          sourceCollectionId: 'private:other',
+    readLibrary: libraryReadProvider(
+      {
+        async attempt(command, caller) {
+          assert.equal(caller.userId, 'owner');
+          await caller.assertCurrent();
+          if (command.operation === 'library.page_overview') {
+            return {
+              status: 'returned',
+              value: {
+                collections: [
+                  {
+                    id: 'project:public',
+                    name: '公共资料库',
+                    kind: 'project',
+                    visibility: 'public',
+                    status: 'active',
+                    readStatus: 'ready',
+                    docCount: 1,
+                    lastDocumentUpdatedAt: '2026-09-01',
+                  },
+                ],
+                defaultTargetCollectionId: 'project:public',
+              },
+            };
+          }
+          assert.equal(command.operation, 'library.feed');
+          return {
+            status: 'returned',
+            value: {
+              pending: [],
+              processed: [
+                {
+                  id: 'm1',
+                  content: '教训内容',
+                  kind: 'lesson',
+                  createdAt: '2026-10-01',
+                  sourceCollectionId: null,
+                  sourceVisibility: null,
+                  collectionName: null,
+                  state: '已批准 · 收录结果没有记录',
+                  pending: false,
+                  settled: true,
+                },
+              ],
+            },
+          };
         },
-      ],
+      },
+      'owner',
+    ),
+    provider: {
+      async attempt(command, caller) {
+        await caller.assertCurrent();
+        maintenanceCalls.push([command, caller.userId, caller.catId, caller.threadId]);
+        if (!maintenanceEnabled) return { status: 'failed', effect: 'not_started', error: new Error('disabled') };
+        if (command.operation === 'event.brake_source')
+          return {
+            status: 'returned',
+            value: { title: 'Owner thread', canOpen: true, threadId: 'thread', messageId: 'message' },
+          };
+        const checks = (['constitutional', 'contradictions', 'overdue', 'unverified', 'stale', 'orphan'] as const).map(
+          (key) => ({ key, label: key, count: key === 'orphan' ? 2 : 0 }),
+        );
+        return {
+          status: 'returned',
+          value: { checks, pendingChecks: 1, passedChecks: 5, generatedAt: '2026-10-01' },
+        };
+      },
     },
   });
   await app.ready();
-  return { app, db };
+  return {
+    app,
+    maintenanceCalls,
+    disableMaintenance: () => {
+      maintenanceEnabled = false;
+    },
+  };
 }
 test('owner read works outside loopback; unauthenticated and other sessions fail closed for all projections', async () => {
   const { app } = await setup();
@@ -92,28 +132,50 @@ test('approved candidate is not called collected; private orphan candidate is wi
     await app.close();
   }
 });
-test('maintenance counts check categories, excludes pending knowledge, and exports no anchors/search payloads', async () => {
-  const { app } = await setup();
+test('maintenance forwards the authenticated owner and returns the plugin categories', async () => {
+  const { app, maintenanceCalls } = await setup();
   try {
     const response = await app.inject({ url: '/api/memory/maintenance', headers: { 'x-test-session': 'owner' } });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().checks.length, 6);
-    assert.equal(response.json().pendingChecks + response.json().passedChecks, 6);
+    assert.equal(response.json().pendingChecks, 1);
     assert.equal(response.body.includes('public-feature'), false);
     assert.equal(response.body.includes('knowledgeFeed'), false);
     assert.equal('lastRebuildAt' in response.json(), false);
+    assert.deepEqual(maintenanceCalls, [[{ operation: 'f163.maintenance', input: {} }, 'owner', 'user', 'default']]);
   } finally {
     await app.close();
   }
 });
-test('broken evidence read is an error response, never an all-healthy zero report', async () => {
-  const { app, db } = await setup();
+test('disabled maintenance returns 503', async () => {
+  const { app, disableMaintenance } = await setup();
   try {
-    db.close();
+    disableMaintenance();
     assert.equal(
       (await app.inject({ url: '/api/memory/maintenance', headers: { 'x-test-session': 'owner' } })).statusCode,
-      500,
+      503,
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test('brake source dispatches only its event id under the current owner session', async () => {
+  const { app, maintenanceCalls, disableMaintenance } = await setup();
+  const url = '/api/memory/brakes/e1/source';
+  const headers = { 'x-test-session': 'owner' };
+  try {
+    assert.deepEqual((await app.inject({ url, headers })).json(), {
+      title: 'Owner thread',
+      canOpen: true,
+      threadId: 'thread',
+      messageId: 'message',
+    });
+    assert.deepEqual(maintenanceCalls, [
+      [{ operation: 'event.brake_source', input: { eventId: 'e1' } }, 'owner', 'user', 'default'],
+    ]);
+    disableMaintenance();
+    assert.equal((await app.inject({ url, headers })).statusCode, 503);
   } finally {
     await app.close();
   }

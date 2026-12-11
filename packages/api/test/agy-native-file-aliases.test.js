@@ -1,42 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
 
-const { extractUnrecognizedInitTools, verifiedInitSessionId } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-stream-validation.js'
-);
-const { materializeAgyNativeAgentFile } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-agent-file.js'
-);
-
 const options = { selfHost: () => ({ confidence: 'none' }) };
-
-for (const tools of [
-  undefined,
-  ['view_file', 'read_file', 'write_to_file', 'write_file', 'replace_file_content', 'edit_file'],
-]) {
-  test(`agent components avoid CLI alias conflicts for ${tools ? 'mixed' : 'default read-only'} declarations`, () => {
-    const home = mkdtempSync(join(tmpdir(), 'f325-files15-agent-'));
-    try {
-      const { filePath } = materializeAgyNativeAgentFile({
-        profileHome: home,
-        catId: 'gemini38',
-        systemPrompt: 'Synthetic file capability qualification.\n',
-        ...(tools ? { tools } : {}),
-      });
-      const components = [...readFileSync(filePath, 'utf8').matchAll(/^ {2}- (.+)$/gm)].map((match) => match[1]);
-      assert.ok(components.includes('view_file'));
-      assert.ok(!components.includes('read_file'));
-      if (tools) assert.deepEqual(components, ['view_file', 'write_to_file', 'replace_file_content']);
-      else assert.ok(!components.some((name) => /write|edit|run_command/.test(name)));
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-}
 
 function guard(name, args, extra = {}) {
   return decideAgyNativeHookPayload({ toolCall: { name, args }, workspacePaths: ['/tmp'] }, { ...options, ...extra });
@@ -89,34 +58,6 @@ for (const name of ['write_file', 'edit_file']) {
       assert.equal(guard(name, { Path, TargetFile: '/tmp/ordinary.txt', Content: 'x' }).decision, 'deny');
   });
 }
-
-test('modern init vocabulary is qualified, records new CLI tool names without crashing init, and rejects malformed tool lists', () => {
-  const expected = { agentName: 'fixture', spawnCwd: '/tmp', model: 'gemini-4-argon-high' };
-  const envelope = {
-    conversation_id: 'files15',
-    init: {
-      agent: expected.agentName,
-      cwd: expected.spawnCwd,
-      model: expected.model,
-      permission_mode: 'request-review',
-      tools: ['read_file', 'write_file', 'edit_file'],
-    },
-  };
-  assert.equal(verifiedInitSessionId(envelope, expected, false), 'files15');
-  assert.deepEqual(extractUnrecognizedInitTools(envelope), []);
-
-  const withFutureTool = {
-    ...envelope,
-    init: { ...envelope.init, tools: ['read_file', 'future_native_tool'] },
-  };
-  assert.equal(verifiedInitSessionId(withFutureTool, expected, false), 'files15');
-  assert.deepEqual(extractUnrecognizedInitTools(withFutureTool), ['future_native_tool']);
-
-  assert.throws(
-    () => verifiedInitSessionId({ ...envelope, init: { ...envelope.init, tools: [''] } }, expected, false),
-    /malformed tool list/,
-  );
-});
 
 test('legacy file names keep their existing behavior', () => {
   for (const [name, args] of [
