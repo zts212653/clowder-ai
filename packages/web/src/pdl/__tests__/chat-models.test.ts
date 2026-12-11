@@ -758,6 +758,58 @@ it('holds the composer while its conversation is sending', () => {
   expect(chatModels(data, fixtureUi()).chatComposer.locked).toBe(true);
 });
 
+it('keeps the new-conversation composer editable while admission loads, holding only send', () => {
+  const data = fixtureData();
+  data.threadId = 'default';
+  data.input = '@dsh-desktop ';
+  const loading = chatModels(data, fixtureUi(), { admission: { ready: false } });
+  expect(loading.chatComposer.input.locked).toBe(false);
+  expect(loading.chatComposer.send).toMatchObject({ disabled: true, reason: 'unavailable' });
+  expect(loading.chatComposer.notices).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: 'admission-pending' })]),
+  );
+
+  const ready = chatModels(data, fixtureUi(), { admission: { ready: true } });
+  expect(ready.chatComposer.input.locked).toBe(false);
+  expect(ready.chatComposer.send.disabled).toBe(false);
+
+  const optionsLocked = chatModels(data, fixtureUi(), { admission: { ready: true, optionsLocked: true } });
+  expect(optionsLocked.chatComposer.input.locked).toBe(true);
+});
+
+it('names an unavailable persisted recipient and holds send without locking the input', () => {
+  const data = fixtureData();
+  data.threadId = 'default';
+  data.input = '@gone hello';
+  data.cats.push({
+    ...data.cats[0],
+    id: 'gone',
+    displayName: 'Gone',
+    roster: { family: 'test', roles: [], lead: false, available: false, evaluation: '' },
+  });
+  const vm = chatModels(data, fixtureUi(), { admission: { ready: true, preferredCats: ['gone'] } });
+  expect(vm.chatComposer.input.locked).toBe(false);
+  expect(vm.chatComposer.send).toMatchObject({ disabled: true, reason: 'unavailable' });
+  expect(vm.chatComposer.notices).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: 'recipient-unavailable',
+        act: 'popOpen',
+        args: { pop: 'target', up: '1' },
+      }),
+    ]),
+  );
+
+  // Re-selecting an available recipient clears the stale persisted preference.
+  const ui = fixtureUi();
+  ui.target = 'codex';
+  const reselected = chatModels(data, ui, { admission: { ready: true, preferredCats: ['gone'] } });
+  expect(reselected.chatComposer.send.disabled).toBe(false);
+  expect(reselected.chatComposer.notices).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: 'recipient-unavailable' })]),
+  );
+});
+
 it('lists only this conversation members when viewing as one member, and everyone when choosing a target', () => {
   const data = fixtureData(),
     ui = fixtureUi();

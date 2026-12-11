@@ -609,6 +609,14 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   const target = () => recipients()[0] || '';
   const recipientMembers = () =>
     recipients().map((id) => members().find((m) => m.id === id) ?? { name: id, handle: '' });
+  // A persisted new-conversation intent can name a cat that is now unavailable.
+  // Surface that instead of leaving the recipient silently "pending".
+  const unavailableRecipient = () => {
+    if (data.threadId !== 'default') return undefined;
+    const candidates =
+      ui.target || ui.whisper ? recipients() : [...(input?.admission?.preferredCats ?? []), ...recipients()];
+    return candidates.find((id) => data.cats.find((cat) => cat.id === id)?.roster?.available === false);
+  };
   const preferredIds = () =>
     data.threadId === 'default' ? (input?.admission?.preferredCats ?? []) : (thread()?.preferredCats ?? []);
   const connection = () => ({
@@ -1102,45 +1110,60 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     return parts.ids.map((_, i) => parts.item(i));
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
-  const notices = () => [
-    ...(data.legacyDraft &&
-    !locked() &&
-    !data.input.trim() &&
-    !data.images.length &&
-    !data.contexts.length &&
-    !data.reply
-      ? [
-          {
-            id: 'legacy-draft',
-            text: '检查本机旧草稿',
-            act: 'cafeLegacyDraftRecover',
-            args: { threadId: data.threadId },
-          },
-        ]
-      : []),
-    ...(data.uploadError ? [{ id: 'upload', text: data.uploadError }] : []),
-    // Another conversation's new reply: its name opens that message, hovering shows what was said.
-    ...data.replyNotices.map((n) => {
-      const thread = data.threads.find((t) => t.id === n.threadId);
-      const cat = data.cats.find((c) => c.id === n.catId);
-      return {
-        id: `reply:${n.threadId}`,
-        text: `${thread?.title || n.threadId} · ${cat?.displayName ?? n.catId} 有新回复`,
-        tip: n.preview.length > 280 ? `${n.preview.slice(0, 280)}…` : n.preview,
-        act: 'msgJump',
-        args: { t: n.threadId, mid: n.messageId },
-        dismiss: 'replyNoticeDismiss',
-        dismissArgs: { t: n.threadId },
-      };
-    }),
-  ];
+  const notices = () => {
+    const admissionPending = data.threadId === 'default' && !!input?.admission && !input.admission.ready;
+    const unavailable = unavailableRecipient();
+    return [
+      ...(admissionPending ? [{ id: 'admission-pending', text: '新对话正在加载，可先编辑；收件人确认后再发送' }] : []),
+      ...(unavailable
+        ? [
+            {
+              id: 'recipient-unavailable',
+              text: `${members().find((m) => m.id === unavailable)?.name ?? unavailable} 当前不可用，请改选收件人`,
+              act: 'popOpen',
+              args: { pop: 'target', up: '1' },
+            },
+          ]
+        : []),
+      ...(data.legacyDraft &&
+      !locked() &&
+      !data.input.trim() &&
+      !data.images.length &&
+      !data.contexts.length &&
+      !data.reply
+        ? [
+            {
+              id: 'legacy-draft',
+              text: '检查本机旧草稿',
+              act: 'cafeLegacyDraftRecover',
+              args: { threadId: data.threadId },
+            },
+          ]
+        : []),
+      ...(data.uploadError ? [{ id: 'upload', text: data.uploadError }] : []),
+      // Another conversation's new reply: its name opens that message, hovering shows what was said.
+      ...data.replyNotices.map((n) => {
+        const thread = data.threads.find((t) => t.id === n.threadId);
+        const cat = data.cats.find((c) => c.id === n.catId);
+        return {
+          id: `reply:${n.threadId}`,
+          text: `${thread?.title || n.threadId} · ${cat?.displayName ?? n.catId} 有新回复`,
+          tip: n.preview.length > 280 ? `${n.preview.slice(0, 280)}…` : n.preview,
+          act: 'msgJump',
+          args: { t: n.threadId, mid: n.messageId },
+          dismiss: 'replyNoticeDismiss',
+          dismissArgs: { t: n.threadId },
+        };
+      }),
+    ];
+  };
   const locked = () =>
     !!data.readonly ||
     !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    (data.threadId === 'default' && !!input?.admission?.optionsLocked);
   const reply = () =>
     data.reply
       ? {
@@ -1589,18 +1612,23 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         send: (() => {
           const empty = !data.input.trim() && !ctx().length,
             stop = empty && !attachments().length && data.executions.some((e) => e.threadId === data.threadId);
+          const admissionPending = data.threadId === 'default' && !!input?.admission && !input.admission.ready;
+          const unavailable = unavailableRecipient();
           return {
             stop,
             stopping: false,
             // A message needs words or a context attachment; attachments alone are not one (the server refuses them).
-            disabled: locked() || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
+            disabled:
+              locked() || admissionPending || !!unavailable || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
             reason: data.readonly
               ? 'readonly'
               : data.preparingImages || data.uploadStatus === 'uploading'
                 ? 'uploading'
-                : ui.whisper && !ui.whisperTo.length
-                  ? 'whisper'
-                  : 'send',
+                : admissionPending || unavailable
+                  ? 'unavailable'
+                  : ui.whisper && !ui.whisperTo.length
+                    ? 'whisper'
+                    : 'send',
             home: data.threadId === 'default',
           };
         })(),
