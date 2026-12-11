@@ -122,6 +122,7 @@
  },
  "queue": {
    "preparing": "准备发送",
+   "retryWaiting": "重试等待中",
    "handoff": {
      "waiting": "正在核对原执行退出 · {0} 仍负责",
      "active": "原执行仍在运行，已暂停自动核对 · {0} 仍负责",

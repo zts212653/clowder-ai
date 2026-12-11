@@ -64,6 +64,7 @@
   },
   "queue": {
     "preparing": "Preparing to send",
+    "retryWaiting": "Waiting to retry",
     "handoff": {
       "waiting": "Checking for the previous execution to exit · {0} still owns the task",
       "active": "Previous execution still running · Auto-check paused · {0} still owns the task",

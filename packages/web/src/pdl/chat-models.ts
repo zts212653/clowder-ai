@@ -29,6 +29,7 @@ import { dshModelLabel } from '@/lib/dsh-model-label';
 import type { ChatMessage, QueueEntry, Thread, ToolEvent } from '@/stores/chat-types';
 import { type CloudRecoveryBinding, cloudRecoveryView } from './cloud-models';
 import { deliveryView, supplementView } from './delivery-models';
+import { memberFullName } from './member-display';
 import { type MemoryMessageBinding, memoryMessageView } from './memory-message-proposals';
 import { guessAndRenderCardType, type MessageCard } from './message-cards';
 import { wholeSelected } from './message-selection';
@@ -561,19 +562,39 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       handles: [`@${target.alias}`],
     })),
   ];
-  const memberCatalog = () =>
-    data.cats.map((cat) => ({
-      id: cat.id,
-      name: cat.nickname || cat.displayName,
-      handle: cat.mentionPatterns[0] ?? '',
-      avatarPath: cat.avatar,
-      color: cat.color,
-      model: cat.defaultModel,
-      // A DSH member stores an opaque [provider, model] ACP route; the card must not print that tuple.
-      modelLabel: dshModelLabel(cat.defaultModel),
-      role: cat.roleDescription,
-      breed: cat.breedDisplayName ?? '',
-    }));
+  const memberCatalog = () => {
+    const followDefault = ui.lang === 'en' ? 'Use local default' : '跟随本机默认';
+    const followSuffix = ui.lang === 'en' ? 'follows local' : '跟随本机';
+    return data.cats.map((cat) => {
+      const modelLabel = dshModelLabel(cat.defaultModel);
+      const followsLocal = cat.configurationSource === 'native_tool' && !cat.defaultModel;
+      const effort = cat.cli?.effort ?? '';
+      return {
+        id: cat.id,
+        name: cat.nickname || cat.displayName,
+        handle: cat.mentionPatterns[0] ?? '',
+        avatarPath: cat.avatar,
+        color: cat.color,
+        model: cat.defaultModel,
+        // A DSH member stores an opaque [provider, model] ACP route; the card must not print that tuple.
+        modelLabel,
+        effort,
+        followsLocal,
+        full: memberFullName({
+          breed: cat.breedDisplayName ?? '',
+          name: cat.nickname || cat.displayName,
+          model: cat.defaultModel,
+          modelLabel,
+          effort,
+          followsLocal,
+          followDefault,
+          followSuffix,
+        }),
+        role: cat.roleDescription,
+        breed: cat.breedDisplayName ?? '',
+      };
+    });
+  };
   const members = () => {
     const rows = [...memberCatalog()];
     for (const id of new Set(messages().flatMap((m) => (m.catId ? [m.catId] : []))))
@@ -586,6 +607,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           color: { primary: '', secondary: '' },
           model: '',
           modelLabel: '',
+          effort: '',
+          followsLocal: false,
+          full: id,
           role: '',
           breed: '',
         });
@@ -626,6 +650,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         return {
           id: member.id,
           name: member.name,
+          full: member.full,
           handle: member.handle,
           executing: !!execution,
           state: execution ? (execution.kind === 'live_invocation' ? 'reply' : 'command') : 'idle',
@@ -1206,6 +1231,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         who: member.id,
         kind: 'member',
         meta: [member.breed, member.model],
+        full: member.full,
         ins: member.handle,
         key: `${member.name}${member.breed}${mentionables()
           .find((m) => m.who.kind === 'agent' && m.who.catId === member.id)!
@@ -1219,6 +1245,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           kind: 'member',
           meta: [],
           name: m.name,
+          full: m.name,
           handle: m.handles[0],
           ins: m.handles[0],
           key: `${m.name}${m.handles[0]}`.toLowerCase(),
@@ -1476,6 +1503,64 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const names = targets.map((member) => member.name);
       const single = targets.length === 1 ? targets[0] : undefined;
       const status = preview.status === 'idle' ? 'loading' : preview.status;
+      const retryWaiting = (q: QueueEntry) =>
+        q.status === 'processing' || !!q.recoveryActions?.some((action) => action.kind === 'retry_target');
+      const queueDelivery = (q: QueueEntry) => {
+        const source = data.messages.find((message) => message.id === q.messageId);
+        const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;
+        const refs = lifecycle?.dispatchRefs ?? [],
+          failures = lifecycle?.appendFailures ?? [];
+        return [
+          ...new Set([...q.targetCats, ...refs.map((ref) => ref.targetId), ...failures.map((failure) => failure.targetId)]),
+        ].map((id) => {
+          const ref = refs.find((entry) => entry.targetId === id),
+            response = ref && data.messages.find((message) => message.id === ref.statusMessageId);
+          const delivered =
+            response?.lifecycle?.kind === 'response' &&
+            response.lifecycle.targetId === id &&
+            response.lifecycle.inputMessageIds.includes(q.messageId!);
+          return {
+            id,
+            queued: q.targetCats.includes(id),
+            dispatch: delivered ? ref : null,
+            failure: failures.find(
+              (entry) => entry.targetId === id && (!ref || entry.responseMessageId === ref.statusMessageId),
+            ),
+          };
+        });
+      };
+      // A queue row must never double an already-rendered stream message, and a terminal failure leaves
+      // the queue (its error card owns retry). Only a transient retry wait stays visible, labelled.
+      const queueItems = data.queue
+        .filter((q) => {
+          const source = q.messageId ? data.messages.find((message) => message.id === q.messageId) : undefined;
+          if (source && !source.queuedEntryId) return false;
+          const lifecycle = source?.lifecycle as { kind?: string; status?: string } | undefined;
+          const retrying = !!q.recoveryActions?.some((action) => action.kind === 'retry_target');
+          const terminal = !retrying && (lifecycle?.kind === 'delivery_failure' || lifecycle?.status === 'failed');
+          return !terminal;
+        })
+        .map((q, index) => ({
+          key: q.id,
+          index,
+          text: q.content,
+          to: q.targetCats,
+          taskHandoff: q.taskHandoff,
+          taskHandoffWait: q.taskHandoffWait
+            ? {
+                ...q.taskHandoffWait,
+                ownerName:
+                  members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ??
+                  q.taskHandoffWait.ownerCatId,
+              }
+            : undefined,
+          delivery: queueDelivery(q),
+          processing: q.status === 'processing',
+          retryWaiting: !!q.recoveryActions?.some((action) => action.kind === 'retry_target'),
+          queued: q.status === 'queued',
+          recallable: q.status === 'queued' && (!q.from || q.from.kind === 'user'),
+          orderable: q.status === 'queued',
+        }));
       return {
         spot: false,
         home,
@@ -1486,56 +1571,10 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         top: true,
         notices: notices(),
         runners: memberRunners(activeExecutionRows(data, ui).filter((x) => x.actions.thread === data.threadId)),
-        queue: data.queue.length
+        queue: queueItems.length
           ? {
               key: data.threadId,
-              items: data.queue.map((q, index) => ({
-                key: q.id,
-                index,
-                text: q.content,
-                to: q.targetCats,
-                taskHandoff: q.taskHandoff,
-                taskHandoffWait: q.taskHandoffWait
-                  ? {
-                      ...q.taskHandoffWait,
-                      ownerName:
-                        members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ??
-                        q.taskHandoffWait.ownerCatId,
-                    }
-                  : undefined,
-                delivery: (() => {
-                  const source = data.messages.find((message) => message.id === q.messageId);
-                  const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;
-                  const refs = lifecycle?.dispatchRefs ?? [],
-                    failures = lifecycle?.appendFailures ?? [];
-                  return [
-                    ...new Set([
-                      ...q.targetCats,
-                      ...refs.map((ref) => ref.targetId),
-                      ...failures.map((failure) => failure.targetId),
-                    ]),
-                  ].map((id) => {
-                    const ref = refs.find((entry) => entry.targetId === id),
-                      response = ref && data.messages.find((message) => message.id === ref.statusMessageId);
-                    const delivered =
-                      response?.lifecycle?.kind === 'response' &&
-                      response.lifecycle.targetId === id &&
-                      response.lifecycle.inputMessageIds.includes(q.messageId!);
-                    return {
-                      id,
-                      queued: q.targetCats.includes(id),
-                      dispatch: delivered ? ref : null,
-                      failure: failures.find(
-                        (entry) => entry.targetId === id && (!ref || entry.responseMessageId === ref.statusMessageId),
-                      ),
-                    };
-                  });
-                })(),
-                processing: q.status === 'processing',
-                queued: q.status === 'queued',
-                recallable: q.status === 'queued' && (!q.from || q.from.kind === 'user'),
-                orderable: q.status === 'queued',
-              })),
+              items: queueItems,
             }
           : null,
         input: {
@@ -1598,7 +1637,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         voiceAvailable: services() ? available('voice-input') : (data.voice?.available ?? false),
         send: (() => {
           const empty = !data.input.trim() && !ctx().length,
-            stop = empty && !attachments().length && data.executions.some((e) => e.threadId === data.threadId);
+            stop =
+              empty &&
+              !attachments().length &&
+              (data.executions.some((e) => e.threadId === data.threadId) ||
+                data.queue.some((q) => q.threadId === data.threadId && retryWaiting(q)));
           return {
             stop,
             stopping: false,

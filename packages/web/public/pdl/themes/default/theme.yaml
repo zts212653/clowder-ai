@@ -136,18 +136,19 @@ pdl:
                 - type: button
                   label: t:nativeSetup.skip
                   act: nativeSetupSkip
-                  disabled: $.busy
+                  disabled: $.anyBusy
                 - type: button
                   primary: true
                   label: $.createLabel
                   act: nativeCreate
                   disabled: $.createDisabled
+                  busy: $.creating
                   when: "!$.canEnter"
                 - type: button
                   primary: true
                   label: t:nativeSetup.enter
                   act: nativeSetupDone
-                  disabled: $.busy
+                  disabled: $.anyBusy
                   when: $.canEnter
               blocks:
                 - type: box
@@ -163,6 +164,11 @@ pdl:
                             args:
                               - $.readyCount
                               - $.totalCount
+                        - type: text
+                          id: native-probe-live
+                          variant: meta
+                          when: $.detecting
+                          text: t:nativeSetup.detectingDetail
                       right:
                         - type: button
                           label: t:home.guide
@@ -170,17 +176,13 @@ pdl:
                           args:
                             ref: guide
                           when: $.guide
-                          disabled: $.busy
+                          disabled: $.anyBusy
                         - type: button
                           icon: refresh
                           label: $.detectLabel
                           act: nativeDetect
-                          disabled: $.busy
-                          busy: $.busy
-                    - type: notice
-                      tone: info
-                      text: t:nativeSetup.detectingDetail
-                      when: $.busy
+                          disabled: $.anyBusy
+                          busy: $.detecting
                     - type: notice
                       tone: warn
                       text: t:nativeSetup.retryingDetail
@@ -216,15 +218,27 @@ pdl:
                                   when: "@loginCommand"
                                 - type: button
                                   size: xs
-                                  label: t:nativeSetup.openSettings
+                                  label: "@setupLabel"
                                   act: nativeReadinessAction
-                                  disabled: $.busy
+                                  disabled: $.anyBusy
+                                  args:
+                                    id: "@id"
+                                    target: "@setupTarget"
+                                    pluginId: "@pluginId"
                                   when:
                                     - "!@loginCommand"
                                     - of: "@state"
                                       map:
                                         ready: false
                                         _: true
+                                    - of: "@setupTarget"
+                                      map:
+                                        inline: false
+                                        _: true
+                                - type: text
+                                  variant: meta
+                                  text: "@setupHint"
+                                  when: "@setupHint"
                 - type: notice
                   tone: warn
                   text:
@@ -247,7 +261,7 @@ pdl:
                       act: nativeReadinessAction
                       args:
                         action: $.readiness.action
-                      disabled: $.busy
+                      disabled: $.anyBusy
                 - type: notice
                   tone: warn
                   text:
@@ -267,6 +281,9 @@ pdl:
                     - type: button
                       label: t:nativeSetup.openSettings
                       act: nativeReadinessAction
+                      args:
+                        target: $.setupTarget
+                        pluginId: $.setupPluginId
                 - type: box
                   note: native-role-list
                   blocks:
@@ -370,6 +387,10 @@ pdl:
                               tone: ok
                               text: t:nativeSetup.created
                               when: $.existingId
+                            - type: status
+                              tone: info
+                              text: t:nativeSetup.creatingRow
+                              when: $.creating
                         - type: text
                           variant: meta
                           text: $.form.roleDescription
@@ -402,6 +423,14 @@ pdl:
                       placeholder: $.modelPlaceholder
                       disabled: true
                       when: $.modelDisabled
+                    - type: box
+                      variant: inline
+                      note: native-probe-live
+                      when: $.loading
+                      blocks:
+                        - type: text
+                          variant: meta
+                          text: t:nativeSetup.loadingModels
                     - type: select
                       id: $.fieldIds.effort
                       label: t:nativeSetup.effort
@@ -16615,9 +16644,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16637,9 +16665,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16893,9 +16920,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: set
                             args:
@@ -16915,7 +16941,7 @@ pdl:
                             title:
                               of: "@kind"
                               map:
-                                member: "@name"
+                                member: "@full"
                                 thread: "@name"
                                 all: "@name"
                                 breed:
@@ -22260,10 +22286,10 @@ pdl:
                         - "@cloud"
                 sub:
                   lit:
-                    - text: "@model"
-                      when: "@model"
-                    - text: t:members.page.model
-                      when: "!@model"
+                    - text: "@modelLine"
+                      when: "@modelLine"
+                    - text: t:nativeSetup.followNative
+                      when: "!@modelLine"
                 ctl:
                   lit:
                     - type: switch
@@ -24685,10 +24711,9 @@ pdl:
           label: $.handle
           meta:
             parts:
-              - text: $.breed
+              - text: $.full
               - text: $.id
                 mono: true
-              - text: $.modelLabel
               - control:
                   type: status
                   tone: warn

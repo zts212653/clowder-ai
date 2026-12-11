@@ -138,6 +138,17 @@ it('still preselects an installed native adapter that has managed accounts', () 
   ).toBe(true);
 });
 
+it('keeps role-to-client assignment stable when re-detection changes candidate order', () => {
+  const a = { ...client, id: 'plugin:z/one', label: 'One' };
+  const b = { ...client, id: 'plugin:a/two', label: 'Two' };
+  const c = { ...client, id: 'plugin:m/three', label: 'Three' };
+  const first = buildQuickStartTeam([a, b, c], templates, [], [], 'journey');
+  const second = buildQuickStartTeam([c, a, b], templates, [], [], 'journey');
+  const ids = (plan: ReturnType<typeof buildQuickStartTeam>) => plan.roleSlots.map((slot) => slot.runtime?.id);
+  expect(ids(first)).toEqual(ids(second));
+  expect(ids(first).slice(0, 3)).toEqual([b.id, c.id, a.id]);
+});
+
 it('fills three selected roles when the only template is already represented on the roster', () => {
   const [first] = buildQuickStartTeam([client], templates.slice(0, 1), [], [], 'journey').roleSlots;
   const existing = {

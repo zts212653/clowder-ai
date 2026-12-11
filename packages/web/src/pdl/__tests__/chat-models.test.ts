@@ -449,6 +449,54 @@ describe('chat contract projections', () => {
     });
   });
 
+  it('turns the send arrow into stop while a retry-backoff queue entry waits', () => {
+    const data = fixtureData();
+    data.input = '';
+    data.executions = [];
+    data.queue.push({
+      id: 'retry-1',
+      threadId: data.threadId,
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+      recoveryActions: [
+        {
+          id: 'retry-action',
+          entryId: 'retry-1',
+          kind: 'retry_target',
+          targetCatId: 'codex',
+          request: { method: 'POST', path: '/retry' },
+        },
+      ],
+    } as QueueEntry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    expect(vm.chatComposer.queue?.items[0]).toMatchObject({ key: 'retry-1', retryWaiting: true });
+  });
+
+  it('never duplicates a queue row whose message already reached the chat stream', () => {
+    const data = fixtureData();
+    data.messages.push({
+      id: 'sent-1',
+      type: 'user',
+      content: '@all hi',
+      timestamp: 1793664002000,
+    } as (typeof data.messages)[number]);
+    data.queue.push({
+      id: 'queue-sent',
+      threadId: data.threadId,
+      messageId: 'sent-1',
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+    } as QueueEntry);
+    expect(chatModels(data, fixtureUi()).chatComposer.queue).toBeNull();
+  });
+
   it('uses exact message ids for streamed replacements and reply references', () => {
     const data = fixtureData();
     const before = chatModels(data, fixtureUi()).chatStream.items[1];

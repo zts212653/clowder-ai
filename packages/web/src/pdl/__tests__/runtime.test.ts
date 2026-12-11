@@ -4989,8 +4989,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(host.style.getPropertyValue('--u-anchor')).not.toBe('');
       expect(popup.style.getPropertyValue('--u-w')).toBe('var(--span-5)');
       expect(popup.textContent).toContain('召唤猫猫');
-      expect(popup.textContent).toContain('Codex @codex');
-      expect(popup.textContent).toContain('缅因猫 · GPT');
+      expect(popup.textContent).toContain('缅因猫 · Codex · GPT @codex');
+      expect(popup.textContent).toContain('Codex · GPT');
       expect(popup.textContent).toContain('@全体缅因猫');
       expect(popup.textContent).toContain('3 只缅因猫');
       expect(popup.querySelectorAll('[data-act="cafeTypedPick"]')).toHaveLength(7);
@@ -9565,9 +9565,9 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     const role = w.document.querySelector('[data-note="native-role"]');
     expect(model().tagName).toBe('INPUT');
     expect(model().value).toBe('');
-    expect(model().placeholder).toBe('跟随本机默认');
+    expect(model().placeholder).toBe('detected-model（跟随本机）');
     expect(effort.value).toBe('');
-    expect(effort.selectedOptions[0].textContent).toBe('跟随本机默认');
+    expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
@@ -13458,7 +13458,7 @@ describe('first-run detection and local session import feedback', () => {
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       expect(detections).toBe(1);
-      expect(w.eval('S.nativeSetup.busy')).toBe(false);
+      expect(w.eval('S.nativeSetup.detecting')).toBe(false);
       expect(w.eval('S.popOn.nativeSetup')).toBe(true);
       expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
       expect(w.eval('S.nativeSetup.partialFailures')).toEqual([{ id: 'candidate-1' }]);

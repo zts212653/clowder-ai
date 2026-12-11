@@ -22,9 +22,16 @@ function setup() {
     requireInitialModel: false,
     rejectSecond: false,
     followOnly: false,
+    fallbackRuntime: false,
+    existingCats: 0,
     extraRuntimes: [],
   };
+  A.qsEnter = async function (data) {
+    calls.push({ action: 'qsEnter', args: data });
+    return true;
+  };
   const runtime = { id: 'one', label: 'One CLI', selectable: true, installed: true };
+  const remote = { id: 'remote', label: 'Remote A2A', selectable: true, installed: true };
   const blocked = {
     id: 'no-auth',
     label: 'Sign-in CLI',
@@ -53,7 +60,7 @@ function setup() {
     A,
     VM,
     setTimeout(callback, ms) {
-      assert.equal(ms, 1500);
+      assert.ok(ms >= 1500 && ms <= 2000, 'startup retry stays within the bounded 1.5s–2s backoff');
       timers.set(++timerId, callback);
       return timerId;
     },
@@ -76,13 +83,19 @@ function setup() {
     on() {},
     api: { on() {} },
     document: { addEventListener() {} },
-    chatRead: () => ({ cats: [] }),
+    chatRead: () => ({ cats: Array.from({ length: scenario.existingCats }, (_, i) => ({ id: 'cat-' + i })) }),
     pdlClone: (value) => JSON.parse(JSON.stringify(value)),
     render() {},
     chatDataRender() {},
     settleHold: (promise) => promise,
-    tc: (key) => key,
+    tc: (key, ...args) =>
+      key === 'nativeSetup.followNativeModel' || key === 'nativeSetup.followNativeEffort'
+        ? args[0] + '（跟随本机）'
+        : key,
     tcOr: (key) => key,
+    go(page) {
+      calls.push({ action: 'go', page });
+    },
     chatPort: {
       async action(action, args) {
         calls.push({ action, args });
@@ -90,6 +103,12 @@ function setup() {
           if (scenario.starting)
             return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'starting', action: 'retry' } };
           if (scenario.detectEmpty) return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'failed' } };
+          if (scenario.fallbackRuntime)
+            return {
+              roleSlots: roleSlots.map((slot) => ({ ...slot, runtime: remote })),
+              detectedRuntimes: [runtime, remote, blocked, ...scenario.extraRuntimes],
+              singleClientReuseMode: false,
+            };
           return {
             roleSlots: scenario.requireInitialModel
               ? roleSlots.map((slot) => ({ ...slot, selected: false, form: { ...slot.form, defaultModel: '' } }))
@@ -119,6 +138,8 @@ function setup() {
               form,
             },
             capabilities: {
+              defaultModelLabel: runtime.label + ' default',
+              defaultEffortLabel: 'auto',
               modelOptions: scenario.followOnly
                 ? [{ value: '', label: 'Default' }]
                 : [
@@ -172,7 +193,7 @@ test('allows typing a model when the only reported option is to follow the local
   scenario.followOnly = true;
   await A.nativeDetect({ refresh: false });
   const view = VM.nativeSetup();
-  assert.equal(view.items[0].modelOptions[0].label, 'nativeSetup.followNative');
+  assert.equal(view.items[0].modelOptions[0].label, 'One CLI default（跟随本机）');
   assert.equal(view.items[0].modelDisabled, false);
   assert.equal(view.createDisabled, false);
 });
@@ -224,6 +245,24 @@ test('redetection revalidates the chosen client and keeps its complete creation 
   assert.equal(created.runtime.label, 'Refreshed CLI');
 });
 
+test('redetection keeps a chosen local client instead of washing it into the host fallback', async () => {
+  const { A, VM, CHANGES, scenario } = setup();
+  await A.nativeDetect({ refresh: false });
+  scenario.fallbackRuntime = true;
+  await A.nativeDetect({ refresh: true });
+  const rows = VM.nativeSetup().items;
+  assert.ok(rows.length >= 3);
+  for (const row of rows) {
+    assert.equal(row.runtime.id, 'one');
+    assert.equal(row.runtime.label, 'One CLI');
+    assert.equal(row.capabilities.defaultModelLabel, 'One CLI default');
+  }
+  // The dropdown value and the subtitle hint must describe the same runtime.
+  const row = rows.find(({ id }) => id === 'architect');
+  assert.equal(row.runtimeOptions.some(({ v }) => v === 'one'), true);
+  assert.equal(row.runtime.id, 'one');
+});
+
 test('blocks duplicate edited handles within the selected team', async () => {
   const { A, VM, INPUTS } = setup();
   await A.nativeDetect({ refresh: false });
@@ -263,7 +302,7 @@ test('a failed redetection retains saved roles and the exact pending request', a
   const vm = VM.nativeSetup();
   assert.deepEqual(
     Array.from(vm.items, (role) => role.id),
-    ['architect', 'reviewer'],
+    ['architect', 'reviewer', 'creative'],
   );
   assert.equal(vm.items[0].existingId, 'saved-architect');
   assert.equal(vm.createDisabled, false);
@@ -325,9 +364,10 @@ test('bounds startup retries and cancels them when leaving the popup', async () 
   const pending = setup();
   pending.scenario.starting = true;
   await pending.A.nativeDetect({ refresh: false });
-  for (let i = 0; i < 15; i++) await pending.advanceRetry();
+  for (let i = 0; i < 15 && pending.timers.size; i++) await pending.advanceRetry();
   assert.equal(pending.timers.size, 0);
-  assert.equal(pending.VM.nativeSetup().readiness.state, 'starting');
+  // The bounded retry budget settles instead of looping forever.
+  assert.ok(pending.VM.nativeSetup().readiness.state === 'starting');
 
   const closed = setup();
   closed.scenario.starting = true;
@@ -335,4 +375,96 @@ test('bounds startup retries and cancels them when leaving the popup', async () 
   closed.S.nativeSetupFrom = 'members';
   closed.A.nativeSetupSkip();
   assert.equal(closed.timers.size, 0);
+});
+
+test('shows the resolved default model and effort in the control value itself', async () => {
+  const { A, VM } = setup();
+  await A.nativeDetect({ refresh: false });
+  const row = VM.nativeSetup().items[0];
+  assert.equal(row.modelOptions[0].v, '');
+  assert.equal(row.modelOptions[0].label, 'One CLI default（跟随本机）');
+  assert.equal(row.effortOptions[0].label, 'auto（跟随本机）');
+});
+
+test('detecting and creating are separate states with separate copy', async () => {
+  const { A, VM, S, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const creation = A.nativeCreate();
+  const during = VM.nativeSetup();
+  assert.equal(during.creating, true);
+  assert.equal(during.detecting, false);
+  assert.equal(during.detectLabel, 'nativeSetup.detect');
+  assert.equal(during.createLabel, 'nativeSetup.creating');
+  assert.equal(during.showDetectionSummary, true);
+  assert.equal(during.items.find(({ id }) => id === 'architect').creating, true);
+  await creation;
+  assert.equal(S.nativeSetup, null);
+  assert.equal(
+    calls.filter(({ action, args }) => action === 'qsEnter' && args.firstRun === true).length,
+    1,
+  );
+});
+
+test('reuses the short model cache on re-detect and re-reads after an explicit refresh', async () => {
+  const { A, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const reads = () => calls.filter(({ action }) => action === 'qsRuntimeModels').length;
+  const initial = reads();
+  assert.ok(initial > 0);
+  await A.nativeDetect({ refresh: false });
+  assert.equal(reads(), initial);
+  await A.nativeDetect({ refresh: true });
+  assert.ok(reads() > initial);
+});
+
+test('a first-run team reached through Settings → Members still enters the welcome chat', async () => {
+  const { A, S, calls, scenario } = setup();
+  S.nativeSetupFrom = 'members';
+  scenario.existingCats = 0;
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  const welcome = calls.find(({ action }) => action === 'qsEnter');
+  assert.ok(welcome);
+  assert.equal(welcome.args.firstRun, true);
+  assert.equal(welcome.args.cats.length, 3);
+});
+
+test('adding cats to an existing roster stays on the members page', async () => {
+  const { A, S, calls, scenario } = setup();
+  S.nativeSetupFrom = 'members';
+  scenario.existingCats = 2;
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  assert.equal(calls.some(({ action }) => action === 'qsEnter'), false);
+  assert.ok(calls.some(({ action }) => action === 'membersRead'));
+});
+
+test('readiness actions route to accounts/plugin or keep an inline guide open', async () => {
+  const inline = setup();
+  await inline.A.nativeDetect({ refresh: false });
+  inline.A.nativeReadinessAction({ target: 'inline', id: 'one' });
+  assert.equal(inline.S.nativeSetup === null, false);
+  assert.equal(inline.calls.some(({ action }) => action === 'go'), false);
+  inline.A.nativeReadinessAction({ target: 'inline' });
+  assert.equal(inline.calls.find(({ action }) => action === 'go').page, 'ext');
+
+  const accounts = setup();
+  await accounts.A.nativeDetect({ refresh: false });
+  accounts.A.nativeReadinessAction({ target: 'accounts' });
+  assert.equal(accounts.S.nativeSetup, null);
+  assert.equal(accounts.calls.find(({ action }) => action === 'go').page, 'accounts');
+  assert.equal(accounts.S.nativeSetupResume.route, 'chat');
+
+  const plugin = setup();
+  await plugin.A.nativeDetect({ refresh: false });
+  plugin.A.nativeReadinessAction({ target: 'plugin', pluginId: 'official.sample/agent' });
+  assert.equal(plugin.calls.find(({ action }) => action === 'go').page, 'extItem-official.sample/agent');
+});
+
+test('a login-required client with a command gets inline guidance instead of a dead-end button', async () => {
+  const { A, VM } = setup();
+  await A.nativeDetect({ refresh: false });
+  const blocked = VM.nativeSetup().detectedRuntimes.find(({ id }) => id === 'no-auth');
+  assert.equal(blocked.setupTarget, 'inline');
+  assert.equal(blocked.setupLabel, '');
 });

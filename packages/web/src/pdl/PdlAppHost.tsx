@@ -1733,6 +1733,24 @@ function ChatBinding({
             e.cancelability.state === 'cancelable',
         );
         await Promise.all(runs.map((run) => cancelProjectedExecution(run)));
+        // A retry-backoff entry has no live execution to cancel: stop must also withdraw the queue
+        // retries it is waiting on, otherwise the error loop keeps replaying after the click.
+        const retrying = current.current.queue.filter(
+          (entry) =>
+            entry.threadId === threadId &&
+            !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'),
+        );
+        if (retrying.length) {
+          await Promise.all(
+            retrying.map((entry) =>
+              request(
+                `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`,
+                { method: 'DELETE' },
+              ).catch(() => undefined),
+            ),
+          );
+          await reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop');
+        }
         return;
       }
       case 'rename':

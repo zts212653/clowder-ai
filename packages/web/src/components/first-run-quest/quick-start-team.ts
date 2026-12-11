@@ -76,7 +76,16 @@ export function buildQuickStartTeam(
         selectable: nativeReady || (runtime.installed && !runtime.requiresSetup && accounts.length > 0),
       };
     });
-  const ready = detectedRuntimes.filter((runtime) => runtime.selectable);
+  // Re-detection can return the same usable clients in a different order. Role slots take their
+  // default client from this list, so order deterministically (local native-ready first, then id):
+  // an existing cat slot must never see its chosen client washed into a fallback just because the
+  // probe happened to answer in another order.
+  const ready = detectedRuntimes
+    .filter((runtime) => runtime.selectable)
+    .sort(
+      (a, b) =>
+        Number(b.nativeReady) - Number(a.nativeReady) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
   const occupiedAliases = cats.flatMap((cat) =>
     cat.mentionPatterns.map((alias) => '@' + alias.replace(/^@/, '').trim().toLowerCase()),
   );

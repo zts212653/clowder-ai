@@ -449,6 +449,26 @@ function patchEl(live, next) {
   /* 输入框的值以渲染为准（和整页重画一样）：输入时值已经写进状态、渲染又画回来，所以不同就是应用改了它（发送后清空、换了对话的草稿）；值一样就不碰（光标不动） */
   if (live.tagName === 'TEXTAREA') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; const v = next.defaultValue; if (live.defaultValue !== v) live.defaultValue = v; if (live.value !== v) live.value = v; return true; }
   if (live.tagName === 'INPUT') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); } else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || ''; return true; }
+  /* 下拉：孩子按顺序就地改完以后，选中项不会跟着新声明的 selected 回到位——已挂载的 select 插新 option 时
+     会顺延到最后一项（先缩成占位一项再恢复时尤其明显），于是界面停在末项而模型还是原来的值。这里显式把
+     live 的选中项对回 next 里带 selected 的那一项（没有就退回 next.value），全站下拉重画都以渲染为准。 */
+  if (live.tagName === 'SELECT') {
+    syncAttrs(live, next);
+    /* patchKids moves the option nodes out of next, so read the declared selection first. */
+    const marks = Array.prototype.filter.call(next.options || [], function (o) { return o.hasAttribute('selected'); });
+    const chosen = marks[marks.length - 1] || null;
+    const value = chosen ? chosen.value : next.value;
+    const wanted = chosen ? chosen.index : -1;
+    patchKids(live, next);
+    if (!live.multiple) {
+      const opts = live.options || [];
+      let index = wanted;
+      if (index < 0 || index >= opts.length || opts[index].value !== value)
+        index = Array.prototype.findIndex.call(opts, function (o) { return o.value === value; });
+      if (index >= 0 && live.selectedIndex !== index) live.selectedIndex = index;
+    }
+    return true;
+  }
   syncAttrs(live, next);
   patchKids(live, next);
   return true;

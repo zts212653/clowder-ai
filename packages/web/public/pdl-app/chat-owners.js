@@ -208,7 +208,9 @@ function bindQuickStartShowcase() {
     );
   };
   A.qsEnter = async function (d) {
-    if (d.from !== 'guide' || !d.cats.length) return false;
+    // First-run is decided by the workspace (no cats yet / onboarding still pending), not by which
+    // page opened the builder, so a detour through Settings → Members still gets the welcome showcase.
+    if ((d.from !== 'guide' && d.firstRun !== true) || !d.cats.length) return false;
     const source = projectChatData();
     const projectPath = source.newProjectId || source.threads.find((thread) => thread.id === S.thread)?.projectPath;
     const threadId = await createThread(

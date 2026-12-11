@@ -286,11 +286,17 @@ function bindMembers() {
             handle: c.mentionPatterns[0],
             // A stored DSH route is an opaque tuple; the card shows its readable form. `savedModel` keeps the
             // exact value the member stores, and the catalog label belongs to the hover card and settings page.
-            model: dsh ? dshRouteLabel(preferences.model) : projectMemberModelLabel(preferences.model),
+            model: dsh ? dshRouteLabel(preferences.model) : readableMemberModelLabel(preferences.model),
             savedModel: preferences.model,
-            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : projectMemberModelLabel(preferences.modelLabel),
+            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : readableMemberModelLabel(preferences.modelLabel),
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
+            modelLine: memberDisplayLine(preferences, c.form),
+            full: memberFullLabel(
+              c.breedDisplayName,
+              c.nickname || c.displayName,
+              memberDisplayLine(preferences, c.form),
+            ),
             ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
             on: enabled(c),
             availability: projectMemberAvailability(c.id),
@@ -442,6 +448,26 @@ function bindMembers() {
       route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
       ? route[1] + ' · ' + route[0]
       : tc('memberForm.runtime.savedModel');
+  }
+  // One display formatter for every member surface: `品种 · 名字 · 模型 思考强度`. A native_tool
+  // member that stores no model still shows the resolved local default (or "follows local" when the
+  // catalog has not arrived yet), never "未设置模型".
+  // `projectMemberModelLabel` is installed by owner-projections.js in the app; keep a readable
+  // fallback so the projection still works in isolation (tests / early boot) instead of throwing.
+  function readableMemberModelLabel(value) {
+    return typeof projectMemberModelLabel === 'function'
+      ? projectMemberModelLabel(value)
+      : dshRouteLabel(value) || value || '';
+  }
+  function memberDisplayLine(preferences, f) {
+    const follows = f?.configurationSource === 'native_tool' && !f?.defaultModel;
+    const model = preferences?.modelLabel || preferences?.model || '';
+    const effort = preferences?.effortLabel || preferences?.effort || '';
+    const line = [model || (follows ? tc('nativeSetup.followNative') : ''), effort].filter(Boolean).join(' ');
+    return line && follows && model ? line + ' · ' + tc('nativeSetup.followsLocal') : line;
+  }
+  function memberFullLabel(breed, name, line) {
+    return [breed, name, line].filter(Boolean).join(' · ');
   }
   function preferencesVM(cloud, f, catalogState, poolDefault, id, isDsh) {
     if (cloud) return null;
@@ -1163,6 +1189,10 @@ function bindMembers() {
     if (!state) return null;
     const cat = state.member;
     const memberForm = form();
+    const displayPreferences = memberForm.cloud
+      ? { model: cat.defaultModel, modelLabel: cat.defaultModel, effortLabel: cat.cli?.effort }
+      : memberForm.preferences;
+    const modelLine = memberDisplayLine(displayPreferences, cat);
     return {
       id: cat.id,
       load: memberLoad(),
@@ -1172,6 +1202,9 @@ function bindMembers() {
       model: memberForm.cloud ? cat.defaultModel : memberForm.preferences.model,
       modelLabel: memberForm.cloud ? cat.defaultModel : memberForm.preferences.modelLabel,
       modelSource: memberForm.cloud ? undefined : memberForm.preferences.modelSource,
+      effortLabel: displayPreferences?.effortLabel,
+      modelLine,
+      full: memberFullLabel(cat.name, cat.nickname || cat.displayName, modelLine),
       on: !cat.roster || cat.roster.available,
       is: { ok: !cat.roster || cat.roster.available },
       note: cat.roster && cat.roster.reason,
@@ -1990,6 +2023,23 @@ function bindMembers() {
   };
   S.nativeSetup = null;
   S.nativeSetupFrom = null;
+  S.nativeSetupResume = null;
+  // A first-run team is decided by the workspace it was built from, not by which page the user
+  // happened to open the builder from: a detour through Settings → Members must still land in the
+  // welcome showcase after the first cats exist.
+  function nativeFirstRun() {
+    let onboarding;
+    try {
+      onboarding =
+        typeof chatDataSnapshot !== 'undefined'
+          ? chatDataSnapshot?.project?.chatOwners?.onboarding?.entry
+          : undefined;
+    } catch {
+      onboarding = undefined;
+    }
+    if (!cats().length) return true;
+    return !!onboarding && ['not_started', 'pending'].includes(onboarding.status);
+  }
   let nativeRetryTimer;
   let nativeDetectDuringRender = false;
   beforeRender(function () {
@@ -1998,6 +2048,11 @@ function bindMembers() {
       if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
       nativeRetryTimer = undefined;
       if (setup.readiness?.state === 'starting') S.popOn.nativeSetup = false;
+    }
+    if (S.nativeSetupResume && S.route === S.nativeSetupResume.route && !S.popOn.nativeSetup) {
+      S.nativeSetupFrom = S.nativeSetupResume.from;
+      S.nativeSetupResume = null;
+      S.popOn.nativeSetup = true;
     }
     if (S.popOn.nativeSetup && !S.nativeSetup) {
       if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'guide';
@@ -2009,7 +2064,7 @@ function bindMembers() {
       }
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
-      if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') {
+      if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') {
         S.popOn.nativeSetup = true;
         return;
       }
@@ -2029,9 +2084,31 @@ function bindMembers() {
     return 'needsConfig';
   }
 
-  async function nativeRuntimePreferences(row, runtime, changes) {
-    row.loading = true;
+  // Same client + carrier + account returns the same catalog; a short conversation-level cache keeps
+  // switching back and forth instant. A manual re-detect clears it so an explicit refresh still re-reads.
+  const nativeModelCache = new Map();
+  const NATIVE_MODEL_CACHE_TTL = 60_000;
+  function nativeModelCacheKey(runtime, form, changes) {
+    const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
+    const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
+    return [runtime?.id || '', carrier || '', account || ''].join('\u0001');
+  }
+  async function nativeRuntimePreferences(row, runtime, changes = {}, force = false) {
+    // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
+    // model/effort) must always revalidate, so its request and revision semantics stay unchanged.
+    // Only the capability catalog is cached, never the slot: row identity (catId/name/...) stays local.
+    const cacheable = !force && (!changes || Object.keys(changes).length === 0);
+    const key = cacheable ? nativeModelCacheKey(runtime, row.slot.form, changes) : '';
+    const cached = key ? nativeModelCache.get(key) : null;
     row.error = '';
+    if (cached && Date.now() - cached.at < NATIVE_MODEL_CACHE_TTL) {
+      row.runtime = runtime;
+      row.capabilities = cached.capabilities;
+      row.modelInput = undefined;
+      row.loading = false;
+      return;
+    }
+    row.loading = true;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
@@ -2040,6 +2117,7 @@ function bindMembers() {
       row.runtime = reply.slot.runtime;
       row.capabilities = reply.capabilities;
       row.modelInput = undefined;
+      if (key) nativeModelCache.set(key, { at: Date.now(), capabilities: reply.capabilities });
     } catch (error) {
       row.error = error.message;
     } finally {
@@ -2049,7 +2127,8 @@ function bindMembers() {
 
   A.nativeDetect = function (data) {
     const previous = S.nativeSetup;
-    if (previous?.busy || previous?.rows.some((row) => row.loading)) return;
+    if (previous?.detecting || previous?.creating || previous?.rows.some((row) => row.loading)) return;
+    if (data.refresh !== false) nativeModelCache.clear();
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
     const setup = (S.nativeSetup = {
@@ -2057,10 +2136,14 @@ function bindMembers() {
       retryCount: data.startupRetry ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
+      firstRun: previous?.firstRun ?? nativeFirstRun(),
       detectedRuntimes: [],
       readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
       partialFailures: [],
-      busy: true,
+      detecting: true,
+      creating: false,
+      creatingRowId: '',
+      createdProgress: { done: 0, total: 0 },
       submitError: '',
       failedPartner: null,
     });
@@ -2082,13 +2165,37 @@ function bindMembers() {
           // A host that answers with usable clients must keep its ready rows even if it
           // omitted roleSlots; never blank the builder while a selectable runtime exists.
           if (!hasSelectableRuntime || result.roleSlots.length === 0) {
-            if (!hasSelectableRuntime) setup.rows = [];
+            // A failed re-detect must not throw away cats that were already created (their receipts
+            // are what "continue creating" resumes from); only an empty workspace truly resets.
+            const hasSaved = (previous?.rows || []).some((row) => row.created || row.slot.creationForm);
+            if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
             return chatDataRender();
           }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
-            const runtime = setup.detectedRuntimes.find((item) => item.selectable && item.id === old?.slot.runtime?.id);
+            // A re-detect must never wash an already-chosen local client into the host's fallback
+            // (often a remote, unconfigured adapter): keep the row's runtime while it still exists in
+            // the snapshot, and never pick a non-selectable runtime when a usable client is available.
+            const oldRuntime = old?.slot.runtime || old?.runtime;
+            const anySelectable = setup.detectedRuntimes.some(function (item) {
+              return item.selectable;
+            });
+            const keptRuntime = oldRuntime
+              ? setup.detectedRuntimes.find(function (item) {
+                  return item.id === oldRuntime.id;
+                })
+              : null;
+            const runtime =
+              keptRuntime && (keptRuntime.selectable || anySelectable)
+                ? keptRuntime
+                : setup.detectedRuntimes.find(function (item) {
+                    return item.selectable && item.id === slot.runtime?.id;
+                  }) ||
+                  setup.detectedRuntimes.find(function (item) {
+                    return item.selectable;
+                  }) ||
+                  slot.runtime;
             return {
               slot: old
                 ? {
@@ -2097,26 +2204,27 @@ function bindMembers() {
                     initialModelIndex: undefined,
                     ...(runtime
                       ? {
-                          runtime: old.slot.runtime,
+                          runtime: oldRuntime && runtime.id === oldRuntime.id ? oldRuntime : runtime,
                           customModel: old.slot.customModel,
                           serviceTier: old.slot.serviceTier,
                         }
                       : {}),
-                    form: runtime
-                      ? old.slot.form
-                      : {
-                          ...slot.form,
-                          ...Object.fromEntries(
-                            [
-                              'name',
-                              'displayName',
-                              'nickname',
-                              'mentionPatterns',
-                              'roleDescription',
-                              'personality',
-                            ].map((key) => [key, old.slot.form[key]]),
-                          ),
-                        },
+                    form:
+                      runtime && oldRuntime && runtime.id === oldRuntime.id
+                        ? old.slot.form
+                        : {
+                            ...slot.form,
+                            ...Object.fromEntries(
+                              [
+                                'name',
+                                'displayName',
+                                'nickname',
+                                'mentionPatterns',
+                                'roleDescription',
+                                'personality',
+                              ].map((key) => [key, old.slot.form[key]]),
+                            ),
+                          },
                   }
                 : slot,
               adjusting: old?.adjusting,
@@ -2143,7 +2251,7 @@ function bindMembers() {
           if (S.nativeSetup === setup) setup.submitError = error.message;
         })
         .finally(function () {
-          setup.busy = false;
+          setup.detecting = false;
           // Readiness alone is not trustworthy: older hosts still report
           // "ready" after every probe timed out. Keep retrying while the
           // snapshot is empty or explicitly asks for a retry, bounded by
@@ -2182,9 +2290,34 @@ function bindMembers() {
     const g = S.nativeSetup;
     if (!g) return null;
     const readyRuntimes = g.detectedRuntimes.filter((runtime) => runtime.selectable);
-    const busy = g.busy || g.rows.some((row) => row.loading);
+    // Three orthogonal async states: detecting (nativeDetect), creating (nativeCreate), and each row's
+    // own model catalog load. `anyBusy` is only the re-entry lock; it never drives copy or progress.
+    const anyBusy = !!(g.detecting || g.creating);
+    // Where "configure this client" can actually go, from generic contract fields only (never a named
+    // plugin/vendor). `inline` means there is no page to send the user to: the row itself carries the
+    // model picker / login command, so we show guidance instead of a dead-end button.
+    function nativeSetupDestination(runtime) {
+      const pluginId =
+        runtime.pluginId ||
+        (typeof runtime.id === 'string' && runtime.id.startsWith('plugin:')
+          ? runtime.id.slice('plugin:'.length).split('/')[0]
+          : '');
+      const loginCommand = runtime.readiness?.loginCommand || '';
+      const detail = pluginId && placementData && placementData().pluginDetails?.[pluginId];
+      const pluginHasForm = !!detail && Array.isArray(detail.configFields) && detail.configFields.length > 0;
+      const accountBound =
+        !!runtime.clientId && !!meta?.accounts?.some((account) => account.clientId === runtime.clientId);
+      if (loginCommand) return { target: 'inline', pluginId };
+      if (pluginHasForm) return { target: 'plugin', pluginId };
+      if (accountBound) return { target: 'accounts', pluginId };
+      // A plugin whose detail is already loaded and declares no form must not send the user to an
+      // empty page; otherwise offer the precise plugin (or the plugin list when we have no ref).
+      if (pluginId && detail) return { target: 'inline', pluginId };
+      return { target: pluginId ? 'plugin' : 'pluginList', pluginId };
+    }
     const detectedRuntimes = g.detectedRuntimes.map(function (runtime) {
       const state = nativeRuntimeState(runtime);
+      const destination = nativeSetupDestination(runtime);
       return {
         id: runtime.id,
         label: runtime.label,
@@ -2192,8 +2325,21 @@ function bindMembers() {
         selectable: runtime.selectable,
         statusLabel: tc('nativeSetup.' + state),
         loginCommand: runtime.readiness?.loginCommand,
+        setupTarget: destination.target,
+        pluginId: destination.pluginId,
+        setupLabel:
+          destination.target === 'accounts'
+            ? tc('nativeSetup.openAccounts')
+            : destination.target === 'plugin' || destination.target === 'pluginList'
+              ? tc('nativeSetup.openSettings')
+              : '',
+        setupHint:
+          destination.target === 'inline' && state !== 'ready' && !runtime.readiness?.loginCommand
+            ? tc('nativeSetup.inlineSetupHint')
+            : '',
       };
     });
+    const setupNotice = detectedRuntimes.find((runtime) => runtime.setupTarget !== 'inline');
     const runtimeOptions = [
       { v: '', label: tc('nativeSetup.chooseClient'), why: tc('nativeSetup.chooseClient') },
     ].concat(
@@ -2228,7 +2374,7 @@ function bindMembers() {
       const caps = row.capabilities;
       const existingId = row.created?.id || p.existingId;
       const selectable = p.selectable && !existingId && !p.identityConflict;
-      const locked = g.busy || row.loading || !!existingId || !!p.creationForm;
+      const locked = anyBusy || row.loading || !!existingId || !!p.creationForm;
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2246,8 +2392,16 @@ function bindMembers() {
       );
       const unavailable = tc('nativeSetup.needsConfig');
       const follow = tc('nativeSetup.followNative');
-      const modelOptions = options(caps?.modelOptions, caps ? follow : unavailable);
-      if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: follow });
+      // The default row keeps the empty value ('' means "follow the local default") but says which
+      // default it follows, so the control itself answers "which model will actually run".
+      const followModel = caps?.defaultModelLabel
+        ? tc('nativeSetup.followNativeModel', caps.defaultModelLabel)
+        : follow;
+      const followEffort = caps?.defaultEffortLabel
+        ? tc('nativeSetup.followNativeEffort', caps.defaultEffortLabel)
+        : follow;
+      const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
+      if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
@@ -2269,11 +2423,17 @@ function bindMembers() {
         handle: form.mentionPatterns,
         runtimeOptions,
         modelInput: row.modelInput ?? form.defaultModel,
-        modelPlaceholder: caps ? follow : unavailable,
+        modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
         effortOptions: options(
           caps?.effortOptions,
-          caps?.effortOptions?.length ? follow : caps ? tc('nativeSetup.managedEffort') : unavailable,
+          caps?.effortOptions?.length
+            ? followEffort
+            : caps
+              ? caps.defaultEffortLabel
+                ? followEffort
+                : tc('nativeSetup.managedEffort')
+              : unavailable,
         ),
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
@@ -2310,6 +2470,7 @@ function bindMembers() {
         selectable,
         disabled,
         loading: row.loading,
+        creating: !!(g.creating && g.creatingRowId === p.id),
         capabilities: caps,
         effortManaged: !!caps && caps.effortOptions === null,
         adjusting: !!row.adjusting,
@@ -2324,23 +2485,37 @@ function bindMembers() {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
-      showDetectionSummary: !g.busy && (!g.readiness || g.readiness.state === 'ready'),
-      noClients: !g.busy && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
+      setupTarget: setupNotice?.setupTarget || 'inline',
+      setupPluginId: setupNotice?.pluginId || '',
+      setupLabel: setupNotice?.setupLabel || tc('nativeSetup.openSettings'),
+      setupHint: setupNotice?.setupHint || '',
+      showDetectionSummary: !g.detecting && (!g.readiness || g.readiness.state === 'ready'),
+      noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
       readyCount: readyRuntimes.filter((runtime) => runtime.readyForQuickStart !== false).length,
       totalCount: g.detectedRuntimes.length,
       singleClientReuseMode: g.singleClientReuseMode,
-      createLabel: tc(
-        hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create',
-        selected.length,
-      ),
-      busy,
+      createLabel: g.creating
+        ? tc(
+            'nativeSetup.creating',
+            g.createdProgress?.done || 0,
+            g.createdProgress?.total || selected.length,
+          )
+        : tc(
+            hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create',
+            selected.length,
+          ),
+      busy: anyBusy,
+      anyBusy,
+      detecting: !!g.detecting,
+      creating: !!g.creating,
+      creatingRowId: g.creatingRowId || '',
       retrying: !!nativeRetryTimer,
-      detectLabel: busy ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
+      detectLabel: g.detecting ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
       guide,
       createDisabled:
-        busy ||
+        anyBusy ||
         !selected.length ||
         selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
       canEnter: !selected.length && hasCreated,
@@ -2360,7 +2535,8 @@ function bindMembers() {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
     if (
-      setup.busy ||
+      setup.detecting ||
+      setup.creating ||
       row.loading ||
       row.created ||
       row.slot.creationForm ||
@@ -2385,7 +2561,7 @@ function bindMembers() {
   INPUTS.nativeIdentity = function (e) {
     const { id, k } = e.target.dataset;
     const row = S.nativeSetup.rows.find((item) => item.slot.id === id);
-    if (S.nativeSetup.busy || row.loading || row.created || row.slot.creationForm) return;
+    if (S.nativeSetup.detecting || S.nativeSetup.creating || row.loading || row.created || row.slot.creationForm) return;
     row.slot.form[k] = e.target.value;
     if (k === 'nickname') row.slot.form.displayName = e.target.value;
   };
@@ -2405,7 +2581,7 @@ function bindMembers() {
     const value = picked ?? e.target.value;
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === id);
-    if (setup.busy || row.loading || row.created || row.slot.creationForm) return;
+    if (setup.detecting || setup.creating || row.loading || row.created || row.slot.creationForm) return;
     if (k === 'effort') {
       row.slot.form.cliEffort = value;
     } else if (k === 'speed') {
@@ -2418,7 +2594,7 @@ function bindMembers() {
         changes.model = value.trim();
         if (picked === undefined && changes.model) changes.customModel = true;
       }
-      const update = nativeRuntimePreferences(row, runtime, changes);
+      const update = nativeRuntimePreferences(row, runtime, changes, k === 'runtime');
       render(true);
       await update;
     }
@@ -2428,57 +2604,88 @@ function bindMembers() {
   A.nativeCreate = async function () {
     const setup = S.nativeSetup;
     if (VM.nativeSetup().createDisabled) return;
-    setup.busy = true;
+    setup.creating = true;
     setup.submitError = '';
     setup.failedPartner = null;
+    const targets = setup.rows.filter(
+      ({ slot, created }) =>
+        slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
+    );
+    setup.createdProgress = { done: 0, total: targets.length };
+    setup.creatingRowId = '';
     render(true);
     let active;
     try {
-      for (const row of setup.rows.filter(
-        ({ slot, created }) =>
-          slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
-      )) {
+      for (const row of targets) {
         active = row.slot;
+        setup.creatingRowId = active.id;
+        render(true);
         active.creationForm ||= pdlClone(active.form);
         row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(active) });
+        setup.createdProgress.done += 1;
+        setup.creatingRowId = '';
+        render(true);
       }
       await finishNativeSetup(setup);
     } catch (error) {
       setup.submitError = error.message;
       if (active) setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
     } finally {
-      setup.busy = false;
+      setup.creating = false;
+      setup.creatingRowId = '';
       render(true);
     }
   };
 
   A.nativeReadinessAction = function (data) {
     if (data?.action === 'retry') return A.nativeDetect({ refresh: true });
-    if (S.nativeSetup.busy) return;
+    if (S.nativeSetup.detecting || S.nativeSetup.creating) return;
+    const target = data?.target || 'pluginList';
+    const pluginId = data?.pluginId || '';
+    // No settings page for this client: keep the builder open and let the row's own model picker /
+    // login command do the job instead of bouncing the user into an empty plugin detail page.
+    if (target === 'inline' && data?.id) {
+      S.nativeSetup.inlineHint = true;
+      render(true);
+      return;
+    }
+    if (target === 'plugin' && !pluginId) {
+      S.nativeSetup.inlineHint = true;
+      render(true);
+      return;
+    }
+    // Remember where the builder was so coming back from settings reopens it (the guide or the
+    // members page never strands the user mid-setup).
+    S.nativeSetupResume = { route: S.route, from: S.nativeSetupFrom };
     S.popOn.nativeSetup = false;
     S.nativeSetup = null;
     S.nativeSetupFrom = null;
-    go('ext');
+    if (target === 'accounts') go('accounts');
+    else if (target === 'plugin') go('extItem-' + pluginId);
+    else go('ext');
     render(true);
   };
 
   async function finishNativeSetup(setup) {
-    if (S.nativeSetupFrom === 'guide') {
+    // From the guide, or a first-run workspace reached through Settings → Members: both enter the
+    // welcome group chat. Adding cats to an existing roster keeps the user where they were.
+    const enterWelcome = setup.firstRun === true || S.nativeSetupFrom === 'guide';
+    if (enterWelcome && typeof A.qsEnter === 'function') {
       const cats = setup.rows
         .filter((row) => row.created)
         .map(({ created, slot, capabilities }) => ({
           id: created.id,
           name: created.nickname || created.displayName || created.name || slot.form.displayName,
           handle: created.mentionPatterns?.[0] || slot.form.mentionPatterns,
-          model: created.defaultModel || capabilities.defaultModelLabel,
-          effort: created.cli?.effort || capabilities.defaultEffortLabel,
+          model: created.defaultModel || capabilities?.defaultModelLabel,
+          effort: created.cli?.effort || capabilities?.defaultEffortLabel,
           speed: created.cli?.serviceTier,
           carrier: slot.form.carrier,
           roleLabel: slot.roleLabel,
         }));
       setup.entering = true;
       try {
-        if (!(await A.qsEnter({ cats, from: 'guide' }))) {
+        if (!(await A.qsEnter({ cats, from: S.nativeSetupFrom || 'guide', firstRun: setup.firstRun === true }))) {
           S.popOn.nativeSetup = true;
           return;
         }
@@ -2494,7 +2701,7 @@ function bindMembers() {
   }
 
   A.nativeSetupSkip = function () {
-    if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') return;
+    if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') return;
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
     const from = S.nativeSetupFrom;
@@ -2507,12 +2714,10 @@ function bindMembers() {
 
   A.nativeSetupDone = async function () {
     const setup = S.nativeSetup;
-    if (setup.busy) return;
-    setup.busy = true;
+    if (!setup || setup.detecting || setup.creating) return;
     try {
       await finishNativeSetup(setup);
     } finally {
-      setup.busy = false;
       render(true);
     }
   };

@@ -62,9 +62,17 @@ const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
   const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
+  /* 菜单属于整只组合框（输入框 + 框尾按钮），不是那颗窄图标按钮：锚在 .combo 上，展开的菜单才和输入框左对齐。 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor((el && el.closest && el.closest('.combo')) || input || el);
   render(true);
 };
+/* 点输入框文本区也弹出候选（不用先找准框尾的小箭头）；输入、筛选、自定义值照旧走原来的事件 */
+document.addEventListener('click', function (e) {
+  const input = e.target.closest && e.target.closest('.combo > input');
+  if (!input || !COMBO[input.id] || input.disabled || input.readOnly) return;
+  if (S.menu && S.menu.sel === input.id) return;
+  A.comboOpen({ for: input.id }, input);
+});
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
   /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
@@ -85,10 +93,11 @@ A.selPick = function (d) {
    多选是同一个按钮（选中的头像叠在一起），点开同一种菜单，每项是一个就地的开关（stay），动作由声明给，参数里带成员 id。
    o = { id, pool: [id], value: id | [id], none（不选时那一项的文字）, multi, act, args（参数属性串）, change, data, label } */
 function memberLead(id) { return id ? whoAva(id, { size: 's', tip: false }) : ''; }   /* 空值是“不选”那一项：没有前导 */
-function memberLabel(id) { const m = WHO_DATA.member(id); return m.name + ' ' + m.handle; }
+function memberLabel(id) { const m = WHO_DATA.member(id); const line = [m.modelLabel || m.model, m.effortLabel || m.effort].filter(Boolean).join(' '); return [m.breed, m.name, line].filter(Boolean).join(' · ') || m.handle || id; }
 function memberPick(o) {
   const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
-  return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none });   /* 单选、多选都是下拉本身（multi 模式），前导是头像 */
+  const current = !o.multi && o.value ? memberLabel(o.value) : '';
+  return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none, tip: current || undefined });   /* 单选、多选都是下拉本身（multi 模式），前导是头像；悬停看完整全称 */
 }
 /* 取色（组件库唯一一个，不用系统取色器）：值的载体是隐藏的原生颜色输入（input 事件、未保存检测照旧）；看得见的是一个色块按钮，
    点开组件库的浮层：色轮（一圈是色相，圆心到边是饱和度）+ 明度滑块 + 预览 + 主题里已有的颜色 + 十六进制输入。和下拉 sel() 同一个模式。
