@@ -203,15 +203,18 @@ export class TranscriptInvocationReader {
       last && result.invocations.length > limit
         ? Buffer.from(JSON.stringify([last.startedAt, last.invocationId, last.sessionId])).toString('base64url')
         : undefined;
+    const returnedKeys = new Set(invocations.map((s) => `${s.sessionId}\u0000${s.invocationId}`));
     const pinned: InvocationTrajectorySummary[] = [];
     if (!before && result.pinned?.length) {
       const seen = new Set<string>();
+      let inspected = 0;
       for (const summary of [...result.pinned].sort(compare)) {
         const key = `${summary.sessionId}\u0000${summary.invocationId}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        pinned.push(summary);
-        if (pinned.length >= limit) break;
+        inspected++;
+        if (!returnedKeys.has(key)) pinned.push(summary);
+        if (inspected >= limit) break;
       }
     }
     return {

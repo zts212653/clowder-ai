@@ -439,3 +439,22 @@ test('a cached sealed session list still preserves pinned running runs on warm r
   assert.ok(firstPage.nextCursor);
   assert.equal(JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString('utf8'))[1], 'done-new');
 });
+
+test('omits pinned when the running run is already in the first chronological page', async (t) => {
+  const { directory, session } = await fixture(t);
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    join(directory, 'events.jsonl'),
+    jsonl([event('running-old', 0, { type: 'user' }, 1000), event('running-new', 1, { type: 'user' }, 2000)]),
+  );
+  const page = await reader.list([sealed], 1);
+  assert.deepEqual(
+    page.invocations.map((r) => r.invocationId),
+    ['running-new'],
+  );
+  assert.equal(page.pinned, undefined);
+});
