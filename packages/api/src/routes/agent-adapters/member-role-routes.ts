@@ -92,6 +92,11 @@ export function createAgentRoleRead({
         };
       });
       return new Map(cards.map((card) => [card.id, card]));
+    } catch (error) {
+      // A client that navigates away aborts request work. That is not a server failure and
+      // must not surface as a 500 "This operation was aborted" in the API log.
+      if (lifetime.signal.aborted) return;
+      throw error;
     } finally {
       lifetime.close();
     }

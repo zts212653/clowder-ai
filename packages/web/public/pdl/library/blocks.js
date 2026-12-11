@@ -932,11 +932,16 @@ Object.assign(PDL_BLOCKS, {
 /* 一个节点（视图或块）在某个读取状态下的样子：文字是节点声明的；只有节点自己声明了 retry 才有重试（没有默认的原位重试：出错的说明里写着重新打开或刷新） */
 const LOAD_SHAPE = { cards: 'card', component: 'card' };
 function pvLoad(b, st, sc, root) {
-  // A list that settles empty still needs its own header (refresh + filter / id
-  // field) and its empty-vs-no-match text. Rendering the generic empty state
-  // here would hide the only way to verify a session by id.
-  if (st === 'empty' && b.type === 'list' && PDL_BLOCKS.list) {
-    return PDL_BLOCKS.list(Object.assign({}, b, { load: '' }), sc, root);
+  // A list that is empty, loading or failed still needs its own header
+  // (refresh + filter / id field) and its empty-vs-no-match text. Rendering the
+  // generic state here would hide the only way to verify a session by id.
+  if (b.type === 'list' && PDL_BLOCKS.list) {
+    const state = st === 'empty' ? '' : pvText(b[st] || (st === 'error' ? b.error : b.empty), sc, root);
+    return PDL_BLOCKS.list(
+      Object.assign({}, b, { load: '' }, state ? { from: [], empty: state } : {}),
+      sc,
+      root,
+    );
   }
   const r = b.retry ? { act: pv(b.retry.act, sc, root), data: pvArgs(b.retry.args, sc, root) } : null;
   return viewState(st, { text: pvText(b[st] || (st === 'empty' ? b.empty : ''), sc, root), retry: r, shape: LOAD_SHAPE[b.type] });

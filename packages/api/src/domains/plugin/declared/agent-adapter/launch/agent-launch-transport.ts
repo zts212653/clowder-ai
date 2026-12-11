@@ -13,7 +13,10 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../../config/account-resolver.js';
-import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
+import {
+  resolveAcpBootstrap,
+  verifyAcpBootstrapAsync,
+} from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
@@ -28,7 +31,7 @@ import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { readEffectiveMountRules } from '../../../../../config/mount/mount-rules-store.js';
-import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
@@ -55,7 +58,7 @@ import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
 import { admitNativeHistoryFiles } from '../history/admit-native-history-files.js';
 import { captureAgentSessionFileAppend } from '../history/agent-session-file-append.js';
 import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
-import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
+import { isPrivateDirectorySecureAsync } from './agent-adapter-platform-process.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
 import {
   createAgentLaunchHome,
@@ -230,7 +233,7 @@ export function createAgentLaunchTransport({
       (!scopedMemberLaunch ||
         !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
         !scopedAccountAllowed ||
-        (isolatedProfile && !isPrivateDirectorySecure([workspace])) ||
+        (isolatedProfile && !(await isPrivateDirectorySecureAsync([workspace]))) ||
         context.nativePreferences?.requiredTools?.length ||
         (context.action === 'openSession' && context.requestedNativeSessionId) ||
         (context.action === 'startTurn' && context.nativeSessionId))
@@ -285,7 +288,7 @@ export function createAgentLaunchTransport({
           PATH: process.env.PATH,
         };
         const selected = await realpath(launch.command);
-        const verified = verifyAcpBootstrap(
+        const verified = await verifyAcpBootstrapAsync(
           boot,
           roleId,
           config.bootstrapRoot,
@@ -428,7 +431,7 @@ export function createAgentLaunchTransport({
           if (history && !present) throw new HostProviderLaunchRejected('Configured agent history is unavailable');
           await ensureAgentProfileDirectory(root, [name, ...directory.split('/').slice(0, -1)].join('/'));
           if (!present) {
-            if (process.platform === 'win32') createWin32PrivateDirectory(candidate);
+            if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(candidate);
             else await mkdir(candidate, { mode: 0o700 });
           }
           return requirePrivateLaunchDirectory(candidate, 'Configured agent profile is not private');
@@ -876,7 +879,7 @@ export function createAgentLaunchTransport({
                 throw new HostProviderLaunchRejected(`Agent existing profile inspection rejected launch (${policy})`);
               const stateRoot = await realpath(resolveCatCafeDataRoot());
               const ownership = join(stateRoot, existingProfile.stateDirectory);
-              if (process.platform === 'win32') createWin32PrivateDirectory(ownership);
+              if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(ownership);
               else await mkdir(ownership, { recursive: true, mode: 0o700 });
               await requirePrivateLaunchDirectory(ownership, 'Agent existing profile ownership directory is unsafe');
               const lockedWorkspace = policy === 'user_locked' ? windowsWorkingDirectory(workspace) : undefined;

@@ -19512,6 +19512,7 @@ pdl:
               label: t:importSession.refreshList
               act: cafeImRefresh
           load: $.sessLoad
+          loading: t:importSession.sessionsLoading
           error: t:importSession.sessionsError
           retry:
             act: cafeImRefresh

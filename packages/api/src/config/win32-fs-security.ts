@@ -1,10 +1,17 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { powershellArgs } from '../utils/windows-job-native.js';
 
 const SECURITY_TOOL_TIMEOUT_MS = 10_000;
+/**
+ * Security reads are cached briefly so one launch cannot spawn a fresh PowerShell/whoami per check.
+ * Entries are keyed by the normalized path AND the file identity (dev/ino/mtime); a changed
+ * directory misses the cache, and errors are never cached.
+ */
+const SECURITY_CACHE_TTL_MS = 60_000;
 const SID_SYSTEM = 'S-1-5-18';
 const SID_ADMINISTRATORS = 'S-1-5-32-544';
 const SID_CREATOR_OWNER = 'S-1-3-0';
@@ -18,7 +25,71 @@ export interface Win32DirectoryAclSnapshot {
 }
 
 let cachedCurrentUserSid: string | undefined;
+let pendingCurrentUserSid: Promise<string | null> | undefined;
 const cachedLocalGroupSids = new Map<string, string>();
+
+interface TimedValue<T> {
+  readonly expiresAt: number;
+  readonly signature: string;
+  readonly value: T;
+}
+
+/** Per-path single-flight and short-TTL caches for the non-blocking Windows security APIs. */
+const pendingAclInspection = new Map<string, Promise<Win32DirectoryAclSnapshot | null>>();
+const cachedAclResults = new Map<string, TimedValue<boolean>>();
+const pendingCreation = new Map<string, Promise<void>>();
+const cachedCreations = new Map<string, TimedValue<true>>();
+const pendingHardening = new Map<string, Promise<void>>();
+const cachedHardening = new Map<string, TimedValue<true>>();
+
+function securityCacheKey(path: string): string {
+  return normalizeWin32Path(path);
+}
+
+/** `dev/ino/mtime` identity; a replacement or in-place mutation invalidates the cached decision. */
+async function pathSignature(path: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(path, { bigint: true });
+    return `${info.dev}:${info.ino}:${info.mtimeNs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function fresh<T>(entry: TimedValue<T> | undefined, signature: string): entry is TimedValue<T> {
+  return entry !== undefined && entry.signature === signature && entry.expiresAt > Date.now();
+}
+
+function timed<T>(signature: string, value: T): TimedValue<T> {
+  return { expiresAt: Date.now() + SECURITY_CACHE_TTL_MS, signature, value };
+}
+
+function execFileText(
+  file: string,
+  args: readonly string[],
+  options: {
+    readonly timeout?: number;
+    readonly maxBuffer?: number;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly signal?: AbortSignal;
+  } = {},
+): Promise<{ ok: boolean; stdout: string }> {
+  return new Promise((resolveResult) => {
+    execFile(
+      file,
+      [...args],
+      {
+        encoding: 'utf8',
+        timeout: options.timeout ?? SECURITY_TOOL_TIMEOUT_MS,
+        windowsHide: true,
+        maxBuffer: options.maxBuffer ?? 64 * 1024,
+        ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+      (error, stdout) => resolveResult({ ok: !error, stdout: typeof stdout === 'string' ? stdout : '' }),
+    );
+  });
+}
 
 /**
  * Escape a PowerShell single-quoted string literal across all five Windows PowerShell 5.1
@@ -92,6 +163,43 @@ function getCurrentWin32UserSid(): string | null {
   return null;
 }
 
+/**
+ * Non-blocking counterpart of `getCurrentWin32UserSid`. The resolved SID is cached for the
+ * process, and concurrent cold callers share one `whoami`/PowerShell probe. A failed probe is
+ * not cached, so a later call can retry without pinning a wrong identity.
+ */
+export function currentWindowsSidAsync(): Promise<string | null> {
+  if (cachedCurrentUserSid) return Promise.resolve(cachedCurrentUserSid);
+  pendingCurrentUserSid ??= (async () => {
+    const whoami = await execFileText('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { maxBuffer: 16 * 1024 });
+    if (whoami.ok) {
+      const match = whoami.stdout.match(/"(S-\d+(?:-\d+)+)"/);
+      if (match?.[1]) {
+        cachedCurrentUserSid = match[1];
+        return cachedCurrentUserSid;
+      }
+    }
+    const ps = await execFileText(
+      windowsPowerShellPath(),
+      powershellArgs(
+        "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+      ),
+      { maxBuffer: 16 * 1024, env: windowsPowerShellEnv() },
+    );
+    if (ps.ok) {
+      const sid = ps.stdout.replace(/^\uFEFF/, '').trim();
+      if (SID_PATTERN.test(sid)) {
+        cachedCurrentUserSid = sid;
+        return cachedCurrentUserSid;
+      }
+    }
+    return null;
+  })().finally(() => {
+    pendingCurrentUserSid = undefined;
+  });
+  return pendingCurrentUserSid;
+}
+
 /** Resolve a machine-local group SID once so ACL checks can compare SIDs, not names. */
 export async function getWin32LocalGroupSid(name: string, signal?: AbortSignal): Promise<string | null> {
   signal?.throwIfAborted();
@@ -139,10 +247,9 @@ export function isWin32AclSnapshotPrivate(snapshot: Win32DirectoryAclSnapshot | 
   return true;
 }
 
-function inspectWin32DirectoryAcls(dirs: readonly string[]): (Win32DirectoryAclSnapshot | null)[] | null {
-  if (dirs.length === 0) return [];
+function buildInspectWin32DirectoryAclsScript(dirs: readonly string[]): string {
   const items = dirs.map(escapePowerShellSingleQuotedLiteral).join(', ');
-  const script = [
+  return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
@@ -168,18 +275,16 @@ function inspectWin32DirectoryAcls(dirs: readonly string[]): (Win32DirectoryAclS
     '}',
     'ConvertTo-Json -InputObject $results -Compress -Depth 4',
   ].join('\n');
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(script), {
-    encoding: 'utf8',
-    timeout: SECURITY_TOOL_TIMEOUT_MS,
-    windowsHide: true,
-    maxBuffer: 256 * 1024,
-    env: windowsPowerShellEnv(),
-  });
-  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
+}
+
+function parseInspectWin32DirectoryAcls(
+  stdout: string,
+  expected: number,
+): (Win32DirectoryAclSnapshot | null)[] | null {
   try {
-    const parsed = JSON.parse(result.stdout.replace(/^\uFEFF/, '').trim()) as unknown;
+    const parsed = JSON.parse(stdout.replace(/^\uFEFF/, '').trim()) as unknown;
     const list = Array.isArray(parsed) ? parsed : [parsed];
-    if (list.length !== dirs.length) return null;
+    if (list.length !== expected) return null;
     return list.map((entry) => {
       if (!entry || typeof entry !== 'object') return null;
       const obj = entry as Record<string, unknown>;
@@ -197,6 +302,94 @@ function inspectWin32DirectoryAcls(dirs: readonly string[]): (Win32DirectoryAclS
   } catch {
     return null;
   }
+}
+
+function inspectWin32DirectoryAcls(dirs: readonly string[]): (Win32DirectoryAclSnapshot | null)[] | null {
+  if (dirs.length === 0) return [];
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(buildInspectWin32DirectoryAclsScript(dirs)), {
+    encoding: 'utf8',
+    timeout: SECURITY_TOOL_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 256 * 1024,
+    env: windowsPowerShellEnv(),
+  });
+  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
+  return parseInspectWin32DirectoryAcls(result.stdout, dirs.length);
+}
+
+async function inspectWin32DirectoryAclsAsync(
+  dirs: readonly string[],
+  signal?: AbortSignal,
+): Promise<(Win32DirectoryAclSnapshot | null)[] | null> {
+  if (dirs.length === 0) return [];
+  const result = await execFileText(
+    windowsPowerShellPath(),
+    powershellArgs(buildInspectWin32DirectoryAclsScript(dirs)),
+    { maxBuffer: 256 * 1024, env: windowsPowerShellEnv(), ...(signal === undefined ? {} : { signal }) },
+  );
+  if (!result.ok) return null;
+  return parseInspectWin32DirectoryAcls(result.stdout, dirs.length);
+}
+
+/** Test seam: production callers never pass overrides. */
+export interface Win32AclAsyncOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly inspect?: (dirs: readonly string[]) => Promise<(Win32DirectoryAclSnapshot | null)[] | null>;
+  readonly signature?: (path: string) => Promise<string | undefined>;
+}
+
+/** One normalized directory's private-ACL decision, single-flight and keyed by stat identity. */
+async function inspectSingleDirectoryAclPrivate(path: string, options: Win32AclAsyncOptions = {}): Promise<boolean> {
+  const key = securityCacheKey(path);
+  const signature = await (options.signature ?? pathSignature)(path);
+  if (signature === undefined) return false;
+  const cached = cachedAclResults.get(key);
+  if (fresh(cached, signature)) return cached.value;
+  const pending = pendingAclInspection.get(key);
+  if (pending) {
+    const snapshot = await pending;
+    return isWin32AclSnapshotPrivate(snapshot);
+  }
+  const inspect = options.inspect ?? inspectWin32DirectoryAclsAsync;
+  const inspection = inspect([path]).then((snapshots) => snapshots?.[0] ?? null);
+  pendingAclInspection.set(key, inspection);
+  try {
+    const snapshot = await inspection;
+    const value = isWin32AclSnapshotPrivate(snapshot);
+    // Only a successful observation is cached; an inspection error stays fail-closed and retryable.
+    if (snapshot !== null) cachedAclResults.set(key, timed(signature, value));
+    return value;
+  } catch {
+    return false;
+  } finally {
+    if (pendingAclInspection.get(key) === inspection) pendingAclInspection.delete(key);
+  }
+}
+
+/**
+ * Non-blocking private-directory verification. Unlike the sync export it never starts a
+ * blocking child process on the API thread; concurrent checks of one path share a probe.
+ */
+export async function areWin32DirectoriesAclPrivateAsync(
+  dirs: readonly string[],
+  options: Win32AclAsyncOptions = {},
+): Promise<boolean> {
+  if ((options.platform ?? process.platform) !== 'win32' || dirs.length === 0) return true;
+  const unique = [...new Set(dirs.map(securityCacheKey))];
+  const results = await Promise.all(unique.map((path) => inspectSingleDirectoryAclPrivate(path, options)));
+  return results.every(Boolean);
+}
+
+/** Test-only cache reset; no production caller needs to invalidate process-lifetime security facts. */
+export function resetWin32SecurityCacheForTest(): void {
+  cachedAclResults.clear();
+  pendingAclInspection.clear();
+  pendingCreation.clear();
+  cachedCreations.clear();
+  pendingHardening.clear();
+  cachedHardening.clear();
+  pendingCurrentUserSid = undefined;
+  cachedCurrentUserSid = undefined;
 }
 
 /**
@@ -229,9 +422,60 @@ export function hardenWin32PrivateDirectoryAcl(dir: string): void {
   if (result.error || result.status !== 0) throw new Error('agy_account_directory_unsafe');
 }
 
+/** Non-blocking ACL hardening; concurrent callers share one `icacls` invocation per path. */
+export async function hardenWin32PrivateDirectoryAclAsync(dir: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const key = securityCacheKey(dir);
+  const signature = await pathSignature(dir);
+  if (signature !== undefined) {
+    const cached = cachedHardening.get(key);
+    if (fresh(cached, signature)) return;
+  }
+  const pending = pendingHardening.get(key);
+  if (pending) return pending;
+  const work = (async () => {
+    const userSid = await currentWindowsSidAsync();
+    if (!userSid) throw new Error('agy_account_directory_unsafe');
+    const result = await execFileText(
+      'icacls.exe',
+      [
+        dir,
+        '/inheritance:r',
+        '/grant:r',
+        `*${SID_SYSTEM}:(OI)(CI)F`,
+        '/grant:r',
+        `*${SID_ADMINISTRATORS}:(OI)(CI)F`,
+        '/grant:r',
+        `*${userSid}:(OI)(CI)F`,
+      ],
+      { maxBuffer: 64 * 1024 },
+    );
+    if (!result.ok) throw new Error('agy_account_directory_unsafe');
+    const after = await pathSignature(dir);
+    if (after !== undefined) cachedHardening.set(key, timed(after, true));
+  })();
+  pendingHardening.set(key, work);
+  try {
+    await work;
+  } finally {
+    if (pendingHardening.get(key) === work) pendingHardening.delete(key);
+  }
+}
+
 /** Create a new private directory without inheriting the temp parent's default DACL. */
 export function createWin32PrivateDirectory(dir: string): void {
-  const script = [
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(buildCreateWin32PrivateDirectoryScript(dir)), {
+    encoding: 'utf8',
+    timeout: SECURITY_TOOL_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 64 * 1024,
+    env: windowsPowerShellEnv(),
+  });
+  if (result.error || result.status !== 0) throw new Error('Private Windows directory creation failed');
+}
+
+function buildCreateWin32PrivateDirectoryScript(dir: string): string {
+  return [
     "$ErrorActionPreference = 'Stop'",
     `$target = ${escapePowerShellSingleQuotedLiteral(dir)}`,
     '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
@@ -242,14 +486,35 @@ export function createWin32PrivateDirectory(dir: string): void {
     '$security.AddAccessRule($rule)',
     '[void][System.IO.Directory]::CreateDirectory($target, $security)',
   ].join('\n');
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(script), {
-    encoding: 'utf8',
-    timeout: SECURITY_TOOL_TIMEOUT_MS,
-    windowsHide: true,
-    maxBuffer: 64 * 1024,
-    env: windowsPowerShellEnv(),
-  });
-  if (result.error || result.status !== 0) throw new Error('Private Windows directory creation failed');
+}
+
+/** Non-blocking private-directory creation, single-flight per normalized path. */
+export async function createWin32PrivateDirectoryAsync(dir: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const key = securityCacheKey(dir);
+  const signature = await pathSignature(dir);
+  if (signature !== undefined) {
+    const cached = cachedCreations.get(key);
+    if (fresh(cached, signature)) return;
+  }
+  const pending = pendingCreation.get(key);
+  if (pending) return pending;
+  const work = (async () => {
+    const result = await execFileText(windowsPowerShellPath(), powershellArgs(buildCreateWin32PrivateDirectoryScript(dir)), {
+      maxBuffer: 64 * 1024,
+      env: windowsPowerShellEnv(),
+    });
+    if (!result.ok) throw new Error('Private Windows directory creation failed');
+    const after = await pathSignature(dir);
+    if (after === undefined) throw new Error('Private Windows directory creation failed');
+    cachedCreations.set(key, timed(after, true));
+  })();
+  pendingCreation.set(key, work);
+  try {
+    await work;
+  } finally {
+    if (pendingCreation.get(key) === work) pendingCreation.delete(key);
+  }
 }
 
 /**

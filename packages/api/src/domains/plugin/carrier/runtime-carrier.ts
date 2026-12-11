@@ -41,6 +41,20 @@ import {
 } from './host-invocation.js';
 import type { PluginCallContext } from './plugin-call-context.js';
 
+/** Optional shared-MCP projection budget; a stuck factory probe must not hold plugin activation. */
+const SHARED_MCP_PROBE_BUDGET_MS = 4_000;
+const SHARED_MCP_SCHEMA_BUDGET_MS = 3_000;
+
+function boundedProbe<T>(promise: Promise<T> | undefined, ms: number): Promise<T> {
+  if (!promise) return Promise.resolve(undefined as T);
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('shared MCP factory probe timed out')), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 /**
  * F202 Train C1 — the Host's single runtime-carrier boundary.
  *
@@ -302,12 +316,23 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
   async #sharedFactories(admission: PluginRuntimeAdmission, carrier: PluginRuntimeCarrier) {
     const factories = new Map<string, SharedMcpFactory>();
     const unavailable = new Map<string, string>();
+    // Shared MCP is an optional in-process projection; the stdio launch stays usable when a
+    // factory/schema probe cannot settle. Bound the whole probe so activation stays <5s.
+    const deadlineAt = Date.now() + SHARED_MCP_PROBE_BUDGET_MS;
     for (const contribution of admission.packageRecord.manifest.contributions ?? []) {
       if (contribution.type !== 'mcp' || !contribution.sharedFactory) continue;
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) {
+        unavailable.set(contribution.id, 'shared_factory_probe_timeout');
+        continue;
+      }
       try {
-        const factory = await carrier.resolveMcpFactory?.(admission.instance.pluginInstanceId, contribution.id);
+        const factory = await boundedProbe(
+          carrier.resolveMcpFactory?.(admission.instance.pluginInstanceId, contribution.id),
+          remaining,
+        );
         if (factory) {
-          const issue = await inspectPluginMcpSchema(factory);
+          const issue = await inspectPluginMcpSchema(factory, Math.min(SHARED_MCP_SCHEMA_BUDGET_MS, remaining));
           if (issue === 'tool_schema_invalid') unavailable.set(contribution.id, issue);
           else factories.set(contribution.id, factory);
         } else unavailable.set(contribution.id, 'shared_factory_carrier_unavailable');

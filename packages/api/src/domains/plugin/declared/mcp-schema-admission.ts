@@ -30,8 +30,18 @@ export function validateMcpToolsSchema(page: unknown) {
   }
 }
 
+/**
+ * The schema probe is an optional projection: a factory whose initialize path waits on a live
+ * dependency must not hold plugin activation open. Every stage is bounded, including the server
+ * connect that the MCP SDK does not accept a signal for.
+ */
+const DEFAULT_SCHEMA_PROBE_TIMEOUT_MS = 3_000;
+
 /** Read definitions at the existing activation boundary, without a business-action client. */
-export async function inspectPluginMcpSchema(factory: SharedMcpFactory) {
+export async function inspectPluginMcpSchema(
+  factory: SharedMcpFactory,
+  timeoutMs = DEFAULT_SCHEMA_PROBE_TIMEOUT_MS,
+) {
   let dynamic = false;
   const server = factory({
     invoke: async () => {
@@ -41,17 +51,27 @@ export async function inspectPluginMcpSchema(factory: SharedMcpFactory) {
   });
   const client = new Client({ name: 'clowder-plugin-schema-admission', version: '1' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const signal = AbortSignal.timeout(20_000);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const deadline = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const bounded = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, deadline]);
+  const closeQuietly = async (close: () => Promise<void>) => {
+    await Promise.race([close().catch(() => undefined), deadline]);
+  };
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport, { signal, timeout: 20_000 });
+    await bounded(server.connect(serverTransport));
+    await bounded(client.connect(clientTransport, { signal, timeout: timeoutMs }));
     if (dynamic) return 'dynamic' as const;
     let cursor: string | undefined;
     do {
-      const rawPage = await client.request(
-        { method: 'tools/list', ...(cursor ? { params: { cursor } } : {}) },
-        z.unknown(),
-        { signal, timeout: 20_000 },
+      const rawPage = await bounded(
+        client.request(
+          { method: 'tools/list', ...(cursor ? { params: { cursor } } : {}) },
+          z.unknown(),
+          { signal, timeout: timeoutMs },
+        ),
       );
       if (dynamic) return 'dynamic' as const;
       const page = validateMcpToolsSchema(rawPage);
@@ -63,6 +83,6 @@ export async function inspectPluginMcpSchema(factory: SharedMcpFactory) {
     if (dynamic) return 'dynamic' as const;
     throw error;
   } finally {
-    await Promise.all([client.close(), server.close()]);
+    await Promise.allSettled([closeQuietly(() => client.close()), closeQuietly(() => server.close())]);
   }
 }

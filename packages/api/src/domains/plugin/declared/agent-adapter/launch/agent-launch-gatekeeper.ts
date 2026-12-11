@@ -7,7 +7,7 @@ import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
-import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
@@ -29,7 +29,7 @@ import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
-  isPrivateDirectorySecure,
+  isPrivateDirectorySecureAsync,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
 
@@ -120,7 +120,7 @@ export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
   const root = await realpath(base);
   if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
   const home = resolve(root, `agent-launch-${randomUUID()}`);
-  createWin32PrivateDirectory(home);
+  await createWin32PrivateDirectoryAsync(home);
   return home;
 }
 
@@ -164,7 +164,7 @@ export async function requirePrivateLaunchDirectory(
     !isAbsolute(path) ||
     !(stat ?? (await lstat(path))).isDirectory() ||
     !pathsEqual(path, await realpath(path)) ||
-    !isPrivateDirectorySecure([path])
+    !(await isPrivateDirectorySecureAsync([path]))
   )
     refuse(reason);
   return path;
@@ -189,7 +189,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
       if (error.code !== 'ENOENT') throw error;
     });
     if (!existing) {
-      if (process.platform === 'win32') createWin32PrivateDirectory(directory);
+      if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(directory);
       else
         await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
@@ -201,7 +201,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
     directories.push(directory);
     parent = directory;
   }
-  if (!isPrivateDirectorySecure(directories)) refuse('Agent profile directory is not private');
+  if (!(await isPrivateDirectorySecureAsync(directories))) refuse('Agent profile directory is not private');
   return parent;
 }
 

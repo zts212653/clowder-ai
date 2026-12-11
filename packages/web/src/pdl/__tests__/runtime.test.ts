@@ -13558,4 +13558,51 @@ describe('first-run detection and local session import feedback', () => {
       dom.window.close();
     }
   });
+
+  it('keeps the session-id verifier mounted while zero-session members are still loading', async () => {
+    let releaseSessions!: () => void;
+    const pendingSessions = new Promise<void>((resolve) => {
+      releaseSessions = resolve;
+    });
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') {
+            await pendingSessions;
+            return { sessions: [] };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      // Wait only for the member list, deliberately before the recent-session request settles.
+      for (let attempt = 0; attempt < 50 && !w.document.getElementById('im-tool'); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      expect(w.document.body.textContent).toContain('正在读取最近会话');
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+
+      releaseSessions();
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      expect(w.document.getElementById('lq-im-sess')).not.toBeNull();
+      expect(w.document.querySelector('[data-act="cafeImVerify"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
 });

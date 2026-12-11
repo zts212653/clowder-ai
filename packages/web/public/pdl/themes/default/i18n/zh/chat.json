@@ -1232,6 +1232,7 @@
     "addCat": "加一只猫",
     "recentSessions": "最近会话",
     "refreshList": "刷新列表",
+    "sessionsLoading": "正在读取最近会话…",
     "sessionsError": "最近会话暂时读不到。",
     "sessionsEmpty": "没有找到最近的会话",
     "verify": "核对会话",

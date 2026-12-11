@@ -839,6 +839,7 @@
     "addCat": "Add a cat",
     "recentSessions": "Recent sessions",
     "refreshList": "Refresh list",
+    "sessionsLoading": "Loading recent sessions…",
     "sessionsError": "Recent sessions temporarily unavailable.",
     "sessionsEmpty": "No recent sessions found",
     "verify": "Check session",

@@ -1,11 +1,15 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { lstatSync, realpathSync } from 'node:fs';
+import { lstat, realpath } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { areWin32DirectoriesAclPrivate } from '../../../../../config/win32-fs-security.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  areWin32DirectoriesAclPrivateAsync,
+} from '../../../../../config/win32-fs-security.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
 import { readCliExecutionStopEvidence } from '../../../../../utils/cli-execution-stop-evidence.js';
@@ -73,6 +77,26 @@ export function isPrivateDirectorySecure(directories: readonly string[]): boolea
       return false;
     }
   });
+}
+
+/** Async launch-path form: the Windows ACL query must never block the API event loop. */
+export async function isPrivateDirectorySecureAsync(directories: readonly string[]): Promise<boolean> {
+  if (process.platform === 'win32') return areWin32DirectoriesAclPrivateAsync(directories);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const results = await Promise.all(
+    directories.map(async (directory) => {
+      try {
+        const info = await lstat(directory);
+        if (!info.isDirectory() || info.isSymbolicLink()) return false;
+        if ((await realpath(directory)) !== directory) return false;
+        if (uid !== undefined && info.uid !== uid) return false;
+        return (info.mode & 0o077) === 0;
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return results.every(Boolean);
 }
 
 export function launchPlatformAgentAdapterProcess(

@@ -23,6 +23,8 @@ import {
   createSkillSymlink,
   ensureSharedSkillRefsMount,
   isManagedDirectoryLevelSkillsSymlink,
+  isManagedSkillCopy,
+  removeManagedSkillMount,
   removeSharedSkillRefsMount,
   SHARED_SKILL_REFS_ALIAS,
   symlinkTargetFor,
@@ -46,7 +48,11 @@ export async function classifyMountPath(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
     throw err;
   }
-  if (!stat.isSymbolicLink()) return 'conflict';
+  if (!stat.isSymbolicLink()) {
+    return stat.isDirectory() && (await isManagedSkillCopy(linkPath, resolve(skillsSource, skillName)))
+      ? 'managed'
+      : 'conflict';
+  }
 
   const target = await readlink(linkPath);
   const absoluteTarget = isAbsolute(target) ? target : resolve(dirname(linkPath), target);
@@ -400,7 +406,7 @@ async function syncProjectUnlocked(
         const effSource = effectiveSourceMap.get(skillName) ?? skillsSource;
         const linkPath = join(skillsDir, skillName);
         if ((await classifyMountPath(linkPath, effSource, skillName)) === 'managed') {
-          await rm(linkPath);
+          await removeManagedSkillMount(linkPath);
           result.unmounted.push({ skillName, mountPointId: target.id, path: linkPath });
         }
       }
@@ -438,7 +444,7 @@ async function syncProjectUnlocked(
       const effSource = effectiveSourceMap.get(skillName) ?? skillsSource;
       const linkPath = join(skillsDir, skillName);
       if ((await classifyMountPath(linkPath, effSource, skillName)) === 'managed') {
-        await rm(linkPath);
+        await removeManagedSkillMount(linkPath);
         result.unmounted.push({ skillName, mountPointId: 'cleanup', path: linkPath });
       }
     }
@@ -474,7 +480,7 @@ async function syncProjectUnlocked(
         const effSource = effectiveSourceMap.get(entry) ?? skillsSource;
         const lp = join(oldDir, entry);
         if ((await classifyMountPath(lp, effSource, entry)) === 'managed') {
-          await rm(lp);
+          await removeManagedSkillMount(lp);
           result.unmounted.push({ skillName: entry, mountPointId: 'old-mount', path: lp });
         }
       }
