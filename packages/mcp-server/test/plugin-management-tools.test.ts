@@ -27,6 +27,18 @@ const replacement = {
   expectedLifecycleRevision: 8,
 };
 
+it('keeps the generic declared-tool bridge always visible to a clean session', () => {
+  for (const name of ['plugin_list_tools', 'plugin_call'] as const) {
+    const tool = pluginManagementTools.find((item) => item.name === name);
+    assert.ok(tool, `${name} must exist`);
+    assert.equal(
+      tool.policy.schemaDelivery.policy,
+      'always-visible',
+      `${name} is the only generic bridge to declared plugin tools and must not depend on deferred discovery`,
+    );
+  }
+});
+
 it('archive replacement uses a closed fence on archive requests only', () => {
   const tool = pluginManagementTools.find((item) => item.name === 'plugin_install');
   assert.ok(tool);
