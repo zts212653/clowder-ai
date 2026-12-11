@@ -1,10 +1,10 @@
 import { realpath } from 'node:fs/promises';
 import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownership.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { memoryOperationsThreadId } from '../../../memory/MemoryOperationsThread.js';
 import { agentProfileKey } from '../../../plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { matchesAgentCallbackOwner } from '../../../plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../../plugin/declared/agent-adapter-session-provider.js';
+import { ownerSystemThreadId } from '../../../plugin/host-surface/conversation/owner-system-thread.js';
 
 type PreparedRequest = NonNullable<AgentAdapterV2HostContext['nativeLaunch']>['beforeProviderLaunch'];
 
@@ -32,7 +32,7 @@ export async function readWatcherAgentLaunch<
       ? watcher ||
         (mode !== 'summarize' && mode !== 'recall') ||
         context.toolExecutionPolicy?.mode !== 'read_only' ||
-        owner.threadId !== memoryOperationsThreadId(owner.userId) ||
+        owner.threadId !== ownerSystemThreadId(owner.userId, 'memory_ops') ||
         !launch.codexOrdinary ||
         launch.codexOrdinary.interactionPort ||
         launch.codexOrdinary.mcp

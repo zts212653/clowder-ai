@@ -209,7 +209,7 @@ export interface PluginManagerCapability {
 /** Package-owned capability surface shown to people; distinct from Host permission grants. */
 export interface PluginManagerContribution {
   id: string;
-  kind: PluginManagerCapabilityKind;
+  kind: PluginManagerCapabilityKind | 'lifecycle-hook';
   name: string;
   description?: string;
 }

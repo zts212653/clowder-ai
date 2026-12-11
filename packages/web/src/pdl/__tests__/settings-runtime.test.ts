@@ -2021,6 +2021,74 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('shows a plugin injection diagnostic and toggles the contribution from Rules', async () => {
+    const { dom, w, get, post, errors } = await boot();
+    const original = get.getMockImplementation()!;
+    const file = { path: 'rules.md', exists: true, content: 'Owner rules', consumption: { label: 'actual' } };
+    let enabled = true;
+    get.mockImplementation(async (name, params) =>
+      name === '/api/rules'
+        ? { sharedRules: [file], providerGuides: [], l0Prompts: { template: file } }
+        : name === '/api/prompt-injection/manifest'
+          ? {
+              segments: [
+                {
+                  id: 'test.plugin/recall',
+                  name: 'recall',
+                  lifecycleStage: 'session-init',
+                  sourceType: 'plugin-lifecycle-hook',
+                  source: 'test.plugin',
+                  pluginContribution: {
+                    pluginId: 'test.plugin',
+                    contributionId: 'recall',
+                    enabled,
+                    canToggle: true,
+                    lastFailure: { reason: 'deadline', observedAt: 100 },
+                  },
+                },
+              ],
+            }
+          : original(name, params),
+    );
+    post.mockImplementation(async (_path, _params, body) => {
+      enabled = (body as { enabled: boolean }).enabled;
+      return { enabled };
+    });
+    try {
+      w.eval("go('rules'); S.lifeOpen=1; render(true)");
+      await w.__settled();
+      expect(w.eval('VM.rules().stage.groups[0].items[0]')).toMatchObject({
+        kind: 'plugin-hook',
+        failed: true,
+        viewable: false,
+      });
+      w.eval("A.fold({path:'ss.lifeItem',v:'test.plugin/recall'});");
+      await w.__settled();
+      const toggle = w.document.querySelector('[data-act="togglePromptContribution"]') as HTMLButtonElement;
+      expect(toggle).not.toBeNull();
+      expect(toggle.textContent).toMatch(/停用注入|Disable injection/);
+      const rules = w.document.querySelector('[data-view="page.rules"]')?.textContent;
+      expect(rules).toMatch(/最近一次跳过的片段|Most recent skipped fragment/);
+      expect(rules).toMatch(/插件处理超时|The plugin timed out/);
+      toggle.click();
+      await w.__settled();
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/prompt-injection/manifest/contribution',
+        {},
+        {
+          pluginId: 'test.plugin',
+          contributionId: 'recall',
+          enabled: false,
+        },
+      );
+      expect(w.eval('VM.rules().stage.groups[0].items[0].pluginContribution.enabled')).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
   it('reads the rule manifest and segment, preserves a rejected edit and dispatches reset/restore to the existing owners', async () => {
     const { dom, w, get, post, action, errors } = await boot(),
       original = get.getMockImplementation()!;

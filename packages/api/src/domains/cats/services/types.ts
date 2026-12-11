@@ -1256,6 +1256,12 @@ export interface AgentServiceOptions {
    * those same values cross the provider boundary.
    */
   beforeProviderLaunch?: (request: PreparedProviderRequestV1) => Promise<ProviderRequestGenerationCommitV1>;
+  /** An accepted transport response for this exact initial request. */
+  onProviderInputDelivered?: (witness: {
+    request: ProviderRequestGenerationCommitV1;
+    body: string;
+    deliveryId: string;
+  }) => void | Promise<void>;
   /** Recheck the Host's bound native ID just before a delayed provider handoff. */
   assertSessionBindingCurrent?: () => Promise<void>;
   onLiveInputOutcome?: (receipt: LiveProviderInputOutcome) => Promise<void>;
@@ -1271,10 +1277,13 @@ export interface PreparedProviderRequestV1 {
   readonly v: 1;
   /** Bounded invocation-local reason when this is an adapter-owned follow-up launch. */
   readonly boundaryReason?: RequestGenerationRetryReason;
+  readonly inputDeliveryEvidence?: 'transport_ack';
   readonly message:
     | {
         readonly accuracy?: 'exact';
         readonly body: string;
+        /** Prefix added by the carrier outside the invocation prompt. */
+        readonly carrierPrefix?: string;
         readonly sourceRefs?: readonly RequestGenerationSourceRef[];
         readonly injectionDecision?: string;
       }

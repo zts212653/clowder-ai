@@ -8,7 +8,6 @@ import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { compileL0ViaSubprocess } from '../../dist/domains/cats/services/agents/providers/l0-compiler.js';
-import { FileProfileRepository } from '../../dist/domains/cats/services/profile/ProfileRepository.js';
 import { promptInjectionPreviewRoutes } from '../../dist/routes/prompt-injection-preview.js';
 
 function fixture(t) {
@@ -49,17 +48,13 @@ test('scoped SDK admission retains captured provider options without reading amb
       resolveInvocationPluginMcpView: () => {
         throw new Error('ambient MCP read');
       },
-      readOpeningCapsule: async () => assert.fail('scoped admission read the owner Capsule'),
-      profileRepository: {
-        profileDir: () => {
-          throw new Error('owner profile read');
-        },
-      },
+      turnLifecycleHooks: { collectNativeOpening: async () => assert.fail('scoped admission opened owner context') },
     },
     {
       catId,
       userId: 'isolated-owner',
       threadId: 'scoped-thread',
+      ownerAuthProvenance: 'strict',
       service: {
         ...service,
         freshnessCarrierCapability: () => ({ carrier: 'claude_agent_sdk' }),
@@ -112,16 +107,34 @@ test('admission fences a role registry change while resolving the thread workspa
 
 test('a native invocation carries immutable L0 bytes that survive later role edits', async (t) => {
   const { all, catId, member } = fixture(t);
+  const admission = new AbortController().signal;
+  const observedOnlyText = 'CANONICAL_OBSERVED_CAPSULE';
+  const opening = [
+    { id: 'observed-only', text: observedOnlyText, section: 'identity_context', observationOnly: true },
+    { id: 'capsule-fixture', text: 'PLUGIN_OPENING_CAPSULE_FIXTURE', section: 'identity_context' },
+    {
+      id: 'pointer-fixture',
+      text: 'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
+      section: 'identity_context',
+    },
+    { id: 'references-fixture', text: 'REFERENCE_ONLY_FIXTURE', section: 'reference_directory' },
+  ].map((fragment) =>
+    Object.freeze({ ...fragment, fingerprint: 'test-revision', lifetime: admission, complete: true }),
+  );
   const binding = await prepareInvocationExecutionBinding(
     {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
-      readOpeningCapsule: async (owner) => {
-        assert.equal(owner, 'isolated-owner');
-        return 'PLUGIN_OPENING_CAPSULE_FIXTURE';
+      turnLifecycleHooks: {
+        async collectNativeOpening({ ownerUserId, catId: member, scope }) {
+          assert.equal(ownerUserId, 'isolated-owner');
+          assert.equal(member, catId);
+          assert.equal(scope, 'owner');
+          return { identitySections: [observedOnlyText], fragments: opening };
+        },
       },
     },
-    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
+    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', ownerAuthProvenance: 'strict', service },
   );
   assert.ok(binding.frozenL0Input);
   catRegistry.reset();
@@ -135,35 +148,44 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
   });
   assert.match(body, /角色：captured role/);
   assert.match(body, /PLUGIN_OPENING_CAPSULE_FIXTURE/);
-  assert.doesNotMatch(body, /later role/);
+  assert.match(body, /cat-cafe-profile:\/\/relationship\/current/);
+  assert.match(body, /cat-cafe-profile:\/\/corpus\/current/);
+  assert.doesNotMatch(body, /later role|REFERENCE_ONLY_FIXTURE/);
   assert.equal(Object.isFrozen(binding.frozenL0Input), true);
+  assert.equal(Object.isFrozen(binding.nativeSessionFragments), true);
+  assert.deepEqual(binding.nativeSessionFragments, opening.slice(0, 3));
+  assert.equal(body.split(observedOnlyText).length, 2);
+  assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, observedOnlyText);
 });
 
 test('a stopped Memory provider omits the Capsule even when the historical file is present', async (t) => {
   const { catId } = fixture(t);
-  const profileRepository = new FileProfileRepository({ dataDir: process.env.CAT_CAFE_DATA_DIR });
-  const path = profileRepository.legacyCapsulePath('isolated-owner');
+  const path = join(process.env.CAT_CAFE_DATA_DIR, 'profiles', 'isolated-owner', 'operator-capsule.md');
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, 'DISK_ONLY_CAPSULE_FIXTURE');
   const binding = await prepareInvocationExecutionBinding(
     {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: null,
-      profileRepository,
-      readOpeningCapsule: async () => null,
+      turnLifecycleHooks: { collectNativeOpening: async () => ({ fragments: [] }) },
     },
-    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
+    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', ownerAuthProvenance: 'strict', service },
   );
   assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, '');
+  assert.doesNotMatch(JSON.stringify(binding.frozenL0Input), /DISK_ONLY_CAPSULE_FIXTURE/);
 });
 
 test('compiled preview renders the owner Capsule and omits retired world context', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
   await app.register(promptInjectionPreviewRoutes, {
-    readOpeningCapsule: async (owner) => {
+    readOpeningIdentity: async (owner, catId) => {
       assert.equal(owner, 'preview-owner');
-      return 'PREVIEW_OPENING_CAPSULE_FIXTURE';
+      assert.equal(catId, 'codex');
+      return [
+        'PREVIEW_OPENING_CAPSULE_FIXTURE',
+        'cat-cafe-profile://relationship/current\ncat-cafe-profile://corpus/current',
+      ];
     },
   });
   const response = await app.inject({
@@ -174,6 +196,8 @@ test('compiled preview renders the owner Capsule and omits retired world context
   const preview = response.json();
   assert.equal(preview.isNativeL0, true);
   assert.match(preview.systemPrompt, /PREVIEW_OPENING_CAPSULE_FIXTURE/);
+  assert.match(preview.systemPrompt, /cat-cafe-profile:\/\/relationship\/current/);
+  assert.match(preview.systemPrompt, /cat-cafe-profile:\/\/corpus\/current/);
   assert.doesNotMatch(preview.dynamicContext, /\[D18\]/);
 });
 

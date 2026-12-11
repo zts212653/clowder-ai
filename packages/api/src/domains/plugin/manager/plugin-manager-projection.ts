@@ -92,7 +92,9 @@ export function pluginManagerContributionsFromManifest(manifest: PluginManifest)
     name: contributionName(contribution),
     ...(contribution.type === 'tool' && contribution.description !== undefined
       ? { description: contribution.description }
-      : {}),
+      : contribution.type === 'lifecycle-hook'
+        ? { description: contribution.hook }
+        : {}),
   }));
 }
 

@@ -469,7 +469,7 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.deepEqual(remaining.targets, ['codex']);
   });
 
-  it('only the original strict owner admission carries opening recall through Queue', async () => {
+  it('only the original strict owner admission carries the owner input fact through Queue', async () => {
     for (const [options, delivery, expected] of [
       [{ ownerOpening: true }, 'fresh', true],
       [{ ownerOpening: true }, 'restart', false],
@@ -498,11 +498,12 @@ describe('QueueProcessor over the source-row pending Queue', () => {
       const { started } = await harness.processor.processNext('thread-1', 'user-1');
       assert.equal(started, true);
       await waitFor(() => harness.routeCalls.length > 0);
-      const call = harness.routeCalls[0][6];
+      const [, , , triggerMessageId, , , call] = harness.routeCalls[0];
       assert.equal(call.humanDispositionInvocationOrigin, 'queue_replay');
-      assert.equal(call.contextSourceIngress?.freshOwnerOpening === true, expected);
-      if (expected) assert.equal(call.contextSourceIngress.sourceMessageId, message.id);
+      assert.equal(call.ownerInput, expected ? 'queued' : undefined, JSON.stringify({ options, delivery }));
+      assert.equal(triggerMessageId, message.id);
       assert.equal(entry.execution.ownerAuthProvenance, options.ownerAuthProvenance ?? 'strict');
+      assert.equal(call.ownerAuthProvenance, entry.execution.ownerAuthProvenance);
     }
   });
 

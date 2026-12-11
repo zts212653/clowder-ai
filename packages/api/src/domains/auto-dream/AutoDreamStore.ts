@@ -40,6 +40,7 @@ import type {
   PrivateSeedDecisionInput,
   PrivateSeedDecisionResult,
 } from './private-seed-contract.js';
+import { ownedSeedSourceRevision } from './private-seed-contract.js';
 import {
   decidePrivateSeed as decidePrivateSeedOperation,
   getOwnedSeed as getOwnedSeedOperation,
@@ -357,3 +358,31 @@ export type {
   SleepPostureRecord,
 } from './store-types.js';
 export { AutoDreamStoreError } from './store-types.js';
+
+const ownedSeedPrefix = 'owned-seed:';
+
+export async function readOwnedSeedAvailability(
+  store: Pick<AutoDreamStore, 'getOwnedSeed'>,
+  input: { ownerUserId: string; consumerCatId?: string; anchor: string; revision: string },
+) {
+  const unavailable = (invalidationReason: 'scope_revoked' | 'source_forgotten' | 'source_corrected' | 'superseded') =>
+    ({ status: 'not_available', invalidationReason }) as const;
+  const { ownerUserId, consumerCatId, anchor, revision } = input;
+  if (!consumerCatId) return unavailable('scope_revoked');
+  if (!anchor.startsWith(ownedSeedPrefix)) return unavailable('source_forgotten');
+  const fields = anchor.slice(ownedSeedPrefix.length).split(':');
+  if (fields.length !== 2 || !fields[0] || !fields[1]) return unavailable('source_forgotten');
+  let producingCatId: string;
+  let seedId: string;
+  try {
+    producingCatId = decodeURIComponent(fields[0]);
+    seedId = decodeURIComponent(fields[1]);
+  } catch {
+    return unavailable('source_forgotten');
+  }
+  if (producingCatId !== consumerCatId) return unavailable('scope_revoked');
+  const seed = await store.getOwnedSeed(ownerUserId, producingCatId, seedId);
+  if (!seed) return unavailable('source_forgotten');
+  if (seed.status !== 'owned') return unavailable('superseded');
+  return ownedSeedSourceRevision(seed) === revision ? ({ status: 'ok' } as const) : unavailable('source_corrected');
+}

@@ -1,67 +1,38 @@
-import { mkdirSync, renameSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { isValidRecentSince } from '@cat-cafe/shared';
-import type { FastifyPluginAsync } from 'fastify';
+import {
+  type LibraryWriteDispatch,
+  libraryCollectionSensitivity,
+  libraryWriteDispatchSchema,
+  libraryWriteResponses,
+} from '@clowder-ai/plugin-memory-contract/library';
+import { memoryRecallToolUsageResult } from '@clowder-ai/plugin-memory-contract/recall';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { ToolEventLog } from '../domains/cats/services/tool-usage/ToolEventLog.js';
-import { BindingDryRun } from '../domains/memory/BindingDryRun.js';
-import { CollectionIndexBuilder } from '../domains/memory/CollectionIndexBuilder.js';
-import { CollectionReadModel } from '../domains/memory/CollectionReadModel.js';
-import type {
-  CollectionKind,
-  CollectionManifest,
-  CollectionSensitivity,
-  CollectionStatus,
-} from '../domains/memory/collection-types.js';
-import { COLLECTION_SENSITIVITY_ORDER, validateManifestInput } from '../domains/memory/collection-types.js';
+import { computeFromThreads } from '../domains/cats/services/tool-usage/ToolUsageMetricsAggregator.js';
+import type { PluginInvocationOutcome } from '../domains/plugin/carrier/host-invocation.js';
+import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
-  captureCollectionRebuildStatus,
-  prepareCollectionVectorBinding,
-} from '../domains/memory/collection-vector-binding.js';
-import {
-  isExternalCollection,
-  resolveCollectionStorePath,
-  saveExternalCollection,
-  updateExternalCollection,
-} from '../domains/memory/external-collections.js';
-import { GraphQueryResolver } from '../domains/memory/GraphQueryResolver.js';
-import { GraphResolver } from '../domains/memory/GraphResolver.js';
-import type { IEmbeddingService, IEvidenceStore } from '../domains/memory/interfaces.js';
-import type { LibraryCatalog } from '../domains/memory/LibraryCatalog.js';
-import { RecentBrowseResolver } from '../domains/memory/RecentBrowseResolver.js';
-import { getRecallStats24h } from '../domains/memory/recall-stats.js';
-import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
-import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
-import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { resolveHeaderUserId } from '../utils/request-identity.js';
-import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
+  callMemoryOwner,
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../utils/loopback-request.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
 
 export interface LibraryRoutesOptions {
-  catalog: LibraryCatalog;
-  stores: Map<string, IEvidenceStore>;
-  dataDir?: string;
-  managedVaultBase?: string;
-  embeddingService?: IEmbeddingService;
-  embedMode?: 'shadow' | 'on';
-  /** Runtime owner used when a local private collection has no persisted owner yet. */
+  readLibrary?: ReturnType<typeof import('./memory/library-read-provider.js').libraryReadProvider>;
+  recallUsageProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  libraryWriteProvider?: {
+    attempt(
+      input: LibraryWriteDispatch,
+      caller: PluginCallContext,
+      signal?: AbortSignal,
+    ): Promise<PluginInvocationOutcome>;
+  };
   privateOwnerUserId?: string;
-  getEmbeddingService?: () => IEmbeddingService | undefined;
-  getEmbedMode?: () => 'shadow' | 'on' | undefined;
-  // F188 Phase F AC-F9: optional Redis client for tool-usage-metrics endpoint.
-  // Typed as `unknown` to accept any RedisClient implementation (ioredis, etc.);
-  // ToolEventLog will narrow internally via its own constructor signature.
   redis?: unknown;
-  // AC-H1 P1 R3: parent IndexBuilder for runtime exclude updates
-  indexBuilder?: Pick<
-    import('../domains/memory/HostedProjectIndex.js').HostedProjectIndex,
-    'addExcludePatterns' | 'rebuild'
-  >;
-  parentRoot?: string;
 }
-
-type StoreWithDb = IEvidenceStore & { getDb?: () => import('better-sqlite3').Database };
-type StoreWithGetRelated = IEvidenceStore & import('../domains/memory/GraphResolver.js').GraphStore;
 
 interface BindDryRunRequestBody {
   root?: unknown;
@@ -95,47 +66,68 @@ function validateBindDryRunBody(body: BindDryRunRequestBody | undefined): ValidB
   };
 }
 
-function setCollectionStatusBestEffort(catalog: LibraryCatalog, id: string, status: CollectionStatus): void {
-  try {
-    catalog.setStatus(id, status);
-  } catch {
-    // already in target state, concurrently mutated, or legacy manifest with invalid transition
-  }
-}
-
-function persistCollectionStatusBestEffort(dataDir: string | undefined, id: string, status: CollectionStatus): void {
-  if (!dataDir) return;
-  try {
-    updateExternalCollection(dataDir, id, { status });
-  } catch {
-    /* persist best-effort */
-  }
-}
-
 export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (app, opts) => {
   const requireOwner = memoryWriteOwner(opts.privateOwnerUserId, true);
+  const readWithPlugin: NonNullable<LibraryRoutesOptions['readLibrary']> =
+    opts.readLibrary ??
+    (async (_input, _request, reply) => reply.code(503).send({ error: 'Memory library unavailable' }));
   app.addHook('preHandler', async (request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return requireOwner(request, reply);
   });
+  async function writeWithPlugin(value: unknown, request: FastifyRequest, reply: FastifyReply) {
+    const { libraryWriteProvider, privateOwnerUserId: userId } = opts;
+    if (!libraryWriteProvider || !userId) return reply.code(503).send({ error: 'Memory library unavailable' });
+    const parsed = libraryWriteDispatchSchema.safeParse(value);
+    if (!parsed.success)
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid Library request' });
+    const input = parsed.data;
+    // The route's owner preHandler admitted this configured owner.
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const disconnect = () => {
+      if (!reply.raw.writableEnded) controller.abort(new DOMException('Library request disconnected', 'AbortError'));
+    };
+    request.raw.once('aborted', disconnect);
+    reply.raw.once('close', disconnect);
+    const assertCurrent = async () => {
+      signal.throwIfAborted();
+      request.assertSessionCurrent?.();
+    };
+    try {
+      await assertCurrent();
+      const outcome = await libraryWriteProvider.attempt(
+        input,
+        {
+          userId,
+          catId: 'user',
+          threadId: 'default',
+          invocationId: randomUUID(),
+          ownerAuthProvenance: 'strict',
+          signal,
+          assertCurrent,
+        },
+        signal,
+      );
+      await assertCurrent();
+      const result = outcome.status === 'returned' && libraryWriteResponses[input.operation].safeParse(outcome.value);
+      if (!result || !result.success) return reply.code(503).send({ error: 'Memory library unavailable' });
+      if ('status' in result.data) {
+        const { status, ...body } = result.data;
+        return reply.code(status).send(body);
+      }
+      return result.data;
+    } finally {
+      request.raw.removeListener('aborted', disconnect);
+      reply.raw.removeListener('close', disconnect);
+    }
+  }
   app.get('/api/library/catalog', async (request, reply) => {
     const ip = request.ip;
     if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
-    const collections = opts.catalog.list();
-    const items = collections.map((manifest) => {
-      const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
-      const db = store?.getDb?.();
-      return {
-        manifest,
-        overview: db
-          ? CollectionReadModel.computeOverview(manifest.id, manifest.displayName, manifest.sensitivity, db)
-          : null,
-        health: db ? CollectionReadModel.computeHealth(manifest.id, db) : null,
-      };
-    });
-    return { collections: items };
+    return readWithPlugin({ operation: 'library.catalog', input: {} }, request, reply);
   });
 
   app.get<{ Params: { collectionId: string } }>('/api/library/:collectionId', async (request, reply) => {
@@ -145,20 +137,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       return { error: 'Forbidden: localhost only' };
     }
     const { collectionId } = request.params;
-    const manifest = opts.catalog.get(collectionId);
-    if (!manifest) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-    const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
-    const db = store?.getDb?.();
-    return {
-      manifest,
-      overview: db
-        ? CollectionReadModel.computeOverview(manifest.id, manifest.displayName, manifest.sensitivity, db)
-        : null,
-      health: db ? CollectionReadModel.computeHealth(manifest.id, db) : null,
-    };
+    return readWithPlugin({ operation: 'library.read', input: { collectionId } }, request, reply);
   });
 
   app.post('/api/library/register', async (request, reply) => {
@@ -167,94 +146,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
-    const body = request.body as {
-      id: string;
-      kind: string;
-      name: string;
-      displayName: string;
-      root?: string;
-      sensitivity?: string;
-      scannerLevel?: number | 'auto';
-      indexPolicy?: { autoRebuild?: boolean };
-      exclude?: string[];
-    };
-
-    let resolvedRoot = body.root;
-    if (!resolvedRoot && opts.managedVaultBase) {
-      const safeId = body.id?.replace(/:/g, '-') ?? 'unknown';
-      if (/[/\\]|\.\./.test(safeId)) {
-        reply.status(400);
-        return { error: 'Invalid collection id: path traversal characters not allowed' };
-      }
-      const vaultDir = join(opts.managedVaultBase, 'library', 'sources', safeId);
-      mkdirSync(vaultDir, { recursive: true });
-      resolvedRoot = vaultDir;
-    }
-
-    if (!resolvedRoot) {
-      reply.status(400);
-      return { error: 'root is required (or configure managedVaultBase for managed vault mode)' };
-    }
-
-    try {
-      validateManifestInput({ ...body, root: resolvedRoot });
-    } catch (e: unknown) {
-      reply.status(400);
-      return { error: (e as Error).message };
-    }
-
-    if (opts.catalog.get(body.id)) {
-      reply.status(409);
-      return { error: `Collection "${body.id}" already exists` };
-    }
-
-    const now = new Date().toISOString();
-    const sensitivity = (body.sensitivity ?? 'private') as CollectionSensitivity;
-    const ownerUserId =
-      sensitivity === 'private' || sensitivity === 'restricted'
-        ? (resolveHeaderUserId(request) ?? opts.privateOwnerUserId)
-        : undefined;
-    const manifest: CollectionManifest = {
-      id: body.id,
-      kind: body.kind as CollectionKind,
-      name: body.name,
-      displayName: body.displayName,
-      root: resolvedRoot,
-      sensitivity,
-      ...(ownerUserId ? { ownerUserId } : {}),
-      scannerLevel: (body.scannerLevel ?? 'auto') as CollectionManifest['scannerLevel'],
-      status: 'registered',
-      indexPolicy: { autoRebuild: body.indexPolicy?.autoRebuild === true },
-      reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: true },
-      exclude: body.exclude,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const dataDir = opts.dataDir;
-    if (dataDir) saveExternalCollection(dataDir, manifest);
-
-    opts.catalog.register(manifest);
-    const storePath = dataDir
-      ? resolveCollectionStorePath(dataDir, manifest.id)
-      : resolveCollectionStorePath('/tmp/cat-cafe-dev', manifest.id);
-    mkdirSync(dirname(storePath), { recursive: true });
-    const store = new SqliteEvidenceStore(storePath);
-    await store.initialize();
-    opts.stores.set(manifest.id, store);
-
-    // AC-H1 P1 R3+R4: update parent excludes + purge leaked rows if child overlaps parent root
-    if (opts.indexBuilder && opts.parentRoot && resolvedRoot) {
-      const absParent = resolve(opts.parentRoot);
-      const absChild = resolve(resolvedRoot);
-      if (absChild.startsWith(absParent + '/') && absChild !== absParent) {
-        const rel = relative(absParent, absChild);
-        const pattern = `${rel}/**`;
-        await opts.indexBuilder.addExcludePatterns([pattern]);
-      }
-    }
-
-    return { manifest };
+    return writeWithPlugin({ operation: 'library.register', input: request.body }, request, reply);
   });
 
   app.get<{ Params: { collectionId: string }; Querystring: { offset: number } }>(
@@ -274,18 +166,11 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         return { error: 'Forbidden: localhost only' };
       }
       const { collectionId } = request.params;
-      const manifest = opts.catalog.get(collectionId);
-      if (!manifest) {
-        reply.status(404);
-        return { error: `Collection "${collectionId}" not found` };
-      }
-      const store = opts.stores.get(manifest.id) as StoreWithDb | undefined;
-      const db = store?.getDb?.();
-      if (!db) {
-        return { collectionId, groups: [] };
-      }
-      const groups = CollectionReadModel.computeDocumentGroups(collectionId, db, 20, request.query.offset);
-      return { collectionId, groups };
+      return readWithPlugin(
+        { operation: 'library.documents', input: { collectionId, offset: request.query.offset } },
+        request,
+        reply,
+      );
     },
   );
 
@@ -295,71 +180,13 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
-    const manifest = opts.catalog.get(request.params.collectionId);
-    if (!manifest) {
-      reply.status(404);
-      return { error: 'Collection not found' };
-    }
-    const store = opts.stores.get(manifest.id);
-    if (!store) {
-      reply.status(404);
-      return { error: 'Store not found' };
-    }
     const body = request.body as { force?: boolean } | undefined;
     const force = body?.force === true;
-
-    if (manifest.id === 'project:cat-cafe') {
-      if (!opts.indexBuilder) return reply.code(503).send({ error: 'Memory project index unavailable' });
-      const previousStatus = manifest.status;
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-      try {
-        const result = await opts.indexBuilder.rebuild({ force });
-        setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
-        persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
-        return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
-      } catch (error) {
-        setCollectionStatusBestEffort(opts.catalog, manifest.id, previousStatus ?? 'active');
-        if (error instanceof MemoryProviderCallError) {
-          return reply.code(503).send({ error: 'Memory project index unavailable' });
-        }
-        throw error;
-      }
-    }
-
-    const scanner = resolveCollectionScanner(manifest);
-
-    let prepared: Awaited<ReturnType<typeof prepareCollectionVectorBinding>>;
-    const resolveEmbeddingService = () =>
-      opts.getEmbeddingService ? opts.getEmbeddingService() : opts.embeddingService;
-    const resolveEmbedMode = () => (opts.getEmbedMode ? opts.getEmbedMode() : (opts.embedMode ?? 'shadow'));
-    let vectorAttempted = false;
-    const prepareVectors = async () => {
-      if (!(store instanceof SqliteEvidenceStore) || !resolveEmbeddingService()?.isReady() || !resolveEmbedMode())
-        return;
-      vectorAttempted = true;
-      prepared = await prepareCollectionVectorBinding(store, resolveEmbeddingService, resolveEmbedMode);
-      return prepared?.deps;
-    };
-    const sqliteStore = store instanceof SqliteEvidenceStore ? store : undefined;
-    const finishRebuildStatus = captureCollectionRebuildStatus(sqliteStore, manifest.status);
-    sqliteStore?.setEmbedDeps(undefined);
-    setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-    try {
-      const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, prepareVectors, {
-        perDocumentSecretRejection: isExternalCollection(manifest, opts.dataDir),
-      });
-      const result = await builder.rebuild({ force });
-      const published = !result.blocked && prepared?.publish() === true;
-      const finalStatus = finishRebuildStatus(result, { attempted: vectorAttempted, published });
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, finalStatus);
-      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, finalStatus);
-      return result;
-    } catch (error) {
-      sqliteStore?.setEmbedDeps(undefined);
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'blocked');
-      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'blocked');
-      throw error;
-    }
+    return writeWithPlugin(
+      { operation: 'library.rebuild', input: { collectionId: request.params.collectionId, force } },
+      request,
+      reply,
+    );
   });
 
   app.post('/api/library/bind-dry-run', async (request, reply) => {
@@ -373,18 +200,14 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(400);
       return { error: body.error };
     }
-    let stat: ReturnType<typeof statSync>;
-    try {
-      stat = statSync(body.root, { throwIfNoEntry: false });
-    } catch {
-      reply.status(400);
-      return { error: `Root path is not a valid directory: ${body.root}` };
-    }
-    if (!stat?.isDirectory()) {
-      reply.status(400);
-      return { error: `Root path is not a valid directory: ${body.root}` };
-    }
-    return BindingDryRun.run(body.root, { exclude: body.exclude, authorityCeiling: body.authorityCeiling });
+    return writeWithPlugin(
+      {
+        operation: 'library.bind_dry_run',
+        input: { root: body.root, exclude: body.exclude, authorityCeiling: body.authorityCeiling },
+      },
+      request,
+      reply,
+    );
   });
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/archive', async (request, reply) => {
@@ -394,44 +217,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       return { error: 'Forbidden: localhost only' };
     }
     const { collectionId } = request.params;
-    const existing = opts.catalog.get(collectionId);
-    if (!existing) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-    const BUILT_IN_IDS = new Set(['project:cat-cafe', 'global:methods']);
-    if (BUILT_IN_IDS.has(collectionId)) {
-      reply.status(400);
-      return { error: `Cannot archive built-in collection "${collectionId}"` };
-    }
-    try {
-      const manifest = opts.catalog.archive(collectionId);
-      const store = opts.stores.get(collectionId);
-      if (store && 'close' in store && typeof store.close === 'function') {
-        (store as { close: () => void }).close();
-      }
-      opts.stores.delete(collectionId);
-      if (opts.dataDir) {
-        const safeId = collectionId.replace(/:/g, '-');
-        const activeDir = join(opts.dataDir, 'library', safeId);
-        const archiveDir = join(opts.dataDir, 'library', 'archives', safeId);
-        try {
-          mkdirSync(join(opts.dataDir, 'library', 'archives'), { recursive: true });
-          renameSync(activeDir, archiveDir);
-        } catch {
-          /* move best-effort — index stays accessible but store is removed from map */
-        }
-      }
-      try {
-        if (opts.dataDir) updateExternalCollection(opts.dataDir, collectionId, { status: 'archived' });
-      } catch {
-        /* persist best-effort */
-      }
-      return { manifest };
-    } catch (e: unknown) {
-      reply.status(400);
-      return { error: (e as Error).message };
-    }
+    return writeWithPlugin({ operation: 'library.archive', input: { collectionId } }, request, reply);
   });
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/unarchive', async (request, reply) => {
@@ -441,38 +227,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       return { error: 'Forbidden: localhost only' };
     }
     const { collectionId } = request.params;
-    const existing = opts.catalog.get(collectionId);
-    if (!existing) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-    try {
-      opts.catalog.unarchive(collectionId);
-      if (opts.dataDir) {
-        const safeId = collectionId.replace(/:/g, '-');
-        const archiveDir = join(opts.dataDir, 'library', 'archives', safeId);
-        const activeDir = join(opts.dataDir, 'library', safeId);
-        try {
-          renameSync(archiveDir, activeDir);
-        } catch {
-          /* restore best-effort — will be recreated on rebuild */
-        }
-        const storePath = resolveCollectionStorePath(opts.dataDir, collectionId);
-        mkdirSync(dirname(storePath), { recursive: true });
-        const newStore = new SqliteEvidenceStore(storePath);
-        await newStore.initialize();
-        opts.stores.set(collectionId, newStore);
-      }
-      try {
-        if (opts.dataDir) updateExternalCollection(opts.dataDir, collectionId, { status: 'registered' });
-      } catch {
-        /* persist best-effort */
-      }
-      return { manifest: opts.catalog.get(collectionId) };
-    } catch (e: unknown) {
-      reply.status(400);
-      return { error: (e as Error).message };
-    }
+    return writeWithPlugin({ operation: 'library.unarchive', input: { collectionId } }, request, reply);
   });
 
   app.put<{ Params: { collectionId: string } }>('/api/library/:collectionId/sensitivity', async (request, reply) => {
@@ -484,75 +239,19 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     const { collectionId } = request.params;
     const body = request.body as { sensitivity?: string; confirm?: boolean } | undefined;
     const sensitivity = body?.sensitivity;
-    if (!sensitivity || !Object.hasOwn(COLLECTION_SENSITIVITY_ORDER, sensitivity)) {
+    if (!libraryCollectionSensitivity.safeParse(sensitivity).success) {
       reply.status(400);
       return { error: `Invalid sensitivity: must be one of public, internal, private, restricted` };
     }
-    const existing = opts.catalog.get(collectionId);
-    if (!existing) {
-      reply.status(404);
-      return { error: `Collection "${collectionId}" not found` };
-    }
-
-    const fromOrder = COLLECTION_SENSITIVITY_ORDER[existing.sensitivity];
-    const toOrder = COLLECTION_SENSITIVITY_ORDER[sensitivity as CollectionSensitivity];
-    const isWidening = toOrder > fromOrder;
-    const isNarrowing = toOrder < fromOrder;
-
-    if (isWidening && !body?.confirm) {
-      reply.status(409);
-      return {
-        direction: 'widening',
-        from: existing.sensitivity,
-        to: sensitivity,
-        requiresConfirmation: true,
-        message: `Widening from ${existing.sensitivity} to ${sensitivity} makes data visible to more contexts. Send confirm: true to proceed.`,
-      };
-    }
-
-    const nextSensitivity = sensitivity as CollectionSensitivity;
-    const change = opts.catalog.updateSensitivity(collectionId, nextSensitivity);
-    const ownerUserId =
-      nextSensitivity === 'private' || nextSensitivity === 'restricted'
-        ? (existing.ownerUserId ?? resolveHeaderUserId(request) ?? opts.privateOwnerUserId)
-        : existing.ownerUserId;
-    if (ownerUserId && existing.ownerUserId !== ownerUserId) existing.ownerUserId = ownerUserId;
-    try {
-      if (opts.dataDir)
-        updateExternalCollection(opts.dataDir, collectionId, { sensitivity: nextSensitivity, ownerUserId });
-    } catch {
-      /* persist best-effort */
-    }
-
-    let reindexTriggered = false;
-    if (isNarrowing) {
-      const store = opts.stores.get(collectionId);
-      try {
-        if (collectionId === 'project:cat-cafe') {
-          if (opts.indexBuilder) {
-            await opts.indexBuilder.rebuild({ force: true });
-            reindexTriggered = true;
-          }
-        } else if (store) {
-          const manifest = opts.catalog.get(collectionId)!;
-          const scanner = resolveCollectionScanner(manifest);
-          const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, undefined, {
-            perDocumentSecretRejection: isExternalCollection(manifest, opts.dataDir),
-          });
-          await builder.rebuild({ force: true });
-          reindexTriggered = true;
-        }
-      } catch {
-        // Narrowed visibility takes effect even when indexing is unavailable.
-      }
-    }
-
-    return { ...change, ...(reindexTriggered ? { reindexTriggered } : {}) };
+    return writeWithPlugin(
+      { operation: 'library.sensitivity', input: { collectionId, sensitivity, confirm: body?.confirm } },
+      request,
+      reply,
+    );
   });
 
   app.get('/api/library/graph', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -566,22 +265,15 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       reply.status(400);
       return { error: 'depth must be 0-3' };
     }
-    // 砚砚 五审 P1-A: client query `collections` removed — was being used as ACL
-    // (callerCollections), which let any localhost client self-grant private
-    // collection visibility. v1 default: no callerCollections (resolver defaults
-    // to public/internal only). Server-side identity derivation is future work.
-    const callerCollections: string[] | undefined = undefined;
-    const graphStores = new Map<string, StoreWithGetRelated>();
-    for (const [id, s] of opts.stores) {
-      if ('getRelated' in s) graphStores.set(id, s as StoreWithGetRelated);
-    }
-    const resolver = new GraphResolver(opts.catalog, graphStores);
-    return resolver.buildSubgraph(qs.anchor, { depth, callerCollections, centerCollectionId: qs.collection });
+    return readWithPlugin(
+      { operation: 'library.graph', input: { anchor: qs.anchor, depth, collection: qs.collection || undefined } },
+      request,
+      reply,
+    );
   });
 
   app.get('/api/library/graph/resolve', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -599,7 +291,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     // so the traversal itself skips disallowed edges (not just render).
     const VALID_RELATIONS = ['wikilink', 'doc_link', 'feature_ref', 'related_to'] as const;
     type RelationT = (typeof VALID_RELATIONS)[number];
-    let relations: readonly string[] | undefined;
+    let relations: RelationT[] | undefined;
     if (qs.relations !== undefined && qs.relations !== '') {
       const parts = qs.relations.split(',').filter(Boolean);
       const invalid = parts.find((p) => !VALID_RELATIONS.includes(p as RelationT));
@@ -607,53 +299,58 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         reply.status(400);
         return { error: `relations must be subset of: ${VALID_RELATIONS.join(', ')} (got: ${invalid})` };
       }
-      relations = parts;
+      relations = parts as RelationT[];
     }
-    // 砚砚 五审 P1-A: callerCollections removed from query — see /api/library/graph
-    const callerCollections: string[] | undefined = undefined;
-    const resolver = new GraphQueryResolver(opts.catalog, opts.stores);
-    return resolver.resolve(qs.query, { depth, callerCollections, ...(relations ? { relations } : {}) });
+    return readWithPlugin(
+      { operation: 'library.graph.resolve', input: { query: qs.query, depth, relations } },
+      request,
+      reply,
+    );
   });
 
-  // F188 Phase F AC-F9: tool usage metrics Dashboard panel data
   app.get('/api/library/tool-usage-metrics', async (request, reply) => {
     const ip = request.ip;
     if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
+    await requireOwner(request, reply);
+    if (reply.sent) return;
     if (!opts.redis) {
       reply.status(503);
       return { error: 'Tool usage metrics require Redis (F188 Phase F event log)', insufficient_data: true };
     }
+    const { recallUsageProvider, privateOwnerUserId } = opts;
+    if (!recallUsageProvider || !privateOwnerUserId)
+      return reply.code(503).send({ error: 'Memory library unavailable' });
+    const usage = await callMemoryOwner(
+      recallUsageProvider,
+      { operation: 'recall.tool_usage', input: {} },
+      memoryRecallToolUsageResult,
+      privateOwnerUserId,
+      {
+        ownerAuthProvenance: 'strict',
+        signal: AbortSignal.timeout(5_000),
+        assertCurrent: () => request.assertSessionCurrent?.(),
+      },
+    ).catch((error: unknown) => {
+      if (!(error instanceof MemoryProviderCallError)) throw error;
+    });
+    if (!usage) return reply.code(503).send({ error: 'Memory library unavailable' });
     // 砚砚 六审 P1-A: use ToolEventLog.listThreadIds() which handles keyPrefix
     // and filters :seq counter siblings (was hitting WRONGTYPE).
     const eventLog = new ToolEventLog(opts.redis as ConstructorParameters<typeof ToolEventLog>[0]);
     const threadIds = await eventLog.listThreadIds();
     const threads = threadIds.map((threadId) => ({ threadId }));
 
-    // F200 AC-A4: attach recall event stats from evidence.sqlite
-    let recallDb: import('better-sqlite3').Database | undefined;
-    let recallEventStats: ReturnType<typeof getRecallStats24h> | undefined;
-    for (const store of opts.stores.values()) {
-      const db = (store as StoreWithDb).getDb?.();
-      if (db) {
-        recallDb = db;
-        try {
-          recallEventStats = getRecallStats24h(db);
-        } catch {}
-        break;
-      }
-    }
-    const metrics = await computeFromThreads(eventLog, threads, { recallDb });
-
-    return { ...metrics, recallEventStats };
+    const metrics = await computeFromThreads(eventLog, threads, usage.expansionCounts);
+    request.assertSessionCurrent?.();
+    return { ...metrics, recallEventStats: usage.recallEventStats };
   });
 
   // F188 Phase F AC-F2: time-based browse for cold-start / scan-recent use case
   app.get('/api/library/recent', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -693,28 +390,22 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       }
       scope = qs.scope as ScopeT;
     }
-    // DF-4 P1-1 fix: removed trajectory special-case that bypassed resolver.
-    // scope='trajectories' now flows through RecentBrowseResolver.list() which
-    // returns filesRead/filesModified/verified metadata from task_trajectories.
     const kinds = qs.kinds?.split(',').filter(Boolean);
     const verified = qs.verified === 'true' ? true : qs.verified === 'false' ? false : undefined;
-    // 砚砚 五审 P1-A: callerCollections removed from query
-    const callerCollections: string[] | undefined = undefined;
-    const resolver = new RecentBrowseResolver(opts.catalog, opts.stores);
-    const result = await resolver.list({ scope, since, limit, kinds, callerCollections, verified });
-    const currentThreadId = qs.currentThreadId?.trim();
-    const items = result.items.map((item) => {
-      const suggestedAction = buildThreadCrossPostSuggestion(
-        item.kind === 'thread' ? extractThreadIdFromRecentAnchor(item.anchor) : undefined,
-        currentThreadId,
-        'list_recent',
-        'Recent item is another thread; dispatch relevant findings back to that thread.',
-      );
-      return suggestedAction ? { ...item, suggestedAction } : item;
-    });
-    const response: Record<string, unknown> = { items };
-    if (result.groups) response.groups = result.groups;
-    if (result.nudge) response.nudge = result.nudge;
-    return response;
+    return readWithPlugin(
+      {
+        operation: 'library.recent',
+        input: {
+          scope,
+          since,
+          limit,
+          kinds,
+          verified,
+          currentThreadId: qs.currentThreadId?.trim(),
+        },
+      },
+      request,
+      reply,
+    );
   });
 };

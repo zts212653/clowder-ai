@@ -21,16 +21,16 @@ import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { ManagedCommandWakeRecoverySweep } from '../dist/domains/ball-custody/ManagedCommandWakeRecoverySweep.js';
 import { listManagedCommandExecutions } from '../dist/domains/cats/services/agents/invocation/active-execution-service.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { ScheduleMutationProposalStore } from '../dist/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { registerHoldBallCancelRoutes } from '../dist/routes/callback-hold-ball-cancel-routes.js';
 
 const taskId = 'hold-ball-legacy-refused';
 function fixture(t, alter = () => {}) {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   // This schema survived the Phase B rollback. Keep its real deletion boundary.
   db.exec(`ALTER TABLE dynamic_task_defs ADD COLUMN managed_resource_json TEXT;
     CREATE TRIGGER dynamic_resource_history_no_delete BEFORE DELETE ON dynamic_task_defs
@@ -261,7 +261,7 @@ test('the retained proof cannot settle a replacement using a stale task snapshot
 test('fresh schemas require no legacy column or mutation and keep ordinary managed state', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const f = fixture(t);
   const task = f.store.getById(taskId);
   const store = new DynamicTaskStore(db);

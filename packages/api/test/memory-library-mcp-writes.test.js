@@ -1,23 +1,37 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { LibraryCatalog } from '../dist/domains/memory/LibraryCatalog.js';
 import { libraryRoutes } from '../dist/routes/library.js';
+import { libraryReadProvider } from '../dist/routes/memory/library-read-provider.js';
 
 test('real MCP lifecycle writers reach owner-configured library routes without browser cookies', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'f321-mcp-library-'));
-  const content = join(root, 'content');
-  mkdirSync(content);
-  writeFileSync(join(content, 'doc.md'), '# Library integration\n\nSafe document.');
-  const catalog = new LibraryCatalog();
-  const stores = new Map();
+  const content = '/fixture-library/source';
+  let manifest;
+  const provider = {
+    async attempt(request, caller) {
+      assert.equal(caller.userId, 'owner');
+      assert.equal(caller.ownerAuthProvenance, 'strict');
+      if (request.operation === 'library.catalog') {
+        return { status: 'returned', value: { collections: [{ manifest, overview: null, health: null }] } };
+      }
+      if (request.operation === 'library.register') {
+        manifest = { ...request.input, ownerUserId: caller.userId, status: 'registered' };
+        return { status: 'returned', value: { manifest } };
+      }
+      assert.equal(request.operation, 'library.rebuild');
+      assert.equal(request.input.collectionId, manifest.id);
+      manifest = { ...manifest, status: 'active' };
+      return { status: 'returned', value: { indexed: 1, skipped: 0, blocked: false, secretFindings: [] } };
+    },
+  };
   const app = Fastify();
   const previous = { api: process.env.CAT_CAFE_API_URL, user: process.env.CAT_CAFE_USER_ID };
   try {
-    await app.register(libraryRoutes, { catalog, stores, dataDir: root, privateOwnerUserId: 'owner' });
+    await app.register(libraryRoutes, {
+      readLibrary: libraryReadProvider(provider, 'owner'),
+      libraryWriteProvider: provider,
+      privateOwnerUserId: 'owner',
+    });
     await app.listen({ host: '127.0.0.1', port: 0 });
     process.env.CAT_CAFE_API_URL = app.listeningOrigin;
     process.env.CAT_CAFE_USER_ID = 'owner';
@@ -36,12 +50,12 @@ test('real MCP lifecycle writers reach owner-configured library routes without b
       }),
     });
     assert.equal(registered.status, 200, await registered.text());
-    assert.equal(catalog.get('domain:mcp-test').ownerUserId, 'owner');
+    assert.equal(manifest.ownerUserId, 'owner');
     const listed = await tools.handleLibraryList({});
     assert.match(listed.content[0].text, /domain:mcp-test/);
     const rebuilt = await tools.handleLibraryRebuild({ collectionId: 'domain:mcp-test' });
     assert.notEqual(rebuilt.isError, true, JSON.stringify(rebuilt));
-    assert.equal(catalog.get('domain:mcp-test').status, 'active');
+    assert.equal(manifest.status, 'active');
     // Archive (2026-11-09) and create/dry-run (2026-11-10) live on the owner page; their routes are covered by library-lifecycle-routes.
     for (const retired of ['handleLibraryArchive', 'handleLibraryCreate', 'handleLibraryDryRun']) {
       assert.equal(retired in tools, false);
@@ -55,8 +69,6 @@ test('real MCP lifecycle writers reach owner-configured library routes without b
       else process.env[key] = value;
     }
     await app.close();
-    for (const store of stores.values()) store.close();
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -65,7 +77,16 @@ test('library local writer accepts only direct owner principals; browser headers
   app.addHook('onRequest', async (req) => {
     req.sessionUserId = req.headers['x-test-session'];
   });
-  await app.register(libraryRoutes, { catalog: new LibraryCatalog(), stores: new Map(), privateOwnerUserId: 'owner' });
+  await app.register(libraryRoutes, {
+    privateOwnerUserId: 'owner',
+    libraryWriteProvider: {
+      async attempt(_request, caller) {
+        assert.equal(caller.userId, 'owner');
+        assert.equal(caller.ownerAuthProvenance, 'strict');
+        return { status: 'returned', value: { status: 404, error: 'Collection unavailable' } };
+      },
+    },
+  });
   try {
     for (const action of ['rebuild', 'archive', 'unarchive']) {
       const url = `/api/library/domain:missing/${action}`;

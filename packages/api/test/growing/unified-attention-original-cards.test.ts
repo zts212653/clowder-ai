@@ -154,13 +154,13 @@ test('proof withdrawal invalidates Ignore without settling the original proposal
   const changed = await fixture.project((message) => ({ ...message, deletedAt: Date.now() }), ignored);
   assert.equal(changed.items.length, 1);
   assert.notEqual(changed.items[0]?.preferenceCoordinate?.version, coordinate.version);
-  assert.equal(fixture.taste.get('taste-one')?.status, 'pending');
+  assert.equal(fixture.memoryStatus(), 'pending');
 });
 
 test('F221 approving retains the same proof without ordinary pending authority', async (t) => {
   const fixture = await informationalOriginalFixture('F221');
   t.after(fixture.close);
-  assert.ok(fixture.taste.claimForApproval('taste-one', 'owner'));
+  fixture.setMemoryStatus('approving');
   const result = await fixture.project();
   assert.deepEqual(result.items[0]?.originalApprovalCard?.block, fixture.block);
   assert.equal(result.items[0]?.approval?.resolution, 'accepted');
@@ -172,8 +172,7 @@ for (const feature of ['F193', 'F221', 'F260'] as const) {
     const fixture = await informationalOriginalFixture(feature);
     t.after(fixture.close);
     if (feature === 'F193') await fixture.dispatch.reject('dispatch-one', 'owner');
-    else if (feature === 'F221') fixture.taste.markRejected('taste-one', 'declined', 'owner');
-    else fixture.entity.markRejected('entity-one', 'owner');
+    else fixture.setMemoryStatus('rejected');
     assert.equal((await fixture.project()).items.length, 0);
   });
 }

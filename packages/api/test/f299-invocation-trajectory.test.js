@@ -115,7 +115,12 @@ describe('F299 active and sealed invocation routes', () => {
     dataDir = undefined;
   });
 
-  async function setup({ thread = { id: 'thread-f299', createdBy: 'user-f299' }, threads, indexedUsers = [] } = {}) {
+  async function setup({
+    thread = { id: 'thread-f299', createdBy: 'user-f299' },
+    threads,
+    indexedUsers = [],
+    peopleSourceProvider,
+  } = {}) {
     dataDir = await mkdtemp(join(tmpdir(), 'f299-trajectory-'));
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { TranscriptWriter } = await import('../dist/domains/cats/services/session/TranscriptWriter.js');
@@ -154,6 +159,7 @@ describe('F299 active and sealed invocation routes', () => {
       messageStore,
       turnExecutionStore,
       invocationRecordStore,
+      peopleSourceProvider,
     });
     await app.ready();
     return {
@@ -320,8 +326,26 @@ describe('F299 active and sealed invocation routes', () => {
   });
 
   it('projects ordered request generations across replacement Sessions through one invocation route', async () => {
+    const { encodeMemoryCueSourceRef } = await import(
+      '../dist/domains/cats/services/session/transcript-index/request-generation-source-policy.js'
+    );
+    const peopleCalls = [];
     const { invocationRecordStore, messageStore, sessionChainStore, transcriptWriter, turnExecutionStore } =
-      await setup();
+      await setup({
+        peopleSourceProvider: {
+          async attempt(command, caller, signal) {
+            peopleCalls.push({ command, caller, signal });
+            await caller.assertCurrent();
+            return {
+              status: 'returned',
+              value:
+                command.input.personId === 'person_current'
+                  ? { status: 'available' }
+                  : { status: 'not_available', invalidationReason: 'scope_revoked' },
+            };
+          },
+        },
+      });
     const { invocationId } = await createCanonicalExecution(
       { invocationRecordStore, turnExecutionStore },
       'thread-f299',
@@ -390,6 +414,23 @@ describe('F299 active and sealed invocation routes', () => {
                 body: `turn-${ordinal}`,
                 sourceRefs: [{ owner: 'message', ref: `thread-f299:${sourceIds[index]}` }],
               },
+              {
+                channel: 'native_instruction',
+                accuracy: 'exact',
+                keyedContentDigest: digest,
+                byteLength: 4,
+                body: 'memo',
+                sourceRefs: [
+                  {
+                    owner: 'memory',
+                    ref: encodeMemoryCueSourceRef({
+                      family: 'person_memory',
+                      anchor: index === 0 ? 'person-memory:person_current' : 'person-memory:person_revoked',
+                      revision: 'stored-revision',
+                    }),
+                  },
+                ],
+              },
             ],
             presentations: [],
             runtime: {
@@ -438,6 +479,20 @@ describe('F299 active and sealed invocation routes', () => {
       })),
       [{ state: 'available', body: 'turn-1' }, { state: 'deleted' }],
     );
+    assert.deepEqual(
+      revealed.json().generations.map(({ envelope }) => envelope.channels[1].state),
+      ['available', 'redacted'],
+    );
+    assert.equal(peopleCalls.length, 2);
+    for (const { command, caller, signal } of peopleCalls) {
+      assert.equal(command.operation, 'people.recall_display');
+      assert.equal(command.input.kind, 'availability');
+      assert.equal(caller.userId, 'user-f299');
+      assert.equal(caller.threadId, 'thread-f299');
+      assert.equal(caller.invocationId, invocationId);
+      assert.equal(caller.ownerAuthProvenance, 'strict');
+      assert.equal(signal.aborted, false);
+    }
   });
 
   it('returns intact later generations with a typed ordinal gap instead of failing the whole route', async () => {

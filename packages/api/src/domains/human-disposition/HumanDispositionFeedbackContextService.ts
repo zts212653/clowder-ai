@@ -1,11 +1,11 @@
 import {
+  extractCandidatePhrases,
   HUMAN_DISPOSITION_REASON_CORRECTIONS,
   type HumanDispositionEnvelope,
   isHumanDispositionEnvelopeEligible,
+  normalizeCandidatePhrase,
 } from '@cat-cafe/shared';
 import { getCoCreatorDisplay } from '../../config/co-creator-display.js';
-import type { PersonMemoryDispositionSubjectProof } from '../memory/people/PersonMemoryDispositionSubjectProofResolver.js';
-import { extractCandidatePhrases, normalizeCandidatePhrase } from '../memory/proactive-memory-lexical-noise.js';
 import type { HumanDispositionLedger } from './HumanDispositionLedger.js';
 
 const MAX_LEXICAL_CANDIDATES = 50;
@@ -13,8 +13,12 @@ const MAX_ROOTS_PER_TURN = 3;
 const MAX_ENTRIES_PER_ROOT = 100;
 const MAX_SCANNED_PER_ROOT = 500;
 
+export type SubjectProof =
+  | { status: 'verified'; subjectRef: string; currentSupersessionKey: string }
+  | { status: 'unknown' };
+
 interface SubjectProofResolverPort {
-  resolve(input: { ownerUserId: string; phrase: string }): Promise<PersonMemoryDispositionSubjectProof>;
+  resolve(input: { ownerUserId: string; phrase: string }): Promise<SubjectProof>;
 }
 
 interface FeedbackContextLogger {

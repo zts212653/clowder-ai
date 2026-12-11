@@ -4,9 +4,9 @@ import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { WaitTerminationService } from '../dist/domains/ball-custody/WaitTerminationService.js';
 import { buildWaitCancellationDispositionLedgerEntry } from '../dist/domains/human-disposition/human-disposition-adapters.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { registerWaitTerminationRoutes } from '../dist/routes/wait-termination-routes.js';
 
@@ -193,7 +193,7 @@ describe('F280 canonical user-cancel termination', () => {
 
   test('refuses canonical user_cancel after the one-shot execution pipeline has entered run.execute', async () => {
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const dynamicTaskStore = new DynamicTaskStore(db);
     const ledger = new RunLedger(db);
     const task = {

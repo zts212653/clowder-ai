@@ -694,12 +694,13 @@ describe('canonical message lifecycle ingress', () => {
     }
   });
 
-  it('detects magic words against the durable Queue source identity', async () => {
+  it('notifies a declared consumer of the durable Queue source identity', async () => {
     await app.close();
     const detected = [];
     dependencies = createDependencies({
-      onMagicWordDetected: (hits, threadId, catId, messageId, ownerUserId) => {
-        detected.push({ hits, threadId, catId, messageId, ownerUserId });
+      inputAdmissions: {
+        active: () => true,
+        committed: (entry) => detected.push(entry),
       },
     });
     app = Fastify();
@@ -718,5 +719,7 @@ describe('canonical message lifecycle ingress', () => {
     assert.equal(detected.length, 1);
     assert.equal(detected[0].messageId, 'message-1');
     assert.equal(detected[0].ownerUserId, 'user-1');
+    assert.equal(detected[0].threadId, 'thread-1');
+    assert.deepEqual(Object.keys(detected[0]).sort(), ['catId', 'messageId', 'ownerUserId', 'threadId', 'timestamp']);
   });
 });

@@ -92,17 +92,11 @@ describe('F299 request-generation source policy', () => {
       invocationId: 'inv-1',
       catId: 'codex-sol',
       keyedContentDigest: async () => profileDigest,
-      profileRepository: {
-        readCapsule: () => ({ content: 'current capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
-      memoryCueSourceReader: {
-        read: async ({ anchor }) =>
-          anchor.endsWith('forgotten')
-            ? { status: 'not_available', invalidationReason: 'source_forgotten' }
-            : { status: 'ok', payload: {} },
-      },
+      readProfile: async () => ({ content: 'current capsule', path: '/private/capsule' }),
+      readPersonCueAvailability: async ({ anchor }) =>
+        anchor.endsWith('forgotten')
+          ? { status: 'not_available', invalidationReason: 'source_forgotten' }
+          : { status: 'ok' },
     });
     assert.deepEqual(
       refs.map((ref) => states.get(requestGenerationSourceKey(ref))),
@@ -110,106 +104,109 @@ describe('F299 request-generation source policy', () => {
     );
   });
 
-  it('maps recall resolver families to their canonical memory drill owners before reveal', async () => {
-    const presentations = requestGenerationPresentations({
-      admitted: [
-        {
-          envelope: {
-            candidate: {
-              subjectKey: 'memory-cue:person_entity:person-memory:p-1',
-              asOf: { kind: 'version', value: 'rev-1' },
-            },
-            admission: {
-              producerOwner: 'entity_nudge',
-              sourceRefs: ['person-memory:p-1'],
-            },
-            receipt: {
-              domain: 'memory_cue',
-              receipt: {
-                event: {
-                  resolverFamily: 'person_entity',
-                  sourceAnchor: 'person-memory:p-1',
-                  sourceRevision: 'rev-1',
-                },
-              },
-            },
-          },
-        },
-        {
-          envelope: {
-            candidate: {
-              subjectKey: 'memory-cue:operational_precedent:feature:F299',
-              asOf: { kind: 'version', value: 'rev-2' },
-            },
-            admission: {
-              producerOwner: 'workflow_sop',
-              sourceRefs: ['feature:F299'],
-            },
-            receipt: {
-              domain: 'memory_cue',
-              receipt: {
-                event: {
-                  resolverFamily: 'operational_precedent',
-                  sourceAnchor: 'feature:F299',
-                  sourceRevision: 'rev-2',
-                },
-              },
-            },
-          },
-        },
-        {
-          envelope: {
-            candidate: {
-              subjectKey: 'memory-cue:cat_owned_seed:owned-seed:codex-sol:seed_1',
-              asOf: { kind: 'version', value: 'rev-seed' },
-            },
-            admission: {
-              producerOwner: 'present_loop',
-              sourceRefs: ['owned-seed:codex-sol:seed_1'],
-            },
-            receipt: {
-              domain: 'memory_cue',
-              receipt: {
-                event: {
-                  resolverFamily: 'cat_owned_seed',
-                  sourceAnchor: 'owned-seed:codex-sol:seed_1',
-                  sourceRevision: 'rev-seed',
-                },
-              },
-            },
-          },
-        },
-      ],
-      omitted: [],
+  it('projects historical Person availability from canonical status', async () => {
+    const outcomes = new Map([
+      ['person_available', { status: 'ok' }],
+      ['person_forgotten', { status: 'not_available', invalidationReason: 'source_forgotten' }],
+      ['person_corrected', { status: 'not_available', invalidationReason: 'source_corrected' }],
+      ['person_revoked', { status: 'not_available', invalidationReason: 'scope_revoked' }],
+      ['person_unavailable', { status: 'not_available' }],
+    ]);
+    const refs = [...outcomes.keys()].map((id) => ({
+      owner: 'memory',
+      ref: encodeMemoryCueSourceRef({ family: 'person_memory', anchor: `person-memory:${id}`, revision: 'revision' }),
+    }));
+    const states = await resolveRequestGenerationSourceStates(refs, {
+      userId: 'owner-1',
+      threadId: 'default',
+      invocationId: 'inv-1',
+      readPersonCueAvailability: async ({ anchor, revision }) => {
+        assert.equal(revision, 'revision');
+        return outcomes.get(anchor.slice('person-memory:'.length));
+      },
     });
-    const refs = presentations.flatMap((presentation) => presentation.sourceRefs);
+    assert.deepEqual(
+      refs.map((ref) => states.get(requestGenerationSourceKey(ref))),
+      ['available', 'deleted', 'redacted', 'redacted', 'unknown'],
+    );
+  });
+
+  it('projects historical Taste availability from canonical status', async () => {
+    const ref = {
+      owner: 'memory',
+      ref: encodeMemoryCueSourceRef({
+        family: 'taste',
+        anchor: 'taste-dimensions:cognitive-honesty',
+        revision: 'old-revision',
+      }),
+    };
+    const input = {
+      userId: 'owner-1',
+      threadId: 'default',
+      invocationId: 'inv',
+    };
+    for (const [availability, expected] of [
+      [{ status: 'ok' }, 'available'],
+      [{ status: 'not_available', invalidationReason: 'source_forgotten' }, 'deleted'],
+      [{ status: 'not_available', invalidationReason: 'source_corrected' }, 'redacted'],
+      [{ status: 'not_available' }, 'unknown'],
+    ]) {
+      const states = await resolveRequestGenerationSourceStates([ref], {
+        ...input,
+        readTasteCueAvailability: async ({ revision }) => {
+          assert.equal(revision, 'old-revision');
+          return availability;
+        },
+      });
+      assert.equal(states.get(requestGenerationSourceKey(ref)), expected);
+    }
+  });
+
+  it('records lifecycle presentations under their declaring plugin as opaque runtime context', () => {
+    const sourceRef = 'memory-plugin-receipt:v1:fixture';
+    const [presentation] = requestGenerationPresentations([
+      { binding: { pluginId: 'dev.fixture' }, fragment: { sourceRefs: [sourceRef] } },
+    ]);
+    assert.deepEqual(presentation, {
+      owner: 'dev.fixture',
+      kind: 'runtime_context',
+      sourceRefs: [{ owner: 'runtime_context', ref: sourceRef }],
+      decision: 'admitted',
+    });
+  });
+
+  it('resolves previously recorded memory cue coordinates before reveal', async () => {
+    const refs = [
+      { family: 'person_memory', anchor: 'person-memory:p-1', revision: 'rev-1' },
+      { family: 'evidence', anchor: 'feature:F299', revision: 'rev-2' },
+      { family: 'owned_seed', anchor: 'owned-seed:codex-sol:seed_1', revision: 'rev-seed' },
+    ].map((coordinate) => ({ owner: 'memory', ref: encodeMemoryCueSourceRef(coordinate) }));
     const reads = [];
+    const record =
+      (family) =>
+      async ({ anchor, revision }) => {
+        reads.push({ family, anchor, revision });
+        return { status: 'ok' };
+      };
     const states = await resolveRequestGenerationSourceStates(refs, {
       userId: 'owner-1',
       threadId: 'thread-1',
       invocationId: 'inv-1',
       catId: 'codex-sol',
-      memoryCueSourceReader: {
-        read: async (coordinate) => {
-          reads.push(coordinate);
-          return { status: 'ok', payload: {} };
-        },
-      },
+      readPersonCueAvailability: record('person_memory'),
+      readEvidenceCueAvailability: record('evidence'),
+      readOwnedSeedCueAvailability: record('owned_seed'),
     });
 
-    assert.deepEqual(
-      reads.map(({ family, anchor, expectedRevision }) => ({ family, anchor, expectedRevision })),
-      [
-        { family: 'person_memory', anchor: 'person-memory:p-1', expectedRevision: 'rev-1' },
-        { family: 'evidence', anchor: 'feature:F299', expectedRevision: 'rev-2' },
-        { family: 'owned_seed', anchor: 'owned-seed:codex-sol:seed_1', expectedRevision: 'rev-seed' },
-      ],
-    );
+    assert.deepEqual(reads, [
+      { family: 'person_memory', anchor: 'person-memory:p-1', revision: 'rev-1' },
+      { family: 'evidence', anchor: 'feature:F299', revision: 'rev-2' },
+      { family: 'owned_seed', anchor: 'owned-seed:codex-sol:seed_1', revision: 'rev-seed' },
+    ]);
     assert.deepEqual(
       refs.map((ref) => states.get(requestGenerationSourceKey(ref))),
       ['available', 'available', 'available'],
     );
-    assert.equal(reads[2].consumerCatId, 'codex-sol');
   });
 
   it('attributes submitted message bytes only to admitted presentations and concrete assembly owners', () => {
@@ -249,6 +246,39 @@ describe('F299 request-generation source policy', () => {
     ]);
   });
 
+  it('uses the owning status reader for retained Cue sources and preserves revocation and supersession', async () => {
+    const families = ['evidence', 'profile', 'owned_seed', 'event', 'matter', 'thread_overview'];
+    const refs = families.map((family) => ({
+      owner: 'memory',
+      ref: encodeMemoryCueSourceRef({ family, anchor: family + '-source', revision: 'retained' }),
+    }));
+    const read =
+      (family, result) =>
+      async ({ anchor, revision }) => {
+        assert.deepEqual([anchor, revision], [family + '-source', 'retained']);
+        return result;
+      };
+    const states = await resolveRequestGenerationSourceStates(refs, {
+      userId: 'owner-1',
+      threadId: 'thread-1',
+      invocationId: 'inv-1',
+      catId: 'codex-sol',
+      readEvidenceCueAvailability: read('evidence', { status: 'not_available', invalidationReason: 'superseded' }),
+      readProfileCueAvailability: read('profile', { status: 'not_available', invalidationReason: 'source_corrected' }),
+      readOwnedSeedCueAvailability: read('owned_seed', {
+        status: 'not_available',
+        invalidationReason: 'source_forgotten',
+      }),
+      readEventCueAvailability: read('event', { status: 'not_available', invalidationReason: 'expired' }),
+      readMatterCueAvailability: read('matter', { status: 'not_available', invalidationReason: 'scope_revoked' }),
+      readThreadOverviewCueAvailability: read('thread_overview', { status: 'ok' }),
+    });
+    assert.deepEqual(
+      refs.map((ref) => states.get(requestGenerationSourceKey(ref))),
+      ['redacted', 'redacted', 'deleted', 'redacted', 'redacted', 'available'],
+    );
+  });
+
   it('keeps a routing projection bound to its exact invocation', async () => {
     const current = { owner: 'runtime_context', ref: 'routing-context:inv-1' };
     const foreign = { owner: 'runtime_context', ref: 'routing-context:inv-2' };
@@ -277,19 +307,11 @@ describe('F299 request-generation source policy', () => {
     };
     const changed = await resolveRequestGenerationSourceStates([ref], {
       ...base,
-      profileRepository: {
-        readCapsule: () => ({ content: 'new capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      readProfile: async () => ({ content: 'new capsule', path: '/private/capsule' }),
     });
     const forgotten = await resolveRequestGenerationSourceStates([ref], {
       ...base,
-      profileRepository: {
-        readCapsule: () => null,
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      readProfile: async () => null,
     });
 
     assert.equal(changed.get(requestGenerationSourceKey(ref)), 'redacted');

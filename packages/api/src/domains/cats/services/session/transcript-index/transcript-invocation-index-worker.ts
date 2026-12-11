@@ -234,7 +234,9 @@ async function readSession(input: SessionIndexInput, query: InvocationIndexReque
 export async function readTranscriptInvocationIndex(request: InvocationIndexRequest): Promise<InvocationIndexResponse> {
   const output = emptyResponse();
   for (const session of request.sessions) {
-    const result = await readSession(session, request.query);
+    const result = request.ephemeralIndex
+      ? await readSessionIndex(session, request.query, false)
+      : await readSession(session, request.query);
     output.total += result.total;
     output.pages.push(...result.pages);
     output.filesTouched.push(...result.filesTouched);

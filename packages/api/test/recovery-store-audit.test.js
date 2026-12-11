@@ -65,11 +65,13 @@ test(
 );
 
 test('audits the real scheduler candidate selector and rejects substituting the historical reader', async () => {
-  const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+  const { initializeHostSchedulerSchema } = await import(
+    '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+  );
   const { DynamicTaskStore } = await import('../dist/infrastructure/scheduler/DynamicTaskStore.js');
   const database = new Database(':memory:');
   try {
-    applyMigrations(database);
+    initializeHostSchedulerSchema(database);
     const audit = auditRecoverySqlite(database);
     const store = new DynamicTaskStore(audit.db);
     assert.deepEqual(store.listManagedCommandCandidates(), []);
