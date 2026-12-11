@@ -11,12 +11,12 @@
 | 操作 | 传入和传出 |
 | --- | --- |
 | `describe`, `detect` | 标题、应用变更方式、安装或登录状态和可选版本。 |
-
-> **V2 LaunchPlan 只读发现轻通道边界与退场条件**：声明式 V2 `LaunchPlan` 中的 `detect` / `catalog` 仅服务于只读环境/模型发现，运行在独立于 `agent-launch-gatekeeper.ts` 的无状态轻量进程边界中（强制 `inheritParentEnv: false`、最小系统变量与可自愈中性临时目录，不落盘持久化 Profile，亦不复用有状态会话隔离与 Job Object 门禁）；该轻通道仅作为过渡兼容层，待所有内置适配器迁移至 `#2391` 开放薄契约并下线绑定 V2 `detect`/`catalog` `LaunchPlan` 后一并退场。
 | `openSession` | Host 会话、工作区、角色指令、选中模型和思考程度、可选原生会话 ID。返回明确绑定或首轮输入后绑定。指定原生 ID 的恢复必须返回该 ID。 |
 | `startTurn`, `cancel`, `release` | 独立适配器执行回合，返回可逐项校验的事件流。`applies.model`、`applies.options` 声明 `live` 时，Host 逐轮传入 `model`、`effort`。需要重开的偏好发生变化时，Host 释放当前实例，再按同一原生会话 ID 打开。动作上下文的 AbortSignal 也覆盖首个事件前，适配器收到中止后需停止该次启动。取消使用当前 invocation ID，释放使用 Host 会话 ID。 |
 | `options` | 可选。接收模型、刷新标记和账号命名空间，返回模型与思考选项。现有成员表单通过 `/api/agent-providers/models` 消费选项并使用已有字段保存值。 |
 | `account` | 可选。根据 Host 派生的 owner、适配器和账号命名空间返回协议、相对的凭据文件、内部执行环境及可选登录 argv。本机 owner 的 HTTP 入口仅投影协议、相对文件和登录 argv。 |
+
+> **V2 LaunchPlan 只读发现轻通道边界与退场条件**：声明式 V2 `LaunchPlan` 中的 `detect` / `catalog` 仅服务于只读环境/模型发现，运行在独立于 `agent-launch-gatekeeper.ts` 的无状态轻量进程边界中（强制 `inheritParentEnv: false`、最小系统变量与可自愈中性临时目录，不落盘持久化 Profile，亦不复用有状态会话隔离与 Job Object 门禁）；该轻通道仅作为过渡兼容层，待所有内置适配器迁移至 `#2391` 开放薄契约并下线绑定 V2 `detect`/`catalog` `LaunchPlan` 后一并退场。
 
 适配器可以得到必要的会话信息和为它派生的账号位置。Host 回调凭据、完整本机环境、其他账号凭据不进入 Worker 的通用会话参数。启用经验证的本地可执行插件授予既有模块执行权限，契约校验用于资源归属和兼容性。
 
