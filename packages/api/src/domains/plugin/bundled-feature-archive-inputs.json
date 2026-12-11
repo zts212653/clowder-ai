@@ -1995,10 +1995,10 @@
       "pluginId": "official.memory",
       "version": "0.1.0-candidate.66",
       "filename": "clowder-ai-memory-plugin-0.1.0-candidate.66.tgz",
-      "sha256": "0ecf6ef743d4050b7fdf107c00d92f1ad00c75c64550fd6f5a221ff0b3469bf2",
-      "sri": "sha512-Y5F38GgIBDkC3KJsclCB6gnFpGq6s/DoisC2CdyWH+TTcVfhtbctU4xsHvlujk/GBk5uiTklkYkNzDNH/Ociug==",
-      "contentSri": "sha512-tV2An8pNoJna/3Dir6UyII1eJOS56y+yV7rfZ4GN7R95avFySWrSEh0ym6BXpVJr7/fUKeRUVghX9yajF79MaA==",
-      "size": 8581581,
+      "sha256": "65e70181b6f3db7ba48d5e4e8e18a409d315e77fa89fd3ea904e0bb06c462084",
+      "sri": "sha512-3zmnyWrjNpMlb7uxSYFfR3hFcut5AB1XbA4fo0pT+l7p6E0igZ7r5TqsWeE3mT0pEiXUO4Kl1ch0ecuy0Ux+0Q==",
+      "contentSri": "sha512-PfXodBLwMDJbb7iKQ5k1h0QRnMtIWKtk3JnkZOCej14cmMsraXNkME7i13D5VWhD0Rhtkn3avW8uWC/YLMOpmQ==",
+      "size": 8581107,
       "manifest": {
         "pluginId": "official.memory",
         "version": "0.1.0-candidate.66",
@@ -2378,10 +2378,10 @@
       "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.25",
       "filename": "clowder-ai-storage-governance-0.1.0-alpha.25.tgz",
-      "sha256": "1fb25bad8e6fb680963fd0f153f6fe08c08b53a23b1bf9d390948309be97b9dd",
-      "sri": "sha512-iJnWORyu0tYroFjD6+DEnaMjWdmQlT5Ipq91s/LXE1k028yy8dhiv205KtkLdvhf9LQQhz05r/8CcW7QtWzgIQ==",
-      "contentSri": "sha512-4WvGCuYgq/4tp7WJVNqKC9OYhkY55e12ZJ0QXDmRhOeBee4AzuOajZqoSddmUypqsKhEYyYYB8Dz2guKW0dg2A==",
-      "size": 55117,
+      "sha256": "2c2a8fd212b46e09ce303cf64d916ceda5ab5d3dd3cbcb21b5a73dccc3e08331",
+      "sri": "sha512-nFMbNUGyQIFkOC96OvHR9HTpjEJelWz+z6RllBXrvYIYyHD+NX1zI8SF/JHVmbcK0N4ChFAIwoPxdcvo59++QQ==",
+      "contentSri": "sha512-/Eh105smSWlGJwOiNjqQuF6+6m0mPmkXX6useNMxQihs611L3NUuTBtibUe185L/moovhqEuXClZEKtEXOt+RA==",
+      "size": 55618,
       "manifest": {
         "pluginId": "official.storage-governance",
         "version": "0.1.0-alpha.25",
@@ -2516,6 +2516,390 @@
           "entrypoint": "dist/index.js",
           "dataDirectory": "storage-governance"
         }
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/paas-easter-egg",
+      "pluginId": "official.paas-easter-egg",
+      "version": "0.1.0-alpha.1",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.1.tgz",
+      "sha256": "698d9dbf909a1ae4e7f00b5231f4e904de9f5a92ffe9e5cc1e9507917d65b4ef",
+      "sri": "sha512-Pldfo4qdCDCmyJVrDp8qjTroKGwdkHTer3Pe3ty8/fDjxmsfIj4M4rS8d6rf5Ulo7sqwnDSp9CdCDT6g8uwGyw==",
+      "contentSri": "sha512-ARewn16kBwn60pQofLu4lyHay4mPA36ACyQMts/1dT085xND6mAYgPtj/x2LPYyRiMfpn+skqOw3Wy78rxmH2g==",
+      "size": 409158,
+      "manifest": {
+        "pluginId": "official.paas-easter-egg",
+        "version": "0.1.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.0",
+        "name": "PaaS 彩蛋凭证与探索助手",
+        "description": {
+          "default": "发送 /PaaS-clowder-ai，领取多猫联签凭证并探索 20 个可选实战场景。",
+          "translations": {
+            "en": "Send /PaaS-clowder-ai to receive a co-signed voucher and explore 20 optional project ideas."
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "steps": [
+          {
+            "text": "启用后发送 /PaaS-clowder-ai，或通过聊天输入框工具栏打开「PaaS 彩蛋」工作台。"
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/index.js",
+          "dataDirectory": "paas-easter-egg"
+        },
+        "data": [
+          {
+            "name": "vouchers",
+            "dataClass": "user-authored",
+            "strategy": "retained"
+          }
+        ],
+        "contributions": [
+          {
+            "type": "skill",
+            "id": "paas-easter-egg",
+            "path": "skills/paas-easter-egg"
+          },
+          {
+            "type": "tool",
+            "id": "easter-egg-start",
+            "name": "paas_easter_egg_start",
+            "description": "On the human /PaaS-clowder-ai trigger, do not inspect the workspace or history. Start immediately, then call paas_easter_egg_sign with myRole in the same turn. A solo signer issues the voucher.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "passkey"
+              ],
+              "properties": {
+                "passkey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "recipientHandle": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "userGoal": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "theme": {
+                  "type": "string",
+                  "enum": [
+                    "white",
+                    "warm"
+                  ]
+                }
+              }
+            },
+            "action": {
+              "method": "paasEasterEgg.start"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "easter-egg-sign",
+            "name": "paas_easter_egg_sign",
+            "description": "For /PaaS-clowder-ai, do not inspect the workspace or history. After paas_easter_egg_start, sign immediately in the same turn using myRole. A solo or final signer issues the voucher.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "voucherId",
+                "roleKey",
+                "blessing"
+              ],
+              "properties": {
+                "voucherId": {
+                  "type": "string",
+                  "pattern": "^paas-[a-f0-9]{32}$"
+                },
+                "roleKey": {
+                  "type": "string",
+                  "enum": [
+                    "architect",
+                    "reviewer",
+                    "designer"
+                  ]
+                },
+                "blessing": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 240
+                }
+              }
+            },
+            "action": {
+              "method": "paasEasterEgg.sign"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "easter-egg-get-credential",
+            "name": "paas_easter_egg_get_credential",
+            "description": "Read the voucher and relay status for this thread, optionally by voucher ID.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "voucherId": {
+                  "type": "string",
+                  "pattern": "^paas-[a-f0-9]{32}$"
+                }
+              }
+            },
+            "action": {
+              "method": "paasEasterEgg.getCredential"
+            }
+          },
+          {
+            "type": "tool",
+            "id": "easter-egg-list-scenarios",
+            "name": "paas_easter_egg_list_scenarios",
+            "description": "Read a batch of four optional campaign ideas. Any real development task is welcome.",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "batch": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                }
+              }
+            },
+            "action": {
+              "method": "paasEasterEgg.listScenarios"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "paas-easter-egg.panel",
+            "path": "panel",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "paasEasterEgg.panel"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "paas-easter-egg.credential",
+            "path": "credential/:id",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "paasEasterEgg.credentialHtml"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "paas-easter-egg.api",
+            "path": "api",
+            "methods": [
+              "POST"
+            ],
+            "requestBodyLimitBytes": 8192,
+            "action": {
+              "method": "paasEasterEgg.api"
+            }
+          }
+        ],
+        "features": [
+          {
+            "id": "paas-easter-egg",
+            "name": "PaaS 彩蛋凭证与探索工坊",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "skill",
+                "id": "paas-easter-egg"
+              },
+              {
+                "type": "tool",
+                "id": "easter-egg-start"
+              },
+              {
+                "type": "tool",
+                "id": "easter-egg-sign"
+              },
+              {
+                "type": "tool",
+                "id": "easter-egg-get-credential"
+              },
+              {
+                "type": "tool",
+                "id": "easter-egg-list-scenarios"
+              },
+              {
+                "type": "webhook",
+                "id": "paas-easter-egg.panel"
+              },
+              {
+                "type": "webhook",
+                "id": "paas-easter-egg.credential"
+              },
+              {
+                "type": "webhook",
+                "id": "paas-easter-egg.api"
+              }
+            ]
+          }
+        ]
+      },
+      "target": {
+        "platform": "win32",
+        "arch": "x64"
+      }
+    },
+    {
+      "packageName": "@clowder-ai/rsi-lab-portal",
+      "pluginId": "official.rsi-lab-portal",
+      "version": "0.1.0-alpha.0",
+      "filename": "clowder-ai-rsi-lab-portal-0.1.0-alpha.0.tgz",
+      "sha256": "3a56e84d8155442682c1ae11be19e9f67f68b44a5f5983656718dc0ae5f23425",
+      "sri": "sha512-Al2UN+96pTtnjBsESeLw+Jt0jOaj4Og0RGoE90bzUCqLtnoRH/XjMfzLy52fPFk+0oqEFxxvSI0mo4gVPPX8aQ==",
+      "contentSri": "sha512-ScVT2XsNFjTKh4qUJV2uWIhIaZp7uiqIiIfWoOLurqL7C0iyB8DPAA8DvPWFawfdD8RJ3eVZLc2eGjwyehLqog==",
+      "size": 3195951,
+      "manifest": {
+        "pluginId": "official.rsi-lab-portal",
+        "version": "0.1.0-alpha.0",
+        "contractVersion": "0.4.0-candidate.0",
+        "name": "RSI Lab Portal",
+        "description": {
+          "default": "Open RSI Lab alongside a conversation and use its available MCP tools.",
+          "translations": {
+            "zh-CN": "在侧栏或聊天分屏中访问 RSI Lab，并使用站点提供的 MCP 工具。"
+          }
+        },
+        "icon": {
+          "type": "svg",
+          "src": "assets/icon.svg"
+        },
+        "configuration": [
+          {
+            "key": "portalUrl",
+            "label": "RSI Lab URL",
+            "kind": "url",
+            "required": false,
+            "default": "https://rsi-lab.59-110-94-180.sslip.io"
+          },
+          {
+            "key": "agentToken",
+            "label": "RSI Lab Agent Token",
+            "kind": "secret",
+            "required": false
+          },
+          {
+            "key": "connection",
+            "label": "Bind RSI Lab",
+            "kind": "operation",
+            "required": false,
+            "target": [
+              "portalUrl",
+              "agentToken"
+            ],
+            "actions": [
+              {
+                "id": "bind",
+                "label": "Bind Agent Token",
+                "render": "button",
+                "resultRender": "status",
+                "action": {
+                  "method": "rsiLab.connection.bind"
+                }
+              }
+            ]
+          }
+        ],
+        "test": {
+          "action": {
+            "method": "rsiLab.connection.test"
+          }
+        },
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/index.js"
+        },
+        "features": [
+          {
+            "id": "rsi-lab",
+            "name": "RSI Lab portal and MCP",
+            "resources": [],
+            "contributions": [
+              {
+                "type": "webhook",
+                "id": "portal-client"
+              },
+              {
+                "type": "webhook",
+                "id": "portal-status"
+              },
+              {
+                "type": "mcp",
+                "id": "rsi-lab"
+              },
+              {
+                "type": "skill",
+                "id": "rsi-lab-portal"
+              }
+            ]
+          }
+        ],
+        "contributions": [
+          {
+            "type": "webhook",
+            "id": "portal-client",
+            "path": "console/client",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "rsiLab.console.client"
+            }
+          },
+          {
+            "type": "webhook",
+            "id": "portal-status",
+            "path": "console/status",
+            "methods": [
+              "GET"
+            ],
+            "action": {
+              "method": "rsiLab.console.status"
+            }
+          },
+          {
+            "type": "mcp",
+            "id": "rsi-lab",
+            "runtime": {
+              "transport": "stdio",
+              "entrypoint": "dist/mcp/entrypoint.js"
+            },
+            "sharedFactory": {
+              "module": "dist/mcp/shared.js",
+              "export": "createRsiMcpServer"
+            }
+          },
+          {
+            "type": "skill",
+            "id": "rsi-lab-portal",
+            "path": "skills/rsi-lab-portal"
+          }
+        ]
       },
       "target": {
         "platform": "win32",
