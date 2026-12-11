@@ -145,6 +145,10 @@ export async function collectRecentGlobalWorkCandidates(input: {
   let cursorId: string | undefined;
   let boundaryPage: BoundedOwnerMessagePage | undefined;
   let messageComplete = false;
+  // A caller that only needs a small window can stop at a complete timeline boundary once the
+  // newest window already yields the requested number of families. Without this, a limit=3
+  // homepage scan reads the whole 512-message budget (hundreds of ms of Redis + projection).
+  const earlyStopBudget = artifactLimit < SCAN_ARTIFACT_LIMIT ? artifactLimit : 0;
 
   while (scannedMessages < messageLimit) {
     const readLimit = Math.min(pageSize, messageLimit - scannedMessages);
@@ -172,6 +176,15 @@ export async function collectRecentGlobalWorkCandidates(input: {
     }
     cursorTime = page.nextCursor.timestamp;
     cursorId = page.nextCursor.id;
+    if (earlyStopBudget > 0 && page.oldestTimelineGroupComplete) {
+      const preview = await projectPage(
+        scannedVisibleMessages,
+        input.threadTitles,
+        earlyStopBudget,
+        input.readLinked,
+      );
+      if (preview.artifacts.length >= earlyStopBudget) break;
+    }
   }
 
   return finishScan({
