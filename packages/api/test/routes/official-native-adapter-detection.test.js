@@ -375,7 +375,9 @@ test(
       assert.equal(detected.statusCode, 200, detected.payload);
       const candidate = detected.json().candidates.find(({ id }) => id === ref);
       if (enabled) {
-        assert.deepEqual(entry?.carriers, ['cli', 'acp']);
+        // Carriers are a semantic set from the signed archive declaration; the bundled
+        // 7d5ed376 archive lists ACP before CLI, so compare without relying on order.
+        assert.deepEqual([...(entry?.carriers ?? [])].sort(), ['acp', 'cli']);
         assert.equal(entry?.available, true);
         assert.equal(candidate?.clientId, 'google');
         assert.equal(candidate?.acp?.agentProvider, ref);
