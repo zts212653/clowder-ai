@@ -82,17 +82,90 @@ export function dshDesktopL0Compatibility(command: string, args: readonly string
   }
 }
 
+const desktopUninstallHives = [
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+] as const;
+const desktopRegistryValue = /^\s+(DisplayName|InstallLocation)\s+(REG_SZ|REG_EXPAND_SZ)\s+(.*)$/i;
+
+function registrySections(stdout: string) {
+  const sections: { key: string; values: Map<string, string> }[] = [];
+  let current: { key: string; values: Map<string, string> } | undefined;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    const key = /^(HKEY_[^\r\n]*)$/i.exec(line);
+    if (key) {
+      current = { key: key[1]!, values: new Map() };
+      sections.push(current);
+      continue;
+    }
+    if (!current) continue;
+    const value = desktopRegistryValue.exec(line);
+    if (value) current.values.set(value[1]!.toLowerCase(), value[3]!.trim());
+  }
+  return sections;
+}
+
+/** Extract the uninstall subkeys whose DisplayName is exactly DeepSeek Harness. */
+export function parseDshDesktopRegistryKeys(stdout: string) {
+  return registrySections(stdout)
+    .filter(({ values }) => values.get('displayname')?.toLowerCase() === 'deepseek harness')
+    .map(({ key }) => key);
+}
+
+/** Extract one InstallLocation value, preserving internal spaces in the path. */
+export function parseDshDesktopInstallLocation(stdout: string) {
+  for (const { values } of registrySections(stdout)) {
+    const location = values.get('installlocation');
+    if (location) return location;
+  }
+}
+
+function runRegistryQuery(args: readonly string[]) {
+  return new Promise<string>((resolve, reject) => {
+    execFile(
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/reg.exe'),
+      [...args],
+      { encoding: 'utf8', timeout: 2_000, windowsHide: true },
+      (error, stdout) => {
+        if (!error) {
+          resolve(stdout);
+          return;
+        }
+        const status = (error as NodeJS.ErrnoException & { status?: number }).status;
+        if (status === 1 || error.code === 1 || error.code === '1') {
+          resolve(stdout ?? '');
+          return;
+        }
+        reject(error);
+      },
+    );
+  });
+}
+
+async function findDshDesktopRegistryRoots() {
+  const listings = await Promise.all(
+    desktopUninstallHives.map((hive) => runRegistryQuery(['query', hive, '/s', '/f', 'DeepSeek Harness', '/d', '/e'])),
+  );
+  const keys = [...new Set(listings.flatMap(parseDshDesktopRegistryKeys))];
+  const locations = await Promise.all(keys.map((key) => runRegistryQuery(['query', key, '/v', 'InstallLocation'])));
+  return [
+    ...new Set(
+      locations.flatMap((stdout) => {
+        const location = parseDshDesktopInstallLocation(stdout);
+        return location ? [location] : [];
+      }),
+    ),
+  ];
+}
+
 /** Read Desktop installation metadata; no Harness process or package manager is started. */
 export async function findDshDesktopCommands(installRoots?: string[]) {
   let roots = installRoots;
   if (!roots) {
     if (process.platform !== 'win32') return [];
-    const script = `$ProgressPreference='SilentlyContinue'; ConvertTo-Json -InputObject @(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'DeepSeek Harness' } | ForEach-Object { $_.InstallLocation })`;
     try {
-      const stdout = await runDesktopQuery(script, 3_000);
-      const value: unknown = JSON.parse(stdout);
-      if (!Array.isArray(value) || !value.every((root): root is string => typeof root === 'string')) return [];
-      roots = value;
+      roots = await findDshDesktopRegistryRoots();
     } catch {
       return [];
     }

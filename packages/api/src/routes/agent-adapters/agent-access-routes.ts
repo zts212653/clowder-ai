@@ -79,12 +79,24 @@ type ProbeOutcome =
   | 'timeout'
   | 'probe_error'
   | 'excluded';
+type DshDesktopCandidate = {
+  id: string;
+  label: string;
+  clientId: 'acp';
+  installed: true;
+  command: string;
+  dshDesktop: true;
+  dshSetupSupported: true;
+  models: string[];
+  acp: { command: string; startupArgs: string[]; transport: 'stdio'; agentProvider: string };
+};
 type AdapterProbeResult =
   | {
       kind: 'candidate';
       binding: AdapterDetection['binding'];
       instance: PluginInstanceRecord | undefined;
       row: { id: string; label: string; state: AdapterState };
+      dshDesktop?: DshDesktopCandidate;
     }
   | { kind: 'excluded' }
   | { kind: 'failed'; reason: 'timeout' | 'probe_error' };
@@ -269,8 +281,8 @@ export function registerAgentAccessRoutes(
       // Evaluate the already-active adapters first: unrelated initial plugins must not
       // hide the built-in agent adapters behind a multi-second startup wait.
       let active = (await agentAdaptersV2?.list()) ?? [];
-      const startupDeadline = performance.now() + 800;
-      while (initialPluginsStarting?.() && !allBundledAdaptersActive(active) && performance.now() < startupDeadline) {
+      const startupDeadline = performance.now() + 500;
+      while (initialPluginsStarting?.() && active.length === 0 && performance.now() < startupDeadline) {
         try {
           await delay(50, undefined, { signal: lifetime.signal });
         } catch (error) {
@@ -311,9 +323,11 @@ export function registerAgentAccessRoutes(
       const probes = await Promise.all(
         active.map(async (listed) => {
           const target = parsePluginAgentRef(listed.ref);
-          return target
-            ? probeAdapter(target, lifetime.signal, input.refresh, request)
-            : ({ kind: 'excluded' } as const);
+          if (!target) return { kind: 'excluded' } as const;
+          const probe = await probeAdapter(target, lifetime.signal, input.refresh, request);
+          if (probe.kind !== 'candidate' || listed.ref !== dshDesktopAdapterRef || probe.row.state.status !== 'ready')
+            return probe;
+          return { ...probe, dshDesktop: await projectDshDesktop(probe.row.state, probe.binding) };
         }),
       );
       const partialFailures: { id: string }[] = [];
@@ -332,13 +346,12 @@ export function registerAgentAccessRoutes(
         delete (metadata as { version?: unknown }).version;
         delete (metadata as { reason?: unknown }).reason;
         if (listed.ref === dshDesktopAdapterRef && status === 'ready') {
-          const desktop = await projectDshDesktop(probe.row.state, probe.binding);
-          if (!desktop) {
+          if (!probe.dshDesktop) {
             partialFailures.push({ id: listed.ref });
             failureCount++;
             continue;
           }
-          candidates.push({ ...desktop, ...metadata });
+          candidates.push({ ...probe.dshDesktop, ...metadata });
           readyCount++;
           continue;
         }
@@ -415,7 +428,10 @@ export function registerAgentAccessRoutes(
     return command === undefined || resolve(command) === resolve(desktop.command);
   }
 
-  async function projectDshDesktop(state: Omit<AdapterDetection, 'binding'>, binding: AdapterDetection['binding']) {
+  async function projectDshDesktop(
+    state: Omit<AdapterDetection, 'binding'>,
+    binding: AdapterDetection['binding'],
+  ): Promise<DshDesktopCandidate | undefined> {
     if (state.status !== 'ready') return;
     const desktop = await findDshDesktop().catch(() => undefined);
     if (!desktop?.command || desktop.state.status !== 'ready') return;

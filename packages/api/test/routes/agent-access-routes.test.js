@@ -507,8 +507,7 @@ test('partial active bundled adapters are probed during startup instead of clear
   const response = await f.request();
   const elapsed = performance.now() - startedAt;
   assert.equal(response.statusCode, 200, response.payload);
-  assert.ok(elapsed >= 750, `expected a bounded startup wait, got ${elapsed}ms`);
-  assert.ok(elapsed < 1500, `startup wait was not bounded, got ${elapsed}ms`);
+  assert.ok(elapsed < 150, `partial-active discovery took ${elapsed}ms`);
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
   assert.deepEqual(
@@ -519,40 +518,7 @@ test('partial active bundled adapters are probed during startup instead of clear
 });
 
 test('aborting during the bounded startup wait returns a clean retry response', async (t) => {
-  const pluginId = 'official.agent-codex';
-  const contributionId = 'codex-app-server';
-  const ref = sessionImplementationKey({ pluginId, contributionId });
-  const instance = {
-    pluginId,
-    pluginInstanceId: 'codex-abort-instance',
-    packageDigest: 'codex-abort-digest',
-    lifecycleRevision: 1,
-    lifecycleState: 'installed',
-    activationState: 'enabled',
-    runtimeState: 'healthy',
-  };
-  const binding = {
-    ref,
-    pluginInstanceId: instance.pluginInstanceId,
-    packageDigest: instance.packageDigest,
-    lifecycleRevision: instance.lifecycleRevision,
-  };
-  const f = await fixture(
-    t,
-    {
-      list: async () => [binding],
-      declaration: () => ({
-        protocolVersion: 2,
-        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
-      }),
-      describe: async () => ({ title: 'Codex App Server' }),
-      detectWithBinding: async () => ({ status: 'ready', binding }),
-    },
-    undefined,
-    () => [],
-    { initialPluginsStarting: () => true },
-  );
-  f.setSplitAuthority(pluginId, { instance });
+  const f = await fixture(t, { list: async () => [] }, undefined, () => [], { initialPluginsStarting: () => true });
   const requestRaw = new EventEmitter();
   requestRaw.aborted = false;
   const replyRaw = new EventEmitter();
@@ -942,7 +908,8 @@ test('initial plugin startup with no answered adapter returns a bounded retryabl
   );
   const startedAt = performance.now();
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
-  assert.ok(performance.now() - startedAt < 1500);
+  const elapsed = performance.now() - startedAt;
+  assert.ok(elapsed >= 400 && elapsed < 1000, `empty startup wait was ${elapsed}ms`);
   assert.ok(listCalls > 0);
   starting = false;
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
