@@ -224,6 +224,28 @@ const memberCard = () => {
   view.blocks.splice(at, 0, { type: 'component', use: 'gBowl', props: { who: '$.who' } });
   return view;
 };
+// The composer's "send to" dropdown lists the cats. Graphite draws it as one component (g5-picker.js) that shows,
+// beside the cats, the chosen cat's models and reasoning effort. The default theme draws every composer dropdown
+// with one view (chat.pop), reached through this small wrapper: the wrapper sends the "target" kind to the
+// component and leaves every other kind with the default view. The component offers the same choice the default
+// rows do (set cs.target to a member of the view model's `members`).
+const chatPop = () => {
+  const view = inline(base.views.ynChatPop);
+  const at = view.blocks?.findIndex((block) => block.type === 'view' && block.id === 'chat.pop') ?? -1;
+  if (view.vm !== 'chatPop' || at < 0 || view.blocks[at].when !== '!$.browse')
+    throw new Error("The default theme's ynChatPop no longer hands the chatPop view model to the chat.pop view");
+  if (!JSON.stringify(base.views['chat.pop']).includes('"args":{"path":"cs.target","v":"@id"}'))
+    throw new Error("The default theme's chat.pop no longer picks the recipient by setting cs.target to a member id");
+  const main = view.blocks[at];
+  const target = (yes) => ({ of: '$.kind', map: { target: yes, _: !yes } });
+  view.blocks.splice(
+    at,
+    1,
+    { type: 'component', use: 'gPicker', when: [main.when, target(true)] },
+    { ...main, when: [main.when, target(false)] },
+  );
+  return view;
+};
 const delta = {
   panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
   popups: {
@@ -239,6 +261,7 @@ const delta = {
     'cafe.home': home.view,
     'nav.cafe.shell': sidebarShell(),
     'member.card': memberCard(),
+    ynChatPop: chatPop(),
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',

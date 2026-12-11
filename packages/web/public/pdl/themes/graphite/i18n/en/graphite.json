@@ -35,6 +35,13 @@
     },
     "home": {
       "inProject": "What should we work on in {0}?"
+    },
+    "pick": {
+      "usual": "Default",
+      "find": "Search models…",
+      "more": "More settings",
+      "failed": "Couldn't save. Try again.",
+      "unsaved": "This cat's last save didn't finish. Sort it out in member settings first."
     }
   },
   "nativeSetup": {

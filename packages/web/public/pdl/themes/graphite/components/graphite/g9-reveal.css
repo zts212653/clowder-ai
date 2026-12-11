@@ -102,4 +102,9 @@
   /* 可排序的行：拖动手柄 */
   .g-shell .lr .lr-grip { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .lr:is(:hover, :focus-within) .lr-grip { opacity: 1; }
+
+  /* ── 「发给谁」的下拉 ── */
+  /* 搜索框右边的齿轮（去这只猫的成员页）：指到模型那一栏、或键盘走进这一栏时才出 */
+  :root[data-look="graphite"] .g-pick-more { opacity: 0; transition: opacity var(--dur-fast); }
+  :root[data-look="graphite"] .g-pick-models:is(:hover, :focus-within) .g-pick-more { opacity: 1; }
 }

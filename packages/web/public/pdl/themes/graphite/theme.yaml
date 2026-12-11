@@ -764,6 +764,30 @@ pdl:
               args:
                 page: member
                 p: $.who
+    ynChatPop:
+      vm: chatPop
+      bare: true
+      blocks:
+        - type: view
+          id: ynBrowsePop
+          when: $.browse
+          stay: true
+        - type: component
+          use: gPicker
+          when:
+            - "!$.browse"
+            - of: $.kind
+              map:
+                target: true
+                _: false
+        - type: view
+          id: chat.pop
+          when:
+            - "!$.browse"
+            - of: $.kind
+              map:
+                target: false
+                _: true
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:
