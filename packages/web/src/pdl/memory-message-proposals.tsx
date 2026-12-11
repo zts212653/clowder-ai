@@ -6,6 +6,7 @@ import { readCorrectionResult } from '@/components/memory/page/read-correction-r
 import { readPersonMemorySource } from '@/components/rich/person-memory-proposal-source';
 import { readDomainApprovalResult } from '@/components/rich/read-domain-approval-result';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
+import { approvalResolutionForStatus } from '@/components/shell/mailbox/approval-match';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalResult } from '@/lib/use-approval-result';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -72,8 +73,7 @@ export async function readMemoryMessage(target: MemoryMessageTarget, signal: Abo
     if (
       body?.proposalId !== target.id ||
       typeof body.status !== 'string' ||
-      !['pending', 'approving', 'approved', 'rejected'].includes(body.status) ||
-      (body.status === 'pending' && source.item.resolution !== 'open')
+      approvalResolutionForStatus(body.status) !== source.item.resolution
     )
       throw new Error('提议来源已变化');
     const status = body.status as TasteProposal['status'];

@@ -28,12 +28,11 @@ export async function verifyPublishedApprovalCard(
       const rich = record(message?.extra) ? message.extra.rich : null;
       const blocks = record(rich) && Array.isArray(rich.blocks) ? rich.blocks.filter(record) : [];
       const cards = blocks.filter((candidate) => candidate.id === block.id);
+      // GET /api/messages scopes the authenticated owner/thread but omits private lifecycle markers.
+      // Stores retain tombstone rows; hard deletion clears their rich blocks. This proves surviving content,
+      // not a soft-delete status the timeline response does not expose.
       if (
         matches.length !== 1 ||
-        message.deletedAt !== undefined ||
-        message._tombstone === true ||
-        (message.userId !== undefined && message.userId !== owner.ownerUserId) ||
-        (message.threadId !== undefined && message.threadId !== coordinate.threadId) ||
         blocks.filter((candidate) => record(candidate.meta) && record(candidate.meta.approval)).length !== 1 ||
         cards.length !== 1 ||
         JSON.stringify(cards[0]) !== JSON.stringify(block)

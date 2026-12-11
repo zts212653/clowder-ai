@@ -1,6 +1,7 @@
-import type { RichCardBlock } from '@cat-cafe/shared';
+import type { ApprovalHubItem, RichCardBlock } from '@cat-cafe/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
+import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { apiFetch } from '@/utils/api-client';
 import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { readProfileMessageProposal } from '../profile-message-proposal';
@@ -34,22 +35,37 @@ const row = {
     block,
   },
 };
-function fixture(options: { present?: boolean; status?: string; publication?: unknown; unavailable?: boolean } = {}) {
+// The real GET /api/messages timeline projection, without private store-only fields.
+function publishedMessage(blocks: unknown[]) {
+  return {
+    id: 'message',
+    type: 'assistant',
+    from: { kind: 'agent', catId: 'codex' },
+    catId: 'codex',
+    content: 'Published approval',
+    timestamp: 1,
+    extra: { rich: { v: 1, blocks } },
+  };
+}
+function fixture(
+  options: {
+    present?: boolean;
+    status?: string;
+    publication?: unknown;
+    unavailable?: boolean;
+    resolution?: ApprovalHubItem['resolution'];
+  } = {},
+) {
   const status = options.status ?? 'approved';
+  const sourceItem = { ...item, resolution: options.resolution ?? item.resolution };
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/session') return Response.json({ userId: 'owner' });
+    if (String(path).startsWith('/api/approval-hub/pending'))
+      return Response.json({ items: options.present ? [sourceItem] : [], count: options.present ? 1 : 0 });
     if (String(path).startsWith('/api/messages?'))
       return Response.json(
         options.publication ?? {
-          messages: [
-            {
-              id: 'message',
-              threadId: 'thread',
-              userId: 'owner',
-              catId: 'codex',
-              extra: { rich: { blocks: [block] } },
-            },
-          ],
+          messages: [publishedMessage([block])],
           hasMore: false,
         },
       );
@@ -62,7 +78,9 @@ function fixture(options: { present?: boolean; status?: string; publication?: un
           },
         ],
       });
-    const read = okRead(options.present ? [row] : [], { identity: { ownerUserId: 'owner' } });
+    const read = okRead(options.present ? [{ ...row, approval: approvalRow(sourceItem).approval }] : [], {
+      identity: { ownerUserId: 'owner' },
+    });
     return options.unavailable
       ? new Response('', { status: 503 })
       : Response.json(read.kind === 'ok' ? read.read : null);
@@ -72,6 +90,27 @@ function fixture(options: { present?: boolean; status?: string; publication?: un
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
   observeApiSessionOwner('owner');
+  useApprovalHubStore.setState({ items: [], isLoading: false, pendingReadAvailable: false });
+});
+
+it.each([
+  { status: 'approved', resolution: 'open', valid: false },
+  { status: 'rejected', resolution: 'open', valid: false },
+  { status: 'approving', resolution: 'accepted', valid: false },
+  { status: 'pending', resolution: 'accepted', valid: false },
+  { status: 'approved', resolution: 'accepted', valid: true },
+  { status: 'rejected', resolution: 'rejected', valid: true },
+  { status: 'approving', resolution: 'open', valid: true },
+  { status: 'pending', resolution: 'open', valid: true },
+] as const)('checks matched profile status $status against canonical $resolution', async ({
+  status,
+  resolution,
+  valid,
+}) => {
+  const result = readProfileMessageProposal(target, fixture({ present: true, status, resolution }), true);
+  if (valid) await expect(result).resolves.toMatchObject({ status });
+  else await expect(result).rejects.toThrow('已变化');
+  expect(vi.mocked(apiFetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
 it('does not turn a failed original-card content proof into a terminal result', async () => {
@@ -96,12 +135,13 @@ it.each([
 
 it.each([
   { messages: [], hasMore: false },
-  { messages: [{ id: 'message', threadId: 'foreign', extra: { rich: { blocks: [block] } } }], hasMore: false },
+  { messages: [{ ...publishedMessage([]), content: '' }], hasMore: false },
+  { messages: [{ ...publishedMessage([block]), id: 'another-message' }], hasMore: false },
   {
-    messages: [{ id: 'message', threadId: 'thread', deletedAt: 1, extra: { rich: { blocks: [block] } } }],
+    messages: [publishedMessage([{ ...block, bodyMarkdown: 'Different published content' }])],
     hasMore: false,
   },
-  { messages: [{ id: 'message', threadId: 'thread', extra: { rich: { blocks: [block, block] } } }], hasMore: false },
+  { messages: [publishedMessage([block, block])], hasMore: false },
 ])('leaves a terminal result unconfirmed when its publication is missing or invalid (%#)', async (publication) => {
   await expect(readProfileMessageProposal(target, fixture({ publication }), true)).rejects.toThrow();
 });
@@ -114,16 +154,13 @@ it('does not use settled history when the original-card source read is unavailab
 it('accepts the exact original card alongside unrelated published rich blocks', async () => {
   const raw = fixture({
     publication: {
-      messages: [
-        {
-          id: 'message',
-          extra: { rich: { blocks: [{ kind: 'markdown', v: 1, id: 'context', text: 'Other content' }, block] } },
-        },
-      ],
+      messages: [publishedMessage([{ kind: 'markdown', v: 1, id: 'context', text: 'Other content' }, block])],
       hasMore: false,
     },
   });
   expect(await readProfileMessageProposal(target, raw, true)).toMatchObject({ status: 'approved', card: block });
+  const messageRead = vi.mocked(apiFetch).mock.calls.find(([path]) => String(path).startsWith('/api/messages?'))!;
+  expect(new URL(String(messageRead[0]), 'http://fixture').searchParams.get('threadId')).toBe(target.threadId);
 });
 
 it.each([

@@ -1,6 +1,7 @@
 import type { ProfileUpdateProposalStatus, RichCardBlock } from '@cat-cafe/shared';
 import { readOriginalApprovalSourceRead } from '@/components/rich/read-domain-approval-source';
 import { verifyPublishedApprovalCard } from '@/components/rich/verify-published-approval-card';
+import { approvalResolutionForStatus } from '@/components/shell/mailbox/approval-match';
 import { lookupSettled } from '@/components/shell/mailbox/settled-lookup';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import type { ProposalTarget } from './proposal-models';
@@ -35,12 +36,13 @@ export function profileMessageFromBody(target: ProposalTarget, raw: unknown): Pr
 export async function readProfileMessageProposal(target: ProposalTarget, raw: unknown, fresh: boolean) {
   const owner = apiSessionIdentity.getSnapshot();
   const body = raw as { proposalId?: unknown; status?: unknown } | null;
+  const resolution = approvalResolutionForStatus(body?.status);
   if (
     !owner.ownerUserId ||
     !target.block ||
     body?.proposalId !== target.id ||
     typeof body.status !== 'string' ||
-    !['pending', 'approving', 'approved', 'rejected'].includes(body.status)
+    !resolution
   )
     throw new Error('提议来源不可用');
   const coordinate = { threadId: target.threadId, messageId: target.mid };
@@ -54,7 +56,7 @@ export async function readProfileMessageProposal(target: ProposalTarget, raw: un
   if (read.kind === 'unavailable') throw new Error('提议来源不可用');
   const source = read.kind === 'matched' ? read.source : null;
   if (source) {
-    if (source.ownerUserId !== owner.ownerUserId || (body.status === 'pending' && source.item.resolution !== 'open'))
+    if (source.ownerUserId !== owner.ownerUserId || source.item.resolution !== resolution)
       throw new Error('提议来源已变化');
   } else {
     // A missing pending row is never a decision. Terminal status needs the owner's canonical anchored history.

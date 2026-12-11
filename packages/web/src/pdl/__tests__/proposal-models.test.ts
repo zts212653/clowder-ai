@@ -233,6 +233,54 @@ describe('producer-specific proposal bindings', () => {
 
 describe('uncertain proposal approval recovery', () => {
   it.each([
+    'F231',
+    'F225',
+  ] as const)('clears uncertain %s after an approved readback without creating another thread or write', async (feature) => {
+    const id = `recovery-${feature}`;
+    const block = {
+      kind: 'card' as const,
+      v: 1 as const,
+      id: feature === 'F231' ? `profile-update-${id}` : `handoff-${id}`,
+      title: 'Approval',
+      ...(feature === 'F231'
+        ? { meta: { approval: { producerId: feature, canonicalProposalId: id } } }
+        : { actions: [{ label: 'Approve', action: 'handoff:approve', payload: { proposalId: id } }] }),
+    };
+    const profileTarget = proposalTarget(block, 'thread-1', 'message-1')!;
+    const response = (status: string) =>
+      feature === 'F231'
+        ? { proposalId: id, status }
+        : { proposal: { proposalId: id, status, sealedSessionId: 'sealed' } };
+    const item = storeItem({ proposalId: id, sourceFeatureId: feature });
+    const source = (resolution: typeof item.resolution) => ({
+      kind: 'matched' as const,
+      source: { ownerUserId: 'owner-1', item: { ...item, resolution }, row: approvalRow({ ...item, resolution }) },
+    });
+    vi.mocked(readOriginalApprovalSourceRead).mockResolvedValue(source('open'));
+    transport.read.mockResolvedValue(response('pending'));
+    const binding: ProposalBinding = {
+      target: profileTarget,
+      record: await readProposal(profileTarget),
+      current: true,
+      refresh: vi.fn(async () => {
+        binding.record = await readProposal(profileTarget);
+      }),
+    };
+    transport.post.mockRejectedValueOnce(new Error('lost response after commit'));
+    await expect(decideProposal(binding, 'approve')).rejects.toThrow();
+    expect(binding.recovery?.phase).toBe('uncertain');
+    transport.read.mockResolvedValue(response('approved'));
+    vi.mocked(readOriginalApprovalSourceRead).mockResolvedValue(source('accepted'));
+    await recheckProposal(binding);
+    expect(binding.recovery?.phase).toBe('');
+    expect(proposalView(binding, false, false, {}, block)).toMatchObject({
+      recovery: '',
+      canReadback: false,
+      result: { status: 'approved' },
+    });
+    expect(transport.post).toHaveBeenCalledOnce();
+  });
+  it.each([
     'network',
     'body',
     'server',

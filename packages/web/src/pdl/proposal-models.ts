@@ -143,7 +143,11 @@ export async function recheckProposal(binding: ProposalBinding, explicit = true)
           detail: { proposalId: record.proposalId, status: 'approved', createdThreadId: record.createdThreadId },
         }),
       );
-    } else if (['rejected', 'withdrawn', 'expired'].includes(record.status)) recovery.phase = '';
+    } else if (
+      (record.status === 'approved' && binding.target.feature !== 'F128') ||
+      ['rejected', 'withdrawn', 'expired'].includes(record.status)
+    )
+      recovery.phase = '';
     else if (explicit && record.status === 'pending') recovery.phase = 'retryable';
     await binding.refresh();
     return record;

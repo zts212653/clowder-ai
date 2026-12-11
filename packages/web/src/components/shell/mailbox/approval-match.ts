@@ -174,7 +174,23 @@ const versionCheck: Check = (read, store) => {
   return store.summary === read.summary ? null : { reason: 'version', field: 'summary' };
 };
 
-// These producers use expiresAt for stale reminders; their canonical resolution owns whether a decision is open.
+/** Compare the producer's public status with the Hub's canonical resolution, including in-flight reads. */
+export function approvalResolutionForStatus(status: unknown): ApprovalHubItem['resolution'] | undefined {
+  switch (status) {
+    case 'pending':
+    case 'approving':
+      return 'open';
+    case 'approved':
+      return 'accepted';
+    case 'rejected':
+      return 'rejected';
+  }
+}
+
+// Temporary read compatibility for legacy reminder-only expiresAt; canonical resolution still owns the decision.
+// Exit: explicit stale/expiry semantics cover all seven producers. Cleanup: #2130, in the same root-fix
+// merge-acceptance milestone (not a later release). Contract:
+// feature-specs/2026-12-11-approval-stale-reminder-compatibility.md.
 const STALE_REMINDER_PRODUCERS = new Set(['F128', 'F193', 'F221', 'F225', 'F231', 'F260', 'F321']);
 const expiryCheck: Check = (_read, store, { now }) =>
   store.expiresAt !== undefined &&

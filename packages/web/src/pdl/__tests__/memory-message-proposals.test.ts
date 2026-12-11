@@ -28,6 +28,39 @@ vi.mock('@/lib/approval-producer-read', () => ({ readApprovalProducerBody: vi.fn
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 it.each([
+  { status: 'approved', resolution: 'open', valid: false },
+  { status: 'rejected', resolution: 'open', valid: false },
+  { status: 'approving', resolution: 'accepted', valid: false },
+  { status: 'pending', resolution: 'accepted', valid: false },
+  { status: 'approved', resolution: 'accepted', valid: true },
+  { status: 'rejected', resolution: 'rejected', valid: true },
+  { status: 'approving', resolution: 'open', valid: true },
+  { status: 'pending', resolution: 'open', valid: true },
+] as const)('checks matched taste status $status against canonical $resolution', async ({
+  status,
+  resolution,
+  valid,
+}) => {
+  const target = {
+    feature: 'F221' as const,
+    id: 'taste-status',
+    threadId: 'thread',
+    mid: 'message',
+    block: { kind: 'card' as const, v: 1 as const, id: 'taste-proposal-taste-status', title: 'Taste' },
+  };
+  const item = storeItem({ proposalId: target.id, sourceFeatureId: target.feature, resolution });
+  vi.mocked(readDomainApprovalSource).mockResolvedValue({
+    ownerUserId: item.ownerUserId,
+    item,
+    row: approvalRow(item),
+  });
+  vi.mocked(readApprovalProducerBody).mockResolvedValue({ proposalId: target.id, status });
+  const result = readMemoryMessage(target, new AbortController().signal);
+  if (valid) await expect(result).resolves.toMatchObject({ status });
+  else await expect(result).rejects.toThrow('已变化');
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+it.each([
   'polysemy',
   'correct',
   'transfer',
