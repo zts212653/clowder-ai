@@ -2076,6 +2076,15 @@ function bindMembers() {
           setup.occupiedAliases = result.occupiedAliases || [];
           setup.partialFailures = result.partialFailures;
           setup.singleClientReuseMode = result.singleClientReuseMode;
+          const hasSelectableRuntime = setup.detectedRuntimes.some(function (runtime) {
+            return runtime.selectable;
+          });
+          // A host that answers with usable clients must keep its ready rows even if it
+          // omitted roleSlots; never blank the builder while a selectable runtime exists.
+          if (!hasSelectableRuntime || result.roleSlots.length === 0) {
+            if (!hasSelectableRuntime) setup.rows = [];
+            return chatDataRender();
+          }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
@@ -2141,6 +2150,9 @@ function bindMembers() {
           // retryCount so a genuinely empty machine eventually settles.
           const detectedRuntimes = setup.detectedRuntimes || [];
           const partialFailures = setup.partialFailures || [];
+          const hasSelectableRuntime = detectedRuntimes.some(function (runtime) {
+            return runtime.selectable;
+          });
           const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
           const retryableProbe =
             setup.readiness?.action === 'retry' ||
@@ -2150,9 +2162,10 @@ function bindMembers() {
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
+            !hasSelectableRuntime &&
             retryableProbe &&
             !setup.submitError &&
-            setup.retryCount < 15
+            setup.retryCount < 6
           ) {
             nativeRetryTimer = setTimeout(function () {
               nativeRetryTimer = undefined;

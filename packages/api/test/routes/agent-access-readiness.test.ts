@@ -55,7 +55,7 @@ async function fixture(
   });
 }
 
-test('a timed-out probe forces a retryable readiness state instead of a false ready', async (t) => {
+test('a usable candidate keeps readiness ready even when another probe times out', async (t) => {
   const fast = { pluginId: 'test.fast', contributionId: 'fast' };
   const slow = { pluginId: 'test.slow', contributionId: 'slow' };
   const fastInstance = instanceFor(fast.pluginId, fast.contributionId);
@@ -95,7 +95,56 @@ test('a timed-out probe forces a retryable readiness state instead of a false re
     [fastBinding.ref],
   );
   assert.deepEqual(body.partialFailures, [{ id: slowBinding.ref, reason: 'timeout' }]);
-  assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
+  assert.deepEqual(body.readiness, { state: 'ready' });
+});
+
+test('seven ready candidates survive three timed-out probes and keep readiness ready', async (t) => {
+  const fast = Array.from({ length: 7 }, (_, index) => ({
+    pluginId: `test.ready-${index}`,
+    contributionId: `ready-${index}`,
+  }));
+  const slow = Array.from({ length: 3 }, (_, index) => ({
+    pluginId: `test.slow-${index}`,
+    contributionId: `slow-${index}`,
+  }));
+  const instances = [...fast, ...slow].map((target) =>
+    instanceFor(target.pluginId, target.contributionId),
+  );
+  const bindings = [...fast, ...slow].map((target, index) => bindingFor(target, instances[index]));
+  const authority = new Map(
+    [...fast, ...slow].map((target, index) => [target.pluginId, { instance: instances[index] }]),
+  );
+  const response = await fixture(
+    t,
+    {
+      list: async () => bindings,
+      async detectWithBinding(target, { signal }) {
+        const index = [...fast, ...slow].findIndex((item) => item.pluginId === target.pluginId);
+        if (index < fast.length) return { status: 'ready' as const, binding: bindings[index] };
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        return { status: 'ready' as const, binding: bindings[index] };
+      },
+      describe: async () => ({ title: 'Probe' }),
+      declaration: () => ({
+        adapters: [...fast, ...slow].map((target, index) => ({
+          id: target.contributionId,
+          clientId: index % 2 === 0 ? 'openai' : 'acp',
+          carriers: index % 2 === 0 ? ['app_server'] : ['acp'],
+          operations: [],
+        })),
+      }),
+    },
+    authority,
+    80,
+  );
+  assert.equal(response.statusCode, 200, response.body);
+  const body = response.json();
+  assert.equal(body.candidates.length, 7);
+  assert.equal(body.partialFailures.length, 3);
+  assert.ok(body.partialFailures.every(({ reason }: { reason: string }) => reason === 'timeout'));
+  assert.deepEqual(body.readiness, { state: 'ready' });
 });
 
 test('an empty scan whose only probes timed out is retryable, not ready', async (t) => {

@@ -13474,6 +13474,64 @@ describe('first-run detection and local session import feedback', () => {
     }
   });
 
+  it('keeps ready rows and stops retrying when partial probe timeouts leave usable clients', async () => {
+    let detections = 0;
+    const runtimes = Array.from({ length: 7 }, (_, index) => ({
+      id: `ready-${index}`,
+      label: `Ready ${index}`,
+      clientId: 'openai',
+      installed: true,
+      selectable: true,
+      models: [],
+      readiness: { status: 'configured', checkedAt: 1 },
+    }));
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime: runtimes[0],
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [structuredClone(slot)],
+            detectedRuntimes: runtimes,
+            readiness: { state: 'starting', action: 'retry' },
+            partialFailures: [{ id: 'slow-0' }, { id: 'slow-1' }, { id: 'slow-2' }],
+          };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.length')).toBe(7);
+      expect(w.eval('S.nativeSetup.partialFailures.length')).toBe(3);
+      expect(w.eval('S.nativeSetup.rows.length')).toBeGreaterThan(0);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
+      expect(w.eval('VM.nativeSetup().readyRuntimes.length')).toBe(7);
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(0);
+      expect(w.document.querySelector('[data-act="nativeCreate"]')).not.toBeNull();
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
   it('shows a usable empty state instead of a blank tool select when there are no members', async () => {
     const { dom, w } = await boot(
       undefined,

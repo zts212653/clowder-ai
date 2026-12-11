@@ -341,14 +341,23 @@ export function registerAgentAccessRoutes(
       // A timed-out probe means this scan is incomplete. Even when startup is warm, claiming
       // 'ready' here would stop the first-run UI's retry loop on an empty candidate list.
       const timedOut = partialFailures.some(({ reason }) => reason === 'timeout');
+      // Partial timeouts must not discard adapters that already answered. Only an incomplete
+      // scan with no usable candidate is retryable; a usable candidate keeps the flow ready.
+      const hasUsableCandidate = candidates.some(
+        (candidate) =>
+          candidate.installed === true &&
+          candidate.requiresSetup !== true &&
+          candidate.readiness?.status !== 'login_required',
+      );
       const ready =
-        !timedOut &&
-        (state === 'ready' ||
-          probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref)));
+        hasUsableCandidate ||
+        (!timedOut &&
+          (state === 'ready' ||
+            probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref))));
       return {
         readiness: ready
           ? { state: 'ready' }
-          : { state: timedOut && state === 'ready' ? 'starting' : state, action: 'retry' },
+          : { state: timedOut && !hasUsableCandidate ? 'starting' : state, action: 'retry' },
         candidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };

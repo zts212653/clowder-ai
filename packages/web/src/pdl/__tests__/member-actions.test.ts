@@ -438,6 +438,38 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(refreshCatsNow).toHaveBeenCalledOnce();
 });
 
+it('renders ready candidates and role slots when three other probes time out', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const runtimes = Array.from({ length: 7 }, (_, index) => ({
+    id: `ready-${index}`,
+    label: `Ready ${index}`,
+    clientId: 'openai',
+    installed: true,
+    models: [],
+    readiness: { status: 'configured', checkedAt: 1 },
+  }));
+  const partialFailures = Array.from({ length: 3 }, (_, index) => ({
+    id: `slow-${index}`,
+    reason: 'timeout',
+  }));
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'starting', action: 'retry' },
+        candidates: runtimes,
+        partialFailures,
+      });
+    return base(path, init);
+  });
+  const detected = await detectNativeMembers('journey-partial-timeouts', true);
+  expect(detected.readiness).toEqual({ state: 'starting', action: 'retry' });
+  expect(detected.partialFailures).toEqual(['slow-0', 'slow-1', 'slow-2']);
+  expect(detected.detectedRuntimes).toHaveLength(7);
+  expect(detected.detectedRuntimes.every((runtime) => runtime.selectable)).toBe(true);
+  expect(detected.roleSlots.length).toBeGreaterThan(0);
+  expect(detected.roleSlots.some((slot) => slot.selectable)).toBe(true);
+});
+
 it('keeps readiness distinct from a successful empty probe and skips context IO on failure', async () => {
   vi.mocked(apiFetch)
     .mockResolvedValueOnce(Response.json({ readiness: { state: 'disabled', action: 'enable' }, candidates: [] }))
