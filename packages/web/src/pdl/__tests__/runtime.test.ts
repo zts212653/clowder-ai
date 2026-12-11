@@ -2276,56 +2276,6 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('r3b36 feature modal projects pushed backlog choices and keeps the draft on owner rejection', async () => {
-    const { dom, w, data, action, buildModels, errors } = await boot(
-      undefined,
-      (data) => {
-        data.threads[0].backlogItemId = 'backlog-old';
-      },
-      undefined,
-      {},
-      undefined,
-      {},
-      {
-        board: {
-          items: [
-            { id: 'backlog-old', title: 'Prior feature' },
-            { id: 'backlog-new', title: 'Next feature' },
-          ],
-          featureIds: [
-            { id: 'backlog-old', featureId: 'F001' },
-            { id: 'backlog-new', featureId: 'F002' },
-          ],
-        },
-      },
-    );
-    try {
-      w.eval('A.modal({v:"feature"})');
-      expect(w.eval('VM.chatModal().view')).toBe('modal.feature');
-      expect(w.document.getElementById('ft-sel').value).toBe('backlog-old');
-      expect(w.document.getElementById('ft-sel').textContent).toContain('Next feature');
-      const select = w.document.getElementById('ft-sel');
-      select.value = 'backlog-new';
-      select.dispatchEvent(new w.Event('change', { bubbles: true }));
-      action.mockRejectedValueOnce(new Error('Feature owner changed'));
-      await w.eval('FORMS.cafeModal()');
-      expect(w.document.querySelector('[data-pop="chat.modal"]')?.textContent).toContain('Feature owner changed');
-      expect(w.document.getElementById('ft-sel').value).toBe('backlog-new');
-      action.mockImplementationOnce(async (_name, args) => {
-        data.threads[0].backlogItemId = args.value;
-        return true;
-      });
-      await w.eval('FORMS.cafeModal()');
-      expect(action).toHaveBeenLastCalledWith('threadFeatureSave', { id: 'pdl-test', value: 'backlog-new' });
-      expect(w.eval('CS.modal')).toBeNull();
-      expect(w.eval('sidebarData().threads[0].backlogItemId')).toBe('backlog-new');
-      expect(buildModels).not.toHaveBeenCalled();
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
   it('r3b36 anno real selection trigger submits a quote comment rather than local prototype annotations', async () => {
     const { dom, w, action, errors } = await boot();
     try {

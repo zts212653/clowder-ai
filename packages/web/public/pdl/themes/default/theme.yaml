@@ -17262,32 +17262,6 @@ pdl:
                 importNote: t:chat.notifications.submission.sessionAttached
               disabled: $.submission.disabled
               when: $.submission
-    modal.feature:
-      title: t:threadSettings.feature
-      help: t:threadSettings.featureDialog.desc
-      submitLabel: t:common.save
-      blocks:
-        - type: settings
-          rows:
-            - kind: field
-              label: Feature
-              id: ft-sel
-              control:
-                type: select
-                change: cafeSel
-                id: ft-sel
-                options:
-                  - v: ""
-                    label: t:threadSettings.dialog.text
-                  - from: $.opts
-                    item:
-                      v: "@v"
-                      label:
-                        t: chat.featureName
-                        args:
-                          - "@v"
-                          - "@name"
-                value: $.cur
     modal.forward:
       title:
         t: chat.forward
@@ -18101,25 +18075,6 @@ pdl:
                   entity: pin
                   id: $.id
                 label: t:threadSettings.pinThread
-            - kind: field
-              label: t:threadSettings.feature
-              id: ts-feat
-              control:
-                type: select
-                change: cafeSel
-                id: ts-feat
-                options:
-                  - v: ""
-                    label: t:threadSettings.dialog.text
-                  - from: $.feats
-                    item:
-                      v: "@v"
-                      label:
-                        t: chat.featureName
-                        args:
-                          - "@v"
-                          - "@name"
-                value: $.feat
             - kind: field
               label: t:wsSignals.threadId
               control:
