@@ -21,7 +21,10 @@ function setup() {
     noModel: false,
     requireInitialModel: false,
     rejectSecond: false,
+    rejectArchitect: false,
     followOnly: false,
+    defaultServiceTier: undefined,
+    defaultServiceTierLabel: undefined,
     fallbackRuntime: false,
     existingCats: 0,
     extraRuntimes: [],
@@ -89,7 +92,9 @@ function setup() {
     chatDataRender() {},
     settleHold: (promise) => promise,
     tc: (key, ...args) =>
-      key === 'nativeSetup.followNativeModel' || key === 'nativeSetup.followNativeEffort'
+      key === 'nativeSetup.followNativeModel' ||
+      key === 'nativeSetup.followNativeEffort' ||
+      key === 'nativeSetup.followNativeSpeed'
         ? args[0] + '（跟随本机）'
         : key,
     tcOr: (key) => key,
@@ -119,15 +124,17 @@ function setup() {
         }
         if (action === 'nativeCreate') {
           const { id } = JSON.parse(args.value);
+          if (scenario.rejectArchitect && id === 'architect') throw new Error('bad request (400)');
           if (scenario.rejectSecond && id === 'reviewer') throw new Error('owner rejected');
           return { id: 'saved-' + id };
         }
         if (action === 'membersRead') return {};
         if (action === 'qsRuntimeModels') {
-          const { slot, runtime, model } = JSON.parse(args.value);
+          const { slot, runtime, model, carrier } = JSON.parse(args.value);
           const form = {
             ...slot.form,
             ...(slot.runtime?.id !== runtime.id && runtime.form),
+            ...(carrier === undefined ? {} : { carrier }),
             ...(model === undefined ? {} : { defaultModel: model }),
           };
           return {
@@ -140,6 +147,18 @@ function setup() {
             capabilities: {
               defaultModelLabel: runtime.label + ' default',
               defaultEffortLabel: 'auto',
+              defaultServiceTier: scenario.defaultServiceTier,
+              defaultServiceTierLabel: scenario.defaultServiceTierLabel,
+              serviceTiers: scenario.defaultServiceTier ? ['standard', 'fast'] : undefined,
+              speed: scenario.defaultServiceTier
+                ? {
+                    options: [
+                      { value: '', label: '' },
+                      { value: 'standard', label: 'standard' },
+                      { value: 'fast', label: 'fast' },
+                    ],
+                  }
+                : undefined,
               modelOptions: scenario.followOnly
                 ? [{ value: '', label: 'Default' }]
                 : [
@@ -241,7 +260,7 @@ test('redetection revalidates the chosen client and keeps its complete creation 
     .filter(({ action }) => action === 'nativeCreate')
     .map(({ args }) => JSON.parse(args.value))
     .find(({ id }) => id === 'reviewer');
-  assert.deepEqual(created.creationForm, before.form);
+  assert.deepEqual(created.form, before.form);
   assert.equal(created.runtime.label, 'Refreshed CLI');
 });
 
@@ -288,6 +307,39 @@ test('allows another client or manual model input when a required model is missi
   assert.equal(row.runtimeDisabled, false);
   assert.equal(row.modelDisabled, false);
   assert.equal(VM.nativeSetup().createDisabled, true);
+});
+
+test('a failed POST unlocks the row so the owner can change the client/carrier/model and retry', async () => {
+  const { A, VM, CHANGES, calls, scenario } = setup();
+  await A.nativeDetect({ refresh: false });
+  const read = () => VM.nativeSetup().items.find(({ id }) => id === 'architect');
+  scenario.rejectArchitect = true;
+  await A.nativeCreate();
+  const failed = read();
+  assert.equal(failed.existingId, undefined);
+  assert.equal(failed.creating, false);
+  for (const flag of ['selectionDisabled', 'runtimeDisabled', 'modelDisabled', 'carrierDisabled']) {
+    assert.equal(failed[flag], false, flag + ' must unlock after a failed POST');
+  }
+
+  // Cancelling, re-selecting and changing the carrier/model all stay available on the failed row.
+  await A.nativeSelect({ id: 'architect' });
+  assert.equal(read().selected, false);
+  await A.nativeSelect({ id: 'architect' });
+  await CHANGES.nativePreference({ target: { value: 'acp', dataset: { id: 'architect', k: 'carrier' } } });
+  await CHANGES.nativePreference({ target: { value: 'other', dataset: { id: 'architect', k: 'model' } } });
+  assert.equal(read().form.carrier, 'acp');
+  assert.equal(read().form.defaultModel, 'other');
+
+  scenario.rejectArchitect = false;
+  await A.nativeCreate();
+  const retried = calls
+    .filter(({ action }) => action === 'nativeCreate')
+    .map(({ args }) => JSON.parse(args.value))
+    .findLast(({ id }) => id === 'architect');
+  assert.equal(retried.form.carrier, 'acp');
+  assert.equal(retried.form.defaultModel, 'other');
+  assert.equal(retried.creationForm, undefined);
 });
 
 test('a failed redetection retains saved roles and the exact pending request', async () => {
@@ -384,6 +436,17 @@ test('shows the resolved default model and effort in the control value itself', 
   assert.equal(row.modelOptions[0].v, '');
   assert.equal(row.modelOptions[0].label, 'One CLI default（跟随本机）');
   assert.equal(row.effortOptions[0].label, 'auto（跟随本机）');
+});
+
+test('the speed default option names the catalog tier instead of a vague follow-local label', async () => {
+  const { A, VM, scenario } = setup();
+  scenario.defaultServiceTier = 'fast';
+  scenario.defaultServiceTierLabel = '极速';
+  await A.nativeDetect({ refresh: false });
+  const row = VM.nativeSetup().items[0];
+  assert.equal(row.speedOptions[0].v, '');
+  assert.equal(row.speedOptions[0].label, '极速（跟随本机）');
+  assert.ok(row.speedOptions.some(({ v, label }) => v === 'fast' && label === 'nativeSetup.fast'));
 });
 
 test('detecting and creating are separate states with separate copy', async () => {

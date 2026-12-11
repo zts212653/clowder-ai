@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import templateConfig from '../../../../../../cat-template.json';
 import { buildQuickStartTeam } from '../quick-start-team';
 
 const templates = ['Script supervisor', 'Access reviewer', 'Concept designer', 'Recorder'].map((name, index) => ({
@@ -66,7 +67,9 @@ it('treats every installed adapter without an explicit setup/login signal as nat
     [true, true],
     [true, true],
   ]);
-  expect(plan.roleSlots.every(({ runtime }) => runtime !== undefined)).toBe(true);
+  expect(plan.roleSlots.slice(0, 3).every(({ runtime }) => runtime !== undefined)).toBe(true);
+  // No second role borrows a client once three distinct clients exist: the fourth role is optional.
+  expect(plan.roleSlots[3]).toMatchObject({ supplemental: true, selected: false, runtime: undefined });
 
   const configured = { ...client, configurationMode: 'custom' as const };
   const mixed = buildQuickStartTeam([...candidates, configured], templates, [], [], 'journey');
@@ -147,6 +150,68 @@ it('keeps role-to-client assignment stable when re-detection changes candidate o
   const ids = (plan: ReturnType<typeof buildQuickStartTeam>) => plan.roleSlots.map((slot) => slot.runtime?.id);
   expect(ids(first)).toEqual(ids(second));
   expect(ids(first).slice(0, 3)).toEqual([b.id, c.id, a.id]);
+});
+
+it('binds the six default roles to their template preferences one-to-one and leaves optional roles unselected', () => {
+  const runtimes = [
+    { id: 'claude-runtime', label: 'Claude Code', clientId: 'anthropic' as const, installed: true, models: [] },
+    { id: 'codex-runtime', label: 'Codex', clientId: 'openai' as const, installed: true, models: [] },
+    { id: 'antigravity', label: 'Antigravity', clientId: 'antigravity' as const, installed: true, models: [] },
+    { id: 'kimi-runtime', label: 'Kimi Code', clientId: 'kimi' as const, installed: true, models: [] },
+    { id: 'dsh-runtime', label: 'DSH', clientId: 'acp' as const, installed: true, models: [] },
+    { id: 'opencode-runtime', label: 'OpenCode', clientId: 'opencode' as const, installed: true, models: [] },
+  ];
+  const plan = buildQuickStartTeam(runtimes, templateConfig.roleTemplates, [], [], 'journey');
+  const byId = Object.fromEntries(plan.roleSlots.map((slot) => [slot.id, slot]));
+  expect(byId.ragdoll.runtime?.id).toBe('claude-runtime');
+  expect(byId['maine-coon'].runtime?.id).toBe('codex-runtime');
+  expect(byId.siamese.runtime?.id).toBe('antigravity');
+  expect(byId['turkish-van'].runtime?.id).toBe('kimi-runtime');
+  expect(byId.dsh.runtime?.id).toBe('dsh-runtime');
+  expect(byId['golden-chinchilla'].runtime?.id).toBe('opencode-runtime');
+  expect(plan.roleSlots.filter(({ selected }) => selected)).toHaveLength(6);
+  expect(new Set(plan.roleSlots.filter(({ selected }) => selected).map(({ runtime }) => runtime?.id)).size).toBe(6);
+  expect(byId.bengal).toMatchObject({ selected: false, supplemental: true });
+  expect(byId['dragon-li']).toMatchObject({ selected: false, supplemental: true });
+});
+
+it('only round-robins clients when fewer than three are ready', () => {
+  const ready = [
+    { id: 'client-a', label: 'A', clientId: 'anthropic' as const, installed: true, models: [] },
+    { id: 'client-z', label: 'Z', clientId: 'openai' as const, installed: true, models: [] },
+  ];
+  const plan = buildQuickStartTeam(ready, templates.slice(0, 3), [], [], 'journey');
+  const selected = plan.roleSlots.filter(({ selected }) => selected);
+  expect(plan.singleClientReuseMode).toBe(true);
+  expect(selected).toHaveLength(3);
+  expect(selected.map(({ runtime }) => runtime?.id)).toEqual(['client-a', 'client-z', 'client-a']);
+
+  const distinct = [
+    ...ready,
+    { id: 'client-m', label: 'M', clientId: 'google' as const, installed: true, models: [] },
+  ];
+  const noReuse = buildQuickStartTeam(distinct, templates.slice(0, 4), [], [], 'journey');
+  const picked = noReuse.roleSlots.filter(({ selected }) => selected).map(({ runtime }) => runtime?.id);
+  expect(noReuse.singleClientReuseMode).toBe(false);
+  expect(picked).toEqual(['client-a', 'client-m', 'client-z']);
+  expect(new Set(picked).size).toBe(picked.length);
+});
+
+it('uses runtime.defaultCarrier before the first carrier in an array', () => {
+  const plan = buildQuickStartTeam(
+    [
+      {
+        ...client,
+        memberCarriers: ['cli', 'acp'] as const,
+        defaultCarrier: 'acp' as const,
+      },
+    ],
+    templates.slice(0, 1),
+    [],
+    [],
+    'journey',
+  );
+  expect(plan.roleSlots.filter(({ selected }) => selected).every(({ form }) => form.carrier === 'acp')).toBe(true);
 });
 
 it('fills three selected roles when the only template is already represented on the roster', () => {

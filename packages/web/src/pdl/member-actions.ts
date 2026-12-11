@@ -37,11 +37,7 @@ import {
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
 import { readAgentAccessDetection } from '@/components/settings/members/agent-access-discovery';
-import {
-  DSH_SETUP_TIMEOUT_MS,
-  type DshInspection,
-  dshSetupRequest,
-} from '@/components/settings/members/dsh-setup-client';
+import { DSH_SETUP_TIMEOUT_MS } from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -289,37 +285,13 @@ export async function runMemberProviderSetup(op: string, body: string) {
     : receipt;
 }
 
+/**
+ * One model catalog path for every surface. A plugin-backed client (including the DSH Desktop
+ * adapter) reads the same `options` / `catalog` contract as the settings page; there is no
+ * separate first-run inspection branch.
+ */
 export async function readMemberRuntimeModels(body: string): Promise<MemberCatalog> {
   const target = JSON.parse(body);
-  if (target.dshDesktop) {
-    const inspection = await dshSetupRequest<DshInspection>('inspect', { runtimeId: target.runtimeId }).catch(
-      (error: Error) => error,
-    );
-    if (inspection instanceof Error) {
-      return {
-        status: 'unavailable',
-        models: [],
-        message: /^dsh_[a-z_]+$/.test(inspection.message) ? inspection.message : 'default',
-      };
-    }
-    const models = inspection.providers.flatMap((provider) =>
-      provider.credential === 'missing'
-        ? []
-        : provider.models.map((model) => ({
-            value: JSON.stringify([provider.id, model.id]),
-            label: `${model.label} · ${provider.id}`,
-          })),
-    );
-    const defaultModel = models.find(({ value }) => value === JSON.stringify([inspection.provider, inspection.model]));
-    return {
-      status: models.length ? 'configured' : 'unavailable',
-      models,
-      ...(defaultModel
-        ? { defaultModel: defaultModel.value, defaultModelLabel: defaultModel.label, defaultModelSource: 'tool_config' }
-        : {}),
-      ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
-    };
-  }
   return request<MemberCatalog>(target.ref ? '/api/agent-providers/models' : '/api/cats/runtime-models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -390,10 +362,16 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const { slot, runtime, model, customModel, carrier, accountRef } = input;
   const { initialModelIndex, ...savedSlot } = slot;
   const sameRuntime = slot.runtime?.id === runtime.id;
-  const carriers = runtime.capabilities?.carriers ??
-    runtime.memberCarriers ?? [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
+  const declaredCarriers = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
+  const carriers = declaredCarriers?.length
+    ? declaredCarriers
+    : [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
+  const declaredCarrier =
+    [runtime.defaultCarrier, ...carriers, runtime.memberCarrier].find(
+      (value) => !!value && carriers.includes(value),
+    ) ?? carriers[0];
   const currentCarrier = carrier ?? (sameRuntime ? slot.form.carrier : undefined);
-  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : carriers[0];
+  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : declaredCarrier;
   const accountChoices = runtime.accounts;
   const requestedAccount = accountRef ?? (sameRuntime ? slot.form.accountRef : '');
   const managed =
@@ -408,16 +386,25 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
     cliEffort: sameBinding ? slot.form.cliEffort : '',
     agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
-  const catalog = runtime.id.startsWith('plugin:')
+  const adapterRef = runtime.acp?.agentProvider || (runtime.id.startsWith('plugin:') ? runtime.id : undefined);
+  const catalog = adapterRef
     ? await request<
         Omit<MemberCatalog, 'models'> & {
-          models: Array<MemberCatalog['models'][number] & { serviceTiers?: QuickStartServiceTier[] }>;
+          models: Array<
+            MemberCatalog['models'][number] & {
+              serviceTiers?: QuickStartServiceTier[];
+              defaultServiceTier?: QuickStartServiceTier;
+              defaultServiceTierLabel?: string;
+            }
+          >;
           serviceTiers?: QuickStartServiceTier[];
+          defaultServiceTier?: QuickStartServiceTier;
+          defaultServiceTierLabel?: string;
         }
       >('/api/agent-providers/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ref: runtime.id, model: form.defaultModel || undefined, accountRef: managed?.id }),
+        body: JSON.stringify({ ref: adapterRef, model: form.defaultModel || undefined, accountRef: managed?.id }),
       }).catch(() => undefined)
     : undefined;
   const fallbackModels = (managed?.models ?? runtime.models).map((value) => ({ value, label: value }));
@@ -450,6 +437,12 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
+  const defaultServiceTier =
+    catalog?.defaultServiceTier ?? selected?.defaultServiceTier ?? activeTiers?.[0];
+  const defaultServiceTierLabel =
+    catalog?.defaultServiceTierLabel ??
+    selected?.defaultServiceTierLabel ??
+    (defaultServiceTier === 'standard' || defaultServiceTier === 'fast' ? defaultServiceTier : undefined);
   const modelRequired = requiresModel && !form.defaultModel;
   const selection = {
     slot: {
@@ -479,6 +472,8 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
       defaultEffortLabel: managed
         ? catalog?.defaultEffortLabel
         : runtime.configuredEffort || catalog?.defaultEffortLabel,
+      defaultServiceTier,
+      defaultServiceTierLabel,
     },
   };
   return { selection, initialModel };
@@ -497,10 +492,10 @@ async function readMemberAdapter(ref?: string | null) {
 }
 
 export async function createNativeMember(
-  partner: Pick<QuickStartRoleSlot, 'creationRequestKey' | 'creationForm' | 'form' | 'serviceTier'>,
+  partner: Pick<QuickStartRoleSlot, 'creationRequestKey' | 'form' | 'serviceTier'>,
   journeyId: string,
 ) {
-  const form = partner.creationForm ?? partner.form;
+  const form = partner.form;
   const adapter = await readMemberAdapter(form.acpAgentProvider);
   const payload = buildNativeCreationPayload(form, { adapter });
   if (partner.serviceTier) payload.cli = { ...(payload.cli as object | undefined), serviceTier: partner.serviceTier };

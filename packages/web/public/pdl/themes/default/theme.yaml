@@ -50,7 +50,7 @@ pdl:
               as: float
       popups:
         guide:
-          at: fill
+          at: center
           exit:
             - x
             - esc
@@ -71,8 +71,6 @@ pdl:
             - type: dialog
               pop: guide
               title: t:home.guide
-              layout: fill
-              span: full
               actions:
                 - type: button
                   icon: refresh
@@ -453,17 +451,17 @@ pdl:
                   when: $.hasExtras
                   blocks:
                     - type: select
-                      id: $.fieldIds.account
-                      label: t:memberForm.fields.account
-                      prefix: t:memberForm.fields.account
-                      value: $.form.accountRef
-                      from: $.accountOptions
+                      id: $.fieldIds.carrier
+                      label: t:nativeSetup.carrier
+                      prefix: t:nativeSetup.carrier
+                      value: $.carrier
+                      from: $.carrierOptions
                       change: nativePreference
-                      disabled: $.accountDisabled
+                      disabled: $.carrierDisabled
                       args:
-                        k: accountRef
+                        k: carrier
                         id: $.id
-                      when: $.accountOptions
+                      when: $.carrierOptions
                     - type: select
                       id: $.fieldIds.speed
                       label: t:nativeSetup.speed
@@ -476,22 +474,22 @@ pdl:
                         k: speed
                         id: $.id
                       when: $.speedOptions
+                    - type: select
+                      id: $.fieldIds.account
+                      label: t:memberForm.fields.account
+                      prefix: t:memberForm.fields.account
+                      value: $.form.accountRef
+                      from: $.accountOptions
+                      change: nativePreference
+                      disabled: $.accountDisabled
+                      args:
+                        k: accountRef
+                        id: $.id
+                      when: $.accountOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.fastUnavailable
                       when: $.capabilities.speed.fastDisabledReason
-                    - type: select
-                      id: $.fieldIds.carrier
-                      label: t:nativeSetup.carrier
-                      prefix: t:nativeSetup.carrier
-                      value: $.carrier
-                      from: $.carrierOptions
-                      change: nativePreference
-                      disabled: $.carrierDisabled
-                      args:
-                        k: carrier
-                        id: $.id
-                      when: $.carrierOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.modelRequired

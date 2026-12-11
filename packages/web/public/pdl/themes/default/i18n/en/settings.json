@@ -787,6 +787,7 @@
     "followsLocal": "follows local",
     "followNativeModel": "{0} (follows local)",
     "followNativeEffort": "{0} (follows local)",
+    "followNativeSpeed": "{0} (follows local)",
     "loadingModels": "Loading models…",
     "creating": "Creating cats ({0}/{1})…",
     "creatingRow": "Creating…",

@@ -294,36 +294,43 @@ it('saves strategy intent through its owner, validates thresholds once and retur
   await expect(saveMemberStrategy('codex', form)).rejects.toThrow('strategy owner refused');
 });
 
-it('reads Desktop model choices without opening an ACP session', async () => {
+it('reads Desktop model choices through the same plugin catalog endpoint as settings', async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({
-      provider: 'deepseek-official',
-      model: 'flash',
-      providers: [
-        { id: 'deepseek-official', credential: 'native_auth', models: [{ id: 'flash', label: 'Flash' }] },
-        { id: 'missing', credential: 'missing', models: [{ id: 'unavailable', label: 'Unavailable' }] },
+      status: 'live',
+      defaultModel: '["deepseek-official","flash"]',
+      defaultModelLabel: 'Flash · deepseek-official',
+      defaultServiceTier: 'standard',
+      defaultServiceTierLabel: 'Standard',
+      models: [
+        {
+          value: '["deepseek-official","flash"]',
+          label: 'Flash · deepseek-official',
+          serviceTiers: ['standard', 'fast'],
+        },
       ],
     }),
   );
-  const target = JSON.stringify({ runtimeId: 'dsh:installed', dshDesktop: true });
+  const target = JSON.stringify({
+    ref: 'plugin:official.agent-dsh/dsh',
+    runtimeId: 'dsh:installed',
+    dshDesktop: true,
+  });
   expect(await readMemberRuntimeModels(target)).toMatchObject({
-    status: 'configured',
+    status: 'live',
     defaultModel: '["deepseek-official","flash"]',
+    defaultServiceTier: 'standard',
+    defaultServiceTierLabel: 'Standard',
     models: [{ value: '["deepseek-official","flash"]', label: 'Flash · deepseek-official' }],
   });
   expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
-    '/api/cats/dsh-setup/inspect',
-    expect.objectContaining({ method: 'POST', body: '{"runtimeId":"dsh:installed"}' }),
-    { mutationTimeoutMs: 90_000 },
+    '/api/agent-providers/models',
+    expect.objectContaining({ method: 'POST', body: target }),
+    undefined,
   );
-  vi.mocked(apiFetch).mockResolvedValueOnce(
-    Response.json({ error: 'dsh_setup_auth_refresh_required' }, { status: 422 }),
-  );
-  expect(await readMemberRuntimeModels(target)).toEqual({
-    status: 'unavailable',
-    models: [],
-    message: 'dsh_setup_auth_refresh_required',
-  });
+  expect(
+    vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('/dsh-setup/inspect')),
+  ).toBe(false);
 });
 
 it('keeps DSH inspect and test explicit and quotes the prepared launch using the original argument serializer', async () => {
@@ -704,6 +711,45 @@ it('uses catalog service tiers for custom models and hides Fast controls for man
   );
   expect(managed.capabilities.speed).toBeUndefined();
   expect(managed.slot.serviceTier).toBeUndefined();
+});
+
+it('prefers runtime.defaultCarrier and exposes the catalog default service tier label', async () => {
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:sample.runner/example';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && !init?.method) return Response.json({ cats: [] });
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [{ id: ref, label: 'Sample', clientId: 'acp', installed: true, models: [] }],
+      });
+    if (path === '/api/agent-providers/models')
+      return Response.json({
+        status: 'live',
+        defaultModel: 'ready',
+        defaultServiceTier: 'fast',
+        defaultServiceTierLabel: '极速',
+        serviceTiers: ['standard', 'fast'],
+        models: [{ value: 'ready', label: 'Ready', serviceTiers: ['standard', 'fast'] }],
+      });
+    return read(path, init);
+  });
+  const { roleSlots, detectedRuntimes } = await detectNativeMembers('journey', false);
+  const runtime = {
+    ...detectedRuntimes[0]!,
+    defaultCarrier: 'acp' as const,
+    capabilities: { carriers: ['cli' as const, 'acp' as const], serviceTiers: ['standard' as const, 'fast' as const] },
+  };
+  // A freshly assigned role has no prior runtime/carrier binding: the adapter default wins over
+  // the array order. An existing same-runtime selection keeps what the owner chose.
+  const result = await readQuickStartRoleModels(
+    JSON.stringify({ slot: { ...roleSlots[0], runtime: undefined }, runtime }),
+  );
+  expect(result.slot.form.carrier).toBe('acp');
+  expect(result.capabilities.defaultServiceTier).toBe('fast');
+  expect(result.capabilities.defaultServiceTierLabel).toBe('极速');
+  const catalogCall = vi.mocked(apiFetch).mock.calls.find(([path]) => path === '/api/agent-providers/models');
+  expect(JSON.parse(String(catalogCall?.[1]?.body))).toMatchObject({ ref });
 });
 
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {

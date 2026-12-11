@@ -9062,7 +9062,7 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
     create.click();
     await w.__settled();
     const creation = calls.mock.calls.find(([name]) => name === 'nativeCreate')?.[1];
-    expect(JSON.parse(creation?.value ?? '{}').creationForm).toMatchObject({ clientId: 'acp', acpCommand: command });
+    expect(JSON.parse(creation?.value ?? '{}').form).toMatchObject({ clientId: 'acp', acpCommand: command });
   } finally {
     dom.window.close();
   }
@@ -9153,6 +9153,17 @@ it.each([
         : Response.json({ readiness: { state: 'ready' }, candidates: adapterReady ? [adapterCandidate] : [native] });
     }
     if (path === '/api/cats/native-runtimes') return Response.json({ runtimes: [native] });
+    // The model catalog never opens the privileged Desktop inspector: plugin-backed clients use
+    // the plugin contract, a legacy native Desktop uses the runtime catalog route.
+    if (path === '/api/agent-providers/models' || path === '/api/cats/runtime-models') {
+      return Response.json({
+        status: 'configured',
+        models: [
+          { value: JSON.stringify([fleetDefault.provider, fleetDefault.model]), label: 'Flash · deepseek-official' },
+          { value: route, label: 'Alternate · other-provider' },
+        ],
+      });
+    }
     if (path === '/api/cats/dsh-setup/inspect') {
       const { runtimeId } = JSON.parse(String(init?.body));
       inspectionTargets.push(runtimeId);

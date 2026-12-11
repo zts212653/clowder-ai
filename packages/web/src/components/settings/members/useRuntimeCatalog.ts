@@ -12,6 +12,8 @@ export interface MemberCatalog {
   contextDelivery?: 'prompt_compatibility';
   defaultEffort?: string;
   defaultEffortLabel?: string;
+  defaultServiceTier?: 'standard' | 'fast';
+  defaultServiceTierLabel?: string;
   defaultModelSource?: 'tool_config' | 'client_report' | 'account_config';
   defaultEffortSource?: 'tool_config' | 'client_report' | 'account_config';
   selectedModel?: string;

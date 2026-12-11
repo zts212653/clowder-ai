@@ -614,8 +614,14 @@ function bindMembers() {
     if (!pluginBound && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
     const memberDsh = !desktop && savedDshMember(f, id);
+    // A plugin-backed Desktop adapter reads the same plugin catalog/options contract as the
+    // settings page; only a native Desktop without a plugin ref falls back to the runtime probe.
+    const desktopRef =
+      desktop && (desktop.acp?.agentProvider || (desktop.id.startsWith('plugin:') ? desktop.id : ''));
     const request = desktop
-      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
+      ? desktopRef
+        ? { ref: desktopRef, accountRef: f.accountRef || undefined, model: catalogModels.get(f) || undefined, refresh: false }
+        : { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
           f.acpAgentProvider
             ? { ref: f.acpAgentProvider }
@@ -2167,13 +2173,13 @@ function bindMembers() {
           if (!hasSelectableRuntime || result.roleSlots.length === 0) {
             // A failed re-detect must not throw away cats that were already created (their receipts
             // are what "continue creating" resumes from); only an empty workspace truly resets.
-            const hasSaved = (previous?.rows || []).some((row) => row.created || row.slot.creationForm);
+            const hasSaved = (previous?.rows || []).some((row) => row.created);
             if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
             return chatDataRender();
           }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
-            if (old?.created || old?.slot.creationForm) return old;
+            if (old?.created) return old;
             // A re-detect must never wash an already-chosen local client into the host's fallback
             // (often a remote, unconfigured adapter): keep the row's runtime while it still exists in
             // the snapshot, and never pick a non-selectable runtime when a usable client is available.
@@ -2233,7 +2239,7 @@ function bindMembers() {
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
           setup.rows = refreshed.concat(
-            setup.rows.filter((row) => (row.created || row.slot.creationForm) && !refreshedIds.has(row.slot.id)),
+            setup.rows.filter((row) => row.created && !refreshedIds.has(row.slot.id)),
           );
           await Promise.all(
             setup.rows
@@ -2241,7 +2247,6 @@ function bindMembers() {
                 (row) =>
                   row.runtime &&
                   !row.created &&
-                  !row.slot.creationForm &&
                   (row.slot.selected || !row.slot.supplemental),
               )
               .map((row) => nativeRuntimePreferences(row, row.runtime)),
@@ -2374,7 +2379,10 @@ function bindMembers() {
       const caps = row.capabilities;
       const existingId = row.created?.id || p.existingId;
       const selectable = p.selectable && !existingId && !p.identityConflict;
-      const locked = anyBusy || row.loading || !!existingId || !!p.creationForm;
+      // A row is locked only while its own POST is in flight, or after that POST returned 200.
+      // A failed request (any 4xx/5xx) leaves no snapshot lock: the row is editable and retryable.
+      const creating = !!(g.creating && g.creatingRowId === p.id);
+      const locked = creating || !!existingId;
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2407,11 +2415,18 @@ function bindMembers() {
         : null;
       const speed = caps?.speed;
       const fastUnavailable = speed?.fastDisabledReason ? tc('nativeSetup.fastUnavailable') : '';
+      const tierLabel = (tier) =>
+        tier === 'standard' ? tc('nativeSetup.standard') : tier === 'fast' ? tc('nativeSetup.fast') : '';
+      // The empty option means "follow the local default": name that default tier instead of a
+      // vague label, e.g. `标准（跟随本机）` or `极速（跟随本机）`.
+      const defaultSpeedLabel = caps?.defaultServiceTierLabel || tierLabel(caps?.defaultServiceTier);
+      const followSpeed = defaultSpeedLabel ? tc('nativeSetup.followNativeSpeed', defaultSpeedLabel) : follow;
       const speedOptions =
         speed &&
-        options(speed.options, follow).map((option) =>
-          option.v === 'standard' ? { ...option, label: tc('nativeSetup.standard') } : option,
-        );
+        options(speed.options, followSpeed).map((option) => {
+          const label = tierLabel(option.v);
+          return label ? { ...option, label } : option;
+        });
       if (fastUnavailable) speedOptions.push({ v: 'fast', label: tc('nativeSetup.fast'), why: fastUnavailable });
       return {
         id: p.id,
@@ -2470,7 +2485,7 @@ function bindMembers() {
         selectable,
         disabled,
         loading: row.loading,
-        creating: !!(g.creating && g.creatingRowId === p.id),
+        creating,
         capabilities: caps,
         effortManaged: !!caps && caps.effortOptions === null,
         adjusting: !!row.adjusting,
@@ -2534,12 +2549,12 @@ function bindMembers() {
   A.nativeSelect = async function (data) {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
+    const rowCreating = setup.creatingRowId === row.slot.id;
     if (
       setup.detecting ||
-      setup.creating ||
+      rowCreating ||
       row.loading ||
       row.created ||
-      row.slot.creationForm ||
       (!row.slot.selected && !row.slot.selectable)
     )
       return;
@@ -2561,7 +2576,7 @@ function bindMembers() {
   INPUTS.nativeIdentity = function (e) {
     const { id, k } = e.target.dataset;
     const row = S.nativeSetup.rows.find((item) => item.slot.id === id);
-    if (S.nativeSetup.detecting || S.nativeSetup.creating || row.loading || row.created || row.slot.creationForm) return;
+    if (S.nativeSetup.detecting || S.nativeSetup.creatingRowId === id || row.loading || row.created) return;
     row.slot.form[k] = e.target.value;
     if (k === 'nickname') row.slot.form.displayName = e.target.value;
   };
@@ -2581,7 +2596,7 @@ function bindMembers() {
     const value = picked ?? e.target.value;
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === id);
-    if (setup.detecting || setup.creating || row.loading || row.created || row.slot.creationForm) return;
+    if (setup.detecting || setup.creatingRowId === id || row.loading || row.created) return;
     if (k === 'effort') {
       row.slot.form.cliEffort = value;
     } else if (k === 'speed') {
@@ -2620,7 +2635,7 @@ function bindMembers() {
         active = row.slot;
         setup.creatingRowId = active.id;
         render(true);
-        active.creationForm ||= pdlClone(active.form);
+        // Send the current form exactly once; no snapshot is kept to lock the row after a failure.
         row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(active) });
         setup.createdProgress.done += 1;
         setup.creatingRowId = '';
@@ -2629,6 +2644,7 @@ function bindMembers() {
       await finishNativeSetup(setup);
     } catch (error) {
       setup.submitError = error.message;
+      setup.creatingRowId = '';
       if (active) setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
     } finally {
       setup.creating = false;

@@ -181,6 +181,10 @@ button.avatar { border: 0; padding: 0; cursor: pointer; }
 .dialog p { margin: 0; }
 .dialog[data-tone] h3::before { content: ""; display: inline-block; width: var(--dot); height: var(--dot); margin-right: var(--sp-s); border-radius: var(--r-full); background: var(--tone-c); vertical-align: middle; }
 .dialog .acts { display: flex; justify-content: flex-end; gap: var(--sp-s); margin-top: var(--sp-s); }
+/* 多 Agent 协作演示：居中舞台，而不是铺满整屏的罩子；左右两栏从顶部对齐，不再留左上角大片空白 */
+[data-pop="guide"] .dialog { width: min(1120px, 92vw); height: min(720px, 86vh); max-height: 100%; }
+[data-pop="guide"] .dialog > .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow: hidden; }
+[data-pop="guide"] .dialog > .dialog-body > .vw-split { flex: 1 1 auto; min-height: 0; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--sp-xl) + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: var(--z-toast); background: linear-gradient(var(--btn-soft), var(--btn-soft)), var(--surf-float); color: var(--fg-strong); padding: var(--sp-s) var(--sp-l); border-radius: var(--r-m); font-size: var(--fs-m); box-shadow: var(--shadow-float); display: flex; align-items: center; gap: var(--sp-m); max-width: calc(100vw - 2 * var(--sp-l)); }   /* 普通的结果提示：中性灰底（默认按钮的那层墨色叠在浮层的面上，压在内容上也读得清），不用反色黑底 */
 .toast.raised { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }   /* 撤销条：让开底部的轻提示 */
 .toast[data-tone]::before { content: ""; display: inline-block; width: var(--dot); height: var(--dot); margin-right: var(--sp-s); border-radius: 50%; background: var(--tone-c); vertical-align: middle; }

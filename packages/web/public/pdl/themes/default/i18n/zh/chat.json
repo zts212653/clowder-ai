@@ -1408,7 +1408,7 @@
     "greeting": "今天想一起做点什么？",
     "reconnect": "重新连接",
     "importSession": "接上 Claude Code / Codex 里已有的会话",
-    "guide": "协作引导",
+    "guide": "多 Agent 协作演示",
     "recentWorks": "最近的作品",
     "allWorks": "全部作品",
     "recentWorksError": "最近的作品暂时没有读到。",

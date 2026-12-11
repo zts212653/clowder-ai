@@ -160,7 +160,17 @@
   padding-top: 9px;
 }
 [data-pop="nativeSetup"] [data-note="native-role-extras"] {
-  align-items: center;
+  align-items: flex-end;
+  gap: 6px 10px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .select-wrap {
+  flex: 0 1 168px;
+  min-width: 120px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .vw-meta,
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .field-foot {
+  flex: 1 1 100%;
+  margin: 0;
 }
 [data-pop="nativeSetup"] [data-note="native-role-personality"] {
   display: grid;

@@ -983,7 +983,7 @@
   "home": {
     "reconnect": "Reconnect",
     "importSession": "Attach an existing Claude Code or Codex session",
-    "guide": "Collaboration guide",
+    "guide": "Multi-agent collaboration demo",
     "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
   },
   "newLibrary": {
