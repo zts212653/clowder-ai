@@ -26,7 +26,11 @@ import { NativeMcpLaunches, type NativeMcpServer } from '../declared/native-mcp-
 import { NativePluginActions } from '../declared/native-plugin-actions.js';
 import type { SharedMcpFactory } from '../declared/shared-mcp-factory.js';
 import { safeErrorProjection } from '../diagnostics/safe-error-projection.js';
-import { type PluginRuntimeLifecyclePort, removesPluginOwnedResources } from '../external-plugin-lifecycle-types.js';
+import {
+  PLUGIN_OWNER_DISABLED_REASON,
+  type PluginRuntimeLifecyclePort,
+  removesPluginOwnedResources,
+} from '../external-plugin-lifecycle-types.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import { assertExecutablePackage } from '../host-inventory/stored-manifest.js';
@@ -231,7 +235,10 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     if (pkg?.manifest === null) {
       await this.beforeStop?.(pluginInstanceId, reason);
       await this.#runtimeContributions.deactivate(pluginInstanceId);
-      if (removesPluginOwnedResources(reason)) await removeDeclaredStaticResources(pkg.pluginId, this.resources);
+      if (removesPluginOwnedResources(reason))
+        await removeDeclaredStaticResources(pkg.pluginId, this.resources, {
+          retainMaterialization: reason === PLUGIN_OWNER_DISABLED_REASON,
+        });
       return;
     }
     const admission = await this.#admission(pluginInstanceId);
@@ -242,7 +249,9 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     await carrier.stop(pluginInstanceId, reason);
     await this.#memoryProvider?.finishStop(pluginInstanceId);
     if (removesPluginOwnedResources(reason)) {
-      await removeDeclaredStaticResources(admission.packageRecord.pluginId, this.resources);
+      await removeDeclaredStaticResources(admission.packageRecord.pluginId, this.resources, {
+        retainMaterialization: reason === PLUGIN_OWNER_DISABLED_REASON,
+      });
     }
   }
 

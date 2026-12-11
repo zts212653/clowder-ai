@@ -94,6 +94,7 @@ export async function activateDeclaredStaticResources(
 export async function removeDeclaredStaticResources(
   pluginId: string,
   host: DeclaredStaticResourceHost | undefined,
+  options: { readonly retainMaterialization?: boolean } = {},
 ): Promise<void> {
   if (!host) return;
   const results = await Promise.allSettled([removeDeclaredSkills(pluginId, host), removeDeclaredMcp(pluginId, host)]);
@@ -101,7 +102,12 @@ export async function removeDeclaredStaticResources(
     .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     .map((result) => result.reason);
   if (failures.length > 0) throw new AggregateError(failures, `Failed to remove static resources for ${pluginId}`);
-  await rm(pluginResourceRoot(host, pluginId), { recursive: true, force: true });
+  // Disable only revokes publication (skill mounts + capability entries). The bytes are
+  // content-addressed and marker-validated, so keeping them makes re-enable reuse the verified
+  // tree instead of copying a multi-thousand-file package again; uninstall removes them.
+  if (options.retainMaterialization !== true) {
+    await rm(pluginResourceRoot(host, pluginId), { recursive: true, force: true });
+  }
 }
 
 export async function activateDeclaredSkills(
