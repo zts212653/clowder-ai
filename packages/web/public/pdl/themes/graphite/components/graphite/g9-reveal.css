@@ -7,6 +7,18 @@
    每一组两条：先藏，再写什么时候出。 */
 
 @media (hover: hover) {
+  /* ── 默认主题自己藏着的那几样：离开就收 ──
+     行尾的操作、消息上的工具条、分组头的操作、图钉，默认主题让它们在指针离开后再留 0.6 秒、然后用 0.4 秒淡出
+     （「停留期间仍然可以点」）。它们都画在自己那一行、那条消息的范围里，指针本来就到得了，用不着留；
+     留着的话，一列行挨着排的地方（浏览文件夹、设置里的列表）指针往下一划，划过的每一行都还亮着一排图标，像拖影。
+     石墨里离开就淡出（0.08 秒），出现照旧；行里给图标让出来的宽度、和图标互换的那格数据，跟着同一个数回来。
+     （写成 :where：出现时的那几条规则比这里靠后算，照常生效。悬停弹出来的名片、胶囊不在这里——
+     它们要留出指针从触发的地方挪过去的时间，用的还是默认的 --reveal-hold） */
+  :root[data-look="graphite"] { --g-out: .08s; }
+  :root[data-look="graphite"] :where(.lr-acts, .cafe-acts, .cafe-hov, .nav-pin) { transition: opacity var(--g-out) ease, visibility 0s linear var(--g-out), color var(--dur-fast), background var(--dur-fast); }
+  :root[data-look="graphite"] :where(.lr-main) { transition: padding-right 0s linear var(--g-out); }
+  :root[data-look="graphite"] :where(.swap-d) { transition: opacity var(--dur-fast) ease var(--g-out); }
+
   /* ── 侧栏 ── */
   /* 标题行上的「更多操作」（搜索是主操作，不藏）；
      展开着的分组的条数和箭头（折叠着的分组一直带着条数和箭头：不然看不出这一行是收起来的、里面还有东西） */
