@@ -63,3 +63,65 @@ test('explicit remote PR uses the existing diff reader only after owner/thread a
     await app.close();
   }
 });
+
+test('a null worktree coordinate resolves a registered worktree instead of rejecting a remote PR', async () => {
+  const app = Fastify(),
+    calls: string[][] = [];
+  registerChatChanges(
+    app,
+    (request) => (typeof request.headers['x-cat-cafe-user'] === 'string' ? request.headers['x-cat-cafe-user'] : null),
+    { get: (id) => (id === 'thread-host' ? ({ createdBy: 'owner' } as never) : null) },
+    {
+      resolveWorktreeForRepository: async (repository) => {
+        assert.equal(repository, 'owner/repo');
+        return { root: '/controlled-resolved-root', worktreeId: 'resolved-root' };
+      },
+      execute: async (command, args) => {
+        assert.equal(command, 'gh');
+        calls.push(args);
+        return { stdout: JSON.stringify(args[1].includes('/pulls/') ? metadata() : comparison()) };
+      },
+    },
+  );
+  try {
+    const key = JSON.stringify(['github-pr', 1, 'owner/repo', 7, null, 'thread-host']);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/workspace/chat-pull-request-changes?${new URLSearchParams({ target: key })}`,
+      headers: { 'x-cat-cafe-user': 'owner' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().target.worktreeId, 'resolved-root');
+    assert.equal(calls.length, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a remote-only PR without any registered worktree remains readable through the authenticated chat path', async () => {
+  const app = Fastify();
+  registerChatChanges(
+    app,
+    (request) => (typeof request.headers['x-cat-cafe-user'] === 'string' ? request.headers['x-cat-cafe-user'] : null),
+    { get: (id) => (id === 'thread-host' ? ({ createdBy: 'owner' } as never) : null) },
+    {
+      resolveWorktreeForRepository: async () => null,
+      execute: async (command, args) => {
+        assert.equal(command, 'gh');
+        return { stdout: JSON.stringify(args[1].includes('/pulls/') ? metadata() : comparison()) };
+      },
+    },
+  );
+  try {
+    const key = JSON.stringify(['github-pr', 1, 'owner/repo', 7, '', 'thread-host']);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/workspace/chat-pull-request-changes?${new URLSearchParams({ target: key })}`,
+      headers: { 'x-cat-cafe-user': 'owner' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().target.worktreeId, '');
+  } finally {
+    await app.close();
+  }
+});
