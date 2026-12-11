@@ -3,6 +3,7 @@
    theme.yaml 里只把「发给谁」这一种交给这个组件画，别的种类照旧，见推导脚本的 chatPop。
    猫的行用组件库的通用行（lrow）拼：和默认下拉的行一个样子，只是行尾那一格换成一个按钮（模型的名字，后面一格放勾或箭头）。
    同名又同模型的两只猫（同一个品种的两个型号是两只各自独立的猫）名字后面补上 @ 名。
+   旁边那一块优先开在下拉的右边（行尾的箭头朝右），右边放不下才去左边，窄屏叠在上面；箭头跟着实际的方向转，见 place()。
    旁边那一块改的是这只猫自己的设置（成员页「模型与接入」里的模型、「高级」里的推理强度），到处生效，不是只管这条对话；
    这只猫接着原来的会话往下聊，只是下一条起换了模型：
    - 读：成员设置 chatRead('memberSettings')；模型列表走成员页读列表的同一个宿主动作 memberRuntimeModels。
@@ -40,6 +41,11 @@
     if (!m.resolvedModel || named(m) !== (m.label || m.value)) return undefined;
     const to = models.find(function (x) { return x !== m && x.resolvedModel === m.resolvedModel && named(x) !== (x.label || x.value); });
     return to ? named(to) : undefined;
+  }
+  /* 行里写的名字：行尾另写了「它指向谁」的那几行，名字后面括号里的补充（Default (recommended)）不写，悬停时看得到全名 */
+  function brief(m, models) {
+    const full = named(m);
+    return points(m, models) ? full.replace(/\s*[(（][^()（）]*[)）]\s*$/, '') || full : full;
   }
 
   /* 问本机工具要完整列表比较慢（Codex 要两三秒）：同时最多问两只，别的排着；点开了哪只，哪只插到最前面 */
@@ -97,7 +103,7 @@
     if (model && !now) { now = { value: model, label: model }; models.unshift(now); }
     const usual = v && v.model ? known(v.model) || { value: v.model, label: v.model } : null, basis = now || usual;
     const tiers = basis && opts(basis.efforts).length ? opts(basis.efforts) : v ? v.efforts : [];
-    return { v: v, model: model, effort: effort, models: models, now: now, usual: usual, tiers: tiers, label: basis ? named(basis) : (cat.client || {}).label || '' };
+    return { v: v, model: model, effort: effort, models: models, now: now, usual: usual, tiers: tiers, label: basis ? brief(basis, models) : (cat.client || {}).label || '' };
   }
   function row(x) { return popEntry(Object.assign({ stay: true }, x)); }
 
@@ -115,7 +121,7 @@
   function sideHtml(m, cat, L) {
     const usualLabel = tc('graphite.pick.usual'), follow = tc('memberForm.runtime.follow'), find = tc('graphite.pick.find'), more = tc('graphite.pick.more');
     const rows = row({ title: usualLabel, value: L.usual ? named(L.usual) : undefined, why: follow, cur: !L.model, act: 'gPickModel', args: { id: cat.id, v: '' } }) +
-      L.models.map(function (x) { return row({ title: named(x), value: points(x, L.models), cur: x === L.now, why: x.description, act: 'gPickModel', args: { id: cat.id, v: x.value } }); }).join('');
+      L.models.map(function (x) { const name = brief(x, L.models), full = named(x); return row({ title: name, value: points(x, L.models), cur: x === L.now, why: (name === full ? '' : full + ' · ') + (x.description || '') || undefined, act: 'gPickModel', args: { id: cat.id, v: x.value } }); }).join('');
     const search = L.models.length > 7 ? '<div class="g-pick-find">' + icon('search', 14) +
       '<input id="g-pick-q" data-input="gPickQ" data-on-enter="gPickFirst" value="' + h(G.q) + '" placeholder="' + h(find) + '" aria-label="' + h(find) + '" autocomplete="off" spellcheck="false"></div>' : '';
     const tiers = L.tiers, usual = (L.v && L.v.effort) || '', nameOf = function (v) { return tier(tiers.find(function (t) { return t.value === v; }) || { value: v }); };
@@ -148,14 +154,18 @@
   };
   A.gPickOpen = function (d) { G.at = G.at === d.id ? '' : d.id; G.q = ''; G.fresh = !!G.at; if (G.at) { again(G.at); hurry(G.at); } repaint(); };
 
-  /* 旁边那一块放哪儿：下拉左边放得下就放左边，不然右边，都放不下（窄屏）就叠在下拉的上面或下面；
+  /* 旁边那一块放哪儿：下拉右边放得下就放右边（行尾的箭头朝右），不然左边，都放不下（窄屏）就叠在下拉的上面或下面；
+     下拉一画出来就先定好是哪一边，记在下拉上（data-side、data-side-v），行尾的箭头照它转向，见 g5-picker.css。
      下拉在屏幕下半截时两块底边对齐、往上长，在上半截时顶边对齐、往下长；高度不超过屏幕里剩下的地方。
      刚开出来时把焦点放进去（有搜索框就是它），键盘接着就能选 */
   function place() {
-    const side = document.querySelector('.g-pick > .g-pick-side');
-    if (!side) { if (!document.querySelector('.g-pick')) { G.at = ''; G.q = ''; } G.fresh = false; return; }
-    const box = side.parentElement.getBoundingClientRect(), w = side.offsetWidth, gap = 6, edge = 8;
-    const at = box.left - gap - w >= edge ? 'left' : innerWidth - box.right - gap - w >= edge ? 'right' : 'over', up = box.top + box.height / 2 > innerHeight / 2;
+    const pop = document.querySelector('.g-pick');
+    if (!pop) { G.at = ''; G.q = ''; G.fresh = false; return; }
+    const side = pop.querySelector(':scope > .g-pick-side'), box = pop.getBoundingClientRect(), gap = 6, edge = 8;
+    const w = side ? side.offsetWidth : Math.min(parseFloat(getComputedStyle(pop).getPropertyValue('--g-pick-side')) || 0, innerWidth - 2 * edge);
+    const at = innerWidth - box.right - gap - w >= edge ? 'right' : box.left - gap - w >= edge ? 'left' : 'over', up = box.top + box.height / 2 > innerHeight / 2;
+    pop.dataset.side = at; pop.dataset.sideV = up ? 'up' : 'down';
+    if (!side) { G.fresh = false; return; }
     const room = at === 'over' ? (up ? box.top : innerHeight - box.bottom) - gap - edge : (up ? box.bottom : innerHeight - box.top) - edge;
     side.dataset.at = at; side.dataset.v = up ? 'up' : 'down';
     side.style.setProperty('--g-pick-max', Math.max(160, Math.floor(room)) + 'px');

@@ -1,7 +1,7 @@
 /* 石墨 · 「发给谁」的下拉：只列猫；点行尾的模型，旁边开出这只猫的模型和推理强度。结构是 g5-picker.js 画的，行用的是默认主题下拉里的那种行。
    旁边那一块是下拉的子元素、伸到下拉外面（所以下拉自己不裁剪，滚动在里面的列表上）；放哪一边、多高由脚本量过写在 data-at / data-v 和两个变量上。
    悬停才出的东西（行尾的箭头、齿轮）见 g9-reveal.css */
-:root[data-look="graphite"] .pop.g-pick { --g-pick-press: color-mix(in oklab, var(--fg-strong) 9%, transparent); display: flex; flex-direction: column; inline-size: max-content; min-inline-size: 240px; max-inline-size: min(336px, calc(100vw - 16px)); max-block-size: min(430px, calc(100dvh - 96px)); padding: 0; gap: 0; overflow: visible; }
+:root[data-look="graphite"] .pop.g-pick { --g-pick-press: color-mix(in oklab, var(--fg-strong) 9%, transparent); --g-pick-side: 248px; display: flex; flex-direction: column; inline-size: max-content; min-inline-size: 240px; max-inline-size: min(336px, calc(100vw - 16px)); max-block-size: min(430px, calc(100dvh - 96px)); padding: 0; gap: 0; overflow: visible; }
 /* 「发给谁」的按钮在输入框的右端：下拉的右边对着按钮的右边、往左长（放不下时组件库原有的翻转照旧） */
 :root[data-look="graphite"] .pop.g-pick { position-area: bottom span-left; }
 :root[data-look="graphite"] .pop.up.g-pick { position-area: top span-left; }
@@ -19,8 +19,12 @@
 :root[data-look="graphite"] .g-pick-slot > span { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity var(--dur-fast); }
 /* 没有悬停的设备上箭头一直在（勾让给它，选中的那一行本来就加粗垫底）；没有设置可改的猫只有勾 */
 :root[data-look="graphite"] button.g-pick-cfg .g-pick-on { opacity: 0; }
+/* 箭头朝着旁边那一块开出来的方向：右边放得下朝右；放左边时朝左；叠在上面（或下面）时朝上（朝下）。哪一边是 place() 量的 */
+:root[data-look="graphite"] .g-pick[data-side="left"] .g-pick-go > svg { scale: -1 1; }
+:root[data-look="graphite"] .g-pick[data-side="over"] .g-pick-go > svg { rotate: -90deg; }
+:root[data-look="graphite"] .g-pick[data-side="over"][data-side-v="down"] .g-pick-go > svg { rotate: 90deg; }
 /* 旁边那一块 */
-:root[data-look="graphite"] .pop.g-pick > .g-pick-side { position: absolute; display: flex; flex-direction: column; gap: 1px; inline-size: min(280px, calc(100vw - 16px)); max-block-size: min(430px, var(--g-pick-max, 430px)); padding: 8px; border-radius: var(--r-l); background: var(--surf-float); box-shadow: var(--shadow-float); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side { position: absolute; display: flex; flex-direction: column; gap: 1px; inline-size: min(var(--g-pick-side), calc(100vw - 16px)); max-block-size: min(430px, var(--g-pick-max, 430px)); padding: 8px; border-radius: var(--r-l); background: var(--surf-float); box-shadow: var(--shadow-float); }
 :root[data-look="graphite"] .pop.g-pick > .g-pick-side:not([data-at]) { visibility: hidden; }
 :root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="left"] { inset-inline-end: calc(100% + 6px); }
 :root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="right"] { inset-inline-start: calc(100% + 6px); }
@@ -41,15 +45,15 @@
 :root[data-look="graphite"] .g-pick-find > input::placeholder { color: var(--fg-faint); }
 :root[data-look="graphite"] .g-pick-none { padding: 6px 12px; color: var(--fg-muted); }
 :root[data-look="graphite"] .g-pick-sep { flex: none; block-size: 1px; margin: 4px; background: var(--line); }
-:root[data-look="graphite"] .g-pick-more { display: grid; place-items: center; flex: none; inline-size: 24px; block-size: 24px; margin-inline-start: 2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-faint); cursor: pointer; }
+:root[data-look="graphite"] .g-pick-more { display: grid; place-items: center; flex: none; inline-size: 20px; block-size: 20px; margin-inline-start: 2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-faint); cursor: pointer; }
 :root[data-look="graphite"] .g-pick-more:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); outline: none; }
 /* 推理强度：圆点（默认）+ 一排由矮到高的格子。每个按钮占满一竖条好点，画出来的是里面那一小块 */
 :root[data-look="graphite"] .g-pick-tv { margin-inline-start: auto; color: var(--fg); }
 :root[data-look="graphite"] .g-pick-tiers.usual .g-pick-tv:not([data-peek]), :root[data-look="graphite"] .g-pick-tv[data-peek="usual"] { color: var(--fg-muted); }
-:root[data-look="graphite"] .g-pick-bars { display: inline-flex; align-items: stretch; block-size: 24px; margin-inline: 8px -1.5px; }
-:root[data-look="graphite"] .g-pick-bars > button { position: relative; flex: none; inline-size: 10px; padding: 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
+:root[data-look="graphite"] .g-pick-bars { display: inline-flex; align-items: stretch; block-size: 24px; margin-inline: 6px -1.5px; }
+:root[data-look="graphite"] .g-pick-bars > button { position: relative; flex: none; inline-size: 8px; padding: 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
 :root[data-look="graphite"] .g-pick-bars > button::before { content: ''; position: absolute; inset-inline: 1.5px; inset-block-end: 2px; block-size: var(--h); border-radius: 2px; background: var(--g-pick-press); transition: background var(--dur-fast); }
-:root[data-look="graphite"] .g-pick-bars > .g-pick-dot { inline-size: 14px; }
+:root[data-look="graphite"] .g-pick-bars > .g-pick-dot { inline-size: 13px; }
 :root[data-look="graphite"] .g-pick-bars > .g-pick-dot::before { inset-inline: 1.5px auto; inset-block: calc(50% - 3.5px) auto; inline-size: 7px; block-size: 7px; border-radius: 50%; }
 :root[data-look="graphite"] .g-pick-bar.on::before, :root[data-look="graphite"] .g-pick-tiers.usual .g-pick-dot::before { background: var(--fg-strong); }
 :root[data-look="graphite"] .g-pick-tiers.usual .g-pick-bar.on::before { background: var(--fg-faint); }
