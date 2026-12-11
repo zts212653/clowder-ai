@@ -1,9 +1,13 @@
 import { z } from 'zod';
-import type { EmbedModelInfo, IEmbeddingService } from '../../../memory/interfaces.js';
-import { createSearchEmbeddingCapability } from '../../../memory/search-embedding-capability.js';
+import type { EmbedModelInfo, IEmbeddingService } from '../../../services/EmbeddingService.js';
+import type { RetainedEmbeddingIdentity } from '../../../services/embedding-client-selection.js';
+import { createSearchEmbeddingCapability } from '../../../services/search-embedding-capability.js';
 import { currentPluginCallContext } from '../../carrier/plugin-call-context.js';
 
 const queryText = z.string().trim().min(1).max(2000);
+const retainedModel = z
+  .object({ modelId: z.string().min(1).max(200), dim: z.number().int().min(1).max(16384) })
+  .strict();
 
 export interface MemoryQueryEmbedding {
   model: Pick<EmbedModelInfo, 'modelId' | 'modelRev' | 'dim' | 'generationId' | 'representationFingerprint'>;
@@ -15,9 +19,10 @@ export function createMemoryEmbeddingHost(options: {
   pluginInstanceId: string;
   assertActivation(): void;
   getEmbedding(): IEmbeddingService | undefined;
+  getRetainedEmbedding?(known: RetainedEmbeddingIdentity): Promise<IEmbeddingService | undefined> | undefined;
 }) {
   return {
-    async embedQuery(query: string): Promise<MemoryQueryEmbedding | null> {
+    async embedQuery(query: string, retained?: RetainedEmbeddingIdentity): Promise<MemoryQueryEmbedding | null> {
       const text = queryText.parse(query);
       options.assertActivation();
       const caller = currentPluginCallContext(options.pluginInstanceId);
@@ -26,9 +31,13 @@ export function createMemoryEmbeddingHost(options: {
       signal?.throwIfAborted();
       await caller.assertCurrent();
 
-      const service = options.getEmbedding();
+      const service = retained
+        ? await options.getRetainedEmbedding?.(retainedModel.parse(retained))
+        : options.getEmbedding();
       if (!service) return null;
-      const embedding = createSearchEmbeddingCapability(service, () => options.getEmbedding() === service);
+      const embedding = createSearchEmbeddingCapability(service, () =>
+        retained ? service.isReady() : options.getEmbedding() === service,
+      );
       let result: { model: EmbedModelInfo; vector: number[] } | undefined;
       try {
         await embedding.reprobeIfNeeded(signal);

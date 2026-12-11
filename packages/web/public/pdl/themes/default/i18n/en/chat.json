@@ -406,13 +406,12 @@
       "libraryHealth": "Library health",
       "librarySummary": "{0} collections, {1} archived",
       "searchQuality": "Search quality",
-      "hitRateWindow": "Hit rate {0} · {1} days",
-      "replayDrift": "Replay drift",
+      "hitRate": "Hit rate {0}",
+      "replayDrift": "Replay similarity",
       "label": "Broken links",
-      "value": "{0} searches · {1} reflections / {2} days",
+      "value": "{0} searches · {1} reflections",
+      "recallWindow": "{0} recalls / {1} day",
       "indexUnavailable": "Memory indexing is temporarily unavailable.",
-      "driftSimilarity": "{0} samples · {1}% similarity",
-      "driftSamples": "{0} samples",
       "knowledgeDistribution": "Knowledge distribution"
     },
     "forgetDialog": {

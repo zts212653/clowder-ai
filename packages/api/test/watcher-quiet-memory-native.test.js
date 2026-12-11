@@ -1,16 +1,9 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { ApprovalIngress } from '../dist/domains/approval-hub/ApprovalIngress.js';
-import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
-import { InMemoryProfileUpdateProposalStore } from '../dist/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
-import { MatterMemoryService } from '../dist/domains/memory/matters/MatterMemoryService.js';
-import { SqliteEvidenceStore } from '../dist/domains/memory/SqliteEvidenceStore.js';
-import { InMemoryTasteProposalStore } from '../dist/domains/taste/stores/InMemoryTasteProposalStore.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackProposeProfileUpdateRoutes } from '../dist/routes/callback-propose-profile-update-routes.js';
-import { callbackProposeTasteRoutes } from '../dist/routes/callback-propose-taste-routes.js';
 import { registerCallbackRememberRoutes } from '../dist/routes/callback-remember-routes.js';
+import { registerProfileProposalPluginCapture } from '../dist/routes/memory/profile-proposal-plugin-routes.js';
+import { tasteProposalPluginRoutes } from '../dist/routes/memory/taste-proposal-plugin-routes.js';
 import { registerCallbackMatterMemoryRoutes } from '../dist/routes/memory-matter-routes.js';
 import { nativeWatcherAvailable, watcherNativeFixture } from './helpers/watcher-native-fixture.js';
 import { watcherWorld } from './helpers/watcher-world.js';
@@ -20,54 +13,71 @@ test(
   { timeout: 45000, skip: !nativeWatcherAvailable },
   async () => {
     const w = await watcherWorld();
-    let matter, evidence, repository;
-    const profile = new InMemoryProfileUpdateProposalStore();
-    const tastes = new InMemoryTasteProposalStore();
+
+    const calls = [];
+    const matterId = 'matter-quiet-watcher-fixture';
+    const readRef = { kind: 'matter', matterId, expectedRevision: 1 };
+    let sourceQuote;
+    const provider = {
+      async attempt(command, caller) {
+        await caller.assertCurrent();
+        calls.push({ operation: command.operation, owner: caller.userId, input: command.input });
+        const proposalId = command.input.clientRequestId;
+        if (command.operation === 'taste.propose')
+          return { status: 'returned', value: { proposalId, status: 'pending' } };
+        assert.equal(command.operation, 'profile.propose');
+        return {
+          status: 'returned',
+          value: {
+            proposalId,
+            status: 'pending',
+            messageId: 'profile-card',
+            diff: {
+              beforeRevision: '',
+              afterRevision: 'sha256:' + 'a'.repeat(64),
+              identical: false,
+              initialWrite: true,
+              addedLineCount: 1,
+              removedLineCount: 0,
+              hunkCount: 1,
+              unifiedDiff: '+ proposal',
+            },
+          },
+        };
+      },
+    };
     const old = process.env.F335_WATCHER_REVIEW_RED_MODULE
       ? (await import(process.env.F335_WATCHER_REVIEW_RED_MODULE)).runWatcherInvocation
       : undefined;
     const f = await watcherNativeFixture(w, {
       model: 'gpt-6.1-sol',
       ...(old ? { invoke: old } : {}),
-      async configure({ app, root }) {
-        evidence = new SqliteEvidenceStore(join(root, 'original-memory.sqlite'));
-        await evidence.initialize();
-        matter = new MatterMemoryService({
-          db: evidence.getDb(),
-          messageStore: w.messages,
-          threadStore: w.threads,
-          runWrite: (operation) => evidence.runExclusive(operation),
-        });
-        repository = new FileProfileRepository({
-          dataDir: join(root, 'profile-test'),
-          relationshipKeyForCat: () => 'maine-coon',
-        });
+      async configure({ app }) {
         const sockets = { emitToUser() {}, broadcastToRoom() {} };
         await app.register(async (scope) => {
           registerCallbackAuthHook(scope, w.registry);
-          registerCallbackMatterMemoryRoutes(scope, () => matter);
+          registerCallbackMatterMemoryRoutes(scope, (caller) => ({
+            async write(_actor, input) {
+              await caller.assertCurrent();
+              sourceQuote = input.sources[0].quote;
+              calls.push({ operation: 'matter.write', owner: caller.userId, input });
+              return { outcome: 'applied', matter: { matterId, revision: 1 } };
+            },
+            async readForInvocation(authorizedScope, _catId, id) {
+              await caller.assertCurrent();
+              assert.equal(id, matterId);
+              calls.push({ operation: 'matter.read_for_invocation', owner: authorizedScope.ownerUserId });
+              return { matterId, revision: 1, entries: [{ quote: sourceQuote }] };
+            },
+          }));
           registerCallbackRememberRoutes(scope, {
             registry: w.registry,
             messageStore: w.messages,
             socketManager: sockets,
           });
-          registerCallbackProposeProfileUpdateRoutes(scope, {
-            registry: w.registry,
-            proposalStore: profile,
-            messageStore: w.messages,
-            socketManager: sockets,
-            profileMemory: { get: async () => null },
-            repository,
-          });
+          registerProfileProposalPluginCapture(scope, provider, w.registry, sockets.emitToUser);
         });
-        await app.register(callbackProposeTasteRoutes, {
-          registry: w.registry,
-          tasteProposalStore: tastes,
-          socketManager: sockets,
-          messageStore: w.messages,
-          approvalIngress: new ApprovalIngress({ messageStore: w.messages, socketManager: sockets }),
-        });
-        return () => evidence.close();
+        await app.register(tasteProposalPluginRoutes, { registry: w.registry, provider });
       },
     });
     try {
@@ -136,10 +146,7 @@ test(
         { name: 'cat_cafe_search_evidence', args: {} },
         {
           name: 'cat_cafe_read_memory',
-          args: async () => ({
-            ref: (await matter.catalog({ userId: 'watcher-owner', viewer: { type: 'cat', catId: 'codex' } })).items[0]
-              .readRef,
-          }),
+          args: { ref: readRef },
         },
       ];
       const session = await f.run(source, AbortSignal.timeout(30000));
@@ -149,27 +156,13 @@ test(
         .at(-1)
         .body.input.filter((item) => item.type === 'custom_tool_call_output')
         .map((item) => String(item.output).slice(0, 600));
-      assert.equal(
-        (await profile.listPending('watcher-owner')).length,
-        1,
-        `quiet still follows the original approval lane: ${JSON.stringify(toolResults)}`,
+      assert.deepEqual(
+        calls.map(({ operation }) => operation),
+        ['matter.write', 'profile.propose', 'taste.propose', 'matter.read_for_invocation'],
+        JSON.stringify(toolResults),
       );
-      assert.equal((await tastes.listPending('watcher-owner')).length, 1);
-      const pages = await matter.catalog({ userId: 'watcher-owner', viewer: { type: 'cat', catId: 'codex' } });
-      assert.equal(pages.items.length, 1);
-      const page = await matter.project(
-        { userId: 'watcher-owner', viewer: { type: 'cat', catId: 'codex' } },
-        pages.items[0].matterId,
-      );
-      assert.equal(page.entries[0].quote, original.content);
-      assert.equal(
-        evidence
-          .getDb()
-          .prepare("SELECT COUNT(*) AS n FROM memory_cue_events WHERE consumption_outcome='drilled'")
-          .get().n,
-        1,
-        'the native unified read must reach the original durable matter-read receipt',
-      );
+      assert.ok(calls.every(({ owner }) => owner === 'watcher-owner'));
+      assert.equal(sourceQuote, original.content);
     } finally {
       await f.close();
     }

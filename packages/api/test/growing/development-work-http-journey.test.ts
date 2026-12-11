@@ -26,10 +26,10 @@ import { TaskStore } from '../../src/domains/cats/services/stores/ports/TaskStor
 import { ThreadStore } from '../../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { EntrustedWorkOwnerReadService } from '../../src/domains/growing/EntrustedWorkOwnerReadService.js';
 import { F232PreparedArtifactReader } from '../../src/domains/growing/F232PreparedArtifactReader.js';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { DevelopmentReturnService } from '../../src/infrastructure/scheduler/development-return/DevelopmentReturnService.js';
 import { RunLedger } from '../../src/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../src/infrastructure/scheduler/TaskRunnerV2.js';
 import { registerCallbackAuthHook } from '../../src/routes/callback-auth-prehandler.js';
 import { registerCallbackDevelopmentReturnRoutes } from '../../src/routes/callback-development-return-routes.js';
@@ -41,7 +41,7 @@ import { createPersistedQueueFixture } from '../helpers/persisted-queue-fixture.
 test('untimed development crosses MCP, HTTP, original Task, publication, return and fresh owner action', async (t) => {
   const app = Fastify(),
     db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const dir = await mkdtemp(join(tmpdir(), 'f310-http-journey-'));
   t.after(async () => {
     await app.close();

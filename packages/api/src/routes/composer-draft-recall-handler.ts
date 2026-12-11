@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { MemoryIndexThreadRecall } from '@clowder-ai/plugin-memory-contract/maintenance';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { InvocationQueue, QueueEntry } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
@@ -7,7 +9,6 @@ import type {
   StoredMessage,
 } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import type { IIndexBuilder, MessageRecallSuppressionLease } from '../domains/memory/interfaces.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { enrichQueueEntries } from '../utils/queue-enrichment.js';
 import { projectComposerDraft, projectRecallMessage, recallBodySchema } from './composer-draft-recall-helpers.js';
@@ -20,16 +21,16 @@ import {
 
 type RecallRequest = FastifyRequest<{ Params: { id: string } }>;
 
+type RecallIndexLease = Omit<MemoryIndexThreadRecall['input'], 'kind'>;
+export type RecallIndexWriter = (input: MemoryIndexThreadRecall['input']) => Promise<boolean> | null | undefined;
+
 export interface RecallMessageRouteOptions {
   messageStore: IMessageStore;
   threadStore: Pick<IThreadStore, 'get' | 'compareAndSetTitle'>;
   socketManager: SocketManager;
   invocationQueue: InvocationQueue;
   queueProcessor?: Pick<QueueProcessor, 'unregisterEntryCompleteHook' | 'registerCallerDispatchQueueWithdrawal'>;
-  indexBuilder: Pick<
-    IIndexBuilder,
-    'suppressMessagePassage' | 'releaseMessagePassageSuppression' | 'finalizeMessagePassageSuppression'
-  >;
+  recallIndex?: RecallIndexWriter;
 }
 
 interface RecallContext {
@@ -50,7 +51,7 @@ interface CarrierContext {
 type RecallCommitResult = RecallMessageToComposerDraftResult | { kind: 'carrier_changed' };
 
 interface RecallPreparation {
-  indexLease: MessageRecallSuppressionLease;
+  indexLease: RecallIndexLease | null;
   titleSuppression: DerivedTitleSuppression | null;
 }
 
@@ -105,14 +106,35 @@ async function resolveCarrier(context: RecallContext, reply: FastifyReply): Prom
   return { ok: true, value: { entries: claim.entries } };
 }
 
+async function prepareRecallIndex(context: RecallContext): Promise<RecallIndexLease | null> {
+  const lease = { threadId: context.threadId, messageId: context.messageId, leaseId: randomUUID() };
+  const write = context.opts.recallIndex?.({ kind: 'prepare', ...lease });
+  if (!write) return null;
+  await write;
+  return lease;
+}
+
+async function finalizeRecallIndex(context: RecallContext, existingLease?: RecallIndexLease | null): Promise<void> {
+  try {
+    const lease = existingLease ?? (await prepareRecallIndex(context));
+    if (lease) await context.opts.recallIndex?.({ kind: 'finalize', ...lease });
+  } catch (error) {
+    context.request.log.error(
+      { error, threadId: context.threadId, messageId: context.messageId },
+      'true recall committed; index suppression finalization deferred to startup reconciliation',
+    );
+  }
+}
+
 async function releasePreparation(
   context: RecallContext,
   preparation: RecallPreparation,
   stage: string,
 ): Promise<void> {
-  let restoredFinalLease = false;
+  let restoredFinalLease = !preparation.indexLease;
   try {
-    restoredFinalLease = await context.opts.indexBuilder.releaseMessagePassageSuppression(preparation.indexLease);
+    if (preparation.indexLease)
+      restoredFinalLease = (await context.opts.recallIndex?.({ kind: 'release', ...preparation.indexLease })) === true;
   } catch (error) {
     context.request.log.error(
       { error, threadId: context.threadId, messageId: context.messageId, stage },
@@ -133,10 +155,10 @@ async function releasePreparation(
 }
 
 async function prepareSuppression(context: RecallContext, reply: FastifyReply): Promise<Resolution<RecallPreparation>> {
-  let indexLease: MessageRecallSuppressionLease | null = null;
+  let indexLease: RecallIndexLease | null = null;
   let titleSuppression: DerivedTitleSuppression | null = null;
   try {
-    indexLease = await context.opts.indexBuilder.suppressMessagePassage(context.threadId, context.messageId);
+    indexLease = await prepareRecallIndex(context);
     titleSuppression = await prepareDerivedTitleSuppression(
       context.opts.threadStore,
       context.threadId,
@@ -144,7 +166,7 @@ async function prepareSuppression(context: RecallContext, reply: FastifyReply): 
     );
     return { ok: true, value: { indexLease, titleSuppression } };
   } catch (error) {
-    if (indexLease) {
+    if (indexLease || titleSuppression) {
       await releasePreparation(context, { indexLease, titleSuppression }, 'index_or_title_prepare');
     }
     context.request.log.error(
@@ -161,11 +183,9 @@ async function prepareSuppression(context: RecallContext, reply: FastifyReply): 
 async function buildAlreadyRecalledResponse(
   context: RecallContext,
   message: StoredMessage,
-  existingLease?: MessageRecallSuppressionLease,
+  existingLease?: RecallIndexLease | null,
 ) {
-  const lease =
-    existingLease ?? (await context.opts.indexBuilder.suppressMessagePassage(context.threadId, context.messageId));
-  await context.opts.indexBuilder.finalizeMessagePassageSuppression(lease);
+  await finalizeRecallIndex(context, existingLease);
   const draft = await context.opts.messageStore.getOwnerComposerDraft(context.ownerUserId, context.threadId);
   return {
     verdict: 'already_recalled',
@@ -261,14 +281,7 @@ async function finalizeRecallResult(
     return buildAlreadyRecalledResponse(context, result.message, preparation.indexLease);
   }
   if (result.kind !== 'recalled') return projectRecallFailure(context, preparation, reply, result);
-  try {
-    await context.opts.indexBuilder.finalizeMessagePassageSuppression(preparation.indexLease);
-  } catch (error) {
-    context.request.log.error(
-      { error, threadId: context.threadId, messageId: context.messageId },
-      'true recall committed; index suppression finalization deferred to startup reconciliation',
-    );
-  }
+  await finalizeRecallIndex(context, preparation.indexLease);
   await finalizeCarrier(context, carrier);
   const projectionContext = {
     socketManager: context.opts.socketManager,

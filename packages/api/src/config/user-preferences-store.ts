@@ -73,6 +73,28 @@ export function updateUserPreferences(
   return writeUserPreferencesAtomic(projectRoot, previousBackgrounds, update(current), options.backgroundMetadataWrite);
 }
 
+function disabledHooks(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [];
+}
+
+export function createPromptHookSettings(projectRoot: string) {
+  return {
+    disabled: disabledHooks(readUserPreferences(projectRoot).disabledPluginPromptHooks),
+    setDisabled(key: string, disabled: boolean): void {
+      updateUserPreferences(
+        projectRoot,
+        (current) => {
+          const keys = new Set(disabledHooks(current.disabledPluginPromptHooks));
+          if (disabled) keys.add(key);
+          else keys.delete(key);
+          return { ...current, disabledPluginPromptHooks: [...keys] };
+        },
+        { strictRead: true },
+      );
+    },
+  };
+}
+
 function isBubbleDisplayDefault(value: unknown): value is BubbleDisplayDefaultPreference {
   return value === 'expanded' || value === 'collapsed';
 }

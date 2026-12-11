@@ -19,50 +19,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import Fastify from 'fastify';
-
-function makeMockDb(counts) {
-  const responses = new Map([
-    ['SELECT count(*) AS c FROM evidence_docs', { c: counts.docs_count }],
-    ["SELECT count(*) AS c FROM evidence_docs WHERE kind = 'thread'", { c: counts.threads_count }],
-    ['SELECT count(*) AS c FROM edges', { c: counts.edges_count }],
-    ["SELECT value FROM embedding_meta WHERE key = 'last_rebuild_at'", { value: '2026-06-09T00:00:00Z' }],
-    ['SELECT max(updated_at) AS t FROM evidence_docs', { t: '2026-06-09T00:00:00Z' }],
-    ['SELECT count(*) AS c FROM evidence_passages', { c: counts.passages_count }],
-    ['SELECT count(*) AS c FROM passage_vectors', { c: counts.passage_vectors_count }],
-    [
-      "SELECT value FROM embedding_meta WHERE key = 'embedding_model_id'",
-      counts.embedding_model === null ? undefined : { value: counts.embedding_model },
-    ],
-    ['SELECT count(*) AS c FROM evidence_vectors', { c: counts.vectors_count }],
-  ]);
-  return {
-    prepare(sql) {
-      return {
-        get() {
-          if (!responses.has(sql)) throw new Error(`unmocked sql: ${sql}`);
-          return responses.get(sql);
-        },
-      };
-    },
-  };
-}
-
-function makeMockEvidenceStore(db) {
-  return {
-    search: async () => [],
-    health: async () => true,
-    initialize: async () => {},
-    upsert: async () => {},
-    deleteByAnchor: async () => {},
-    getByAnchor: async () => null,
-    getDb: () => db,
-  };
-}
 
 /**
  * Pre-Phase-K healthy response shape (baseline). Phase K adds 2 new fields
@@ -87,32 +45,28 @@ const PHASE_K_ADDITIONS = ['functionalStatus', 'configWarnings'];
 
 describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)', () => {
   let evidenceRoutes;
-  let existingRoot;
 
   before(async () => {
     ({ evidenceRoutes } = await import('../../dist/routes/evidence.js'));
-    existingRoot = mkdtempSync(join(tmpdir(), 'f188-phase-k-snapshot-'));
-    writeFileSync(join(existingRoot, 's.md'), '# s\n');
   });
 
   it('healthy=true path: pre-Phase-K fields preserved + Phase K fields added (not replacing)', async () => {
     const app = Fastify();
-    const db = makeMockDb({
-      docs_count: 10,
-      threads_count: 2,
-      edges_count: 4,
-      passages_count: 8,
-      passage_vectors_count: 8,
-      vectors_count: 8,
-      embedding_model: 'cl100k_base',
-    });
     await app.register(evidenceRoutes, {
-      evidenceStore: makeMockEvidenceStore(db),
-      embeddingService: { isReady: () => true },
-      catalog: {
-        list: () => [{ id: 'project:test', root: existingRoot, kind: 'project', status: 'active' }],
-        getRoutable: () => [],
-      },
+      getEmbeddingService: () => ({ isReady: () => true }),
+      readIndexStatus: async () => ({
+        docs_count: 10,
+        threads_count: 2,
+        edges_count: 4,
+        passages_count: 8,
+        passage_vectors_count: 8,
+        vectors_count: 8,
+        passageVectorsReadable: true,
+        generationQuarantined: false,
+        last_rebuild_at: '2026-06-09T00:00:00Z',
+        last_document_updated_at: '2026-06-09T00:00:00Z',
+        embedding_model: 'cl100k_base',
+      }),
     });
     await app.ready();
     const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
@@ -144,17 +98,7 @@ describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)'
 
   it('healthy=false (no_db) path: { healthy:false, reason } preserved + Phase K parity', async () => {
     const app = Fastify();
-    await app.register(evidenceRoutes, {
-      evidenceStore: {
-        search: async () => [],
-        health: async () => false,
-        initialize: async () => {},
-        upsert: async () => {},
-        deleteByAnchor: async () => {},
-        getByAnchor: async () => null,
-        // no getDb → no_db branch
-      },
-    });
+    await app.register(evidenceRoutes);
     await app.ready();
     const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
     assert.equal(res.statusCode, 200);
@@ -173,18 +117,10 @@ describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)'
 
   it('healthy=false (query_error) path: same backward-compat contract', async () => {
     const app = Fastify();
-    // db that throws on the very first query → exception bubbles → query_error
-    const failingDb = {
-      prepare() {
-        return {
-          get() {
-            throw new Error('simulated query failure');
-          },
-        };
-      },
-    };
     await app.register(evidenceRoutes, {
-      evidenceStore: makeMockEvidenceStore(failingDb),
+      async readIndexStatus() {
+        throw new Error('simulated query failure');
+      },
     });
     await app.ready();
     const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });

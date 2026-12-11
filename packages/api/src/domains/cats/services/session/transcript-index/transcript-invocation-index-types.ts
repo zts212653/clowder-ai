@@ -47,6 +47,7 @@ export interface IndexedInvocationPage {
 export type InvocationListBoundary = Pick<InvocationTrajectorySummary, 'startedAt' | 'invocationId' | 'sessionId'>;
 
 export interface InvocationIndexRequest {
+  readonly ephemeralIndex?: true;
   sessions: SessionIndexInput[];
   query:
     | { kind: 'list'; limit: number; before?: InvocationListBoundary }

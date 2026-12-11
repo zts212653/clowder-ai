@@ -5,14 +5,14 @@ import { ManagedCommandWakeRecoverySweep } from '../dist/domains/ball-custody/Ma
 import { createManagedCommandWakeAdmission } from '../dist/domains/ball-custody/managed-command-wake-admission.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 function fixture(t, failVisibility = false) {
   let now = 10_000;
   let visibilityBlocked = failVisibility;
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const tasks = new DynamicTaskStore(db);
   const task = {

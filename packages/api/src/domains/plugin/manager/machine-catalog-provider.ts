@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
+import type { CatalogPluginEntry, CatalogPluginVersion, PluginCatalog } from '@clowder-ai/plugin-contract';
+import { isManifestContractSupported, PLUGIN_MANIFEST_CONTRACT_RANGE } from '../host-inventory/contract-policy.js';
 import type { OfficialPluginCatalogEntry, OfficialPluginTaxonomy } from '../official-catalog.js';
 import { fetchPluginNetworkResource } from '../plugin-network-fetch.js';
 import {
@@ -135,33 +137,15 @@ export async function loadMachinePluginCatalog(
  * Projection of a catalog after the exact plugin-contract validator accepted it.
  * This boundary deliberately does not validate or duplicate catalog constraints.
  */
-interface ValidatedMachineCatalog {
-  readonly plugins: readonly {
-    readonly pluginId: string;
-    readonly name: string;
-    readonly keywords?: readonly string[];
-    readonly description: PluginDescription;
-    readonly icon: PluginIconSpec;
-    readonly publisher: { readonly name: string };
-    readonly versions: readonly {
-      readonly version: string;
-      readonly artifact: {
-        readonly packageName: string;
-        readonly tarballUrl: string;
-        readonly integrity: string;
-      };
-    }[];
-  }[];
-}
-
 export type MachineCatalogValidationResult =
-  | { readonly valid: true; readonly catalog: ValidatedMachineCatalog }
+  | { readonly valid: true; readonly catalog: PluginCatalog }
   | { readonly valid: false; readonly errors: readonly unknown[] };
 
 export interface MachineOfficialPluginCatalogOptions {
   readonly loadCatalog: () => Promise<unknown>;
   readonly loadTaxonomy?: () => Promise<unknown>;
   readonly fallbackTaxonomy?: unknown;
+  readonly contractOverlay?: { readonly contractVersion: string; readonly load: () => Promise<unknown> };
   /** Exact runtime export from the selected @clowder-ai/plugin-contract artifact. */
   readonly validateCatalog: (value: unknown) => MachineCatalogValidationResult;
   /** Host-shipped packages have no remote archive; installation still uses Host inventory. */
@@ -171,8 +155,17 @@ export interface MachineOfficialPluginCatalogOptions {
   readonly now?: () => number;
 }
 
-function projectEntry(plugin: ValidatedMachineCatalog['plugins'][number]): OfficialPluginCatalogEntry | undefined {
-  const release = plugin.versions.reduce<(typeof plugin.versions)[number] | undefined>((latest, candidate) => {
+function projectEntry(
+  plugin: CatalogPluginEntry,
+  requireCompatibleContract: boolean,
+): OfficialPluginCatalogEntry | undefined {
+  const release = plugin.versions.reduce<CatalogPluginVersion | undefined>((latest, candidate) => {
+    if (
+      requireCompatibleContract &&
+      !isManifestContractSupported(candidate.contractVersion, PLUGIN_MANIFEST_CONTRACT_RANGE)
+    ) {
+      return latest;
+    }
     if (!latest) return candidate;
     const comparison = compareOfficialPluginVersions(candidate.version, latest.version);
     return comparison !== undefined && comparison > 0 ? candidate : latest;
@@ -196,6 +189,28 @@ function projectEntry(plugin: ValidatedMachineCatalog['plugins'][number]): Offic
   };
 }
 
+/** Project the newest compatible release from the jointly validated catalog view. */
+function selectEntries(catalogs: readonly PluginCatalog[], requireCompatibleContract: boolean) {
+  const selected = new Map<string, OfficialPluginCatalogEntry>();
+  for (const plugin of catalogs.flatMap((catalog) => catalog.plugins)) {
+    const entry = projectEntry(plugin, requireCompatibleContract);
+    if (!entry) continue;
+    const previous = selected.get(entry.pluginId);
+    const comparison = previous ? compareOfficialPluginVersions(entry.version, previous.version) : 1;
+    if (previous && !sameReleaseLine(previous, entry, comparison)) return undefined;
+    if (comparison === 1) selected.set(entry.pluginId, entry);
+  }
+  return [...selected.values()];
+}
+
+function sameReleaseLine(
+  previous: OfficialPluginCatalogEntry,
+  entry: OfficialPluginCatalogEntry,
+  comparison: ReturnType<typeof compareOfficialPluginVersions>,
+): boolean {
+  return previous.packageName === entry.packageName && (comparison !== 0 || isDeepStrictEqual(previous, entry));
+}
+
 /** Consumes canonical machine catalog truth without turning it into Host authority. */
 export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvider {
   private readonly now: () => number;
@@ -203,6 +218,7 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   private readonly versionsByDigest = new Map<string, string>();
   private readonly fallbackTaxonomy: ReadonlyMap<string, OfficialPluginTaxonomy>;
   private onlineTaxonomy: ReadonlyMap<string, OfficialPluginTaxonomy> = new Map();
+  private readonly trustedVersions = new Map<string, CatalogPluginVersion>();
   private lastGoodEntries: readonly OfficialPluginCatalogEntry[] = [];
   private checkedAt: number | null = null;
   private status: OfficialPluginCatalogSnapshot['status'] = 'bootstrap';
@@ -232,46 +248,44 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
 
   private async refresh(checkedAt: number): Promise<OfficialPluginCatalogSnapshot> {
     this.checkedAt = checkedAt;
-    const [catalog, taxonomy] = await Promise.allSettled([
-      (async () => this.options.loadCatalog())(),
-      Promise.resolve().then(this.options.loadTaxonomy).then(readTaxonomy),
-    ]);
-    this.onlineTaxonomy = taxonomy.status === 'fulfilled' ? taxonomy.value : new Map();
-    if (catalog.status === 'rejected') {
-      this.status = 'degraded';
-      this.errorCode = 'CATALOG_FETCH_FAILED';
-      return this.project();
+    const { contractOverlay, loadCatalog, validateCatalog } = this.options;
+    const taxonomyPromise = Promise.resolve().then(this.options.loadTaxonomy).then(readTaxonomy);
+    let raw: unknown;
+    let rawOverlay: unknown;
+    try {
+      [raw, rawOverlay] = await Promise.all([loadCatalog(), contractOverlay?.load()]);
+    } catch {
+      this.onlineTaxonomy = await taxonomyPromise.catch(() => new Map());
+      return this.reject('CATALOG_FETCH_FAILED');
     }
+    this.onlineTaxonomy = await taxonomyPromise.catch(() => new Map());
 
     let validation: MachineCatalogValidationResult;
+    let overlay: MachineCatalogValidationResult | undefined;
     try {
-      validation = this.options.validateCatalog(catalog.value);
+      validation = validateCatalog(raw);
+      if (contractOverlay) overlay = validateCatalog(rawOverlay);
     } catch {
-      this.status = 'degraded';
-      this.errorCode = 'CATALOG_CONTRACT_INVALID';
-      return this.project();
+      return this.reject('CATALOG_CONTRACT_INVALID');
     }
-    if (!validation.valid) {
-      this.status = 'degraded';
-      this.errorCode = 'CATALOG_CONTRACT_INVALID';
-      return this.project();
-    }
+    if (!validation.valid || (overlay && !overlay.valid)) return this.reject('CATALOG_CONTRACT_INVALID');
+    if (
+      overlay?.catalog.plugins.some((plugin) =>
+        plugin.versions.some((release) => release.contractVersion !== contractOverlay?.contractVersion),
+      )
+    )
+      return this.reject('CATALOG_CONTRACT_INVALID');
 
-    const entries: OfficialPluginCatalogEntry[] = [];
-    for (const plugin of validation.catalog.plugins) {
-      const entry = projectEntry(plugin);
-      if (entry) entries.push(entry);
-    }
-    // Validate the entire snapshot before advancing any trusted release. A temporary
-    // omission does not erase identity history or permit a later rollback.
-    for (const entry of entries) {
-      const error = this.continuityError(entry);
-      if (error) {
-        this.status = 'degraded';
-        this.errorCode = error;
-        return this.project();
-      }
-    }
+    const catalogs = overlay ? [validation.catalog, overlay.catalog] : [validation.catalog];
+    const entries = selectEntries(catalogs, contractOverlay !== undefined);
+    if (!entries) return this.reject('CATALOG_EQUIVOCATION_REJECTED');
+    const emitHistory = contractOverlay && this.stageVersionHistory(catalogs);
+    if (contractOverlay && !emitHistory) return this.reject('CATALOG_EQUIVOCATION_REJECTED');
+    const error = entries.map((entry) => this.continuityError(entry)).find((error) => error !== undefined);
+    if (error) return this.reject(error);
+
+    // Advance release identity and history only after the complete snapshot is accepted.
+    emitHistory?.();
     this.lastGoodEntries = structuredClone(entries);
     for (const entry of this.lastGoodEntries) {
       this.trustedReleases.set(entry.pluginId, entry);
@@ -279,6 +293,37 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
     }
     this.status = 'fresh';
     this.errorCode = undefined;
+    return this.project();
+  }
+
+  private stageVersionHistory(catalogs: readonly PluginCatalog[]) {
+    const versions = new Map<string, CatalogPluginVersion>();
+    const digests = new Map<string, string>();
+    for (const plugin of catalogs.flatMap((catalog) => catalog.plugins)) {
+      for (const release of plugin.versions) {
+        const versionKey = `${plugin.pluginId}\0${release.version.split('+', 1)[0]}`;
+        const digestKey = `${plugin.pluginId}\0${release.artifact.integrity}`;
+        const previous = versions.get(versionKey) ?? this.trustedVersions.get(versionKey);
+        const digestVersion = digests.get(digestKey) ?? this.versionsByDigest.get(digestKey);
+        if (
+          (previous && !isDeepStrictEqual(previous, release)) ||
+          (digestVersion !== undefined && digestVersion !== release.version)
+        ) {
+          return undefined;
+        }
+        versions.set(versionKey, release);
+        digests.set(digestKey, release.version);
+      }
+    }
+    return () => {
+      for (const [key, version] of versions) this.trustedVersions.set(key, structuredClone(version));
+      for (const [key, version] of digests) this.versionsByDigest.set(key, version);
+    };
+  }
+
+  private reject(error: OfficialPluginCatalogRefreshErrorCode): OfficialPluginCatalogSnapshot {
+    this.status = 'degraded';
+    this.errorCode = error;
     return this.project();
   }
 

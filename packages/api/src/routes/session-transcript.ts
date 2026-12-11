@@ -53,8 +53,11 @@ export async function sessionTranscriptRoutes(
     transcriptWriter,
     messageStore,
     turnExecutionStore,
-    profileRepository,
-    memoryCueSourceReader,
+    readProfile,
+    peopleSourceProvider,
+    tasteSourceProvider,
+    cueSourceProvider,
+    readOwnedSeedAvailability,
   } = opts;
 
   const invocationReader = new TranscriptInvocationReader(transcriptReader, transcriptWriter);
@@ -105,8 +108,11 @@ export async function sessionTranscriptRoutes(
     createReadObserver: diagnostics.beginRead,
     ...(messageStore ? { messageStore } : {}),
     ...(transcriptWriter ? { keyedContentDigest: transcriptWriter.keyedContentDigest.bind(transcriptWriter) } : {}),
-    ...(profileRepository ? { profileRepository } : {}),
-    ...(memoryCueSourceReader ? { memoryCueSourceReader } : {}),
+    ...(readProfile ? { readProfile } : {}),
+    peopleSourceProvider,
+    tasteSourceProvider,
+    cueSourceProvider,
+    readOwnedSeedAvailability,
   });
 
   // GET /api/sessions/:sessionId/events — Paginated event read (F98: view modes)

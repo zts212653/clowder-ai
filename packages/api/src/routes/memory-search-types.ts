@@ -1,7 +1,6 @@
-import type { CollectionManifest, IEvidenceStore, SearchOptions } from '../domains/memory/interfaces.js';
-import type { MessageSearchService } from '../domains/memory/MessageSearchService.js';
 import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { createTasteBrowseProvider } from '../domains/plugin/host-surface/memory/taste-browse-provider.js';
+import type { MessageSearchReader } from './memory/message-search-provider.js';
 
 export type MemorySearchType = 'memory' | 'documents' | 'conversations';
 export interface MemorySearchQuery {
@@ -11,15 +10,13 @@ export interface MemorySearchQuery {
   limit: number;
 }
 export interface MemorySearchSources {
-  searchProjectDocuments?: MemoryPluginHost['searchDocuments'];
-  canSearchEmbeddedProjectDocuments?: () => boolean;
-  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'list'>;
-  messageSearchService?: Pick<MessageSearchService, 'search'>;
+  pageDocumentsProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  readLibrary?: ReturnType<typeof import('./memory/library-read-provider.js').libraryReadProvider>;
+  tasteBrowse?: Pick<ReturnType<typeof createTasteBrowseProvider>, 'search'>;
+  messageSearchService?: MessageSearchReader;
 }
 export interface MemorySearchOptions extends MemorySearchSources {
   ownerUserId: string;
-  catalog: { list(): CollectionManifest[] };
-  stores: ReadonlyMap<string, IEvidenceStore>;
 }
 export interface MemorySearchResult {
   id: string;
@@ -42,12 +39,12 @@ export interface MemorySearchGroup {
   hasMore: boolean;
   degraded?: boolean;
 }
-export type SearchExecution = Pick<SearchOptions, 'signal' | 'deadlineAt'>;
+export interface SearchExecution {
+  signal?: AbortSignal;
+  deadlineAt?: number;
+}
 export function checkMemorySearchExecution(execution: SearchExecution) {
   execution.signal?.throwIfAborted();
   if (execution.deadlineAt !== undefined && Date.now() >= execution.deadlineAt)
     throw new DOMException('Search deadline exceeded', 'TimeoutError');
 }
-
-export const isMemoryIndexPath = (path: string) =>
-  /(?:^|\/)(?:private\/taste|taste\/vignettes)(?:\/|$)/.test(path.replaceAll('\\', '/'));

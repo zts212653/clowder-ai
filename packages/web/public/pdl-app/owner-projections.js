@@ -2161,6 +2161,15 @@
       pending = feed.data?.pending ?? [],
       events = recall.events;
     const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
+    const maintenanceCounts = (report) => {
+      const checks = Object.fromEntries((maintenance.data?.checks ?? []).map(({ key, count }) => [key, count]));
+      return {
+        contradictions: checks.contradictions ?? report?.contradictions.unresolved ?? 0,
+        stale: checks.overdue ?? report?.staleReview.overdue ?? 0,
+        unverified: checks.unverified ?? report?.unverified ?? 0,
+        staleAnchors: report?.staleAnchors?.count ?? checks.stale ?? 0,
+      };
+    };
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2313,7 +2322,7 @@
         candidateCount: pending.length,
         collectionCount: collections.length,
         evidence: index.data ?? {},
-        maintenance: maintenance.data?.health ?? maintenance.data ?? {},
+        maintenance: maintenanceCounts(),
         error: libraryError,
         cands: pending.map((c) => {
           const id =
@@ -2441,12 +2450,18 @@
       if (projectionNeeded) projectionNeeded.add('envConfig');
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
-        health = maintenance.data?.health ?? maintenance.data,
-        activeCollections = collections.filter((c) => c.status !== 'archived'),
-        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0);
-      const drift = report?.replayDrift;
-      const getMetric = (value) => (Number.isFinite(value) ? value : '—');
-      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : '—');
+        health = maintenanceCounts(report),
+        hasHealthCounts = !!(maintenance.data?.checks?.length || report || maintenance.data?.health),
+        searchQuality = report?.searchQuality,
+        contentSearches = searchQuality
+          ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
+          : 0,
+        drift = report?.replayDrift,
+        recallStats = toolUsage.data?.recallEventStats,
+        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0),
+        unavailable = '—';
+      const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
+      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : unavailable);
       result.status = {
         healthReport: report,
         healthUnavailable,
@@ -2457,9 +2472,9 @@
           passages: countText(index.data?.passages_count),
           vectors: countText(index.data?.vectors_count),
           relations: countText(index.data?.edges_count),
-          contradictions: countText(health?.contradictions),
-          stale: countText(health?.stale),
-          unverified: countText(health?.unverified),
+          contradictions: countText(hasHealthCounts ? health.contradictions : undefined),
+          stale: countText(hasHealthCounts ? health.stale : undefined),
+          unverified: countText(hasHealthCounts ? health.unverified : undefined),
         },
         readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
         readyUsage:
@@ -2504,25 +2519,23 @@
         passages: stats?.passageVectorsCount,
         vectors: stats?.vectorsCount,
         evidence: index.data,
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
-        distribution: activeCollections.map((c) => ({
-          type: c.name && !activeCollections.some((other) => other !== c && other.name === c.name) ? c.name : c.id,
-          pct: total ? Math.round(((c.docCount ?? 0) / total) * 100) : 0,
-        })),
-        staleAnchors: getMetric(report?.staleAnchors?.count),
+        distribution: collections
+          .filter((c) => c.status !== 'archived')
+          .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
+        staleAnchors: health.staleAnchors,
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate: getMetric(health?.searchHitRate),
-        windowDays: getMetric(health?.windowDays),
-        replayDrift:
-          drift?.available && Number.isFinite(drift.avgSimilarity)
-            ? tc('memoryOwners.health.driftSimilarity', drift.sampleCount, Math.round(drift.avgSimilarity * 100))
-            : drift?.available
-              ? tc('memoryOwners.health.driftSamples', drift.sampleCount)
-              : '—',
-        searches: getMetric(health?.searches),
-        reflections: getMetric(health?.reflections),
+        hitRate:
+          contentSearches > 0 ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches) : unavailable,
+        // recall.tool_usage counts recall events over a rolling 24 hours.
+        windowDays: recallStats ? 1 : null,
+        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
+        replayDrift: drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
+        searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
+        reflections: unavailable,
         flags: flags.data
           ? [
               {

@@ -14,11 +14,11 @@ import Database from 'better-sqlite3';
 import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { PersistedQueueDelivery } from '../../dist/domains/cats/services/agents/invocation/PersistedQueueDelivery.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { createDeliverFn } from '../../dist/infrastructure/scheduler/delivery.js';
 import { GlobalControlStore } from '../../dist/infrastructure/scheduler/GlobalControlStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { templateRegistry } from '../../dist/infrastructure/scheduler/templates/registry.js';
 
@@ -58,7 +58,7 @@ describe('scheduled trigger message passes the canonical ingress fence end-to-en
 
   beforeEach(() => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     globalControlStore = new GlobalControlStore(db);
     store = new DynamicTaskStore(db);

@@ -19,7 +19,14 @@ import {
 import type { InvocationListBoundary } from '../domains/cats/services/session/transcript-index/transcript-invocation-index-types.js';
 import type { TranscriptReadObserver } from '../domains/cats/services/session/transcript-index/transcript-read-observer.js';
 import type { TranscriptReadStage } from '../infrastructure/transcript-read-diagnostics.js';
-import { resolveUserId } from '../utils/request-identity.js';
+import {
+  resolveDirectLocalAuthorizationUserId,
+  resolveSessionUserId,
+  resolveUserId,
+} from '../utils/request-identity.js';
+import { createCueAvailabilityReader } from './memory/cue-source-display-provider.js';
+import { createPersonCueAvailabilityReader } from './memory/people-recall-display-provider.js';
+import { createTasteCueAvailabilityReader } from './memory/taste-cue-display-provider.js';
 import { strictParseTranscriptInteger } from './session-transcript-route-helpers.js';
 import type { ReadableSession, SessionTranscriptRouteOptions } from './session-transcript-route-types.js';
 import { withTranscriptReadSignal } from './transcript-read-cancellation.js';
@@ -49,8 +56,11 @@ interface InvocationTrajectoryRouteDependencies {
   createReadObserver?: (requestId: string, stage: TranscriptReadStage) => TranscriptReadObserver | undefined;
   messageStore?: SessionTranscriptRouteOptions['messageStore'];
   keyedContentDigest?: (value: string) => Promise<string>;
-  profileRepository?: SessionTranscriptRouteOptions['profileRepository'];
-  memoryCueSourceReader?: SessionTranscriptRouteOptions['memoryCueSourceReader'];
+  readProfile?: SessionTranscriptRouteOptions['readProfile'];
+  peopleSourceProvider?: SessionTranscriptRouteOptions['peopleSourceProvider'];
+  tasteSourceProvider?: SessionTranscriptRouteOptions['tasteSourceProvider'];
+  cueSourceProvider?: SessionTranscriptRouteOptions['cueSourceProvider'];
+  readOwnedSeedAvailability?: SessionTranscriptRouteOptions['readOwnedSeedAvailability'];
 }
 
 export function registerInvocationTrajectoryRoutes(
@@ -154,16 +164,54 @@ export function registerInvocationTrajectoryRoutes(
       let generations = hidden;
       if (request.query.reveal === 'exact') {
         const sourceRefs = hidden.flatMap(({ envelope }) => envelope.channels.flatMap((channel) => channel.sourceRefs));
-        const states = await resolveRequestGenerationSourceStates(sourceRefs, {
-          userId,
-          threadId: result.body.threadId,
-          invocationId: request.params.invocationId,
-          catId: (sessions[0] as ReadableSession).catId,
-          ...(dependencies.messageStore ? { messageStore: dependencies.messageStore } : {}),
-          threadStore,
-          ...(dependencies.keyedContentDigest ? { keyedContentDigest: dependencies.keyedContentDigest } : {}),
-          ...(dependencies.profileRepository ? { profileRepository: dependencies.profileRepository } : {}),
-          ...(dependencies.memoryCueSourceReader ? { memoryCueSourceReader: dependencies.memoryCueSourceReader } : {}),
+        const states = await withTranscriptReadSignal(request, reply, (signal) => {
+          const threadId = result.body.threadId;
+          const invocationId = request.params.invocationId;
+          const catId = (sessions[0] as ReadableSession).catId;
+          const scope = { ownerUserId: userId, threadId, invocationId };
+          const privateOwner =
+            resolveSessionUserId(request) === userId || resolveDirectLocalAuthorizationUserId(request) === userId;
+          const readOwnedSeed = dependencies.readOwnedSeedAvailability;
+          const cueAvailability = (target: Parameters<typeof createCueAvailabilityReader>[4]) =>
+            createCueAvailabilityReader(dependencies.cueSourceProvider, request, scope, signal, target);
+          return resolveRequestGenerationSourceStates(sourceRefs, {
+            userId,
+            threadId,
+            invocationId,
+            catId,
+            messageStore: dependencies.messageStore,
+            threadStore,
+            keyedContentDigest: dependencies.keyedContentDigest,
+            readProfile: dependencies.readProfile,
+            readPersonCueAvailability: createPersonCueAvailabilityReader(
+              dependencies.peopleSourceProvider,
+              request,
+              { ownerUserId: userId, threadId, invocationId },
+              signal,
+            ),
+            readEventCueAvailability: cueAvailability({ family: 'event' }),
+            readProfileCueAvailability: cueAvailability({ family: 'profile' }),
+            readEvidenceCueAvailability: cueAvailability({ family: 'evidence' }),
+            readMatterCueAvailability: cueAvailability({ family: 'matter', consumerCatId: catId }),
+            readThreadOverviewCueAvailability: cueAvailability({ family: 'thread_overview', consumerCatId: catId }),
+            readOwnedSeedCueAvailability: readOwnedSeed
+              ? async ({ anchor, revision }) => {
+                  if (!privateOwner) return { status: 'not_available', invalidationReason: 'scope_revoked' };
+                  signal.throwIfAborted();
+                  request.assertSessionCurrent?.();
+                  const result = await readOwnedSeed({ ownerUserId: userId, consumerCatId: catId, anchor, revision });
+                  signal.throwIfAborted();
+                  request.assertSessionCurrent?.();
+                  return result;
+                }
+              : undefined,
+            readTasteCueAvailability: createTasteCueAvailabilityReader(
+              dependencies.tasteSourceProvider,
+              request,
+              { ownerUserId: userId, threadId, invocationId },
+              signal,
+            ),
+          });
         });
         generations = projectRequestGenerations(
           events,

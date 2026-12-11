@@ -783,32 +783,27 @@ describe('Thread API', () => {
     assert.deepEqual((await threadStore.get(thread.id)).preferredCats, ['codex-sol']);
   });
 
-  it('PATCH /api/threads/:id returns the renamed title without waiting for the evidence index', async () => {
+  it('PATCH /api/threads/:id queues an exact owner title observation without requiring immediate indexing', async () => {
     const { threadsRoutes } = await import('../dist/routes/threads.js');
     const calls = [];
-    const indexBuilder = {
-      markThreadDirty(threadId) {
-        calls.push(['mark', threadId]);
-      },
-      async flushDirtyThreads() {
-        calls.push(['flush']);
-        return 1;
-      },
+    const observeThreadIndex = async (input) => {
+      calls.push(input);
     };
     const isolated = Fastify();
-    await isolated.register(threadsRoutes, { threadStore, indexBuilder });
+    await isolated.register(threadsRoutes, { threadStore, observeThreadIndex });
     await isolated.ready();
 
     const thread = threadStore.create('alice', 'Old Indexed Title');
     const res = await isolated.inject({
       method: 'PATCH',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
       payload: { title: 'New Indexed Title' },
     });
 
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().title, 'New Indexed Title');
-    assert.deepEqual(calls, [['mark', thread.id]]);
+    assert.deepEqual(calls, [{ threadId: thread.id, userId: 'alice' }]);
 
     await isolated.close();
   });

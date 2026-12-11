@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { WaitTerminationService } from '../dist/domains/ball-custody/WaitTerminationService.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
 
 const noManagedWake = {
@@ -77,7 +77,7 @@ async function registerScheduleRoutesForTest(app, db, options, ownerUserId = 'ow
 
 test('an applied user cancel fences a due one-shot while durable commit is in flight', async () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const dynamicTaskStore = new DynamicTaskStore(db);
   const ledger = new RunLedger(db);
   const waitId = 'hold-ball-cancel-wins';
@@ -144,7 +144,7 @@ test('an applied user cancel fences a due one-shot while durable commit is in fl
 
 test('a failed durable commit releases the fence and re-arms a timer that became due', async () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const dynamicTaskStore = new DynamicTaskStore(db);
   const ledger = new RunLedger(db);
   const waitId = 'hold-ball-cancel-rollback';
@@ -207,7 +207,7 @@ test('a failed durable commit releases the fence and re-arms a timer that became
 
 test('the real schedule trigger route cannot enter a one-shot while user cancellation is committing', async () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const dynamicTaskStore = new DynamicTaskStore(db);
   const ledger = new RunLedger(db);
   const waitId = 'hold-ball-manual-trigger-race';

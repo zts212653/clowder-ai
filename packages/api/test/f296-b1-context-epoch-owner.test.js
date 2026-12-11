@@ -85,6 +85,34 @@ function priorState(overrides = {}) {
   };
 }
 
+test('lifecycle context entry uses only provider-proven fresh, replacement and pending compaction', async () => {
+  const { projectLifecycleContextEntry } = await import(
+    '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-trigger.js'
+  );
+  const owner = new ContextEpochOwner(new InMemoryContextEpochStore());
+  const resolve = (value) => owner.resolve({ ...SCOPE, disposition: value });
+  const first = await resolve(disposition('fresh', { runtimeSessionId: 'r1' }));
+  assert.equal(projectLifecycleContextEntry(SCOPE, first), 'scope_first_seen');
+  assert.equal(projectLifecycleContextEntry({ ...SCOPE, threadId: 'another' }, first), undefined);
+  assert.equal(projectLifecycleContextEntry(SCOPE, { ...first, boundRuntimeSessionId: 'different' }), undefined);
+
+  const fabricated = await resolve(disposition('fresh', { reason: 'carrier_forces_fresh', runtimeSessionId: 'r2' }));
+  assert.equal(projectLifecycleContextEntry(SCOPE, fabricated), undefined);
+  const replaced = await resolve(disposition('replaced', { previousRuntimeSessionId: 'r2', runtimeSessionId: 'r3' }));
+  assert.equal(projectLifecycleContextEntry(SCOPE, replaced), 'replaced');
+  const resumed = () => resolve(disposition('resumed', { runtimeSessionId: 'r3' }));
+  assert.equal(projectLifecycleContextEntry(SCOPE, await resumed()), undefined);
+  await owner.observeCompaction({
+    ...SCOPE,
+    event: { eventId: 'compaction-1', evidenceRef: 'provider-1', runtimeSessionId: 'r3' },
+  });
+  const compacted = await resumed();
+  assert.equal(projectLifecycleContextEntry(SCOPE, compacted), 'context_compacted');
+  assert.equal(projectLifecycleContextEntry(SCOPE, { ...compacted, consumedCompactionEventIds: [] }), undefined);
+  await owner.confirmColdConsumed({ ...SCOPE, contextEpoch: compacted.contextEpoch });
+  assert.equal(projectLifecycleContextEntry(SCOPE, await resumed()), undefined);
+});
+
 describe('F296 B1: epoch transition table (pure)', () => {
   test('scope first appearance → epoch=1, cold', () => {
     const result = applyContinuityToEpoch({

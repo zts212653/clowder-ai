@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { projectCompanionDecisions } from '../../src/routes/companion-decision-projection.js';
 import { registerCompanionWorkReadRoutes } from '../../src/routes/companion-work-read.js';
@@ -112,68 +113,99 @@ test('successful legacy sources without exhaustive coverage cannot certify a tot
   assert.equal(result.sources.approvals.exhaustiveness, 'unknown');
 });
 
-test('real F260 source reads all pending proposals before unified paging', async (t) => {
-  const { InMemoryEntityProposalStore } = await import(
-    '../../src/domains/approval-hub/stores/ports/IEntityProposalStore.js'
+test('plugin approval source preserves all pending proposals before unified paging', async (t) => {
+  const { emptyCollectiveSource } = await import('./informational-original-card.fixture.js');
+  const { createMemoryApprovalAdapter } = await import(
+    '../../src/domains/approval-hub/adapters/memory-approval-adapter.js'
   );
-  const { F260ApprovalAdapter } = await import('../../src/domains/approval-hub/adapters/F260ApprovalAdapter.js');
   const { approvalHubRoutes } = await import('../../src/routes/approval-hub-routes.js');
   const { readCompanionDecisionProjection } = await import('../../src/routes/companion-decision-read-service.js');
   const { createTestApprovalRegistry } = await import('../approval-hub/helpers.js');
-  const { ApprovalIngress } = await import('../../src/domains/approval-hub/ApprovalIngress.js');
-  const { MessageStore } = await import('../../src/domains/cats/services/stores/ports/MessageStore.js');
+  const { buildApprovalCardBlock } = await import('../../src/domains/approval-hub/buildApprovalCardBlock.js');
   const { buildEntityProposalCardBlock } = await import('../../src/routes/entity-proposal-card-block.js');
+  const { MessageStore } = await import('../../src/domains/cats/services/stores/ports/MessageStore.js');
+  const { resolution: _resolution, materialization: _materialization, ...record } = approval('fixture', 'F260');
   const messages = new MessageStore();
-  const ingress = new ApprovalIngress({
-    messageStore: messages,
-    socketManager: { broadcastToRoom() {}, emitToUser() {} },
+  const threadId = 'source-thread';
+  const origin = messages.append({
+    from: { kind: 'user', userId: 'owner' },
+    userId: 'owner',
+    threadId,
+    content: 'Source fixture',
+    timestamp: 10,
   });
-  const store = new InMemoryEntityProposalStore();
-  for (let index = 0; index < 125; index++) {
-    const p = store.create({
+  const records = Array.from({ length: 125 }, (_, index) => {
+    const proposalId = `proposal-${index}`;
+    const detail = {
       entityId: `concept:${index}`,
-      entityType: 'concept',
+      entityType: 'concept' as const,
       canonicalName: `Concept ${index}`,
-      aliases: [],
-      stance: 'endorsed',
-      visibilityScope: 'workspace',
-      provenance: [],
       rationale: 'pending',
-      sourceThreadId: 'source-thread',
-      sourceCatId: 'codex61-sol',
-      ownerUserId: 'owner',
-    });
-    await ingress.publish(
-      {
-        canonicalProposalId: p.proposalId,
-        producerId: 'F260',
-        ownerUserId: 'owner',
-        requesterCatId: 'codex61-sol',
-        cardThreadId: 'source-thread',
-        originRef: {
-          kind: 'event',
-          threadId: 'source-thread',
-          anchor: `proposal:${p.proposalId}`,
-          summary: 'Entity proposal',
-        },
-        cardBlock: buildEntityProposalCardBlock(p),
-        cardContent: 'Entity proposal',
-        createdAt: p.createdAt,
-      },
-      store,
+      aliases: [],
+      stance: 'endorsed' as const,
+    };
+    const block = buildApprovalCardBlock(
+      { producerId: 'F260', canonicalProposalId: proposalId },
+      buildEntityProposalCardBlock({ ...detail, proposalId, sourceCatId: record.requesterCatId }),
     );
-  }
+    const card = messages.append({
+      from: { kind: 'agent', catId: createCatId(record.requesterCatId) },
+      userId: 'owner',
+      threadId,
+      content: 'Original Entity proposal',
+      timestamp: index + 20,
+      extra: { rich: { v: 1, blocks: [block] } },
+    });
+    return {
+      ...record,
+      proposalId,
+      status: 'pending',
+      detail,
+      navigation: {
+        state: 'anchored',
+        originRef: { kind: 'message', threadId, messageId: origin.id },
+        approvalCardRef: { threadId, messageId: card.id },
+      },
+    };
+  });
+  const adapter = createMemoryApprovalAdapter('F260', {
+    isReady: () => true,
+    async attempt(command, caller) {
+      assert.deepEqual(command, { operation: 'approvals.read', input: { kind: 'pending', featureId: 'F260' } });
+      assert.equal(caller.userId, 'owner');
+      return { status: 'returned', value: { records } };
+    },
+  });
   const app = Fastify();
   t.after(() => app.close());
-  await app.register(approvalHubRoutes, {
-    registry: await createTestApprovalRegistry([new F260ApprovalAdapter(store)]),
-  });
+  await app.register(approvalHubRoutes, { registry: await createTestApprovalRegistry([adapter]) });
   app.get('/api/entrusted-work/needs-me', async () => ({ ownerReads: [], coverage: { state: 'complete' } }));
-  const page = await readCompanionDecisionProjection(app, 'owner', { offset: 100, limit: 20 }, messages);
-  assert.equal(page.totalCount, 125);
+  assert.equal((await adapter.listPending('owner')).length, 125);
+  const page = await readCompanionDecisionProjection(
+    app,
+    'owner',
+    { offset: 100, limit: 20 },
+    messages,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    emptyCollectiveSource,
+  );
+  assert.equal(page.totalCount, 125, JSON.stringify({ sources: page.sources, consistency: page.consistency }));
   assert.equal(page.items.length, 20);
   assert.equal(page.page.hasMore, true);
-  const end = await readCompanionDecisionProjection(app, 'owner', { offset: 120, limit: 20 }, messages);
+  const end = await readCompanionDecisionProjection(
+    app,
+    'owner',
+    { offset: 120, limit: 20 },
+    messages,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    emptyCollectiveSource,
+  );
   assert.equal(end.items.length, 5);
   assert.equal(end.page.hasMore, false);
 });

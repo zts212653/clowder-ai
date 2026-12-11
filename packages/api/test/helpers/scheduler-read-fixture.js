@@ -12,6 +12,7 @@ import { reportAlphaFailures } from '../../dist/infrastructure/scheduler/templat
 import { notifyAlphaRepair } from '../../dist/infrastructure/scheduler/templates/alpha-repair-notification.js';
 import { reminderTemplate } from '../../dist/infrastructure/scheduler/templates/reminder.js';
 import { callbacksRoutes } from '../../dist/routes/callbacks.js';
+import { createMessageSearchPluginProvider } from '../../dist/routes/memory/message-search-provider.js';
 import { fixture as alphaFixture } from './alpha-browser-template-fixture.js';
 
 export const OWNER = 'scheduler-read-owner';
@@ -42,28 +43,58 @@ export async function schedulerReadFixture(t) {
     timestamp: Date.now() - 1000,
   });
   let duringSearch = () => {};
-  const evidenceStore = {
-    search: async () => [],
-    getByAnchor: async () => null,
-    readMessagePassageState: () => ({ current: true, suppressThreadTitle: false }),
-    searchMessagePassages: async () => {
-      stats.reads++;
-      await duringSearch();
-      return {
-        passages: [
-          {
-            docAnchor: `thread-${thread.id}`,
-            passageId: `msg-${answer.id}`,
-            threadId: thread.id,
-            messageId: answer.id,
-            content: answer.content,
-            match: 'lexical',
+  const messageSearchService = createMessageSearchPluginProvider(
+    {
+      async attempt({ operation, input }, caller) {
+        assert.equal(operation, 'search.messages');
+        stats.reads++;
+        await duringSearch();
+        const results =
+          answer.id === caller.originTriggerMessageId
+            ? []
+            : [
+                {
+                  threadId: thread.id,
+                  messageId: answer.id,
+                  threadTitle: 'Scheduler source',
+                  speaker: 'user',
+                  timestamp: answer.timestamp,
+                  timelineOrderAt: answer.timestamp,
+                  contentRevision: 'r1',
+                  snippet: { text: answer.content, start: 0, end: answer.content.length, source: 'body' },
+                  highlights: [],
+                  match: 'lexical',
+                  publiclyQuotable: true,
+                },
+              ];
+        return {
+          status: 'returned',
+          value: {
+            searchId: 'scheduler-read-fixture',
+            query: input.query,
+            results,
+            meta: {
+              scope: input.threadId ? 'thread' : 'global',
+              threadId: input.threadId,
+              sort: input.sort,
+              requestedMode: input.mode,
+              effectiveMode: 'lexical',
+              degraded: false,
+              partial: true,
+              hasMore: false,
+              candidateLimit: 2000,
+              semanticCandidatesLimited: false,
+              sourceCoverage: 'unknown',
+              freshness: 'unknown',
+              resultKind: 'sources',
+              response: { budgetChars: 24000, serializedChars: 0, truncated: false, continuation: 'unavailable' },
+            },
           },
-        ],
-        meta: { effectiveMode: 'lexical', candidateLimit: 2000, truncated: false, freshness: 'unknown' },
-      };
+        };
+      },
     },
-  };
+    { threadStore: threads, messageStore: messages },
+  );
   const app = Fastify();
   t.after(() => app.close());
   await app.register(callbacksRoutes, {
@@ -71,7 +102,7 @@ export async function schedulerReadFixture(t) {
     messageStore: messages,
     threadStore: threads,
     invocationQueue: queue,
-    evidenceStore,
+    messageSearchService,
     queueProcessor: {
       adoptExposedQueuedEntries: async () => {
         stats.adoptions++;
@@ -79,7 +110,6 @@ export async function schedulerReadFixture(t) {
       },
     },
     socketManager: { broadcastAgentMessage() {}, getMessages: () => [] },
-    reflectionService: { reflect: async () => '' },
     markerQueue: { submit: async () => ({}), list: async () => [], transition: async () => {} },
   });
   async function auth(source, user = OWNER, cat = CAT) {

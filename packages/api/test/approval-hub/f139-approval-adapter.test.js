@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Database from 'better-sqlite3';
 import { F139ApprovalAdapter } from '../../dist/domains/approval-hub/adapters/F139ApprovalAdapter.js';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { ScheduleMutationProposalStore } from '../../dist/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 const CREATED_AT = Date.parse('2026-07-23T12:00:00.000Z');
 
@@ -36,7 +36,7 @@ function proposal(overrides = {}) {
 
 function setup() {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new ScheduleMutationProposalStore(db);
   return { db, store, adapter: new F139ApprovalAdapter(store) };
 }

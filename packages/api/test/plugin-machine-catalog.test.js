@@ -6,6 +6,8 @@ import {
   MachineOfficialPluginCatalog,
   OfficialPluginManagerCatalogAdapter,
 } from '../dist/domains/plugin/index.js';
+import { createHostOfficialPluginCatalog } from '../dist/domains/plugin/manager/host-official-catalog.js';
+import { OFFICIAL_BUNDLED_MANIFESTS } from '../dist/domains/plugin/official-catalog.js';
 
 const digest = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
 
@@ -471,4 +473,126 @@ test('continuity retains historical digest bindings across upgrades and temporar
   assert.equal((await provider.snapshot()).status, 'fresh');
   raw = releaseCatalog('1.0.0', 1);
   assert.equal((await provider.snapshot()).errorCode, 'CATALOG_ROLLBACK_REJECTED');
+});
+
+function memoryCatalog(version, contractVersion, fill) {
+  const plugin = rawCatalog().plugins[0];
+  plugin.pluginId = 'official.memory';
+  plugin.name = 'Memory';
+  plugin.keywords = ['memory'];
+  const release = plugin.versions[0];
+  release.version = version;
+  release.contractVersion = contractVersion;
+  release.artifact.packageName = '@clowder-ai/memory-plugin';
+  release.artifact.version = version;
+  release.artifact.tarballUrl = `https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-${version}.tgz`;
+  release.artifact.integrity = `sha512-${Buffer.alloc(64, fill).toString('base64')}`;
+  release.artifact.provenance.sourceDirectory = 'packages/memory-plugin';
+  return { schemaVersion: '1', plugins: [plugin] };
+}
+
+test('selects the compatible overlay release without changing the base view or unrelated plugins', async () => {
+  const base = rawCatalog();
+  base.plugins.push(...memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4).plugins);
+  const before = structuredClone(base);
+  const oldProvider = createHostOfficialPluginCatalog(async () => base);
+  const oldView = await oldProvider.snapshot();
+  assert.equal(oldView.status, 'fresh');
+  assert.equal(oldView.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.44');
+
+  const overlay = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  const provider = createHostOfficialPluginCatalog(
+    async () => base,
+    undefined,
+    undefined,
+    async () => overlay,
+  );
+  const snapshot = await new OfficialPluginManagerCatalogAdapter(provider, OFFICIAL_BUNDLED_MANIFESTS).snapshot();
+  assert.equal(snapshot.status, 'fresh');
+  const memory = snapshot.candidates.find(({ pluginId }) => pluginId === 'official.memory');
+  assert.equal(memory?.version, '0.1.0-candidate.64');
+  assert.equal(memory?.packageDigest, overlay.plugins[0].versions[0].artifact.integrity);
+  assert.equal(memory?.updateRequiresValidation, true);
+  assert.deepEqual(
+    (await provider.snapshot()).entries.filter(({ pluginId }) => pluginId !== 'official.memory'),
+    oldView.entries.filter(({ pluginId }) => pluginId !== 'official.memory'),
+  );
+  assert.deepEqual(base, before);
+});
+
+test('a missing or altered contract overlay preserves the last jointly accepted snapshot', async () => {
+  const base = memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4);
+  const release = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  let overlay;
+  const provider = createHostOfficialPluginCatalog(
+    async () => base,
+    undefined,
+    undefined,
+    async () => {
+      if (!overlay) throw new Error('overlay is unavailable');
+      return overlay;
+    },
+  );
+  const cold = await provider.snapshot();
+  assert.equal(cold.status, 'degraded');
+  assert.equal(cold.errorCode, 'CATALOG_FETCH_FAILED');
+  assert.equal(
+    cold.entries.some(({ pluginId }) => pluginId === 'official.memory'),
+    false,
+  );
+
+  overlay = release;
+  const accepted = await provider.snapshot();
+  assert.equal(accepted.status, 'fresh');
+  assert.equal(accepted.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.64');
+
+  for (const [incoming, errorCode] of [
+    [undefined, 'CATALOG_FETCH_FAILED'],
+    [{ schemaVersion: '2', plugins: [] }, 'CATALOG_CONTRACT_INVALID'],
+    [memoryCatalog('0.1.0-candidate.65', '0.4.0-candidate.4', 7), 'CATALOG_CONTRACT_INVALID'],
+    [memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 7), 'CATALOG_EQUIVOCATION_REJECTED'],
+    [{ schemaVersion: '1', plugins: [] }, 'CATALOG_ROLLBACK_REJECTED'],
+  ]) {
+    overlay = incoming;
+    const declined = await provider.snapshot();
+    assert.equal(declined.status, 'degraded');
+    assert.equal(declined.errorCode, errorCode);
+    assert.deepEqual(declined.entries, accepted.entries);
+  }
+
+  const higher = memoryCatalog('0.1.0-candidate.65', '0.4.0-candidate.3', 7);
+  const rewritten = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 8);
+  overlay = structuredClone(higher);
+  overlay.plugins[0].versions.push(...rewritten.plugins[0].versions);
+  const tamperedHistory = await provider.snapshot();
+  assert.equal(tamperedHistory.errorCode, 'CATALOG_EQUIVOCATION_REJECTED');
+  assert.deepEqual(tamperedHistory.entries, accepted.entries);
+
+  overlay = higher;
+  assert.equal(
+    (await provider.snapshot()).entries.find(({ pluginId }) => pluginId === 'official.memory')?.version,
+    '0.1.0-candidate.65',
+  );
+});
+
+test('loads the canonical catalog and the built-in contract path together', { timeout: 2_000 }, async (t) => {
+  const baseUrl = 'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/';
+  const base = memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4);
+  const overlay = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  const urls = [];
+  const ready = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = String(input);
+    urls.push(url);
+    assert.equal(options.redirect, 'error');
+    if (urls.length === 2) ready.resolve();
+    await ready.promise;
+    const catalog = url.endsWith('/catalog.json') ? base : overlay;
+    return new Response(JSON.stringify(catalog), { headers: { 'content-type': 'application/json' } });
+  });
+
+  const snapshot = await createHostOfficialPluginCatalog(undefined, async () => ({})).snapshot();
+  assert.deepEqual(urls, [`${baseUrl}catalog.json`, `${baseUrl}host-contracts/0.4.0-candidate.3.json`]);
+  assert.equal(snapshot.status, 'fresh');
+  assert.equal(snapshot.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.64');
 });

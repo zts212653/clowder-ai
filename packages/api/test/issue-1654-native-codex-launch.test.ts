@@ -7,7 +7,12 @@ import { type TestContext, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveCatRuntimeAccount } from '../src/config/cat-runtime-account.js';
 import { createWin32PrivateDirectory } from '../src/config/win32-fs-security.js';
-import { resolveCurationBinding } from '../src/domains/memory/curation-provider.js';
+import { AgentRegistry } from '../src/domains/cats/services/agents/registry/AgentRegistry.js';
+import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
+import { createScheduledCodexBackgroundProvider } from '../src/domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import { installSyntheticCodex, nativeId } from './helpers/synthetic-native-codex-1654.js';
 
@@ -74,7 +79,7 @@ test('all native readers bypass an unrelated app default while explicit bindings
 });
 
 for (const accountRef of [undefined, '   ', 'curator-api']) {
-  test(`curation respects native CLI authority with ${accountRef === 'curator-api' ? 'an explicit account' : 'no explicit account'}`, (t) => {
+  test(`curation respects native CLI authority with ${accountRef === 'curator-api' ? 'an explicit account' : 'no explicit account'}`, async (t) => {
     const f = fixture(t, accountRef);
     mkdirSync(join(f.root, '.cat-cafe'));
     writeFileSync(
@@ -93,7 +98,46 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
       join(f.root, '.cat-cafe', 'credentials.json'),
       JSON.stringify({ codex: { apiKey: 'unrelated-key' }, 'curator-api': { apiKey: 'selected-key' } }),
     );
-    const { options } = resolveCurationBinding(f.root, f.id);
+    const agents = new AgentRegistry();
+    const member = new RegisteredSessionAgentService({
+      catId: f.id,
+      ref: { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' },
+      registry: new SessionImplementationRegistry(),
+    });
+    let options: AgentServiceOptions | undefined;
+    t.mock.method(member, 'forInvocation', () => ({
+      memoryCuration: true,
+      windowsProviderHosts: true,
+      async *invoke(_prompt: string, input?: AgentServiceOptions) {
+        options = input;
+        yield { type: 'text', catId: f.id, content: 'Read-only fixture', timestamp: Date.now() };
+        yield { type: 'done', catId: f.id, timestamp: Date.now() };
+      },
+    }));
+    agents.register(f.id, member);
+    const provider = createScheduledCodexBackgroundProvider({
+      projectRoot: f.root,
+      agents,
+      auditThreadId: () => 'audit-thread',
+      executions: new InMemoryTurnExecutionStore(),
+      async createJob({ execution }) {
+        return {
+          execution,
+          async take() {
+            throw new Error('Fixture must not launch a process');
+          },
+          async close() {
+            return true;
+          },
+          clearEvidence() {},
+        };
+      },
+    });
+    const result = await provider
+      .resolve('fixture-owner', { catId: f.id, threadId: 'original-thread' }, async () => {})
+      .run({ prompt: 'Isolated source', instructions: 'Read only' }, t.signal);
+    assert.equal(result.success, true);
+    assert.ok(options);
     if (accountRef === 'curator-api') {
       assert.equal(options.callbackEnv?.CODEX_AUTH_MODE, 'api_key');
       assert.equal(options.callbackEnv?.OPENAI_API_KEY, 'selected-key');

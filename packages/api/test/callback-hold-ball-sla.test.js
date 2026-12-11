@@ -7,9 +7,9 @@ import { HoldQuotaStore } from '../dist/domains/ball-custody/hold-quota-store.js
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { reminderTemplate } from '../dist/infrastructure/scheduler/templates/reminder.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
@@ -23,7 +23,7 @@ const DELAY = 5_000;
 async function fixture(t, rejectStatus = false) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW });
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new DynamicTaskStore(db);
   const ledger = new RunLedger(db);
   const quota = new HoldQuotaStore({ dbPath: ':memory:' });

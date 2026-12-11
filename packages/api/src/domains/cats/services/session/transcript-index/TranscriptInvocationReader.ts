@@ -46,6 +46,7 @@ export class TranscriptInvocationReader {
   constructor(
     private readonly reader: TranscriptReader,
     private readonly writer?: TranscriptWriter,
+    private readonly ephemeralIndex?: true,
   ) {}
 
   private async read(
@@ -118,7 +119,11 @@ export class TranscriptInvocationReader {
             moduleUrl: new URL(import.meta.url),
             exportName: 'readInvocationIndexInWorker',
             isolation: 'process',
-            input: { sessions: inputs, query } satisfies InvocationIndexRequest,
+            input: {
+              sessions: inputs,
+              query,
+              ...(this.ephemeralIndex ? { ephemeralIndex: true } : {}),
+            } satisfies InvocationIndexRequest,
             ...(signal ? { signal } : {}),
             timeoutMs: 120_000,
             ...(observer ? { onTiming: observer.onWorkerTiming } : {}),
@@ -287,6 +292,8 @@ export class TranscriptInvocationReader {
         session.catId,
         page.cursor === undefined ? undefined : { eventNo: page.cursor },
         page.limit,
+        signal,
+        this.ephemeralIndex,
       );
     }
     const { result, snapshots } = await this.read([session], { kind: 'events', ...page }, signal);

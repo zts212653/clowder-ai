@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { rankToMatchRank } from '../dist/domains/memory/f163-types.js';
+import { rankToMatchRank } from '../dist/routes/evidence-helpers.js';
 
 describe('rankToMatchRank (F263)', () => {
   it('rank 0 (first result) is high', () => {
