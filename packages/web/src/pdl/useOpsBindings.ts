@@ -395,19 +395,9 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
     }
     if (
       name === 'refresh' &&
-      [
-        'ops',
-        'quota',
-        'usage',
-        'toolLog',
-        'obs',
-        'health',
-        'auth',
-        'runtime',
-        'gov',
-        'brake',
-        'rescue',
-      ].includes(args.k)
+      ['ops', 'quota', 'usage', 'toolLog', 'obs', 'health', 'auth', 'runtime', 'gov', 'brake', 'rescue'].includes(
+        args.k,
+      )
     ) {
       if (args.k === 'quota') {
         const warnings = await refreshAccountQuotaPools(
