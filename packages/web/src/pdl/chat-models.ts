@@ -1134,13 +1134,23 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       };
     }),
   ];
+  // The first-message admission keeps `creationStarted` on its persisted intent after the thread exists, so a refused
+  // first send (409) used to leave `optionsLocked` true for good, including after a reload. What actually locks the
+  // composer is the admission being busy, not the history of that intent: once creating/sending settles the input is
+  // usable again and the stable idempotency key makes the retry safe.
+  const admissionBusy = () =>
+    input?.admission?.homeState
+      ? !!input.admission.homeState.busy ||
+        input.admission.homeState.state === 'creating' ||
+        input.admission.homeState.state === 'sending'
+      : !!input?.admission?.optionsLocked;
   const locked = () =>
     !!data.readonly ||
     !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || admissionBusy()));
   const reply = () =>
     data.reply
       ? {
