@@ -31,6 +31,16 @@ test('reads the precise PR base and frozen comparison, accepting a fork head wit
     assert.equal(data.target.repoFullName, 'owner/repo');
     assert.equal(data.target.prNumber, 7);
     assert.deepEqual(data.comparison, { baseSha, headSha, mergeBaseSha });
+    assert.deepEqual(data.pullRequest, {
+      state: 'OPEN',
+      isDraft: true,
+      headSha,
+      baseRef: 'next',
+      headRef: 'feature',
+      additions: 3,
+      deletions: 1,
+      url: 'https://github.com/owner/repo/pull/7',
+    });
     assert.equal(data.completeness, 'complete');
     assert.match(data.diff, /\+pull-request/);
     assert.equal(data.changedFiles[0].path, 'src/main.ts');
@@ -205,5 +215,22 @@ test('retains a truncated hunk as unavailable patch rather than claiming a compl
     assert.equal(response.json().diff, '');
   } finally {
     await f.close();
+  }
+});
+
+test('distinguishes a merged PR from one that closed without a merge', async () => {
+  for (const [merged, state] of [
+    [true, 'MERGED'],
+    [false, 'CLOSED'],
+  ] as const) {
+    const f = await fixture({ pull: { ...metadata(), state: 'closed', draft: false, merged } });
+    try {
+      const response = await f.read();
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().pullRequest.state, state);
+      assert.equal(response.json().pullRequest.isDraft, false);
+    } finally {
+      await f.close();
+    }
   }
 });

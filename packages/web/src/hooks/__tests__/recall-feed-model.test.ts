@@ -1,6 +1,8 @@
+import { formatRecallMeta } from '@cat-cafe/shared';
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/stores/chat-types';
 import { deduplicateRecallEvents, groupRecallEvents, recallEventResultLabel } from '../recall-feed-model';
+import { filterRecallEvents } from '../recall-tool-events';
 import type { RecallEvent } from '../recall-types';
 
 const event = (extra: Partial<RecallEvent> = {}): RecallEvent => ({
@@ -100,4 +102,37 @@ describe('F321 reply attribution', () => {
   it('does not replace recorded failure with a zero or stale count', () => {
     expect(recallEventResultLabel(event({ resultStatus: 'error', resultCount: 12 }))).toBe('检索失败');
   });
+});
+
+it('recovers fenced structured Recall results from a correlated tool result with an appended metadata block', () => {
+  const recalls = filterRecallEvents([
+    {
+      id: 'call',
+      type: 'tool_use',
+      label: 'sonnet → search_evidence',
+      timestamp: 1,
+      toolUseId: 'use-one',
+      detail: '{"query":"work"}',
+    },
+    {
+      id: 'result',
+      type: 'tool_result',
+      label: 'sonnet ← search_evidence',
+      timestamp: 2,
+      toolUseId: 'use-one',
+      detail:
+        '```json\n' +
+        JSON.stringify({ structuredContent: { results: [{ title: 'Work note', anchor: 'work-anchor' }] } }) +
+        '\n```',
+      resultMeta: formatRecallMeta({ resultStatus: 'parser_miss' }),
+    },
+  ]);
+  expect(recalls).toMatchObject([
+    {
+      query: 'work',
+      resultCount: 1,
+      resultStatus: 'counted',
+      results: [{ title: 'Work note', anchor: 'work-anchor' }],
+    },
+  ]);
 });

@@ -347,13 +347,31 @@ function reviewsModels() {
       w.type === 'video' && w.work
         ? workCoverVM({ contentRef: w.work.contentRef, ownerRevision: w.work.ownerRevision })
         : null;
+    const thumb = w.type === 'image' ? w.sourceFacts.mediaUrl : cover?.image ? api.file(cover.image.url) : '';
+    const ext = w.name.split('.').at(-1)?.toLowerCase();
+    const micro =
+      w.type === 'pr'
+        ? { label: 'PR', detail: w.ref }
+        : ext === 'md' || ext === 'mdx'
+          ? { label: 'MD', detail: w.name }
+          : ext === 'ppt' || ext === 'pptx'
+            ? { label: 'PPT', detail: w.name }
+            : ext === 'doc' || ext === 'docx' || ext === 'pdf'
+              ? { label: ext === 'pdf' ? 'PDF' : 'DOC', detail: w.name }
+              : null;
+    const pastedImage = w.type === 'image' && /^(图片|image)$/i.test(w.name.trim());
     return {
       id: workKey(w),
       type: w.type,
       name: w.name,
       cover: cover,
       coverSource: cover && cover.image ? api.file(cover.image.url) : '',
+      thumbnailSource: thumb,
+      previewKind: thumb ? 'image' : w.type === 'video' && w.sourceFacts.mediaUrl ? 'video' : micro ? 'text' : '',
+      micro,
+      pastedImage,
       cat: w.catId,
+      memberName: cat?.nickname || cat?.displayName || '',
       catName: cat?.nickname || cat?.displayName,
       catHandle: cat?.mentionPatterns[0],
       at: w.createdAt,
@@ -426,6 +444,13 @@ function reviewsModels() {
       findBusy,
       findPartial: globalScope && !!(source.find && !source.find.hit && !source.find.done && !source.find.running),
       items,
+      emptyThread: !globalScope && values.length === 0 && source.complete && !source.loading && !source.error,
+      filteredEmpty:
+        values.length > 0 &&
+        items.length === 0 &&
+        (!!S.wkQ || reading.f !== 'all' || (globalScope && !!reading.cat)) &&
+        !source.loading &&
+        !(globalScope && source.loadingMore),
       scope: globalScope ? 'global' : 'thread',
       q: S.wkQ || '',
       layout: reading.view,
@@ -511,11 +536,13 @@ function reviewsModels() {
           title: work.name,
           i: workKey(work),
           kind:
-            sourceBlocked || text.error || (!work.url && !work.ref)
-              ? 'nosrc'
-              : workKind === 'office' || workKind === 'binary'
-                ? 'bin'
-                : workKind,
+            work.type === 'pr'
+              ? 'pr'
+              : sourceBlocked || text.error || (!work.url && !work.ref)
+                ? 'nosrc'
+                : workKind === 'office' || workKind === 'binary'
+                  ? 'bin'
+                  : workKind,
           source: sourceBlocked ? null : work.sourceFacts.fileUrl || work.sourceFacts.mediaUrl,
           openPath: fileSource && fileSource.kind === 'workspace' ? fileSource.path : work.name,
           meta: {
@@ -539,12 +566,19 @@ function reviewsModels() {
           htmlPreview: source.htmlPreview || null,
           pr:
             work.type === 'pr'
-              ? {
-                  url: work.url ?? work.sourceFacts.prUrl,
-                  ref: work.ref,
-                  target: workPrTarget(work),
-                  changes: prChangesVM(workPrTarget(work)),
-                }
+              ? (() => {
+                  const target = workPrTarget(work);
+                  const changes = target && prChangesVM(target);
+                  const pullRequest = changes?.data?.pullRequest;
+                  return {
+                    url: work.url || work.sourceFacts.prUrl,
+                    ref: work.ref,
+                    target: target,
+                    stateLabel: pullRequest ? pullRequest.state + (pullRequest.isDraft ? ' · Draft' : '') : '',
+                    headShaShort: pullRequest && pullRequest.headSha ? pullRequest.headSha.slice(0, 10) : '',
+                    changes: changes,
+                  };
+                })()
               : null,
           bin:
             !sourceBlocked && ['office', 'binary'].includes(workKind) && fileSource && fileSource.kind !== 'none'
