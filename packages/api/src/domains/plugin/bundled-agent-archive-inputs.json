@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/agent-agy",
       "pluginId": "official.agent-agy",
-      "version": "0.2.0-alpha.13",
-      "filename": "clowder-ai-agent-agy-0.2.0-alpha.13.tgz",
-      "sha256": "c105fec8e31935596b518872079a634a4a00efffcc02ab6d02fec9fd8b5dd9f8",
-      "sri": "sha512-VOPrHezM6KecHTv0SNEX5AbYbJxdKqz3AMkdU1G3VGM6pUBba7cbk3Dpnai893ZGpeQn5whkCha7MzDNRbaxNg==",
-      "contentSri": "sha512-Uld0RFCGluG0460jod75pxqowcn5i1dooFtxUl9JOMye26mMVk26ZDUry2cmp9Hdzq09HqBaSb7viINx2qI2ng==",
-      "size": 101125,
+      "version": "0.2.0-alpha.14",
+      "filename": "clowder-ai-agent-agy-0.2.0-alpha.14.tgz",
+      "sha256": "dd2941d301d79088e33638ad6b48045db5121c88831c73155ff833563af12b3f",
+      "sri": "sha512-ernfeAVmV0+ywNswrFtB1Svpi2RuQBSZZMMOC+6V9nGo52njq4jqavmG+oKvhvJefccwL0j5pI4Y/v3AJ/6HVA==",
+      "contentSri": "sha512-TcuUOigwr42GhX4qTPTfEVuGh5ybbJmuv/h7TBeoVLbGy0ndQCMZ0hEpnGIo2Ir/07DfhR2GQToLus2A2ff5fw==",
+      "size": 101258,
       "manifest": {
         "pluginId": "official.agent-agy",
-        "version": "0.2.0-alpha.13",
+        "version": "0.2.0-alpha.14",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Antigravity",
         "icon": {
@@ -572,15 +572,15 @@
     {
       "packageName": "@clowder-ai/agent-claude-code",
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.12",
-      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.12.tgz",
-      "sha256": "8e5d9cba3e846d13bbeabdd813d7fe36ef8e7ad455c7771ba96fc8fef1a09419",
-      "sri": "sha512-qkgJDZP2eKrMazfyddmS8J1huna16g3xEiRYi/Hg4xOeY5qQkcc4iwp8hUgk8TxSCv8oLTM4ImQuoyp1RYtjCA==",
-      "contentSri": "sha512-HAcDJTWSw4hGWhlIs3VJDaSiIsLMq28sIqWO1dYVTi6J4y3SEV0boBmy7JcirXaegboI92nld4izsCdTlRJAkA==",
-      "size": 791997,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.13.tgz",
+      "sha256": "f4f7a2e1693fa45bd2190a7ce8876eec132989fac47ceebef3faae16bbbc80eb",
+      "sri": "sha512-AKAaJG4gHZ8ArmR21uXygceKbfX/kD6tzvXt02R9TIZdlj0KIJGhMopFYofBaUp/eBD2etCC5HutooYHiHphwA==",
+      "contentSri": "sha512-FrJg8OkBrkmpiAtuJc6LpfqhMO0jd+v67zoIeOATjTxvNjOf0HEUaAgymGcW14YsixvmCMImtBM2sy0y7jX22g==",
+      "size": 792332,
       "manifest": {
         "pluginId": "official.agent-claude-code",
-        "version": "0.2.0-alpha.12",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Claude Code",
         "icon": {
@@ -597,11 +597,6 @@
           {
             "id": "claude-code",
             "name": "Claude Code",
-            "resources": []
-          },
-          {
-            "id": "claude-sdk",
-            "name": "Claude Code SDK",
             "resources": []
           }
         ],
@@ -635,7 +630,8 @@
               }
             ],
             "carriers": [
-              "cli"
+              "cli",
+              "sdk"
             ],
             "profileScope": "member",
             "legacyAccountProfiles": {
@@ -820,88 +816,7 @@
                 ],
                 "cwd": "privateHome",
                 "transport": "stdio"
-              }
-            ],
-            "operations": [
-              "describe",
-              "detect",
-              "options",
-              "openSession",
-              "startTurn",
-              "cancel",
-              "release",
-              "quota",
-              "catalog",
-              "listLocalSessions",
-              "inspectLocalSession"
-            ],
-            "capabilities": {
-              "providerSummary": true,
-              "nativeCompaction": true,
-              "staleIdentityRequiresHistory": true,
-              "mcp": {
-                "schemaDelivery": "native-deferred"
-              }
-            }
-          },
-          {
-            "id": "claude-sdk",
-            "clientId": "anthropic",
-            "contextCarrier": "agent_sdk",
-            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
-            "catalogConfigInputs": [
-              {
-                "home": {
-                  "directory": ".claude",
-                  "overrideEnv": "CLAUDE_CONFIG_DIR"
-                },
-                "path": "settings.json"
               },
-              {
-                "path": ".claude/settings.json"
-              },
-              {
-                "path": ".claude/settings.local.json"
-              }
-            ],
-            "carriers": [
-              "sdk"
-            ],
-            "profileScope": "session",
-            "sessionLifetime": "turn",
-            "legacyAccountProfiles": {
-              "native": {
-                "directory": "claude-v2-canary",
-                "key": [
-                  "role",
-                  "durableSession",
-                  "accountRevision",
-                  "project",
-                  "workspace"
-                ]
-              },
-              "oauth": {
-                "directory": "claude-v2-canary",
-                "key": [
-                  "role",
-                  "durableSession",
-                  "accountRevision",
-                  "project",
-                  "workspace"
-                ]
-              },
-              "api_key": {
-                "directory": "claude-v2-canary",
-                "key": [
-                  "role",
-                  "durableSession",
-                  "accountRevision",
-                  "project",
-                  "workspace"
-                ]
-              }
-            },
-            "launchPlan": [
               {
                 "id": "sdk-open",
                 "action": "openSession",
@@ -1249,42 +1164,6 @@
                 ],
                 "cwd": "privateHome",
                 "transport": "stdio"
-              },
-              {
-                "id": "history-list",
-                "action": "listLocalSessions",
-                "executable": {
-                  "source": "packageNode",
-                  "command": "dist/sdk-helper.mjs",
-                  "nativeInput": {
-                    "nativePathEnvironment": [
-                      "CLAUDE_CONFIG_DIR"
-                    ]
-                  }
-                },
-                "args": [
-                  "history"
-                ],
-                "cwd": "privateHome",
-                "transport": "stdio"
-              },
-              {
-                "id": "history-inspect",
-                "action": "inspectLocalSession",
-                "executable": {
-                  "source": "packageNode",
-                  "command": "dist/sdk-helper.mjs",
-                  "nativeInput": {
-                    "nativePathEnvironment": [
-                      "CLAUDE_CONFIG_DIR"
-                    ]
-                  }
-                },
-                "args": [
-                  "history"
-                ],
-                "cwd": "privateHome",
-                "transport": "stdio"
               }
             ],
             "operations": [
@@ -1295,16 +1174,29 @@
               "startTurn",
               "cancel",
               "release",
+              "quota",
               "catalog",
+              "listLocalSessions",
+              "inspectLocalSession",
               "runIsolatedText",
               "input",
               "inspectInput",
               "fork",
-              "compact",
-              "quota",
-              "listLocalSessions",
-              "inspectLocalSession"
+              "compact"
             ],
+            "capabilities": {
+              "providerSummary": true,
+              "nativeCompaction": true,
+              "staleIdentityRequiresHistory": true,
+              "mcp": {
+                "schemaDelivery": "native-deferred"
+              },
+              "initialReadReceipt": true,
+              "isolatedText": true,
+              "isolatedTextAuth": {
+                "protocol": "anthropic"
+              }
+            },
             "nativeControls": {
               "source": "claude_sdk"
             },
@@ -1318,18 +1210,7 @@
             },
             "legacyRefs": [
               "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
-            ],
-            "capabilities": {
-              "initialReadReceipt": true,
-              "providerSummary": true,
-              "isolatedText": true,
-              "isolatedTextAuth": {
-                "protocol": "anthropic"
-              },
-              "mcp": {
-                "schemaDelivery": "native-deferred"
-              }
-            }
+            ]
           }
         ]
       }
@@ -1337,15 +1218,15 @@
     {
       "packageName": "@clowder-ai/agent-codex",
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.14",
-      "filename": "clowder-ai-agent-codex-0.2.0-alpha.14.tgz",
-      "sha256": "18b49b5cf2b482d0528aef57b6d6badeb34b8d4d27944510ad90f2d8040aba75",
-      "sri": "sha512-01okxkXB1J0olKDBs/PJLFDo8ZlKqD+MJh4l+TiHGCk7XI+Fwid+xnYqUXsGTy7yilR509GGWD9qHKm9fPvqZA==",
-      "contentSri": "sha512-P463c4RSOuRT0ZxidY6XHoPyfJvzQLOp1g5dd91ZT9zAnZtPGUq+PiZOZ7+CS3JCKpXSOsNinjBH1o/8kbg+Jw==",
-      "size": 136025,
+      "version": "0.2.0-alpha.15",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.15.tgz",
+      "sha256": "73a984a80c55c97e6b766d3cfccdf884abeb11a5213ce784ed865e7de998916d",
+      "sri": "sha512-m0eRa6ZDc+kIIJ1Bd7poOkm4k6W5VHa1hqKyL36/TKEqn4Q8u/npCn16fEFpg6ryJyvTgSq83yyD4nPDBpXcfQ==",
+      "contentSri": "sha512-3zjAgTw3Yi1PoMUisnBDUFytmyGwHyxORldV9Jjv7XJSbyZaz82gGoS9thG9wKFl77su9QgKyquMtaxoj1l4nw==",
+      "size": 136834,
       "manifest": {
         "pluginId": "official.agent-codex",
-        "version": "0.2.0-alpha.14",
+        "version": "0.2.0-alpha.15",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Codex",
         "icon": {
@@ -1362,11 +1243,6 @@
           {
             "id": "codex",
             "name": "Codex",
-            "resources": []
-          },
-          {
-            "id": "codex-app-server",
-            "name": "Codex App Server",
             "resources": []
           }
         ],
@@ -1385,7 +1261,6 @@
             "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
             "profileScope": "member",
             "contextCarrier": "exec_json",
-            "sessionLifetime": "turn",
             "launchPlan": [
               {
                 "id": "codex-exec-detect",
@@ -1600,93 +1475,7 @@
                   "input": "prompt",
                   "jsonLine": "{\"text\":{{input}}}"
                 }
-              }
-            ],
-            "carriers": [
-              "cli"
-            ],
-            "operations": [
-              "describe",
-              "detect",
-              "options",
-              "openSession",
-              "startTurn",
-              "cancel",
-              "release",
-              "login",
-              "catalog",
-              "quota",
-              "listLocalSessions",
-              "inspectLocalSession"
-            ],
-            "capabilities": {
-              "mcp": {
-                "schemaDelivery": "host-core"
               },
-              "nativeContextFromArtifact": true,
-              "nativeOutputSignatures": true
-            },
-            "catalogConfigInputs": [
-              {
-                "home": {
-                  "directory": ".codex",
-                  "overrideEnv": "CODEX_HOME"
-                },
-                "path": "config.toml"
-              },
-              {
-                "home": {
-                  "directory": ".codex",
-                  "overrideEnv": "CODEX_HOME"
-                },
-                "path": "auth.json"
-              }
-            ],
-            "catalogProbe": {
-              "args": [
-                "debug",
-                "models"
-              ],
-              "result": {
-                "list": "models",
-                "fields": [
-                  "visibility",
-                  "slug",
-                  "display_name",
-                  "description"
-                ],
-                "nested": {
-                  "name": "supported_reasoning_levels",
-                  "fields": [
-                    "effort",
-                    "description"
-                  ]
-                }
-              }
-            }
-          },
-          {
-            "id": "codex-app-server",
-            "legacyHistoryLayout": {
-              "partition": "uuid7-local-day",
-              "directory": "sessions",
-              "fileName": "rollout-{timestamp}-{session}.jsonl",
-              "coordinator": "thread-writer-locks/.coordination.lock",
-              "writer": "thread-writer-locks/{session}.lock"
-            },
-            "clientId": "openai",
-            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
-            "profileScope": "session",
-            "nativeFileResources": [
-              {
-                "id": "gateway-configuration",
-                "root": "profile",
-                "access": "stage",
-                "path": "config.toml",
-                "immutable": true
-              }
-            ],
-            "launchPlan": [
               {
                 "id": "codex-app-server",
                 "action": "openSession",
@@ -1705,19 +1494,6 @@
                 },
                 "args": [],
                 "cwd": "workspace",
-                "transport": "stdio"
-              },
-              {
-                "id": "codex-app-server-detect",
-                "action": "detect",
-                "executable": {
-                  "source": "path",
-                  "command": "codex"
-                },
-                "args": [
-                  "--version"
-                ],
-                "cwd": "privateHome",
                 "transport": "stdio"
               },
               {
@@ -1754,6 +1530,7 @@
               }
             ],
             "carriers": [
+              "cli",
               "app_server"
             ],
             "operations": [
@@ -1764,6 +1541,11 @@
               "startTurn",
               "cancel",
               "release",
+              "login",
+              "catalog",
+              "quota",
+              "listLocalSessions",
+              "inspectLocalSession",
               "input",
               "inspectInput",
               "inspectSessionContinuity",
@@ -1772,16 +1554,22 @@
               "fork",
               "review",
               "goal",
-              "capabilitySource",
-              "login",
-              "catalog",
-              "quota",
-              "listLocalSessions",
-              "inspectLocalSession"
+              "capabilitySource"
             ],
-            "legacyRefs": [
-              "plugin:local.agent-codex-app-server-candidate/codex-app-server"
-            ],
+            "capabilities": {
+              "mcp": {
+                "schemaDelivery": "host-core"
+              },
+              "nativeContextFromArtifact": true,
+              "nativeOutputSignatures": true,
+              "interaction": true,
+              "watcher": true,
+              "watcherPanel": true,
+              "liveCompanion": true,
+              "memoryCuration": true,
+              "requiredToolsPreflight": true,
+              "nativeCompaction": true
+            },
             "catalogConfigInputs": [
               {
                 "home": {
@@ -1820,18 +1608,24 @@
                 }
               }
             },
-            "capabilities": {
-              "interaction": true,
-              "watcher": true,
-              "watcherPanel": true,
-              "liveCompanion": true,
-              "memoryCuration": true,
-              "requiredToolsPreflight": true,
-              "nativeCompaction": true,
-              "nativeOutputSignatures": true,
-              "mcp": {
-                "schemaDelivery": "host-core"
+            "legacyRefs": [
+              "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+            ],
+            "nativeFileResources": [
+              {
+                "id": "gateway-configuration",
+                "root": "profile",
+                "access": "stage",
+                "path": "config.toml",
+                "immutable": true
               }
+            ],
+            "legacyHistoryLayout": {
+              "partition": "uuid7-local-day",
+              "directory": "sessions",
+              "fileName": "rollout-{timestamp}-{session}.jsonl",
+              "coordinator": "thread-writer-locks/.coordination.lock",
+              "writer": "thread-writer-locks/{session}.lock"
             }
           }
         ]
@@ -1840,15 +1634,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.12",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.12.tgz",
-      "sha256": "8eb23e3bb2d1737bb80d7b09bfae520e79d458900822f1fca97dc90aaebcb2d1",
-      "sri": "sha512-SYH4EeHS6KAyqtBWGHrFwu+r8qjcvH8P4VCTV36Yyw2A1uYqr6K5TdsAOopSufoanftnuXecgd2k0ZecoilWhA==",
-      "contentSri": "sha512-qoKSM2KdWhy6z0MAQkJUwoVe8qqLxvDEPemR8bICVasBpsFxfFuAKoaay7ZcuyQipqJNeX53M72IgGTjZjbYWA==",
-      "size": 83850,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.13.tgz",
+      "sha256": "03e6532ec54fe6bf84fbf626711f5b1d5f7ccd669a4b7d3573f53903db321720",
+      "sri": "sha512-KdQAz7LGfS0+O6oPi8oXDAuBA7jTK6LTel3MjylVIPLVpNyxx7l8QBF338pwgRjSBNxzm/V9/kg7MGmxasUw0w==",
+      "contentSri": "sha512-a71lRSImRmg8YxVp3bGjMIyZ0u4TCKRl2jg0EKe0hCf38N2JHUQov5qsMTGlmTbJoUNqtvzKGD7wPiwh1BDncw==",
+      "size": 83903,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.12",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
@@ -2132,15 +1926,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.14",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.14.tgz",
-      "sha256": "a932b8e61d592187aa4fd86c68e6d18d789f75c692d492fa5f10575168224674",
-      "sri": "sha512-y2yAZc1e3RzKdYGtxeR2f2I4KLmA28p9iPHr+75Fd/d250frSDdNtBwcilrAffMSWgo+EmEynKnO2MVCUCxMRw==",
-      "contentSri": "sha512-A9G6uorFpldAcUtaUFr/yPFBjJTV2/fpsewdOuZmRF57fASUrHvI7K3M8eTdc7ET/mNZOK0J9/twNid9/aVF+Q==",
-      "size": 222860,
+      "version": "0.2.0-alpha.15",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.15.tgz",
+      "sha256": "3a75b31a482595bb9ea8fa9244f10bd04b69e18137e40e6412045304bbad2490",
+      "sri": "sha512-cvxvCIDyli6fboG3iUxerzGjveh9OouEV9yDmZZn0Z6JazCsZgmv6sVvHGo+tjb49UdGVFXvqmGDcWejpLPKsg==",
+      "contentSri": "sha512-ERXutykxN83ScSOg3SAaAyUvdYH3c3jGSbYm0NXzE63EJTmH/812YlO/doAik5BwYc/8c5fRnRiA7I37TvA0EA==",
+      "size": 222459,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.14",
+        "version": "0.2.0-alpha.15",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
@@ -2808,15 +2602,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.12",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.12.tgz",
-      "sha256": "abc4475a81a84f18ef8b1bf09215319c7ecf252ab0e5139a6129f440f6cd8ebb",
-      "sri": "sha512-6mtWCXrJCS0pdrJdXE8be8MntbM6rKY8ef9/xoAroqdwThB9G6Ghb/Mo2eUGj3Pr+XZ1Tht9Fx0zSNVex9ZCNA==",
-      "contentSri": "sha512-JwoJT3HiAYKV4J+fFgl6Sflsur2G70Z2N2C7wOv6xM/4e+3+Dy8ztV0DKUF3G6zdJs3pds4M9tjl77Gu/mvajA==",
-      "size": 21848,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.13.tgz",
+      "sha256": "f1503fb0e8ffb63058e549c3ac43919b11cdd1efccdb61167f6cf982f0c1b0e6",
+      "sri": "sha512-pisivTSnpXJVo7u/WCRLdLRo93hgu9PyRlg1Swt0DG21vmYQYmrRXMBWxJJMl1Vgbb/mDPq+odo8miDZlfNwbg==",
+      "contentSri": "sha512-4mwhpMabbHZefseycSiqqJ45wY1TL28LZaL1C2QmEm+KJytFcQ62Lo8TttIb3b5yW3uxq20AoVci+XV+d1c98A==",
+      "size": 23124,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.12",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
@@ -2829,11 +2623,6 @@
           {
             "id": "opencode",
             "name": "OpenCode",
-            "resources": []
-          },
-          {
-            "id": "opencode-run-json",
-            "name": "OpenCode Run JSON",
             "resources": []
           }
         ],
@@ -2865,7 +2654,8 @@
             "clientId": "opencode",
             "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
             "carriers": [
-              "acp"
+              "acp",
+              "cli"
             ],
             "capabilities": {
               "mcp": {
@@ -3147,44 +2937,7 @@
                 ],
                 "cwd": "workspace",
                 "transport": "stdio"
-              }
-            ]
-          },
-          {
-            "id": "opencode-run-json",
-            "clientId": "opencode",
-            "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
-            "carriers": [
-              "cli"
-            ],
-            "operations": [
-              "describe",
-              "detect",
-              "openSession",
-              "startTurn",
-              "cancel",
-              "release",
-              "catalog",
-              "listLocalSessions",
-              "inspectLocalSession"
-            ],
-            "catalogProbe": {
-              "args": [
-                "models",
-                "--standalone"
-              ],
-              "format": "model-id-lines",
-              "result": {
-                "list": "models",
-                "fields": [
-                  "id"
-                ]
-              }
-            },
-            "legacyRefs": [
-              "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
-            ],
-            "launchPlan": [
+              },
               {
                 "id": "check",
                 "action": "openSession",
@@ -3209,7 +2962,8 @@
                   "CLOWDER_OPENCODE_ENDPOINT"
                 ],
                 "cwd": "workspace",
-                "transport": "stdio"
+                "transport": "stdio",
+                "carrier": "cli"
               },
               {
                 "id": "check-read-only",
@@ -3235,7 +2989,8 @@
                   "CLOWDER_OPENCODE_ENDPOINT"
                 ],
                 "cwd": "workspace",
-                "transport": "stdio"
+                "transport": "stdio",
+                "carrier": "cli"
               },
               {
                 "id": "turn",
@@ -3263,7 +3018,8 @@
                 "frozenStdin": {
                   "input": "prompt",
                   "jsonLine": "{\"prompt\":{{input}}}"
-                }
+                },
+                "carrier": "cli"
               },
               {
                 "id": "read-only-turn",
@@ -3291,95 +3047,13 @@
                 "frozenStdin": {
                   "input": "prompt",
                   "jsonLine": "{\"prompt\":{{input}}}"
-                }
-              },
-              {
-                "id": "local-history-list",
-                "action": "listLocalSessions",
-                "executable": {
-                  "source": "packageNode",
-                  "command": "dist/native-helper.mjs",
-                  "nativeInput": {
-                    "nativePathEnvironment": [
-                      "CAT_CAFE_OPENCODE_DATA_HOME",
-                      "XDG_DATA_HOME",
-                      "LOCALAPPDATA",
-                      "OPENCODE_DATA_DIR",
-                      "OPENCODE_CONFIG_DIR"
-                    ],
-                    "nativeFileEnvironment": [
-                      {
-                        "name": "OPENCODE_DB",
-                        "relativeTo": {
-                          "win32": {
-                            "directory": "AppData/Local/opencode",
-                            "environment": "LOCALAPPDATA",
-                            "environmentDirectory": "opencode"
-                          },
-                          "darwin": {
-                            "directory": "Library/Application Support/opencode"
-                          },
-                          "default": {
-                            "directory": ".local/share/opencode",
-                            "environment": "XDG_DATA_HOME",
-                            "environmentDirectory": "opencode"
-                          }
-                        }
-                      }
-                    ]
-                  }
                 },
-                "args": [
-                  "history"
-                ],
-                "cwd": "workspace",
-                "transport": "stdio"
-              },
-              {
-                "id": "local-history-inspect",
-                "action": "inspectLocalSession",
-                "executable": {
-                  "source": "packageNode",
-                  "command": "dist/native-helper.mjs",
-                  "nativeInput": {
-                    "nativePathEnvironment": [
-                      "CAT_CAFE_OPENCODE_DATA_HOME",
-                      "XDG_DATA_HOME",
-                      "LOCALAPPDATA",
-                      "OPENCODE_DATA_DIR",
-                      "OPENCODE_CONFIG_DIR"
-                    ],
-                    "nativeFileEnvironment": [
-                      {
-                        "name": "OPENCODE_DB",
-                        "relativeTo": {
-                          "win32": {
-                            "directory": "AppData/Local/opencode",
-                            "environment": "LOCALAPPDATA",
-                            "environmentDirectory": "opencode"
-                          },
-                          "darwin": {
-                            "directory": "Library/Application Support/opencode"
-                          },
-                          "default": {
-                            "directory": ".local/share/opencode",
-                            "environment": "XDG_DATA_HOME",
-                            "environmentDirectory": "opencode"
-                          }
-                        }
-                      }
-                    ]
-                  }
-                },
-                "args": [
-                  "history"
-                ],
-                "cwd": "workspace",
-                "transport": "stdio"
+                "carrier": "cli"
               }
             ],
-            "profileScope": "member",
-            "sessionLifetime": "turn"
+            "legacyRefs": [
+              "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+            ]
           }
         ]
       }
@@ -3387,27 +3061,27 @@
     {
       "packageName": "@clowder-ai/agent-a2a",
       "pluginId": "official.agent-a2a",
-      "version": "0.2.0-alpha.6",
-      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.6.tgz",
-      "sha256": "d315e4d429fa7b8bde3f594fbb5068ee5c8e82138299a32f91f6aa839c20c32e",
-      "sri": "sha512-M197Pyu3qQvqzrL93xHfEJdeaqEB72O5/tsIylxYUZHtWAIwQ3ZmwkBarqbwqbqP+6PeMwF6iobj1xRz6mafHA==",
-      "contentSri": "sha512-3airfe9aNQWINU8oWASzevXoWfQ7mfn68UkWLojrIqO/GMfoKghXvXkj+aTUaBgzbg3z3xGrcIUNw0ki3TbF9w==",
-      "size": 4003,
+      "version": "0.2.0-alpha.7",
+      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.7.tgz",
+      "sha256": "2ca490e17f8e8121bc34b35bf6d81bfb91fb68c752030c27ee3ea58e5aa04170",
+      "sri": "sha512-jNp7X0WnOHNIVn2fmp/bv1x6ac62xPza6KzehV/gwxawOOuWyqzQ2Vw93gqpXq+uiUP8h9Pj1toGCakNSuXn9Q==",
+      "contentSri": "sha512-wkoTiagb7u+WbL3T2cgfIdXmk9rqbuHYu57SGzFsBrGTnd3aQ8E8W79ypjLn74B0c3skU7YzumBqewI/Mu7WIQ==",
+      "size": 4387,
       "manifest": {
         "pluginId": "official.agent-a2a",
-        "version": "0.2.0-alpha.6",
+        "version": "0.2.0-alpha.7",
         "contractVersion": "0.4.0-candidate.2",
-        "name": "HTTP A2A",
+        "name": "远端智能体接入（A2A）",
         "description": {
-          "default": "接入使用 HTTP A2A 的远端 Agent。",
+          "default": "通过 A2A 协议接入已配置端点的远端智能体。",
           "translations": {
-            "en": "Connect remote agents over HTTP A2A."
+            "en": "Connect to configured remote agents over the A2A protocol."
           }
         },
         "features": [
           {
             "id": "a2a",
-            "name": "HTTP A2A",
+            "name": "远端智能体接入（A2A）",
             "resources": []
           }
         ],
