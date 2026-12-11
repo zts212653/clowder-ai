@@ -1103,8 +1103,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
   const admissionPending = data.threadId === 'default' && !!input?.admission && !input.admission.ready;
-  const admissionOptionsLocked =
-    data.threadId === 'default' && !!input?.admission && !!input.admission.optionsLocked;
+  const admissionOptionsLocked = data.threadId === 'default' && !!input?.admission && !!input.admission.optionsLocked;
   const admissionLocked = admissionPending || admissionOptionsLocked;
   const notices = () => [
     ...(admissionPending
