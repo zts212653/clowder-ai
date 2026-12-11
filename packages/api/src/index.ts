@@ -339,6 +339,7 @@ import type { startEventLoopTripwire } from './infrastructure/telemetry/cpu/even
 import { initializeWithEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire-startup.js';
 import { startProcessCpuCapture } from './infrastructure/telemetry/cpu/process-cpu-capture.js';
 import { SocketManager } from './infrastructure/websocket/index.js';
+import { createAdapterNativeToolCapabilityReader } from './routes/agent-adapters/adapter-native-tool-capability.js';
 import { createDshConnectionDiagnostic } from './routes/agent-adapters/dsh-connection-diagnostic.js';
 import { avatarsRoutes } from './routes/avatars.js';
 import {
@@ -3152,6 +3153,7 @@ async function initializeApi(
   let memberCanonService:
     | import('./domains/collaborative-content/asset-canon/member-service.js').MemberCanonService
     | undefined;
+  let adapterCapabilityReader: ReturnType<typeof createAdapterNativeToolCapabilityReader> | undefined;
   await app.register(catsRoutes, {
     readOpeningIdentity: profileMemory.readOpeningIdentity,
     ...(redis ? { connectionCheckRedis: redis } : {}),
@@ -3159,6 +3161,10 @@ async function initializeApi(
     isAgentProviderRegistered: (provider) => {
       const ref = parsePluginAgentRef(provider);
       return !!ref && sessionImplementations.has(ref);
+    },
+    readAgentAdapterCapability: (provider) => {
+      adapterCapabilityReader ??= createAdapterNativeToolCapabilityReader(pluginRuntime.agentAdaptersV2);
+      return adapterCapabilityReader(provider);
     },
     memberAssets: () => memberCanonService,
     agentRoleRead: (...args) => agentRoleRead(...args),

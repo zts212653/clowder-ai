@@ -176,8 +176,14 @@ function aggregateCandidateGroups(
     if (rows.length === 1) return rows[0];
     const preferred = [...rows].sort((left, right) => candidateRank(left) - candidateRank(right))[0];
     const carriers = [...new Set(rows.flatMap((row) => row.memberCarriers ?? []))];
-    if (carriers.length === 0) return preferred;
-    return { ...preferred, memberCarriers: carriers as NonNullable<CandidateRow['memberCarriers']> };
+    const supported = [...new Set(rows.flatMap((row) => row.supportedCarriers ?? []))];
+    return {
+      ...preferred,
+      ...(carriers.length === 0 ? {} : { memberCarriers: carriers as NonNullable<CandidateRow['memberCarriers']> }),
+      ...(supported.length === 0
+        ? {}
+        : { supportedCarriers: supported as NonNullable<CandidateRow['supportedCarriers']> }),
+    };
   });
 }
 
@@ -358,6 +364,10 @@ export function registerAgentAccessRoutes(
       installed: status === 'ready' || status === 'login-required',
       models: [],
       ...metadata,
+      // The declaration remains the neutral fallback when an adapter does not
+      // emit its own carrier defaults yet.
+      ...(metadata.defaultCarrier === undefined && carriers?.[0] ? { defaultCarrier: carriers[0] } : {}),
+      ...(metadata.supportedCarriers === undefined && carriers ? { supportedCarriers: carriers } : {}),
       ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
       ...(status === 'login-required'
         ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }

@@ -267,7 +267,9 @@ export type {
 } from './cat-breed.js';
 export {
   CAT_CARRIERS,
+  type CatAdapterNativeToolCapability,
   type CatCarrier,
+  catAdapterReadyForNativeTool,
   catClientSupportsCarrier,
   catClientSupportsNativeTool,
   getCatCarrierOptions,

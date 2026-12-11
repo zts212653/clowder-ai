@@ -191,7 +191,18 @@ for (const { pluginId, contributionId, clientId, carrier, title } of [
     f.setSplitAuthority(pluginId, { instance });
     assert.deepEqual((await f.request()).json(), {
       readiness: { state: 'ready' },
-      candidates: [{ id: ref, label: title, clientId, installed: true, memberCarriers: [carrier], models: [] }],
+      candidates: [
+        {
+          id: ref,
+          label: title,
+          clientId,
+          installed: true,
+          memberCarriers: [carrier],
+          models: [],
+          defaultCarrier: carrier,
+          supportedCarriers: [carrier],
+        },
+      ],
     });
   });
 }
@@ -373,6 +384,8 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
         installed: true,
         memberCarriers: ['cli', 'acp'],
         models: [],
+        defaultCarrier: 'cli',
+        supportedCarriers: ['cli', 'acp'],
         acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
       },
     ],
@@ -817,6 +830,8 @@ test('an unavailable declared adapter is a truthful candidate, never a partial f
       memberCarriers: ['app_server'],
       installed: false,
       models: [],
+      defaultCarrier: 'app_server',
+      supportedCarriers: ['app_server'],
     },
   ]);
   assert.equal(result.partialFailures, undefined, 'unavailable is an observation, not a probe failure');

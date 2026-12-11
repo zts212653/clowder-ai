@@ -352,6 +352,8 @@ test('two contributions of one plugin and client collapse into one client row wi
     memberCarriers: ['cli', 'app_server'],
     installed: true,
     models: [],
+    defaultCarrier: 'cli',
+    supportedCarriers: ['cli', 'app_server'],
   });
 });
 

@@ -20,7 +20,7 @@ import {
 } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { resolveAgyFileAccountOwner } from '../../../../../config/agy-quota-identity.js';
-import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
+import { resolveBoundAccountRefForCat, usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
@@ -171,7 +171,14 @@ export function freezeExecutionAccountBinding(input: {
     : undefined;
   const provider = catConfig?.clientId;
   const client = provider ? resolveBuiltinClientForProvider(provider) : null;
-  const agyAdapter = provider === 'acp' && catConfig?.carrier === 'acp' && catConfig.agentProvider === agyAdapterRef;
+  // An unbound native-tool adapter owns its login (the same ready state detect
+  // reports). Only a managed binding keeps the legacy account requirement.
+  const unboundNativeTool = usesNativeToolConfiguration(catConfig);
+  const agyAdapter =
+    !unboundNativeTool &&
+    provider === 'acp' &&
+    catConfig?.carrier === 'acp' &&
+    catConfig.agentProvider === agyAdapterRef;
   const projectRoot = resolveActiveProjectRoot(process.cwd());
   const effectiveAccountRef = resolveBoundAccountRefForCat(projectRoot, input.catId, catConfig);
   let account: RuntimeProviderProfile | null = null;
@@ -288,6 +295,7 @@ export function freezeExecutionAccountBinding(input: {
   // The saved ACP profile owns its login, including when the member uses a builtin OAuth reference.
   if (
     savedAgyAcp &&
+    !unboundNativeTool &&
     (!registeredAcp ||
       !agyProfile?.enabled ||
       agyProfile.carrier !== 'acp' ||

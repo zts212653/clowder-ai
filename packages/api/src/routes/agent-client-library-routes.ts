@@ -105,7 +105,24 @@ export function registerAgentClientLibraryRoutes(
               account: { operator: access.operator, ref: accountRef, dataRoot: resolveCatCafeDataRoot() },
             }),
           });
-          if (value) return { status: 'live', ...value };
+          if (value) {
+            const configuredModel = value.configuredModel;
+            return {
+              status: 'live',
+              ...value,
+              // Keep the first-run catalog shape identical across catalog-only and
+              // options-only adapters: a reported default model is always present
+              // when the adapter knows one.
+              ...(configuredModel
+                ? {
+                    defaultModel: configuredModel,
+                    defaultModelLabel: configuredModel,
+                    defaultModelStatus: 'reported' as const,
+                    defaultModelSource: 'tool_config' as const,
+                  }
+                : {}),
+            };
+          }
         }
         if (!accountRef && adapter.operations.includes('catalog')) {
           const catalog = await adapters.catalog(ref, { cwd: root, model });
