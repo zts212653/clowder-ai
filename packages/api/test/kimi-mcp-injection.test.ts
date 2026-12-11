@@ -231,14 +231,15 @@ test('Kimi restores the original MCP configuration when the client fails', async
   assert.equal(await readFile(file, 'utf8'), original);
 });
 
-test('Kimi refuses concurrent replacement and preserves externally edited configuration', async (t) => {
+test('Kimi shares identical concurrent leases and preserves externally edited configuration', async (t) => {
   const { file, lease } = await fixture(t);
   const original = '{"original":true}';
   await writeFile(file, original);
   const active = await lease();
-  await assert.rejects(lease(), /workspace configuration is in use or requires recovery/);
+  const joined = await lease();
   await writeFile(file, '{"external-edit":true}');
-  await assert.rejects(active.dispose(), /requires recovery/);
+  await active.dispose();
+  await assert.rejects(joined.dispose(), /requires recovery/);
   assert.equal(await readFile(file, 'utf8'), '{"external-edit":true}');
 });
 

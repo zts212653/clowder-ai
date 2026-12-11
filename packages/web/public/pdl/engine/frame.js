@@ -236,12 +236,21 @@ function popCascade() {
 }
 onRender(popCascade);
 function popTopFocus() { for (let i = S.popOrder.length - 1; i >= 0; i--) if ((PDL_POPUPS[S.popOrder[i]] || {}).focus) return i; return -1; }
+/* A closed dialog can keep its data-focus node while hidden. Hidden focus is not a live spotlight:
+   counting it kept #scrim.on (opaque, pointer-events:auto) after the first-run dialog closed. */
+function focusLive(n) {
+  if (n.closest('[aria-hidden="true"], [inert], [hidden]')) return false;
+  if (typeof n.checkVisibility === 'function') {
+    try { return n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }); } catch { /* older engines */ }
+  }
+  return n.getClientRects().length > 0;
+}
 let SPOT_LAYERS = [];
 function scrimSync() {
   document.documentElement.toggleAttribute('data-pops', S.popOrder.length > 0);   /* 有弹层开着：根上一个标记，样式按它选（比 :has() 便宜，重画时不连带整页重新算样式） */
   let el = document.getElementById('scrim');
   if (!el) { el = document.createElement('div'); el.id = 'scrim'; el.setAttribute('aria-hidden', 'true'); document.body.appendChild(el); }
-  const i = popTopFocus(), occFocus = !!document.querySelector('.app.occ-focus'), spot = i < 0 && !occFocus && Array.prototype.some.call(document.querySelectorAll('[data-focus]'), function (n) { return !n.closest('.layer-covered'); });   /* 被盖住的层还没重画，里面过期的聚光灯不算 */
+  const i = popTopFocus(), occFocus = !!document.querySelector('.app.occ-focus'), spot = i < 0 && !occFocus && Array.prototype.some.call(document.querySelectorAll('[data-focus]'), function (n) { return focusLive(n) && !n.closest('.layer-covered'); });   /* 被盖住的层还没重画，里面过期的聚光灯不算 */
   if (i >= 0) el.style.setProperty('--u-sz', i);
   el.classList.toggle('occ', i < 0 && occFocus);
   el.classList.toggle('spot', spot);
@@ -251,7 +260,7 @@ function scrimSync() {
     while (target && !target.getClientRects().length && ctParent(c)) { c = navEffective(ctParent(c)); target = document.querySelector('[data-c="' + CSS.escape(c) + '"]'); } host.style.setProperty('--u-within', anchorOf(target)); });
   /* 聚焦的是整棵子树：沿用原生顶层 + CSS 锚点，尺寸容器不再裁切其越界内容。
      原节点留在原来的 DOM 里，占位只保留原有布局；普通弹窗仍按现有栈排列。 */
-  const focused = Array.from(document.querySelectorAll('[data-focus]')).filter(function (n) { return !n.closest(POP_SEL) && !n.closest('.layer-covered'); });
+  const focused = Array.from(document.querySelectorAll('[data-focus]')).filter(function (n) { return focusLive(n) && !n.closest(POP_SEL) && !n.closest('.layer-covered'); });
   focused.forEach(function (n) { n.parentElement.style.setProperty('--u-focus-h', n.getBoundingClientRect().height + 'px'); });
   const pops = S.popOrder.map(function (k) { return document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]'); }).filter(Boolean);
   const elevated = pops.filter(function (n) { return PDL_POPUPS[n.dataset.pop]?.topLayer; });
