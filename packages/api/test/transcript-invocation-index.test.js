@@ -393,7 +393,7 @@ test('a first page pins the unfinished runs ahead of the chronology and keeps th
   assert.equal(page.total > 0, true);
 });
 
-test('a cached sealed session list still surfaces pinned running runs on warm reads', async (t) => {
+test('a cached sealed session list still preserves pinned running runs on warm reads', async (t) => {
   const { directory } = await fixture(t);
   const sealed = { ...session, status: 'sealed' };
   const reader = new TranscriptInvocationReader({
@@ -412,22 +412,32 @@ test('a cached sealed session list still surfaces pinned running runs on warm re
   const cold = await reader.list([sealed], 2);
   assert.deepEqual(
     cold.invocations.map((r) => r.invocationId),
-    ['running-old', 'done-new'],
+    ['done-new', 'done-mid'],
   );
-  assert.equal(cold.pinned, undefined);
+  assert.deepEqual(
+    (cold.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
   const warm = await reader.list([sealed], 2);
   assert.deepEqual(
     warm.invocations.map((r) => r.invocationId),
-    ['running-old', 'done-new'],
+    ['done-new', 'done-mid'],
   );
-  assert.equal(warm.pinned, undefined);
+  assert.deepEqual(
+    (warm.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
   const firstPage = await reader.list([sealed], 1);
   assert.deepEqual(
     firstPage.invocations.map((r) => r.invocationId),
+    ['done-new'],
+  );
+  assert.deepEqual(
+    (firstPage.pinned ?? []).map((r) => r.invocationId),
     ['running-old'],
   );
   assert.ok(firstPage.nextCursor);
-  assert.equal(JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString('utf8'))[1], 'running-old');
+  assert.equal(JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString('utf8'))[1], 'done-new');
 });
 
 test('omits pinned when the running run is already in the first chronological page', async (t) => {
