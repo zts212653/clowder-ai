@@ -29,13 +29,40 @@ function mediaMarkupToolbar(id, state) {
   if (state.anchor) items.push({ type: 'input', id: 'media-text-' + id, value: state.anchor.text || '', input: 'mediaMarkupText', label: tc('media.markup.text'), placeholder: tc('media.markup.text'), go: 'mediaMarkupText', cancel: 'mediaMarkupCancel', goLabel: tc('common.add') });
   return PDL_BLOCKS.toolbar({ items: items }, {}, {});
 }
+/* 图片的地址为空 / 读不到时画一张中性占位卡：不出现浏览器自带的坏图标。
+   列表 / 卡片里的缩略图和媒体查看器用同一种画法；占位只画首字（没有 alt 时是问号） */
+function imgFallback(label, kind) {
+  const text = Array.from(String(label || '').trim())[0] || '?';
+  const size = kind === 'thumb'
+    ? 'inline-size:var(--ctl-xs);block-size:var(--ctl-xs);flex:none;'
+    : 'inline-size:100%;block-size:100%;min-block-size:calc(var(--ctl-m) * 2);';
+  return '<span class="img-fallback" role="img" aria-label="' + h(label || text) + '" style="display:inline-flex;align-items:center;justify-content:center;' + size + 'background:var(--bg-field);color:var(--fg-faint);font-size:var(--fs-s);border-radius:var(--r-s);overflow:hidden">' + h(text.toUpperCase()) + '</span>';
+}
+/* 已经在页面上的图片读不到时：藏掉坏掉的原图，在原位补一张占位卡。只认列表 / 卡片缩略图和媒体查看器里的图片 */
+const IMG_FALLBACK_SEL = 'img.chip-thumb, .cgrid-prev > img, .media-content > img, .lr-lead img';
+function imgFallbackShow(img) {
+  if (!img || img.dataset.imgFallback) return;
+  img.dataset.imgFallback = 'broken';
+  img.setAttribute('aria-hidden', 'true');
+  img.hidden = true;
+  img.style.display = 'none';
+  const thumb = img.classList.contains('chip-thumb') || !!img.closest('.lr-lead');
+  const box = document.createElement('span');
+  box.innerHTML = imgFallback(img.getAttribute('alt') || '', thumb ? 'thumb' : 'cover');
+  if (img.parentNode) img.parentNode.insertBefore(box.firstElementChild, img);
+}
+document.addEventListener('error', function (e) {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.matches || !img.matches(IMG_FALLBACK_SEL)) return;
+  imgFallbackShow(img);
+}, true);
 PDL_COMPONENTS.media = function (p, sc, root) {
   if (p.data) {
     const d = pv(p.data, sc, root), action = function (list, item) { const a = (list || []).find(function (x) { return pvOk(x.when, item, d); }); return a ? Object.assign({ act: a.act }, a.args ? { args: pvArgsObj(a.args, item, d) } : {}) : null; };
     p = Object.assign({}, d, { open: action(p.open, d), pick: action(p.pick, d), edit: action(p.edit, d), marks: (d.marks || []).map(function (m) { return Object.assign({}, m, { open: action(p.mark, m) }); }) });
   }
-  const attrs = ' data-island="media:' + h(p.id) + '" src="' + h(p.src) + '"';
-  const content = p.kind === 'image' ? '<img' + attrs + ' alt="' + h(p.label) + '" draggable="false">' : '<' + p.kind + attrs + (p.controls === false ? ' muted' : ' controls') + ' preload="metadata" aria-label="' + h(p.label) + '"></' + p.kind + '>';
+  const src = p.src == null ? '' : String(p.src).trim(), attrs = ' data-island="media:' + h(p.id) + '"' + (src ? ' src="' + h(src) + '"' : '');
+  const content = p.kind === 'image' ? (src ? '<img' + attrs + ' alt="' + h(p.label) + '" draggable="false">' : imgFallback(p.label, 'cover')) : '<' + p.kind + attrs + (p.controls === false ? ' muted' : ' controls') + ' preload="metadata" aria-label="' + h(p.label) + '"></' + p.kind + '>';
   const marks = (p.marks || []).map(function (m) { const time = m.from == null ? '' : ' data-from="' + m.from + '" data-to="' + m.to + '"'; return m.width ? '<rect' + time + ' x="' + m.x + '" y="' + m.y + '" width="' + m.width + '" height="' + m.height + '"></rect>' : '<circle' + time + ' cx="' + m.x + '" cy="' + m.y + '" r="6"></circle>'; }).join('');
   const bubbles = (p.marks || []).filter(function (m) { return m.label || m.located; }).map(function (m) { return btn(m.located ? tc('mediaMarks.located') : m.label, { iconOnly: true, icon: 'chat', cls: 'media-mark', data: wgAct(m.open) + ' style="--mark-x:' + m.x + ';--mark-y:' + m.y + '"' + (m.from == null ? '' : ' data-from="' + m.from + '" data-to="' + m.to + '"') }); }).join('');
   const stage = '<div class="media-content" data-media="' + h(p.id) + '"' + (p.open ? wgAct(p.open) : '') + ' data-markup="' + h(JSON.stringify(p.markup || [])) + '"' + (p.edit ? ' data-markup-edit="' + h(JSON.stringify(p.edit)) + '" data-frame-step="' + (p.frameStep || 0) + '"' : '') + (p.group ? ' data-media-group="' + h(p.group) + '" data-points="' + h(JSON.stringify(p.points || [])) + '"' : '') + (p.pick ? ' data-pick="' + h(JSON.stringify(p.pick)) + '"' : '') + '>' + content + (p.kind === 'audio' ? '' : '<svg class="media-marks" ' + (p.width ? 'viewBox="0 0 ' + p.width + ' ' + p.height + '"' : '') + ' aria-hidden="true">' + marks + '<g data-markup-layer>' + (p.markup || []).map(mediaMarkupShape).join('') + '</g></svg>' + bubbles)  + '</div>';
