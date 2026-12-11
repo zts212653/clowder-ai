@@ -1,5 +1,4 @@
 import { resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   type AgentAccessDetection,
   type AgentAccessReadiness,
@@ -59,6 +58,37 @@ type AdapterDiscovery = Pick<
   'list' | 'declaration' | 'detectWithBinding' | 'describe'
 >;
 type AdapterDetection = NonNullable<Awaited<ReturnType<AdapterDiscovery['detectWithBinding']>>>;
+
+/**
+ * Detection must stay useful while the first-run setup is still installing bundled adapters.
+ * A short wait lets an about-to-settle installation fill the list; after that the response is
+ * 'starting' with whatever is already discoverable, and the caller retries.
+ */
+const STARTUP_READY_BUDGET_MS = 1_000;
+/** One hung adapter probe cannot consume the request budget (cold Windows CLIs can be slow). */
+const PROBE_TIMEOUT_MS = 2_500;
+const DEADLINE_REACHED = Symbol('agent-access-deadline');
+
+type PartialFailureReason = 'timeout' | 'probe_error';
+type CandidateRow = AgentAccessDetection['candidates'][number];
+type DetectionOutcome =
+  | { readonly kind: 'candidate'; readonly row: CandidateRow }
+  | { readonly kind: 'skipped' }
+  | { readonly kind: 'failed'; readonly reason: PartialFailureReason };
+
+async function withDeadline<T>(pending: Promise<T>, deadlineMs: number): Promise<T | typeof DEADLINE_REACHED> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<typeof DEADLINE_REACHED>((resolve) => {
+        timer = setTimeout(() => resolve(DEADLINE_REACHED), deadlineMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, binding: AdapterDetection['binding']) {
   return (
@@ -159,62 +189,86 @@ export function registerAgentAccessRoutes(
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
     try {
-      // Bounded first-run poll (#2382): while the initial setup pass is still booting,
-      // answer retryable 'starting' quickly instead of a misleading empty discovery.
-      const deadline = performance.now() + 5000;
-      while (initialPluginsStarting?.()) {
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
-        await delay(Math.min(100, remaining), undefined, { signal: lifetime.signal });
-      }
+      // #2382: never hold the whole response for the full setup pass. A short wait covers an
+      // about-to-settle installation; afterwards the response is retryable 'starting' with the
+      // candidates that are already discoverable, so a slow install cannot hide every adapter.
       lifetime.signal.throwIfAborted();
-      // Installation outcome waiter: a settled failure must not read as 'ready'.
-      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-      const state = typeof startup === 'string' ? startup : await startup;
+      const startup =
+        waitForInitialPlugins?.(lifetime.signal) ?? (initialPluginsStarting?.() ? ('starting' as const) : 'ready');
+      const awaited = typeof startup === 'string' ? startup : await withDeadline(startup, STARTUP_READY_BUDGET_MS);
+      const state: AgentAccessReadiness['state'] = awaited === DEADLINE_REACHED ? 'starting' : awaited;
       if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
       const active = (await agentAdaptersV2?.list()) ?? [];
-      const candidates = [...readCustomAcp(projectRoot)];
+      const candidates: CandidateRow[] = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
-        active.map(async (listed) => {
+        active.map(async (listed): Promise<DetectionOutcome> => {
           const target = parsePluginAgentRef(listed.ref);
-          if (!target) return;
-          const probe = await probeAdapter(target, lifetime.signal, input.refresh).catch(() => undefined);
-          if (!probe || !adapterGenerationMatches(probe.instance, listed) || probe.row.state.status === 'unavailable')
-            return;
+          if (!target) return { kind: 'skipped' };
+          const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+          const signal = AbortSignal.any([lifetime.signal, timeout]);
+          let probeError: unknown;
+          // Catch here so a late rejection after the deadline can never become unhandled.
+          const pending = probeAdapter(target, signal, input.refresh).catch((error: unknown) => {
+            probeError = error;
+            return undefined;
+          });
+          const settled = await withDeadline(pending, PROBE_TIMEOUT_MS);
+          if (settled === DEADLINE_REACHED) {
+            return lifetime.signal.aborted
+              ? { kind: 'failed', reason: 'probe_error' }
+              : { kind: 'failed', reason: 'timeout' };
+          }
+          if (probeError !== undefined) {
+            // A probe aborted by its own deadline is a timeout, not an arbitrary probe error.
+            return { kind: 'failed', reason: timeout.aborted ? 'timeout' : 'probe_error' };
+          }
+          const probe = settled;
+          if (!probe) return { kind: 'skipped' };
+          // The instance may have been replaced while its probe ran; the next request retries.
+          if (!adapterGenerationMatches(probe.instance, listed)) return { kind: 'skipped' };
           const { status, version, reason, ...metadata } = probe.row.state;
-          if (listed.ref === dshDesktopAdapterRef && status === 'ready') {
+          if (listed.ref === dshDesktopAdapterRef) {
+            if (status !== 'ready') return { kind: 'skipped' };
             const desktop = await projectDshDesktop(probe.row.state, probe.binding);
-            return desktop && { ...desktop, ...metadata };
+            return desktop ? { kind: 'candidate', row: { ...desktop, ...metadata } } : { kind: 'skipped' };
           }
           const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
           const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
-          if (!entry) return;
+          // A declaration that cannot name its client is a Host/plugin inconsistency, not a
+          // failed detection: skip it instead of reporting a misleading probe warning.
+          if (!entry) return { kind: 'skipped' };
           const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
           const carriers = 'carriers' in entry ? entry.carriers : undefined;
           const hasAcp = !carriers || carriers.includes('acp');
           return {
-            id: listed.ref,
-            label: probe.row.label,
-            clientId: client.success ? client.data : ('acp' as const),
-            ...(carriers ? { memberCarriers: carriers } : {}),
-            installed: status !== 'not-installed',
-            models: [],
-            ...metadata,
-            ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-            ...(status === 'login-required'
-              ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
-              : {}),
+            kind: 'candidate',
+            row: {
+              id: listed.ref,
+              label: probe.row.label,
+              clientId: client.success ? client.data : ('acp' as const),
+              ...(carriers ? { memberCarriers: carriers } : {}),
+              // 'unavailable'/'not-installed' are observations, not probe failures: keep the
+              // candidate so the UI can say "not installed" rather than "detection failed".
+              installed: status === 'ready' || status === 'login-required',
+              models: [],
+              ...metadata,
+              ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
+              ...(status === 'login-required'
+                ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
+                : {}),
+            },
           };
         }),
       );
-      const partialFailures: { id: string }[] = [];
-      probes.forEach((row, index) => {
-        if (row) candidates.push(row);
-        else partialFailures.push({ id: active[index].ref });
+      const partialFailures: { id: string; reason: PartialFailureReason }[] = [];
+      probes.forEach((outcome, index) => {
+        if (outcome.kind === 'candidate') candidates.push(outcome.row);
+        else if (outcome.kind === 'failed') partialFailures.push({ id: active[index].ref, reason: outcome.reason });
       });
       return {
         readiness:
-          state === 'ready' || probes.some((row, index) => row && bundledAdapterRefs.has(active[index].ref))
+          state === 'ready' ||
+          probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref))
             ? { state: 'ready' }
             : { state, action: 'retry' },
         candidates,
@@ -297,7 +351,8 @@ export function registerAgentAccessRoutes(
     let startupState: AgentAccessReadiness['state'] = 'ready';
     try {
       const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-      startupState = typeof startup === 'string' ? startup : await startup;
+      const awaited = typeof startup === 'string' ? startup : await withDeadline(startup, STARTUP_READY_BUDGET_MS);
+      startupState = awaited === DEADLINE_REACHED ? 'starting' : awaited;
       if (lifetime.signal.aborted) {
         return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
       }

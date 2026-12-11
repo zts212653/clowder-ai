@@ -314,13 +314,14 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
         acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
       },
     ],
-    partialFailures: [{ id: failingRef }],
+    partialFailures: [{ id: failingRef, reason: 'probe_error' }],
   });
   assert.ok(probes.some(({ target, refresh }) => target.pluginId === kimi.pluginId && refresh));
   instance.lifecycleRevision++;
   const superseded = (await f.request()).json();
   assert.deepEqual(superseded.candidates, [custom]);
-  assert.deepEqual(superseded.partialFailures.map(({ id }) => id).sort(), [failingRef, ref].sort());
+  // A replaced generation is a skip, not a probe failure: only the throwing probe is reported.
+  assert.deepEqual(superseded.partialFailures.map(({ id }) => id).sort(), [failingRef]);
   enabled = false;
   assert.deepEqual((await f.request()).json().candidates, [custom]);
   assert.deepEqual(f.calls, []);
@@ -386,7 +387,7 @@ async function verifyDesktopOwnership(t, repacked) {
   if (repacked) {
     assert.equal(await f.readDshConnectionGeneration(), undefined);
     assert.deepEqual(enabled.candidates, [saved]);
-    assert.deepEqual(enabled.partialFailures, [{ id: ref }]);
+    assert.equal(enabled.partialFailures, undefined, 'an unavailable/repacked Desktop is a skip, not a probe failure');
     assert.equal((await f.request({ adapterRef: ref })).statusCode, 503);
     assert.deepEqual(f.calls, []);
     return;
@@ -417,7 +418,7 @@ async function verifyDesktopOwnership(t, repacked) {
   compatible = false;
   const incompatible = (await f.request()).json();
   assert.deepEqual(incompatible.candidates, [saved]);
-  assert.deepEqual(incompatible.partialFailures, [{ id: ref }]);
+  assert.equal(incompatible.partialFailures, undefined, 'an unavailable Desktop is a skip, not a probe failure');
   assert.deepEqual(f.calls, []);
 }
 
@@ -494,7 +495,7 @@ test('native runtime compatibility discovery forwards the current operator and k
   assert.equal(scans, 1);
 });
 
-test('initial plugin startup returns a retryable response until the startup window ends', async (t) => {
+test('initial plugin startup no longer holds detection for the full setup window', async (t) => {
   let starting = true;
   let listCalls = 0;
   const f = await fixture(
@@ -509,9 +510,110 @@ test('initial plugin startup returns a retryable response until the startup wind
     undefined,
     { initialPluginsStarting: () => starting },
   );
-  assert.deepEqual((await f.request()).json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
-  assert.equal(listCalls, 0);
+  const pending = (await f.request()).json();
+  assert.deepEqual(pending, { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  assert.equal(listCalls, 1, 'already-discoverable adapters are probed while startup is still settling');
   starting = false;
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
-  assert.equal(listCalls, 1);
+  assert.equal(listCalls, 2);
+});
+
+test('probes run concurrently and one hung probe is reported as a bounded timeout', async (t) => {
+  const fast = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const fastRef = 'plugin:' + fast.pluginId + '/' + fast.contributionId;
+  const slow = { pluginId: 'test.slow-probe', contributionId: 'slow' };
+  const slowRef = 'plugin:' + slow.pluginId + '/' + slow.contributionId;
+  const makeInstance = (target) => ({
+    pluginId: target.pluginId,
+    pluginInstanceId: target.contributionId + '-instance',
+    packageDigest: target.contributionId + '-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleState: 'installed',
+  });
+  const fastInstance = makeInstance(fast);
+  const slowInstance = makeInstance(slow);
+  const makeBinding = (target, instance) => ({
+    ref: 'plugin:' + target.pluginId + '/' + target.contributionId,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  });
+  const fastBinding = makeBinding(fast, fastInstance);
+  const slowBinding = makeBinding(slow, slowInstance);
+  const declaration = {
+    protocolVersion: 2,
+    adapters: [
+      { id: fast.contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] },
+      { id: slow.contributionId, clientId: 'acp', carriers: ['acp'], operations: [] },
+    ],
+  };
+  const started = performance.now();
+  const f = await fixture(t, {
+    list: async () => [fastBinding, slowBinding],
+    declaration: () => declaration,
+    describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
+    async detectWithBinding(target, { signal }) {
+      if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
+      // A hung adapter probe: only the per-probe deadline releases it.
+      await new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return { status: 'ready', binding: slowBinding };
+    },
+  });
+  f.setSplitAuthority(fast.pluginId, { instance: fastInstance });
+  f.setSplitAuthority(slow.pluginId, { instance: slowInstance });
+  const result = (await f.request()).json();
+  const elapsedMs = performance.now() - started;
+  assert.ok(elapsedMs < 4_000, `detection must not block for the full 5s setup budget (took ${elapsedMs}ms)`);
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    [fastRef],
+    'the healthy candidate is still returned while the hung probe is bounded',
+  );
+  assert.deepEqual(result.partialFailures, [{ id: slowRef, reason: 'timeout' }]);
+});
+
+test('an unavailable declared adapter is a truthful candidate, never a partial failure', async (t) => {
+  const target = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const ref = 'plugin:' + target.pluginId + '/' + target.contributionId;
+  const instance = {
+    pluginId: target.pluginId,
+    pluginInstanceId: 'codex-instance',
+    packageDigest: 'codex-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleState: 'installed',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  };
+  const f = await fixture(t, {
+    list: async () => [binding],
+    declaration: () => ({
+      protocolVersion: 2,
+      adapters: [{ id: target.contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
+    }),
+    detectWithBinding: async () => ({ status: 'unavailable', binding }),
+    describe: async () => ({ title: 'Codex App Server' }),
+  });
+  f.setSplitAuthority(target.pluginId, { instance });
+  const result = (await f.request()).json();
+  assert.deepEqual(result.candidates, [
+    {
+      id: ref,
+      label: 'Codex App Server',
+      clientId: 'openai',
+      memberCarriers: ['app_server'],
+      installed: false,
+      models: [],
+    },
+  ]);
+  assert.equal(result.partialFailures, undefined, 'unavailable is an observation, not a probe failure');
 });

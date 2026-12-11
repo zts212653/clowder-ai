@@ -590,7 +590,15 @@ export const agentAccessDetectionSchema = z.object({
         .optional(),
     }),
   ),
-  partialFailures: z.array(z.object({ id: z.string() })).optional(),
+  // Only an actual probe error appears here; a skipped/unavailable adapter is not a failure.
+  partialFailures: z
+    .array(
+      z.object({
+        id: z.string(),
+        reason: z.enum(['timeout', 'probe_error']).optional(),
+      }),
+    )
+    .optional(),
 });
 
 export type AgentAccessDetection = z.infer<typeof agentAccessDetectionSchema>;
