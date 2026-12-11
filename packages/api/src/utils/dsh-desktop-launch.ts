@@ -93,9 +93,10 @@ export function clearDshDesktopDiscoveryCache(): void {
 /**
  * Read Desktop installation metadata; no Harness process or package manager is started.
  *
- * The no-roots path starts a full Windows PowerShell process to read the registry (and another one
- * for process disambiguation). Detection used to repeat that for every call; a short cache keeps
- * the hot path asynchronous while an explicit refresh still bypasses it.
+ * The no-roots path reads the three uninstall hives directly with `reg.exe`. A filtered native
+ * query costs tens of milliseconds, while the previous cold PowerShell process cost ~2s and was
+ * the dominant part of the cold `POST /detect` budget. A short cache keeps the hot path stable
+ * while an explicit refresh still bypasses it.
  */
 export async function findDshDesktopCommands(
   installRoots?: string[],
@@ -115,15 +116,8 @@ async function readDshDesktopCommands(installRoots?: string[]): Promise<string[]
   let roots = installRoots;
   if (!roots) {
     if (process.platform !== 'win32') return [];
-    const script = `$ProgressPreference='SilentlyContinue'; ConvertTo-Json -InputObject @(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'DeepSeek Harness' } | ForEach-Object { $_.InstallLocation })`;
-    try {
-      const stdout = await runDesktopQuery(script, 3_000);
-      const value: unknown = JSON.parse(stdout);
-      if (!Array.isArray(value) || !value.every((root): root is string => typeof root === 'string')) return [];
-      roots = value;
-    } catch {
-      return [];
-    }
+    roots = await readDesktopUninstallRoots();
+    if (roots.length === 0) return [];
   }
   const commands = [
     ...new Set(
@@ -139,6 +133,65 @@ async function readDshDesktopCommands(installRoots?: string[]): Promise<string[]
     (command) => runningProfiles(resolveDshDesktopLaunch(command, [])!.command, processes).length,
   );
   return running.length === 1 ? running : commands;
+}
+
+const DESKTOP_UNINSTALL_KEYS = [
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+] as const;
+
+/** Native registry read; `reg.exe` exits 1 when a filtered search finds nothing. */
+function queryRegistry(args: readonly string[], timeout = 3_000) {
+  return new Promise<string>((resolve) => {
+    execFile(
+      'reg.exe',
+      [...args],
+      { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 256 * 1024 },
+      (_error, stdout) => resolve(typeof stdout === 'string' ? stdout : ''),
+    );
+  });
+}
+
+function exactDisplayNameKeys(stdout: string) {
+  const keys = new Set<string>();
+  let current: string | undefined;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (/^HKEY_[^\r\n]+$/i.test(line)) {
+      current = line.trim();
+      continue;
+    }
+    if (!current) continue;
+    const match = /^\s+DisplayName\s+REG_\w+\s+(.+?)\s*$/i.exec(line);
+    if (match?.[1] === 'DeepSeek Harness') keys.add(current);
+  }
+  return [...keys];
+}
+
+function installLocation(stdout: string) {
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^\s+InstallLocation\s+REG_\w+\s+(.+?)\s*$/i.exec(line);
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
+
+/**
+ * Locate `DeepSeek Harness` install roots without starting PowerShell.
+ *
+ * A localised `reg.exe` message is irrelevant: only ASCII key/value names and the product's own
+ * DisplayName are parsed. The filtered `/s /f ... /d` search visits the hive in ~30–90ms instead
+ * of serialising every uninstall value through a cold Windows PowerShell process (~2s).
+ */
+async function readDesktopUninstallRoots(): Promise<string[]> {
+  const searches = await Promise.all(
+    DESKTOP_UNINSTALL_KEYS.map((key) => queryRegistry(['query', key, '/s', '/f', 'DeepSeek Harness', '/d'])),
+  );
+  const keys = [...new Set(searches.flatMap(exactDisplayNameKeys))];
+  const roots = await Promise.all(
+    keys.map(async (key) => installLocation(await queryRegistry(['query', key, '/v', 'InstallLocation']))),
+  );
+  return [...new Set(roots.filter((root): root is string => typeof root === 'string' && root.trim() !== ''))];
 }
 
 function runDesktopQuery(script: string, timeout: number) {

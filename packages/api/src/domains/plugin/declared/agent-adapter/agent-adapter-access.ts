@@ -436,9 +436,13 @@ export function createAgentAdapterV2Access(
         const fallbackTransport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal) => {
+            // A declared detect plan describes exactly what detection runs. Fixtures and older
+            // agents that reuse another action for presence still inspect all of their plans.
+            const detectPlans = launchPlans?.filter(({ action: planAction }) => planAction === 'detect');
+            const inspectPlans = detectPlans?.length ? detectPlans : launchPlans;
             const inspect =
-              action === 'detect' && launchPlans
-                ? { inspect: createAgentLaunchInspection(launchPlans, packageRoot) }
+              action === 'detect' && inspectPlans
+                ? { inspect: createAgentLaunchInspection(inspectPlans, packageRoot) }
                 : undefined;
             return invokeModule(action, params, signal, inspect);
           });

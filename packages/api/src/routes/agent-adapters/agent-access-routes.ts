@@ -13,6 +13,7 @@ import { sessionImplementationKey } from '../../domains/cats/services/agents/ses
 import { parsePluginAgentRef } from '../../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { prewarmAgentLaunchHome } from '../../domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import {
   dshDesktopAdapterRef,
   matchesOfficialAgentCatalog,
@@ -318,6 +319,10 @@ export function registerAgentAccessRoutes(
     projectRoot = resolveActiveProjectRoot(),
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
+    // Warm the private launch parent while the adapter list and startup gate settle; spawning
+    // probes then create a child home without paying the parent's first hardening inside their
+    // own 500ms probe budget.
+    prewarmAgentLaunchHome();
     try {
       // #2382: never hold the whole response for the full setup pass. A short wait covers an
       // about-to-settle installation; afterwards the response is retryable 'starting' with the
@@ -455,6 +460,7 @@ export function registerAgentAccessRoutes(
     const ref = parsePluginAgentRef(adapterRef);
     if (!ref) return reply.code(400).send({ error: 'Invalid Agent adapter reference' });
     const lifetime = requestLifetime(request, reply);
+    prewarmAgentLaunchHome();
     let startupState: AgentAccessReadiness['state'] = 'ready';
     try {
       const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';

@@ -634,6 +634,45 @@ export async function createWin32PrivateDirectoryAsync(dir: string): Promise<voi
 }
 
 /**
+ * Create a private directory under an already-proven private parent.
+ *
+ * The parent was created with explicit inheritable ACEs (SYSTEM, Administrators and the current
+ * user only), so Windows applies the same private DACL to a child created now. Recording the
+ * known owner and the inherited private ACL avoids a second `icacls` round-trip per launch home,
+ * which is a meaningful part of a cold Agent discovery burst. Any caller that cannot prove the
+ * parent's owner for its current stat identity falls back to full private creation.
+ */
+export async function createWin32PrivateChildDirectoryAsync(parent: string, dir: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await mkdir(dir, { recursive: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    return;
+  }
+  const parentSignature = await pathSignature(parent);
+  const parentOwner = cachedOwners.get(securityCacheKey(parent));
+  const userSid = await currentWindowsSidAsync();
+  if (!parentSignature || !fresh(parentOwner, parentSignature) || !userSid) {
+    await createWin32PrivateDirectoryAsync(dir);
+    return;
+  }
+  await mkdir(dir, { recursive: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  // Creating this child updated the parent's stat identity; keep the verified owner usable for
+  // the next sibling without re-proving it through another `icacls` round-trip.
+  const parentAfter = await pathSignature(parent);
+  if (parentAfter !== undefined) rememberVerifiedOwner(parent, parentAfter, userSid);
+  const after = await pathSignature(dir);
+  if (after === undefined) throw new Error('Private Windows directory creation failed');
+  // The creator identity is this process; the parent's proven owner is that same identity (or an
+  // equally admitted SYSTEM/Administrators owner). The inherited DACL is checked before launch.
+  rememberVerifiedOwner(dir, after, userSid);
+  cachedCreations.set(securityCacheKey(dir), timed(after, true));
+  cachedHardening.set(securityCacheKey(dir), timed(after, true));
+}
+
+/**
  * Verify every Windows directory in `dirs` has a private DACL & safe owner.
  * Fail-closed on any query/parsing error. No-op (returns true) off Windows.
  */

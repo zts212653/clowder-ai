@@ -7,7 +7,10 @@ import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
-import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
+import {
+  createWin32PrivateChildDirectoryAsync,
+  createWin32PrivateDirectoryAsync,
+} from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
@@ -123,12 +126,50 @@ function refuse(reason: string): never {
 }
 export { refuse as refuseAgentLaunch };
 
-export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
-  const root = await realpath(base);
+const privateLaunchBases = new Map<string, Promise<string>>();
+
+function privateLaunchBase(root: string) {
+  const cached = privateLaunchBases.get(root);
+  if (cached) return cached;
+  const base = (async () => {
+    const directory = resolve(root, `cat-cafe-agent-launch-${randomUUID()}`);
+    await createWin32PrivateDirectoryAsync(directory);
+    return directory;
+  })().catch((error) => {
+    privateLaunchBases.delete(root);
+    throw error;
+  });
+  privateLaunchBases.set(root, base);
+  return base;
+}
+
+export async function createAgentLaunchHome(base?: string): Promise<string> {
+  const root = await realpath(base ?? tmpdir());
   if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
+  if (base === undefined) {
+    // Cold detection creates several private homes at once. One process-lifetime private parent
+    // inherits its DACL to each child, so each launch pays a directory mkdir instead of a second
+    // `whoami` + two `icacls` round-trips while the first probe is already waiting on the clock.
+    const privateBase = await privateLaunchBase(root);
+    const home = resolve(privateBase, `agent-launch-${randomUUID()}`);
+    await createWin32PrivateChildDirectoryAsync(privateBase, home);
+    return home;
+  }
   const home = resolve(root, `agent-launch-${randomUUID()}`);
   await createWin32PrivateDirectoryAsync(home);
   return home;
+}
+
+/**
+ * Start creating the shared private launch parent before a detection burst reaches its first
+ * spawning probe. The caller does not await this; a failed warm-up simply falls back to the
+ * normal create path when a launch actually needs a home.
+ */
+export function prewarmAgentLaunchHome(): void {
+  if (process.platform !== 'win32') return;
+  void realpath(tmpdir())
+    .then((root) => privateLaunchBase(root))
+    .catch(() => undefined);
 }
 
 export async function isAgentReadWorkspaceSeparated(
@@ -310,6 +351,50 @@ export function readAgentHostScript(id: string, path: string) {
   return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
+type ResolvedPlanCandidate = { at: number; value: string | null };
+const RESOLVED_PLAN_CANDIDATE_TTL_MS = 2_000;
+const resolvedPlanCandidates = new Map<string, ResolvedPlanCandidate>();
+
+type VerifiedExecutable = { readonly path: string; readonly stamp: string };
+type PlanExecutableVerification = {
+  readonly declared: VerifiedExecutable;
+  readonly executable: VerifiedExecutable;
+  readonly script?: VerifiedExecutable;
+};
+const VERIFIED_EXECUTABLE_TTL_MS = 2_000;
+const verifiedExecutables = new Map<string, { at: number; value: PlanExecutableVerification | undefined }>();
+
+async function resolvePlanCandidate(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
+  const cacheKey = JSON.stringify([selection, packageRoot]);
+  const cached = resolvedPlanCandidates.get(cacheKey);
+  if (cached && Date.now() - cached.at < RESOLVED_PLAN_CANDIDATE_TTL_MS) return cached.value ?? undefined;
+  const value = await resolvePlanExecutable(selection, packageRoot);
+  resolvedPlanCandidates.set(cacheKey, { at: Date.now(), value: value ?? null });
+  return value;
+}
+
+/** Re-read the current file identity behind an already admitted path without re-walking PATH. */
+async function restampVerifiedExecutable(entry: VerifiedExecutable) {
+  try {
+    const info = await lstat(entry.path, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    return { path: entry.path, stamp: [info.dev, info.ino, info.size, info.mtimeNs].join(':') };
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshVerifiedExecutable(value: PlanExecutableVerification | undefined) {
+  if (!value) return value;
+  const declared = await restampVerifiedExecutable(value.declared);
+  if (!declared) return undefined;
+  const executable = await restampVerifiedExecutable(value.executable);
+  if (!executable) return undefined;
+  const script = value.script ? await restampVerifiedExecutable(value.script) : undefined;
+  if (value.script && !script) return undefined;
+  return { declared, executable, ...(script ? { script } : {}) };
+}
+
 export async function verifyPlanExecutable(
   selection: AgentAdapterLaunchPlan['executable'],
   packageRoot?: string,
@@ -317,7 +402,28 @@ export async function verifyPlanExecutable(
 ) {
   if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
     refuse('Agent discovery command is outside its admitted executable path');
-  const candidate = selectedPath ?? (await resolvePlanExecutable(selection, packageRoot));
+  // Several adapters from one package probe the same native command in a burst. Re-resolving the
+  // whole PATH and physical package tree for each of them costs more than the probe itself, so a
+  // just-verified identity is reused briefly. A cache hit still re-stats every admitted path so
+  // the caller's fingerprint sees a replacement instead of a stale stamp.
+  const cacheKey = JSON.stringify([selection, packageRoot, selectedPath]);
+  const cached = verifiedExecutables.get(cacheKey);
+  if (cached && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
+    const refreshed = await refreshVerifiedExecutable(cached.value);
+    if (refreshed !== undefined) return refreshed;
+    verifiedExecutables.delete(cacheKey);
+  }
+  const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath);
+  verifiedExecutables.set(cacheKey, { at: Date.now(), value });
+  return value;
+}
+
+async function verifyPlanExecutableUncached(
+  selection: AgentAdapterLaunchPlan['executable'],
+  packageRoot?: string,
+  selectedPath?: string,
+): Promise<PlanExecutableVerification | undefined> {
+  const candidate = selectedPath ?? (await resolvePlanCandidate(selection, packageRoot));
   if (!candidate) return;
   // Package-sourced files stay symlink-strict; externally installed PATH executables pin to their realpath.
   const declared =

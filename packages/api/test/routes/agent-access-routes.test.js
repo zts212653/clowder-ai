@@ -583,7 +583,11 @@ test('probes run concurrently and one hung probe is reported as a bounded timeou
     'the healthy candidate is still returned while the hung probe is bounded',
   );
   assert.deepEqual(result.partialFailures, [{ id: slowRef, reason: 'timeout' }]);
-  assert.deepEqual(result.readiness, { state: 'starting', action: 'retry' }, 'a timeout must never claim ready');
+  assert.deepEqual(
+    result.readiness,
+    { state: 'ready' },
+    'a usable candidate keeps readiness ready even when another probe times out',
+  );
 });
 
 test('an unavailable declared adapter is a truthful candidate, never a partial failure', async (t) => {
