@@ -2476,11 +2476,8 @@
           stale: countText(hasHealthCounts ? health.stale : undefined),
           unverified: countText(hasHealthCounts ? health.unverified : undefined),
         },
-        readyRate: Number.isFinite(health?.searchHitRate) && Number.isFinite(health?.windowDays),
-        readyUsage:
-          Number.isFinite(health?.searches) &&
-          Number.isFinite(health?.reflections) &&
-          Number.isFinite(health?.windowDays),
+        readyRate: contentSearches > 0,
+        readyUsage: recallStats != null,
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
