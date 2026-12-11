@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import { test } from 'node:test';
+import { agentAccessDetectionSchema, agentAdapterDetection } from '@clowder-ai/agent-contract';
 import Fastify from 'fastify';
 import { registerAgentAccessRoutes } from '../../src/routes/agent-adapters/agent-access-routes.ts';
 
@@ -46,8 +47,14 @@ async function fixture(
     detectWithBinding(
       target: { pluginId: string; contributionId: string },
       options: { signal: AbortSignal },
-    ): Promise<{ status: 'ready'; binding: ReturnType<typeof bindingFor> }>;
-    describe(): Promise<{ title: string }>;
+    ): Promise<{
+      status: 'ready' | 'login-required' | 'unavailable';
+      binding: ReturnType<typeof bindingFor>;
+      setupTarget?: 'inline' | 'accounts' | 'plugin';
+      setupHint?: string;
+      requiresSetup?: boolean;
+    }>;
+    describe(target?: { pluginId: string; contributionId: string }): Promise<{ title: string }>;
     declaration(): { adapters: { id: string; clientId: string; carriers: string[]; operations: string[] }[] };
   },
   authority: Map<string, { instance: ReturnType<typeof instanceFor> }>,
@@ -291,4 +298,106 @@ test('every adapter probe emits one structured timing log with its outcome', asy
     assert.ok(Number.isFinite(record.durationMs), `durationMs for ${ref} must be finite`);
     assert.ok((record.durationMs as number) >= 0, `durationMs for ${ref} must be non-negative`);
   }
+});
+
+function multiCarrierFixture(
+  t: test.TestContext,
+  statuses: Readonly<Record<string, 'ready' | 'login-required'>>,
+) {
+  const pluginId = 'test.multi-carrier';
+  const instance = {
+    pluginId,
+    pluginInstanceId: 'multi-instance',
+    packageDigest: 'multi-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled' as const,
+    runtimeState: 'healthy' as const,
+    lifecycleState: 'installed' as const,
+  };
+  const binding = (contributionId: string) => ({
+    ref: `plugin:${pluginId}/${contributionId}`,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  });
+  return fixture(
+    t,
+    {
+      list: async () => [binding('command'), binding('service')],
+      async detectWithBinding(target) {
+        return { status: statuses[target.contributionId] ?? 'ready', binding: binding(target.contributionId) };
+      },
+      describe: async (target: { contributionId: string }) => ({
+        title: target.contributionId === 'command' ? 'Agent Command' : 'Agent Service',
+      }),
+      declaration: () => ({
+        adapters: [
+          { id: 'command', clientId: 'openai', carriers: ['cli'], operations: [] },
+          { id: 'service', clientId: 'openai', carriers: ['app_server'], operations: [] },
+        ],
+      }),
+    },
+    new Map([[pluginId, { instance }]]),
+    100,
+  ).then((response) => response.json());
+}
+
+test('two contributions of one plugin and client collapse into one client row with carrier options', async (t) => {
+  const body = await multiCarrierFixture(t, { command: 'ready', service: 'ready' });
+  assert.equal(body.candidates.length, 1);
+  assert.deepEqual(body.candidates[0], {
+    id: 'plugin:test.multi-carrier/command',
+    label: 'Agent Command',
+    clientId: 'openai',
+    memberCarriers: ['cli', 'app_server'],
+    installed: true,
+    models: [],
+  });
+});
+
+test('the ready carrier represents the client when a sibling carrier needs login', async (t) => {
+  const body = await multiCarrierFixture(t, { command: 'login-required', service: 'ready' });
+  assert.equal(body.candidates.length, 1);
+  assert.equal(body.candidates[0].id, 'plugin:test.multi-carrier/service');
+  assert.equal(body.candidates[0].label, 'Agent Service');
+  assert.equal(body.candidates[0].installed, true);
+  assert.equal(body.candidates[0].readiness, undefined, 'a usable carrier keeps the client ready');
+  assert.deepEqual(body.candidates[0].memberCarriers, ['cli', 'app_server']);
+});
+
+test('neutral setup guidance from a plugin passes the contract and the detect response unchanged', async (t) => {
+  const target = { pluginId: 'test.setup-guidance', contributionId: 'client' };
+  const instance = instanceFor(target.pluginId, target.contributionId);
+  const binding = bindingFor(target, instance);
+  const setup = {
+    status: 'login-required' as const,
+    requiresSetup: true,
+    setupTarget: 'accounts' as const,
+    setupHint: 'Connect an account in Settings → Accounts',
+  };
+  // The plugin-facing detection contract accepts the guidance before the Host projects it.
+  assert.equal(agentAdapterDetection.parse(setup).setupTarget, 'accounts');
+
+  const response = await fixture(
+    t,
+    {
+      list: async () => [binding],
+      async detectWithBinding() {
+        return { ...setup, binding };
+      },
+      describe: async () => ({ title: 'Guidance Client' }),
+      declaration: () => ({
+        adapters: [{ id: target.contributionId, clientId: 'openai', carriers: ['cli'], operations: [] }],
+      }),
+    },
+    new Map([[target.pluginId, { instance }]]),
+    100,
+  );
+  assert.equal(response.statusCode, 200, response.body);
+  // The whole response must satisfy the strict Host contract, with the guidance intact.
+  const [candidate] = agentAccessDetectionSchema.parse(response.json()).candidates;
+  assert.equal(candidate.setupTarget, 'accounts');
+  assert.equal(candidate.setupHint, 'Connect an account in Settings → Accounts');
+  assert.equal(candidate.requiresSetup, true);
+  assert.deepEqual(candidate.readiness, { status: 'login_required', checkedAt: candidate.readiness.checkedAt });
 });

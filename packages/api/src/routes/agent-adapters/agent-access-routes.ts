@@ -78,8 +78,10 @@ const DEADLINE_REACHED = Symbol('agent-access-deadline');
 
 type PartialFailureReason = 'timeout' | 'probe_error';
 type CandidateRow = AgentAccessDetection['candidates'][number];
+/** Stable client identity a plugin used to split one client across transport carriers. */
+type CandidateGroup = { readonly pluginId: string; readonly clientId: CandidateRow['clientId'] };
 type DetectionOutcome =
-  | { readonly kind: 'candidate'; readonly row: CandidateRow }
+  | { readonly kind: 'candidate'; readonly row: CandidateRow; readonly group?: CandidateGroup }
   | { readonly kind: 'skipped' }
   | { readonly kind: 'failed'; readonly reason: PartialFailureReason };
 
@@ -128,6 +130,49 @@ function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, bi
     instance.packageDigest === binding.packageDigest &&
     instance.lifecycleRevision === binding.lifecycleRevision
   );
+}
+
+/** A usable carrier represents its whole client; setup is reported only when no carrier is usable. */
+function candidateRank(row: CandidateRow): number {
+  if (row.installed === true && row.readiness?.status !== 'login_required') return 0;
+  if (row.installed === true) return 1;
+  return 2;
+}
+
+/**
+ * One plugin can publish several adapter contributions for the same client, one
+ * per transport carrier. Fold them into one client row and let the most usable
+ * carrier speak for it; `memberCarriers` preserves every transport the UI may
+ * offer. No plugin, vendor or carrier is named here.
+ */
+function aggregateCandidateGroups(
+  candidates: readonly CandidateRow[],
+  groups: ReadonlyMap<CandidateRow, CandidateGroup>,
+): CandidateRow[] {
+  const slots: { rows: CandidateRow[] }[] = [];
+  const slotByKey = new Map<string, { rows: CandidateRow[] }>();
+  for (const row of candidates) {
+    const group = groups.get(row);
+    if (!group) {
+      slots.push({ rows: [row] });
+      continue;
+    }
+    const key = `${group.pluginId}\u0000${group.clientId}`;
+    const existing = slotByKey.get(key);
+    if (existing) existing.rows.push(row);
+    else {
+      const slot = { rows: [row] };
+      slotByKey.set(key, slot);
+      slots.push(slot);
+    }
+  }
+  return slots.map(({ rows }) => {
+    if (rows.length === 1) return rows[0];
+    const preferred = [...rows].sort((left, right) => candidateRank(left) - candidateRank(right))[0];
+    const carriers = [...new Set(rows.flatMap((row) => row.memberCarriers ?? []))];
+    if (carriers.length === 0) return preferred;
+    return { ...preferred, memberCarriers: carriers as NonNullable<CandidateRow['memberCarriers']> };
+  });
 }
 
 export function registerAgentAccessRoutes(
@@ -281,7 +326,13 @@ export function registerAgentAccessRoutes(
     if (listed.ref === dshDesktopAdapterRef) {
       if (status !== 'ready') return { kind: 'skipped' };
       const desktop = await projectDshDesktop(probe.row.state, probe.binding, refresh);
-      return desktop ? { kind: 'candidate', row: { ...desktop, ...metadata } } : { kind: 'skipped' };
+      return desktop
+        ? {
+            kind: 'candidate',
+            row: { ...desktop, ...metadata },
+            group: { pluginId: target.pluginId, clientId: desktop.clientId },
+          }
+        : { kind: 'skipped' };
     }
     const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
     const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
@@ -291,23 +342,25 @@ export function registerAgentAccessRoutes(
     const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
     const carriers = 'carriers' in entry ? entry.carriers : undefined;
     const hasAcp = !carriers || carriers.includes('acp');
+    const row: CandidateRow = {
+      id: listed.ref,
+      label: probe.row.label,
+      clientId: client.success ? client.data : ('acp' as const),
+      ...(carriers ? { memberCarriers: carriers } : {}),
+      // 'unavailable'/'not-installed' are observations, not probe failures: keep the
+      // candidate so the UI can say "not installed" rather than "detection failed".
+      installed: status === 'ready' || status === 'login-required',
+      models: [],
+      ...metadata,
+      ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
+      ...(status === 'login-required'
+        ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
+        : {}),
+    };
     return {
       kind: 'candidate',
-      row: {
-        id: listed.ref,
-        label: probe.row.label,
-        clientId: client.success ? client.data : ('acp' as const),
-        ...(carriers ? { memberCarriers: carriers } : {}),
-        // 'unavailable'/'not-installed' are observations, not probe failures: keep the
-        // candidate so the UI can say "not installed" rather than "detection failed".
-        installed: status === 'ready' || status === 'login-required',
-        models: [],
-        ...metadata,
-        ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-        ...(status === 'login-required'
-          ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
-          : {}),
-      },
+      row,
+      group: { pluginId: target.pluginId, clientId: row.clientId },
     };
   }
 
@@ -355,16 +408,22 @@ export function registerAgentAccessRoutes(
         }),
       );
       const partialFailures: { id: string; reason: PartialFailureReason }[] = [];
+      const candidateGroups = new Map<CandidateRow, CandidateGroup>();
       probes.forEach((outcome, index) => {
-        if (outcome.kind === 'candidate') candidates.push(outcome.row);
-        else if (outcome.kind === 'failed') partialFailures.push({ id: active[index].ref, reason: outcome.reason });
+        if (outcome.kind === 'candidate') {
+          candidates.push(outcome.row);
+          if (outcome.group) candidateGroups.set(outcome.row, outcome.group);
+        } else if (outcome.kind === 'failed')
+          partialFailures.push({ id: active[index].ref, reason: outcome.reason });
       });
+      // One client per plugin/client identity: transport carriers are options, not clients.
+      const detectedCandidates = aggregateCandidateGroups(candidates, candidateGroups);
       // A timed-out probe means this scan is incomplete. Even when startup is warm, claiming
       // 'ready' here would stop the first-run UI's retry loop on an empty candidate list.
       const timedOut = partialFailures.some(({ reason }) => reason === 'timeout');
       // Partial timeouts must not discard adapters that already answered. Only an incomplete
       // scan with no usable candidate is retryable; a usable candidate keeps the flow ready.
-      const hasUsableCandidate = candidates.some(
+      const hasUsableCandidate = detectedCandidates.some(
         (candidate) =>
           candidate.installed === true &&
           candidate.requiresSetup !== true &&
@@ -379,7 +438,7 @@ export function registerAgentAccessRoutes(
         readiness: ready
           ? { state: 'ready' }
           : { state: timedOut && !hasUsableCandidate ? 'starting' : state, action: 'retry' },
-        candidates,
+        candidates: detectedCandidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
     } finally {

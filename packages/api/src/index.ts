@@ -4095,6 +4095,8 @@ async function initializeApi(
   const capabilityInitialization = await initializeFirstRunCapabilities(pluginCapabilityRoot, runtimeEntrypointRoot);
   if (capabilityInitialization.status === 'unreadable') {
     app.log.warn('[api] Existing capabilities are unreadable; preserved without enabling default tools');
+  } else if (capabilityInitialization.status === 'initialized') {
+    app.log.info('[api] Initialized the persistent capabilities registry before plugin activation');
   }
 
   const { createPluginManagerRuntimeComposition } = await import('./domains/plugin/runtime-composition.js');

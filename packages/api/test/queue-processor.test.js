@@ -2535,7 +2535,7 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
     t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_790_000_000_000 });
     const attempts = [];
     const harness = createHarness({
-      processorOptions: {},
+      processorOptions: { retryDeferral: { maxRetryAttempts: 12 } },
       routeExecution: async function* (...args) {
         const [, content, , , targetCats] = args;
         attempts.push(content);
@@ -2631,7 +2631,7 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
       let sharedAttempts = 0;
       const deliveries = [];
       const harness = createHarness({
-        processorOptions: {},
+        processorOptions: { retryDeferral: { maxRetryAttempts: 12 } },
         routeExecution: async function* (...args) {
           const [, content, , , targets] = args;
           if (content === 'shared source') sharedAttempts++;

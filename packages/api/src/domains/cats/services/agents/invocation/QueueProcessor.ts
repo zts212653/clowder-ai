@@ -736,6 +736,14 @@ async function* readQueueRouteDuringPreparation<T>(
   }
 }
 
+/**
+ * One stable presentation id per Queue row: a bounded retry failure updates its
+ * existing error card instead of appending another `Error:` bubble.
+ */
+export function queueRetryErrorRowTurnId(entryId: string): string {
+  return `queue-error-${entryId}`;
+}
+
 export class QueueProcessor {
   /** Composed after Plugin Manager startup; plugins never enter member execution. */
   addressedDelivery?: import('../../../../plugin/manager/addressing/addressed-plugin-queue-delivery.js').AddressedPluginQueueDelivery;
@@ -902,6 +910,18 @@ export class QueueProcessor {
   /** F122B B6: Remove a completion hook (e.g. on abort before execution). */
   unregisterEntryCompleteHook(entryId: string): void {
     this.entryCompleteHooks.delete(entryId);
+  }
+
+  /**
+   * A Stop/force-reset ends this thread's backoff waits so no timer revives work
+   * the user already stopped. Scoped by cat when the stop names one member.
+   */
+  forgetRetryDeferrals(threadId: string, catId?: string): void {
+    for (const entry of this.deps.queue.listPendingAcrossUsers(threadId)) {
+      if (catId === undefined || entry.targets.length === 0 || entry.targets.includes(catId)) {
+        this.retryDeferrals.forget(entry.id);
+      }
+    }
   }
 
   capturePendingPrivateInputs(threadId: string, userId: string, catId: string): string[] {
@@ -3454,7 +3474,7 @@ export class QueueProcessor {
     if (suppressAutomaticDrain) {
       // A backend attempt that failed before handoff leaves the exact source
       // queued with bounded backoff; other members continue draining.
-      this.deferFailedAttempt(
+      await this.deferFailedAttempt(
         threadId,
         catId,
         status,
@@ -3481,15 +3501,17 @@ export class QueueProcessor {
   /**
    * Retry only entries left queued by an actual failed handoff, with the
    * existing bounded backend backoff. F293 policy holds wait for an explicit owner attempt.
+   * A deterministic failure or an exhausted retry budget retires the row terminally
+   * instead of scheduling another wait.
    */
-  private deferFailedAttempt(
+  private async deferFailedAttempt(
     threadId: string,
     catId: string,
     status: string,
     entryIds: readonly string[],
     fallbackRetryReason: QueueRetryReason = 'backend_failure',
     retryReasonsByTarget?: ReadonlyMap<string, QueueRetryReason>,
-  ): void {
+  ): Promise<void> {
     for (const entryId of entryIds) {
       const entry = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entryId);
       if (!entry) {
@@ -3514,13 +3536,22 @@ export class QueueProcessor {
         entry.targets.length > 0
           ? remainingAttemptedTargets.map((target) => retryReasonsByTarget?.get(target))
           : [...(retryReasonsByTarget?.values() ?? [])];
-      const retryReason =
-        remainingReasons.length > 0
+      const retryReason: QueueRetryReason = remainingReasons.includes('permanent_failure')
+        ? 'permanent_failure'
+        : remainingReasons.length > 0
           ? remainingReasons.every((reason) => reason === 'preflight_timeout')
             ? 'preflight_timeout'
             : 'backend_failure'
           : fallbackRetryReason;
+      if (retryReason === 'permanent_failure') {
+        await this.retireTerminalAttempt(threadId, catId, status, entryId, retryReason);
+        continue;
+      }
       const retryAt = this.retryDeferrals.defer(threadId, entryId, undefined, retryReason);
+      if (retryAt === undefined) {
+        await this.retireTerminalAttempt(threadId, catId, status, entryId, 'retry_exhausted');
+        continue;
+      }
       this.deps.log.warn(
         {
           threadId,
@@ -3536,6 +3567,53 @@ export class QueueProcessor {
         '[QueueProcessor] an attempt left its entry in the Queue; the entry waits for its retry time',
       );
     }
+  }
+
+  /**
+   * A permanent environment/config failure (or an exhausted transient budget) cannot
+   * heal by replaying the same Queue row. Terminalize it once; no timer is left behind.
+   */
+  private async retireTerminalAttempt(
+    threadId: string,
+    catId: string,
+    status: string,
+    entryId: string,
+    retryReason: QueueRetryReason | 'retry_exhausted',
+  ): Promise<void> {
+    const retryAttempts = this.retryDeferrals.attempts(entryId);
+    this.retryDeferrals.forget(entryId);
+    const entry = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entryId);
+    if (!entry) return;
+    const userId = queueEntryOwnerId(entry);
+    try {
+      const removed = await this.deps.queue.terminalizeEntryDurable(
+        threadId,
+        userId,
+        entryId,
+        'failed',
+        'invocation_failed',
+      );
+      if (removed) {
+        await emitQueueUpdated(this.deps.socketManager, userId, threadId, this.deps.queue.list(threadId, userId), 'failed');
+      }
+    } catch (error) {
+      this.deps.log.error(
+        { err: error, threadId, catId, entryId, status, retryReason },
+        '[QueueProcessor] terminal retry retirement failed closed; the row needs recovery',
+      );
+      return;
+    }
+    this.deps.log.warn(
+      {
+        threadId,
+        catId,
+        status,
+        entryId,
+        retryReason,
+        retryAttempts,
+      },
+      '[QueueProcessor] retired the entry instead of scheduling another retry',
+    );
   }
 
   /**
@@ -3572,6 +3650,7 @@ export class QueueProcessor {
    * cancel action that armed the fence. The TTL bounds missing-terminal cases.
    */
   suppressAutoResume(threadId: string, catId: string, executionIds: readonly string[] = []): void {
+    this.forgetRetryDeferrals(threadId, catId);
     this.forEachUnstartedAdmission(threadId, (admission) => {
       admission.stoppedTargets.add(catId);
       admission.continuationStoppedTargets.add(catId);
@@ -5455,8 +5534,11 @@ export class QueueProcessor {
       // Aggregation may succeed while unaccepted siblings still need recovery.
       // A target error belongs only to that target; an unscoped exception is a
       // fallback only when the route did not report any target-local errors.
-      const fallbackRetryReason =
-        observedRetryReasonsByTarget.size > 0 ? 'backend_failure' : queueRetryReason(executionError);
+      const executionRetryReason = queueRetryReason(executionError);
+      const fallbackRetryReason: QueueRetryReason =
+        executionRetryReason === 'permanent_failure' || observedRetryReasonsByTarget.size === 0
+          ? executionRetryReason
+          : 'backend_failure';
       const result: QueueExecutionResult = {
         status,
         ...(prestartAdmissionDeferred ? { prestartAdmissionDeferred: true } : {}),
@@ -7737,6 +7819,9 @@ export class QueueProcessor {
                 catId: targetCats[0] ?? 'system',
                 error: errMsg,
                 isFinal: true,
+                // Same entry, same row: a bounded retry failure updates the first card
+                // instead of stacking another duplicate `Error:` bubble.
+                turnInvocationId: queueRetryErrorRowTurnId(entry.id),
                 timestamp: Date.now(),
               },
               threadId,
