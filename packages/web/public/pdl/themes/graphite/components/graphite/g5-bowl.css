@@ -14,7 +14,9 @@
 .g-shell .g-ring { inset: -3px; inline-size: 28px; block-size: 28px; rotate: -90deg; overflow: visible; opacity: 0; transition: opacity var(--dur-fast); }
 .g-shell .g-ring > circle { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
 .g-shell .g-ring > circle + circle { stroke: var(--fg-strong); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray var(--dur-med) ease; }
-.g-shell .g-cat:is(:not([data-food]), [data-food="out"]) > .g-ring > circle + circle { stroke: none; }
+.g-shell .g-cat:is(:not([data-food]), [data-food="out"], [data-food="none"]) > .g-ring > circle + circle { stroke: none; }
+/* 能查但没有读数：底环画成一圈点（周长约 83.25，一点一空 5.2，正好 16 个），和「吃完了」的实线空环分开 */
+.g-shell .g-cat[data-food="none"] > .g-ring > circle:first-child { stroke-dasharray: 1.6 3.6033; stroke-linecap: round; }
 .g-shell .g-cat[data-food="low"] > .g-ring > circle + circle { stroke: var(--warn); }
 .g-shell .g-cat[data-food="out"] > .g-ring > circle:first-child { stroke: var(--danger); }
 .g-shell .g-cat[data-on] > .g-ring { opacity: 1; }

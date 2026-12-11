@@ -7,7 +7,9 @@
    读数不会自己变新，这里只替 Codex 的账号去重查：它查的是官方的只读用量接口（A.accQuota，就是账号页的「查询」）。
    两个时机：名片打开时读数已经旧了；这只猫刚跑完一轮。同一个账号各有间隔，上次读数说要续期、要登录的不查（再查一次会去续期）。
    Claude 的查询要真的各跑一次 Haiku 和 Fable，会吃猫粮；AGY、Kimi 的查询没核实过。这几种都不替人查：
-   名片上写读数是多久以前的，旁边一个刷新，人点了才查。 */
+   名片上写读数是多久以前的，旁边一个刷新，人点了才查。
+   没有读数也是常态，不是出错：宿主把 Claude 的读数和当时那份登录令牌绑在一起，令牌自己刷新一次（几个小时一回），
+   旧读数就不再给了，直到这只猫下次回话顺带带回一份、或者有人点一次查询。这时名片里只留标题和那个刷新，圈画成一圈点。 */
 'use strict';
 const G_BOWL = { asked: {}, running: {} };
 const G_BOWL_OLD = 600000;   /* 读数过了 10 分钟算旧（宿主判 Claude 读数过期是同一个数），也是悬停重查的间隔 */
@@ -43,6 +45,7 @@ function gBowl(id) {
     left: left, low: left != null && left < 20, out: left === 0,
     rows: live.map(function (x) { return { name: x.window ? tc('accounts.quotaWindow.' + (x.window === 'seven_day_overage_included' ? 'fable' : x.window)) : x.label, left: Math.round(x.left), low: !!x.low, resetAt: x.resetAt }; }),
     at: at, old: at != null && now - at >= G_BOWL_OLD, fail: G_BOWL_FAIL.indexOf(fail) >= 0 ? fail : '', busy: !!(row && row.quotaBusy), row: row,
+    none: left == null && !!(row && row.quota),   /* 这个账号能查，但现在没有读数 */
   };
 }
 /* 替 Codex 的账号重查一次。ran：这只猫刚跑完（读数肯定变了，不看它旧不旧） */
@@ -70,9 +73,9 @@ PDL_COMPONENTS.gBowl = function (p, sc, root) {
   const who = pv(p && p.who, sc, root) || (root && root.who), food = who ? gBowl(who) : null;
   if (!food) return '';
   setTimeout(function () { gBowlAsk(who, false); }, 0);
-  if (!food.rows.length && !food.fail && !food.busy) return '';
+  if (!food.rows.length && !food.fail && !food.busy && !food.none) return '';
   const note = food.fail ? '<span class="g-bowl-fail">' + h(tc('accounts.quotaFailure.' + food.fail)) + '</span>' : food.old ? '<span>' + h(gBowlAgo(food.at)) + '</span>' : '';
-  const again = note && food.row && food.row.quota ? btn(tc('common.refresh'), { iconOnly: true, icon: 'refresh', sm: true, act: 'accQuota', data: ' data-k="' + h(food.row.id) + '"' }) : '';
+  const again = (note || food.none) && food.row && food.row.quota ? btn(tc('common.refresh'), { iconOnly: true, icon: 'refresh', sm: true, act: 'accQuota', data: ' data-k="' + h(food.row.id) + '"' }) : '';
   return '<div class="g-bowl"><div class="g-bowl-h"><span>' + h(tc('accounts.quota')) + '</span>' + (food.busy ? '<i class="g-bowl-busy"></i>' : note + again) + '</div>' + food.rows.map(function (r) {
     return '<div class="g-bowl-row"' + (r.low ? ' data-low' : '') + (r.resetAt ? ' data-tip="' + h(tc('accounts.quotaResets', FORMATS.stamp(r.resetAt))) + '"' : '') + '><span class="g-bowl-n">' + h(r.name) + '</span><i class="g-bowl-bar"><b style="inline-size:' + r.left + '%"></b></i><span class="g-bowl-v">' + r.left + '%</span></div>';
   }).join('') + '</div>';

@@ -57,11 +57,12 @@
   document.addEventListener('focusin', function (e) { const id = idOf(e.target); if (id && e.target.matches(':focus-visible')) put(id); });
   document.addEventListener('focusout', function (e) { const id = idOf(e.target); if (id && id === CREW.on && !carded(id)) put(''); });
   /* 一只猫：垫在下面的圆（和侧栏同色，叠着时是头像之间那道缝）+ 头像 + 猫粮环（底环和一段弧，--q 是剩下的百分数）。
+     data-food：ok / low / out 是有读数时的三档；none 是这个账号能查但现在没有读数（环画成一圈点）；查不了的不带这个属性。
      --i 是第几只，位置全靠它算（g2-shell.css） */
   function cat(m, i) {
     const food = typeof gBowl === 'function' ? gBowl(m.id) : null, has = !!food && food.left != null;
     const place = typeof PDL_WHO === 'object' && PDL_WHO.member && PDL_WHO.member.hover ? PDL_WHO.member.at : '';
-    return '<span class="g-cat" style="--i:' + i + ';--q:' + (has ? food.left : 0) + '"' + (has ? ' data-food="' + (food.out ? 'out' : food.low ? 'low' : 'ok') + '"' : '') + (m.id === CREW.on ? ' data-on' : '') + '><span class="g-disc"></span>' +
+    return '<span class="g-cat" style="--i:' + i + ';--q:' + (has ? food.left : 0) + '"' + (has ? ' data-food="' + (food.out ? 'out' : food.low ? 'low' : 'ok') + '"' : food && food.none ? ' data-food="none"' : '') + (m.id === CREW.on ? ' data-on' : '') + '><span class="g-disc"></span>' +
       whoAva({ kind: 'member', id: m.id }, { size: 's', click: true, tip: m.name, place: place }) +
       '<svg class="g-ring" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13.25"/><circle cx="14" cy="14" r="13.25" pathLength="100"/></svg></span>';
   }
