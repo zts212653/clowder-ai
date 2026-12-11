@@ -38,6 +38,9 @@ export const pdlScriptSources = [
 
 export const pdlStyleSources = loadOrder.styles.map((path) => `/pdl/${path}`) as readonly string[];
 
+/** The built-in theme document. The layout preloads it and the runtime fetches it. */
+export const pdlDefaultThemePath = '/vendor/pdl/default-theme.json';
+
 const build = process.env.NEXT_PUBLIC_CAT_CAFE_BUILD_REVISION;
 
 /** The script and style URLs are the same in every build, so they carry the build. */

@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { SessionBootstrap } from '@/components/SessionBootstrap';
-import { pdlAssetUrl, pdlScriptSources, pdlStyleSources } from '@/pdl/pdl-assets';
+import { pdlAssetUrl, pdlDefaultThemePath, pdlScriptSources, pdlStyleSources } from '@/pdl/pdl-assets';
 import { PdlStartupStatus } from '@/pdl/PdlStartupStatus';
 
 // The splash can paint before the PDL runtime loads its styles and applies these same preferences.
@@ -28,10 +28,19 @@ export default function ChatLayout({ children }: { children: React.ReactNode }) 
         <AppShell>{children}</AppShell>
       </Suspense>
       {/*
-        The console engine is ~65 classic scripts and 27 stylesheets. Rendering the tags here lets
-        the browser fetch them while the Next client chunks are still loading; the splash above is
-        already painted. runtime.ts adopts these tags, so nothing is loaded or executed twice.
+        The console engine is ~65 classic scripts, 27 stylesheets and a 1.3 MB theme document.
+        These links start every fetch from the first bytes of the HTML, while the Next client chunks
+        are still loading; the splash above is already painted. The scripts are only preloaded and
+        never rendered as <script>: React-managed script elements can be in the document before they
+        have downloaded and executed in order, so runtime.ts always injects the engine itself.
       */}
+      <link
+        rel="preload"
+        as="fetch"
+        crossOrigin="anonymous"
+        href={pdlAssetUrl(pdlDefaultThemePath)}
+        data-pdl-asset="theme"
+      />
       {pdlStyleSources.map((path) => (
         <link
           key={path}
@@ -42,7 +51,14 @@ export default function ChatLayout({ children }: { children: React.ReactNode }) 
         />
       ))}
       {pdlScriptSources.map((path) => (
-        <script key={path} defer src={pdlAssetUrl(path)} data-pdl-asset="script" data-pdl-path={path} />
+        <link
+          key={path}
+          rel="preload"
+          as="script"
+          href={pdlAssetUrl(path)}
+          data-pdl-asset="script"
+          data-pdl-path={path}
+        />
       ))}
     </>
   );
