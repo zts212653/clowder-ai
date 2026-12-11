@@ -559,7 +559,8 @@ function executionModel(query) {
     data = projectChatData(),
     state = S.ws,
     { invocations, external, externalDetail, read, detail, search } = source;
-  const rows = read.threadId === data.threadId ? read : { sessions: [], runs: [], load: 'loading' };
+  const rows =
+    read.threadId === data.threadId ? read : { sessions: [], runs: [], load: 'loading', nextCursor: undefined };
   const externalRows = external.threadId === data.threadId ? external : { sessions: [], load: 'loading' };
   const cats = [
     ...new Set([
@@ -593,8 +594,8 @@ function executionModel(query) {
       current: !!cur,
       running: !!live,
       hasSession: !!cur,
-      sessionSeq: cur && cur.seq,
-      sessionId: cur && cur.cliSessionId,
+      sessionSeq: cur?.seq > 0 ? cur.seq : null,
+      sessionId: cur?.cliSessionId || null,
       session: cur
         ? { cli: cur.cliSessionId, compressed: cur.compressionCount > 0, ctxWarn: !!ctx && ctx.fillRatio >= 0.8 }
         : null,
@@ -637,11 +638,11 @@ function executionModel(query) {
         .map(function (s) {
           return {
             key: s.id,
-            seq: s.seq,
+            seq: s.seq > 0 ? s.seq : null,
             sealed: s.status === 'sealed',
             state: s.status,
             reason: s.sealReason,
-            sid: s.cliSessionId || s.id,
+            sid: s.cliSessionId === null ? null : s.cliSessionId || s.id,
             at: s.sealedAt || s.createdAt,
             runsId: 'runs-' + s.id,
             runs: rows.runs
@@ -698,7 +699,10 @@ function executionModel(query) {
     const q = query.trim(),
       searched = search.threadId === data.threadId && search.query === q;
     return {
-      load: rows.load || externalRows.load || (q ? (searched ? search.load : 'loading') : ''),
+      load: rows.load || (q ? (searched ? search.load : 'loading') : ''),
+      running: (homeLive?.runs || projectChat(data, CS).executionRows).filter((run) => !run.error),
+      canLoadMore: !q && !!rows.nextCursor,
+      loadingMore: !!rows.loadingMore,
       external: externalRows.sessions.map((x) => ({
         id: x.sessionId,
         title: x.title || data.cats.find((c) => c.id === x.catId)?.displayName || x.catId,
@@ -733,6 +737,45 @@ function executionModel(query) {
           : [],
       now: members.filter((c) => c.current),
       past: members.filter((c) => !c.current),
+      // The current execution comes from the live projection, so the first screen has a
+      // row before the transcript listing answers. History merges in when it arrives.
+      recent: (function () {
+        const live = (homeLive?.runs || projectChat(data, CS).executionRows)
+          .filter(function (r) {
+            return !r.error;
+          })
+          .map(function (r) {
+            const id = r.invocationId || r.turnInvocationId || r.key;
+            return {
+              key: id,
+              who: r.catId || r.who,
+              status: 'running',
+              running: true,
+              preview: r.preview || r.title || r.text || r.command || '',
+              at: r.startedAt || r.at || 0,
+              invocationId: id,
+            };
+          });
+        const seen = new Set();
+        return live
+          .concat(
+            rows.runs.map(function (r) {
+              var run = executionRun(r, data.messages);
+              run.running = r.status === 'running';
+              return run;
+            }),
+          )
+          .filter(function (run) {
+            const id = run.invocationId || run.key;
+            if (!id || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          })
+          .sort(function (a, b) {
+            return (b.running ? 1 : 0) - (a.running ? 1 : 0) || (b.at || 0) - (a.at || 0);
+          })
+          .slice(0, 20);
+      })(),
     };
   };
   if (externalDetail) {
@@ -773,7 +816,7 @@ function executionModel(query) {
             ).excerpt) ||
           summary.keyMessages[0] ||
           sub,
-        seq: summary.sessionSeq,
+        seq: summary.sessionSeq > 0 ? summary.sessionSeq : null,
         at: summary.startedAt,
         sealed: summary.sessionStatus === 'sealed',
         name: (function (cat) {

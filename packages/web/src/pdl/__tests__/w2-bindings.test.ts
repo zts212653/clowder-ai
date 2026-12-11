@@ -1317,13 +1317,24 @@ it('retries the real health and tool metric owners after an unavailable report w
   state.view = 'status';
   const { result } = renderHook(() => useMemoryExploreBindings(state, () => true));
   await waitFor(() =>
-    expect(projectOwner('memoryExplore', result.current, state, undefined, undefined).load).toBe('error'),
+    expect(projectOwner('memoryExplore', result.current, state)).toMatchObject({
+      load: '',
+      status: {
+        healthUnavailable: true,
+        counts: { documents: '4', contradictions: '—', stale: '—', unverified: '—' },
+      },
+    }),
   );
   expect(projectOwner('memoryExplore', result.current, state).status.healthReport).toBeNull();
   expect(projectOwner('memoryExplore', result.current, state).status.toolUsage).toBeNull();
   failed = false;
-  await act(() => result.current.action('cafeMemRetry', {}));
-  await waitFor(() => expect(projectOwner('memoryExplore', result.current, state, undefined, undefined).load).toBe(''));
+  await act(() => result.current.action('refresh', { k: 'mem-health' }));
+  await waitFor(() =>
+    expect(projectOwner('memoryExplore', result.current, state)).toMatchObject({
+      load: '',
+      status: { healthUnavailable: false, healthReport },
+    }),
+  );
   expect(reads.filter((path) => path === '/api/f163/health-report')).toHaveLength(2);
   expect(reads.filter((path) => path === '/api/library/tool-usage-metrics')).toHaveLength(2);
 });

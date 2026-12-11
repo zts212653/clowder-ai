@@ -7,12 +7,26 @@
    一个通用、看不见的引擎部件（和看不见的锚点同一类）：页面上唯一的一个观察者，只看“有子树加进了文档”，把加进来的元素交给登记的引擎钩子（treeIn）。
    画的地方（整页重画、弹窗局部更新、只重画一条消息、孤岛、本地换掉的开关……）不用管谁要知道；钩子里没有组件名。
    回调在本轮脚本结束后、绘制前到；同一轮里要读钩子结果的先 treeFlush() 同步取走还没处理的记录 */
-const TREE_IN = [];
+const TREE_IN = [], TREE_OUT = [];
 function treeIn(fn) { TREE_IN.push(fn); }
-function treeAdded(recs) { const ns = []; recs.forEach(function (r) { r.addedNodes.forEach(function (n) { if (n.nodeType === 1) ns.push(n); }); }); if (ns.length) { SETTLE.n++; TREE_IN.forEach(function (fn) { fn(ns); }); } }
-const TREE_MO = new MutationObserver(treeAdded);
+function treeChanges(recs) {
+  const added = [], removed = [];
+  recs.forEach(function (r) {
+    r.addedNodes.forEach(function (n) { if (n.nodeType === 1 && n.isConnected) added.push(n); });
+    r.removedNodes.forEach(function (n) { if (n.nodeType === 1 && !n.isConnected) removed.push(n); });
+  });
+  if (removed.length) TREE_OUT.forEach(function (fn) { fn(removed); });
+  if (added.length) { SETTLE.n++; TREE_IN.forEach(function (fn) { fn(added); }); }
+}
+const TREE_MO = new MutationObserver(treeChanges);
 TREE_MO.observe(document.body, { childList: true, subtree: true });
-function treeFlush() { treeAdded(TREE_MO.takeRecords()); }
+function treeFlush() { treeChanges(TREE_MO.takeRecords()); }
+function treeTargets(ns, sel, fn, includeRoot) {
+  ns.forEach(function (n) {
+    if (includeRoot || n.matches(sel)) fn(n);
+    n.querySelectorAll(sel).forEach(fn);
+  });
+}
 /* ───────── 静止信号（引擎能力，只读、不改行为）─────────
    window.__settled() 返回一个 promise：字体读完，并且整整一帧里没有重画、没有在等启动阶段的异步读、没有进树的子树、没有在跑的动效时兑现。
    动效 = 有限次、每次不长于 --dur-slow 的动画 / 过渡（含它的延迟，例如 --reveal-hold 后才收回的）；无限循环的状态预设、滚动驱动的渐隐、
@@ -42,12 +56,30 @@ function treeMatch(sel, fn, resize, keyOf, batchWrites) {
     });
     if (writes) writes.forEach(function (write) { write(); });
   }
+  const measured = resize ? new WeakMap() : null, pending = resize ? new Set() : null;
+  let frame = 0;
   const ro = resize ? new ResizeObserver(function (es) {
-    batch(function (notify) { es.forEach(function (e) { if (e.target.isConnected) notify(e.target); }); });
+    es.forEach(function (e) {
+      if (!e.target.isConnected) return;
+      const previous = measured.get(e.target), size = e.contentRect;
+      if (previous && size && Math.abs(previous.width - size.width) < 1 && Math.abs(previous.height - size.height) < 1) return;
+      if (size) measured.set(e.target, size);
+      pending.add(e.target);
+    });
+    if (!frame && pending.size) frame = requestAnimationFrame(function () {
+      frame = 0;
+      batch(function (notify) { pending.forEach(function (el) { if (el.isConnected) notify(el); }); });
+      pending.clear();
+    });
   }) : null;
+  if (ro) TREE_OUT.push(function (ns) {
+    treeTargets(ns, sel, function (el) {
+      if (!el.isConnected) { ro.unobserve(el); measured.delete(el); pending.delete(el); }
+    }, true);
+  });
   treeIn(function (ns) {
     batch(function (notify) {
-      ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+      treeTargets(ns, sel, function (el) { if (ro) ro.observe(el); notify(el); });
     });
   });
 }
@@ -55,9 +87,11 @@ function treeMatch(sel, fn, resize, keyOf, batchWrites) {
    进入 / 离开“可见区上下各 --near-rows 行”（行模数 --row-h-1）时交给 fn(el, true / false)；一开始就不在附近的不通知。
    只通知、不重画：条目附带的数据（每条消息的附加记录这类）在条目到了附近才读，读回来照常推进来、同一帧只画一次；引擎不认识数据来源 */
 function nearView(sel, fn) {
-  const ios = new Map();
+  const ios = new WeakMap(), observers = new WeakMap();
+  let viewportObserver;
   const ioFor = function (root) {
-    if (ios.has(root)) return ios.get(root);
+    const previous = root ? ios.get(root) : viewportObserver;
+    if (previous) return previous;
     const cs = getComputedStyle(document.documentElement), m = Math.round((parseFloat(cs.getPropertyValue('--near-rows')) || 9) * (parseFloat(cs.getPropertyValue('--row-h-1')) || 44)) + 'px';
     const io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
@@ -67,9 +101,24 @@ function nearView(sel, fn) {
         el.__near = now; fn(el, now);
       });
     }, { root: root, rootMargin: m + ' 0px ' + m + ' 0px' });
-    ios.set(root, io); return io;
+    if (root) ios.set(root, io); else viewportObserver = io;
+    return io;
   };
-  const watch = function (el) { if (el.__nearSeen) return; el.__nearSeen = true; ioFor(el.closest('.scroll')).observe(el); };
+  const watch = function (el) {
+    if (observers.has(el)) return;
+    const observer = ioFor(el.closest('.scroll'));
+    observers.set(el, observer);
+    observer.observe(el);
+  };
+  TREE_OUT.push(function (ns) {
+    treeTargets(ns, sel, function (el) {
+      if (!el.isConnected) {
+        observers.get(el)?.unobserve(el);
+        observers.delete(el);
+        delete el.__near;
+      }
+    }, true);
+  });
   treeMatch(sel, watch);
   document.querySelectorAll(sel).forEach(watch);   /* 登记时已经在页面上的也看 */
 }
@@ -347,12 +396,10 @@ const PK = 'pk:';
 const SEG = {};   /* 段键 → 上一次画出来的 HTML（不含标记）：这一段有没有变 */
 const SHELL = { key: null, el: null, ov: '' };   /* 外壳：容器树的键、根元素、上一次画的浮层 */
 function tickless(html) { return typeof html === 'string' ? html.replace(/(<[^>]* data-tick="[^"]*"[^>]*>)[^<]*/g, '$1') : html; }
-function segHtml(nodes) { return nodes.map(function (n) {
+function segHtml(nodes) { return tickless(nodes.map(function (n) {
   if (n.nodeType !== 1) return n.nodeType === 3 ? n.textContent : '';
-  /* 已登记的计时文字由节拍更新，不使整段内容过期；实际节点和显示值不动。 */
-  if (n.querySelector('[data-tick]')) { n = n.cloneNode(true); n.querySelectorAll('[data-tick]').forEach(function (t) { t.textContent = ''; }); }
   return n.outerHTML;
-}).join(''); }
+}).join('')); }
 /* 按标记注释把一层的孩子切成几段：{ key, mark, nodes }，nodes 不含标记本身 */
 function groupsOf(el, prefix = PK, span) {
   const out = []; let cur = null;
@@ -674,15 +721,15 @@ function renderPage(keep) {
     fresh = navCapture();   /* 投影：被盖住的层从 DOM 里记下（缓存），这一次要盖住的层记下滚动位置 */
     CT_SHOWN = {}; PROJ_FOCUS = false;
     pieces = projPieces(pdlTree().key);
-    const headerView = pdlLayout().shellHeader;
-    if (headerView) {
+    const layout = pdlLayout(), headerView = layout.shellHeader, panelLayout = layout.panelToggles;
+    if (headerView && panelLayout !== 'integrated') {
       const html = pdlView(headerView);
       if (html) pieces.unshift({ key: 'shell:header', html: '<header class="app-topbar">' + html + '</header>' });
     }
     ov = overlaysRead();
     const inflow = pieces.filter(function (x) { return x.col; });
     const hasNav = inflow.some(function (x) { return x.drawer; });
-    cls = ['app', hasNav ? '' : 'no-nav', PROJ_FOCUS ? 'occ-focus' : ''].concat(APP_CLASS.map(function (fn) { return fn(); }), [t.lines ? 't-lines' : '', t.sans ? 't-sans' : '', t.compact ? 't-compact' : '', bg.shell ? 'bg-shell' : '']).filter(Boolean).join(' ');
+    cls = ['app', panelLayout === 'integrated' ? 'app-integrated' : '', hasNav ? '' : 'no-nav', PROJ_FOCUS ? 'occ-focus' : ''].concat(APP_CLASS.map(function (fn) { return fn(); }), [t.lines ? 't-lines' : '', t.sans ? 't-sans' : '', t.compact ? 't-compact' : '', bg.shell ? 'bg-shell' : '']).filter(Boolean).join(' ');
     style = (S.navW ? '--nav-w:' + S.navW + 'px;' : '') + '--app-cols:' + inflow.map(function (x) { return x.col; }).join(' ') + ';--app-cols-n:' + inflow.filter(function (x) { return !x.drawer; }).map(function (x) { return x.col; }).join(' ') + (bg.shell ? ';--shell-img:url(&quot;' + bg.shell + '&quot;);--veil-g:' + bg.g + '%' : '');
   } finally { READ_SCOPES.pop(); READ_OWN = null; }
   SHELL_READS = shellReads; SHELL_OWN = shellOwn;
@@ -915,7 +962,7 @@ function projTag(x) {
   return x.html.replace(/^(<[a-z]+)/, '$1 data-layer="' + x.layer + '"');
 }
 /* 被盖住的层：先放一个占位，画完换成缓存的节点（navPlace） */
-function projSlots(ls) { return ls.filter(function (l) { return LAYER_DOM[l.id]; }).map(function (l) { return { key: 'layer:' + l.id, html: '<template data-slot="' + l.id + '"></template>', col: '' }; }); }
+function projSlots(ls) { return ls.filter(function (l) { return LAYER_DOM[l.id]; }).slice(-NAV_HIDDEN_CAP).map(function (l) { return { key: 'layer:' + l.id, html: '<template data-slot="' + l.id + '"></template>', col: '' }; }); }
 /* 覆盖一个容器的那一层：页面或插件界面框；声明了 focus 的有遮罩 */
 function projCover(c, l) {
   const fr = navNodeOf(l);
@@ -950,7 +997,7 @@ function navVisible() {
     const n = ctNode(k); if (!n) return;
     if (CT_DRAW[k] && CT_DRAW[k].hidden && CT_DRAW[k].hidden()) return;   /* 容器的画法说它这次被盖住（hidden）：它的层不算看得见，按盖住的层收起、露出来时还原 */
     if (ctCoverable(k)) { const top = navTop(k); out[top.id] = 1; if (top.f === '@') (n.kids || []).forEach(function (x) { walk(x.key); }); return; }
-    if (n.tabs) { const ts = navTabs(k); if (ts.open) ENGINE_PARTS.tabVisible(k).forEach(function (x) { if (x) out[navTop(navTabKey(k, x)).id] = 1; }); return; }
+    if (n.tabs) { const ts = navTabs(k); if (ts.open && (!CT_DRAW[k]?.open || CT_DRAW[k].open())) ENGINE_PARTS.tabVisible(k).forEach(function (x) { if (x) out[navTop(navTabKey(k, x)).id] = 1; }); return; }
     if (n.pages) out[navTop(k).id] = 1;
   };
   walk(pdlTree().key); return out;
@@ -974,23 +1021,41 @@ function layerIds(el, on) {
 }
 function layerCover(e) { e.classList.add('layer-covered'); e.inert = true; layerIds(e, false); }
 function navCapture() {
-  const vis = navVisible(), live = navLive(), found = {};
-  document.querySelectorAll('[data-layer]').forEach(function (el) {
-    el.dataset.layer.split(' ').forEach(function (id) { (found[id] = found[id] || []).push(el); if (!vis[id] && !el._covered) { el._sc = layerScroll(el); el._covered = true; } });
+  const vis = navVisible(), live = navLive(), found = {}, had = new Set(Object.keys(LAYER_DOM));
+  root.querySelectorAll('[data-layer]').forEach(function (el) {
+    const ids = el.dataset.layer.split(' '), hidden = ids.some(function (id) { return !vis[id]; });
+    const lc = el.dataset.lc, tab = lc && navTabOf(lc);
+    if (hidden && !el._covered) {
+      el._sc = layerScroll(el);
+      if (lc && !tab && navKeeps(lc)) el._v = layerVer(el);
+      el._covered = true;
+    }
+    ids.forEach(function (id) {
+      if (!live[id]) return;
+      if (hidden && lc) LAYER_SCROLL.set(id, el._sc);
+      if (!hidden || !tab) (found[id] = found[id] || []).push(el);
+    });
   });
-  const had = Object.assign({}, LAYER_DOM);
-  Object.keys(found).forEach(function (id) { LAYER_DOM[id] = found[id]; });
-  Object.keys(LAYER_DOM).forEach(function (id) { if (!live[id]) delete LAYER_DOM[id]; });
-  return function (id) { return !had[id]; };
+  LAYER_DOM = found;
+  LAYER_SCROLL.forEach(function (_, id) { if (!live[id]) LAYER_SCROLL.delete(id); });
+  return function (id) { return !had.has(id); };
 }
 /* 一层的版本：画出它时的 HTML，里面的可复用节点（消息、孤岛）只留壳——它们各自有版本、自己局部更新（节点复用）；
    层的版本只看它们以外的部分（筛选、查询、选中这类界面状态），也不含输入框里的字。切走时没重画就改了的界面状态，回来时版本不同 = 过期 */
-function layerVer(el) { const c = el.cloneNode(true); c.querySelectorAll(REUSE_SEL).forEach(function (n) { n.replaceChildren(); }); c.querySelectorAll('textarea').forEach(function (n) { n.textContent = ''; }); c.querySelectorAll('input').forEach(function (n) { n.removeAttribute('value'); });
-  /* 运行时的打扮不算版本：锚点名、刻度的“在视口里”、复制后的一闪、折叠量出来的记号都是画完之后加上去的，
-     留着的层带着它们、刚画出来的一版还没有——不剥掉的话，切走再回来会被当成“界面状态变了”，换掉整个层 */
-  [c].concat(Array.prototype.slice.call(c.querySelectorAll('*'))).forEach(function (n) { n.removeAttribute('data-aname'); n.removeAttribute('data-vis'); n.removeAttribute('data-copied'); n.removeAttribute('data-foldable'); if (n.classList && n.classList.contains('arrive')) n.classList.remove('arrive'); });
-  c.querySelectorAll('[data-tick]').forEach(function (n) { n.textContent = ''; });   /* 会走的字（节拍钟每拍写一次，core.js tickSync）不是界面状态 */
-  return c.outerHTML; }   /* 输入框里的东西是用户的，节点本身就是它的来源（留着的节点原样带着） */
+function layerVerClone(n) {
+  if (n.nodeType === 3) return document.createTextNode(n.textContent);
+  if (n.nodeType !== 1) return null;
+  const c = n.cloneNode(false);
+  c.removeAttribute('data-aname'); c.removeAttribute('data-vis'); c.removeAttribute('data-copied'); c.removeAttribute('data-foldable');
+  if (c.classList && c.classList.contains('arrive')) c.classList.remove('arrive');
+  if (c.tagName === 'TEXTAREA') { c.textContent = ''; return c; }
+  if (c.tagName === 'INPUT') { c.removeAttribute('value'); return c; }
+  if (c.hasAttribute('data-tick')) { c.textContent = ''; return c; }
+  if (n.matches(REUSE_SEL)) return c;
+  for (let k = n.firstChild; k; k = k.nextSibling) { const kc = layerVerClone(k); if (kc) c.appendChild(kc); }
+  return c;
+}
+function layerVer(el) { return layerVerClone(el).outerHTML; }   /* 输入框里的东西是用户的，节点本身就是它的来源（留着的节点原样带着） */
 /* 画之后：占位换成缓存的节点（盖住：隐藏 + inert）；重新露出来的层（缓存的节点是被盖住的）没过期就换回缓存的节点、过期就留着刚画的，
    都回到被盖住时的滚动位置；新出现的层从头开始。返回一个在恢复完通常的滚动位置之后执行的函数 */
 function navPlace(isFresh) {
@@ -1005,18 +1070,36 @@ function navPlace(isFresh) {
     if (!el.isConnected || el.classList.contains('layer-covered') || el.closest('.layer-covered')) return;
     const ids = el.dataset.layer.split(' ');
     ids.forEach(function (id) {
-      const cache = LAYER_DOM[id], l = live[id];
-      const ver = el.dataset.lc && navKeeps(el.dataset.lc) ? layerVer(el) : null;   /* 会被切走的层（页面容器的）：记下画出它时的版本 */
-      if (!cache || !l) { el._v = ver; if (isFresh(id)) later.push(function () { const host = el.parentElement && el.parentElement.closest('.scroll'); if (host && el.dataset.lc) host.scrollTop = 0; }); return; }
-      const old = cache.find(function (c) { return c._covered && c !== el && (c.dataset.c || '') === (el.dataset.c || '') && c.dataset.layer === el.dataset.layer; });
-      if (!old) { el._v = ver; return; }
-      const stale = l.v !== DATA_VER || sig(old) !== sig(el) || (ver != null && old._v != null && old._v !== ver);   /* 切走时没重画就改了的界面状态（筛选、查询……）：版本不同也算过期 */
-      if (stale) el._v = ver;
+      const cache = LAYER_DOM[id], l = live[id], saved = LAYER_SCROLL.get(id);
+      const old = cache?.find(function (c) { return c._covered && c !== el && (c.dataset.c || '') === (el.dataset.c || '') && c.dataset.layer === el.dataset.layer; });
+      if (!old || !l) {
+        if (saved && el.dataset.lc) {
+          LAYER_SCROLL.delete(id);
+          later.push(function () { layerScrollSet(el, saved); });
+        } else if (isFresh(id)) later.push(function () { const host = el.parentElement && el.parentElement.closest('.scroll'); if (host && el.dataset.lc) host.scrollTop = 0; });
+        return;
+      }
+      const stale = l.v !== DATA_VER || sig(old) !== sig(el) || (old._v != null && old._v !== layerVer(el));   /* 切走时没重画就改了的界面状态（筛选、查询……）：版本不同也算过期 */
       const r = old._sc;
+      LAYER_SCROLL.delete(id);
       if (stale) { later.push(function () { layerScrollSet(el, r); }); }
       else { old.classList.remove('layer-covered'); old.inert = false; old._covered = false; old.querySelectorAll('[data-layer]').forEach(function (x) { if (x.dataset.layer.split(' ').every(function (i) { return vis[i]; })) { x._covered = false; x.classList.remove('layer-covered'); x.inert = false; } }); layerIds(old, true); el.replaceWith(old); later.push(function () { layerScrollSet(old, r); }); }
       old._covered = false; l.v = undefined;
     });
+  });
+  /* Reused outer layers can include a tab that stopped being visible, or nested covered layers. */
+  root.querySelectorAll('[data-layer][data-lc]').forEach(function (el) {
+    if (navTabOf(el.dataset.lc) && !el.dataset.layer.split(' ').some(function (id) { return vis[id]; })) el.remove();
+  });
+  let covered = Array.from(root.querySelectorAll('.layer-covered'));
+  while (covered.length > NAV_HIDDEN_CAP) {
+    covered.shift().remove();
+    covered = covered.filter(function (el) { return el.isConnected; });
+  }
+  /* Keep the DOM index in sync with the mounted tree. Detached tabs must never survive here. */
+  LAYER_DOM = {};
+  root.querySelectorAll('[data-layer]').forEach(function (el) {
+    el.dataset.layer.split(' ').forEach(function (id) { if (live[id]) (LAYER_DOM[id] = LAYER_DOM[id] || []).push(el); });
   });
   return function () { if (later.length) treeFlush(); later.forEach(function (f) { f(); }); };   /* 先让进树钩子（折叠的测量这类会改高度的）跑完，再回到原来的滚动位置 */
 }
@@ -1081,7 +1164,16 @@ function rtOpenContent(r, o, t) { const b = REGION_TABS[r], k = b.content ? b.co
 function rtClose(r, k) {
   const ts = navTabs(r), tabs = ts.list, i = tabs.findIndex(function (t) { return t.k === k; }); if (i < 0) return;
   tabs.splice(i, 1);
-  navDrop(NAV.st[navTabKey(r, k)] || []); delete NAV.st[navTabKey(r, k)];
+  const sk = navTabKey(r, k), stack = NAV.st[sk] || [], base = stack[0];
+  if (base) {
+    const el = LAYER_DOM[base.id]?.find(function (node) { return node.dataset.lc === sk; });
+    const scroll = el ? layerScroll(el) : LAYER_SCROLL.get(base.id);
+    if (scroll) {
+      if (CLOSED_TAB_SCROLL.size >= CLOSED_TAB_SCROLL_CAP) CLOSED_TAB_SCROLL.delete(CLOSED_TAB_SCROLL.keys().next().value);
+      CLOSED_TAB_SCROLL.set(sk, scroll);
+    }
+  }
+  navDrop(stack); delete NAV.st[sk]; delete NAV.fwd[sk];
   const was = navTabCur(r);
   NAV.st[r] = (NAV.st[r] || []).filter(function (l) { return l.f !== k; });   /* 访问栈里去掉这一项（返回不会回到关掉的项） */
   if (was === k || !NAV.st[r].length) { const n = tabs[i] || tabs[i - 1]; rtShow(r, n ? n.k : rtHome(r)); }

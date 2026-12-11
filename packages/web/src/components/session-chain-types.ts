@@ -3,7 +3,8 @@ import type { SessionRecord } from '@cat-cafe/shared';
 /** Minimal session record from API GET /api/threads/:id/sessions */
 export interface SessionSummary {
   id: string;
-  cliSessionId?: string;
+  /** Null means the source value was a recovery marker, with no native ID to display. */
+  cliSessionId?: string | null;
   catId: string;
   seq: number;
   status: 'active' | 'sealing' | 'sealed';

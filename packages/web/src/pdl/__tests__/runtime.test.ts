@@ -17,6 +17,7 @@ import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/compone
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import {
+  CHAT_THREAD_ROUTE_EVENT,
   getThreadIdFromPathname,
   pushThreadRouteWithHistory,
   subscribeBrowserThreadRoute,
@@ -2073,6 +2074,85 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the latest cached conversation messages before filling older history in small batches', async () => {
+    const { dom, w, port, data, action, errors } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'cached-thread' });
+    });
+    try {
+      await w.__settled();
+      action.mockImplementation(async (name, args) => {
+        if (name !== 'thread') return;
+        data.threadId = port.threadId = args.id;
+        data.messages = Array.from({ length: 64 }, (_, index) => ({
+          id: 'cached-' + index,
+          type: 'user',
+          content: 'Cached history entry ' + index,
+          timestamp: Date.now() + index,
+        }));
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      });
+      w.eval(`
+        window.historyBatchSizes = [];
+        const drawHistory = render;
+        render = function (keep) {
+          drawHistory(keep);
+          window.historyBatchSizes.push(document.querySelectorAll('#stream .cafe-m[data-mid^="cached-"]').length);
+        };
+      `);
+      await w.eval("A.thread({id: 'cached-thread'})");
+      const stream = w.document.getElementById('stream');
+      expect(w.historyBatchSizes).toEqual([6]);
+      expect(stream.querySelector('[data-mid="cached-63"]')).not.toBeNull();
+      expect(stream.querySelector('[data-mid="cached-0"]')).toBeNull();
+
+      await w.__settled();
+      const batches: number[] = w.historyBatchSizes;
+      expect(stream.querySelector('[data-mid="cached-0"]')).not.toBeNull();
+      expect(batches.at(-1)).toBe(64);
+      expect(batches.slice(1).every((size, index) => size - batches[index] <= 12)).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('hides a tooltip through pointer and keyboard input without closing a reopened tooltip', async () => {
+    const { dom, w } = await boot();
+    try {
+      await w.__settled();
+      const trigger = w.document.createElement('button');
+      trigger.dataset.tip = 'Tooltip hot path';
+      w.document.body.appendChild(trigger);
+      w.tooltipTrigger = trigger;
+      w.eval('tipShow(window.tooltipTrigger)');
+      const tip = w.document.querySelector('.ui-tip');
+      const hidePopover = vi.spyOn(tip, 'hidePopover');
+      const anchor = tip.style.getPropertyValue('--u-anchor');
+      const finishFrame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => w.setTimeout(resolve, 0)));
+
+      trigger.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      w.eval('tipShow(window.tooltipTrigger)');
+      await finishFrame();
+      expect(tip.classList.contains('on')).toBe(true);
+      expect(tip.style.getPropertyValue('--u-anchor')).toBe(anchor);
+      expect(tip.textContent).toBe('Tooltip hot path');
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      trigger.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+      await finishFrame();
+      expect(hidePopover).toHaveBeenCalledOnce();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('r3b36 work more uses the held work source and ready widget HTML', async () => {
     const reviews = contentRuntimeReviews(),
       widget = {
@@ -3593,7 +3673,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('updates the host thread when global navigation replaces the path and reopens the same conversation', async () => {
+  it('publishes the native thread-route event and preserves global pages until the user selects a conversation', async () => {
     const { dom, w, data, port, push } = await boot(
       undefined,
       undefined,
@@ -3616,32 +3696,63 @@ describe('unmodified runtime and project chat bindings', () => {
       ownerData(),
       'thread/pdl-test',
     );
+    const routeEvent = vi.fn();
+    w.addEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
     const release = subscribeFixtureThreadAddress(w, (id) => {
       if (id !== port.threadId) {
         data.threadId = port.threadId = id;
         push();
       }
     });
+    const document: Document = w.document;
+    const selectOriginalThread = async () => {
+      document.querySelector<HTMLElement>('#cafe-nav-scroll [data-act="thread"][data-id="pdl-test"]')!.click();
+      await vi.waitFor(() => {
+        expect(port.threadId).toBe('pdl-test');
+        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
+        expect(w.eval('S.route')).toBe('chat');
+      });
+    };
     try {
+      const currentPage = () => {
+        const layerId = w.eval('navTop(ctPages()).id');
+        return document.querySelector('[data-layer="' + layerId + '"]');
+      };
       for (const [open, target] of [
         ["go('works', { address: true })", 'works'],
         ["go('memory', { address: true })", 'memory'],
         ["spaceOpen('settings')", 'members'],
       ]) {
+        routeEvent.mockClear();
         expect(w.location.pathname).toBe('/thread/pdl-test');
         w.eval(open);
+        const page = currentPage();
+        expect(page).not.toBeNull();
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        expect(routeEvent.mock.calls[0][0]).toBeInstanceOf(w.Event);
         await vi.waitFor(() => expect(port.threadId).toBe('default'));
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
         expect(w.location.pathname + w.location.hash).toBe('/#' + target);
         expect(w.eval('S.route')).toBe(target);
-        await w.eval("A.thread({id:'pdl-test'})");
-        expect(port.threadId).toBe('pdl-test');
-        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
-        expect(w.eval('S.route')).toBe('chat');
+        expect(currentPage()).toBe(page);
+
+        if (target === 'memory') {
+          await selectOriginalThread();
+          continue;
+        }
+
+        if (target === 'works') document.querySelector<HTMLElement>('[data-entry="home"]')!.click();
+        else await w.eval('A.newConversation()');
+        await vi.waitFor(() => {
+          expect(port.threadId).toBe('default');
+          expect(document.querySelector('[data-view="cafe.home"]')).not.toBeNull();
+          expect(w.location.pathname + w.location.hash).toBe('/#home');
+        });
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        if (target === 'works') await selectOriginalThread();
       }
-      await w.eval('A.newConversation()');
-      expect(port.threadId).toBe('default');
-      expect(w.location.pathname + w.location.hash).toBe('/#home');
     } finally {
+      w.removeEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
       release();
       await closeUxFixture(dom);
     }
@@ -3743,6 +3854,64 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('evicts old conversation DOM within a two-layer hidden budget', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      w.eval(`PAGES.chat = function () {
+        return '<div data-budget-thread="' + h(S.param) + '">' + '<p>history</p>'.repeat(60) + '</div>';
+      }; go('chat-layer-0', { address: true });`);
+      const oldest = doc.querySelector('[data-budget-thread="layer-0"]');
+      expect(oldest).not.toBeNull();
+
+      for (let i = 1; i <= 6; i++) {
+        w.eval(`go('chat-layer-${i}', { address: true })`);
+        expect(doc.querySelectorAll('.layer-covered').length).toBeLessThanOrEqual(2);
+      }
+      expect(oldest?.isConnected).toBe(false);
+      expect(doc.querySelector('[data-budget-thread="layer-0"]')).toBeNull();
+      expect(doc.querySelectorAll('[data-budget-thread]')).toHaveLength(3);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
+  it('releases inactive workbench DOM and rebuilds it with its scroll position', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const body = () => doc.querySelector<HTMLElement>('[data-lc="panel/tasks"][data-layer]');
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      const first = body();
+      expect(first).not.toBeNull();
+      first!.scrollTop = 73;
+
+      for (const key of ['board', 'files', 'git', 'preview']) {
+        w.eval(`rtEnsure('panel', '${key}'); A.tab({ op: 'show', r: 'panel', k: '${key}' })`);
+        expect(body()).toBeNull();
+      }
+      expect(first?.isConnected).toBe(false);
+      expect(w.eval("!!LAYER_DOM[navTop(navTabKey('panel','tasks')).id]")).toBe(false);
+
+      w.eval("A.tab({ op: 'show', r: 'panel', k: 'tasks' })");
+      const rebuilt = body();
+      expect(rebuilt).not.toBe(first);
+      expect(rebuilt?.scrollTop).toBe(73);
+
+      const id = rebuilt!.dataset.layer;
+      rebuilt!.scrollTop = 81;
+      w.eval("A.tab({ op: 'close', r: 'panel', k: 'tasks' })");
+      expect(rebuilt?.isConnected).toBe(false);
+      expect(w.eval(`!!LAYER_DOM[${JSON.stringify(id)}]`)).toBe(false);
+
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      expect(body()).not.toBe(rebuilt);
+      expect(body()?.scrollTop).toBe(81);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
   const preferencesPath = '/api/config/console-themes';
   const themePackPath = '/api/console-themes/packages/test-overlay';
   const configurePanelTheme = (port: FixtureApi) => {
@@ -3754,6 +3923,55 @@ describe('unmodified runtime and project chat bindings', () => {
       return get(pathname, params);
     };
   };
+
+  const configureIntegratedPanelTheme = (port: FixtureApi) => {
+    const get = port.get;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (pathname === themePackPath)
+        return { ...((await get(pathname, params)) as object), pdl: { layout: { panelToggles: 'integrated' } } };
+      return get(pathname, params);
+    };
+  };
+
+  it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      configureIntegratedPanelTheme,
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
+    try {
+      const document: Document = w.document;
+      expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
+      expect(document.querySelector('.app > .app-topbar')).toBeNull();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      document
+        .querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!
+        .click();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.panel-toggle-head')).toBeNull();
+
+      document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(document.querySelector('.panel-head.ws-head [data-path="s.panel"]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
 
   it('keeps the opt-in panel switches symmetric and publishes a global address', async () => {
     const { dom, w } = await boot(
@@ -7245,11 +7463,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('draws a two-row Works toolbar and distinct actions for an empty conversation and filtered results', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const section = doc.createElement('div');
+      w.eval(`const priorWorks = VM.works;
+        VM.works = function () {
+          return Object.assign({}, priorWorks(), { load: '', emptyThread: !S.wkQ, filteredEmpty: !!S.wkQ, items: [] });
+        };`);
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.querySelectorAll('#ws-works-toolbar, #ws-works-filters')).toHaveLength(2);
+      expect(section.querySelectorAll('#ws-works-toolbar > .btn-icon')).toHaveLength(2);
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).not.toBeNull();
+      expect(section.textContent).toContain('这条对话还没有作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).toBeNull();
+
+      w.eval("S.wkQ='no matching works'");
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.textContent).toContain('没有符合条件的作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).not.toBeNull();
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('opens the existing all-works page with its global owner and reuses the current work controls', async () => {
     const reading = { page: false, q: '', f: 'all', view: 'list', scope: 'thread', group: 'none', cat: '' };
     const reviews = contentRuntimeReviews();
     reviews.global.works[0].navigationId = 'global-work';
-    reviews.global.works[0].name = 'Global owner work';
+    Object.assign(reviews.global.works[0], {
+      name: 'Global owner work',
+      type: 'pr',
+      ref: 'owner/repo#7',
+      url: '',
+      sourceFacts: undefined,
+    });
     const { dom, w, action } = await boot(
       undefined,
       undefined,
@@ -7267,6 +7517,12 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() => expect(action).toHaveBeenCalledWith('worksPage', { v: 'true' }, undefined));
       await w.__settled();
       expect(w.document.body.textContent).toContain('Global owner work');
+      expect(w.document.querySelector('.vw-letter-tile')?.textContent).toBe('PR');
+      expect(w.document.body.textContent).not.toContain(w.eval("tc('common.viewError')"));
+      expect(w.eval("pvPart({tile:'$.x'}, {}, {x:'<svg>tail'})")).toContain('&lt;svg');
+      expect(
+        w.eval("pvParts({parts:[{text:'$.x'},{text:'$.y'},{text:'$.z'}],sep:' · '}, {}, {x:'Kind',y:' ',z:'Profile'})"),
+      ).toBe('Kind · Profile');
       const target = w.document.querySelector('[data-act="workOpen"][data-id="global-work"]');
       expect(target).not.toBeNull();
       target.click();
@@ -8914,6 +9170,14 @@ it.each([
         .closest('form')
         .dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
       await w.__settled();
+      if (bridgeOnly) {
+        // A legacy Host keeps the saved adapter behind the `plugin-agent` bridge and resolves it at
+        // launch, not at save: the member form is accepted without any DSH inspection or preparation.
+        expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+        expect(inspectionTargets).toEqual([]);
+        expect(prepared).not.toHaveBeenCalled();
+        return;
+      }
       expect(w.eval('VM.member().form.save.error')).toBeTruthy();
       expect(inspectionTargets).toEqual([]);
       expect(prepared).not.toHaveBeenCalled();
@@ -11461,6 +11725,14 @@ it('reads PR changes for the work session once its changes view is projected', a
   const result = {
     target,
     comparison: { baseSha: 'base', headSha: 'head' },
+    pullRequest: {
+      number: 7,
+      state: 'OPEN',
+      isDraft: true,
+      headSha: 'head-sha-1234567890',
+      additions: 1,
+      deletions: 1,
+    },
     changedFiles: [{ path: 'src/main.ts', status: 'modified' }],
     diff: 'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -1 +1 @@\n-before\n+after\n',
     completeness: 'complete',
@@ -11484,7 +11756,12 @@ it('reads PR changes for the work session once its changes view is projected', a
     await w.eval("A.workPrChanges({id:'work-one'})");
     await w.__settled();
     expect(port.get).toHaveBeenCalledWith('/api/workspace/chat-pull-request-changes', {
-      target: encodeURIComponent(JSON.stringify(Object.values(target))),
+      target: JSON.stringify(['github-pr', 1, 'owner/repo', 7, 'worktree', 'source-thread']),
+    });
+    expect(w.eval('reviewsModels().work.pr')).toMatchObject({
+      ref: 'owner/repo#7',
+      stateLabel: 'OPEN · Draft',
+      headShaShort: 'head-sha-1',
     });
     expect(w.eval('VM.git().prChanges')).toMatchObject({
       target,

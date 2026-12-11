@@ -209,6 +209,29 @@ describe('Session Chain Routes', () => {
     assert.equal(JSON.parse(res.payload).sessions[0].hostExecutionBoundary, undefined);
   });
 
+  it('projects legacy recovery markers without publishing them as native session IDs', async () => {
+    const store = await setup();
+    const marker = 'codex_legacy_history_recovery:failed-reply';
+    const record = store.create({
+      cliSessionId: marker,
+      threadId: 'thread-1',
+      catId: 'opus',
+      userId: 'user-1',
+    });
+    record.sealReason = marker;
+    const headers = { 'x-cat-cafe-user': 'user-1' };
+    for (const suffix of ['', '?limit=20']) {
+      const res = await app.inject({ url: '/api/threads/thread-1/sessions' + suffix, headers });
+      assert.equal(res.statusCode, 200);
+      const [session] = res.json().sessions;
+      assert.equal(session.id, record.id);
+      assert.equal(session.cliSessionId, null);
+      assert.equal(session.sealReason, 'legacy_history_recovery');
+    }
+    assert.equal(record.cliSessionId, marker);
+    assert.equal(record.sealReason, marker);
+  });
+
   it('owner session endpoints expose the same estimated cache facts and keep legacy sessions unknown', async () => {
     const store = await setup();
     const { catRegistry } = await import('@cat-cafe/shared');

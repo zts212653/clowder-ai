@@ -23,6 +23,7 @@ export interface SessionIndexInput {
   directory: string;
   buffered: CompactTranscriptEvent[];
   includeLive: boolean;
+  cacheList?: boolean;
 }
 
 export interface IndexedEventPointer {
@@ -43,11 +44,13 @@ export interface IndexedInvocationPage {
   summary?: InvocationTrajectorySummary;
 }
 
+export type InvocationListBoundary = Pick<InvocationTrajectorySummary, 'startedAt' | 'invocationId' | 'sessionId'>;
+
 export interface InvocationIndexRequest {
   readonly ephemeralIndex?: true;
   sessions: SessionIndexInput[];
   query:
-    | { kind: 'list'; limit: number }
+    | { kind: 'list'; limit: number; before?: InvocationListBoundary }
     | { kind: 'invocation'; invocationId: string; cursor?: number; limit?: number; generationEvidenceOnly?: boolean }
     | { kind: 'events'; cursor?: number; limit: number }
     | { kind: 'transcriptEvents'; cursor?: number; limit?: number }
@@ -65,5 +68,13 @@ export interface InvocationIndexResponse {
   total: number;
   pages: IndexedInvocationPage[];
   diagnostics: InvocationIndexDiagnostics;
+  sealedLists?: {
+    sessionId: string;
+    invocations: InvocationTrajectorySummary[];
+    total: number;
+    pinned?: InvocationTrajectorySummary[];
+  }[];
+  /** Runs without a terminal state, returned ahead of the chronological page. */
+  pinned?: InvocationTrajectorySummary[];
   filesTouched: TranscriptFileTouch[];
 }
