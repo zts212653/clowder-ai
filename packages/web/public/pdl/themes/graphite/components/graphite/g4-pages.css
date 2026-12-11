@@ -200,6 +200,20 @@
    都收掉，落回同一条左边线 */
 :root[data-look="graphite"] .g-shell aside.panel.ws .panel-body :is(.section-head, .vw-label, .lr-section-label) { padding-inline: 0; }
 :root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .vw-para { margin-inline: 0; }
+/* 「管理工具」展开为整页：默认主题只把内容限到 680 宽、靠左贴着，右边空一大片，看着还是那条窄栏。
+   石墨里和工作台首页一个摆法——居中的一栏（和首页同一个宽度 --g-w、同一条左边线），每组排两列，
+   第二列的图标和首页第二列对在一条线上（列间距 20 = 首页的 16 + 两边行内边距的差）；一屏能看全。
+   分组比这一栏宽出两边各 6（行自己有 6 的内边距，图标落在小标题的左边线上、开关贴右边线）；面板不够宽时退回贴边。
+   两列时格子之间不画线（上下相邻的不再是同一列的前后两行）。面板够宽才排两列，窄栏照旧一列。
+   首页展开后默认主题给它左右各加了 4 的内边距，比运维、管理工具这几页的左边线往里 4：收掉，三页落在同一条线上 */
+:root[data-look="graphite"] .split.wide aside.panel.ws .panel-body .yn-empty { padding-inline: 0; }
+:root[data-look="graphite"] .split.wide > aside.panel.ws [data-view="ynTools"] :is(.vw-para, .vw-label, .lr-section-label) { inline-size: auto; max-width: none; margin-inline: max(0px, calc((100% - var(--g-w)) / 2)); }
+:root[data-look="graphite"] .split.wide > aside.panel.ws [data-view="ynTools"] .group { inline-size: auto; max-width: none; margin-inline: max(-6px, calc((100% - var(--g-w) - 12px) / 2)); }
+@container ws-panel (min-width: 668px) {
+  :root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .group.lr-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynTools"] .group.lr-list > .lr:not(.ws-tool) + .lr:not(.ws-tool) { border-top: 0; }
+  :root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .group.lr-list > .lr + .lr::before { content: none; }
+}
 .g-shell aside.panel.ws .panel-body .toolbar > .target:first-child { margin-inline-start: calc(-1 * var(--sp-s)); }
 /* 各账号的猫粮：这张列表在默认主题里垫着一块底、描着边。和别的面板一样平铺 */
 :root[data-look="graphite"] .g-shell aside.panel.ws .panel-body [data-view="ynOpsQuota"] .group.lr-list { background: none; box-shadow: none; border-radius: 0; }
