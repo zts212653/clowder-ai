@@ -25,6 +25,7 @@ import { inspectPluginMcpSchema } from '../declared/mcp-schema-admission.js';
 import { NativeMcpLaunches, type NativeMcpServer } from '../declared/native-mcp-launches.js';
 import { NativePluginActions } from '../declared/native-plugin-actions.js';
 import type { SharedMcpFactory } from '../declared/shared-mcp-factory.js';
+import { safeErrorProjection } from '../diagnostics/safe-error-projection.js';
 import { type PluginRuntimeLifecyclePort, removesPluginOwnedResources } from '../external-plugin-lifecycle-types.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
@@ -157,6 +158,14 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
             nativeActionEnvironment: (contributionId) =>
               this.nativeActions.environment(pluginInstanceId, contributionId),
             nativeActionEnvironmentReferences: (id) => this.nativeActions.environmentReferences(pluginInstanceId, id),
+            onSkillPublicationFailure: (pluginId, error) => {
+              // A skill mount is a consumer-facing projection. Keep the runtime alive and log
+              // the real denial (Node permission-model messages, syscall and path are kept).
+              createModuleLogger('plugin/static-resources').warn(
+                { pluginId, pluginInstanceId, error: safeErrorProjection(error) },
+                'declared plugin skill publication failed; runtime stays active',
+              );
+            },
           },
         );
         await this.#runtimeContributions.activate(

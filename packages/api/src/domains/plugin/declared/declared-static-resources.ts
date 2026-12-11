@@ -30,6 +30,13 @@ export interface DeclaredStaticResourceHost {
   readonly mcpConfigIO?: McpConfigIO;
   readonly nativeActionEnvironmentReferences?: (contributionId: string) => Readonly<Record<string, string>>;
   readonly nativeActionEnvironment?: (contributionId: string) => Readonly<Record<string, string>>;
+  /**
+   * Skill publication is a consumer-facing projection, not part of the runtime contract. The
+   * Host may legitimately be unable to create provider symlinks (no symlink privilege on
+   * Windows, or a restricted fs-write fence), so the caller receives the real error instead of
+   * an otherwise-startable plugin being stranded.
+   */
+  readonly onSkillPublicationFailure?: (pluginId: string, error: unknown) => void;
 }
 
 interface MaterializedSkills {
@@ -125,24 +132,40 @@ export async function activateDeclaredSkills(
   }
 
   if (host.persistCapabilities === false) return;
-  const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
-  await withCapabilityLock(host.projectRoot, async () => {
-    for (const skillName of materialized.names) {
-      const result = await addSkill(host.projectRoot, skillName, materialized.source, {
-        mountRules,
-        pluginId: admission.packageRecord.pluginId,
-        capabilityId: skillName,
-        skillsSource: relative(host.projectRoot, materialized.source),
-      });
-      if (result.mounted.length === 0 && result.conflicts.length > 0) {
-        throw new Error(
-          `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
-            .map((conflict) => conflict.path)
-            .join(', ')}`,
-        );
+  const pluginId = admission.packageRecord.pluginId;
+  try {
+    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
+    await withCapabilityLock(host.projectRoot, async () => {
+      for (const skillName of materialized.names) {
+        const result = await addSkill(host.projectRoot, skillName, materialized.source, {
+          mountRules,
+          pluginId,
+          capabilityId: skillName,
+          skillsSource: relative(host.projectRoot, materialized.source),
+        });
+        if (result.mounted.length === 0 && result.conflicts.length > 0) {
+          throw new Error(
+            `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
+              .map((conflict) => conflict.path)
+              .join(', ')}`,
+          );
+        }
       }
-    }
-  });
+    });
+  } catch (error) {
+    // ``fs.symlink`` needs the full fs.write permission under Node's permission model, and
+    // Windows may lack symlink privilege entirely. Neither is a reason to refuse the runtime;
+    // the caller records the real cause so the missing publication is visible. Any other
+    // failure (corrupt config, invalid mount policy) keeps failing the start as before.
+    if (!isLinkPublicationUnavailable(error)) throw error;
+    host.onSkillPublicationFailure?.(pluginId, error);
+  }
+}
+
+/** Provider mounts are links: only an unavailable link capability may degrade to a warning. */
+function isLinkPublicationUnavailable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ERR_ACCESS_DENIED' || code === 'EPERM' || code === 'EACCES' || code === 'EROFS';
 }
 
 export async function removeDeclaredSkills(pluginId: string, host: DeclaredStaticResourceHost | undefined) {
