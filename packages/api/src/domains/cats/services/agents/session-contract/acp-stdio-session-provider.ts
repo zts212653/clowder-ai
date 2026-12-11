@@ -114,6 +114,7 @@ export function createAcpStdioSessionProvider({
     )
       throw new ExecutionAdmissionConflict(
         'ACP session configuration changed during admission; retry this invocation.',
+        true,
       );
     const issues = mcpSupport ? invocationPluginMcpIssues(whitelist) : [];
     return {
