@@ -4204,6 +4204,15 @@ async function initializeApi(
     operationsThreadId,
     provider: memoryProvider,
   });
+  const { createScheduledCodexBackgroundProvider } = await import(
+    './domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js'
+  );
+  const scheduledMemberProvider = createScheduledCodexBackgroundProvider({
+    projectRoot: resolveActiveProjectRoot(),
+    agents: agentRegistry,
+    executions: canonicalTurnExecutionStore,
+    auditThreadId: (ownerUserId) => ownerSystemThreadId(ownerUserId, 'memory_ops'),
+  });
   const { preflightRoutingDispatch } = await import('./domains/routing-context/RoutingDispatchPreflightPort.js');
   const eligible = createWorkspaceIndependentMemberEligibility({
     agentRegistry,
@@ -4243,6 +4252,10 @@ async function initializeApi(
   ]);
   const pluginRuntime = cloudConversations.createRuntime({
     protectedNativeReadRoots,
+    memberRuns: (pkg) => {
+      const { memberRuns: schedules } = admitDeclaredManagedMemberSchedules(pkg, managedMemberGrants);
+      return schedules.size > 0 ? { ...scheduledMemberProvider, schedules } : undefined;
+    },
     managedThreads: (pkg) => {
       const { schedules, scheduledMembers } = admitDeclaredManagedMemberSchedules(pkg, managedMemberGrants);
       return schedules.size > 0

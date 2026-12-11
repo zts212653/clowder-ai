@@ -17,7 +17,13 @@ import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
  * Fake ACP client: resumed sessions stream `resumedEvents`, fresh sessions
  * stream `freshEvents`. Text-only events keep the transformer path simple.
  */
-function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failNewSession = false } = {}) {
+function makeClient({
+  resumedEvents = [],
+  freshEvents = [],
+  onFreshPrompt,
+  failNewSession = false,
+  acknowledgeFresh = false,
+} = {}) {
   const finalResponses = new Set();
   const client = {
     newSessionCalls: 0,
@@ -41,7 +47,7 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
       client.cancelledSessions.push(sessionId);
     },
     hasPromptFinalResponse: (sessionId) => finalResponses.has(sessionId),
-    async *promptStream(sessionId, text) {
+    async *promptStream(sessionId, text, options) {
       client.prompts.push({ sessionId, text });
       const isFresh = sessionId.startsWith('fresh-');
       if (isFresh) onFreshPrompt?.();
@@ -53,6 +59,10 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
         };
       }
       finalResponses.add(sessionId);
+      if (isFresh && acknowledgeFresh) {
+        await options.onAccepted?.({ requestId: 'fixture-fresh', body: text });
+        return 'end_turn';
+      }
       return 'end_turn';
     },
     onCapacity() {},

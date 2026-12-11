@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { InMemoryTurnExecutionStore } from '../../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
-import { invokeCodexBackground } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
 import { ownerSystemThreadId } from '../../../dist/domains/plugin/host-surface/conversation/owner-system-thread.js';
 import { collectDetachedProviderText } from '../../../dist/domains/plugin/member-sessions/detached/detached-provider-execution.js';
+import { invokeCodexBackground } from '../../../dist/domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js';
 import { windowsProviderHostScopeFor } from '../../../dist/utils/windows-provider-host.js';
 
 test('the Codex background adapter preserves saved-session scope and settles after provider exit', async () => {

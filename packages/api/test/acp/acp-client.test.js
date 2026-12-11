@@ -862,6 +862,88 @@ describe('AcpClient', () => {
     assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
   });
 
+  for (const terminal of ['accepted', 'cancelled', 'rejected']) {
+    it('ACP stdio transport acknowledgement requires your prompt reply: ' + terminal, async () => {
+      const { child, clientStdin, agentStdout } = createMockChild();
+      let snapshot;
+      clientStdin.on('data', (chunk) => {
+        const request = JSON.parse(chunk.toString());
+        if (request.method === 'initialize') agentRespond(agentStdout, request.id, INIT_RESULT);
+        if (request.method === 'session/prompt') {
+          snapshot = request;
+          agentRespond(agentStdout, 'unrelated-request', { stopReason: 'end_turn' });
+          agentNotify(agentStdout, 'session/update', {
+            sessionId: 'ack-stdio',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'progress' } },
+          });
+        }
+      });
+      client = new AcpClient({ command: 'fake', args: [], cwd: '/tmp', spawnFn: () => child });
+      await client.initialize();
+      const receipts = [];
+      const body = 'identity\n\nexact voice text \u{1f642}  ';
+      const stream = client.promptStream('ack-stdio', body, {
+        onAccepted: (receipt) => {
+          receipts.push(receipt);
+        },
+      });
+      assert.equal((await stream.next()).value.update.content.text, 'progress');
+      assert.deepEqual(receipts, [], 'an unrelated response and streamed output cannot acknowledge our request');
+
+      if (terminal === 'rejected') {
+        agentStdout.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: snapshot.id,
+            error: { code: -32000, message: 'rejected' },
+          }) + '\n',
+        );
+        await assert.rejects(stream.next(), /rejected/);
+      } else {
+        agentRespond(agentStdout, snapshot.id, { stopReason: terminal === 'accepted' ? 'end_turn' : 'cancelled' });
+        const end = await stream.next();
+        assert.equal(end.done, true);
+      }
+      assert.deepEqual(snapshot.params.prompt, [{ type: 'text', text: body }]);
+      assert.deepEqual(receipts, terminal === 'accepted' ? [{ requestId: snapshot.id, body }] : []);
+    });
+  }
+
+  it('an opted-in ACP client drains a late usage update for the same successful prompt', async () => {
+    const { child, clientStdin, agentStdout } = createMockChild();
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') agentRespond(agentStdout, msg.id, INIT_RESULT);
+        else if (msg.method === 'session/new') agentRespond(agentStdout, msg.id, { sessionId: 'usage-session' });
+        else if (msg.method === 'session/prompt') {
+          agentRespond(agentStdout, msg.id, {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 5, cachedReadTokens: 2, outputTokens: -1, other: 'fictional-private-value' },
+          });
+        }
+      }
+    });
+    client = new AcpClient({
+      command: 'fake',
+      args: [],
+      cwd: process.cwd(),
+      spawnFn: () => child,
+    });
+    await client.initialize();
+    await client.newSession();
+    let usage;
+    const result = await Array.fromAsync(
+      client.promptStream('usage-session', 'hello', {
+        onTerminalUsage: (report) => {
+          usage = report;
+        },
+      }),
+    );
+    assert.deepEqual(result, []);
+    assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
+  });
+
   it('promptStream filters events by sessionId', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
 

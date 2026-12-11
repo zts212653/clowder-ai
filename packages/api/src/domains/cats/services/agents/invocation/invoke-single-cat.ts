@@ -184,8 +184,6 @@ import {
   resolveAuthoritativeContextUsage,
   sealBeforeInvocationIfNeeded,
 } from './invocation-capacity-snapshot.js';
-import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
-import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
 import {
   type HostTurnLifecycleHooks,
   holdPendingNativeOpening,
@@ -202,6 +200,8 @@ import {
 } from './lifecycle/turn-lifecycle-trigger.js';
 import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-binding.js';
 import { projectNativeGoalMessage } from './native-goal-observation.js';
+import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
+import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
 import { promptGenerationId } from './provider-presentation-delivery.js';
 import { createRequestGenerationRecorder } from './request-generation-recorder.js';
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';

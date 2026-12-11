@@ -2514,6 +2514,7 @@
         passages: stats?.passageVectorsCount,
         vectors: stats?.vectorsCount,
         evidence: index.data,
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
         distribution: activeCollections.map((c) => ({

@@ -26,6 +26,7 @@ import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import {
   type AcpPromptInput,
   type AcpPromptStreamOptions,
+  acknowledgeAcpPrompt,
   toAcpPromptContent,
 } from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
@@ -985,6 +986,9 @@ export class AcpClient {
         yield queue.shift()!;
       }
       if (promptError) throw promptError;
+      if (stopReason === 'end_turn' && options?.onAccepted && this.hasPromptFinalResponse(sessionId)) {
+        await acknowledgeAcpPrompt(prompt, promptRequestId, options.onAccepted);
+      }
       return stopReason;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
