@@ -3,7 +3,7 @@ import childProcess from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
 import Fastify from 'fastify';
 import { createRuntimeModelCatalog } from '../src/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
@@ -55,7 +55,9 @@ test('DSH discovery, creation and both model catalog paths never initialize an a
     throw Error('Unexpected process launch');
   });
   mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-    if (file === 'reg.exe') return callback(null, '', '');
+    if (basename(String(file)).toLowerCase() === 'reg.exe' && Array.isArray(args) && args[0] === 'query') {
+      return callback(null, '', '');
+    }
     const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
     if (script.includes('Get-ItemProperty')) return callback(null, '[]', '');
     spawns++;
