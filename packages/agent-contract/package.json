@@ -33,7 +33,7 @@
   },
   "scripts": {
     "build": "tsc",
-
+    "test": "tsc && node --test test/*.test.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

@@ -81,3 +81,23 @@ test('a work plan may describe statically bounded catalog output only alongside 
   assert.equal(parse({ ...catalogEntry, catalogProbe: { ...probe, args: [''] } }), false);
   assert.equal(parse({ ...catalogEntry, catalogProbe: { ...probe, result: { ...probe.result, list: 'a.b' } } }), false);
 });
+
+test('the default catalog capture uses the lightweight neutral process boundary', async (t) => {
+  const saved = process.env.H9_CATALOG_SECRET;
+  process.env.H9_CATALOG_SECRET = 'fixture-secret';
+  t.after(() => {
+    if (saved === undefined) delete process.env.H9_CATALOG_SECRET;
+    else process.env.H9_CATALOG_SECRET = saved;
+  });
+  const script = [
+    'if (process.env.H9_CATALOG_SECRET) process.exit(9);',
+    'if (process.cwd() !== process.env.HOME) process.exit(8);',
+    'process.stdout.write(JSON.stringify({ models: [{ slug: "safe", visibility: "list" }] }));',
+  ].join('\n');
+  const lines = {
+    args: ['-e', script],
+    result: { list: 'models', fields: ['slug', 'visibility'] },
+  };
+  const read = createDeclaredCatalogReader(lines, { command: process.execPath, cwd: '/active/project' }, signal);
+  assert.deepEqual(await read(signal), { models: [{ slug: 'safe', visibility: 'list' }] });
+});

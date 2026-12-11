@@ -82,6 +82,41 @@ export function dshDesktopL0Compatibility(command: string, args: readonly string
   }
 }
 
+const desktopRegistryValue = /^\s+(DisplayName|InstallLocation)\s+(REG_SZ|REG_EXPAND_SZ)\s+(.*)$/i;
+
+function registrySections(stdout: string) {
+  const sections: { key: string; values: Map<string, string> }[] = [];
+  let current: { key: string; values: Map<string, string> } | undefined;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    const key = /^(HKEY_[^\r\n]*)$/i.exec(line);
+    if (key) {
+      current = { key: key[1]!, values: new Map() };
+      sections.push(current);
+      continue;
+    }
+    if (!current) continue;
+    const value = desktopRegistryValue.exec(line);
+    if (value) current.values.set(value[1]!.toLowerCase(), value[3]!.trim());
+  }
+  return sections;
+}
+
+/** Extract the uninstall subkeys whose DisplayName is exactly DeepSeek Harness. */
+export function parseDshDesktopRegistryKeys(stdout: string) {
+  return registrySections(stdout)
+    .filter(({ values }) => values.get('displayname')?.toLowerCase() === 'deepseek harness')
+    .map(({ key }) => key);
+}
+
+/** Extract one InstallLocation value, preserving internal spaces in the path. */
+export function parseDshDesktopInstallLocation(stdout: string) {
+  for (const { values } of registrySections(stdout)) {
+    const location = values.get('installlocation');
+    if (location) return location;
+  }
+}
+
 const DESKTOP_COMMANDS_CACHE_TTL_MS = 30_000;
 let desktopCommandsCache: { at: number; commands: string[] } | undefined;
 

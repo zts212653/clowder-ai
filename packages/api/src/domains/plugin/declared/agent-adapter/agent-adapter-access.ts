@@ -461,7 +461,6 @@ export function createAgentAdapterV2Access(
               plans: launchPlans,
               packageRoot,
               cwd: target?.cwd,
-              workspace: resolveActiveProjectRoot(),
               command: target?.command,
               model: typeof params.model === 'string' ? params.model : undefined,
               lifetime,

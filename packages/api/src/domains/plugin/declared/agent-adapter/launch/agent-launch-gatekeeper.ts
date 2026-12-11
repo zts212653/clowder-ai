@@ -160,18 +160,6 @@ export async function createAgentLaunchHome(base?: string): Promise<string> {
   return home;
 }
 
-/**
- * Start creating the shared private launch parent before a detection burst reaches its first
- * spawning probe. The caller does not await this; a failed warm-up simply falls back to the
- * normal create path when a launch actually needs a home.
- */
-export function prewarmAgentLaunchHome(): void {
-  if (process.platform !== 'win32') return;
-  void realpath(tmpdir())
-    .then((root) => privateLaunchBase(root))
-    .catch(() => undefined);
-}
-
 export async function isAgentReadWorkspaceSeparated(
   cwd: string,
   projectRoot: string,

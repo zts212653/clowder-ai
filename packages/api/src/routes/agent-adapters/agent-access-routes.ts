@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type AgentAccessDetection,
   type AgentAccessReadiness,
@@ -13,7 +14,6 @@ import { sessionImplementationKey } from '../../domains/cats/services/agents/ses
 import { parsePluginAgentRef } from '../../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { prewarmAgentLaunchHome } from '../../domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import {
   dshDesktopAdapterRef,
   matchesOfficialAgentCatalog,
@@ -60,12 +60,6 @@ type AdapterDiscovery = Pick<
 >;
 type AdapterDetection = NonNullable<Awaited<ReturnType<AdapterDiscovery['detectWithBinding']>>>;
 
-/**
- * Detection must stay useful while the first-run setup is still installing bundled adapters.
- * A short wait lets an about-to-settle installation fill the list; after that the response is
- * 'starting' with whatever is already discoverable, and the caller retries.
- */
-const STARTUP_READY_BUDGET_MS = 1_000;
 /**
  * One hung adapter probe cannot consume the request budget (cold Windows CLIs can be slow).
  * The previous 2.5s budget sat only ~49ms above an idle cold detection on Windows, so an
@@ -130,6 +124,18 @@ function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, bi
     instance.packageDigest === binding.packageDigest &&
     instance.lifecycleRevision === binding.lifecycleRevision
   );
+}
+
+function isAbortError(error: unknown) {
+  return Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError');
+}
+
+type AdapterListEntry = Awaited<ReturnType<AdapterDiscovery['list']>>[number];
+function allBundledAdaptersActive(active: readonly Pick<AdapterListEntry, 'ref'>[]) {
+  if (bundledAdapterRefs.size === 0) return false;
+  const refs = new Set(active.map(({ ref }) => ref));
+  for (const ref of bundledAdapterRefs) if (!refs.has(ref)) return false;
+  return true;
 }
 
 /** A usable carrier represents its whole client; setup is reported only when no carrier is usable. */
@@ -372,21 +378,31 @@ export function registerAgentAccessRoutes(
     projectRoot = resolveActiveProjectRoot(),
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
     const lifetime = requestLifetime(request, reply);
-    // Warm the private launch parent while the adapter list and startup gate settle; spawning
-    // probes then create a child home without paying the parent's first hardening inside their
-    // own 500ms probe budget.
-    prewarmAgentLaunchHome();
     try {
-      // #2382: never hold the whole response for the full setup pass. A short wait covers an
-      // about-to-settle installation; afterwards the response is retryable 'starting' with the
-      // candidates that are already discoverable, so a slow install cannot hide every adapter.
-      lifetime.signal.throwIfAborted();
-      const startup =
-        waitForInitialPlugins?.(lifetime.signal) ?? (initialPluginsStarting?.() ? ('starting' as const) : 'ready');
-      const awaited = typeof startup === 'string' ? startup : await withDeadline(startup, STARTUP_READY_BUDGET_MS);
-      const state: AgentAccessReadiness['state'] = awaited === DEADLINE_REACHED ? 'starting' : awaited;
+      // Evaluate the already-active adapters first: unrelated initial plugins must not hide the
+      // built-in agent adapters behind a multi-second startup wait. Only an empty list briefly
+      // polls the bounded startup window so an about-to-settle installation can still answer.
+      let active = (await agentAdaptersV2?.list()) ?? [];
+      const startupDeadline = performance.now() + 500;
+      while (initialPluginsStarting?.() && active.length === 0 && performance.now() < startupDeadline) {
+        try {
+          await delay(50, undefined, { signal: lifetime.signal });
+        } catch (error) {
+          if (!lifetime.signal.aborted) throw error;
+          break;
+        }
+        active = (await agentAdaptersV2?.list()) ?? [];
+      }
       if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
-      const active = (await agentAdaptersV2?.list()) ?? [];
+      let state: AgentAccessReadiness['state'];
+      if (initialPluginsStarting?.()) {
+        state = 'starting';
+      } else {
+        const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+        state = typeof startup === 'string' ? startup : await startup;
+      }
+      if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      active = (await agentAdaptersV2?.list()) ?? [];
       const candidates: CandidateRow[] = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
         active.map(async (listed): Promise<DetectionOutcome> => {
@@ -429,11 +445,7 @@ export function registerAgentAccessRoutes(
           candidate.requiresSetup !== true &&
           candidate.readiness?.status !== 'login_required',
       );
-      const ready =
-        hasUsableCandidate ||
-        (!timedOut &&
-          (state === 'ready' ||
-            probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref))));
+      const ready = allBundledAdaptersActive(active) || (state === 'ready' && (hasUsableCandidate || !timedOut));
       return {
         readiness: ready
           ? { state: 'ready' }
@@ -441,6 +453,11 @@ export function registerAgentAccessRoutes(
         candidates: detectedCandidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
+    } catch (error) {
+      if (lifetime.signal.aborted || isAbortError(error)) {
+        return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      }
+      throw error;
     } finally {
       lifetime.close();
     }
@@ -519,12 +536,28 @@ export function registerAgentAccessRoutes(
     const ref = parsePluginAgentRef(adapterRef);
     if (!ref) return reply.code(400).send({ error: 'Invalid Agent adapter reference' });
     const lifetime = requestLifetime(request, reply);
-    prewarmAgentLaunchHome();
     let startupState: AgentAccessReadiness['state'] = 'ready';
+    let aborted = false;
     try {
-      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-      const awaited = typeof startup === 'string' ? startup : await withDeadline(startup, STARTUP_READY_BUDGET_MS);
-      startupState = awaited === DEADLINE_REACHED ? 'starting' : awaited;
+      const active = (await agentAdaptersV2?.list()) ?? [];
+      if (initialPluginsStarting?.()) {
+        const targetRef = sessionImplementationKey(ref);
+        if (!active.some((listed) => listed.ref === targetRef)) {
+          try {
+            const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'starting';
+            startupState = typeof startup === 'string' ? startup : await startup;
+          } catch (error) {
+            if (!lifetime.signal.aborted && !isAbortError(error)) throw error;
+            return reply.code(503).send({
+              readiness: { state: 'starting', action: 'retry' },
+              candidates: [],
+            });
+          }
+        }
+      } else {
+        const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+        startupState = typeof startup === 'string' ? startup : await startup;
+      }
       if (lifetime.signal.aborted) {
         return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
       }
@@ -544,7 +577,11 @@ export function registerAgentAccessRoutes(
     } catch {
       request.log.warn({ adapterRef }, 'Agent adapter detection unavailable');
     } finally {
+      aborted = lifetime.signal.aborted;
       lifetime.close();
+    }
+    if (aborted) {
+      return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
     }
     return reply.code(503).send({
       readiness: startupState === 'ready' ? { state: 'unavailable' } : { state: startupState, action: 'retry' },
