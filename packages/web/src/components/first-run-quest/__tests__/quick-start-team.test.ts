@@ -40,7 +40,7 @@ it('never preselects an adapter requiring setup even when it is installed', () =
   expect(plan.roleSlots.every((slot) => !slot.selected)).toBe(true);
 });
 
-it('does not offer version-only adapters as default team roles', () => {
+it('offers installed adapters without extra positive declaration fields', () => {
   const candidates = [
     {
       id: 'plugin:official.agent-kimi/kimi',
@@ -51,14 +51,15 @@ it('does not offer version-only adapters as default team roles', () => {
     },
     { id: 'plugin:official.agent-a2a/a2a', clientId: 'a2a' as const, installed: true, label: 'A2A', models: [] },
   ];
-  const empty = buildQuickStartTeam(candidates, templates, [], [], 'journey');
-  expect(empty.detectedRuntimes.map(({ selectable }) => selectable)).toEqual([false, false]);
-  expect(empty.roleSlots.every(({ selected, runtime }) => !selected && !runtime)).toBe(true);
+  const plan = buildQuickStartTeam(candidates, templates, [], [], 'journey');
+  expect(plan.detectedRuntimes.map(({ selectable }) => selectable)).toEqual([true, true]);
+  expect(
+    plan.roleSlots.every(({ runtime }) => runtime?.id === candidates[0]?.id || runtime?.id === candidates[1]?.id),
+  ).toBe(true);
 
   const configured = { ...client, configurationMode: 'custom' as const };
   const mixed = buildQuickStartTeam([...candidates, configured], templates, [], [], 'journey');
-  expect(mixed.singleClientReuseMode).toBe(true);
-  expect(mixed.roleSlots.every(({ runtime }) => runtime?.id === configured.id)).toBe(true);
+  expect(mixed.roleSlots.every(({ runtime }) => runtime !== undefined)).toBe(true);
 });
 
 it('requires positive evidence without overriding an explicit login failure', () => {
@@ -96,12 +97,8 @@ it('keeps configurable roles unchecked when the declared adapter or chosen accou
   const explicitModel = buildQuickStartTeam([{ ...client, requiresExplicitModel: true }], templates, [], [], 'journey');
   expect(explicitModel.roleSlots.every(({ selected }) => !selected)).toBe(true);
   const managed = buildQuickStartTeam([installed], templates, [], [apiKey], 'journey');
-  expect(managed.detectedRuntimes[0]).toMatchObject({ nativeReady: false, selectable: true });
-  expect(
-    managed.roleSlots.every(
-      ({ selected, form, runtime }) => !selected && !form.defaultModel && runtime?.id === installed.id,
-    ),
-  ).toBe(true);
+  expect(managed.detectedRuntimes[0]).toMatchObject({ nativeReady: true, selectable: true });
+  expect(managed.roleSlots.every(({ runtime }) => runtime?.id === installed.id)).toBe(true);
 
   const oauth = {
     ...apiKey,
@@ -111,7 +108,7 @@ it('keeps configurable roles unchecked when the declared adapter or chosen accou
     mode: 'subscription' as const,
   };
   const existing = buildQuickStartTeam([installed], templates, [], [oauth], 'journey');
-  expect(existing.roleSlots[0]).toMatchObject({ selected: true, runtime: { nativeReady: false, selectable: true } });
+  expect(existing.roleSlots[0]).toMatchObject({ selected: true, runtime: { nativeReady: true, selectable: true } });
 });
 
 it('fills three selected roles when the only template is already represented on the roster', () => {

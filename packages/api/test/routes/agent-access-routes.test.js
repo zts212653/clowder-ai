@@ -6,8 +6,8 @@ import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agen
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup) {
-  const app = Fastify();
+async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup, logger) {
+  const app = logger ? Fastify({ logger }) : Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
   app.addHook('preHandler', async (request) => {
@@ -320,10 +320,197 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
   instance.lifecycleRevision++;
   const superseded = (await f.request()).json();
   assert.deepEqual(superseded.candidates, [custom]);
-  assert.deepEqual(superseded.partialFailures.map(({ id }) => id).sort(), [failingRef, ref].sort());
+  assert.deepEqual(
+    superseded.partialFailures.map(({ id }) => id),
+    [failingRef],
+  );
   enabled = false;
   assert.deepEqual((await f.request()).json().candidates, [custom]);
   assert.deepEqual(f.calls, []);
+});
+
+function statefulAdapters(entries) {
+  const authorities = new Map();
+  const bindings = new Map();
+  const declarations = new Map();
+  for (const entry of entries) {
+    const instance = {
+      pluginId: entry.pluginId,
+      pluginInstanceId: entry.pluginId + '-instance',
+      packageDigest: entry.pluginId + '-bytes',
+      lifecycleRevision: 1,
+      lifecycleState: 'installed',
+      activationState: 'enabled',
+      runtimeState: 'healthy',
+    };
+    const binding = {
+      ref: 'plugin:' + entry.pluginId + '/' + entry.contributionId,
+      pluginInstanceId: instance.pluginInstanceId,
+      packageDigest: instance.packageDigest,
+      lifecycleRevision: 1,
+    };
+    authorities.set(entry.pluginId, { instance });
+    bindings.set(binding.ref, { binding, entry });
+    declarations.set(instance.pluginInstanceId, {
+      protocolVersion: 2,
+      adapters: [
+        {
+          id: entry.contributionId,
+          clientId: entry.clientId,
+          carriers: [entry.carrier ?? 'cli'],
+          operations: [],
+        },
+      ],
+    });
+  }
+  return {
+    authorities,
+    runtime: {
+      list: async () => [...bindings.values()].map(({ binding }) => binding),
+      declaration: (instanceId) => declarations.get(instanceId),
+      describe: async () => ({ title: 'Stateful fixture' }),
+      async detectWithBinding(target) {
+        const found = bindings.get('plugin:' + target.pluginId + '/' + target.contributionId);
+        if (!found) return;
+        if (found.entry.detect) return found.entry.detect();
+        return { ...found.entry.state, binding: found.binding };
+      },
+    },
+  };
+}
+
+test('expected adapter states stay candidates while timeouts and probe errors degrade locally', async (t) => {
+  const ready = statefulAdapters([
+    {
+      pluginId: 'fixture.installed',
+      contributionId: 'installed',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3' },
+    },
+    {
+      pluginId: 'fixture.missing',
+      contributionId: 'missing',
+      clientId: 'kimi',
+      state: { status: 'not-installed' },
+    },
+    {
+      pluginId: 'fixture.login',
+      contributionId: 'login',
+      clientId: 'anthropic',
+      state: { status: 'login-required' },
+    },
+    {
+      pluginId: 'fixture.setup',
+      contributionId: 'setup',
+      clientId: 'google',
+      state: { status: 'ready', requiresSetup: true },
+    },
+  ]);
+  const f = await fixture(t, ready.runtime);
+  for (const [pluginId, value] of ready.authorities) f.setSplitAuthority(pluginId, value);
+  const expected = (await f.request()).json();
+  assert.deepEqual(expected.readiness, { state: 'ready' });
+  assert.equal(expected.partialFailures, undefined);
+  assert.deepEqual(
+    expected.candidates.map(({ id, installed, readiness }) => [id, installed, readiness?.status]),
+    [
+      ['plugin:fixture.installed/installed', true, undefined],
+      ['plugin:fixture.missing/missing', false, undefined],
+      ['plugin:fixture.login/login', true, 'login_required'],
+      ['plugin:fixture.setup/setup', true, undefined],
+    ],
+  );
+  assert.equal(expected.candidates.find(({ id }) => id === 'plugin:fixture.setup/setup')?.requiresSetup, true);
+
+  const degraded = statefulAdapters([
+    {
+      pluginId: 'fixture.ready',
+      contributionId: 'ready',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3' },
+    },
+    {
+      pluginId: 'fixture.slow',
+      contributionId: 'slow',
+      clientId: 'kimi',
+      detect: async () => {
+        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+      },
+    },
+    {
+      pluginId: 'fixture.broken',
+      contributionId: 'broken',
+      clientId: 'anthropic',
+      detect: async () => {
+        throw new Error('fixture probe failed');
+      },
+    },
+  ]);
+  const g = await fixture(t, degraded.runtime);
+  for (const [pluginId, value] of degraded.authorities) g.setSplitAuthority(pluginId, value);
+  const result = (await g.request()).json();
+  assert.deepEqual(result.readiness, { state: 'ready' });
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    ['plugin:fixture.ready/ready'],
+  );
+  assert.deepEqual(result.partialFailures.map(({ id }) => id).sort(), [
+    'plugin:fixture.broken/broken',
+    'plugin:fixture.slow/slow',
+  ]);
+});
+
+test('structured probe and summary logs expose only bounded timings and identifiers', async (t) => {
+  const logs = [];
+  const logger = {
+    level: 'info',
+    stream: {
+      write(line) {
+        logs.push(JSON.parse(line));
+      },
+    },
+  };
+  const fixtureState = statefulAdapters([
+    {
+      pluginId: 'fixture.ready',
+      contributionId: 'ready',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3', configuredModel: 'fixture-model' },
+    },
+    {
+      pluginId: 'fixture.slow',
+      contributionId: 'slow',
+      clientId: 'kimi',
+      detect: async () => {
+        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+      },
+    },
+  ]);
+  const f = await fixture(t, fixtureState.runtime, undefined, () => [], undefined, logger);
+  for (const [pluginId, value] of fixtureState.authorities) f.setSplitAuthority(pluginId, value);
+  assert.equal((await f.request()).statusCode, 200);
+  const probes = logs.filter(({ event }) => event === 'agent-adapter-probe');
+  assert.equal(probes.length, 2);
+  for (const probe of probes) {
+    assert.equal(typeof probe.adapterRef, 'string');
+    assert.equal(typeof probe.adapterId, 'string');
+    assert.equal(typeof probe.clientId, 'string');
+    assert.equal(typeof probe.durationMs, 'number');
+    assert.ok(probe.durationMs >= 0);
+  }
+  assert.deepEqual(probes.map(({ adapterId, outcome }) => [adapterId, outcome]).sort(), [
+    ['ready', 'ready'],
+    ['slow', 'timeout'],
+  ]);
+  const summary = logs.find(({ event }) => event === 'agent-adapter-probe-summary');
+  assert.ok(summary);
+  assert.equal(typeof summary.totalDurationMs, 'number');
+  assert.equal(typeof summary.readyCount, 'number');
+  assert.equal(typeof summary.failureCount, 'number');
+  assert.equal(summary.failureCount, 1);
+  const serialized = JSON.stringify(logs);
+  assert.ok(!serialized.includes('fixture-model'));
+  assert.ok(!serialized.includes('fixture-secret'));
 });
 
 async function verifyDesktopOwnership(t, repacked) {
@@ -386,7 +573,7 @@ async function verifyDesktopOwnership(t, repacked) {
   if (repacked) {
     assert.equal(await f.readDshConnectionGeneration(), undefined);
     assert.deepEqual(enabled.candidates, [saved]);
-    assert.deepEqual(enabled.partialFailures, [{ id: ref }]);
+    assert.equal(enabled.partialFailures, undefined);
     assert.equal((await f.request({ adapterRef: ref })).statusCode, 503);
     assert.deepEqual(f.calls, []);
     return;

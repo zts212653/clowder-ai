@@ -1394,67 +1394,63 @@ test(
   },
 );
 
-test(
-  'a declared catalog uses a private directory, one Job, and the admitted command',
-  { timeout: 45_000 },
-  async (t) => {
-    const root = await createAgentLaunchHome();
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const previousModel = process.env.FIXTURE_MODEL;
-    process.env.FIXTURE_MODEL = 'admitted-model';
-    t.after(() => {
-      if (previousModel === undefined) delete process.env.FIXTURE_MODEL;
-      else process.env.FIXTURE_MODEL = previousModel;
-    });
-    await writeFile(
-      join(root, 'catalog.mjs'),
-      [
-        'import {readFileSync} from "node:fs";',
-        'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE));',
-        'console.log(JSON.stringify({ model:input.model, defaultModel:input.environmentDefaults.FIXTURE_MODEL, workspace:input.workspace, command:input.command, cwd:process.cwd() }));',
-      ].join('\n'),
-    );
-    const plan = agentAdapterLaunchPlanSchema.parse({
-      id: 'fixture-catalog',
-      action: 'catalog',
-      cwd: 'privateHome',
-      transport: 'stdio',
-      args: [],
-      executable: {
-        source: 'packageNode',
-        command: 'catalog.mjs',
-        nativeInput: { command: 'fixture-command', catalogEnvironment: ['FIXTURE_MODEL'] },
-      },
-    });
-    await declaredDiscoveryProcess({
-      action: 'catalog',
-      plans: [plan],
-      packageRoot: root,
-      cwd: root,
-      command: process.execPath,
-      model: 'selected',
-      signal: t.signal,
-      lifetime: t.signal,
-      async assertCurrent() {},
-      async run({ requestId, planId }, { openProcess }) {
-        assert.ok(openProcess);
-        const child = await openProcess({ hostSessionId: requestId, planId }, t.signal);
-        const stdout = Array.fromAsync(child.stdout);
-        await assert.rejects(openProcess({ hostSessionId: requestId, planId }, t.signal), /already opened/);
-        await child.endInput();
-        const [exit] = await Array.fromAsync(child.exit);
-        assert.deepEqual(exit, { code: 0, signal: null });
-        const result = JSON.parse(Buffer.concat(await stdout).toString());
-        assert.equal(result.model, 'selected');
-        assert.equal(result.defaultModel, 'admitted-model');
-        assert.equal(result.workspace, root);
-        assert.equal(result.command, process.execPath);
-        assert.notEqual(result.cwd, root);
-        await assert.rejects(realpath(result.cwd), { code: 'ENOENT' });
-      },
-    });
-  },
-);
+test('a declared catalog runs one neutral helper without a provider Job', { timeout: 45_000 }, async (t) => {
+  const root = await createAgentLaunchHome();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const previousModel = process.env.FIXTURE_MODEL;
+  process.env.FIXTURE_MODEL = 'admitted-model';
+  t.after(() => {
+    if (previousModel === undefined) delete process.env.FIXTURE_MODEL;
+    else process.env.FIXTURE_MODEL = previousModel;
+  });
+  await writeFile(
+    join(root, 'catalog.mjs'),
+    [
+      'import {readFileSync} from "node:fs";',
+      'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE));',
+      'console.log(JSON.stringify({ model:input.model, defaultModel:input.environmentDefaults.FIXTURE_MODEL, workspace:input.workspace, command:input.command, cwd:process.cwd() }));',
+    ].join('\n'),
+  );
+  const plan = agentAdapterLaunchPlanSchema.parse({
+    id: 'fixture-catalog',
+    action: 'catalog',
+    cwd: 'privateHome',
+    transport: 'stdio',
+    args: [],
+    executable: {
+      source: 'packageNode',
+      command: 'catalog.mjs',
+      nativeInput: { command: 'fixture-command', catalogEnvironment: ['FIXTURE_MODEL'] },
+    },
+  });
+  await declaredDiscoveryProcess({
+    action: 'catalog',
+    plans: [plan],
+    packageRoot: root,
+    cwd: root,
+    command: process.execPath,
+    model: 'selected',
+    signal: t.signal,
+    lifetime: t.signal,
+    async assertCurrent() {},
+    async run({ requestId, planId }, { openProcess }) {
+      assert.ok(openProcess);
+      const child = await openProcess({ hostSessionId: requestId, planId }, t.signal);
+      const stdout = Array.fromAsync(child.stdout);
+      await assert.rejects(openProcess({ hostSessionId: requestId, planId }, t.signal), /already opened/);
+      await child.endInput();
+      const [exit] = await Array.fromAsync(child.exit);
+      assert.deepEqual(exit, { code: 0, signal: null });
+      const result = JSON.parse(Buffer.concat(await stdout).toString());
+      assert.equal(result.model, 'selected');
+      assert.equal(result.defaultModel, 'admitted-model');
+      assert.equal(result.workspace, result.cwd);
+      assert.equal(result.command, process.execPath);
+      assert.notEqual(result.cwd, root);
+      await assert.rejects(realpath(result.cwd), { code: 'ENOENT' });
+    },
+  });
+});
 
 test('declared detect excludes ambient runtime options and observes caller abort', async (t) => {
   const previous = process.env.NODE_OPTIONS;

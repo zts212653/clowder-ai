@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
 import Fastify from 'fastify';
+import { declaredDiscoveryProcess } from '../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
+import {
+  captureDeclaredReadonlyOutput,
+  DECLARED_DISCOVERY_OUTPUT_LIMITS,
+} from '../../dist/domains/plugin/declared/agent-adapter/launch/declared-readonly-process.js';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
 import { registerAgentClientLibraryRoutes } from '../../dist/routes/agent-client-library-routes.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
@@ -16,6 +23,177 @@ const clients = [
   ['claude-code', 'claude'],
   ['kimi', 'kimi'],
 ];
+
+async function runDiscoveryPlan(plan, { packageRoot, assertCurrent = async () => {} } = {}) {
+  const controller = new AbortController();
+  return declaredDiscoveryProcess({
+    action: 'detect',
+    plans: [plan],
+    packageRoot,
+    lifetime: controller.signal,
+    signal: controller.signal,
+    assertCurrent,
+    async run(_coordinates, ports) {
+      const child = await ports.openProcess({ hostSessionId: 'fixture', planId: plan.id }, controller.signal);
+      const chunks = [];
+      for await (const chunk of child.stdout) chunks.push(Buffer.from(chunk));
+      const exits = [];
+      for await (const exit of child.exit) exits.push(exit);
+      return { stdout: Buffer.concat(chunks).toString('utf8'), exit: exits[0] };
+    },
+  });
+}
+
+test('lightweight discovery avoids the stateful provider-host and ACL rituals statically', async () => {
+  const launchDir = new URL('../../dist/domains/plugin/declared/agent-adapter/launch/', import.meta.url);
+  const forbidden = [
+    'windows-provider-host',
+    'prepareWindowsProviderHost',
+    'createUnixProviderHost',
+    'createAgentLaunchProcess',
+    'createAgentLaunchInspection',
+    'win32-fs-security',
+    'randomUUID',
+    'validateProjectPath',
+    'icacls',
+    'powershell',
+  ];
+  for (const name of ['declared-discovery-process.js', 'declared-readonly-process.js']) {
+    const source = await readFile(new URL(name, launchDir), 'utf8');
+    for (const marker of forbidden) assert.ok(!source.includes(marker), `${name} contains ${marker}`);
+  }
+  const catalog = await readFile(
+    new URL('../../dist/domains/plugin/declared/agent-adapter/declared-catalog-reader.js', import.meta.url),
+    'utf8',
+  );
+  for (const marker of ['windows-provider-host', 'prepareWindowsProviderHost', 'createUnixProviderHost', 'icacls']) {
+    assert.ok(!catalog.includes(marker), `declared-catalog-reader.js contains ${marker}`);
+  }
+});
+
+test('bundled detect and catalog launch plans satisfy the read-only discovery contract', async () => {
+  const inputs = JSON.parse(
+    await readFile(new URL('../../dist/domains/plugin/bundled-agent-archive-inputs.json', import.meta.url), 'utf8'),
+  );
+  const expected = new Set(['sdk-detect', 'sdk-catalog', 'codex-exec-detect', 'codex-app-server-detect']);
+  const plans = inputs.packages.flatMap(({ adapterDeclaration }) =>
+    adapterDeclaration.adapters.flatMap(({ launchPlan }) => (launchPlan ?? []).filter(({ id }) => expected.has(id))),
+  );
+  assert.equal(plans.length, 4);
+  for (const plan of plans) assert.equal(agentAdapterLaunchPlanSchema.safeParse(plan).success, true, plan.id);
+});
+
+test('packageNode discovery writes an ephemeral input.json and strips host secrets', async (t) => {
+  const parent = await realpath(tmpdir());
+  const packageRoot = await mkdtemp(join(parent, 'h9-discovery-package-'));
+  const nativeConfig = join(packageRoot, 'native-config');
+  await mkdir(nativeConfig);
+  await writeFile(
+    join(packageRoot, 'helper.mjs'),
+    [
+      'import { readFile } from "node:fs/promises";',
+      'const input = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
+      'process.stdout.write(JSON.stringify({ input, cwd: process.cwd(), home: process.env.HOME, secret: process.env.H9_DISCOVERY_SECRET, nodeOptions: process.env.NODE_OPTIONS }));',
+    ].join('\n'),
+  );
+  const saved = Object.fromEntries(
+    ['H9_DISCOVERY_SECRET', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_MODEL'].map((name) => [name, process.env[name]]),
+  );
+  process.env.H9_DISCOVERY_SECRET = 'fixture-secret';
+  process.env.CLAUDE_CONFIG_DIR = nativeConfig;
+  process.env.ANTHROPIC_MODEL = 'fixture-model';
+  t.after(async () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(packageRoot, { recursive: true, force: true });
+  });
+  let checks = 0;
+  const plan = {
+    id: 'sdk-detect',
+    action: 'detect',
+    executable: {
+      source: 'packageNode',
+      command: 'helper.mjs',
+      nativeInput: {
+        nativePathEnvironment: ['CLAUDE_CONFIG_DIR'],
+        catalogEnvironment: ['ANTHROPIC_MODEL'],
+      },
+    },
+    args: ['detect'],
+    cwd: 'privateHome',
+    transport: 'stdio',
+  };
+  const result = JSON.parse(
+    JSON.stringify(
+      await runDiscoveryPlan(plan, {
+        packageRoot,
+        assertCurrent: async () => {
+          checks++;
+        },
+      }),
+    ),
+  );
+  const observed = JSON.parse(result.stdout);
+  assert.equal(observed.secret, undefined);
+  assert.equal(observed.nodeOptions, undefined);
+  assert.equal(observed.cwd, observed.home);
+  assert.equal(dirname(observed.cwd), parent);
+  assert.equal(observed.input.command, undefined);
+  assert.deepEqual(observed.input.args, []);
+  assert.equal(observed.input.workspace, observed.cwd);
+  assert.equal(observed.input.profileHome, observed.cwd);
+  assert.equal(observed.input.runHome, observed.cwd);
+  assert.equal(observed.input.nativeEnvironment.CLAUDE_CONFIG_DIR, await realpath(nativeConfig));
+  assert.equal(observed.input.environmentDefaults.ANTHROPIC_MODEL, 'fixture-model');
+  assert.ok(checks >= 2);
+  await assert.rejects(stat(observed.cwd), { code: 'ENOENT' });
+});
+
+test('discovery abort kills the process tree', { timeout: 20_000 }, async (t) => {
+  const parent = await realpath(tmpdir());
+  const markerDirectory = await mkdtemp(join(parent, 'h9-discovery-kill-'));
+  const pidFile = join(markerDirectory, 'pid');
+  t.after(() => rm(markerDirectory, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const capture = captureDeclaredReadonlyOutput(
+    {
+      command: process.execPath,
+      args: [
+        '-e',
+        `const { writeFileSync } = process.getBuiltinModule("node:fs"); writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+      ],
+    },
+    controller.signal,
+  ).catch((error) => error);
+  let pid;
+  for (let attempt = 0; attempt < 100 && pid === undefined; attempt++) {
+    pid = Number(await readFile(pidFile, 'utf8').catch(() => undefined));
+    if (Number.isNaN(pid)) pid = undefined;
+    if (pid === undefined) await delay(50);
+  }
+  assert.ok(pid);
+  controller.abort();
+  const error = await capture;
+  assert.ok(error instanceof Error);
+  await delay(500);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('detect output above its 64 KiB budget is terminated', async () => {
+  assert.equal(DECLARED_DISCOVERY_OUTPUT_LIMITS.detect, 64 * 1024);
+  assert.equal(DECLARED_DISCOVERY_OUTPUT_LIMITS.catalog, 4 * 1024 * 1024);
+  const plan = {
+    id: 'detect-limit',
+    action: 'detect',
+    executable: { source: 'path', command: 'node' },
+    args: ['-e', 'process.stdout.write("x".repeat(70 * 1024))'],
+    cwd: 'privateHome',
+    transport: 'stdio',
+  };
+  await assert.rejects(runDiscoveryPlan(plan), /output exceeded/);
+});
 
 test(
   'installed official V2 Workers publish their active binding using passive or declared version detection',
@@ -70,8 +248,8 @@ test(
       await writeFile(
         script,
         [
-          'const { appendFileSync } = require("node:fs");',
-          'const { dirname } = require("node:path");',
+          'const { appendFileSync } = process.getBuiltinModule("node:fs");',
+          'const { dirname } = process.getBuiltinModule("node:path");',
           `appendFileSync(${JSON.stringify(log)}, 'called\\n');`,
           'const { cwd, env, argv } = process;',
           `if (argv.length !== 3 || argv[2] !== '--version' || env.H9_DETECT_TEST_SECRET || cwd() !== env.HOME || dirname(cwd()) !== ${JSON.stringify(parent)}) process.exit(22);`,

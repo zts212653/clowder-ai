@@ -53,12 +53,55 @@ const bundledAdapterRefs = new Set(
     ),
   ),
 );
+const bundledClientIds = new Map(
+  BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
+    producer.adapterDeclaration.adapters.flatMap((entry) =>
+      'clientId' in entry
+        ? ([
+            [sessionImplementationKey({ pluginId: manifest.pluginId, contributionId: entry.id }), entry.clientId],
+          ] as const)
+        : [],
+    ),
+  ),
+);
 const candidateClient = agentAccessDetectionSchema.shape.candidates.element.shape.clientId;
 type AdapterDiscovery = Pick<
   ReturnType<typeof createAgentAdapterV2Access>,
   'list' | 'declaration' | 'detectWithBinding' | 'describe'
 >;
 type AdapterDetection = NonNullable<Awaited<ReturnType<AdapterDiscovery['detectWithBinding']>>>;
+type AdapterState = Omit<AdapterDetection, 'binding'>;
+type ProbeOutcome =
+  | 'ready'
+  | 'not_installed'
+  | 'login_required'
+  | 'requires_setup'
+  | 'timeout'
+  | 'probe_error'
+  | 'excluded';
+type AdapterProbeResult =
+  | {
+      kind: 'candidate';
+      binding: AdapterDetection['binding'];
+      instance: PluginInstanceRecord | undefined;
+      row: { id: string; label: string; state: AdapterState };
+    }
+  | { kind: 'excluded' }
+  | { kind: 'failed'; reason: 'timeout' | 'probe_error' };
+
+function probeOutcome(state: AdapterState): ProbeOutcome {
+  if (state.status === 'not-installed') return 'not_installed';
+  if (state.status === 'login-required') return 'login_required';
+  if (state.requiresSetup === true) return 'requires_setup';
+  if (state.status === 'ready') return 'ready';
+  return 'probe_error';
+}
+
+function probeFailure(error: unknown): 'timeout' | 'probe_error' {
+  const name = error && typeof error === 'object' && 'name' in error ? String(error.name) : '';
+  const message = error instanceof Error ? error.message : '';
+  return name === 'TimeoutError' || /timed out/i.test(message) ? 'timeout' : 'probe_error';
+}
 
 function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, binding: AdapterDetection['binding']) {
   return (
@@ -129,25 +172,61 @@ export function registerAgentAccessRoutes(
     target: { pluginId: string; contributionId: string },
     signal: AbortSignal,
     refresh?: boolean,
-  ) {
+    request?: FastifyRequest,
+  ): Promise<AdapterProbeResult> {
     const ref = sessionImplementationKey(target);
-    const dsh = ref === dshDesktopAdapterRef;
-    const result = await agentAdaptersV2?.detectWithBinding(target, {
-      signal,
-      refresh,
-      ...(dsh ? { catalog: officialDshClient } : {}),
-    });
-    if (!result || result.binding.ref !== ref) return;
-    const { binding, ...state } = result;
-    const description = await agentAdaptersV2?.describe(target, signal);
-    const authority = await inventory.readCurrentAuthority(target.pluginId);
-    if (!description || !adapterGenerationMatches(authority?.instance, binding)) return;
-    if (dsh && !matchesInstalledOfficialSource(authority, officialDshClient)) return;
-    return {
-      binding,
-      instance: authority?.instance,
-      row: { id: target.contributionId, label: description.title, state },
-    };
+    const startedAt = performance.now();
+    let outcome: ProbeOutcome = 'probe_error';
+    try {
+      const dsh = ref === dshDesktopAdapterRef;
+      const result = await agentAdaptersV2?.detectWithBinding(target, {
+        signal,
+        refresh,
+        ...(dsh ? { catalog: officialDshClient } : {}),
+      });
+      if (!result || result.binding.ref !== ref) {
+        outcome = 'excluded';
+        return { kind: 'excluded' };
+      }
+      const { binding, ...state } = result;
+      const description = await agentAdaptersV2?.describe(target, signal);
+      const authority = await inventory.readCurrentAuthority(target.pluginId);
+      if (!description || !adapterGenerationMatches(authority?.instance, binding)) {
+        outcome = 'excluded';
+        return { kind: 'excluded' };
+      }
+      if (dsh && !matchesInstalledOfficialSource(authority, officialDshClient)) {
+        outcome = 'excluded';
+        return { kind: 'excluded' };
+      }
+      if (state.status === 'unavailable') {
+        outcome = 'probe_error';
+        return { kind: 'failed', reason: 'probe_error' };
+      }
+      outcome = probeOutcome(state);
+      return {
+        kind: 'candidate',
+        binding,
+        instance: authority?.instance,
+        row: { id: target.contributionId, label: description.title, state },
+      };
+    } catch (error) {
+      const reason = probeFailure(error);
+      outcome = reason;
+      return { kind: 'failed', reason };
+    } finally {
+      request?.log.info(
+        {
+          event: 'agent-adapter-probe',
+          adapterRef: ref,
+          adapterId: target.contributionId,
+          clientId: bundledClientIds.get(ref) ?? 'unknown',
+          durationMs: Math.round(performance.now() - startedAt),
+          outcome,
+        },
+        'agent-adapter-probe',
+      );
+    }
   }
 
   async function readDetection(
@@ -157,66 +236,127 @@ export function registerAgentAccessRoutes(
     input: { refresh?: boolean },
     projectRoot = resolveActiveProjectRoot(),
   ): Promise<AgentAccessDetection & { readiness: AgentAccessReadiness }> {
+    const startedAt = performance.now();
     const lifetime = requestLifetime(request, reply);
+    const logSummary = (summary: {
+      totalCount: number;
+      readyCount: number;
+      failureCount: number;
+      candidateCount: number;
+      readinessState: AgentAccessReadiness['state'];
+    }) =>
+      request.log.info(
+        {
+          event: 'agent-adapter-probe-summary',
+          totalDurationMs: Math.round(performance.now() - startedAt),
+          ...summary,
+        },
+        'agent-adapter-probe-summary',
+      );
     try {
       // Bounded first-run poll (#2382): while the initial setup pass is still booting,
       // answer retryable 'starting' quickly instead of a misleading empty discovery.
       const deadline = performance.now() + 5000;
       while (initialPluginsStarting?.()) {
         const remaining = deadline - performance.now();
-        if (remaining <= 0) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+        if (remaining <= 0) {
+          const candidates = [...readCustomAcp(projectRoot)];
+          logSummary({
+            totalCount: 0,
+            readyCount: 0,
+            failureCount: 0,
+            candidateCount: candidates.length,
+            readinessState: 'starting',
+          });
+          return { readiness: { state: 'starting', action: 'retry' }, candidates };
+        }
         await delay(Math.min(100, remaining), undefined, { signal: lifetime.signal });
       }
       lifetime.signal.throwIfAborted();
       // Installation outcome waiter: a settled failure must not read as 'ready'.
       const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
       const state = typeof startup === 'string' ? startup : await startup;
-      if (lifetime.signal.aborted) return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      if (lifetime.signal.aborted) {
+        logSummary({
+          totalCount: 0,
+          readyCount: 0,
+          failureCount: 0,
+          candidateCount: 0,
+          readinessState: 'starting',
+        });
+        return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      }
       const active = (await agentAdaptersV2?.list()) ?? [];
       const candidates = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
         active.map(async (listed) => {
           const target = parsePluginAgentRef(listed.ref);
-          if (!target) return;
-          const probe = await probeAdapter(target, lifetime.signal, input.refresh).catch(() => undefined);
-          if (!probe || !adapterGenerationMatches(probe.instance, listed) || probe.row.state.status === 'unavailable')
-            return;
-          const { status, version, reason, ...metadata } = probe.row.state;
-          if (listed.ref === dshDesktopAdapterRef && status === 'ready') {
-            const desktop = await projectDshDesktop(probe.row.state, probe.binding);
-            return desktop && { ...desktop, ...metadata };
-          }
-          const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
-          const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
-          if (!entry) return;
-          const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
-          const carriers = 'carriers' in entry ? entry.carriers : undefined;
-          const hasAcp = !carriers || carriers.includes('acp');
-          return {
-            id: listed.ref,
-            label: probe.row.label,
-            clientId: client.success ? client.data : ('acp' as const),
-            ...(carriers ? { memberCarriers: carriers } : {}),
-            installed: status !== 'not-installed',
-            models: [],
-            ...metadata,
-            ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-            ...(status === 'login-required'
-              ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
-              : {}),
-          };
+          return target
+            ? probeAdapter(target, lifetime.signal, input.refresh, request)
+            : ({ kind: 'excluded' } as const);
         }),
       );
       const partialFailures: { id: string }[] = [];
-      probes.forEach((row, index) => {
-        if (row) candidates.push(row);
-        else partialFailures.push({ id: active[index].ref });
+      let readyCount = 0;
+      let failureCount = 0;
+      let hasBundledCandidate = false;
+      for (const [index, probe] of probes.entries()) {
+        const listed = active[index];
+        if (probe.kind === 'excluded') continue;
+        if (probe.kind === 'failed') {
+          partialFailures.push({ id: listed.ref });
+          failureCount++;
+          continue;
+        }
+        if (!adapterGenerationMatches(probe.instance, listed)) continue;
+        const { status, ...metadata } = probe.row.state;
+        delete (metadata as { version?: unknown }).version;
+        delete (metadata as { reason?: unknown }).reason;
+        if (listed.ref === dshDesktopAdapterRef && status === 'ready') {
+          const desktop = await projectDshDesktop(probe.row.state, probe.binding);
+          if (!desktop) {
+            partialFailures.push({ id: listed.ref });
+            failureCount++;
+            continue;
+          }
+          candidates.push({ ...desktop, ...metadata });
+          hasBundledCandidate = true;
+          readyCount++;
+          continue;
+        }
+        const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
+        const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === probe.row.id);
+        if (!entry) continue;
+        const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
+        const carriers = 'carriers' in entry ? entry.carriers : undefined;
+        const hasAcp = !carriers || carriers.includes('acp');
+        candidates.push({
+          id: listed.ref,
+          label: probe.row.label,
+          clientId: client.success ? client.data : ('acp' as const),
+          ...(carriers ? { memberCarriers: carriers } : {}),
+          installed: status !== 'not-installed',
+          models: [],
+          ...metadata,
+          ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
+          ...(status === 'login-required'
+            ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
+            : {}),
+        });
+        hasBundledCandidate ||= bundledAdapterRefs.has(listed.ref);
+        if (status === 'ready') readyCount++;
+      }
+      const readiness: AgentAccessReadiness =
+        state === 'ready' || hasBundledCandidate ? { state: 'ready' } : { state, action: 'retry' };
+      logSummary({
+        totalCount: active.length,
+        readyCount,
+        failureCount,
+        candidateCount: candidates.length,
+        readinessState: readiness.state,
       });
       return {
-        readiness:
-          state === 'ready' || probes.some((row, index) => row && bundledAdapterRefs.has(active[index].ref))
-            ? { state: 'ready' }
-            : { state, action: 'retry' },
+        readiness,
         candidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
@@ -278,8 +418,8 @@ export function registerAgentAccessRoutes(
     if (ref !== dshDesktopAdapterRef || !agentAdaptersV2) return;
     const lifetime = requestLifetime(request, reply);
     try {
-      const probe = await probeAdapter(officialDshClient, lifetime.signal).catch(() => undefined);
-      return probe ? await projectDshDesktop(probe.row.state, probe.binding) : undefined;
+      const probe = await probeAdapter(officialDshClient, lifetime.signal, undefined, request).catch(() => undefined);
+      return probe?.kind === 'candidate' ? await projectDshDesktop(probe.row.state, probe.binding) : undefined;
     } finally {
       lifetime.close();
     }
@@ -301,15 +441,10 @@ export function registerAgentAccessRoutes(
       if (lifetime.signal.aborted) {
         return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
       }
-      const probe = await probeAdapter(ref, lifetime.signal, refresh);
-      if (probe) {
-        const observed = probe.row.state.status !== 'unavailable';
-        return reply.code(observed ? 200 : 503).send({
-          readiness: observed
-            ? { state: 'ready' }
-            : startupState === 'ready'
-              ? { state: 'unavailable' }
-              : { state: startupState, action: 'retry' },
+      const probe = await probeAdapter(ref, lifetime.signal, refresh, request);
+      if (probe.kind === 'candidate') {
+        return reply.code(200).send({
+          readiness: { state: 'ready' },
           candidates: [probe.row],
           adapterOrigin: probe.binding,
         });

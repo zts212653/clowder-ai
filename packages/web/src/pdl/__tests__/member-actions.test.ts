@@ -438,6 +438,36 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(refreshCatsNow).toHaveBeenCalledOnce();
 });
 
+it('keeps answered candidates through a starting readiness and partial probe failures', async () => {
+  const candidate = {
+    id: 'plugin:fixture/ready',
+    label: 'Fixture',
+    clientId: 'openai',
+    installed: true,
+    models: [],
+    requiresSetup: false,
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'starting', action: 'retry' },
+        candidates: [candidate],
+        partialFailures: [{ id: 'plugin:fixture/slow' }],
+      });
+    if (path === '/api/accounts') return Response.json({ providers: profiles, projectPath: '/test/project' });
+    if (path === '/api/cat-templates') return Response.json({ templates: [template] });
+    if (path === '/api/cats') return Response.json({ cats: [] });
+    throw new Error(String(path));
+  });
+  const result = await detectNativeMembers('journey-starting', false);
+  expect(result.readiness).toEqual({ state: 'starting', action: 'retry' });
+  expect(result.partialFailures).toEqual(['plugin:fixture/slow']);
+  expect(result.detectedRuntimes).toHaveLength(1);
+  expect(result.roleSlots.length).toBeGreaterThan(0);
+  expect(result.roleSlots.every((slot) => slot.runtime?.id === candidate.id)).toBe(true);
+  expect(result.roleSlots.some((slot) => slot.selected)).toBe(true);
+});
+
 it('keeps readiness distinct from a successful empty probe and skips context IO on failure', async () => {
   vi.mocked(apiFetch)
     .mockResolvedValueOnce(Response.json({ readiness: { state: 'disabled', action: 'enable' }, candidates: [] }))
