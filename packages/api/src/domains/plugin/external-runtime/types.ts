@@ -60,7 +60,12 @@ export interface VerifiedPluginPackageLocator {
     onLocatePhase?: (phase: PackageLocatePhase) => void,
     onTreeProgress?: (size: Readonly<PackageTreeSize>) => void,
     signal?: AbortSignal,
+    options?: { retain?: boolean },
   ): Promise<VerifiedPluginPackage>;
+  /** Drop a retained verified stage after uninstall/update; absent locators never retain. */
+  invalidateRetained?(packageDigest: string): Promise<void> | void;
+  /** Host shutdown cleanup for retained stages; absent locators never retain. */
+  clearRetained?(): Promise<void>;
   /** Read inert static bytes from the admitted archive without granting executable tree authority. */
   readInstalledStaticFile?(
     packageDigest: string,

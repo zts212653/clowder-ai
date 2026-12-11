@@ -346,7 +346,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const provenance = packageRecord.provenance;
     const packageName = provenance?.packageName;
     if (provenance === undefined || packageName === undefined || this.options.materializer === undefined) {
-      return await this.options.packages.resolveInstalledPackage(packageRecord.packageDigest);
+      return await this.options.packages.resolveInstalledPackage(
+        packageRecord.packageDigest,
+        undefined,
+        undefined,
+        undefined,
+        { retain: true },
+      );
     }
     return await this.options.materializer.resolve({
       pluginInstanceId,
@@ -355,6 +361,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       packageName,
       sourceKind: provenance.kind,
       ...(provenance.dependencyClosure === undefined ? {} : { dependencyClosure: provenance.dependencyClosure }),
+      retain: true,
     });
   }
 
@@ -805,6 +812,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         await execution?.close();
       } finally {
         await located.release();
+        // The package is leaving the Host; a retained stop/start stage must not revive it.
+        await Promise.allSettled([
+          this.options.materializer?.invalidateRetained?.(pluginInstanceId, packageRecord.packageDigest),
+          this.options.packages.invalidateRetained?.(packageRecord.packageDigest),
+        ]);
       }
     }
   }

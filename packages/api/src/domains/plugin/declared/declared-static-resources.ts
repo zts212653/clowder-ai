@@ -1,6 +1,5 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import type { CapabilityEntry } from '@cat-cafe/shared';
 import type { McpConfigIO } from '../../../config/capabilities/capability-mcp-service.js';
 import {
@@ -16,6 +15,7 @@ import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '.
 import type { BuiltinPluginPackageMaterializer } from '../manager/package-assets/builtin-package-materializer.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
 import { activateDeclaredMcp, removeDeclaredMcp } from './declared-mcp-resources.js';
+import { resolveDeclaredPackage } from './declared-package-resolution.js';
 import { pluginResourceRoot } from './declared-resource-paths.js';
 import type { DeclaredMcpLaunch } from './native-mcp-launches.js';
 
@@ -116,16 +116,11 @@ export async function activateDeclaredSkills(
     throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Host static-resource activation is unavailable');
   }
 
-  const located = await host.packages.resolveInstalledPackage(admission.packageRecord.packageDigest);
+  const located = await resolveDeclaredPackage(admission, host, {
+    preferMaterializer: admission.packageRecord.manifest.runtime?.transport === 'builtin',
+  });
   let materialized: MaterializedSkills;
   try {
-    if (!isDeepStrictEqual(located.manifest, admission.packageRecord.manifest)) {
-      throw new ExternalPluginRuntimeError(
-        'PACKAGE_AUTHORITY_MISMATCH',
-        'located package manifest differs from the admitted package record',
-      );
-    }
-    await located.verifyIntegrity();
     materialized = await materializeSkills(host, admission, located.rootDir, skills);
   } finally {
     await located.release();

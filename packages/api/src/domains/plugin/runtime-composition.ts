@@ -1051,6 +1051,8 @@ export function createDormantPluginRuntimeComposition(
         // An admitted start can acquire ownership after the first stop snapshot.
         // Recovery is now closed and drained, so this final stop has a stable set.
         await supervisor.stopAll(reason);
+        // Retained verified stages are an optimization for disable/enable, not Host state.
+        await Promise.allSettled([builtinPackages.clearRetained?.(), packages.clearRetained?.()]);
         await stateClient.close();
       }
     },

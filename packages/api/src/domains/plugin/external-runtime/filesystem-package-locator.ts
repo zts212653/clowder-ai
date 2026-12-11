@@ -6,6 +6,7 @@ import type { PluginManifestValidator } from './package-staging.js';
 import { stageVerifiedPackageArchive } from './package-staging.js';
 import type { PackageLocatePhase, PackageTreeSize } from './package-staging-diagnostics.js';
 import { readVerifiedPackageConsoleFiles, readVerifiedPackageStaticFile } from './package-static-file.js';
+import { packageArchiveIdentity, RetainedPackageStageCache } from './retained-package-stage.js';
 import {
   type VerifiedPluginPackage,
   type VerifiedPluginPackageLocator,
@@ -25,6 +26,7 @@ export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPac
   readonly packagesRoot: string;
   private readonly tarBin: string;
   private readonly validateManifest: PluginManifestValidator | undefined;
+  private readonly retainedStages = new RetainedPackageStageCache<VerifiedPluginPackage>();
 
   constructor(packagesRoot: string, options: FilesystemVerifiedPluginPackageLocatorOptions = {}) {
     this.packagesRoot = resolve(packagesRoot);
@@ -36,22 +38,39 @@ export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPac
     return resolve(this.packagesRoot, packageDirectoryName(packageDigest));
   }
 
-  resolveInstalledPackage(
+  async resolveInstalledPackage(
     packageDigest: string,
     onLocatePhase?: (phase: PackageLocatePhase) => void,
     onTreeProgress?: (size: Readonly<PackageTreeSize>) => void,
     signal?: AbortSignal,
+    options: { retain?: boolean } = {},
   ): Promise<VerifiedPluginPackage> {
-    return stageVerifiedPackageArchive({
-      artifactRoot: this.packageRoot(packageDigest),
-      packagesRoot: this.packagesRoot,
-      packageDigest,
-      tarBin: this.tarBin,
-      ...(signal ? { signal } : {}),
-      ...(onLocatePhase === undefined ? {} : { onLocatePhase }),
-      ...(onTreeProgress === undefined ? {} : { onTreeProgress }),
-      ...(this.validateManifest === undefined ? {} : { validateManifest: this.validateManifest }),
-    });
+    const create = () =>
+      stageVerifiedPackageArchive({
+        artifactRoot: this.packageRoot(packageDigest),
+        packagesRoot: this.packagesRoot,
+        packageDigest,
+        tarBin: this.tarBin,
+        ...(signal ? { signal } : {}),
+        ...(onLocatePhase === undefined ? {} : { onLocatePhase }),
+        ...(onTreeProgress === undefined ? {} : { onTreeProgress }),
+        ...(this.validateManifest === undefined ? {} : { validateManifest: this.validateManifest }),
+      });
+    if (!options.retain) return create();
+    const archiveIdentity = await packageArchiveIdentity(this.packagesRoot, packageDigest).catch(() => undefined);
+    // Missing/replaced archive: let the normal staging path produce its canonical error.
+    if (archiveIdentity === undefined) return create();
+    return this.retainedStages.acquire(packageDigest, archiveIdentity, create);
+  }
+
+  /** Uninstall/update hook: a removed archive must not revive its retained stage. */
+  async invalidateRetained(packageDigest: string): Promise<void> {
+    await this.retainedStages.invalidate(packageDigest);
+  }
+
+  /** Host shutdown: remove every idle retained stage before the process exits. */
+  async clearRetained(): Promise<void> {
+    await this.retainedStages.clear();
   }
 
   readInstalledStaticFile(

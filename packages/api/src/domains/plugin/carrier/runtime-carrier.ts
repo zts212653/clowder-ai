@@ -470,6 +470,25 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     return this.#runtimeContributions.callPluginWebhook(pluginId, contributionId, request);
   }
 
+  /** Distinguish "webhook not ready yet" from "no such webhook" for the forwarding route. */
+  async pluginWebhookState(pluginId: string): Promise<'ready' | 'starting' | 'unavailable'> {
+    if (this.#runtimeContributions.isPluginWebhookActive(pluginId)) return 'ready';
+    const snapshot = await this.inventory.snapshot({ pluginId });
+    const instance = snapshot.instances.find(
+      (candidate) => candidate.pluginId === pluginId && candidate.lifecycleState === 'installed',
+    );
+    if (!instance) return 'unavailable';
+    // Activation intent is already enabled/enabling but admission has not published `#active`.
+    if (instance.activationState === 'enabling') return 'starting';
+    if (
+      instance.activationState === 'enabled' &&
+      (instance.runtimeState === 'starting' || instance.runtimeState === 'handshaking')
+    ) {
+      return 'starting';
+    }
+    return 'unavailable';
+  }
+
   async #select(pluginInstanceId: string): Promise<PluginRuntimeCarrier> {
     const admission = await this.#admission(pluginInstanceId);
     return this.#selectAdmission(admission);
