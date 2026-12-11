@@ -103,6 +103,18 @@ function probeFailure(error: unknown): 'timeout' | 'probe_error' {
   return name === 'TimeoutError' || /timed out/i.test(message) ? 'timeout' : 'probe_error';
 }
 
+function isAbortError(error: unknown) {
+  return Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError');
+}
+
+type AdapterListEntry = Awaited<ReturnType<AdapterDiscovery['list']>>[number];
+function allBundledAdaptersActive(active: readonly Pick<AdapterListEntry, 'ref'>[]) {
+  if (bundledAdapterRefs.size === 0) return false;
+  const refs = new Set(active.map(({ ref }) => ref));
+  for (const ref of bundledAdapterRefs) if (!refs.has(ref)) return false;
+  return true;
+}
+
 function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, binding: AdapterDetection['binding']) {
   return (
     instance?.lifecycleState === 'installed' &&
@@ -254,31 +266,22 @@ export function registerAgentAccessRoutes(
         'agent-adapter-probe-summary',
       );
     try {
-      // Bounded first-run poll (#2382): while the initial setup pass is still booting,
-      // answer retryable 'starting' quickly instead of a misleading empty discovery.
-      const deadline = performance.now() + 5000;
-      while (initialPluginsStarting?.()) {
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) {
-          const candidates = [...readCustomAcp(projectRoot)];
-          logSummary({
-            totalCount: 0,
-            readyCount: 0,
-            failureCount: 0,
-            candidateCount: candidates.length,
-            readinessState: 'starting',
-          });
-          return { readiness: { state: 'starting', action: 'retry' }, candidates };
+      // Evaluate the already-active adapters first: unrelated initial plugins must not
+      // hide the built-in agent adapters behind a multi-second startup wait.
+      let active = (await agentAdaptersV2?.list()) ?? [];
+      const startupDeadline = performance.now() + 800;
+      while (initialPluginsStarting?.() && !allBundledAdaptersActive(active) && performance.now() < startupDeadline) {
+        try {
+          await delay(50, undefined, { signal: lifetime.signal });
+        } catch (error) {
+          if (!lifetime.signal.aborted) throw error;
+          break;
         }
-        await delay(Math.min(100, remaining), undefined, { signal: lifetime.signal });
+        active = (await agentAdaptersV2?.list()) ?? [];
       }
-      lifetime.signal.throwIfAborted();
-      // Installation outcome waiter: a settled failure must not read as 'ready'.
-      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-      const state = typeof startup === 'string' ? startup : await startup;
       if (lifetime.signal.aborted) {
         logSummary({
-          totalCount: 0,
+          totalCount: active.length,
           readyCount: 0,
           failureCount: 0,
           candidateCount: 0,
@@ -286,7 +289,24 @@ export function registerAgentAccessRoutes(
         });
         return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
       }
-      const active = (await agentAdaptersV2?.list()) ?? [];
+      let state: AgentAccessReadiness['state'];
+      if (initialPluginsStarting?.()) {
+        state = 'starting';
+      } else {
+        const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+        state = typeof startup === 'string' ? startup : await startup;
+      }
+      if (lifetime.signal.aborted) {
+        logSummary({
+          totalCount: active.length,
+          readyCount: 0,
+          failureCount: 0,
+          candidateCount: 0,
+          readinessState: 'starting',
+        });
+        return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      }
+      active = (await agentAdaptersV2?.list()) ?? [];
       const candidates = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
         active.map(async (listed) => {
@@ -299,7 +319,6 @@ export function registerAgentAccessRoutes(
       const partialFailures: { id: string }[] = [];
       let readyCount = 0;
       let failureCount = 0;
-      let hasBundledCandidate = false;
       for (const [index, probe] of probes.entries()) {
         const listed = active[index];
         if (probe.kind === 'excluded') continue;
@@ -320,7 +339,6 @@ export function registerAgentAccessRoutes(
             continue;
           }
           candidates.push({ ...desktop, ...metadata });
-          hasBundledCandidate = true;
           readyCount++;
           continue;
         }
@@ -343,11 +361,10 @@ export function registerAgentAccessRoutes(
             ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
             : {}),
         });
-        hasBundledCandidate ||= bundledAdapterRefs.has(listed.ref);
         if (status === 'ready') readyCount++;
       }
       const readiness: AgentAccessReadiness =
-        state === 'ready' || hasBundledCandidate ? { state: 'ready' } : { state, action: 'retry' };
+        state === 'ready' || allBundledAdaptersActive(active) ? { state: 'ready' } : { state, action: 'retry' };
       logSummary({
         totalCount: active.length,
         readyCount,
@@ -360,6 +377,18 @@ export function registerAgentAccessRoutes(
         candidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
+    } catch (error) {
+      if (lifetime.signal.aborted || isAbortError(error)) {
+        logSummary({
+          totalCount: 0,
+          readyCount: 0,
+          failureCount: 0,
+          candidateCount: 0,
+          readinessState: 'starting',
+        });
+        return { readiness: { state: 'starting', action: 'retry' }, candidates: [] };
+      }
+      throw error;
     } finally {
       lifetime.close();
     }
@@ -435,9 +464,27 @@ export function registerAgentAccessRoutes(
     if (!ref) return reply.code(400).send({ error: 'Invalid Agent adapter reference' });
     const lifetime = requestLifetime(request, reply);
     let startupState: AgentAccessReadiness['state'] = 'ready';
+    let aborted = false;
     try {
-      const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-      startupState = typeof startup === 'string' ? startup : await startup;
+      const active = (await agentAdaptersV2?.list()) ?? [];
+      if (initialPluginsStarting?.()) {
+        const targetRef = sessionImplementationKey(ref);
+        if (!active.some((listed) => listed.ref === targetRef)) {
+          try {
+            const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'starting';
+            startupState = typeof startup === 'string' ? startup : await startup;
+          } catch (error) {
+            if (!lifetime.signal.aborted && !isAbortError(error)) throw error;
+            return reply.code(503).send({
+              readiness: { state: 'starting', action: 'retry' },
+              candidates: [],
+            });
+          }
+        }
+      } else {
+        const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
+        startupState = typeof startup === 'string' ? startup : await startup;
+      }
       if (lifetime.signal.aborted) {
         return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
       }
@@ -452,7 +499,11 @@ export function registerAgentAccessRoutes(
     } catch {
       request.log.warn({ adapterRef }, 'Agent adapter detection unavailable');
     } finally {
+      aborted = lifetime.signal.aborted;
       lifetime.close();
+    }
+    if (aborted) {
+      return reply.code(503).send({ readiness: { state: 'starting', action: 'retry' }, candidates: [] });
     }
     return reply.code(503).send({
       readiness: startupState === 'ready' ? { state: 'unavailable' } : { state: startupState, action: 'retry' },
