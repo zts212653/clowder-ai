@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { MachineOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
 import { prepareInitialPluginInstallation } from '../../../dist/domains/plugin/manager/initial-plugin-installation.js';
 import { createInitialPluginSetup } from '../../../dist/domains/plugin/manager/initial-plugin-setup.js';
+import { MachineOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
 
 const bundled = [
   {
@@ -25,7 +25,9 @@ const validateEmptyCatalog = (value) =>
     : { valid: false, errors: ['not an object'] };
 
 function fetchFailed() {
-  return Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }) });
+  return Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }),
+  });
 }
 
 function catalog(options = {}) {
@@ -64,7 +66,10 @@ test('a taxonomy ECONNRESET that rejects before the catalog settles never become
   const unhandled = await collectUnhandled(async () => {
     const snapshot = await provider.snapshot();
     assert.equal(snapshot.status, 'fresh');
-    assert.deepEqual(snapshot.entries.map(({ pluginId }) => pluginId), ['official.example']);
+    assert.deepEqual(
+      snapshot.entries.map(({ pluginId }) => pluginId),
+      ['official.example'],
+    );
   });
   assert.deepEqual(unhandled, []);
 });

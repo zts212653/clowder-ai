@@ -306,17 +306,21 @@ async function installPending(options: InitialPluginInstallationOptions, plan: I
   const pending = records.filter((p) => !p.done && !p.prepared);
   if (!pending.length) return false;
   let hadFailure = false;
-  await forEachWithConcurrency(pending, options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY, async (p) => {
-    try {
-      await prepareInstance(options, journal, p, catalogSnapshot);
-      if (p.done) options.progress?.completed(p.pluginId);
-    } catch (error) {
-      if (options.signal?.aborted) return;
-      hadFailure = true;
-      options.progress?.failed(p.pluginId, 'install-failed');
-      options.onFailure(p.pluginId, error);
-    }
-  });
+  await forEachWithConcurrency(
+    pending,
+    options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY,
+    async (p) => {
+      try {
+        await prepareInstance(options, journal, p, catalogSnapshot);
+        if (p.done) options.progress?.completed(p.pluginId);
+      } catch (error) {
+        if (options.signal?.aborted) return;
+        hadFailure = true;
+        options.progress?.failed(p.pluginId, 'install-failed');
+        options.onFailure(p.pluginId, error);
+      }
+    },
+  );
   options.signal?.throwIfAborted();
   return hadFailure;
 }

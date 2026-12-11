@@ -6696,9 +6696,10 @@ describe('unmodified runtime and project chat bindings', () => {
       w.document.querySelector('[data-path="cs.projAll"][data-v="0"]').click();
       await w.__settled();
       expect(drawn()).toEqual([true, true]);
-      expect(
-        JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!),
-      ).toMatchObject({ [alpha]: false, [beta]: false });
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!)).toMatchObject({
+        [alpha]: false,
+        [beta]: false,
+      });
       w.eval("A.set({path:'cs.tag',v:'selected'})");
       await w.__settled();
       expect(sections()).toHaveLength(1);

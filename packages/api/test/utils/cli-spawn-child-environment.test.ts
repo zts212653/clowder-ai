@@ -57,10 +57,7 @@ test('a surrogate process environment keeps operator options but drops the Host 
   });
   assert.equal(env.PATH, 'C:/Windows');
   assert.equal(env.NODE_OPTIONS, '--require="C:/uat/isolate-real.cjs" --max-old-space-size=4096');
-  assert.equal(
-    childProcessEnvironment({ NODE_OPTIONS: '--permission --allow-addons' }).NODE_OPTIONS,
-    undefined,
-  );
+  assert.equal(childProcessEnvironment({ NODE_OPTIONS: '--permission --allow-addons' }).NODE_OPTIONS, undefined);
 });
 
 test('a forked helper starts without the Host fence and emits no SecurityWarning', async () => {

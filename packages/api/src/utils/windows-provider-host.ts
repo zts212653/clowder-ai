@@ -198,7 +198,8 @@ function readyJob(message: unknown, hostPid: number | undefined): WindowsJobOwne
 
 /** A host that could not load the Job interop still reports ready so its provider can run. */
 function degradedHost(message: unknown): string | null {
-  if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'degraded') return null;
+  if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'degraded')
+    return null;
   return 'reason' in message && typeof message.reason === 'string'
     ? message.reason
     : 'windows_provider_job_interop_unavailable';
@@ -573,8 +574,7 @@ async function runHost(dataDir: string): Promise<void> {
       launch(message);
     }
   });
-  if (adoption.adopted)
-    process.send?.({ type: 'ready', record: adoption.job.record, path: adoption.job.record.path });
+  if (adoption.adopted) process.send?.({ type: 'ready', record: adoption.job.record, path: adoption.job.record.path });
   else process.send?.({ type: 'degraded', reason: adoption.reason });
 }
 

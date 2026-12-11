@@ -40,9 +40,7 @@ async function main() {
     console.warn('[windows-job-interop] skipped: dist/utils/windows-job-native.js is missing');
     return;
   }
-  const { WINDOWS_JOB_INTEROP_DLL, WINDOWS_JOB_INTEROP_SOURCE } = await import(
-    pathToFileURL(nativeModule).href
-  );
+  const { WINDOWS_JOB_INTEROP_DLL, WINDOWS_JOB_INTEROP_SOURCE } = await import(pathToFileURL(nativeModule).href);
   const compiler = findCompiler();
   if (!compiler) {
     console.warn('[windows-job-interop] skipped: csc.exe was not found; runtime will fall back to Add-Type');

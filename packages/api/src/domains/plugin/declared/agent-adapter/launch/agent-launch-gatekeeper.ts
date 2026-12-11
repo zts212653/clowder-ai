@@ -552,8 +552,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         await preparedHelper?.dispose?.();
         if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
-        if (windows && plan.diagnosticOnly && host?.job && !host.linkedExecution)
-          clearWindowsJobOwner(host.job.path);
+        if (windows && plan.diagnosticOnly && host?.job && !host.linkedExecution) clearWindowsJobOwner(host.job.path);
         cliSpan?.end();
         scope.onRetired?.();
       })().catch((error) => {

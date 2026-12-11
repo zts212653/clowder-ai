@@ -252,9 +252,7 @@ const loadBuiltInterop =
   loadPackagedInterop === undefined && existsSync(builtInteropPath) ? loadAssemblyScript(builtInteropPath) : undefined;
 
 const JOB_INTEROP =
-  loadPackagedInterop ??
-  loadBuiltInterop ??
-  `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${JOB_INTEROP_SOURCE}'@`;
+  loadPackagedInterop ?? loadBuiltInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${JOB_INTEROP_SOURCE}'@`;
 export const WINDOWS_VOLUME_INTEROP =
   loadPackagedInterop ?? loadBuiltInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${VOLUME_INTEROP_SOURCE}'@`;
 

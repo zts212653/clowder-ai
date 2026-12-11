@@ -1460,7 +1460,6 @@ it('distributes native and required account models and preserves a manual model 
   ]);
 });
 
-
 it('skips slow agent runtime probing on readMemberSettings when includeRuntimeDetection is false', async () => {
   const baseFetch = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
@@ -1479,7 +1478,6 @@ it('skips slow agent runtime probing on readMemberSettings when includeRuntimeDe
   expect(meta.runtimes.some((runtime) => runtime.id.startsWith('plugin:'))).toBe(false);
   expect(vi.mocked(apiFetch)).not.toHaveBeenCalledWith('/api/agent-access/v1/detect', expect.anything());
 });
-
 
 it('requests lightweight membersRead on members:list and coalesces plugin operation bursts', async () => {
   const { readFileSync } = await import('node:fs');

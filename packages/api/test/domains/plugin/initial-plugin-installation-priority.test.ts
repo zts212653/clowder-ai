@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   PluginInventoryStore,
@@ -15,13 +15,13 @@ import type {
   PluginPackageRecord,
 } from '../../../src/domains/plugin/host-inventory/types.js';
 import {
-  initialPluginJournalWritesSettled,
-  saveInitialPluginJournal,
-} from '../../../src/domains/plugin/manager/initial-plugin-journal.js';
-import {
   type InitialPluginProgress,
   prepareInitialPluginInstallation,
 } from '../../../src/domains/plugin/manager/initial-plugin-installation.js';
+import {
+  initialPluginJournalWritesSettled,
+  saveInitialPluginJournal,
+} from '../../../src/domains/plugin/manager/initial-plugin-journal.js';
 import type { OfficialPluginCatalogEntry } from '../../../src/domains/plugin/official-catalog.js';
 
 const PLUGIN_COUNT = 7;
@@ -239,7 +239,10 @@ test('priority bundled installs and activations overlap under bounded concurrenc
 
     const journal = await readJournal(statePath);
     assert.equal(journal.plugins.length, PLUGIN_COUNT);
-    assert.ok(journal.plugins.every((record) => record.done), 'every receipt must be durable');
+    assert.ok(
+      journal.plugins.every((record) => record.done),
+      'every receipt must be durable',
+    );
     const files = await readdir(join(directory, 'plugins'));
     assert.deepEqual(
       files.filter((file) => file.endsWith('.tmp')),
@@ -315,9 +318,7 @@ test('one failing install does not block independent plugins or the settled rece
     const failedRecord = journal.plugins.find((record) => record.pluginId === failing);
     assert.equal(failedRecord?.done, false, 'the failed receipt stays resumable');
     assert.ok(
-      journal.plugins
-        .filter((record) => record.pluginId !== failing)
-        .every((record) => record.done),
+      journal.plugins.filter((record) => record.pluginId !== failing).every((record) => record.done),
       'independent plugins must still complete',
     );
   });

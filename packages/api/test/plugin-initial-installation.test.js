@@ -581,7 +581,6 @@ test('an old journal receipt outside the current selection never reactivates', a
   assert.deepEqual(await f.inventory.read.instances.get(previous.pluginInstanceId), previous);
 });
 
-
 test('settles priority bundled plugins before deferred bundled plugins and remote selection', async () => {
   const f = await fixture();
   const events = [];
@@ -627,11 +626,7 @@ test('settles priority bundled plugins before deferred bundled plugins and remot
     settledDuringActivate = outcome;
     events.push(`settled:${outcome}`);
     // Deferred bundled feature plugins and remote selection must not have run yet.
-    assert.deepEqual(events, [
-      'install:test.priority-agent',
-      'activate:test.priority-agent',
-      'settled:ready',
-    ]);
+    assert.deepEqual(events, ['install:test.priority-agent', 'activate:test.priority-agent', 'settled:ready']);
   };
 
   const prepared = await prepareInitialPluginInstallation(f.options);
