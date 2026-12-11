@@ -258,6 +258,58 @@ export function registerAgentAccessRoutes(
     return shared;
   }
 
+  async function detectListedAdapter(
+    listed: AdapterDetection['binding'],
+    signal: AbortSignal,
+    refresh?: boolean,
+  ): Promise<DetectionOutcome> {
+    const target = parsePluginAgentRef(listed.ref);
+    if (!target) return { kind: 'skipped' };
+    // Shared probes own their deadline and are deduplicated across concurrent setup retries.
+    // The request lifetime is raced separately so a disconnected caller can still leave.
+    const settled = await withDeadline(raceAbort(probeAdapterShared(target, listed, refresh), signal), probeTimeoutMs);
+    if (settled === DEADLINE_REACHED) {
+      return signal.aborted ? { kind: 'failed', reason: 'probe_error' } : { kind: 'failed', reason: 'timeout' };
+    }
+    if (!settled.ok) return { kind: 'failed', reason: settled.timedOut ? 'timeout' : 'probe_error' };
+    const probe = settled.probe;
+    if (!probe) return { kind: 'skipped' };
+    // The instance may have been replaced while its probe ran; the next request retries.
+    if (!adapterGenerationMatches(probe.instance, listed)) return { kind: 'skipped' };
+    const { status, version, reason, ...metadata } = probe.row.state;
+    if (listed.ref === dshDesktopAdapterRef) {
+      if (status !== 'ready') return { kind: 'skipped' };
+      const desktop = await projectDshDesktop(probe.row.state, probe.binding, refresh);
+      return desktop ? { kind: 'candidate', row: { ...desktop, ...metadata } } : { kind: 'skipped' };
+    }
+    const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
+    const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
+    // A declaration that cannot name its client is a Host/plugin inconsistency, not a
+    // failed detection: skip it instead of reporting a misleading probe warning.
+    if (!entry) return { kind: 'skipped' };
+    const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
+    const carriers = 'carriers' in entry ? entry.carriers : undefined;
+    const hasAcp = !carriers || carriers.includes('acp');
+    return {
+      kind: 'candidate',
+      row: {
+        id: listed.ref,
+        label: probe.row.label,
+        clientId: client.success ? client.data : ('acp' as const),
+        ...(carriers ? { memberCarriers: carriers } : {}),
+        // 'unavailable'/'not-installed' are observations, not probe failures: keep the
+        // candidate so the UI can say "not installed" rather than "detection failed".
+        installed: status === 'ready' || status === 'login-required',
+        models: [],
+        ...metadata,
+        ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
+        ...(status === 'login-required'
+          ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
+          : {}),
+      },
+    };
+  }
+
   async function readDetection(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -280,57 +332,21 @@ export function registerAgentAccessRoutes(
       const candidates: CandidateRow[] = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
         active.map(async (listed): Promise<DetectionOutcome> => {
-          const target = parsePluginAgentRef(listed.ref);
-          if (!target) return { kind: 'skipped' };
-          // Shared probes own their deadline and are deduplicated across concurrent setup retries.
-          // The request lifetime is raced separately so a disconnected caller can still leave.
-          const settled = await withDeadline(
-            raceAbort(probeAdapterShared(target, listed, input.refresh), lifetime.signal),
-            probeTimeoutMs,
-          );
-          if (settled === DEADLINE_REACHED) {
-            return lifetime.signal.aborted
-              ? { kind: 'failed', reason: 'probe_error' }
-              : { kind: 'failed', reason: 'timeout' };
-          }
-          if (!settled.ok)
-            return { kind: 'failed', reason: settled.timedOut ? 'timeout' : 'probe_error' };
-          const probe = settled.probe;
-          if (!probe) return { kind: 'skipped' };
-          // The instance may have been replaced while its probe ran; the next request retries.
-          if (!adapterGenerationMatches(probe.instance, listed)) return { kind: 'skipped' };
-          const { status, version, reason, ...metadata } = probe.row.state;
-          if (listed.ref === dshDesktopAdapterRef) {
-            if (status !== 'ready') return { kind: 'skipped' };
-            const desktop = await projectDshDesktop(probe.row.state, probe.binding, input.refresh);
-            return desktop ? { kind: 'candidate', row: { ...desktop, ...metadata } } : { kind: 'skipped' };
-          }
-          const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
-          const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
-          // A declaration that cannot name its client is a Host/plugin inconsistency, not a
-          // failed detection: skip it instead of reporting a misleading probe warning.
-          if (!entry) return { kind: 'skipped' };
-          const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
-          const carriers = 'carriers' in entry ? entry.carriers : undefined;
-          const hasAcp = !carriers || carriers.includes('acp');
-          return {
-            kind: 'candidate',
-            row: {
-              id: listed.ref,
-              label: probe.row.label,
-              clientId: client.success ? client.data : ('acp' as const),
-              ...(carriers ? { memberCarriers: carriers } : {}),
-              // 'unavailable'/'not-installed' are observations, not probe failures: keep the
-              // candidate so the UI can say "not installed" rather than "detection failed".
-              installed: status === 'ready' || status === 'login-required',
-              models: [],
-              ...metadata,
-              ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-              ...(status === 'login-required'
-                ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
-                : {}),
+          // Time every adapter, including a short-cache hit, and emit one neutral structured
+          // record per adapter so #2409 can correlate each probe with its ref and outcome.
+          const probeStartedAt = performance.now();
+          const outcome = await detectListedAdapter(listed, lifetime.signal, input.refresh);
+          request.log.info(
+            {
+              event: 'agent-adapter-probe',
+              adapterRef: listed.ref,
+              durationMs: Number((performance.now() - probeStartedAt).toFixed(2)),
+              outcome:
+                outcome.kind === 'candidate' ? 'ok' : outcome.kind === 'skipped' ? 'skipped' : outcome.reason,
             },
-          };
+            'agent-adapter probe completed',
+          );
+          return outcome;
         }),
       );
       const partialFailures: { id: string; reason: PartialFailureReason }[] = [];

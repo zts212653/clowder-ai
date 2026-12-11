@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
+import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { registerAgentAccessRoutes } from '../../src/routes/agent-adapters/agent-access-routes.ts';
+
+function collectLogs(lines: Record<string, unknown>[]) {
+  let buffered = '';
+  return new Writable({
+    write(chunk, _encoding, callback) {
+      buffered += chunk.toString();
+      for (let newline = buffered.indexOf('\n'); newline >= 0; newline = buffered.indexOf('\n')) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (line.trim()) lines.push(JSON.parse(line));
+      }
+      callback();
+    },
+  });
+}
 
 const instanceFor = (pluginId: string, contributionId: string) => ({
   pluginId,
@@ -36,8 +52,9 @@ async function fixture(
   },
   authority: Map<string, { instance: ReturnType<typeof instanceFor> }>,
   probeTimeoutMs: number,
+  logs?: Record<string, unknown>[],
 ) {
-  const app = Fastify();
+  const app = Fastify(logs ? { logger: { level: 'info', stream: collectLogs(logs) } } : {});
   t.after(() => app.close());
   app.addHook('preHandler', async (request) => {
     request.sessionUserId = 'owner';
@@ -215,4 +232,63 @@ test('a short-lived probe cache reuses the same adapter generation until an expl
   assert.equal(probes, 1, 'the completed probe is reused for an unchanged generation');
   assert.deepEqual((await send({ refresh: true })).json().readiness, { state: 'ready' });
   assert.equal(probes, 2, 'explicit refresh bypasses the short-lived probe cache');
+});
+
+test('every adapter probe emits one structured timing log with its outcome', async (t) => {
+  const logs: Record<string, unknown>[] = [];
+  const fast = { pluginId: 'test.logged-fast', contributionId: 'fast' };
+  const slow = { pluginId: 'test.logged-slow', contributionId: 'slow' };
+  const fastInstance = instanceFor(fast.pluginId, fast.contributionId);
+  const slowInstance = instanceFor(slow.pluginId, slow.contributionId);
+  const fastBinding = bindingFor(fast, fastInstance);
+  const slowBinding = bindingFor(slow, slowInstance);
+  // A ref the session contract cannot parse is skipped before any plugin probe runs.
+  const skippedBinding = {
+    ref: 'legacy:not-a-plugin-ref',
+    pluginInstanceId: 'skipped-instance',
+    packageDigest: 'skipped-bytes',
+    lifecycleRevision: 1,
+  };
+  const authority = new Map([
+    [fast.pluginId, { instance: fastInstance }],
+    [slow.pluginId, { instance: slowInstance }],
+  ]);
+  const response = await fixture(
+    t,
+    {
+      list: async () => [fastBinding, skippedBinding, slowBinding],
+      async detectWithBinding(target, { signal }) {
+        if (target.pluginId === fast.pluginId) return { status: 'ready', binding: fastBinding };
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        return { status: 'ready', binding: slowBinding };
+      },
+      describe: async () => ({ title: 'Probe' }),
+      declaration: () => ({
+        adapters: [
+          { id: fast.contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] },
+        ],
+      }),
+    },
+    authority,
+    100,
+    logs,
+  );
+  assert.equal(response.statusCode, 200, response.body);
+  const probeLogs = logs.filter(({ event }) => event === 'agent-adapter-probe');
+  assert.equal(probeLogs.length, 3, `expected one log per adapter, got ${JSON.stringify(probeLogs)}`);
+  assert.ok(probeLogs.every(({ msg }) => msg === 'agent-adapter probe completed'));
+  for (const [ref, outcome] of [
+    [fastBinding.ref, 'ok'],
+    [skippedBinding.ref, 'skipped'],
+    [slowBinding.ref, 'timeout'],
+  ] as const) {
+    const record = probeLogs.find(({ adapterRef }) => adapterRef === ref);
+    assert.ok(record, `missing probe log for ${ref}`);
+    assert.equal(record.outcome, outcome, `unexpected outcome for ${ref}`);
+    assert.equal(typeof record.durationMs, 'number', `durationMs for ${ref} must be a number`);
+    assert.ok(Number.isFinite(record.durationMs), `durationMs for ${ref} must be finite`);
+    assert.ok((record.durationMs as number) >= 0, `durationMs for ${ref} must be non-negative`);
+  }
 });
