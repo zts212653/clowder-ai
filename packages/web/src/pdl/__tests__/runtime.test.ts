@@ -13359,7 +13359,7 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
     const firstTokens = posted[0]?.message.tokens as Record<string, string>;
     expect(firstTokens['--bg-page']).toBe('#f5f1ea');
     expect(firstTokens['--accent']).toBe('#a9624a');
-    expect(firstTokens).not.toHaveProperty('--font-text');
+    expect(firstTokens['--font-text']).toBe('"Inter", sans-serif');
 
     // Switch palettes within light mode without reloading.
     w.eval(`

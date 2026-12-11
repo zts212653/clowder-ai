@@ -688,9 +688,9 @@ function chatUpdate(port) {
       return;
     }
     const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat' && S.route === 'chat')
+    if (target === 'chat')
       ENGINE_PARTS.deferUnitsFill = function (id) {
-        return id === 'stream:chat';
+        return id === 'stream:chat' || id === 'stream:theater';
       };
     try {
       go(target, openNewConversation ? { address: true } : undefined);

@@ -115,6 +115,7 @@ describe('WorkspacePluginFilePreview', () => {
     document.documentElement.dataset.theme = 'light';
     document.documentElement.style.setProperty('--bg-page', '#f5f1ea');
     document.documentElement.style.setProperty('--accent', '#a9624a');
+    document.documentElement.style.setProperty('--font-text', '"Inter", sans-serif');
     try {
       const { ready, handshakeNonce, postMessage } = await open();
       ready('1.0.0');
@@ -134,14 +135,17 @@ describe('WorkspacePluginFilePreview', () => {
         mode: 'light',
       });
       expect(themeCalls()[0]?.tokens?.['--bg-page']).toBe('#f5f1ea');
+      expect(themeCalls()[0]?.tokens?.['--font-text']).toBe('"Inter", sans-serif');
 
       act(() => {
         document.documentElement.style.setProperty('--bg-page', '#ffffff');
         document.documentElement.style.setProperty('--accent', '#0f1115');
+        document.documentElement.style.setProperty('--font-text', '"Source Serif 4", serif');
       });
       await vi.waitFor(() => expect(themeCalls()).toHaveLength(2));
       expect(themeCalls()[1]?.mode).toBe('light');
       expect(themeCalls()[1]?.tokens?.['--bg-page']).toBe('#ffffff');
+      expect(themeCalls()[1]?.tokens?.['--font-text']).toBe('"Source Serif 4", serif');
 
       act(() => {
         document.documentElement.dataset.theme = 'dark';

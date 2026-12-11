@@ -207,6 +207,8 @@ async function readTailList(
     const output = emptyResponse();
     const tail = await scanLatestInvocations(input, query, output.diagnostics);
     output.invocations = tail.invocations;
+    const pinned = tail.invocations.filter((r) => r.status === 'running');
+    if (pinned.length) output.pinned = pinned;
     output.total = tail.total;
     return output;
   } catch {
@@ -297,6 +299,7 @@ export async function readTranscriptInvocationIndex(request: InvocationIndexRequ
         sessionId: session.session.id,
         invocations: result.invocations,
         total: result.total,
+        ...(result.pinned?.length ? { pinned: result.pinned } : {}),
       });
     }
     output.pages.push(...result.pages);

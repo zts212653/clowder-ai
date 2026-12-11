@@ -2449,6 +2449,7 @@
         health = maintenanceCounts(report),
         activeCollections = collections.filter((c) => c.status !== 'archived'),
         total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0),
+        hasHealthCounts = !!(maintenance.data?.checks?.length || report || maintenance.data?.health),
         searchQuality = report?.searchQuality,
         contentSearches = searchQuality
           ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
@@ -2469,9 +2470,9 @@
           passages: countText(index.data?.passages_count),
           vectors: countText(index.data?.vectors_count),
           relations: countText(index.data?.edges_count),
-          contradictions: countText(health.contradictions),
-          stale: countText(health.stale),
-          unverified: countText(health.unverified),
+          contradictions: countText(hasHealthCounts ? health.contradictions : undefined),
+          stale: countText(hasHealthCounts ? health.stale : undefined),
+          unverified: countText(hasHealthCounts ? health.unverified : undefined),
         },
         totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         readyRate: contentSearches > 0,

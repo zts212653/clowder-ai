@@ -41,12 +41,26 @@ async function projectPage(
   let artifacts: GlobalArtifactDTO[] = [];
   const unprojectedSourceIds: string[] = [];
   const projectedSourceUrls = new Map<string, string[]>();
+  const linkedByMessage = new Map<
+    StoredMessage,
+    ReturnType<WorkspaceLinkArtifactReader> extends Promise<infer R> ? R : never
+  >();
+  if (readLinked) {
+    const eligible = messages.filter((message) => threadTitles.has(message.threadId));
+    for (let index = 0; index < eligible.length; index += 12) {
+      const batch = eligible.slice(index, index + 12);
+      const resolved = await Promise.all(batch.map((message) => readLinked(message)));
+      batch.forEach((message, batchIndex) => {
+        linkedByMessage.set(message, resolved[batchIndex]!);
+      });
+    }
+  }
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
-    const linked = readLinked ? await readLinked(message) : [];
+    const linked = linkedByMessage.get(message) ?? [];
     const published = [...page.artifacts, ...linked];
     // Keep per-message evidence before the global projection can hide sibling works.
     const urls = published.flatMap(({ url }) => (url ? [url] : []));

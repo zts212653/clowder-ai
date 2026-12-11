@@ -326,7 +326,6 @@ import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
 import { invalidateWorkspaceLinkArtifactCache } from './domains/workspace/artifacts/workspace-link-artifact-cache.js';
-import { probeGitWorkTree } from './domains/workspace/git-worktree-probe.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';

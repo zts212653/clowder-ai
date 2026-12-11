@@ -32,6 +32,7 @@ export const HOST_SEMANTIC_THEME_TOKENS = [
   '--shadow-raised',
   '--shadow-float',
   '--shadow-low',
+  '--font-text',
   '--font-mono',
   '--r-s',
   '--r-m',
