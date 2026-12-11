@@ -22,7 +22,7 @@ const ui = {
   sigDetail: null,
   evoId: null,
   evoReading: {},
-  opsView: 'daemon',
+  opsView: 'rescue',
   obsV: 'overview',
   toolCat: '',
   toolType: '',
@@ -107,16 +107,16 @@ function signals() {
   return { before, after, rows: 'read.articles', id: 'a', expected: 'after' };
 }
 function ops() {
-  const key = JSON.stringify(['daemon', 'overview', '', '', 7, data.threadId, undefined, 'chat', 1]);
+  const key = JSON.stringify(['rescue', 'overview', '', '', 7, '', undefined, 'chat', 1]);
   const before = {
     ...ownerData().ops,
     read: {
       key,
       load: '',
       value: {
-        daemon: [
-          { daemonShortId: 'a', cwd: 'before', state: 'working' },
-          { daemonShortId: 'b', cwd: 'keep', state: 'done' },
+        rescue: [
+          { sessionId: 'a', cwd: 'before', thinkingOnlyCount: 1 },
+          { sessionId: 'b', cwd: 'keep', thinkingOnlyCount: 2 },
         ],
       },
     },
@@ -128,13 +128,13 @@ function ops() {
       ...after.read,
       value: {
         ...after.read.value,
-        daemon: after.read.value.daemon.map((entry, index) =>
-          index === 0 ? { ...after.read.value.daemon[0], cwd: 'after' } : entry,
+        rescue: after.read.value.rescue.map((entry, index) =>
+          index === 0 ? { ...after.read.value.rescue[0], cwd: 'after' } : entry,
         ),
       },
     },
   };
-  return { before, after, rows: 'read.value.daemon', id: 'a', expected: 'after' };
+  return { before, after, rows: 'read.value.rescue', id: 'a', expected: 'after' };
 }
 function voice() {
   const service = (id: string, name: string) => ({

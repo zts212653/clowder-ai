@@ -21,8 +21,6 @@ function unknownCarrier(capability: AgentContextCapability): ProviderCarrier {
 
 const PROVIDER_CARRIERS: Readonly<Record<string, ProviderCarrier>> = Object.freeze({
   'anthropic\0print_sdk': { provider: 'claude', carrier: 'print_sdk' },
-  'anthropic\0bg': { provider: 'claude', carrier: 'bg_daemon' },
-  'anthropic\0interactive_pty': { provider: 'claude', carrier: 'interactive_pty' },
   'anthropic\0api_key': { provider: 'claude', carrier: 'api_key' },
   'openai\0exec_json': { provider: 'codex', carrier: 'exec_json' },
   'openai\0app_server': { provider: 'codex', carrier: 'app_server' },

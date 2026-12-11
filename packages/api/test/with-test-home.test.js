@@ -238,7 +238,7 @@ test('with-test-home strips the runtime Claude carrier from outer shell', () => 
       cwd: resolve(__dirname, '..'),
       env: {
         ...process.env,
-        CAT_CAFE_CLAUDE_CARRIER: 'bg_daemon',
+        CAT_CAFE_CLAUDE_CARRIER: 'agent_sdk',
       },
       encoding: 'utf8',
     },

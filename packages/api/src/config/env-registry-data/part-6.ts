@@ -49,7 +49,7 @@ export const ENV_DEFINITIONS_6: readonly EnvDefinition[] = [
     hubVisible: false,
     runtimeEditable: false,
     exampleRecommended: false,
-    allowedValues: ['print_sdk', 'agent_sdk', 'interactive_pty', 'bg_daemon', 'api_key'],
+    allowedValues: ['print_sdk', 'agent_sdk', 'api_key'],
   },
   {
     name: 'CAT_CAFE_CLAUDE_SDK_ENTRYPOINT',

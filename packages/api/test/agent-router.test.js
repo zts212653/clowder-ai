@@ -2001,8 +2001,8 @@ describe('AgentRouter', () => {
   });
 
   test('F203 Phase C: native-L0 providers omit the static identity prepend', async () => {
-    // The intended behavior for ClaudeAgentService, ClaudeBgCarrierService,
-    // and CodexAgent: static identity travels via --system-prompt-file / -c
+    // The intended behavior for native-L0 providers (Claude -p / SDK,
+    // Codex): static identity travels via --system-prompt-file / -c
     // developer_instructions, not via user message. Route layer detects via
     // service.injectsL0Natively?.().
     const { AgentRouter } = await import('../dist/domains/cats/services/agents/routing/AgentRouter.js');

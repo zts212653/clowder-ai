@@ -6703,7 +6703,6 @@ async function initializeApi(
   let address: string;
   try {
     const { reapStaleCliProcessOwners } = await import('./utils/cli-process-owner-reaper.js');
-    const { reapStaleClaudeBgJobOwners } = await import('./utils/claude-bg-job-owner-reaper.js');
     const configuredOwnerGrace = Number.parseInt(process.env.CAT_CAFE_SUPERVISOR_KILL_GRACE_MS ?? '3000', 10);
     const ownerKillGraceMs =
       Number.isSafeInteger(configuredOwnerGrace) && configuredOwnerGrace > 0 ? configuredOwnerGrace : 3_000;
@@ -6718,14 +6717,6 @@ async function initializeApi(
     });
     if (ownerRecovery.foundOwners > 0 || ownerRecovery.invalidManifests > 0) {
       app.log.info({ result: ownerRecovery }, '[api] CLI process owner startup recovery completed');
-    }
-    const claudeBgOwnerRecovery = await reapStaleClaudeBgJobOwners({
-      dataDir: process.env.CAT_CAFE_DATA_DIR,
-      killGraceMs: ownerKillGraceMs,
-      log: ownerRecoveryLog,
-    });
-    if (claudeBgOwnerRecovery.foundOwners > 0 || claudeBgOwnerRecovery.invalidManifests > 0) {
-      app.log.info({ result: claudeBgOwnerRecovery }, '[api] Claude bg job owner startup recovery completed');
     }
     const { initGovernanceOverlay } = await import('./domains/cats/services/context/SystemPromptBuilder.js');
     await initGovernanceOverlay();

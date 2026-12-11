@@ -219,14 +219,12 @@ describe('F296 B3b-3: declaration and routable event are separate capabilities',
     }
   });
 
-  test('Claude bg/PTY hook remains unsupported until carrier-parity evidence exists', () => {
-    for (const candidate of [capability('anthropic', 'bg', true), capability('anthropic', 'interactive_pty', false)]) {
-      const result = resolveAuthoritativeCompactionSupport({
-        capability: candidate,
-        eventSource: 'claude_precompact_hook',
-      });
-      assert.equal(result.status, 'unsupported');
-      assert.equal(result.reason, 'carrier_event_delivery_unproven');
-    }
+  test('Claude api_key carrier remains unsupported for precompact hooks', () => {
+    const result = resolveAuthoritativeCompactionSupport({
+      capability: capability('anthropic', 'api_key', false),
+      eventSource: 'claude_precompact_hook',
+    });
+    assert.equal(result.status, 'unsupported');
+    assert.equal(result.reason, 'typed_event_unroutable');
   });
 });

@@ -168,10 +168,6 @@
       "readyCount": "就绪 · {0}",
       "pseudonymizationHelp": "遥测 ID 伪名化用；生产环境必设"
     },
-    "daemon": {
-      "emptyText": "没有找到后台会话（~/.claude/jobs/ 是空的）。",
-      "sub": " · 创建 10/19 00:12 · 更新 01:50"
-    },
     "govern": {
       "versionSummary": "{0} · 版本 {1}",
       "skipped": "已跳过",
@@ -300,7 +296,6 @@
       "quota": "额度与用量",
       "lb": "排行榜",
       "obs": "观测",
-      "daemon": "后台会话",
       "rt": "Runtime 会话",
       "gov": "项目治理",
       "brake": "休息提醒",
@@ -468,11 +463,6 @@
       "slides": "幻灯片",
       "sheets": "工作表"
     },
-    "daemonField": {
-      "pid": "进程",
-      "heartbeat": "心跳"
-    },
-    "pid": "pid {0}",
     "execField": {
       "elapsed": "耗时",
       "exit": "退出码",
@@ -835,7 +825,6 @@
       "stale": "额度数据加载失败，下面显示的可能是过期数据。",
       "empty": "还没有工具使用记录。"
     },
-    "copyAttach": "复制接管命令",
     "lastRefresh": "最后刷新 {0}",
     "usageTotal": "7 日合计 {0} 次 · 总 {1} · 输入 {2} · 输出 {3} · {4}",
     "eventCount": "共 {0} 条事件",

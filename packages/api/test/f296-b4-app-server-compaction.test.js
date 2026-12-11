@@ -70,10 +70,10 @@ test('Claude compaction support remains available when every hook proof is prese
   );
   assert.equal(
     resolveAuthoritativeCompactionSupport({
-      capability: capability('anthropic', 'bg', true),
+      capability: capability('anthropic', 'api_key', false),
       eventSource: 'claude_precompact_hook',
     }).reason,
-    'carrier_event_delivery_unproven',
+    'typed_event_unroutable',
   );
 });
 

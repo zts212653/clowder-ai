@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
- * F230 footer-parity: invocation_usage with model/provider populates the response's metadata.
+ * Footer-parity: invocation_usage with model/provider populates the response's metadata.
  *
- * PTY carrier produces text events WITHOUT metadata (transcriptEntriesToAgentMessages).
+ * Some carriers emit text events WITHOUT metadata.
  * The active-path invocation_usage handler must write model/provider onto the message the
  * event names (msg.messageId = the turn's response R) so the MetadataBadge footer
- * ("claude-sonnet-4-6 · claude_interactive_pty") renders.
+ * ("claude-sonnet-4-6 · claude") renders.
  *
  * Coverage:
  *   - Active path: invocation_usage with model/provider → metadata written on R, before usage
@@ -170,18 +170,18 @@ describe('F230 footer-parity: invocation_usage → metadata on the named respons
           catId: 'sonnet',
           usage: { inputTokens: 0, outputTokens: 1042, cacheReadTokens: 55932 },
           model: 'claude-sonnet-4-6',
-          provider: 'claude_interactive_pty',
+          provider: 'claude',
         }),
       });
     });
 
-    // F230: metadata must be written with model + provider on the response the event names
+    // Metadata must be written with model + provider on the response the event names
     expect(mockSetThreadMessageMetadata).toHaveBeenCalledWith(
       'thread-1',
       'resp-pty-001',
       expect.objectContaining({
         model: 'claude-sonnet-4-6',
-        provider: 'claude_interactive_pty',
+        provider: 'claude',
       }),
     );
     // Usage must also be persisted on the message

@@ -14,7 +14,7 @@ export const JOURNEYS = Object.freeze([
   'authoritative-compaction',
 ]);
 
-const CONTRACT_SHA256 = '384e088c2364fead5e725bf798c1358df982761f031567b20b9237cf7d542b6b';
+const CONTRACT_SHA256 = 'a292068b5d8dfb7333694149bb25aba5111e5be34e642f784712aa7129f91186';
 const OUTCOMES = new Set(['passed', 'unsupported', 'failed']);
 const REASONS = new Set([
   'observed',
