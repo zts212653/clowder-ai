@@ -1,10 +1,18 @@
 'use client';
 
 import { useEffect } from 'react';
-import { type HostThemeSnapshot, subscribeHostTheme } from '@/components/workbench/host-theme-tokens';
+import {
+  type HostThemeSnapshot,
+  resolveThemeSourceDocument,
+  subscribeHostTheme,
+} from '@/components/workbench/host-theme-tokens';
 
-function applyWorkspaceDocumentTheme(snapshot: HostThemeSnapshot): void {
-  const root = document.documentElement;
+export function applyWorkspaceDocumentTheme(snapshot: HostThemeSnapshot, currentDoc: Document = document): void {
+  // A standalone tab is its own theme source. Writing the snapshot back onto its root makes
+  // resolveMode()/computed styles prefer that copy over later prefers-color-scheme changes.
+  // Only forward tokens across a host/iframe boundary.
+  if (resolveThemeSourceDocument(currentDoc) === currentDoc) return;
+  const root = currentDoc.documentElement;
   const { mode, tokens } = snapshot;
   root.dataset.theme = mode;
   root.style.colorScheme = mode;
@@ -47,9 +55,9 @@ function applyWorkspaceDocumentTheme(snapshot: HostThemeSnapshot): void {
     if (value) root.style.setProperty(name, value);
   }
 
-  if (document.body) {
-    if (surface) document.body.style.backgroundColor = 'var(--bg-page, var(--cafe-surface))';
-    if (textStrong) document.body.style.color = 'var(--fg-strong, var(--cafe-text))';
+  if (currentDoc.body) {
+    if (surface) currentDoc.body.style.backgroundColor = 'var(--bg-page, var(--cafe-surface))';
+    if (textStrong) currentDoc.body.style.color = 'var(--fg-strong, var(--cafe-text))';
   }
 }
 

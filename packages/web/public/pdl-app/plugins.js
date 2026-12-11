@@ -1611,6 +1611,7 @@ function bindPluginRequests() {
     '--shadow-raised',
     '--shadow-float',
     '--shadow-low',
+    '--font-text',
     '--font-mono',
     '--r-s',
     '--r-m',
