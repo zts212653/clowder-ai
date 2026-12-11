@@ -94,6 +94,17 @@
 .cafe-navbar { display: flex; align-items: center; gap: var(--sp-hair); padding: var(--sp-m) 0 0; }
 .cafe-navbar > .cells { --cells-pad: 0px; flex: 1; gap: var(--sp-hair); align-items: center; }
 .cafe-navbar [data-ckey="group"] > .cafe-drop { flex: none; max-width: none; }
+/* #DEF-001: at the default 240px sidebar the filter bar has five controls. Keep every control
+   inside the aside: compact the gaps and icon buttons, tighten the two text drops, and let the
+   group label ellipsize if a translation or a larger font still needs the space. */
+#cafe-nav-scroll .cafe-navbar > .cells { gap: var(--sp-hairline); }
+#cafe-nav-scroll .cafe-navbar [data-ckey="group"] > .cafe-drop {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline: var(--sp-xs);
+}
+#cafe-nav-scroll .cafe-navbar > .cells > .citem > .btn.btn-icon { width: var(--ctl-xs); }
+#cafe-nav-scroll .cafe-navbar > .cells > .citem > .btn:not(.btn-icon) { padding-inline: var(--sp-xs); }
 :is([data-pop="navFind"] #navFindT, [data-pop="navTags"] #navTagsList) { max-height: min(60vh, 420px); min-height: 0; overflow-y: auto; }
 .cafe-drop { height: var(--ctl-s); padding: 0 var(--sp-s); border: 0; background: none; border-radius: var(--r-s); color: var(--fg-muted); font-size: var(--fs-s); display: inline-flex; align-items: center; gap: var(--sp-xs); cursor: pointer; white-space: nowrap; max-width: var(--span-2); overflow: hidden; }
 .cafe-drop > .ic { flex: none; }   /* 名字放不下时省略（.cafe-ellip），箭头不被挤掉 */

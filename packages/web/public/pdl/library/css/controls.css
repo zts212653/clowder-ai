@@ -34,7 +34,7 @@ textarea.input { height: auto; min-height: calc(3lh + 2 * var(--sp-s)); padding:
 .input:focus, .select:focus { outline: 2px solid var(--focus); outline-offset: -2px; }   /* 焦点描边画在控件内侧：贴着面或滚动层的边也不会被裁 */
 .input[readonly] { color: var(--fg-muted); }
 .select-wrap { position: relative; display: inline-block; max-width: 100%; color: var(--fg-strong); }   /* 下拉只有一个样子：宽度跟内容（不按所在的表单 / 设置行 / 筛选换样子） */
-.select { max-width: 100%; appearance: none; -webkit-appearance: none; padding-right: var(--page-gap); cursor: pointer; display: flex; align-items: center; text-align: left; }
+.select { max-width: 100%; appearance: none; -webkit-appearance: none; padding-right: var(--page-gap); cursor: pointer; display: flex; align-items: center; gap: var(--sp-xs); text-align: left; }
 .select-v, .select-sz { min-width: 0; display: flex; align-items: center; gap: var(--sp-xs); white-space: nowrap; }   /* 下拉的值 / 选项：不管里面是什么（头像、图标、文字），一行、垂直居中；省略只在文字上（.select-t） */
 .select-vs { display: grid; min-width: 0; }   /* 值和每个选项叠在同一格：格子宽 = 最宽的选项，放不下时一起省略 */
 .select-vs > * { grid-area: 1 / 1; }

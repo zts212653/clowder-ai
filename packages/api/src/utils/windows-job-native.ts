@@ -20,7 +20,25 @@ export const HELPER_READY = 'JOB_READY_HELPER_OUTSIDE';
 export const HELPER_TIMEOUT = 'JOB_FAILED_TIMEOUT';
 export const WORKING_DIRECTORY_HELD = 'WORKING_DIRECTORY_HELD';
 export const INTEROP_LOAD_FAILURE = 'JOB_FAILED_INTEROP_LOAD';
+/**
+ * #DEF-002: the interop could not be loaded or compiled at all. Unlike a job-creation failure this
+ * is an environment limitation, so the provider host may continue without a kernel job rather than
+ * failing every turn before it starts.
+ */
+export const INTEROP_UNAVAILABLE = 'JOB_FAILED_INTEROP_UNAVAILABLE';
 export const WINDOWS_JOB_INTEROP_DLL = 'native/ClowderJobInterop.dll';
+
+/**
+ * Whether a helper failure means the interop could not be built or loaded at all, as opposed to a
+ * job that was created but could not own its target. Only the former permits degradation.
+ */
+export function isInteropUnavailableReason(reason: string): boolean {
+  return (
+    reason.includes(INTEROP_UNAVAILABLE) ||
+    reason.includes(INTEROP_LOAD_FAILURE) ||
+    reason.startsWith('JOB_FAILED_EXIT:12')
+  );
+}
 
 const INTEROP_USINGS = String.raw`
 using System;
@@ -178,6 +196,41 @@ function psLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
+/**
+ * Every helper starts in UTF-8. Chinese Windows defaults redirected PowerShell output to the OEM
+ * code page, so a failure reason reached Node as mojibake and hid the real cause from the UAT log.
+ */
+const POWERSHELL_PREAMBLE = `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+`;
+
+/** Compile-or-load failures carry their own diagnostic; a host may degrade instead of dying. */
+function interopFailureWrapper(interop: string): string {
+  return `try {
+${interop}
+} catch {
+  Write-Output '${INTEROP_UNAVAILABLE}'
+  [Console]::Error.WriteLine(($_ | Out-String))
+  exit 12
+}`;
+}
+
+/**
+ * #DEF-002: load the assembly bytes instead of `Add-Type -LiteralPath`. `Assembly.LoadFrom`
+ * rejects a path on a mapped/network drive (the UAT runtime is on G:) with "loadFromRemoteSources",
+ * and the compiler path is what fails under a restricted token. Loading the bytes avoids both.
+ */
+function loadAssemblyScript(path: string): string {
+  return `try {
+  $interopBytes = [IO.File]::ReadAllBytes(${psLiteral(path)})
+  [void][Reflection.Assembly]::Load($interopBytes)
+} catch {
+  Write-Output '${INTEROP_LOAD_FAILURE}'
+  throw
+}`;
+}
+
 // Old optimized entries can persist after a development build. Only the package receipt declares
 // the new layout, independently of DLL presence, so a missing DLL cannot fall back to compilation.
 const desktopReceipt = new URL('../desktop-bundle.json', import.meta.url);
@@ -186,17 +239,24 @@ const packagedInterop = existsSync(desktopReceipt)
   : undefined;
 const loadPackagedInterop =
   packagedInterop?.asset === `dist/${WINDOWS_JOB_INTEROP_DLL}`
-    ? `try {
-  Add-Type -LiteralPath ${psLiteral(fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url)))}
-} catch {
-  Write-Output '${INTEROP_LOAD_FAILURE}'
-  throw
-}`
+    ? loadAssemblyScript(fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url)))
     : undefined;
 
-const JOB_INTEROP = loadPackagedInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${JOB_INTEROP_SOURCE}'@`;
+/**
+ * #DEF-002: source builds compile the same interop once at build time. Loading those bytes skips
+ * CodeDom entirely, which is what fails under a restricted token or a locked down TEMP directory.
+ * The desktop receipt keeps precedence because it pins the shipped asset.
+ */
+const builtInteropPath = fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url));
+const loadBuiltInterop =
+  loadPackagedInterop === undefined && existsSync(builtInteropPath) ? loadAssemblyScript(builtInteropPath) : undefined;
+
+const JOB_INTEROP =
+  loadPackagedInterop ??
+  loadBuiltInterop ??
+  `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${JOB_INTEROP_SOURCE}'@`;
 export const WINDOWS_VOLUME_INTEROP =
-  loadPackagedInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${VOLUME_INTEROP_SOURCE}'@`;
+  loadPackagedInterop ?? loadBuiltInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${VOLUME_INTEROP_SOURCE}'@`;
 
 /**
  * The helper: spawned before the API admits any provider, it stays OUTSIDE the job it manages and
@@ -226,7 +286,10 @@ export function jobOwnerScript(input: {
     `$OwnerRecordPath = ${psLiteral(input.ownerRecordPath)}`,
     `$ControllerPid = ${input.controllerPid ?? 0}`,
   ].join('\n');
-  return `$ErrorActionPreference = 'Stop'\nWrite-Output 'JOB_STAGE interop'\n${JOB_INTEROP}\n${parameters}\n${String.raw`
+  return `${POWERSHELL_PREAMBLE}Write-Output 'JOB_STAGE interop'
+${interopFailureWrapper(JOB_INTEROP)}
+${parameters}
+${String.raw`
 # Only adopt the exact process this deployment started: exact pid, and the script file name (the
 # recorded CommandLine keeps whatever path form the process was launched with).
 Write-Output 'JOB_STAGE target_identity'
@@ -321,7 +384,9 @@ try {
  */
 export function jobQueryScript(jobNames: readonly string[]): string {
   const list = jobNames.map(psLiteral).join(',');
-  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobNames = @(${list})\n${String.raw`
+  return `${POWERSHELL_PREAMBLE}${interopFailureWrapper(JOB_INTEROP)}
+$JobNames = @(${list})
+${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $jobs = foreach ($JobName in $JobNames) {
   $jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
@@ -355,7 +420,7 @@ $jobs | ConvertTo-Json -Compress
 export function controllerQueryScript(controllers: ReadonlyArray<{ pid: number; createdAt: string }>): string {
   // The unary comma keeps each pair a pair: `@(@(1,2))` would flatten a single entry into `@(1,2)`.
   const list = controllers.map(({ pid, createdAt }) => `$Controllers += ,@(${pid},${psLiteral(createdAt)})`).join('\n');
-  return `$ErrorActionPreference = 'Stop'\n$Controllers = @()\n${list}\n${String.raw`
+  return `${POWERSHELL_PREAMBLE}$Controllers = @()\n${list}\n${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $verdicts = [ordered]@{}
 foreach ($entry in $Controllers) {
