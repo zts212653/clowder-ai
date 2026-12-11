@@ -19,7 +19,9 @@ export interface WindowsAcpRootOptions extends WindowsAcpBootstrapOptions {
 function ownerSegment(): string {
   const raw = process.env.USERNAME ?? process.env.USER ?? 'user';
   const sanitized = raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-  return sanitized || 'user';
+  // Must match `resolveAcpBootstrapRoot()`'s `user-<name>` leaf: the Host's
+  // `--permission` allowlist names that exact directory (and its subtree).
+  return `user-${sanitized || 'unknown'}`;
 }
 
 /**
@@ -116,8 +118,16 @@ export function ensureWindowsAcpBootstrapRoot(
   if (fallback && fallbackKey !== win32.resolve(primary).toLowerCase()) {
     // Preserve the established ProgramData layout. These non-sensitive containers
     // are checked by the same verifier before a private root can be admitted.
-    mkdirSync(dirname(fallback), { recursive: true });
-    if (attempt(fallback)) {
+    // A Host running under `node --permission` may not be allowed to create this
+    // system path at all; that is not a fatal relocation failure, it just makes
+    // this candidate unavailable while the per-user temp roots remain candidates.
+    let parentReady = true;
+    try {
+      mkdirSync(dirname(fallback), { recursive: true });
+    } catch {
+      parentReady = false;
+    }
+    if (parentReady && attempt(fallback)) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${fallback}; rejected ${rejected.join('; ')}`);
       return fallback;
     }
@@ -241,8 +251,16 @@ export async function ensureWindowsAcpBootstrapRootAsync(
   if (await attempt(primary)) return primary;
   const fallbackKey = fallback ? win32.resolve(fallback).toLowerCase() : undefined;
   if (fallback && fallbackKey !== win32.resolve(primary).toLowerCase()) {
-    await mkdir(dirname(fallback), { recursive: true });
-    if (await attempt(fallback)) {
+    // The Host's own `--permission` fence can deny this write before the ACP verifier
+    // even runs. Treat that as "candidate unavailable", never as a fatal relocation:
+    // the per-user temp roots below are still admitted by the same strict verifier.
+    let parentReady = true;
+    try {
+      await mkdir(dirname(fallback), { recursive: true });
+    } catch {
+      parentReady = false;
+    }
+    if (parentReady && (await attempt(fallback))) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${fallback}; rejected ${rejected.join('; ')}`);
       return fallback;
     }

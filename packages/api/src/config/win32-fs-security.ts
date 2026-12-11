@@ -1,7 +1,8 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { powershellArgs } from '../utils/windows-job-native.js';
 
@@ -41,16 +42,22 @@ const pendingCreation = new Map<string, Promise<void>>();
 const cachedCreations = new Map<string, TimedValue<true>>();
 const pendingHardening = new Map<string, Promise<void>>();
 const cachedHardening = new Map<string, TimedValue<true>>();
+/**
+ * Owner identity proven when this process created the directory (or already verified it with
+ * PowerShell). `icacls /save` intentionally omits the owner, so a fast DACL read only becomes a
+ * complete private-ACL verdict when the owner is already known for this exact stat identity.
+ */
+const cachedOwners = new Map<string, TimedValue<string>>();
 
 function securityCacheKey(path: string): string {
   return normalizeWin32Path(path);
 }
 
-/** `dev/ino/mtime` identity; a replacement or in-place mutation invalidates the cached decision. */
+/** `dev/ino/mtime/ctime` identity; ACL/owner changes update ctime and invalidate cached facts. */
 async function pathSignature(path: string): Promise<string | undefined> {
   try {
     const info = await lstat(path, { bigint: true });
-    return `${info.dev}:${info.ino}:${info.mtimeNs}`;
+    return `${info.dev}:${info.ino}:${info.mtimeNs}:${info.ctimeNs}`;
   } catch {
     return undefined;
   }
@@ -247,6 +254,82 @@ export function isWin32AclSnapshotPrivate(snapshot: Win32DirectoryAclSnapshot | 
   return true;
 }
 
+/** SDDL aliases emitted by `icacls /save`; every unknown alias is ambiguous and falls back. */
+const SDDL_TRUSTEE_SIDS = new Map<string, string>([
+  ['SY', SID_SYSTEM],
+  ['BA', SID_ADMINISTRATORS],
+  ['CO', SID_CREATOR_OWNER],
+]);
+const SDDL_ACE = /\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)/g;
+
+type SavedDaclVerdict = { readonly private: true; readonly allowSids: readonly string[] } | { readonly private: false };
+
+/**
+ * Parse the SDDL that `icacls /save` writes. Owner is deliberately absent from that format
+ * (Microsoft documents that SACLs, owner and integrity labels are not saved), so callers must
+ * already know the owner for the directory's current stat identity.
+ */
+function parseSavedWin32Dacl(text: string, currentUserSid: string): SavedDaclVerdict | undefined {
+  const line = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .find((candidate) => candidate.startsWith('D:'));
+  if (!line) return undefined;
+  const allowSids: string[] = [];
+  for (const match of line.matchAll(SDDL_ACE)) {
+    const type = match[1];
+    const trustee = match[6] ?? '';
+    if (type === 'D') return { private: false };
+    if (type !== 'A') return undefined;
+    let sid = SDDL_TRUSTEE_SIDS.get(trustee);
+    if (sid === undefined) {
+      if (/^S-\d+(?:-\d+)+$/.test(trustee)) sid = trustee;
+      // `LA` is the built-in local Administrator account (RID 500), which is this
+      // user exactly when the current SID is RID 500; any other case is ambiguous.
+      else if (trustee === 'LA' && currentUserSid.endsWith('-500')) sid = currentUserSid;
+      if (sid === undefined) return undefined;
+    }
+    allowSids.push(sid);
+  }
+  return { private: true, allowSids };
+}
+
+async function readSavedWin32Dacl(dir: string, currentUserSid: string): Promise<SavedDaclVerdict | undefined> {
+  const file = join(tmpdir(), `cat-cafe-icacls-${randomUUID()}.sddl`);
+  try {
+    const result = await execFileText('icacls.exe', [dir, '/save', file, '/c', '/q'], { maxBuffer: 64 * 1024 });
+    if (!result.ok) return undefined;
+    return parseSavedWin32Dacl(await readFile(file, 'utf16le'), currentUserSid);
+  } catch {
+    return undefined;
+  } finally {
+    await rm(file, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Fast fail-closed DACL check. Returns `undefined` when the owner is not yet proven for this
+ * stat identity or the saved SDDL is ambiguous, so the caller can fall back to PowerShell.
+ */
+async function inspectWin32DirectoryAclFastAsync(
+  key: string,
+  dir: string,
+  signature: string,
+): Promise<boolean | undefined> {
+  const owner = cachedOwners.get(key);
+  if (!fresh(owner, signature)) return undefined;
+  const currentUserSid = await currentWindowsSidAsync();
+  if (!currentUserSid) return undefined;
+  const verdict = await readSavedWin32Dacl(dir, currentUserSid);
+  if (!verdict) return undefined;
+  if (!verdict.private) return false;
+  return isWin32AclSnapshotPrivate({ currentUserSid, ownerSid: owner.value, allowSids: verdict.allowSids });
+}
+
+function rememberVerifiedOwner(path: string, signature: string, ownerSid: string): void {
+  cachedOwners.set(securityCacheKey(path), timed(signature, ownerSid));
+}
+
 function buildInspectWin32DirectoryAclsScript(dirs: readonly string[]): string {
   const items = dirs.map(escapePowerShellSingleQuotedLiteral).join(', ');
   return [
@@ -350,6 +433,15 @@ async function inspectSingleDirectoryAclPrivate(path: string, options: Win32AclA
     const snapshot = await pending;
     return isWin32AclSnapshotPrivate(snapshot);
   }
+  // `icacls` is ~100x faster than a cold Windows PowerShell; it only answers once an owner
+  // is proven for this exact stat identity (creation records it, PowerShell records it below).
+  if (!options.inspect) {
+    const fast = await inspectWin32DirectoryAclFastAsync(key, path, signature);
+    if (fast !== undefined) {
+      cachedAclResults.set(key, timed(signature, fast));
+      return fast;
+    }
+  }
   const inspect = options.inspect ?? inspectWin32DirectoryAclsAsync;
   const inspection = inspect([path]).then((snapshots) => snapshots?.[0] ?? null);
   pendingAclInspection.set(key, inspection);
@@ -357,7 +449,10 @@ async function inspectSingleDirectoryAclPrivate(path: string, options: Win32AclA
     const snapshot = await inspection;
     const value = isWin32AclSnapshotPrivate(snapshot);
     // Only a successful observation is cached; an inspection error stays fail-closed and retryable.
-    if (snapshot !== null) cachedAclResults.set(key, timed(signature, value));
+    if (snapshot !== null) {
+      cachedAclResults.set(key, timed(signature, value));
+      rememberVerifiedOwner(path, signature, snapshot.ownerSid);
+    }
     return value;
   } catch {
     return false;
@@ -388,6 +483,7 @@ export function resetWin32SecurityCacheForTest(): void {
   cachedCreations.clear();
   pendingHardening.clear();
   cachedHardening.clear();
+  cachedOwners.clear();
   pendingCurrentUserSid = undefined;
   cachedCurrentUserSid = undefined;
 }
@@ -422,6 +518,25 @@ export function hardenWin32PrivateDirectoryAcl(dir: string): void {
   if (result.error || result.status !== 0) throw new Error('agy_account_directory_unsafe');
 }
 
+function privateDirectoryAclArgs(dir: string, userSid: string): string[] {
+  return [
+    dir,
+    '/inheritance:r',
+    '/grant:r',
+    `*${SID_SYSTEM}:(OI)(CI)F`,
+    '/grant:r',
+    `*${SID_ADMINISTRATORS}:(OI)(CI)F`,
+    '/grant:r',
+    `*${userSid}:(OI)(CI)F`,
+  ];
+}
+
+/** Locale-independent private DACL: SYSTEM, Administrators and this user only. */
+async function applyPrivateDirectoryAclAsync(dir: string, userSid: string): Promise<void> {
+  const result = await execFileText('icacls.exe', privateDirectoryAclArgs(dir, userSid), { maxBuffer: 64 * 1024 });
+  if (!result.ok) throw new Error('agy_account_directory_unsafe');
+}
+
 /** Non-blocking ACL hardening; concurrent callers share one `icacls` invocation per path. */
 export async function hardenWin32PrivateDirectoryAclAsync(dir: string): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -436,21 +551,7 @@ export async function hardenWin32PrivateDirectoryAclAsync(dir: string): Promise<
   const work = (async () => {
     const userSid = await currentWindowsSidAsync();
     if (!userSid) throw new Error('agy_account_directory_unsafe');
-    const result = await execFileText(
-      'icacls.exe',
-      [
-        dir,
-        '/inheritance:r',
-        '/grant:r',
-        `*${SID_SYSTEM}:(OI)(CI)F`,
-        '/grant:r',
-        `*${SID_ADMINISTRATORS}:(OI)(CI)F`,
-        '/grant:r',
-        `*${userSid}:(OI)(CI)F`,
-      ],
-      { maxBuffer: 64 * 1024 },
-    );
-    if (!result.ok) throw new Error('agy_account_directory_unsafe');
+    await applyPrivateDirectoryAclAsync(dir, userSid);
     const after = await pathSignature(dir);
     if (after !== undefined) cachedHardening.set(key, timed(after, true));
   })();
@@ -500,14 +601,21 @@ export async function createWin32PrivateDirectoryAsync(dir: string): Promise<voi
   const pending = pendingCreation.get(key);
   if (pending) return pending;
   const work = (async () => {
-    const result = await execFileText(windowsPowerShellPath(), powershellArgs(buildCreateWin32PrivateDirectoryScript(dir)), {
-      maxBuffer: 64 * 1024,
-      env: windowsPowerShellEnv(),
+    const userSid = await currentWindowsSidAsync();
+    if (!userSid) throw new Error('Private Windows directory creation failed');
+    await mkdir(dir, { recursive: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
     });
-    if (!result.ok) throw new Error('Private Windows directory creation failed');
+    // `icacls /setowner` cannot share an invocation with `/inheritance`, but two direct
+    // calls are still ~40ms total versus a cold PowerShell (~2s) per directory.
+    const owner = await execFileText('icacls.exe', [dir, '/setowner', `*${userSid}`], { maxBuffer: 64 * 1024 });
+    if (!owner.ok) throw new Error('Private Windows directory creation failed');
+    await applyPrivateDirectoryAclAsync(dir, userSid);
     const after = await pathSignature(dir);
     if (after === undefined) throw new Error('Private Windows directory creation failed');
+    rememberVerifiedOwner(dir, after, userSid);
     cachedCreations.set(key, timed(after, true));
+    cachedHardening.set(key, timed(after, true));
   })();
   pendingCreation.set(key, work);
   try {
