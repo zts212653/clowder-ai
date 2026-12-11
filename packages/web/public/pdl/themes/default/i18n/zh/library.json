@@ -75,6 +75,8 @@
    "retry": "重试失败项",
    "failedItem": "处理失败，请重新读取后重试",
    "confirmTitle": "确认批量操作",
+   "resultTitle": "批量处理结果",
+   "noOrigin": "无原卡定位",
    "confirmReject": "将拒绝所选提案，并忽略所选提及。原消息会保留。",
    "confirmApprove": "将批准所选提案。请确认已核对各项内容。",
    "types": {

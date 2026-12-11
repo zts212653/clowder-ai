@@ -54,6 +54,8 @@
       "retry": "Retry failed items",
       "failedItem": "Could not process this item; refresh and retry",
       "confirmTitle": "Confirm batch action",
+      "resultTitle": "Batch result",
+      "noOrigin": "No original card",
       "confirmReject": "Reject selected proposals and ignore selected mentions. Original messages will be kept.",
       "confirmApprove": "Approve the selected proposals. Confirm that you have reviewed each item.",
       "types": {

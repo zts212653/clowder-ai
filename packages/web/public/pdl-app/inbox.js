@@ -173,7 +173,7 @@ function bindInbox() {
     owner = identity && identity.ownerUserId;
     ++sequence;
     confirmed = false;
-    bulk.reset();
+    bulk.resetSession();
     chatDataRender();
     if (heldNeeded.has('inbox')) return loadDemanded();
   });
@@ -250,9 +250,6 @@ function bindInbox() {
     if (projectionNeeded) projectionNeeded.add('inbox');
     return read && typeof read.attentionCount === 'number' ? read.attentionCount : '';
   };
-  ['time', 'page'].forEach(function (k) {
-    SET_AFTER['cs.ib.' + k] = load;
-  });
   const selected = CHANGES.cafeSel,
     refreshed = A.refresh;
   CHANGES.cafeSel = function (e) {
@@ -363,16 +360,19 @@ function bindInbox() {
   }
   A.cafeIbDone = async function (d) {
     requireCurrent();
-    const row =
-      read &&
-      read.items.find(function (r) {
-        const ref = r.originalApprovalCard
-          ? r.originalApprovalCard.cardRef
-          : r.approval && r.approval.navigation.state === 'anchored'
-            ? r.approval.navigation.approvalCardRef
-            : null;
-        return d.id === (ref ? ref.messageId : r.decisionRef);
-      });
+    const matches = read
+      ? read.items.filter(function (r) {
+          if (d.decision) return r.decisionRef === d.decision;
+          if (d.proposal) return r.approval && r.approval.proposalId === d.proposal;
+          const ref = r.originalApprovalCard
+            ? r.originalApprovalCard.cardRef
+            : r.approval && r.approval.navigation.state === 'anchored'
+              ? r.approval.navigation.approvalCardRef
+              : null;
+          return d.id === (ref ? ref.messageId : r.decisionRef);
+        })
+      : [];
+    const row = matches.length === 1 ? matches[0] : null;
     if (d.kind === 'mention') {
       const current = requireMention({
         threadId: d.t,
@@ -389,6 +389,7 @@ function bindInbox() {
         id: row.approval.proposalId,
         owner: read.identity.ownerUserId,
         res: d.res,
+        expectedApproval: JSON.stringify(row.approval),
       };
       if (d.res === 'accept' && row.approval.sourceFeatureId === 'F221')
         args.displayedDigest = row.approval.detail.decisionDigest;
@@ -413,6 +414,17 @@ function bindInbox() {
       const recovery = recoveryFor(item.proposalId);
       return !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable'));
     },
+    currentRow: function (key) {
+      return allDecisions.find(function (row) {
+        return row.decisionRef === key;
+      });
+    },
+  });
+  ['time', 'page'].forEach(function (key) {
+    SET_AFTER['cs.ib.' + key] = function () {
+      bulk.invalidate();
+      return load();
+    };
   });
   ['view', 'apTab'].forEach(function (key) {
     SET_AFTER['cs.ib.' + key] = bulk.reset;
@@ -501,6 +513,7 @@ function bindInbox() {
                   slot: 'cafe.inbox.decide',
                   ctx: {
                     id: id,
+                    decisionRef: r.decisionRef,
                     thread: ref && ref.threadId,
                     noLoc: !ref,
                     proposalId: r.approval && r.approval.proposalId,

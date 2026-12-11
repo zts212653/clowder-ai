@@ -37,6 +37,39 @@ test(
       const roots = themeRoots(path.join(env.distDirPath, 'isolated-themes'), path.join(web, 'public/pdl/themes'));
       const packages = await listPackages(roots),
         theme = await readPackage(roots, 'default');
+      // An imported package that retains the published message-id/legacy-action contract and has no inline receipts.
+      const legacyInboxView = structuredClone(theme.pdl.views['cafe.inbox']);
+      legacyInboxView.blocks = legacyInboxView.blocks.filter((block) => block.id !== 'cafe.inbox.bulkResults');
+      const legacyRow = structuredClone(theme.pdl.rows['inbox.item']);
+      legacyRow.lead.find((lead) => lead.control?.type === 'check').control.args.id = '@id';
+      const legacyActions = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (node.act === 'modal' && node.args?.v === 'ibBulk' && node.args.res) {
+          node.act = 'cafeIbBatch';
+          node.args = { res: node.args.res };
+        }
+        Object.values(node).forEach((value) => {
+          if (Array.isArray(value)) value.forEach(legacyActions);
+          else legacyActions(value);
+        });
+      };
+      legacyActions(legacyInboxView);
+      const legacyTheme = {
+        id: 'legacy-inbox',
+        name: 'Legacy inbox fixture',
+        version: '1.0.0',
+        contractVersion: theme.contractVersion,
+        uses: [],
+        pdl: {
+          frags: theme.pdl.frags,
+          views: { 'cafe.inbox': legacyInboxView },
+          rows: { 'inbox.item': legacyRow },
+        },
+        components: {},
+        i18n: {},
+        assets: {},
+      };
+      let legacyMode = false;
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 180000 });
       browser = await chromium.launch({
         headless: true,
@@ -54,7 +87,10 @@ test(
       ]);
       let mention = true,
         tasteAttempts = 0,
-        approveGate;
+        approveGate,
+        undoReceipt = null,
+        hideFailed = false,
+        legacyAttempts = 0;
       diagnostic = () => ({ posts, errors, requests, states: [...states], mention });
       const items = [
         ['taste', 'F221', true, 'Taste proposal'],
@@ -82,12 +118,12 @@ test(
       }));
       const decisions = () => [
         ...items
-          .filter((i) => states.get(i.proposalId) === 'pending')
+          .filter((i) => states.get(i.proposalId) === 'pending' && !(hideFailed && i.proposalId === 'taste'))
           .map((i) => ({
             decisionRef: `approval:${i.proposalId}`,
             kind: 'approval',
             summary: i.summary,
-            approval: i,
+            approval: Object.fromEntries(Object.entries(i).filter(([key]) => key !== 'ownerUserId')),
             linkedNeedsMe: [],
           })),
         ...(mention
@@ -105,10 +141,23 @@ test(
                   timestamp: now,
                 },
               },
+              {
+                decisionRef: 'mention:two',
+                kind: 'mention',
+                summary: 'Second fixture mention',
+                userMention: {
+                  threadId: CURRENT_THREAD,
+                  messageId: 'fixture-mention-two',
+                  expectedRevision: 9,
+                  content: 'Second fixture mention',
+                  catId: 'codex-astra',
+                  timestamp: now,
+                },
+              },
             ]
           : []),
       ];
-      await context.route('**/*', async (route) => {
+      const routeRequests = async (route) => {
         const request = route.request(),
           url = new URL(request.url());
         if (
@@ -132,8 +181,21 @@ test(
               'access-control-allow-methods': 'GET,POST',
             },
           });
-        if (url.pathname === '/api/config/console-themes') return json({ themes: { active: 'sys:1', customs: [] } });
-        if (url.pathname === '/api/console-themes/packages') return json({ packages });
+        if (url.pathname === '/api/config/console-themes')
+          return json({ themes: { active: legacyMode ? 'pkg:legacy-inbox' : 'sys:1', customs: [] } });
+        if (url.pathname === '/api/console-themes/packages')
+          return json({
+            packages: [
+              ...packages,
+              {
+                id: legacyTheme.id,
+                name: legacyTheme.name,
+                version: legacyTheme.version,
+                contractVersion: legacyTheme.contractVersion,
+              },
+            ],
+          });
+        if (url.pathname === '/api/console-themes/packages/legacy-inbox') return json(legacyTheme);
         if (url.pathname === '/api/console-themes/packages/default') return json(theme);
         if (url.pathname === '/api/concierge/work/decisions') {
           const rows = url.searchParams.get('mentionPeriod') === 'handled' ? [] : decisions();
@@ -160,29 +222,42 @@ test(
             items: items.filter((i) => states.get(i.proposalId) === 'pending'),
             count: items.filter((i) => states.get(i.proposalId) === 'pending').length,
           });
+        if (url.pathname === '/api/concierge/work/mentions/last-handling') return json({ receipt: undoReceipt });
+        if (url.pathname === '/api/concierge/work/mentions/undo' && request.method() === 'POST') {
+          const body = request.postDataJSON();
+          assert.equal(body.undoId, 'fixture-undo');
+          posts.push({ path: url.pathname, body });
+          mention = true;
+          undoReceipt = null;
+          return json({ restored: 2 });
+        }
         if (url.pathname === '/api/concierge/work/mentions/handle' && request.method() === 'POST') {
           const body = request.postDataJSON();
           assert.deepEqual(body.requests, [
             { threadId: CURRENT_THREAD, messageId: 'fixture-mention', expectedRevision: 7 },
+            { threadId: CURRENT_THREAD, messageId: 'fixture-mention-two', expectedRevision: 9 },
           ]);
           posts.push({ path: url.pathname, body });
           mention = false;
-          return json({ undoId: 'fixture-undo', remaining: 1 });
+          undoReceipt = { undoId: 'fixture-undo', remaining: 2 };
+          return json({ undoId: 'fixture-undo', handled: 2 });
         }
         const match = url.pathname.match(
-          /^\/api\/(taste-proposals|profile-updates)\/(taste(?:-approved)?|profile)\/(reject|approve)$/,
+          /^\/api\/(taste-proposals|profile-updates)\/(taste(?:-approved|-legacy)?|profile)\/(reject|approve)$/,
         );
         if (match && request.method() === 'POST') {
           const id = match[2];
           posts.push({ path: url.pathname, body: request.postData() ? request.postDataJSON() : null });
           if (id === 'taste' && ++tasteAttempts === 1) return json({ error: 'Synthetic source failure' }, 500);
+          if (id === 'taste-legacy' && ++legacyAttempts === 1) return json({ error: 'Synthetic legacy failure' }, 500);
           if (id === 'taste-approved') await approveGate;
           states.set(id, match[3] === 'reject' ? 'rejected' : 'approved');
           return json({ proposalId: id, status: states.get(id) });
         }
         const response = fixture.respond(request, url) ?? { status: 404, body: '{}' };
         return route.fulfill({ ...response, headers: { ...response.headers, ...headers } });
-      });
+      };
+      await context.route('**/*', routeRequests);
       page = await context.newPage();
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
@@ -194,7 +269,7 @@ test(
       await inbox.waitFor();
       await inbox.locator('[data-act="cafeIbBulkToggle"]').click();
       await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="all"]').click();
-      assert.equal(await inbox.getByRole('checkbox').count(), 3);
+      assert.equal(await inbox.getByRole('checkbox').count(), 4);
       assert.equal(await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="accept"]').isDisabled(), true);
       assert.equal(posts.length, 0);
       const openApprovalRecords = async () => {
@@ -222,9 +297,13 @@ test(
       await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="reject"]').click();
       await page.locator('form[data-form="cafeModal"]').waitFor();
       assert.equal(posts.length, 0);
+      const confirm = page.locator('form[data-form="cafeModal"]');
+      assert.match(await confirm.innerText(), /Taste proposal/);
+      assert.match(await confirm.innerText(), /displayed-digest/);
+      assert.match(await confirm.innerText(), /rev 9/);
       await page.screenshot({ path: path.join(evidence, 'confirm.png'), fullPage: true });
       await page.locator('form[data-form="cafeModal"] button[type="submit"]').click();
-      await inbox.getByText(/已处理 2 项 · 失败 1 项|2 processed · 1 failed/).waitFor({ timeout: 20000 });
+      await inbox.getByText(/已处理 3 项 · 失败 1 项|3 processed · 1 failed/).waitFor({ timeout: 20000 });
       assert.deepEqual(
         posts.map((p) => p.path),
         [
@@ -235,14 +314,26 @@ test(
       );
       assert.match(await inbox.innerText(), /Synthetic source failure/);
       await page.screenshot({ path: path.join(evidence, 'partial-result.png'), fullPage: true });
+      const popup = () => page.locator('[data-pop="chat.modal"]');
+      await popup().locator('[data-act="close"][data-popup="chat.modal"]').last().click();
+      hideFailed = true;
+      await inbox.locator('[data-act="set"][data-path="cs.ib.time"][data-v="today"]').click();
       await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-retry="true"]').click();
+      assert.match(await page.locator('form[data-form="cafeModal"]').innerText(), /Taste proposal/);
       await page.locator('form[data-form="cafeModal"] button[type="submit"]').click();
       await inbox.getByText(/已处理 1 项 · 失败 0 项|1 processed · 0 failed/).waitFor({ timeout: 20000 });
+      await popup()
+        .getByText(/已处理 1 项 · 失败 0 项|1 processed · 0 failed/)
+        .waitFor();
+      await popup().locator('[data-act="close"][data-popup="chat.modal"]').last().click();
       await page.waitForFunction(
         () => document.querySelector('.cafe-inbox [data-act="cafeIbBulkPick"]')?.disabled === false,
       );
       assert.equal(posts.length, 4);
       assert.equal(posts[3].path, '/api/taste-proposals/taste/reject');
+      await inbox.locator('[data-act="cafeIbUndo"]').click();
+      await inbox.getByText('Second fixture mention').waitFor();
+      assert.equal(posts[4].path, '/api/concierge/work/mentions/undo');
       await page.screenshot({ path: path.join(evidence, 'finished-desktop.png'), fullPage: true });
       items.push({
         ...items[0],
@@ -289,11 +380,12 @@ test(
       const subpageText = await inbox.innerText();
       assert.ok(subpageText.search(/审批记录|Approval records/) < subpageText.search(/已处理 1 项|1 processed/));
       await page.screenshot({ path: path.join(evidence, 'approval-records-result.png'), fullPage: true });
-      assert.equal(posts.length, 5);
-      assert.deepEqual(posts[4], {
+      assert.equal(posts.length, 6);
+      assert.deepEqual(posts[5], {
         path: '/api/taste-proposals/taste-approved/approve',
         body: { decisionDigest: 'displayed-digest' },
       });
+      await popup().locator('[data-act="close"][data-popup="chat.modal"]').last().click();
       await inbox.locator('[data-act="set"][data-path="cs.ib.view"][data-v="main"]').click();
       const layouts = [];
       for (const width of [390, 1440]) {
@@ -317,7 +409,52 @@ test(
         await page.screenshot({ path: path.join(evidence, `finished-${width}.png`), fullPage: true });
       }
       await writeFile(path.join(evidence, 'after.html'), await page.content());
+      await context.close();
+      legacyMode = true;
+      states.set('taste-legacy', 'pending');
+      items.push({
+        ...items[0],
+        proposalId: 'taste-legacy',
+        summary: 'Legacy theme proposal',
+        navigation: {
+          ...items[0].navigation,
+          approvalCardRef: { threadId: CURRENT_THREAD, messageId: 'taste-legacy-mid' },
+        },
+      });
+      const legacyContext = await browser.newContext({
+        viewport: { width: 390, height: 1000 },
+        serviceWorkers: 'block',
+      });
+      await legacyContext.route('**/*', routeRequests);
+      page = await legacyContext.newPage();
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#stream').waitFor();
+      await page.locator('[data-entry="inbox"]').first().click();
+      const legacyInbox = page.locator('.cafe-inbox');
+      await legacyInbox.locator('[data-act="menu"]').first().click();
+      await page.getByText(/^(审批记录|Approval records)$/).click();
+      await legacyInbox.getByRole('checkbox').waitFor();
+      await legacyInbox.getByRole('checkbox').click();
+      assert.equal(await legacyInbox.locator('[aria-checked="true"]').count(), 1);
+      const beforeLegacy = posts.length;
+      await legacyInbox.locator('[data-act="cafeIbBatch"][data-res="reject"]').click();
+      await page.locator('form[data-form="cafeModal"]').waitFor();
+      assert.equal(posts.length, beforeLegacy);
+      assert.match(await page.locator('form[data-form="cafeModal"]').innerText(), /Legacy theme proposal/);
+      await page.locator('form[data-form="cafeModal"] button[type="submit"]').click();
+      await popup().getByText('Synthetic legacy failure').waitFor();
+      await page.screenshot({ path: path.join(evidence, 'legacy-result.png'), fullPage: true });
+      await popup().locator('[data-act="modal"][data-retry="true"]').click();
+      await page.locator('form[data-form="cafeModal"] button[type="submit"]').click();
+      await popup()
+        .getByText(/已处理 1 项 · 失败 0 项|1 processed · 0 failed/)
+        .waitFor();
+      assert.equal(posts.length, beforeLegacy + 2);
+      assert.equal(posts.at(-1).path, '/api/taste-proposals/taste-legacy/reject');
+      await legacyContext.close();
       assert.deepEqual(errors, []);
+      assert.ok(requests.filter((r) => r.path === '/api/approval-hub/pending').length >= 6);
       await writeFile(
         path.join(evidence, 'receipt.json'),
         JSON.stringify(
@@ -333,14 +470,18 @@ test(
               busySelectionFrozen: true,
               receiptBelowHeading: true,
             },
-            source: 'real Next default theme, controlled authenticated HTTP fixtures; no production API',
+            groupedMentions: 2,
+            undoRestored: 2,
+            offPageRetry: true,
+            legacyConfirmationAndResult: true,
+            freshHubReads: requests.filter((r) => r.path === '/api/approval-hub/pending').length,
+            source: 'real Next default and controlled imported legacy-layout fixture; no production API',
           },
           null,
           2,
         ) + '\n',
       );
       console.log(JSON.stringify({ status: 'passed', evidence, posts: posts.length, layouts }));
-      await context.close();
     } catch (error) {
       if (page) {
         await writeFile(path.join(evidence, 'failed.html'), await page.content());

@@ -55,7 +55,12 @@ it('decides an inbox approval from another thread through the canonical producer
     pendingReadAvailable: true,
     isLoading: false,
   });
-  vi.mocked(apiFetch).mockResolvedValue(Response.json({ status: 'approved', threadId: 'remote-thread' }));
+  const remoteItems = useApprovalHubStore.getState().items;
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === '/api/approval-hub/pending'
+      ? Response.json({ items: remoteItems, count: remoteItems.length })
+      : Response.json({ status: 'approved', threadId: 'remote-thread' }),
+  );
   try {
     const hook = renderHook(() => useMessageSourceBindings(fixtureData()));
     await act(() =>
@@ -93,7 +98,12 @@ it('rejects a non-inline profile through its native writer while keeping approva
     pendingReadAvailable: true,
     isLoading: false,
   });
-  vi.mocked(apiFetch).mockResolvedValue(Response.json({ proposalId: 'profile-cleanup', status: 'rejected' }));
+  const profileItems = useApprovalHubStore.getState().items;
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === '/api/approval-hub/pending'
+      ? Response.json({ items: profileItems, count: profileItems.length })
+      : Response.json({ proposalId: 'profile-cleanup', status: 'rejected' }),
+  );
   try {
     const hook = renderHook(() => useMessageSourceBindings(fixtureData()));
     await act(async () => {
@@ -105,7 +115,7 @@ it('rejects a non-inline profile through its native writer while keeping approva
         }),
       ).rejects.toThrow();
     });
-    expect(apiFetch).not.toHaveBeenCalled();
+    expect(vi.mocked(apiFetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     await act(() =>
       hook.result.current.action('inboxDecide', {
         id: 'profile-cleanup',

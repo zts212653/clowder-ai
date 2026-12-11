@@ -3683,7 +3683,8 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval('CS.ib.apPick={one:true,two:true};');
       await w.eval("A.cafeIbBatch({res:'accept'})");
       expect(action).not.toHaveBeenCalled();
-      expect(w.eval('VM.cafeInbox().bulk.failed')).toBe(2);
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      expect(w.eval('CS.ib.bulkRunning')).toBe(false);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -3779,6 +3780,24 @@ describe('unmodified runtime and project chat bindings', () => {
       action.mockClear();
       w.document.querySelector('[data-entry="inbox"]')!.click();
       await vi.waitFor(() => expect(w.document.querySelector('[data-act="cafeIbBulkToggle"]')).not.toBeNull());
+      await vi.waitFor(() => expect(w.eval('VM.cafeInbox().main.decide.length')).toBe(2));
+      await vi.waitFor(() =>
+        expect(
+          w.document.querySelector('[data-act="cafeIbDone"][data-proposal="profile-other"][data-res="reject"]'),
+        ).not.toBeNull(),
+      );
+      const secondReject = w.document.querySelector(
+        '[data-act="cafeIbDone"][data-proposal="profile-other"][data-res="reject"]',
+      );
+      secondReject!.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'inboxDecide',
+          expect.objectContaining({ id: 'profile-other', res: 'reject' }),
+          undefined,
+        ),
+      );
+      action.mockClear();
       w.document.querySelector('[data-act="cafeIbBulkToggle"]')!.click();
       await vi.waitFor(() =>
         expect(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.disabled).toBe(false),
@@ -3826,18 +3845,24 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.document.querySelector('form[data-form="cafeModal"]')!.textContent).toContain('画像');
       w.document.querySelector('form[data-form="cafeModal"] button[type="submit"]')!.click();
       await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith('inboxDecide', {
-          id: 'profile',
+        expect(action).toHaveBeenCalledWith(
+          'inboxDecide',
+          expect.objectContaining({
+            id: 'profile',
+            owner: 'owner',
+            res: 'reject',
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+      expect(action).toHaveBeenLastCalledWith(
+        'inboxDecide',
+        expect.objectContaining({
+          id: 'profile-other',
           owner: 'owner',
           res: 'reject',
         }),
       );
-      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
-      expect(action).toHaveBeenLastCalledWith('inboxDecide', {
-        id: 'profile-other',
-        owner: 'owner',
-        res: 'reject',
-      });
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -3879,7 +3904,13 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("CS.ib.apPick={'remote-card':true}; CS.ib.view='approvals'");
       expect(w.eval('VM.cafeInbox().ap.pendingItems[0].ctx.canDecide')).toBe(true);
       await w.eval("A.cafeIbBatch({res:'reject'})");
-      expect(action).toHaveBeenCalledWith('inboxDecide', { id: 'remote', owner: 'owner', res: 'reject' });
+      expect(action).not.toHaveBeenCalled();
+      await w.eval('FORMS.cafeModal()');
+      expect(action).toHaveBeenCalledWith(
+        'inboxDecide',
+        expect.objectContaining({ id: 'remote', owner: 'owner', res: 'reject' }),
+      );
+      expect(w.eval('VM.chatModal().data.isResult')).toBe(true);
       expect(w.eval('CS.ib.apPick')).toEqual({});
       expect(errors).not.toHaveBeenCalled();
     } finally {

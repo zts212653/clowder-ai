@@ -20,7 +20,11 @@ import { createQuoteContextAttachment } from '@/components/chat-context-referenc
 import { workspaceFileSourceFromUrl } from '@/components/content-review/file-source';
 import { recoveryPending } from '@/components/managed-job/recovery-projection';
 import { isPersonDetail, type PersonDetail } from '@/components/memory/page/people-types';
-import { isApprovalItemBatchDecidable, isApprovalItemBatchRejectable } from '@/lib/approval-features';
+import {
+  isApprovalItemBatchDecidable,
+  isApprovalItemBatchRejectable,
+  matchesApprovalSnapshot,
+} from '@/lib/approval-features';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { useChatStore } from '@/stores/chatStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
@@ -500,13 +504,17 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
       const identity = apiSessionIdentity.getSnapshot();
       if (identity.ownerUserId !== args.owner || (args.res !== 'accept' && args.res !== 'reject'))
         throw new Error('请重新读取提议');
-      await useApprovalHubStore.getState().ensurePending(args.owner);
+      await useApprovalHubStore.getState().fetchPending();
       const store = useApprovalHubStore.getState(),
         item = store.items.find((item) => item.proposalId === args.id);
       if (
         apiSessionIdentity.getSnapshot() !== identity ||
+        !store.pendingReadAvailable ||
+        store.isLoading ||
+        store.pendingOwnerUserId !== args.owner ||
         !item ||
         item.ownerUserId !== args.owner ||
+        (args.expectedApproval !== undefined && !matchesApprovalSnapshot(item, args.expectedApproval)) ||
         !(args.res === 'accept' ? isApprovalItemBatchDecidable(item) : isApprovalItemBatchRejectable(item))
       )
         throw new Error('请重新读取提议');

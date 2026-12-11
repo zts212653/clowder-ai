@@ -1499,6 +1499,8 @@ pdl:
               res: reject
           args:
             id: id
+            decision: decisionRef
+            proposal: proposalId
           need: canReject
         - id: ib.accept
           scope: row
@@ -1512,6 +1514,8 @@ pdl:
               res: accept
           args:
             id: id
+            decision: decisionRef
+            proposal: proposalId
           need: canDecide
         - id: ib.readback
           scope: row
@@ -18880,17 +18884,65 @@ pdl:
             - type: kv
               from: "@fields"
     modal.ibBulk:
-      title: t:inbox.bulk.confirmTitle
-      submitLabel: t:common.confirm
+      title:
+        of: $.stage
+        map:
+          result: t:inbox.bulk.resultTitle
+          _: t:inbox.bulk.confirmTitle
+      wide: true
+      help: $.summary
+      submitLabel:
+        of: $.approving
+        map:
+          "true": t:inbox.bulk.approve
+          _: t:inbox.bulk.clear
       blocks:
         - type: text
-          text: $.summary
-        - type: text
           text: t:inbox.bulk.confirmApprove
-          when: $.approving
+          when: ["!$.isResult", $.approving]
         - type: text
           text: t:inbox.bulk.confirmReject
-          when: "!$.approving"
+          when: ["!$.isResult", "!$.approving"]
+        - type: list
+          id: ib-bulk-items
+          when: "!$.isResult"
+          from: $.items
+          item:
+            title: "@title"
+            sub: "@sub"
+          row: inbox.item
+        - type: status
+          text: $.resultSummary
+          when: $.isResult
+        - type: status
+          tone: warn
+          text: $.refreshError
+          when: [$.isResult, $.refreshError]
+        - type: list
+          id: ib-bulk-modal-failures
+          when: [$.isResult, $.failed]
+          from: $.failures
+          item:
+            title: "@title"
+            sub: "@error"
+          row: inbox.item
+        - type: toolbar
+          id: ib-bulk-modal-actions
+          when: $.isResult
+          items:
+            - type: button
+              label: t:inbox.bulk.retry
+              act: modal
+              args:
+                v: ibBulk
+                retry: true
+              when: $.failed
+              disabled: $.retryDisabled
+            - type: button
+              label: t:common.close
+              act: close
+              args:
+                popup: chat.modal
     modal.classify:
       title: t:classify.dialog.title
       wide: true

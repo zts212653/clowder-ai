@@ -44,9 +44,14 @@ function inbox() {
     remove(`approval:${args.id}`);
     return true;
   });
-  const post = vi.fn(async () => {
-    remove('mention:one');
-    return { undoId: 'undo' };
+  const post = vi.fn(async (_path: string, _params: unknown, body: { requests?: { messageId: string }[] }) => {
+    for (const ref of body.requests ?? [])
+      remove(ref.messageId === 'mention' ? 'mention:one' : `mention:${ref.messageId}`);
+    return { undoId: 'undo', handled: body.requests?.length ?? 0 };
+  });
+  const modal = vi.fn((data: unknown) => {
+    app.context.__modal = data;
+    app.read('MODAL_INIT.ibBulk(__modal)');
   });
   const get = vi.fn(async (path: string, params?: { mentionPeriod?: string }) => {
     if (path.endsWith('/decisions'))
@@ -82,17 +87,20 @@ function inbox() {
   runInContext(readFileSync('public/pdl-app/inbox-bulk.js', 'utf8'), app.context);
   runInContext(readFileSync('public/pdl-app/inbox.js', 'utf8'), app.context);
   app.read('bindInbox()');
+  app.context.__openModal = modal;
+  app.read('A.modal=__openModal');
   return {
     ...app,
     action,
     post,
     get,
     events,
+    modal,
     remove,
     load: () => app.read("A.refresh({k:'ib-approvals'})") as Promise<unknown>,
     vm: () => app.read('VM.cafeInbox()'),
-    confirm(res = 'reject') {
-      app.context.__modal = { res };
+    confirm(res = 'reject', retry = false) {
+      app.context.__modal = { res, retry };
       app.read('MODAL_INIT.ibBulk(__modal)');
       return app.read('MODALS.ibBulk(__modal)');
     },
@@ -104,12 +112,145 @@ function inbox() {
       rows = rows.map((r) => (r.decisionRef === 'approval:profile' ? { ...r, summary: 'Revised profile' } : r));
     },
     addOriginOnly: () => rows.push(approval('runtime-only', 'F306', false)),
+    shareMessage: () =>
+      rows.forEach((r) => {
+        if ('approval' in r) r.approval.navigation.approvalCardRef.messageId = 'shared';
+      }),
+    addMention: () =>
+      rows.push({
+        decisionRef: 'mention:two',
+        summary: 'Second mention',
+        userMention: {
+          threadId: 'other',
+          messageId: 'two',
+          expectedRevision: 9,
+          content: 'Second content',
+          timestamp: now,
+        },
+      }),
+    async filter(key: string, value: unknown) {
+      app.context.__key = key;
+      app.context.__value = value;
+      await app.read("CS.ib[__key]=__value; SET_AFTER['cs.ib.'+__key](__value)");
+    },
     navigate(view: string) {
       app.context.__view = view;
       app.read("CS.ib.view=__view; if (SET_AFTER['cs.ib.view']) SET_AFTER['cs.ib.view'](__view)");
     },
   };
 }
+
+it('rejects the second proposal on a shared original message by its own coordinate', async () => {
+  const app = inbox();
+  app.shareMessage();
+  await app.load();
+  const second = app.vm().main.decide[1];
+  app.context.__done = {
+    ...second.ctx,
+    decision: second.ctx.decisionRef,
+    proposal: second.ctx.proposalId,
+    res: 'reject',
+  };
+  await app.read('A.cafeIbDone(__done)');
+  expect(app.action.mock.calls.map(([, args]) => args.id)).toEqual(['profile']);
+});
+
+it('blocks an ambiguous legacy message-only single-card decision', async () => {
+  const app = inbox();
+  app.shareMessage();
+  await app.load();
+  await expect(app.read("A.cafeIbDone({id:'shared',res:'reject'})")).resolves.toBe(false);
+  expect(app.action).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['time', 'today'],
+  ['page', 2],
+])('invalidates the selection and frozen confirmation on %s change', async (key, value) => {
+  const app = inbox();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"all"})');
+  const confirmation = app.confirm();
+  await app.filter(String(key), value);
+  expect(app.read('CS.ib.apPick')).toEqual({});
+  await expect(confirmation.submit()).rejects.toThrow();
+  expect(app.action).not.toHaveBeenCalled();
+  expect(app.post).not.toHaveBeenCalled();
+});
+
+it('shows the frozen item identity, content and digest before bulk approval', async () => {
+  const app = inbox();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"taste"})');
+  const view = app.confirm('accept');
+  expect(JSON.stringify(view.vm)).toContain('F221 proposal');
+  expect(JSON.stringify(view.vm)).toContain('taste');
+  expect(JSON.stringify(view.vm)).toContain('displayed-digest');
+  expect(app.action).not.toHaveBeenCalled();
+});
+
+it('handles selected mentions together so a single undo receipt covers every request', async () => {
+  const app = inbox();
+  app.addMention();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"mention"})');
+  await app.confirm().submit();
+  expect(app.post).toHaveBeenCalledTimes(1);
+  expect(app.post.mock.calls[0][2].requests).toEqual([
+    { threadId: 'source', messageId: 'mention', expectedRevision: 7 },
+    { threadId: 'other', messageId: 'two', expectedRevision: 9 },
+  ]);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 2, failed: 0 });
+});
+
+it('continues after post-write refresh failure and never replays the consumed confirmation', async () => {
+  const app = inbox();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"old"})');
+  const action = app.action.getMockImplementation()!;
+  app.action.mockImplementationOnce(async (...args) => {
+    const result = await action(...args);
+    app.context.chatDataRender = () => {
+      throw new Error('Refresh failed');
+    };
+    return result;
+  });
+  const confirmation = app.confirm();
+  await confirmation.submit();
+  expect(app.action.mock.calls.map(([, args]) => args.id)).toEqual(['taste', 'profile']);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 2, failed: 0 });
+  await expect(confirmation.submit()).resolves.toBe(false);
+  expect(app.action).toHaveBeenCalledTimes(2);
+});
+
+it('retries the frozen failed item after it leaves the current page', async () => {
+  const app = inbox();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"taste"})');
+  app.action.mockRejectedValueOnce(new Error('Producer failed'));
+  await app.confirm().submit();
+  app.remove('approval:taste');
+  await app.load();
+  const retry = app.confirm('reject', true);
+  expect(retry.submitDisabled).toBe(false);
+  await retry.submit();
+  expect(app.action.mock.calls.map(([, args]) => args.id)).toEqual(['taste', 'taste']);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 1, failed: 0 });
+});
+
+it('keeps imported-theme message selections visibly checked and confirms before writing', async () => {
+  const app = inbox();
+  await app.load();
+  app.navigate('approvals');
+  app.read("CS.ib.apPick={'taste-mid':true}");
+  expect(app.vm().ap.pendingItems[0].picked).toBe(true);
+  await app.read("A.cafeIbBatch({res:'reject'})");
+  expect(app.action).not.toHaveBeenCalled();
+  expect(app.modal).toHaveBeenCalledOnce();
+  await app.read('MODALS.ibBulk(__modal).submit()');
+  expect(app.action.mock.calls.map(([, args]) => args.id)).toEqual(['taste']);
+  expect(app.read('MODALS.ibBulk(__modal).vm.isResult')).toBe(true);
+});
 
 it('selects the current page by type or age without making a decision', async () => {
   const app = inbox();
@@ -156,12 +297,15 @@ it('disables bulk approval for profile/mention selections but forwards the displ
   expect(app.confirm('accept').submitDisabled).toBe(true);
   app.read('A.cafeIbBulkPick({kind:"taste"})');
   await app.confirm('accept').submit();
-  expect(app.action).toHaveBeenCalledWith('inboxDecide', {
-    id: 'taste',
-    owner: 'owner',
-    res: 'accept',
-    displayedDigest: 'displayed-digest',
-  });
+  expect(app.action).toHaveBeenCalledWith(
+    'inboxDecide',
+    expect.objectContaining({
+      id: 'taste',
+      owner: 'owner',
+      res: 'accept',
+      displayedDigest: 'displayed-digest',
+    }),
+  );
 });
 
 it('withdraws a pending confirmation after a session change without issuing any writes', async () => {
