@@ -262,21 +262,29 @@ const SDDL_TRUSTEE_SIDS = new Map<string, string>([
 ]);
 const SDDL_ACE = /\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)/g;
 
-type SavedDaclVerdict = { readonly private: true; readonly allowSids: readonly string[] } | { readonly private: false };
+export type SavedDaclVerdict =
+  | { readonly private: true; readonly allowSids: readonly string[] }
+  | { readonly private: false };
 
 /**
  * Parse the SDDL that `icacls /save` writes. Owner is deliberately absent from that format
  * (Microsoft documents that SACLs, owner and integrity labels are not saved), so callers must
  * already know the owner for the directory's current stat identity.
+ *
+ * A saved line also carries the SACL after the DACL (`D:...S:AI(ML;...;;;ME)`). An integrity
+ * label is not a DACL grant; scanning past `S:` used to classify every hardened directory as
+ * ambiguous and fall back to a cold PowerShell, so only the `D:` section is parsed.
  */
-function parseSavedWin32Dacl(text: string, currentUserSid: string): SavedDaclVerdict | undefined {
+export function parseSavedWin32Dacl(text: string, currentUserSid: string): SavedDaclVerdict | undefined {
   const line = text
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .find((candidate) => candidate.startsWith('D:'));
   if (!line) return undefined;
+  const saclAt = line.indexOf('S:', 2);
+  const dacl = saclAt === -1 ? line : line.slice(0, saclAt);
   const allowSids: string[] = [];
-  for (const match of line.matchAll(SDDL_ACE)) {
+  for (const match of dacl.matchAll(SDDL_ACE)) {
     const type = match[1];
     const trustee = match[6] ?? '';
     if (type === 'D') return { private: false };

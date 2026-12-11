@@ -29,6 +29,7 @@ import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
+  createWindowsDiscoveryHost,
   isPrivateDirectorySecureAsync,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
@@ -109,6 +110,12 @@ type LaunchScope = {
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
+  /**
+   * A read-only discovery probe (`detect`). On Windows it skips the surrogate provider host and
+   * its PowerShell Job ownership handshake, which cost seconds per probe; the verified executable
+   * still runs in the private home with the constrained environment and is reaped on terminate.
+   */
+  discovery?: boolean;
 };
 
 function refuse(reason: string): never {
@@ -628,7 +635,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       host = hostScope
         ? await hostScope.take()
         : windows
-          ? await prepareWindowsProviderHost()
+          ? scope.discovery
+            ? createWindowsDiscoveryHost()
+            : await prepareWindowsProviderHost()
           : createUnixProviderHost();
       if (windows && host.job) preparedHelper?.bindWindowsJob?.(host.job);
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);

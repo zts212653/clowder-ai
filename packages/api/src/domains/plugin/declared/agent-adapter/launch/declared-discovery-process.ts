@@ -55,6 +55,9 @@ export async function declaredDiscoveryProcess(input: {
     model: input.model,
     activation: input.lifetime,
     assertCurrent: input.assertCurrent,
+    // A version probe needs the real command, not the durable provider-tree owner: the latter's
+    // cold Windows handshake alone can exceed the detection budget. Catalog stays on the full host.
+    discovery: input.action === 'detect',
     async prepareHelperInput({ nativePathEnvironment, catalogEnvironment }, _runHome, _profileHome, signal) {
       const nativeEnvironment = await readAgentDirectoryEnvironment(
         nativePathEnvironment ?? [],

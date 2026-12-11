@@ -1495,6 +1495,42 @@ test('declared detect excludes ambient runtime options and observes caller abort
 });
 
 test(
+  'cold concurrent detect probes converge inside the detection budget',
+  { timeout: 30_000 },
+  async (t) => {
+    const plans = [1, 2, 3].map((index) =>
+      agentAdapterLaunchPlanSchema.parse({
+        ...node,
+        id: `fixture-cold-detect-${index}`,
+        action: 'detect',
+        cwd: 'privateHome',
+        args: ['-p', JSON.stringify(`ready-${index}`)],
+      }),
+    );
+    const detect = (plan: (typeof plans)[number]) =>
+      declaredDiscoveryProcess({
+        action: 'detect',
+        plans: [plan],
+        signal: t.signal,
+        lifetime: t.signal,
+        async assertCurrent() {},
+        async run({ requestId, planId }, { openProcess }) {
+          assert.ok(openProcess);
+          const child = await openProcess({ hostSessionId: requestId, planId }, t.signal);
+          await child.endInput();
+          const [stdout, [exit]] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
+          assert.deepEqual(exit, { code: 0, signal: null });
+          return Buffer.concat(stdout).toString().trim();
+        },
+      });
+    const started = performance.now();
+    const detected = await Promise.all(plans.map((plan) => detect(plan)));
+    const elapsed = performance.now() - started;
+    assert.deepEqual(detected, ['ready-1', 'ready-2', 'ready-3']);
+    assert.ok(elapsed <= 4_500, `cold concurrent detection took ${Math.round(elapsed)}ms`);
+  },
+);
+test(
   'a retired Windows diagnostic launch clears its unlinked Job owner record',
   { skip: process.platform !== 'win32', timeout: 45_000 },
   async (t) => {
