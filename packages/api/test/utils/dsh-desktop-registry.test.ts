@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDshDesktopInstallLocation, parseDshDesktopRegistryKeys } from '../../src/utils/dsh-desktop-launch.js';
+import {
+  parseDshDesktopInstallLocation,
+  parseDshDesktopRegExport,
+  parseDshDesktopRegistryKeys,
+} from '../../src/utils/dsh-desktop-launch.js';
 
 const hkcuHit = [
   'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{DSH-HKCU}',
@@ -59,4 +63,32 @@ test('reg.exe parsing preserves InstallLocation paths with spaces', () => {
     undefined,
   );
   assert.equal(parseDshDesktopInstallLocation(''), undefined);
+});
+
+test('reg.exe export parsing decodes Unicode REG_SZ and multiline hex(2) REG_EXPAND_SZ paths', () => {
+  const unicodeRegSz = [
+    '\uFEFFWindows Registry Editor Version 5.00',
+    '',
+    '[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{DSH-CN}]',
+    '"DisplayName"="DeepSeek Harness"',
+    '"InstallLocation"="C:\\\\程序\\\\DeepSeek Harness"',
+  ].join('\r\n');
+  assert.equal(parseDshDesktopRegExport(unicodeRegSz), 'C:\\程序\\DeepSeek Harness');
+
+  const pathBytes = Buffer.from('D:\\软件\\DeepSeek Harness\0', 'utf16le');
+  const hexBytes = Array.from(pathBytes, (b) => b.toString(16).padStart(2, '0'));
+  const midpoint = Math.floor(hexBytes.length / 2);
+  const expandReg = [
+    'Windows Registry Editor Version 5.00',
+    '',
+    '[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{DSH-EXPAND}]',
+    `"InstallLocation"=hex(2):${hexBytes.slice(0, midpoint).join(',')},\\`,
+    `  ${hexBytes.slice(midpoint).join(',')}`,
+  ].join('\r\n');
+  assert.equal(parseDshDesktopRegExport(expandReg), 'D:\\软件\\DeepSeek Harness');
+  assert.equal(
+    parseDshDesktopRegExport('Windows Registry Editor Version 5.00\r\n"DisplayName"="DeepSeek Harness"'),
+    undefined,
+  );
+  assert.equal(parseDshDesktopRegExport(''), undefined);
 });

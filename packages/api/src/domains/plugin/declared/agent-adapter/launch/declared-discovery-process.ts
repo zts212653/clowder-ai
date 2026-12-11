@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
@@ -26,14 +27,13 @@ export async function declaredDiscoveryProcess(input: {
   if (input.action === 'detect') {
     resolvedLaunch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot).catch(() => undefined);
     if (!resolvedLaunch) return { status: 'not-installed' };
-  } else {
-    resolvedLaunch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot);
   }
-  const requestId = plan.id;
+  const requestId = randomUUID();
   const openProcess = createDeclaredReadonlyProcess({
     action: input.action,
     plan,
     packageRoot: input.packageRoot,
+    workspace: input.cwd,
     command: input.command,
     model: input.model,
     launch: resolvedLaunch,

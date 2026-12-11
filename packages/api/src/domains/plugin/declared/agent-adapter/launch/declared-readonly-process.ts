@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,7 +21,16 @@ export const DECLARED_DISCOVERY_OUTPUT_LIMITS = {
 
 const OUTPUT_LIMIT_BYTES: Record<DeclaredDiscoveryAction, number> = DECLARED_DISCOVERY_OUTPUT_LIMITS;
 
-const SYSTEM_ENV_KEYS = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec', 'LANG', 'LC_ALL'] as const;
+const SYSTEM_ENV_KEYS = [
+  'PATH',
+  'PATHEXT',
+  'SystemRoot',
+  'SystemDrive',
+  'WINDIR',
+  'ComSpec',
+  'LANG',
+  'LC_ALL',
+] as const;
 const CONTROL_ENV =
   /^(?:AGENT_ADAPTER_|CAT_CAFE_|NODE_|NPM_|LD_|DYLD_|PYTHON|GIT_|BASH_|PSMODULEPATH$|PATH$|PATHEXT$|SYSTEMROOT$|WINDIR$|COMSPEC$|HOME$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|XDG_|TEMP$|TMP$|TMPDIR$|PWD$|INIT_CWD$)/i;
 
@@ -36,6 +46,7 @@ export type DeclaredReadonlyProcessScope = {
   action: DeclaredDiscoveryAction;
   plan: AgentAdapterLaunchPlan;
   packageRoot?: string;
+  workspace?: string;
   command?: string;
   model?: string;
   launch?: DeclaredReadonlyLaunch;
@@ -63,10 +74,50 @@ function refuse(reason: string): never {
   throw new HostProviderLaunchRejected(reason);
 }
 
-/** One neutral directory per API process for stateless path probes. */
+/** One neutral directory per API process for stateless path probes, self-healing if removed. */
 let pathDiscoveryDirectory: Promise<string> | undefined;
-function neutralDiscoveryDirectory() {
-  return (pathDiscoveryDirectory ??= realpath(tmpdir()).then((root) => mkdtemp(join(root, 'clowder-disc-'))));
+const neutralDirectories = new Set<string>();
+let exitHookRegistered = false;
+
+function registerNeutralDirectoryCleanup() {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.once('exit', () => {
+    for (const dir of neutralDirectories) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup on process exit.
+      }
+    }
+  });
+}
+
+export async function neutralDiscoveryDirectory(): Promise<string> {
+  const existing = pathDiscoveryDirectory;
+  if (existing) {
+    try {
+      const dir = await existing;
+      const info = await stat(dir);
+      if (info.isDirectory()) return dir;
+    } catch {
+      // Stale or externally removed temporary directory; recreate below.
+    }
+    if (pathDiscoveryDirectory === existing) pathDiscoveryDirectory = undefined;
+  }
+  const creating = realpath(tmpdir())
+    .then((root) => mkdtemp(join(root, 'clowder-disc-')))
+    .then((dir) => {
+      neutralDirectories.add(dir);
+      registerNeutralDirectoryCleanup();
+      return dir;
+    })
+    .catch((error) => {
+      if (pathDiscoveryDirectory === creating) pathDiscoveryDirectory = undefined;
+      throw error;
+    });
+  pathDiscoveryDirectory = creating;
+  return creating;
 }
 
 async function freshDiscoveryDirectory() {
@@ -75,7 +126,7 @@ async function freshDiscoveryDirectory() {
 
 function discoveryEnvironment(
   overrides: Readonly<Record<string, string>> | undefined,
-  cwd: string,
+  homeDir: string,
   inputFile?: string,
 ) {
   const env: NodeJS.ProcessEnv = {};
@@ -89,11 +140,16 @@ function discoveryEnvironment(
   }
   Object.assign(env, {
     GIT_TERMINAL_PROMPT: '0',
-    HOME: cwd,
-    USERPROFILE: cwd,
-    TEMP: cwd,
-    TMP: cwd,
-    TMPDIR: cwd,
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    APPDATA: homeDir,
+    LOCALAPPDATA: homeDir,
+    XDG_CONFIG_HOME: homeDir,
+    XDG_DATA_HOME: homeDir,
+    XDG_CACHE_HOME: homeDir,
+    TEMP: homeDir,
+    TMP: homeDir,
+    TMPDIR: homeDir,
     ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
   });
   return env;
@@ -208,7 +264,12 @@ export async function resolveDeclaredReadonlyLaunch(
   model: string | undefined,
   packageRoot?: string,
 ): Promise<DeclaredReadonlyLaunch> {
-  if (plan.cwd !== 'privateHome') refuse('Agent discovery plan requires a neutral private home');
+  if (plan.action === 'detect' && plan.cwd !== 'privateHome') {
+    refuse('Agent discovery plan requires a neutral private home');
+  }
+  if (plan.cwd !== 'privateHome' && plan.cwd !== 'workspace') {
+    refuse('Agent discovery plan requires an admitted working directory');
+  }
   const resolved = await verifyPlanExecutable(plan.executable, packageRoot);
   if (!resolved) refuse('Agent discovery executable is unavailable');
   return {
@@ -242,7 +303,13 @@ export function createDeclaredReadonlyProcess(
     const launch = scope.launch ?? (await resolveDeclaredReadonlyLaunch(scope.plan, scope.model, scope.packageRoot));
     const nativeInput = scope.plan.executable.source === 'packageNode' ? scope.plan.executable.nativeInput : undefined;
     const packageNode = scope.plan.executable.source === 'packageNode';
+    const useWorkspaceCwd = scope.action === 'catalog' && scope.plan.cwd === 'workspace';
+    if (useWorkspaceCwd && (!scope.workspace || !isAbsolute(scope.workspace))) {
+      refuse('Agent discovery workspace is unavailable');
+    }
     const directory = packageNode ? await freshDiscoveryDirectory() : await neutralDiscoveryDirectory();
+    const spawnCwd = useWorkspaceCwd ? scope.workspace! : directory;
+    const inputWorkspace = scope.action === 'catalog' && scope.workspace ? scope.workspace : directory;
     const inputFile = packageNode ? join(directory, 'input.json') : undefined;
     const helper = packageNode
       ? await resolveNativeHelper(nativeInput, scope.command).catch(async (error) => {
@@ -263,7 +330,7 @@ export function createDeclaredReadonlyProcess(
             command: helper?.command,
             args: helper?.args ?? [],
             model: scope.model,
-            workspace: directory,
+            workspace: inputWorkspace,
             profileHome: directory,
             runHome: directory,
           }),
@@ -276,7 +343,7 @@ export function createDeclaredReadonlyProcess(
         {
           command: launch.command,
           args: launch.args,
-          cwd: directory,
+          cwd: spawnCwd,
           env: discoveryEnvironment(scope.plan.env, directory, inputFile),
           maxOutputBytes: OUTPUT_LIMIT_BYTES[scope.action],
           cleanup: packageNode ? () => rm(directory, { recursive: true, force: true }) : undefined,
@@ -295,7 +362,7 @@ export function createDeclaredReadonlyProcess(
  * re-verified here because the declared probe is package content, not a Host shell.
  */
 export async function captureDeclaredReadonlyOutput(
-  target: { command: string; args: readonly string[] },
+  target: { command: string; args: readonly string[]; cwd?: string },
   signal: AbortSignal,
 ) {
   const resolved = await verifyPlanExecutable(
@@ -304,13 +371,13 @@ export async function captureDeclaredReadonlyOutput(
     isAbsolute(target.command) ? target.command : undefined,
   );
   if (!resolved) refuse('Agent discovery executable is unavailable');
-  const directory = await neutralDiscoveryDirectory();
-  const env = discoveryEnvironment(undefined, directory);
+  const neutralDir = await neutralDiscoveryDirectory();
+  const env = discoveryEnvironment(undefined, neutralDir);
   const process = await startReadonlyChild(
     {
       command: resolved.executable.path,
       args: [...(resolved.script ? [resolved.script.path] : []), ...target.args],
-      cwd: directory,
+      cwd: target.cwd ?? neutralDir,
       env,
       maxOutputBytes: OUTPUT_LIMIT_BYTES.catalog,
     },

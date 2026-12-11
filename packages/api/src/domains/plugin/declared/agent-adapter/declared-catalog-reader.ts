@@ -28,8 +28,8 @@ export function boundCatalogProbe(pluginId: string, entry: AgentAdapterEntry) {
   if (isDeepStrictEqual(signed, entry.catalogProbe)) return entry.catalogProbe;
 }
 
-async function captureCatalogStdout({ command, args }: CatalogProcess, signal: AbortSignal) {
-  return captureDeclaredReadonlyOutput({ command, args }, signal);
+async function captureCatalogStdout({ command, cwd, args }: CatalogProcess, signal: AbortSignal) {
+  return captureDeclaredReadonlyOutput({ command, cwd, args }, signal);
 }
 
 function record(value: unknown): Record<string, unknown> {

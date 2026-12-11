@@ -63,9 +63,10 @@ export function buildQuickStartTeam(
         runtime.installed &&
         runtime.requiresSetup !== true &&
         runtime.readiness?.status !== 'login_required' &&
-        runtime.readiness?.status !== 'not_installed' &&
-        runtime.discoveryStatus !== 'adapter_missing' &&
-        runtime.discoveryStatus !== 'not_installed';
+        (runtime.requiresSetup === false ||
+          !!runtime.configurationMode ||
+          runtime.readiness?.status === 'configured' ||
+          runtime.discoveryStatus === 'configured');
       return {
         ...runtime,
         accounts,
