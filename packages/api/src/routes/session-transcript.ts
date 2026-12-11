@@ -102,7 +102,15 @@ export async function sessionTranscriptRoutes(
           return session ? resolveInvocationSummary(summary, session, userId) : summary;
         }),
       );
-      return { ...page, invocations };
+      const pinned = page.pinned?.length
+        ? await Promise.all(
+            page.pinned.map(async (summary) => {
+              const session = byId.get(summary.sessionId);
+              return session ? resolveInvocationSummary(summary, session, userId) : summary;
+            }),
+          )
+        : undefined;
+      return { ...page, invocations, ...(pinned?.length ? { pinned } : {}) };
     },
     readInvocationEvents,
     createReadObserver: diagnostics.beginRead,

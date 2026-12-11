@@ -412,11 +412,30 @@ test('a cached sealed session list still preserves pinned running runs on warm r
   const cold = await reader.list([sealed], 2);
   assert.deepEqual(
     cold.invocations.map((r) => r.invocationId),
-    ['running-old', 'done-new'],
+    ['done-new', 'done-mid'],
+  );
+  assert.deepEqual(
+    (cold.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
   );
   const warm = await reader.list([sealed], 2);
   assert.deepEqual(
     warm.invocations.map((r) => r.invocationId),
-    ['running-old', 'done-new'],
+    ['done-new', 'done-mid'],
   );
+  assert.deepEqual(
+    (warm.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
+  const firstPage = await reader.list([sealed], 1);
+  assert.deepEqual(
+    firstPage.invocations.map((r) => r.invocationId),
+    ['done-new'],
+  );
+  assert.deepEqual(
+    (firstPage.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
+  assert.ok(firstPage.nextCursor);
+  assert.equal(JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString('utf8'))[1], 'done-new');
 });

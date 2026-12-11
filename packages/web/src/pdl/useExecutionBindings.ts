@@ -29,6 +29,20 @@ interface EventSlice {
   eventSlice: string;
   nextCharOffset?: number;
 }
+function mergeInvocationRuns(
+  first: readonly InvocationTrajectorySummary[] | undefined,
+  second: readonly InvocationTrajectorySummary[] | undefined,
+): InvocationTrajectorySummary[] {
+  const seen = new Set<string>();
+  const merged: InvocationTrajectorySummary[] = [];
+  for (const run of [...(first ?? []), ...(second ?? [])]) {
+    const key = `${run.sessionId}\u0000${run.invocationId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(run);
+  }
+  return merged;
+}
 export function useExecutionBindings(
   data: ChatData,
   state: { tjMode: string; execQ?: string },
@@ -96,14 +110,21 @@ export function useExecutionBindings(
           }
         },
       );
-      await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
-        prefix + '/invocations?limit=20',
-        { signal: abort.signal },
-      ).then(
-        ({ invocations, nextCursor }) => {
+      await request<{
+        invocations: InvocationTrajectorySummary[];
+        pinned?: InvocationTrajectorySummary[];
+        nextCursor?: string;
+      }>(prefix + '/invocations?limit=20', { signal: abort.signal }).then(
+        ({ invocations, pinned, nextCursor }) => {
           invocationsSettled = true;
           if (!abort.signal.aborted)
-            setRead((current) => ({ ...current, threadId, load: '', runs: invocations, nextCursor }));
+            setRead((current) => ({
+              ...current,
+              threadId,
+              load: '',
+              runs: mergeInvocationRuns(pinned, invocations),
+              nextCursor,
+            }));
         },
         () => {
           invocationsSettled = true;
@@ -246,7 +267,7 @@ export function useExecutionBindings(
           setRead((current) => ({
             ...current,
             loadingMore: false,
-            runs: [...current.runs, ...next.invocations],
+            runs: mergeInvocationRuns(current.runs, next.invocations),
             nextCursor: next.nextCursor,
           }));
       } catch {
@@ -270,10 +291,12 @@ export function useExecutionBindings(
       let run = opened ?? (read.threadId === threadId ? read.runs.find((r) => r.invocationId === args.v) : undefined);
       const session = args.sessionId ? read.sessions.find((s) => s.id === args.sessionId) : undefined;
       if (!run && !session) {
-        const owner = await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
-          `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`,
-        );
-        run = owner.invocations.find((r) => r.invocationId === args.v);
+        const owner = await request<{
+          invocations: InvocationTrajectorySummary[];
+          pinned?: InvocationTrajectorySummary[];
+          nextCursor?: string;
+        }>(`/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`);
+        run = mergeInvocationRuns(owner.pinned, owner.invocations).find((r) => r.invocationId === args.v);
       }
       if (ticket !== detailRequest.current) return true;
       if ((!run && !session) || (run && (run.threadId !== threadId || (live && run.catId !== live.catId))))

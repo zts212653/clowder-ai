@@ -163,3 +163,35 @@ it('shows sessions while the first invocation page is still pending', async () =
   await act(async () => page.resolve(response({ invocations: [summary()] })));
   await waitFor(() => expect(hook.result.current.data.read.runs).toHaveLength(1));
 });
+
+it('merges pinned unfinished runs ahead of page 1 and deduplicates older pages', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/threads/pdl-test/invocations?limit=20')
+      return response({
+        pinned: [{ ...summary(), invocationId: 'running-old', status: 'running' }],
+        invocations: [summary()],
+        total: 2,
+        nextCursor: 'older',
+      });
+    if (path === '/api/threads/pdl-test/invocations?limit=20&cursor=older')
+      return response({
+        invocations: [
+          { ...summary(), invocationId: 'running-old', status: 'running' },
+          { ...summary(), invocationId: 'older-run' },
+        ],
+        total: 2,
+      });
+    return response({ sessions: [] });
+  });
+  const data = fixtureData();
+  const { result } = renderHook(() => useExecutionBindings(data, { tjMode: 'timeline' }, true));
+  await waitFor(() =>
+    expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual(['running-old', 'child-owner']),
+  );
+  await act(() => result.current.action('execMore', {}));
+  expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual([
+    'running-old',
+    'child-owner',
+    'older-run',
+  ]);
+});

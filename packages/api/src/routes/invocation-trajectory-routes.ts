@@ -44,6 +44,7 @@ interface InvocationTrajectoryRouteDependencies {
     before?: InvocationListBoundary,
   ) => Promise<{
     invocations: InvocationTrajectorySummary[];
+    pinned?: InvocationTrajectorySummary[];
     total: number;
     nextCursor?: string;
   }>;

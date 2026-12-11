@@ -41,7 +41,10 @@ async function projectPage(
   let artifacts: GlobalArtifactDTO[] = [];
   const unprojectedSourceIds: string[] = [];
   const projectedSourceUrls = new Map<string, string[]>();
-  const linkedByMessage = new Map<StoredMessage, ReturnType<WorkspaceLinkArtifactReader> extends Promise<infer R> ? R : never>();
+  const linkedByMessage = new Map<
+    StoredMessage,
+    ReturnType<WorkspaceLinkArtifactReader> extends Promise<infer R> ? R : never
+  >();
   if (readLinked) {
     const eligible = messages.filter((message) => threadTitles.has(message.threadId));
     for (let index = 0; index < eligible.length; index += 12) {

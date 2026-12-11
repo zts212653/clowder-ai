@@ -166,7 +166,6 @@ const runtimeCaching = [
 
 module.exports = withPWA({
   dest: 'public',
-  register: false,
   disable: pwaDisabled,
   register: false,
   reloadOnOnline: false,

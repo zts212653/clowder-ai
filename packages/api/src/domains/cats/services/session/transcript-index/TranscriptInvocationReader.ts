@@ -195,25 +195,31 @@ export class TranscriptInvocationReader {
       b.startedAt - a.startedAt ||
       a.invocationId.localeCompare(b.invocationId) ||
       a.sessionId.localeCompare(b.sessionId);
-    // A first page keeps the runs without a terminal state ahead of the chronology, so
-    // the reader sees the current execution without expanding. Older pages stay purely
-    // chronological, which keeps the cursor boundary meaningful.
-    const pinned = before ? [] : [...(result.pinned ?? [])].sort(compare);
-    const seen = new Set<string>();
-    const merged: InvocationTrajectorySummary[] = [];
-    for (const summary of pinned.concat(result.invocations)) {
-      const key = `${summary.sessionId}\u0000${summary.invocationId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(summary);
-    }
-    const invocations = merged.slice(0, limit);
+    // Keep invocations and nextCursor strictly chronological; return unfinished runs
+    // separately on page 1 so callers can surface them without breaking limit/cursor order.
+    const invocations = result.invocations.slice(0, limit);
     const last = invocations.at(-1);
     const nextCursor =
-      last && merged.length > limit
+      last && result.invocations.length > limit
         ? Buffer.from(JSON.stringify([last.startedAt, last.invocationId, last.sessionId])).toString('base64url')
         : undefined;
-    return { invocations, total: result.total, ...(nextCursor ? { nextCursor } : {}) };
+    const pinned: InvocationTrajectorySummary[] = [];
+    if (!before && result.pinned?.length) {
+      const seen = new Set<string>();
+      for (const summary of [...result.pinned].sort(compare)) {
+        const key = `${summary.sessionId}\u0000${summary.invocationId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        pinned.push(summary);
+        if (pinned.length >= limit) break;
+      }
+    }
+    return {
+      invocations,
+      ...(pinned.length ? { pinned } : {}),
+      total: result.total,
+      ...(nextCursor ? { nextCursor } : {}),
+    };
   }
 
   async readFiles(session: IndexedSession, signal?: AbortSignal, observer?: TranscriptReadObserver) {

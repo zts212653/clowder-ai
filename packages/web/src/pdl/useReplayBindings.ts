@@ -252,10 +252,10 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
         events,
         eventTimes: events.map((event) => event.timestamp),
         // Opening a replay shows the transcript where it stands; playback starts on the
-    // reader's play control. Auto-starting moved the visible message under the reader
-    // (and under any scroll that targets the tail) for the whole first minute of a long
-    // replay, so the list was never at rest when it was opened.
-    engine: setSpeed(createReplayEngine(events), 1),
+        // reader's play control. Auto-starting moved the visible message under the reader
+        // (and under any scroll that targets the tail) for the whole first minute of a long
+        // replay, so the list was never at rest when it was opened.
+        engine: setSpeed(createReplayEngine(events), 1),
         typingMs: null,
       });
       return true;
