@@ -1,22 +1,24 @@
-/* 石墨 · 「发给谁」的下拉：左边一列猫，右边是其中一只猫的模型和推理强度，点一下就改。
-   开关、能选哪些猫、谁被选中都是默认主题那个下拉的（弹层 chat.pop、视图模型 chatPop 的 members，点猫 = 把 cs.target 设成它）；
+/* 石墨 · 「发给谁」的下拉：只列猫，每行行尾写着这只猫现在用的模型；点行尾的模型，旁边开出这只猫的模型和推理强度，点一下就改。
+   开关、能选哪些猫、谁被选中都是默认主题那个下拉的（弹层 chat.pop、视图模型 chatPop 的 members，点猫 = 把 cs.target 设成它，照旧一下就关）；
    theme.yaml 里只把「发给谁」这一种交给这个组件画，别的种类照旧，见推导脚本的 chatPop。
-   和默认的下拉不同的一处：点了猫不关（右边换成它的模型），点别处或按 Esc 才关。
-   右边是哪只猫的：选中发给谁的那只；还没选（自动分派）时是分派会落到的那只，再没有就是第一只。那一行垫着底色。
-   右边两栏改的是这只猫自己的设置（成员页「模型与接入」里的模型、「高级」里的推理强度），到处生效，不是只管这条对话：
+   猫的行用组件库的通用行（lrow）拼：和默认下拉的行一个样子，只是行尾那一格换成一个按钮（模型的名字，后面一格放勾或箭头）。
+   同名又同模型的两只猫（同一个品种的两个型号是两只各自独立的猫）名字后面补上 @ 名。
+   旁边那一块改的是这只猫自己的设置（成员页「模型与接入」里的模型、「高级」里的推理强度），到处生效，不是只管这条对话；
+   这只猫接着原来的会话往下聊，只是下一条起换了模型：
    - 读：成员设置 chatRead('memberSettings')；模型列表走成员页读列表的同一个宿主动作 memberRuntimeModels。
      插件带的猫按插件问一次（它报的「工具自己现在用哪个模型、哪一档」最准，写在「默认」那一行的行尾），登录在本机工具里的
      Claude Code / Codex 再按本机工具问一次（它列得出全部模型和每个模型的档位，插件那份只有当前这一个）。
-     列表留一份在本机，指到按钮时就开始读：点开时不用等。
+     列表留一份在本机；指到按钮时就开始读（先读会发给的那只），点开时不用等。
    - 写：成员页保存用的同一个宿主动作 memberSave，带上读到时的版本号；被别处改过会失败，提示再试。
    「默认」= 不指定，跟随工具自己的设置（成员页里叫「跟随工具设置」，悬停时写的就是这一句）。
-   只管模型和强度两样，别的（客户端、账号、速度……）点搜索框右边的齿轮去成员页。读不到列表时只有「默认」和现在存着的那一个。 */
+   推理强度是一排格子：圆点是「默认」，往右一档比一档高，指到哪一档右边写它的名字；跟随工具时格子淡淡地亮到工具现在的那一档。
+   只管模型和强度两样，别的（客户端、账号、速度……）点「推理强度」后面的齿轮去成员页。读不到列表时只有「默认」和现在存着的那一个。 */
 'use strict';
 (function () {
   const TOOL = { openai: 'codex', anthropic: 'claude' };
   const TIER = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
   const KEEP = 10 * 60 * 1000;
-  const G = { q: '', cat: '', lists: {}, busy: {} };
+  const G = { q: '', at: '', fresh: false, lists: {}, busy: {} };   /* at：旁边那一块开着的是哪只猫 */
   /* 引擎只重画读过的状态变了的那几块。模型列表读回来、保存开始和结束都不在它跟踪的状态里，
      所以另记一个数：组件画的时候读它，这几件事发生时改它再重画 */
   S.gPick = 0;
@@ -40,86 +42,153 @@
     return to ? named(to) : undefined;
   }
 
+  /* 问本机工具要完整列表比较慢（Codex 要两三秒）：同时最多问两只，别的排着；点开了哪只，哪只插到最前面 */
+  const Q = { n: 0, wait: [] };
+  function queue(id, fn) {
+    return new Promise(function (done) {
+      const run = function () { Q.n++; fn().then(function (x) { Q.n--; const next = Q.wait.shift(); if (next) next.run(); done(x); }); };
+      if (Q.n < 2) run(); else Q.wait.push({ id: id, run: run });
+    });
+  }
+  function hurry(id) { const i = Q.wait.findIndex(function (w) { return w.id === id; }); if (i > 0) Q.wait.unshift(Q.wait.splice(i, 1)[0]); }
+
   /* 一只猫的模型列表：按它现在的接法记着；接法或模型变了重新读，读到之前先留着上一份。
-     读到的那份也留在本机（store 的 gPick）：下次打开、刷新之后都先画留着的，超过十分钟的在后面悄悄重读一遍 */
+     分两步：插件那一问很快，先拿它把「现在用哪个模型」写上；本机工具那一问慢，回来了再换成完整的列表。
+     读全了的那份留在本机（store 的 gPick）：下次打开、刷新之后都先画留着的，超过十分钟的在后面悄悄重读一遍。
+     本机工具这次没答上来（short）：列表接着用上一份、不往本机存，下次指到按钮或点开这只猫时再问 */
   function list(cat) {
     const f = cat.form, custom = !!(f.cliConfigArgs || []).length, had = G.lists[cat.id];
     const key = [f.clientId, f.carrier, f.acpAgentProvider, f.accountRef, f.configurationSource, f.defaultModel, custom].join('|');
     if (had && had.key === key) return had;
     const saved = (store.get('gPick', {}) || {})[cat.id], warm = saved && saved.key === key && saved.value ? saved : null;
-    const st = G.lists[cat.id] = { key: key, loading: !warm, value: warm ? warm.value : had ? had.value : null };
+    const st = G.lists[cat.id] = { key: key, loading: !warm, short: false, value: warm ? warm.value : had ? had.value : null };
     if (warm && Date.now() - warm.at < KEEP) return st;
     const tool = !f.accountRef && f.configurationSource === 'native_tool' && TOOL[f.clientId];
-    Promise.all([
-      f.acpAgentProvider ? ask({ ref: f.acpAgentProvider, accountRef: f.accountRef || undefined, model: f.defaultModel || undefined, customStartup: custom, refresh: false }) : null,
-      tool ? ask({ runtimeId: tool, catId: cat.id, customStartup: custom, refresh: false }) : null,
-    ]).then(function (r) {
-      if (G.lists[cat.id] !== st) return;
-      const own = r[0] || null, mine = r[1] || null, full = usable(mine) || usable(own);
-      const next = { models: full ? full.models : [], efforts: opts(full && full.effortOptions), model: (own && own.configuredModel) || (mine && mine.defaultModel) || '', effort: (own && own.configuredEffort) || (mine && mine.defaultEffort) || '' };
-      st.loading = false;
-      if (next.models.length || next.model) {
-        st.value = next;
-        const all = store.get('gPick', {}) || {}; all[cat.id] = { key: key, at: Date.now(), value: next }; store.set('gPick', all);
-      } else if (!warm) st.value = next;   /* 这次没读到：本机留着的那份接着用 */
-      repaint();
+    const merge = function (own, mine) {
+      const prev = st.value, src = usable(mine) || usable(own), keep = !usable(mine) && prev && prev.models.length > (src ? src.models.length : 0);
+      return { models: keep ? prev.models : src ? src.models : [], efforts: keep ? prev.efforts : opts(src && src.effortOptions),
+        model: (own && own.configuredModel) || (mine && mine.defaultModel) || (prev ? prev.model : ''), effort: (own && own.configuredEffort) || (mine && mine.defaultEffort) || (prev ? prev.effort : '') };
+    };
+    (f.acpAgentProvider ? ask({ ref: f.acpAgentProvider, accountRef: f.accountRef || undefined, model: f.defaultModel || undefined, customStartup: custom, refresh: false }) : Promise.resolve(null)).then(function (own) {
+      if (G.lists[cat.id] !== st) return null;
+      if (own && tool) { st.value = merge(own, null); repaint(); }
+      return (tool ? queue(cat.id, function () { return ask({ runtimeId: tool, catId: cat.id, customStartup: custom, refresh: false }); }) : Promise.resolve(null)).then(function (mine) {
+        if (G.lists[cat.id] !== st) return;
+        const next = merge(own, mine);
+        st.loading = false; st.short = !!tool && !usable(mine);
+        if (next.models.length || next.model) {
+          st.value = next;
+          if (!st.short) { const all = store.get('gPick', {}) || {}; all[cat.id] = { key: key, at: Date.now(), value: next }; store.set('gPick', all); }
+        } else if (!warm) st.value = next;   /* 这次什么都没读到：本机留着的那份接着用 */
+        repaint();
+      });
     });
     return st;
   }
+  /* 上次本机工具没答上来的，再问一次（只在人指到按钮、点开这只猫时，不自己反复问） */
+  function again(id) { const st = G.lists[id]; if (st && st.short && !st.loading) st.key = ''; }
+  /* 一只猫现在的样子：存着的模型和强度（正在保存的先算上）、能选的模型、工具自己的那一个、能选的档位、行尾写什么。
+     列表一点都还没读到时，行尾先写它接的工具（Claude Code、Codex 这类） */
+  function look(cat) {
+    const f = cat.form, st = G.lists[cat.id], v = st ? st.value : null, busy = G.busy[cat.id] || {};
+    const model = busy.defaultModel != null ? busy.defaultModel : f.defaultModel || '', effort = busy.cliEffort != null ? busy.cliEffort : f.cliEffort || '';
+    const models = v ? v.models.slice() : [], known = function (id) { return models.find(function (m) { return m.value === id; }) || models.find(function (m) { return m.resolvedModel === id; }); };
+    let now = model ? known(model) : null;
+    if (model && !now) { now = { value: model, label: model }; models.unshift(now); }
+    const usual = v && v.model ? known(v.model) || { value: v.model, label: v.model } : null, basis = now || usual;
+    const tiers = basis && opts(basis.efforts).length ? opts(basis.efforts) : v ? v.efforts : [];
+    return { v: v, model: model, effort: effort, models: models, now: now, usual: usual, tiers: tiers, label: basis ? named(basis) : (cat.client || {}).label || '' };
+  }
   function row(x) { return popEntry(Object.assign({ stay: true }, x)); }
+
+  /* 猫的一行：点行 = 发给它（下拉关掉）；行尾的按钮 = 开 / 收这只猫的那一块（下拉不关）。
+     按钮后面固定留一格：平时放勾（发给的是它），指到这一行换成箭头，见 g9-reveal.css——有勾没勾，模型的名字都对在一条线上 */
+  function catRow(m, cat, L, twin) {
+    const label = L ? L.label : '';
+    const slot = '<span class="g-pick-slot">' + (m.selected ? '<span class="g-pick-on">' + icon('check', 14) + '</span>' : '') + (cat ? '<span class="g-pick-go">' + icon('right', 14) + '</span>' : '') + '</span>';
+    const tail = cat ? '<button type="button" class="g-pick-cfg"' + actAttrs('gPickOpen', { id: cat.id }) + ' data-stay aria-expanded="' + (G.at === cat.id) + '" aria-label="' + h(m.name + (label ? ' · ' + label : '')) + '">' + '<span class="g-pick-model">' + h(label) + '</span>' + slot + '</button>'
+      : '<span class="g-pick-cfg">' + slot + '</span>';
+    return lrow({ layout: 'record', hook: 'pop-opt', act: 'set', data: argAttrs({ path: 'cs.target', v: m.id }), lead: whoAva(m.id, { size: 's', tip: false }),
+      title: h(m.name) + (twin && m.handle ? ' <span class="muted">' + h(m.handle) + '</span>' : ''), cur: !!m.selected, cols: [{ w: 'ctl', v: tail }] });
+  }
+  /* 旁边那一块：模型一列，下面一行推理强度。放哪一边、多高是画完之后量的，见 place() */
+  function sideHtml(m, cat, L) {
+    const usualLabel = tc('graphite.pick.usual'), follow = tc('memberForm.runtime.follow'), find = tc('graphite.pick.find'), more = tc('graphite.pick.more');
+    const rows = row({ title: usualLabel, value: L.usual ? named(L.usual) : undefined, why: follow, cur: !L.model, act: 'gPickModel', args: { id: cat.id, v: '' } }) +
+      L.models.map(function (x) { return row({ title: named(x), value: points(x, L.models), cur: x === L.now, why: x.description, act: 'gPickModel', args: { id: cat.id, v: x.value } }); }).join('');
+    const search = L.models.length > 7 ? '<div class="g-pick-find">' + icon('search', 14) +
+      '<input id="g-pick-q" data-input="gPickQ" data-on-enter="gPickFirst" value="' + h(G.q) + '" placeholder="' + h(find) + '" aria-label="' + h(find) + '" autocomplete="off" spellcheck="false"></div>' : '';
+    const tiers = L.tiers, usual = (L.v && L.v.effort) || '', nameOf = function (v) { return tier(tiers.find(function (t) { return t.value === v; }) || { value: v }); };
+    const level = tiers.map(function (t) { return t.value; }).indexOf(L.effort || usual), rest = L.effort ? nameOf(L.effort) : usualLabel;
+    const dot = '<button type="button" class="g-pick-dot"' + actAttrs('gPickEffort', { id: cat.id, v: '' }) + ' data-stay data-say="' + h(usualLabel) + '"' + (L.effort ? '' : ' aria-current="true"') +
+      ' aria-label="' + h(usualLabel) + '" data-tip="' + h(follow + (usual ? ' · ' + nameOf(usual) : '')) + '"></button>';
+    const bars = tiers.map(function (t, i) {
+      return '<button type="button" class="g-pick-bar' + (i <= level ? ' on' : '') + '"' + actAttrs('gPickEffort', { id: cat.id, v: t.value }) + ' data-stay data-say="' + h(tier(t)) + '" style="--h:' + (6 + i * 14 / Math.max(1, tiers.length - 1)).toFixed(1) + 'px"' +
+        (t.value === L.effort ? ' aria-current="true"' : '') + ' aria-label="' + h(tier(t)) + '"></button>';
+    }).join('');
+    const gear = '<button type="button" class="g-pick-more"' + actAttrs('open', { page: 'member', p: cat.id }) + ' data-tip="' + h(more) + '" aria-label="' + h(more) + '">' + icon('gear', 14) + '</button>';
+    return '<div class="g-pick-side' + (G.fresh ? ' fresh' : '') + '" role="group" aria-label="' + h(m.name) + '">' + search +
+      '<div class="g-pick-list g-pick-opts scroll">' + rows + '<div class="g-pick-none" hidden>' + h(tc('classify.noMatch')) + '</div></div><div class="g-pick-sep" role="separator"></div>' +
+      '<div class="g-pick-tiers' + (L.effort ? '' : ' usual') + '"><span class="g-pick-tl">' + h(tc('memberForm.fields.reasoningEffort')) + '</span>' + gear +
+      '<span class="g-pick-tv" data-rest="' + h(rest) + '">' + h(rest) + '</span><span class="g-pick-bars">' + dot + bars + '</span></div></div>';
+  }
 
   PDL_COMPONENTS.gPicker = function (p, sc, root) {
     const vm = root || {}, members = vm.members || [], all = settings();
     void S.gPick;   /* 读一下，引擎才知道这一块跟着它重画 */
-    let routed = null;
-    try { const to = chatRead('chatComposer').target.route || {}; routed = members.find(function (m) { return (to.handle && m.handle === to.handle) || (to.name && m.name === to.name); }); } catch (e) { routed = null; }
-    const at = members.find(function (m) { return m.selected; }) || routed || members[0], cat = at && all.find(function (c) { return c.id === at.id && c.form; });
-    const cats = members.map(function (m) { return row({ lead: { who: m.id }, title: m.name, handle: ((all.find(function (c) { return c.id === m.id; }) || {}).client || {}).label, cur: m.selected, sel: !!cat && m.id === at.id, act: 'set', args: { path: 'cs.target', v: m.id } }); }).join('');
-    let cols = '<div class="g-pick-col g-pick-cats"><div class="g-pick-list scroll">' + cats + '</div></div>';
-    if (cat) {
-      if (G.cat !== cat.id) { G.cat = cat.id; G.q = ''; }
-      const f = cat.form, st = list(cat), v = st.value, busy = G.busy[cat.id] || {}, usualLabel = tc('graphite.pick.usual'), follow = tc('memberForm.runtime.follow');
-      const model = busy.defaultModel != null ? busy.defaultModel : f.defaultModel || '', effort = busy.cliEffort != null ? busy.cliEffort : f.cliEffort || '';
-      const models = v ? v.models.slice() : [], known = function (id) { return models.find(function (m) { return m.value === id; }) || models.find(function (m) { return m.resolvedModel === id; }); };
-      let now = model ? known(model) : null;
-      if (model && !now) { now = { value: model, label: model }; models.unshift(now); }
-      const usual = v && v.model ? known(v.model) || { value: v.model, label: v.model } : null, basis = now || usual;
-      let tiers = basis && opts(basis.efforts).length ? opts(basis.efforts) : v ? v.efforts : [];
-      if (effort && !tiers.some(function (t) { return t.value === effort; })) tiers = [{ value: effort, label: effort }].concat(tiers);
-      const modelRows = row({ title: usualLabel, value: usual ? named(usual) : undefined, why: follow, cur: !model, act: 'gPickModel', args: { id: cat.id, v: '' } }) +
-        models.map(function (m) { return row({ title: named(m), value: points(m, models), cur: m === now, why: m.description, act: 'gPickModel', args: { id: cat.id, v: m.value } }); }).join('');
-      const find = tc('graphite.pick.find'), more = tc('graphite.pick.more');
-      cols += '<div class="g-pick-col g-pick-models"><div class="g-pick-find">' + icon('search', 14) +
-        '<input id="g-pick-q" data-input="gPickQ" data-on-enter="gPickFirst" value="' + h(G.q) + '" placeholder="' + h(find) + '" aria-label="' + h(find) + '" autocomplete="off" spellcheck="false">' +
-        '<button type="button" class="g-pick-more"' + actAttrs('open', { page: 'member', p: cat.id }) + ' data-tip="' + h(more) + '" aria-label="' + h(more) + '">' + icon('gear', 14) + '</button></div>' +
-        '<div class="g-pick-list scroll">' + modelRows + '<div class="g-pick-none" hidden>' + h(tc('classify.noMatch')) + '</div></div></div>';
-      if (st.loading || tiers.length || effort) {
-        const known2 = v && v.effort ? tier(tiers.find(function (t) { return t.value === v.effort; }) || { value: v.effort }) : undefined;
-        cols += '<div class="g-pick-col g-pick-effort"><div class="g-pick-head">' + h(tc('memberForm.fields.reasoningEffort')) + '</div><div class="g-pick-list scroll">' +
-          row({ title: usualLabel, value: known2, why: follow, cur: !effort, act: 'gPickEffort', args: { id: cat.id, v: '' } }) +
-          tiers.map(function (t) { return row({ title: tier(t), cur: t.value === effort, why: t.description, act: 'gPickEffort', args: { id: cat.id, v: t.value } }); }).join('') + '</div></div>';
-      }
-    }
-    return floatHtml({ cls: 'pop' + (vm.up ? ' up' : '') + ' fit g-pick', label: tc('composerPop.heading.target'), attrs: ' data-page="' + h(vm.page || 'target/') + '"', body: cols, bare: true });
+    const cats = members.map(function (m) { return all.find(function (c) { return c.id === m.id && c.form; }) || null; });
+    const at = G.at ? cats.find(function (c) { return c && c.id === G.at; }) : null;
+    if (G.at && !at) G.at = '';
+    cats.forEach(function (c) { if (c) list(c); });
+    const looks = cats.map(function (c) { return c ? look(c) : null; }), seen = {};
+    members.forEach(function (m, i) { const k = m.name + '|' + (looks[i] ? looks[i].label : ''); seen[k] = (seen[k] || 0) + 1; });
+    const rows = members.map(function (m, i) { return catRow(m, cats[i], looks[i], seen[m.name + '|' + (looks[i] ? looks[i].label : '')] > 1); }).join('');
+    const side = at ? sideHtml(members[cats.indexOf(at)], at, looks[cats.indexOf(at)]) : '';
+    return floatHtml({ cls: 'pop' + (vm.up ? ' up' : '') + ' fit g-pick', label: tc('composerPop.heading.target'), attrs: ' data-page="' + h(vm.page || 'target/') + '"', body: '<div class="g-pick-list g-pick-cats scroll">' + rows + '</div>' + side, bare: true });
   };
+  A.gPickOpen = function (d) { G.at = G.at === d.id ? '' : d.id; G.q = ''; G.fresh = !!G.at; if (G.at) { again(G.at); hurry(G.at); } repaint(); };
 
-  /* 指到（或键盘走到）「发给谁」那个按钮时先把列表读上：点开会画哪只猫的，就读哪只 */
+  /* 旁边那一块放哪儿：下拉左边放得下就放左边，不然右边，都放不下（窄屏）就叠在下拉的上面或下面；
+     下拉在屏幕下半截时两块底边对齐、往上长，在上半截时顶边对齐、往下长；高度不超过屏幕里剩下的地方。
+     刚开出来时把焦点放进去（有搜索框就是它），键盘接着就能选 */
+  function place() {
+    const side = document.querySelector('.g-pick > .g-pick-side');
+    if (!side) { if (!document.querySelector('.g-pick')) { G.at = ''; G.q = ''; } G.fresh = false; return; }
+    const box = side.parentElement.getBoundingClientRect(), w = side.offsetWidth, gap = 6, edge = 8;
+    const at = box.left - gap - w >= edge ? 'left' : innerWidth - box.right - gap - w >= edge ? 'right' : 'over', up = box.top + box.height / 2 > innerHeight / 2;
+    const room = at === 'over' ? (up ? box.top : innerHeight - box.bottom) - gap - edge : (up ? box.bottom : innerHeight - box.top) - edge;
+    side.dataset.at = at; side.dataset.v = up ? 'up' : 'down';
+    side.style.setProperty('--g-pick-max', Math.max(160, Math.floor(room)) + 'px');
+    side.style.setProperty('--g-pick-x', (at === 'over' ? Math.max(edge - box.left, Math.min(0, innerWidth - edge - box.left - w)) : 0) + 'px');
+    if (G.fresh) { G.fresh = false; const first = side.querySelector('#g-pick-q') || side.querySelector('.lr-head[aria-current]') || side.querySelector('.lr-head'); if (first) first.focus({ preventScroll: true }); }
+  }
+  /* 指到（或键盘走到）哪一档，右边先写出它的名字；挪开写回现在的 */
+  function say(e) {
+    const b = e.target && e.target.closest && e.target.closest('.g-pick-bars > button'), out = b && b.parentElement.parentElement.querySelector('.g-pick-tv');
+    if (!out) return;
+    const back = e.type === 'pointerout' || e.type === 'focusout';
+    out.textContent = back ? out.dataset.rest : b.dataset.say;
+    if (back) out.removeAttribute('data-peek'); else out.dataset.peek = b.dataset.v ? 'tier' : 'usual';
+  }
+  ['pointerover', 'pointerout', 'focusin', 'focusout'].forEach(function (n) { document.addEventListener(n, say); });
+
+  /* 指到（或键盘走到）「发给谁」那个按钮时先把列表读上：先读点开会发给的那只，再读别的 */
   function ahead(e) {
     const hit = e.target && e.target.closest && e.target.closest('[data-act="popOpen"][data-pop="target"]');
     if (!hit || (e.relatedTarget && hit.contains(e.relatedTarget))) return;
     const all = settings().filter(function (c) { return c.form; });
     let to = {};
     try { to = chatRead('chatComposer').target.route || {}; } catch (err) { to = {}; }
-    const cat = all.find(function (c) { return c.id === CS.target; }) || all.find(function (c) { return to.name && c.nickname === to.name; }) || all[0];
-    if (cat) list(cat);
+    const first = all.find(function (c) { return c.id === CS.target; }) || all.find(function (c) { return to.name && c.nickname === to.name; }) || all[0];
+    if (first) [first].concat(all.filter(function (c) { return c !== first; })).forEach(function (c) { again(c.id); list(c); });
   }
   document.addEventListener('pointerover', ahead);
   document.addEventListener('focusin', ahead);
 
   /* 搜索只是把对不上的行收起来（按行上的字和模型的标识比），不重画：输入框的光标不动 */
   function filter() {
-    const box = document.querySelector('.g-pick-models .g-pick-list');
-    if (!box) { G.q = ''; return; }
+    const box = document.querySelector('.g-pick-side > .g-pick-opts');
+    if (!box) return;
     const q = G.q.trim().toLowerCase(); let shown = 0;
     box.querySelectorAll('.lr').forEach(function (r) {
       const head = r.querySelector('.lr-head'), on = !q || ((r.textContent || '') + ' ' + ((head && head.dataset.v) || '')).toLowerCase().indexOf(q) >= 0;
@@ -128,8 +197,8 @@
     const none = box.querySelector('.g-pick-none'); if (none) none.hidden = shown > 0;
   }
   INPUTS.gPickQ = function (e) { G.q = e.target.value; filter(); };
-  A.gPickFirst = function () { const first = document.querySelector('.g-pick-models .g-pick-list .lr:not([hidden]) .lr-head'); if (first) first.click(); };
-  onRender(filter);
+  A.gPickFirst = function () { const first = document.querySelector('.g-pick-side > .g-pick-opts .lr:not([hidden]) .lr-head'); if (first) first.click(); };
+  onRender(function () { place(); filter(); });
 
   /* 宿主保存一只猫的设置时，先把要写的内容记在本机（sessionStorage 里 member-draft:…:<猫>），写成了才清掉；
      成员页再打开时拿它接着处理。所以：本来就留着一份（上次没写完，或成员页里被退回的修改）时这里不存，免得顶掉；

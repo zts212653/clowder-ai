@@ -104,7 +104,13 @@
   .g-shell .lr:is(:hover, :focus-within) .lr-grip { opacity: 1; }
 
   /* ── 「发给谁」的下拉 ── */
-  /* 搜索框右边的齿轮（去这只猫的成员页）：指到模型那一栏、或键盘走进这一栏时才出 */
+  /* 猫的行尾那一格：平时是勾（发给的是它），指到这一行、键盘走到按钮上、或它旁边那一块开着时换成箭头 */
+  :root[data-look="graphite"] button.g-pick-cfg .g-pick-on { opacity: 1; }
+  :root[data-look="graphite"] .g-pick-go { opacity: 0; }
+  :root[data-look="graphite"] .lr-head:hover > .lr-end .g-pick-go, :root[data-look="graphite"] .g-pick-cfg:is(:focus-visible, [aria-expanded="true"]) .g-pick-go { opacity: 1; }
+  :root[data-look="graphite"] .lr-head:hover > .lr-end button.g-pick-cfg .g-pick-on, :root[data-look="graphite"] button.g-pick-cfg:is(:focus-visible, [aria-expanded="true"]) .g-pick-on { opacity: 0; }
+  /* 「推理强度」后面的齿轮（去这只猫的成员页）：指到旁边那一块、或键盘走到它上面时才出
+     （不看「焦点在这一块里」：这一块一开出来焦点就放进去了，那样齿轮等于一直在） */
   :root[data-look="graphite"] .g-pick-more { opacity: 0; transition: opacity var(--dur-fast); }
-  :root[data-look="graphite"] .g-pick-models:is(:hover, :focus-within) .g-pick-more { opacity: 1; }
+  :root[data-look="graphite"] .g-pick-side:hover .g-pick-more, :root[data-look="graphite"] .g-pick-more:focus-visible { opacity: 1; }
 }

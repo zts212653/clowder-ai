@@ -1,27 +1,60 @@
-/* 石墨 · 「发给谁」的下拉：猫 | 模型 | 推理强度 三栏。结构是 g5-picker.js 画的，行用的是默认主题下拉里的那种行。
-   高度跟着最长的那一栏走，最矮七行（搜索 + 默认 + 五个模型）、最高十行，再多在栏里滚；搜索框右边的齿轮悬停才出，见 g9-reveal.css */
-:root[data-look="graphite"] .pop.g-pick { display: flex; flex-direction: row; align-items: stretch; inline-size: max-content; max-inline-size: calc(100vw - 16px); min-block-size: 246px; max-block-size: min(345px, calc(100dvh - 96px)); padding: 0; gap: 0; overflow: hidden; }
-:root[data-look="graphite"] .g-pick-col { display: flex; flex-direction: column; gap: 1px; min-inline-size: 0; min-block-size: 0; padding: 8px; }
-:root[data-look="graphite"] .g-pick-col + .g-pick-col { border-inline-start: 1px solid var(--line); }
-:root[data-look="graphite"] .g-pick-cats { inline-size: 224px; }
-:root[data-look="graphite"] .g-pick-models { inline-size: 240px; }
-:root[data-look="graphite"] .g-pick-effort { inline-size: 184px; }
+/* 石墨 · 「发给谁」的下拉：只列猫；点行尾的模型，旁边开出这只猫的模型和推理强度。结构是 g5-picker.js 画的，行用的是默认主题下拉里的那种行。
+   旁边那一块是下拉的子元素、伸到下拉外面（所以下拉自己不裁剪，滚动在里面的列表上）；放哪一边、多高由脚本量过写在 data-at / data-v 和两个变量上。
+   悬停才出的东西（行尾的箭头、齿轮）见 g9-reveal.css */
+:root[data-look="graphite"] .pop.g-pick { --g-pick-press: color-mix(in oklab, var(--fg-strong) 9%, transparent); display: flex; flex-direction: column; inline-size: max-content; min-inline-size: 240px; max-inline-size: min(336px, calc(100vw - 16px)); max-block-size: min(430px, calc(100dvh - 96px)); padding: 0; gap: 0; overflow: visible; }
+/* 「发给谁」的按钮在输入框的右端：下拉的右边对着按钮的右边、往左长（放不下时组件库原有的翻转照旧） */
+:root[data-look="graphite"] .pop.g-pick { position-area: bottom span-left; }
+:root[data-look="graphite"] .pop.up.g-pick { position-area: top span-left; }
 :root[data-look="graphite"] .g-pick-list { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-block-size: 0; overflow-y: auto; }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-cats { padding: 8px; }
 :root[data-look="graphite"] .g-pick-list > .lr[hidden] { display: none; }
-/* 搜索框、「推理强度」这两行和下面的行一样高：三栏的行横着对得上 */
-:root[data-look="graphite"] .g-pick-find, :root[data-look="graphite"] .g-pick-head { display: flex; align-items: center; flex: none; block-size: 32px; padding-inline: 12px; color: var(--fg-muted); }
-:root[data-look="graphite"] .g-pick-find { gap: 8px; padding-inline-end: 7px; }
+/* 行里标题的最小宽度是按百分比写的，下拉按内容定宽时算不进去，短名字的行会比下拉宽出一截：这里不要那个最小宽，名字多长就多宽 */
+:root[data-look="graphite"] .g-pick-cats .lr-main, :root[data-look="graphite"] .g-pick-cats .lr-title { min-inline-size: 0; }
+:root[data-look="graphite"] .g-pick-model { max-inline-size: 168px; overflow: hidden; text-overflow: ellipsis; }
+/* 猫的行尾：模型的名字是个按钮，后面固定一格（14px）放勾或箭头 */
+:root[data-look="graphite"] .g-pick-cfg { display: inline-flex; align-items: center; gap: 6px; block-size: 24px; margin-inline-end: -4px; padding: 0 4px 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg-muted); font: inherit; white-space: nowrap; }
+:root[data-look="graphite"] button.g-pick-cfg { cursor: pointer; }
+:root[data-look="graphite"] button.g-pick-cfg:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--g-pick-press); color: var(--fg-strong); }
+:root[data-look="graphite"] .g-pick-slot { position: relative; flex: none; inline-size: 14px; block-size: 14px; }
+:root[data-look="graphite"] .g-pick-slot > span { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity var(--dur-fast); }
+/* 没有悬停的设备上箭头一直在（勾让给它，选中的那一行本来就加粗垫底）；没有设置可改的猫只有勾 */
+:root[data-look="graphite"] button.g-pick-cfg .g-pick-on { opacity: 0; }
+/* 旁边那一块 */
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side { position: absolute; display: flex; flex-direction: column; gap: 1px; inline-size: min(280px, calc(100vw - 16px)); max-block-size: min(430px, var(--g-pick-max, 430px)); padding: 8px; border-radius: var(--r-l); background: var(--surf-float); box-shadow: var(--shadow-float); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side:not([data-at]) { visibility: hidden; }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="left"] { inset-inline-end: calc(100% + 6px); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="right"] { inset-inline-start: calc(100% + 6px); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-v="up"]:not([data-at="over"]) { inset-block-end: 0; }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-v="down"]:not([data-at="over"]) { inset-block-start: 0; }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="over"] { inset-inline-start: var(--g-pick-x, 0px); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="over"][data-v="up"] { inset-block-end: calc(100% + 6px); }
+:root[data-look="graphite"] .pop.g-pick > .g-pick-side[data-at="over"][data-v="down"] { inset-block-start: calc(100% + 6px); }
+@keyframes g-pick-in { from { opacity: 0; translate: 0 4px; } }
+:root[data-look="graphite"] .g-pick-side.fresh { animation: g-pick-in var(--dur-fast) cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { :root[data-look="graphite"] .g-pick-side.fresh { animation: none; } }
+/* 没打勾的行也留出勾的位置：行尾那截淡字（「默认」后面的模型、Default 指向谁）不因为有没有勾而左右挪 */
+:root[data-look="graphite"] .g-pick-opts > .lr:not(.selected) .lr-ctl { padding-inline-end: calc(14px + var(--sp-s)); }
+/* 搜索框、推理强度这两行和别的行一样高，字和行里的字对在一条线上 */
+:root[data-look="graphite"] .g-pick-find, :root[data-look="graphite"] .g-pick-tiers { display: flex; align-items: center; flex: none; block-size: 32px; padding-inline: 12px; color: var(--fg-muted); white-space: nowrap; }
+:root[data-look="graphite"] .g-pick-find { gap: 8px; }
 :root[data-look="graphite"] .g-pick-find > input { flex: 1; min-inline-size: 0; block-size: 100%; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; outline: none; box-shadow: none; }
 :root[data-look="graphite"] .g-pick-find > input::placeholder { color: var(--fg-faint); }
-:root[data-look="graphite"] .g-pick-more { display: grid; place-items: center; flex: none; inline-size: 24px; block-size: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-faint); cursor: pointer; }
+:root[data-look="graphite"] .g-pick-none { padding: 6px 12px; color: var(--fg-muted); }
+:root[data-look="graphite"] .g-pick-sep { flex: none; block-size: 1px; margin: 4px; background: var(--line); }
+:root[data-look="graphite"] .g-pick-more { display: grid; place-items: center; flex: none; inline-size: 24px; block-size: 24px; margin-inline-start: 2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-faint); cursor: pointer; }
 :root[data-look="graphite"] .g-pick-more:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); outline: none; }
-:root[data-look="graphite"] .g-pick-none { padding: 6px 8px; color: var(--fg-muted); }
-/* 右边两栏是哪只猫的：那只猫垫一块底色（被选中发给它的那只，行尾另有一个勾） */
-:root[data-look="graphite"] .g-pick-cats .lr-head[aria-selected="true"] { background: var(--bg-hover); }
-/* 窄屏：三栏叠成一列，整块滚 */
-@media (max-width: 640px) {
-  :root[data-look="graphite"] .pop.g-pick { flex-direction: column; inline-size: calc(100vw - 32px); block-size: auto; min-block-size: 0; max-block-size: min(70dvh, 520px); overflow-y: auto; }
-  :root[data-look="graphite"] .g-pick-col { inline-size: auto; flex: none; }
-  :root[data-look="graphite"] .g-pick-col + .g-pick-col { border-inline-start: 0; border-block-start: 1px solid var(--line); }
-  :root[data-look="graphite"] .g-pick-list { flex: none; overflow: visible; }
+/* 推理强度：圆点（默认）+ 一排由矮到高的格子。每个按钮占满一竖条好点，画出来的是里面那一小块 */
+:root[data-look="graphite"] .g-pick-tv { margin-inline-start: auto; color: var(--fg); }
+:root[data-look="graphite"] .g-pick-tiers.usual .g-pick-tv:not([data-peek]), :root[data-look="graphite"] .g-pick-tv[data-peek="usual"] { color: var(--fg-muted); }
+:root[data-look="graphite"] .g-pick-bars { display: inline-flex; align-items: stretch; block-size: 24px; margin-inline: 8px -1.5px; }
+:root[data-look="graphite"] .g-pick-bars > button { position: relative; flex: none; inline-size: 10px; padding: 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
+:root[data-look="graphite"] .g-pick-bars > button::before { content: ''; position: absolute; inset-inline: 1.5px; inset-block-end: 2px; block-size: var(--h); border-radius: 2px; background: var(--g-pick-press); transition: background var(--dur-fast); }
+:root[data-look="graphite"] .g-pick-bars > .g-pick-dot { inline-size: 14px; }
+:root[data-look="graphite"] .g-pick-bars > .g-pick-dot::before { inset-inline: 1.5px auto; inset-block: calc(50% - 3.5px) auto; inline-size: 7px; block-size: 7px; border-radius: 50%; }
+:root[data-look="graphite"] .g-pick-bar.on::before, :root[data-look="graphite"] .g-pick-tiers.usual .g-pick-dot::before { background: var(--fg-strong); }
+:root[data-look="graphite"] .g-pick-tiers.usual .g-pick-bar.on::before { background: var(--fg-faint); }
+@media (hover: hover) {
+  /* 指到哪一档，先亮到哪一档；指到圆点，格子全暗 */
+  :root[data-look="graphite"] .g-pick-bars:hover > .g-pick-bar::before, :root[data-look="graphite"] .g-pick-bars > .g-pick-dot:hover::before { background: var(--fg-strong); }
+  :root[data-look="graphite"] .g-pick-bars:hover > .g-pick-bar:hover ~ .g-pick-bar::before, :root[data-look="graphite"] .g-pick-bars:has(> .g-pick-dot:hover) > .g-pick-bar::before, :root[data-look="graphite"] .g-pick-bars:has(> .g-pick-bar:hover) > .g-pick-dot::before { background: var(--g-pick-press); }
 }
