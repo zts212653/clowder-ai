@@ -7,6 +7,7 @@
    - 读：成员设置 chatRead('memberSettings')；模型列表走成员页读列表的同一个宿主动作 memberRuntimeModels。
      插件带的猫按插件问一次（它报的「工具自己现在用哪个模型、哪一档」最准，写在「默认」那一行的行尾），登录在本机工具里的
      Claude Code / Codex 再按本机工具问一次（它列得出全部模型和每个模型的档位，插件那份只有当前这一个）。
+     列表留一份在本机，指到按钮时就开始读：点开时不用等。
    - 写：成员页保存用的同一个宿主动作 memberSave，带上读到时的版本号；被别处改过会失败，提示再试。
    「默认」= 不指定，跟随工具自己的设置（成员页里叫「跟随工具设置」，悬停时写的就是这一句）。
    只管模型和强度两样，别的（客户端、账号、速度……）点搜索框右边的齿轮去成员页。读不到列表时只有「默认」和现在存着的那一个。 */
@@ -14,6 +15,7 @@
 (function () {
   const TOOL = { openai: 'codex', anthropic: 'claude' };
   const TIER = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
+  const KEEP = 10 * 60 * 1000;
   const G = { q: '', cat: '', lists: {}, busy: {} };
   /* 引擎只重画读过的状态变了的那几块。模型列表读回来、保存开始和结束都不在它跟踪的状态里，
      所以另记一个数：组件画的时候读它，这几件事发生时改它再重画 */
@@ -26,12 +28,27 @@
   function opts(list) { return (list || []).map(function (x) { return typeof x === 'string' ? { value: x, label: x } : x; }).filter(function (x) { return x && x.value; }); }
   function tier(x) { return TIER[x.value] || x.label || x.value; }
 
-  /* 一只猫的模型列表：按它现在的接法记着；接法或模型变了重新读，读到之前先留着上一份 */
+  /* 有的工具只给代号（Claude Code 的 Fable、Opus），是哪一版写在说明的开头（「Fable 5.2 · …」）：对得上就用带版本的名字 */
+  function named(m) {
+    const label = m.label || m.value, first = String(m.description || '').split(' · ')[0].trim();
+    return first.length > label.length && first.length <= label.length + 12 && first.toLowerCase().indexOf(label.toLowerCase() + ' ') === 0 ? first : label;
+  }
+  /* 自己没有版本、指向别的模型的那几行（Default → Opus 5.5）：行尾写它现在指向谁 */
+  function points(m, models) {
+    if (!m.resolvedModel || named(m) !== (m.label || m.value)) return undefined;
+    const to = models.find(function (x) { return x !== m && x.resolvedModel === m.resolvedModel && named(x) !== (x.label || x.value); });
+    return to ? named(to) : undefined;
+  }
+
+  /* 一只猫的模型列表：按它现在的接法记着；接法或模型变了重新读，读到之前先留着上一份。
+     读到的那份也留在本机（store 的 gPick）：下次打开、刷新之后都先画留着的，超过十分钟的在后面悄悄重读一遍 */
   function list(cat) {
     const f = cat.form, custom = !!(f.cliConfigArgs || []).length, had = G.lists[cat.id];
     const key = [f.clientId, f.carrier, f.acpAgentProvider, f.accountRef, f.configurationSource, f.defaultModel, custom].join('|');
     if (had && had.key === key) return had;
-    const st = G.lists[cat.id] = { key: key, loading: true, value: had ? had.value : null };
+    const saved = (store.get('gPick', {}) || {})[cat.id], warm = saved && saved.key === key && saved.value ? saved : null;
+    const st = G.lists[cat.id] = { key: key, loading: !warm, value: warm ? warm.value : had ? had.value : null };
+    if (warm && Date.now() - warm.at < KEEP) return st;
     const tool = !f.accountRef && f.configurationSource === 'native_tool' && TOOL[f.clientId];
     Promise.all([
       f.acpAgentProvider ? ask({ ref: f.acpAgentProvider, accountRef: f.accountRef || undefined, model: f.defaultModel || undefined, customStartup: custom, refresh: false }) : null,
@@ -39,8 +56,12 @@
     ]).then(function (r) {
       if (G.lists[cat.id] !== st) return;
       const own = r[0] || null, mine = r[1] || null, full = usable(mine) || usable(own);
+      const next = { models: full ? full.models : [], efforts: opts(full && full.effortOptions), model: (own && own.configuredModel) || (mine && mine.defaultModel) || '', effort: (own && own.configuredEffort) || (mine && mine.defaultEffort) || '' };
       st.loading = false;
-      st.value = { models: full ? full.models : [], efforts: opts(full && full.effortOptions), model: (own && own.configuredModel) || (mine && mine.defaultModel) || '', effort: (own && own.configuredEffort) || (mine && mine.defaultEffort) || '' };
+      if (next.models.length || next.model) {
+        st.value = next;
+        const all = store.get('gPick', {}) || {}; all[cat.id] = { key: key, at: Date.now(), value: next }; store.set('gPick', all);
+      } else if (!warm) st.value = next;   /* 这次没读到：本机留着的那份接着用 */
       repaint();
     });
     return st;
@@ -65,8 +86,8 @@
       const usual = v && v.model ? known(v.model) || { value: v.model, label: v.model } : null, basis = now || usual;
       let tiers = basis && opts(basis.efforts).length ? opts(basis.efforts) : v ? v.efforts : [];
       if (effort && !tiers.some(function (t) { return t.value === effort; })) tiers = [{ value: effort, label: effort }].concat(tiers);
-      const modelRows = row({ title: usualLabel, value: usual ? usual.label || usual.value : undefined, why: follow, cur: !model, act: 'gPickModel', args: { id: cat.id, v: '' } }) +
-        models.map(function (m) { return row({ title: m.label || m.value, cur: m === now, why: m.description, act: 'gPickModel', args: { id: cat.id, v: m.value } }); }).join('');
+      const modelRows = row({ title: usualLabel, value: usual ? named(usual) : undefined, why: follow, cur: !model, act: 'gPickModel', args: { id: cat.id, v: '' } }) +
+        models.map(function (m) { return row({ title: named(m), value: points(m, models), cur: m === now, why: m.description, act: 'gPickModel', args: { id: cat.id, v: m.value } }); }).join('');
       const find = tc('graphite.pick.find'), more = tc('graphite.pick.more');
       cols += '<div class="g-pick-col g-pick-models"><div class="g-pick-find">' + icon('search', 14) +
         '<input id="g-pick-q" data-input="gPickQ" data-on-enter="gPickFirst" value="' + h(G.q) + '" placeholder="' + h(find) + '" aria-label="' + h(find) + '" autocomplete="off" spellcheck="false">' +
@@ -81,6 +102,19 @@
     }
     return floatHtml({ cls: 'pop' + (vm.up ? ' up' : '') + ' fit g-pick', label: tc('composerPop.heading.target'), attrs: ' data-page="' + h(vm.page || 'target/') + '"', body: cols, bare: true });
   };
+
+  /* 指到（或键盘走到）「发给谁」那个按钮时先把列表读上：点开会画哪只猫的，就读哪只 */
+  function ahead(e) {
+    const hit = e.target && e.target.closest && e.target.closest('[data-act="popOpen"][data-pop="target"]');
+    if (!hit || (e.relatedTarget && hit.contains(e.relatedTarget))) return;
+    const all = settings().filter(function (c) { return c.form; });
+    let to = {};
+    try { to = chatRead('chatComposer').target.route || {}; } catch (err) { to = {}; }
+    const cat = all.find(function (c) { return c.id === CS.target; }) || all.find(function (c) { return to.name && c.nickname === to.name; }) || all[0];
+    if (cat) list(cat);
+  }
+  document.addEventListener('pointerover', ahead);
+  document.addEventListener('focusin', ahead);
 
   /* 搜索只是把对不上的行收起来（按行上的字和模型的标识比），不重画：输入框的光标不动 */
   function filter() {

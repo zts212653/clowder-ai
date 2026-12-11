@@ -201,6 +201,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
   - 接线：默认主题所有输入框下拉都经 `ynChatPop` 这个小视图（视图模型 `chatPop`）转给大视图 `chat.pop`。石墨重述 `ynChatPop`，`$.kind` 是 `target` 时画零件 `gPicker`，别的种类照旧给 `chat.pop`。`ynChatPop` 换了视图模型、不再转给 `chat.pop`，或 `chat.pop` 里选猫不再是 `set` `cs.target` 时，推导脚本报错。
   - 弹层外框用组件库的 `floatHtml`（类名 `pop`，位置跟着触发按钮），行用下拉行 `popEntry`（`lead.who`、`title`、`handle`、`value`、`cur`、`sel`、`why`、`stay`）；视图模型里用到 `members[]`（`id`、`name`、`handle`、`selected`）、`up`、`page`。「点了不关」靠行上的 `data-stay`（弹层声明的是 `exit: pick`）。
   - 读：`chatRead('memberSettings').cats[]`（`form` 整份、`configurationRevision`、`client.label`）、`chatRead('chatComposer').target.route`（自动分派时落到谁）；模型列表是宿主动作 `memberRuntimeModels`，问两次：`{ ref: 插件 }`（取 `configuredModel` / `configuredEffort`，就是「默认」行尾那两个字）和 `{ runtimeId: 'codex' | 'claude', catId }`（取 `models[]`，每个带 `efforts[]`、`description`、`resolvedModel`；后一种只在这只猫没有绑账号、用的是本机工具自己的登录时问）。这两个本机工具的编号是宿主里写死的，换了名字列表就只剩插件给的那一个。
+  - 模型名：工具只给代号时（Claude Code 的 Fable、Opus），版本取说明开头那一段（`description` 以「Fable 5.2 · 」这样开头）；说明换了写法就退回代号。读到的列表按猫留一份在本机（`store` 的 `gPick`，十分钟内不重读），指到「发给谁」按钮时就先读。
   - 写：宿主动作 `memberSave`（`id`、`expectedRevision`、`value` 是整份 `form` 改了 `defaultModel` / `cliEffort`），宿主自己比出要改的那几项再发 `PATCH /api/cats/:id`。宿主保存前会把要写的内容记在 `sessionStorage`（键 `member-draft:v1:…:<猫>`）：已经有一份时这里不存、提示去成员页；这一次被退回留下的那份由这里清掉。失败后调一次 `membersRead` 把猫的设置重读一遍（不然版本号一直是旧的）。
   - 引擎只重画读过的状态变了的块，所以组件另记了一个数 `S.gPick`，列表读回来、保存开始和结束时改它。
   - 怎么验：点输入框右下角的猫 → 三栏，行横着对齐；点另一只猫，右边换成它的模型、下拉不关、按钮上换成它；搜索框打字只剩对得上的；点一个模型，勾马上过去，成员页「模型与接入」里是同一个值；点「默认」回去。「对话里的猫」和「+」两个下拉还是原来的样子。
