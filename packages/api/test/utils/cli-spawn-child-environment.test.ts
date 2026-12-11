@@ -3,11 +3,11 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import {
-  buildChildEnv,
   childProcessEnvironment,
   sanitizeChildExecArgv,
   sanitizeChildNodeOptions,
-} from '../../dist/utils/cli-spawn.js';
+} from '../../dist/utils/child-env/child-node-environment.js';
+import { buildChildEnv } from '../../dist/utils/cli-spawn.js';
 import { excerptSanitizedStderr, sanitizeCliStderr } from '../../dist/utils/sanitize-cli-stderr.js';
 
 test('Host permission flags are stripped from child NODE_OPTIONS while other options survive', () => {

@@ -21,7 +21,7 @@ import { once } from 'node:events';
 import { realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { childProcessEnvironment, sanitizeChildExecArgv } from './child-node-environment.js';
+import { childProcessEnvironment, sanitizeChildExecArgv } from './child-env/child-node-environment.js';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } from './windows-job-execution-links.js';
 import { HELPER_TIMEOUT, isInteropUnavailableReason } from './windows-job-native.js';

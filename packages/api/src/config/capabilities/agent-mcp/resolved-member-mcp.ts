@@ -74,7 +74,6 @@ export async function resolveMemberMcp({
   const allowedWorkspaceDirs = resolveWorkspaceRoot(workingDirectory);
   const servers: CapturedMemberMcpServer[] = [];
   let resolved = false;
-  let configured = 0;
   const configuredNames: string[] = [];
   const managedNames: string[] = [];
   try {
@@ -82,7 +81,6 @@ export async function resolveMemberMcp({
       capabilityRoot,
       globalPolicy ? undefined : workingDirectory,
     );
-    configured = config?.capabilities.length ?? 0;
     if (config && catId) {
       configuredNames.push(
         ...config.capabilities.flatMap((cap) => (cap.type === 'mcp' ? [cap.id.replace(/:/g, '__')] : [])),
@@ -173,9 +171,7 @@ export async function resolveMemberMcp({
     // Preserve the existing best-effort fallback and already resolved entries.
   }
   assertMappedCapabilitySource(resolved, binaryRoot, capabilityRoot);
-  // A persisted-but-empty config is an uninitialised clean instance, not an instruction to run
-  // without the Host's collaboration MCP. Keep the same core fallback as an absent config.
-  if (!resolved || configured === 0)
+  if (!resolved)
     for (const [name, entrypoint] of CAT_CAFE_SPLIT_ENTRYPOINTS) {
       const path = resolveManagedMcpEntrypoint(entrypoint);
       if (existsSync(path))

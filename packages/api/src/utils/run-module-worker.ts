@@ -1,7 +1,53 @@
 import { fork } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
-import { childProcessEnvironment } from './child-node-environment.js';
 import type { ModuleProcessMetrics, ModuleWorkerTiming } from './module-worker-timing.js';
+
+/*
+ * Keep this module free of relative runtime imports: Node's native type stripping loads the `.ts`
+ * source directly and cannot map a relative `.js` value import back to `.ts`. The permission-flag
+ * sanitizer below mirrors the pure helpers in `child-env/child-node-environment.ts`.
+ */
+const HOST_NODE_OPTION = /^--(?:experimental-)?permission(?:=|$)|^--allow-[a-z-]+(?:=|$)/;
+
+function splitChildNodeOptions(value: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | undefined;
+  for (const char of value) {
+    if (quote !== undefined) {
+      current += char;
+      if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      current += char;
+      quote = char;
+    } else if (/\s/.test(char)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += char;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function sanitizeChildNodeOptions(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const kept = splitChildNodeOptions(value).filter(
+    (token) => !HOST_NODE_OPTION.test(token.replace(/^['"]|['"]$/g, '')),
+  );
+  return kept.length ? kept.join(' ') : undefined;
+}
+
+function childProcessEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const child = { ...env };
+  const sanitized = sanitizeChildNodeOptions(child.NODE_OPTIONS);
+  if (sanitized === undefined) delete child.NODE_OPTIONS;
+  else child.NODE_OPTIONS = sanitized;
+  return child;
+}
 
 export interface ModuleWorkerRequest {
   /** Internal, trusted module URL. Never accept an executable target from a request. */
