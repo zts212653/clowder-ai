@@ -758,20 +758,28 @@ it('holds the composer while its conversation is sending', () => {
   expect(chatModels(data, fixtureUi()).chatComposer.locked).toBe(true);
 });
 
-it('keeps the home composer editable when its draft admission is not ready, while blocking send', () => {
+it('keeps only the home draft editable when admission is pending, and restores the full lock while options are locked', () => {
   const data = fixtureData();
   data.threadId = 'default';
   data.input = '先清掉 @dsh-desktop 再发';
 
-  const blocked = chatModels(data, fixtureUi(), { admission: { ready: false } });
-  expect(blocked.chatComposer.locked).toBe(false);
-  expect(blocked.chatComposer.input.locked).toBe(false);
-  expect(blocked.chatComposer.send.disabled).toBe(true);
-  expect(blocked.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(true);
+  const pending = chatModels(data, fixtureUi(), { admission: { ready: false } });
+  expect(pending.chatComposer.locked).toBe(true);
+  expect(pending.chatComposer.input.locked).toBe(false);
+  expect(pending.chatComposer.send.disabled).toBe(true);
+  expect(pending.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(true);
+
+  const creating = chatModels(data, fixtureUi(), { admission: { ready: true, optionsLocked: true } });
+  expect(creating.chatComposer.locked).toBe(true);
+  expect(creating.chatComposer.input.locked).toBe(true);
+  expect(creating.chatComposer.send.disabled).toBe(true);
+  expect(creating.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(false);
 
   const ready = chatModels(data, fixtureUi(), { admission: { ready: true } });
+  expect(ready.chatComposer.locked).toBe(false);
   expect(ready.chatComposer.input.locked).toBe(false);
   expect(ready.chatComposer.send.disabled).toBe(false);
+  expect(ready.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(false);
 });
 
 it('lists only this conversation members when viewing as one member, and everyone when choosing a target', () => {
