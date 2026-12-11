@@ -35,7 +35,8 @@ export function isApprovalItemBatchDecidable(item: ApprovalHubItem): boolean {
 
 /** Compare the JSON-visible frozen card with a fresh Hub read, independent of object key order. */
 export function matchesApprovalSnapshot(item: ApprovalHubItem, serialized: string): boolean {
-  const { ownerUserId: _owner, ...visible } = item;
+  const visible: Partial<ApprovalHubItem> = { ...item };
+  delete visible.ownerUserId;
   function same(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b))
