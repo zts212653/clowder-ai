@@ -135,9 +135,31 @@ export type SelectedTransport = {
   transport: TransportInvoke;
   signal?: AbortSignal;
   catalogFromConfig?: true;
+  /** The declaration owns its catalog result; no probe command or config projection is needed. */
+  catalogSelfContained?: true;
+  /** A catalog probe command declared by the contribution's own launch plans. */
+  catalogCommand?: string;
   withAccount?(account: AgentAdapterAccountScope): TransportInvoke;
   withHistoryProcessFor?: TransportInvoke['withHistoryProcessFor'];
 };
+
+/**
+ * Resolve the native CLI a declared catalog probe runs, without naming any plugin or vendor.
+ * A detect plan is the most specific declaration; otherwise the first path executable or the
+ * package helper's own `nativeInput.command` describes the same CLI the adapter launches.
+ */
+function declaredCatalogCommand(entry: AgentAdapterEntry): string | undefined {
+  const plans = 'launchPlan' in entry ? entry.launchPlan : undefined;
+  if (!plans?.length) return;
+  const detect = plans.find(({ action }) => action === 'detect');
+  if (detect && detect.executable.source === 'path') return detect.executable.command;
+  const direct = plans.find(({ executable }) => executable.source === 'path');
+  if (direct && direct.executable.source === 'path') return direct.executable.command;
+  for (const plan of plans) {
+    if (plan.executable.source === 'packageNode' && plan.executable.nativeInput?.command)
+      return plan.executable.nativeInput.command;
+  }
+}
 export type CallOptions = {
   lifetime?: AbortSignal;
   signal?: AbortSignal;
@@ -433,6 +455,15 @@ export function createAgentAdapterV2Access(
           shipped && verifiedCatalog && 'catalogConfigInputs' in entry
             ? entry.catalogConfigInputs?.find(({ projection }) => projection)
             : undefined;
+        // A signed probe needs the CLI its own launch plans declare. A contribution with neither a
+        // probe, a config projection, nor a catalog launch plan executes its declared catalog module
+        // itself (for example a local settings reader or a `models` subcommand helper).
+        const catalogCommand = catalogProbe ? declaredCatalogCommand(entry) : undefined;
+        const catalogSelfContained =
+          verifiedCatalog &&
+          !catalogConfig &&
+          !catalogProbe &&
+          !declaredPlans?.some(({ action }) => action === 'catalog');
         const fallbackTransport: TransportInvoke =
           nativeTransport ??
           ((action, params, signal) => {
@@ -1040,6 +1071,8 @@ export function createAgentAdapterV2Access(
           transport,
           signal: discoveryLifetime.signal,
           ...(catalogConfig && { catalogFromConfig: true }),
+          ...(catalogSelfContained && { catalogSelfContained: true }),
+          ...(catalogCommand && { catalogCommand }),
           ...(shipped && entry.operations.includes('quota')
             ? {
                 withAccount: (account) => (action, params, signal) => {
