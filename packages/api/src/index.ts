@@ -6508,7 +6508,7 @@ async function initializeApi(
   await app.register(reflectRoutes, { reflectMemory: memoryProvider.reflect.bind(memoryProvider) });
 
   const { libraryReadProvider } = await import('./routes/memory/library-read-provider.js');
-  const readLibrary = libraryReadProvider(memoryProvider, privateUserId);
+  const readLibrary = libraryReadProvider(memoryProvider, privateUserId, () => memoryProvider.state());
 
   const { knowledgePluginRoutes } = await import('./routes/memory/knowledge-plugin-routes.js');
   await app.register(knowledgePluginRoutes, { ownerUserId: privateUserId, run: readLibrary });
@@ -6517,6 +6517,7 @@ async function initializeApi(
   await app.register(memoryPageReadRoutes, {
     ownerUserId: privateUserId,
     readLibrary,
+    memoryStatus: () => memoryProvider.state(),
     searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
     recallProvider: memoryProvider,
     recallSources: { threadStore },

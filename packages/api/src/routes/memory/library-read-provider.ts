@@ -9,14 +9,28 @@ import {
 } from '@clowder-ai/plugin-memory-contract/library';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { MemoryPluginHost } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import type {
+  MemoryPluginHost,
+  MemoryProviderState,
+} from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import { memoryProviderUnavailableBody } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../../utils/loopback-request.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../../utils/request-identity.js';
 
 type KnowledgeDispatch = z.infer<typeof knowledgeDispatchSchema>;
 const knowledgeFailure = z.object({ status: z.number().int().min(400).max(599), error: z.string() }).passthrough();
 
-export function libraryReadProvider(provider: Pick<MemoryPluginHost, 'attempt'>, owner: string) {
+export function libraryReadProvider(
+  provider: Pick<MemoryPluginHost, 'attempt'>,
+  owner: string,
+  memoryStatus?: () => MemoryProviderState,
+) {
+  const unavailable = () => memoryProviderUnavailableBody(memoryStatus?.() ?? 'unavailable');
+  const unavailableReply = (reply: FastifyReply) => {
+    const body = unavailable();
+    if (body.retryable) reply.header('Retry-After', '2');
+    return reply.code(503).send(body);
+  };
   return async (
     input: LibraryReadDispatch | LibraryPageDocumentDispatch | KnowledgeDispatch,
     request: FastifyRequest,
@@ -40,7 +54,7 @@ export function libraryReadProvider(provider: Pick<MemoryPluginHost, 'attempt'>,
         if (session) request.assertSessionCurrent?.();
       },
     });
-    if (response.status === 'failed') return reply.code(503).send({ error: 'Memory library unavailable' });
+    if (response.status === 'failed') return unavailableReply(reply);
     if (input.operation.startsWith('knowledge.')) {
       const failed = knowledgeFailure.safeParse(response.value);
       if (!failed.success) return response.value;
@@ -55,6 +69,6 @@ export function libraryReadProvider(provider: Pick<MemoryPluginHost, 'attempt'>,
         ? libraryPageDocumentOutputSchemas[input.operation]
         : libraryReadOutputSchemas[operation as LibraryReadDispatch['operation']];
     const result = schema.safeParse(response.value);
-    return result.success ? result.data : reply.code(503).send({ error: 'Memory library unavailable' });
+    return result.success ? result.data : unavailableReply(reply);
   };
 }

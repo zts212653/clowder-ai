@@ -180,3 +180,44 @@ test('brake source dispatches only its event id under the current owner session'
     await app.close();
   }
 });
+
+test('memory read surfaces distinguish an activating plugin from a permanently unavailable one', async () => {
+  let state: 'ready' | 'starting' | 'unavailable' = 'starting';
+  const failed = { status: 'failed' as const, effect: 'not_started' as const };
+  const app = Fastify();
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = request.headers['x-test-session'] as string | undefined;
+  });
+  await app.register(memoryPageReadRoutes, {
+    ownerUserId: 'owner',
+    memoryStatus: () => state,
+    recallProvider: { attempt: async () => failed },
+    readLibrary: libraryReadProvider({ attempt: async () => failed }, 'owner', () => state),
+  });
+  const headers = { 'x-test-session': 'owner' };
+  try {
+    const status = await app.inject({ url: '/api/memory/status', headers });
+    assert.equal(status.statusCode, 200);
+    assert.deepEqual(status.json(), { state: 'starting', retryable: true });
+
+    const recall = await app.inject({ url: '/api/memory/recall?days=7', headers });
+    assert.equal(recall.statusCode, 503);
+    assert.equal(recall.headers['retry-after'], '2');
+    assert.equal(recall.json().code, 'memory_plugin_starting');
+    assert.equal(recall.json().retryable, true);
+
+    const catalog = await app.inject({ url: '/api/memory/catalog', headers });
+    assert.equal(catalog.statusCode, 503);
+    assert.equal(catalog.json().code, 'memory_plugin_starting');
+    assert.equal(catalog.headers['retry-after'], '2');
+
+    state = 'unavailable';
+    const unavailable = await app.inject({ url: '/api/memory/recall?days=7', headers });
+    assert.equal(unavailable.statusCode, 503);
+    assert.equal(unavailable.json().code, 'memory_plugin_unavailable');
+    assert.equal(unavailable.json().retryable, false);
+    assert.equal(unavailable.headers['retry-after'], undefined);
+  } finally {
+    await app.close();
+  }
+});
