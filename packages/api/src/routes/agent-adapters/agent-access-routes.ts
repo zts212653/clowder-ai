@@ -65,8 +65,14 @@ type AdapterDetection = NonNullable<Awaited<ReturnType<AdapterDiscovery['detectW
  * 'starting' with whatever is already discoverable, and the caller retries.
  */
 const STARTUP_READY_BUDGET_MS = 1_000;
-/** One hung adapter probe cannot consume the request budget (cold Windows CLIs can be slow). */
-const PROBE_TIMEOUT_MS = 2_500;
+/**
+ * One hung adapter probe cannot consume the request budget (cold Windows CLIs can be slow).
+ * The previous 2.5s budget sat only ~49ms above an idle cold detection on Windows, so an
+ * event-loop stall longer than the margin timed out every probe at once. Keep a wider bound.
+ */
+const PROBE_TIMEOUT_MS = 6_000;
+/** Reuse a just-completed probe across setup retries while the adapter generation is unchanged. */
+const PROBE_CACHE_TTL_MS = 5_000;
 const DEADLINE_REACHED = Symbol('agent-access-deadline');
 
 type PartialFailureReason = 'timeout' | 'probe_error';
@@ -90,6 +96,28 @@ async function withDeadline<T>(pending: Promise<T>, deadlineMs: number): Promise
   }
 }
 
+/** Let one request leave even when a deduplicated probe is still running for another request. */
+function raceAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T | typeof DEADLINE_REACHED> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      resolve(DEADLINE_REACHED);
+      return;
+    }
+    const onAbort = () => resolve(DEADLINE_REACHED);
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 function adapterGenerationMatches(instance: PluginInstanceRecord | undefined, binding: AdapterDetection['binding']) {
   return (
     instance?.lifecycleState === 'installed' &&
@@ -110,6 +138,7 @@ export function registerAgentAccessRoutes(
     findDshDesktop = findDshAdapterDesktop,
     waitForInitialPlugins,
     initialPluginsStarting,
+    probeTimeoutMs = PROBE_TIMEOUT_MS,
   }: {
     inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
     readCustomAcp?: typeof readRegisteredAcpCandidates;
@@ -117,6 +146,7 @@ export function registerAgentAccessRoutes(
     findDshDesktop?: typeof findDshAdapterDesktop;
     waitForInitialPlugins?: ReturnType<typeof createInitialPluginWaiter>;
     initialPluginsStarting?: () => boolean;
+    probeTimeoutMs?: number;
   },
 ) {
   app.get('/api/agent-access/v1/clients', async (request, reply) => {
@@ -180,6 +210,54 @@ export function registerAgentAccessRoutes(
     };
   }
 
+  type ProbeResult = NonNullable<Awaited<ReturnType<typeof probeAdapter>>>;
+  type ProbeAttempt =
+    | { readonly ok: true; readonly probe: ProbeResult | undefined }
+    | { readonly ok: false; readonly timedOut: boolean };
+
+  const probeCache = new Map<string, { at: number; probe: ProbeResult }>();
+  const probeInflight = new Map<string, Promise<ProbeAttempt>>();
+  function probeKey(listed: AdapterDetection['binding']) {
+    return [listed.ref, listed.pluginInstanceId, listed.packageDigest, listed.lifecycleRevision].join(':');
+  }
+
+  /**
+   * Deduplicate concurrent probes for the same adapter generation and briefly reuse a completed
+   * probe. Setup retries and refresh bursts otherwise launch the same cold Windows CLI again while
+   * the API event loop is already recovering from a stall.
+   */
+  function probeAdapterShared(
+    target: { pluginId: string; contributionId: string },
+    listed: AdapterDetection['binding'],
+    refresh?: boolean,
+  ): Promise<ProbeAttempt> {
+    const key = probeKey(listed);
+    if (!refresh) {
+      const cached = probeCache.get(key);
+      if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS)
+        return Promise.resolve({ ok: true, probe: cached.probe });
+      const inflight = probeInflight.get(key);
+      if (inflight) return inflight;
+    }
+    const timeout = AbortSignal.timeout(probeTimeoutMs);
+    // The shared promise must settle even if a plugin ignores its abort signal; otherwise a
+    // permanently hung probe would stay in flight and poison every later retry for this generation.
+    const attempt = withDeadline(probeAdapter(target, timeout, refresh), probeTimeoutMs).then(
+      (probe): ProbeAttempt => {
+        if (probe === DEADLINE_REACHED) return { ok: false, timedOut: true };
+        if (probe) probeCache.set(key, { at: Date.now(), probe });
+        return { ok: true, probe };
+      },
+      (): ProbeAttempt => ({ ok: false, timedOut: timeout.aborted }),
+    );
+    const shared = attempt.finally(() => {
+      if (probeInflight.get(key) === shared) probeInflight.delete(key);
+    });
+    probeInflight.set(key, shared);
+    void shared.catch(() => undefined);
+    return shared;
+  }
+
   async function readDetection(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -204,32 +282,27 @@ export function registerAgentAccessRoutes(
         active.map(async (listed): Promise<DetectionOutcome> => {
           const target = parsePluginAgentRef(listed.ref);
           if (!target) return { kind: 'skipped' };
-          const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-          const signal = AbortSignal.any([lifetime.signal, timeout]);
-          let probeError: unknown;
-          // Catch here so a late rejection after the deadline can never become unhandled.
-          const pending = probeAdapter(target, signal, input.refresh).catch((error: unknown) => {
-            probeError = error;
-            return undefined;
-          });
-          const settled = await withDeadline(pending, PROBE_TIMEOUT_MS);
+          // Shared probes own their deadline and are deduplicated across concurrent setup retries.
+          // The request lifetime is raced separately so a disconnected caller can still leave.
+          const settled = await withDeadline(
+            raceAbort(probeAdapterShared(target, listed, input.refresh), lifetime.signal),
+            probeTimeoutMs,
+          );
           if (settled === DEADLINE_REACHED) {
             return lifetime.signal.aborted
               ? { kind: 'failed', reason: 'probe_error' }
               : { kind: 'failed', reason: 'timeout' };
           }
-          if (probeError !== undefined) {
-            // A probe aborted by its own deadline is a timeout, not an arbitrary probe error.
-            return { kind: 'failed', reason: timeout.aborted ? 'timeout' : 'probe_error' };
-          }
-          const probe = settled;
+          if (!settled.ok)
+            return { kind: 'failed', reason: settled.timedOut ? 'timeout' : 'probe_error' };
+          const probe = settled.probe;
           if (!probe) return { kind: 'skipped' };
           // The instance may have been replaced while its probe ran; the next request retries.
           if (!adapterGenerationMatches(probe.instance, listed)) return { kind: 'skipped' };
           const { status, version, reason, ...metadata } = probe.row.state;
           if (listed.ref === dshDesktopAdapterRef) {
             if (status !== 'ready') return { kind: 'skipped' };
-            const desktop = await projectDshDesktop(probe.row.state, probe.binding);
+            const desktop = await projectDshDesktop(probe.row.state, probe.binding, input.refresh);
             return desktop ? { kind: 'candidate', row: { ...desktop, ...metadata } } : { kind: 'skipped' };
           }
           const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
@@ -265,12 +338,17 @@ export function registerAgentAccessRoutes(
         if (outcome.kind === 'candidate') candidates.push(outcome.row);
         else if (outcome.kind === 'failed') partialFailures.push({ id: active[index].ref, reason: outcome.reason });
       });
+      // A timed-out probe means this scan is incomplete. Even when startup is warm, claiming
+      // 'ready' here would stop the first-run UI's retry loop on an empty candidate list.
+      const timedOut = partialFailures.some(({ reason }) => reason === 'timeout');
+      const ready =
+        !timedOut &&
+        (state === 'ready' ||
+          probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref)));
       return {
-        readiness:
-          state === 'ready' ||
-          probes.some((outcome, index) => outcome.kind === 'candidate' && bundledAdapterRefs.has(active[index].ref))
-            ? { state: 'ready' }
-            : { state, action: 'retry' },
+        readiness: ready
+          ? { state: 'ready' }
+          : { state: timedOut && state === 'ready' ? 'starting' : state, action: 'retry' },
         candidates,
         ...(partialFailures.length ? { partialFailures } : {}),
       };
@@ -300,10 +378,14 @@ export function registerAgentAccessRoutes(
     return command === undefined || resolve(command) === resolve(desktop.command);
   }
 
-  async function projectDshDesktop(state: Omit<AdapterDetection, 'binding'>, binding: AdapterDetection['binding']) {
+  async function projectDshDesktop(
+    state: Omit<AdapterDetection, 'binding'>,
+    binding: AdapterDetection['binding'],
+    refresh?: boolean,
+  ) {
     if (state.status !== 'ready') return;
-    const desktop = await findDshDesktop().catch(() => undefined);
-    if (!desktop?.command || desktop.state.status !== 'ready') return;
+    const desktop = await findDshDesktop({ refresh }).catch(() => undefined);
+    if (!desktop?.command || !desktop.startupArgs || desktop.state.status !== 'ready') return;
     const authority = await inventory.readCurrentAuthority(officialDshClient.pluginId);
     if (
       !adapterGenerationMatches(authority?.instance, binding) ||
@@ -333,7 +415,7 @@ export function registerAgentAccessRoutes(
     const lifetime = requestLifetime(request, reply);
     try {
       const probe = await probeAdapter(officialDshClient, lifetime.signal).catch(() => undefined);
-      return probe ? await projectDshDesktop(probe.row.state, probe.binding) : undefined;
+      return probe ? await projectDshDesktop(probe.row.state, probe.binding, true) : undefined;
     } finally {
       lifetime.close();
     }

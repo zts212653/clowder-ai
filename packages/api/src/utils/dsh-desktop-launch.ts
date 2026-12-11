@@ -82,8 +82,36 @@ export function dshDesktopL0Compatibility(command: string, args: readonly string
   }
 }
 
-/** Read Desktop installation metadata; no Harness process or package manager is started. */
-export async function findDshDesktopCommands(installRoots?: string[]) {
+const DESKTOP_COMMANDS_CACHE_TTL_MS = 30_000;
+let desktopCommandsCache: { at: number; commands: string[] } | undefined;
+
+/** @internal — drop the short registry discovery cache (tests and explicit Host refresh). */
+export function clearDshDesktopDiscoveryCache(): void {
+  desktopCommandsCache = undefined;
+}
+
+/**
+ * Read Desktop installation metadata; no Harness process or package manager is started.
+ *
+ * The no-roots path starts a full Windows PowerShell process to read the registry (and another one
+ * for process disambiguation). Detection used to repeat that for every call; a short cache keeps
+ * the hot path asynchronous while an explicit refresh still bypasses it.
+ */
+export async function findDshDesktopCommands(
+  installRoots?: string[],
+  options: { refresh?: boolean } = {},
+): Promise<string[]> {
+  if (installRoots) return readDshDesktopCommands(installRoots);
+  if (!options.refresh) {
+    const cached = desktopCommandsCache;
+    if (cached && Date.now() - cached.at < DESKTOP_COMMANDS_CACHE_TTL_MS) return cached.commands;
+  }
+  const commands = await readDshDesktopCommands();
+  desktopCommandsCache = { at: Date.now(), commands };
+  return commands;
+}
+
+async function readDshDesktopCommands(installRoots?: string[]): Promise<string[]> {
   let roots = installRoots;
   if (!roots) {
     if (process.platform !== 'win32') return [];
@@ -166,15 +194,29 @@ export async function resolveDshDesktopHome(command: string) {
   return { nativeHome, nativeCwd: join(nativeHome, 'profiles/desktop') };
 }
 
-export async function findDshAdapterDesktop() {
-  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } as const };
-  const commands = await findDshDesktopCommands();
+interface DshAdapterDesktop {
+  readonly command?: string;
+  readonly startupArgs?: string[];
+  readonly state:
+    | { readonly status: 'ready'; readonly version: string }
+    | { readonly status: 'unavailable'; readonly reason: string }
+    | { readonly status: 'not-installed' };
+}
+
+/**
+ * Project the cached Desktop command discovery into the adapter contract. Detection calls this for
+ * every `detect` request, so it must not start a new PowerShell query each time; an explicit
+ * refresh reaches the registry again.
+ */
+export async function findDshAdapterDesktop(options: { refresh?: boolean } = {}): Promise<DshAdapterDesktop> {
+  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } };
+  const commands = await findDshDesktopCommands(undefined, { refresh: options.refresh });
   const [command] = commands;
-  if (!command) return { state: { status: 'not-installed' } as const };
-  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } as const };
+  if (!command) return { state: { status: 'not-installed' } };
+  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } };
   const startupArgs = ['--profile', 'acp'];
   const compatibility = dshDesktopL0Compatibility(command, startupArgs);
-  if (!compatibility?.supported)
-    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } as const };
-  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } as const };
+  if (!compatibility?.supported || !compatibility.desktopVersion)
+    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } };
+  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } };
 }

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { discoverDshRuntimes } from '../src/routes/native-dsh-discovery.js';
 import { discoverNativeRuntimes } from '../src/routes/native-runtimes.js';
-import { resolveDshDesktopHome } from '../src/utils/dsh-desktop-launch.js';
+import { clearDshDesktopDiscoveryCache, resolveDshDesktopHome } from '../src/utils/dsh-desktop-launch.js';
 
 function useWin32Platform(t: test.TestContext) {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -70,6 +70,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
+    clearDshDesktopDiscoveryCache();
     assert.equal((await discoverDshRuntimes())[0]?.command, command);
   });
   await t.test('the official Desktop remains a candidate despite PATH and a broken native ACP patch', async () => {
@@ -145,10 +146,12 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
+    clearDshDesktopDiscoveryCache();
     const active = await discoverDshRuntimes();
     assert.equal(active.length, 1);
     assert.equal(active[0]?.command, join(other, 'resources/runtime/cli/bin/dsh.cmd'));
     running = false;
+    clearDshDesktopDiscoveryCache();
     const choices = await discoverDshRuntimes();
     assert.equal(choices.length, 2);
     assert.notEqual(choices[0]?.id, choices[1]?.id);
@@ -168,6 +171,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
         t.mock.restoreAll();
         syncBuiltinESMExports();
       });
+      clearDshDesktopDiscoveryCache();
       const { runtimes } = await discoverNativeRuntimes(root, () => null);
       assert.deepEqual(
         runtimes.filter((runtime) => runtime.id === 'codex' || runtime.id === 'claude').map((runtime) => runtime.id),

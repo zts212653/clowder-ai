@@ -2,15 +2,35 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { validateProjectPath } from '../../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { readAgentDirectoryEnvironment } from '../agent-file-resources.js';
 import { createAgentLaunchInspection, createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
+
+/**
+ * Resolve the workspace for a read-only discovery process.
+ *
+ * Detect/catalog probes have no project context of their own. The old default sent `tmpdir()`
+ * straight into the launch gatekeeper, so an allowlist environment that does not include the
+ * system temp directory rejected every probe. Prefer an explicitly supplied workspace (the
+ * caller's admitted project root) when the same `validateProjectPath` safety check accepts it;
+ * fall back to the previous temp behavior only when no admitted candidate exists.
+ */
+export async function resolveDeclaredDiscoveryWorkspace(input: { cwd?: string; workspace?: string }) {
+  if (input.cwd) return input.cwd;
+  if (input.workspace) {
+    const admitted = await validateProjectPath(input.workspace);
+    if (admitted) return admitted;
+  }
+  return realpath(tmpdir());
+}
 
 export async function declaredDiscoveryProcess(input: {
   action: 'detect' | 'catalog';
   plans: readonly AgentAdapterLaunchPlan[];
   packageRoot?: string;
   cwd?: string;
+  workspace?: string;
   command?: string;
   model?: string;
   lifetime: AbortSignal;
@@ -29,7 +49,7 @@ export async function declaredDiscoveryProcess(input: {
     plans: [plan],
     action: input.action,
     packageRoot: input.packageRoot,
-    workspace: input.cwd ?? (await realpath(tmpdir())),
+    workspace: await resolveDeclaredDiscoveryWorkspace(input),
     nativeCommand: input.command,
     sessionId: requestId,
     model: input.model,

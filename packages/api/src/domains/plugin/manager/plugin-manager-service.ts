@@ -288,8 +288,12 @@ interface ProjectedPluginEntry {
   readonly installedSourceCandidate?: PluginManagerCatalogCandidate;
 }
 
+/** Short-lived reuse for the expensive installed-package console read behind `pdl/*`. */
+const PDL_FRAGMENT_CACHE_TTL_MS = 15_000;
+
 export class PluginManagerService {
   private readonly operations = new Map<string, PluginManagerOperation>();
+  private readonly pdlFragments = new Map<string, { identity: string; at: number; fragment: PluginPdlFragment }>();
 
   constructor(private readonly options: PluginManagerServiceOptions) {}
 
@@ -367,26 +371,49 @@ export class PluginManagerService {
     const inventory = await trackStage(stage, 'inventory_snapshot', () =>
       this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId }),
     );
-    const eligible = inventory.instances.filter((instance) => {
+    const eligible = inventory.instances.flatMap((instance) => {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
-        return false;
+        return [];
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
-      return pkg?.packageState === 'installed' && Boolean(pkg.manifest);
+      return pkg?.packageState === 'installed' && pkg.manifest ? [instance] : [];
     });
     const out = new Map<string, PluginPdlFragment>();
+    // A full scan also drops fragments for plugins that were uninstalled or replaced.
+    if (pluginId === undefined) {
+      const eligibleIds = new Set(eligible.map((instance) => instance.pluginId));
+      for (const id of this.pdlFragments.keys()) {
+        if (!eligibleIds.has(id)) this.pdlFragments.delete(id);
+      }
+    }
     // Package staging can spawn tar. Overlap just one pair and consume it in inventory order.
     for (let index = 0; index < eligible.length; index += 2) {
-      const pending = eligible.slice(index, index + 2).map(({ pluginId: id }) => {
+      const pending = eligible.slice(index, index + 2).map((instance) => {
+        const id = instance.pluginId;
+        // Content-addressed digest plus lifecycle revision invalidates the cache on install,
+        // update, enable/disable and uninstall; the TTL only bounds incidental staleness.
+        const identity = `${instance.packageDigest}:${instance.lifecycleRevision}`;
+        const cached = this.pdlFragments.get(id);
+        if (cached && cached.identity === identity && Date.now() - cached.at < PDL_FRAGMENT_CACHE_TTL_MS) {
+          return {
+            id,
+            identity,
+            cached: true as const,
+            result: Promise.resolve({ pdl: structuredClone(cached.fragment) }),
+          };
+        }
         const read = (scope?: RequestStageTracker) =>
           trackStage(scope, 'console_read', () => this.options.consoleFiles?.(id, scope));
         const result = stage ? stage.branch(read) : read();
         // A later read can fail before the earlier result is consumed.
         void result.catch(() => undefined);
-        return { id, result };
+        return { id, identity, cached: false as const, result };
       });
-      for (const { id, result } of pending) {
+      for (const { id, identity, cached, result } of pending) {
         const { pdl, ...files } = (await result) ?? {};
-        if (pdl) out.set(id, { ...pdl, ...files });
+        if (!pdl) continue;
+        const fragment = { ...pdl, ...files };
+        if (!cached) this.pdlFragments.set(id, { identity, at: Date.now(), fragment: structuredClone(fragment) });
+        out.set(id, fragment);
       }
     }
     return out;

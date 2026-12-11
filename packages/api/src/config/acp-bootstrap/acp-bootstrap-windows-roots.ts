@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import type { WindowsAcpBootstrapOptions } from './acp-bootstrap-windows-directory.js';
 import { isWindowsAcpAncestorFailure } from './acp-bootstrap-windows-error.js';
@@ -8,6 +8,43 @@ import { isWindowsAcpAncestorFailure } from './acp-bootstrap-windows-error.js';
 export interface WindowsAcpRootOptions extends WindowsAcpBootstrapOptions {
   /** Unit-test injection; every returned candidate still goes through the native verifier. */
   volumeRoots?: () => string[];
+  /**
+   * Candidate roots under a per-user temp directory. They are only attempted when their immediate
+   * parent exists, and they receive the same native ACL verification as every other candidate.
+   */
+  userTempRoots?: () => string[];
+}
+
+function ownerSegment(): string {
+  const raw = process.env.USERNAME ?? process.env.USER ?? 'user';
+  const sanitized = raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return sanitized || 'user';
+}
+
+/**
+ * A custom `%TMP%` volume can inherit an over-broad ACL. `%LOCALAPPDATA%\Temp` is per-user and
+ * usually stays inside a user-owned profile. It is only a *candidate*: the strict native verifier
+ * still rejects it when any ancestor permits unsafe replacement.
+ */
+function privateUserTempRoots(): string[] {
+  const bases = new Map<string, string>();
+  for (const value of [
+    process.env.LOCALAPPDATA,
+    process.env.USERPROFILE ? win32.join(process.env.USERPROFILE, 'AppData', 'Local') : undefined,
+  ]) {
+    const base = value?.trim();
+    if (!base || !win32.isAbsolute(base)) continue;
+    try {
+      if (!statSync(base).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const key = win32.resolve(base).toLowerCase();
+    if (!bases.has(key)) bases.set(key, base);
+  }
+  return [...bases.values()].map((base) =>
+    win32.join(base, 'Temp', `cat-cafe-acp-bootstrap-${ownerSegment()}`),
+  );
 }
 export type WindowsBootstrapEnsurer = (root: string, cwd: string, options?: WindowsAcpBootstrapOptions) => void;
 
@@ -59,7 +96,11 @@ export function ensureWindowsAcpBootstrapRoot(
   options: WindowsAcpRootOptions,
 ): string {
   const rejected: string[] = [];
+  const attempted = new Set<string>();
   const attempt = (root: string): boolean => {
+    const key = win32.resolve(root).toLowerCase();
+    if (attempted.has(key)) return false;
+    attempted.add(key);
     try {
       ensure(root, join(root, leaf), options);
       return true;
@@ -70,13 +111,22 @@ export function ensureWindowsAcpBootstrapRoot(
     }
   };
   if (attempt(primary)) return primary;
-  if (fallback && win32.resolve(fallback) !== win32.resolve(primary)) {
+  const fallbackKey = fallback ? win32.resolve(fallback).toLowerCase() : undefined;
+  if (fallback && fallbackKey !== win32.resolve(primary).toLowerCase()) {
     // Preserve the established ProgramData layout. These non-sensitive containers
     // are checked by the same verifier before a private root can be admitted.
     mkdirSync(dirname(fallback), { recursive: true });
     if (attempt(fallback)) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${fallback}; rejected ${rejected.join('; ')}`);
       return fallback;
+    }
+  }
+  // A custom TMP volume may inherit broad permissions. A per-user temp candidate is more private,
+  // but it must still pass the same native verifier before it can be selected.
+  for (const candidate of (options.userTempRoots ?? privateUserTempRoots)()) {
+    if (attempt(candidate)) {
+      console.warn(`[acp] Windows ACP bootstrap relocated to ${candidate}; rejected ${rejected.join('; ')}`);
+      return candidate;
     }
   }
   // Discovery is not an exemption: unknown clients keep every strict ACL check.

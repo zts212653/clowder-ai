@@ -50,6 +50,7 @@ test('two rejected ancestor chains can reach a data-volume candidate for an audi
     };
     const cwd = resolveAcpBootstrapCwd(parent, 'pi', primary, ensure, fallback, true, {
       allowVolumeRootDelete: true,
+      userTempRoots: () => [],
       volumeRoots: () => [volumeRoot],
     });
     assert.equal(dirname(cwd), volumeRoot);

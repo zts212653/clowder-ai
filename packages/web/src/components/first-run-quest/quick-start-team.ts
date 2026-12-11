@@ -59,14 +59,16 @@ export function buildQuickStartTeam(
           models: profile.models ?? [],
           requiresModel: profile.authType === 'api_key',
         }));
-      const nativeReady =
-        runtime.installed &&
-        runtime.requiresSetup !== true &&
-        runtime.readiness?.status !== 'login_required' &&
-        (runtime.requiresSetup === false ||
-          !!runtime.configurationMode ||
-          runtime.readiness?.status === 'configured' ||
-          runtime.discoveryStatus === 'configured');
+      // The standard adapter contract only requires an installed carrier without an explicit
+      // setup/login signal. Older positive markers (`configurationMode`, `discoveryStatus`) are
+      // still honored, but their absence must not silently hide a ready adapter. An installed
+      // carrier that explicitly needs setup stays distinguishable as "installed but not ready".
+      const explicitlyUnavailable =
+        runtime.readiness?.status === 'login_required' ||
+        runtime.readiness?.status === 'not_installed' ||
+        runtime.discoveryStatus === 'not_installed' ||
+        runtime.discoveryStatus === 'adapter_missing';
+      const nativeReady = runtime.installed === true && runtime.requiresSetup !== true && !explicitlyUnavailable;
       return {
         ...runtime,
         accounts,

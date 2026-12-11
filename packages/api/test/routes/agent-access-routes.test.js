@@ -6,7 +6,7 @@ import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agen
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup) {
+async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup, routeOptions = {}) {
   const app = Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -24,6 +24,7 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     readCustomAcp,
     waitForInitialPlugins: typeof startup === 'function' ? startup : startup?.waitForInitialPlugins,
     initialPluginsStarting: typeof startup === 'function' ? undefined : startup?.initialPluginsStarting,
+    ...routeOptions,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
@@ -562,18 +563,27 @@ test('probes run concurrently and one hung probe is reported as a bounded timeou
       });
       return { status: 'ready', binding: slowBinding };
     },
-  });
+  },
+  undefined,
+  undefined,
+  undefined,
+  { probeTimeoutMs: 200 },
+  );
   f.setSplitAuthority(fast.pluginId, { instance: fastInstance });
   f.setSplitAuthority(slow.pluginId, { instance: slowInstance });
   const result = (await f.request()).json();
   const elapsedMs = performance.now() - started;
-  assert.ok(elapsedMs < 4_000, `detection must not block for the full 5s setup budget (took ${elapsedMs}ms)`);
+  assert.ok(
+    elapsedMs < 1_000,
+    `detection must bound a hung probe without waiting for the setup budget (took ${elapsedMs}ms)`,
+  );
   assert.deepEqual(
     result.candidates.map(({ id }) => id),
     [fastRef],
     'the healthy candidate is still returned while the hung probe is bounded',
   );
   assert.deepEqual(result.partialFailures, [{ id: slowRef, reason: 'timeout' }]);
+  assert.deepEqual(result.readiness, { state: 'starting', action: 'retry' }, 'a timeout must never claim ready');
 });
 
 test('an unavailable declared adapter is a truthful candidate, never a partial failure', async (t) => {
