@@ -8,6 +8,12 @@
 .g-shell .msg.cat .msg-name { font-size: var(--fs-l); font-weight: 600; color: var(--fg-strong); }
 .g-shell .msg .cat-bubble { border-left: 0; padding: 0; }
 .g-shell .msg .cat-bubble .msg-body pre { background: var(--bg-code); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--r-m); }
+/* 跳到一条消息时闪的那一圈（点引用「跳到原文」、搜索结果、待办里的出处）。默认主题圈的是猫的正文卡片：竖线右边那一块，
+   左边让进 8px 不压竖线。石墨里猫的消息没有竖线也没有卡片，正文和头像是一条左边线：照那个内缩画，圈的左边切进正文的第一个字，
+   圈住的又只有正文（一行字外面一个圆角框，像个输入框）。改成圈整条消息——头像、名字连同正文和轨迹，四边各让出一点；
+   消息里的卡片不再各圈一次。你自己的消息有气泡，照旧圈气泡 */
+.g-shell .cafe-m.emph .msg.cat :is(.cat-bubble, .vw-card)::after { content: none; }
+.g-shell .cafe-m.emph .msg.cat::after { content: ""; position: absolute; inset: -6px -8px; border-radius: var(--r-l); box-shadow: 0 0 0 2px var(--fg-strong); pointer-events: none; opacity: 0; animation: msg-emph var(--dur-emph) ease-out 1; }
 
 /* 句柄不出现（名字已经在了） */
 .g-shell .msg .msg-head .h { display: none; }
