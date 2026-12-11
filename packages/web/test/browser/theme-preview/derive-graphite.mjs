@@ -44,16 +44,42 @@ const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }
 // lands at the end of the last group instead of disappearing.
 const groups = {
   team: ['members', 'profiles', 'accounts'],
-  collab: ['rules', 'skills', 'mcp', 'ext', 'market'],
+  collab: ['rules', 'memory', 'skills', 'mcp', 'ext', 'market'],
   system: ['appearance', 'voice', 'system'],
 };
+// Memory is a settings page in graphite, next to the rules: what the cats were told, then what they remember.
+// The default theme keeps it as the sidebar's fourth row and opens it as a tab of the workbench panel, beside
+// whatever the main area shows: a narrow column for a page with seven tabs (records, library, graph, health...),
+// and a second "current" row in a list whose rows otherwise replace one another. It is a place to manage things,
+// visited rarely, so it sits with the other such places and gets the main column. The entry is the default
+// theme's own, minus where to open it: the settings menu opens its entries over the main area.
+// The Host follows this declaration when a memory is opened from elsewhere (pdl-app/project.js,
+// memoryDestination); g1-memory.js makes those jumps land here, in settings.
+const memory = () =>
+  entry('nav.cafe', 'memory', ({ open, ...rest }) => {
+    if (open?.page !== 'memory' || open.node !== 'mem' || open.anchor !== 'panel')
+      throw new Error("The default theme's memory entry no longer opens the memory page as a tab of the panel");
+    return { ...rest, open: { page: open.page } };
+  });
+// A page belongs to the space that lists its route, and to settings when none does. Memory leaves the list of the
+// conversation space: reloading on it keeps the settings menu, and leaving settings returns to the conversation
+// that was open before (g1-return.js keeps it while the route is a settings one).
+const cafeSpace = () => {
+  const space = inline(base.spaces.cafe);
+  if (!space.routes.includes('memory') || base.spaces.settings?.fallback !== true)
+    throw new Error(
+      'The default theme no longer lists memory under the conversation space, or settings is no longer the fallback space',
+    );
+  return { ...space, routes: space.routes.filter((route) => route !== 'memory') };
+};
+const moved = { memory };
 const placed = new Set(Object.values(groups).flat());
 const unplaced = base.slots['nav.settings'].kids.map((kid) => kid.id).filter((id) => !placed.has(id));
 if (unplaced.length) console.warn(`New settings entries, appended to the last group: ${unplaced.join(', ')}`);
 groups.system.push(...unplaced);
 const settings = Object.entries(groups).flatMap(([head, ids]) => [
   { id: `#${head}` },
-  ...ids.map((id) => entry('nav.settings', id)),
+  ...ids.map((id) => (moved[id] ? moved[id]() : entry('nav.settings', id))),
 ]);
 // Quota is called 猫粮 in graphite. Most of the wording lives in the i18n pack (graphite overrides those keys);
 // a few section titles are written into the view itself, so that view is copied with the titles reworded.
@@ -184,6 +210,7 @@ const delta = {
       '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',
     }),
   },
+  spaces: { cafe: cafeSpace() },
   layout: {
     background: { image: 'none', veil: 100 },
     tree: { ...inline(base.layout.tree), kids: inline(base.layout.tree.kids).filter((kid) => kid.key !== 'rail') },
@@ -200,14 +227,13 @@ const delta = {
       entry('nav.cafe', 'home', (found) => ({ ...found, open: { page: 'home', ...found.open } })),
       entry('rail.bottom', 'inbox'),
       entry('nav.cafe', 'works', ({ hidden: _hidden, ...rest }) => rest),
-      entry('nav.cafe', 'memory'),
-      // The official memory package inserts its own row right after this one ("记忆插件"). It opens the very same
-      // page (pdl-app/project.js: PAGES.memoryPlugin = PAGES.memory), only in the main area instead of beside it,
-      // and the panel's own "expand to a full page" already gets there. A node that refers to an inserted entry
-      // is where the engine puts it, keeping what the node says about it: hidden here, so memory is one row.
-      // It stays an entry (the layout editor can show it again) and is simply absent when the package is off.
-      // The node carries the reference alone, the way the engine itself records a placed package entry: with an
-      // id as well it would be an entry that refers to itself, and looking it up never returns (the page fails).
+      // Memory itself is a settings page here (see `memory` above). The official memory package still inserts its
+      // own row into this slot ("记忆插件", the same page: pdl-app/project.js, PAGES.memoryPlugin = PAGES.memory).
+      // A node that refers to an inserted entry is where the engine puts it, keeping what the node says about it:
+      // hidden here. It stays an entry (the layout editor can show it again) and is simply absent when the
+      // package is off. The node carries the reference alone, the way the engine itself records a placed package
+      // entry: with an id as well it would be an entry that refers to itself, and looking it up never returns
+      // (the page fails).
       { ref: MEMORY_PLUGIN_ENTRY, hidden: true },
     ]),
     // No rail to pin an entry to, so the per-row pin action goes too.

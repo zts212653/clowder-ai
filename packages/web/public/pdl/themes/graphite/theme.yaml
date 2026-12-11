@@ -974,6 +974,26 @@ pdl:
             - type: text
               variant: meta
               text: $.ruleStatusText
+  spaces:
+    cafe:
+      home: home
+      start: true
+      threadView: chat
+      routes:
+        - chat
+        - home
+        - works
+        - work
+        - memoryPlugin
+        - trash
+        - export
+      prefix: plug-
+      panel: true
+      threadRoutes:
+        - chat
+        - home
+      routesFrom:
+        - panel.tools
   layout:
     background:
       image: none
@@ -1081,14 +1101,6 @@ pdl:
             page: works
           also:
             - work
-        - id: memory
-          title: t:common.memory
-          icon: memory
-          open:
-            page: memory
-            node: mem
-            anchor: panel
-            as: beside
         - ref: plugin:official.memory/workbench
           hidden: true
     nav.settings:
@@ -1131,6 +1143,11 @@ pdl:
           icon: rules
           open:
             page: rules
+        - id: memory
+          title: t:common.memory
+          icon: memory
+          open:
+            page: memory
         - id: skills
           title: Skill
           icon: bolt

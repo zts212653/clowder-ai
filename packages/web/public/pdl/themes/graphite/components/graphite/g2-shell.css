@@ -23,8 +23,9 @@
 }
 
 /* 页头里把侧栏叫回来的两个按钮（g1-navback.js 加的，带 .g-navback）：只在主区的页面上出现，工作台和弹窗里的页头不带。
-   默认主题自己放的那几个不动 */
+   默认主题自己放在页头右端的那一对（记忆、回收站）收掉，这两页用的也是最前面这一对：每一页都在标题左边 */
 :root[data-look="graphite"] .g-navback { display: none; }
+.g-shell .main .layer .page-head > .page-actions > :is(.nav-toggle, .cafe-expand):not(.g-navback) { display: none; }
 /* （设置有自己的侧栏，不跟着收起：只有侧栏真的收着的时候才出「展开侧栏」） */
 @media (min-width: 961px) { .g-shell.app:has(> .nav.cafe-hidden) .main .layer .g-navback.cafe-expand { display: inline-flex; } }
 @media (max-width: 960px) { .g-shell .main .layer .g-navback.nav-toggle { display: inline-flex; } }
