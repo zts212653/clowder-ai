@@ -92,6 +92,20 @@
 /* 列表末尾的「展开其余 N 条更早会话」：一行灰字，字和对话标题同一条左边线（箭头落在行首置顶按钮那一格），不画分隔线 */
 .g-shell .nav .nav-earlier { justify-content: flex-start; gap: 4px; min-height: 30px; margin-block-start: 8px; padding: 0 8px 0 17px; border: 0; border-radius: 6px; font-size: var(--fs-s); }
 
+/* 左栏窄的时候（最窄 200，见 g1-navw.js；下面几条在更窄时也成立，万一读到的宽度没被抬上来）：
+   - 侧栏不横着滚：放不下的收掉或省略，不出横向滚动条；
+   - 筛选条那一行：标题（项目 / 最近 …）至少留两个字，不会被悬停才出的按钮挤没；一行放不下全部按钮时（侧栏窄于 232）
+     先收「展开全部 / 折叠全部」，再窄（窄于 172）连「标签」也收，「定位当前对话」一直在；
+   - 对话行行尾的角标（「@谁 N」这类）长了自己省略，不把行撑出侧栏 */
+.g-shell .nav > .nav-scroll { overflow-x: hidden; }
+.g-shell .cafe-navbar { container-type: inline-size; }
+.g-shell .cafe-navbar .cafe-ellip { min-inline-size: 2em; }
+@container (width < 216px) { .g-shell .cafe-navbar .citem:is([data-ckey="projOpen"], [data-ckey="projClose"]) { display: none; } }
+@container (width < 156px) { .g-shell .cafe-navbar .citem[data-ckey="tag"] { display: none; } }
+.g-shell .nav .lr-head > .lr-aside { flex: 0 1 auto; min-inline-size: 0; }
+.g-shell .nav .lr-head > .lr-aside > .lr-aside-b { flex: 0 1 auto; min-inline-size: 0; }
+.g-shell .nav .lr-head > .lr-aside > .lr-aside-b > .badge { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* 默认主题给侧栏的滚动条一直留着位置（6px）。右边距让出这 6，行的右边线才和侧栏头、侧栏底的按钮是同一条 */
 .g-shell .nav > .nav-scroll { padding-inline-end: calc(var(--sp-s) - 6px); }
 /* 侧栏里行尾的东西只有一条右边线：离行的右边 8px（侧栏宽 240 时在 224）。入口行（「待办」的数字牌）本来就是 8；
