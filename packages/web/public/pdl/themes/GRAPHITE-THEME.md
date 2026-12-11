@@ -61,6 +61,7 @@
 | 跳到一条消息时闪的那一圈 | 猫的消息圈正文卡片（竖线右边那一块，左边让进 8px） | 猫的消息没有竖线和卡片，圈整条消息：头像、名字连同正文和轨迹，左右各让出 8、上下各 6；消息里的卡片不另圈。你自己的消息照旧圈气泡 |
 | 悬停才出的操作什么时候收 | 行尾的操作、消息上的工具条、分组头的操作，指针离开后再留 0.6 秒、然后 0.4 秒淡出 | 离开就淡出（0.08 秒）。一列行挨着排的地方（浏览文件夹、设置里的列表）往下划不再拖着一串图标；对话里换一条消息，上一条的工具条不留着。悬停弹出来的名片、胶囊照旧留一会儿 |
 | 工作台「管理工具」展开为整页 | 内容限到 680 宽、靠左贴着，右边空着 | 居中的一栏（和工作台首页、运维同一个宽度、同一条左边线），每组排两列，列线和首页的两列对齐，一屏看全；窄栏里照旧一列。首页展开后左右多出来的 4 内边距也收掉了，几页落在一条线上 |
+| 工作台展开为整页时去别处 | 展开的工作台一直盖着主区：从侧栏去另一条对话、新对话、全部作品，页面换了但看不见 | 主区换了地方，工作台收回窄栏（不关），换过去的那一页露出来；工作台里面换页不算，去设置再回到原处也不算。展开时点「待办」，待办铺满整个主区，关掉回到展开的工作台；待办开着时再点展开，待办收起 |
 | 终端 | 暖棕的深底 | 冷灰的深底（浅色模式下也是深底） |
 | 成员页页头的按钮 | 「初次见面，组建你的猫猫小队」 | 「组建小队」 |
 | 头像 | 卡通头像；在跑时外面一圈是这只猫的名字色 | 八个品种各一张照片，一圈细线收边；自己上传的头像不动；在跑时那一圈是信号色 |
@@ -85,6 +86,7 @@
 | `graphite/components/graphite/g1-base.js` | 给 `.app` 加 `g-shell`，字体和圆角档位，正文字号默认 14；拦掉以前选过的壁纸和两栏布局；启动时给默认主题插进来的入口换标题（`RETITLED`） |
 | `graphite/components/graphite/g1-portrait.js` | 自带的卡通头像按品种换成照片 |
 | `graphite/components/graphite/g1-catfood.js` | 默认主题脚本里拼出来的「额度」换成「猫粮」 |
+| `graphite/components/graphite/g1-wide.js` | 工作台展开为整页时：主区换了地方就收回窄栏；待办开着时再展开，待办收起 |
 | `graphite/components/graphite/g1-keys.js` | 记住最近是不是在用键盘挪焦点（根节点的 `data-g-keys`），焦点环只在这时候画 |
 | `graphite/components/graphite/g1-inbox.js` | 待办是整页：换对话、换页面时把它收起 |
 | `graphite/components/graphite/g1-crew.js` | 侧栏底：叠着的那排猫（哪只鼓起由它记着）和进设置的齿轮；这一排上名片的快慢；猫上面浮着的插件入口读取状态 |
@@ -155,6 +157,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 - `g1-catfood.js` 接的两个视图模型：`VM.ynOpsQuota`、`VM.ynTeamLedger`，和它认的三个说法（实时额度、额度池、额度探测）。默认主题的脚本换了说法，这里要跟着加。
 - `g1-base.js` 接的两处状态：壁纸的地址函数 `bgUrl`（`.app` 上的 `bg-shell` 只从它来）和 `S.layout`（`layout-two` 只从它来）。默认主题换了取法的话，旧偏好会重新漏进来：在本机存一个两栏加壁纸的偏好再进石墨看一眼。
 - 焦点环（`g4-pages.css`、`g1-keys.js`）：默认主题在 `library/css/base.css` 里把 `:focus-visible` 的描边全关了，石墨补回来。只认 `:focus-visible` 时，鼠标点过的按钮在按下任何键（包括单独的 Shift / Command）后浏览器也算它是键盘焦点，圈会冒出来，所以多看一条根节点上的 `data-g-keys`：Tab、方向键、Home / End / PageUp / PageDown 按下时加上（在输入框里挪光标不算），鼠标按下时去掉。侧栏底「+N」和成员头像自己画的焦点样子（`g2-shell.css`、`g5-bowl.css`）跟的是同一条。悬停才出的东西「键盘走到时也出」那几条（`g9-reveal.css`）还是只认 `:focus-visible`。看法：鼠标点一个图标按钮再按 Shift，不该有圈；按 Tab，圈出现在下一个能停的东西上。
+- 工作台展开为整页（`g1-wide.js`、`g2-shell.css`）：宿主的做法是 `S.panelWide` 为真时面板 `position: absolute; inset: 0` 盖住主区、主区 `visibility: hidden`（`library/css/workbench.css`、`library/shell.js` 的 `CT_DRAW.main.hidden`），主区的层留着。两处跟不上：弹层的 `within: main` 还是解析到被盖住的那一栏（`engine/frame.js` 按 `[data-c]` 取锚点，`navEffective` 只认「画没画」）；主区换页照常发生，只是看不见。样式里把 `data-within="main"` 的弹层在这时改锚到面板自己的锚点 `--ws-panel`（`library/css/parts.css`）；脚本在画完之后比「主区停在哪」（`navStack(ctPages())` 最上面一层的 `f`，对话再加 `S.thread`），变了就把 `S.panelWide` 关掉。状态必须放到微任务里改再 `render(true)`：引擎拿上一轮画完时的状态快照和现在比，钩子里直接改等于没变。宿主哪天自己在换页时收回了、或者把被盖住的主区算成「看不见」，这两处就该删。看法：展开工作台 → 点侧栏的待办、全部作品、另一条对话各一次。
 - 「管理工具」展开后的摆法（`g4-pages.css`）：这一页的结构在默认主题的 `theme.yaml`（视图 `ynTools`：一段说明、三组「小标题 + 列表」），外观在 `themes/default/components/yukis-nest/pending-decisions.css`；其中「D. 展开铺满态版心收敛」把内容限到 680。视图本身是 `display: contents`，系统「展开后内容居中」那条（`library/css/workbench.css` 的 `.split.wide .panel-body > …`）落不到它的子块上，所以石墨自己给说明、小标题、分组算居中的边距（`--g-w`），两列按面板容器 `ws-panel` 的宽度开（≥ 668，和首页 `yn-cards` ≥ 640 是同一个档）。行间的两条线（皮肤的 `border-top` 和系统 `.group > * + *::before`）在两列时都去掉。默认主题给这一页加了新的块类型，新块不会自动居中：展开后看一眼左边线。
 - 悬停才出的操作离开就收（`g9-reveal.css` 开头那一组）：默认主题在 `library/css/hover.css` 里给 `.cafe-acts, .lr-acts, .cafe-hov, .nav-pin` 写了离开时的过渡（停 `--reveal-hold` 再用 `--reveal-fade` 淡出），`.lr-main` 让出来的宽度和 `library/css/capsules.css` 的 `.swap-d` 跟着同一组数。石墨只改这几个类离开时的过渡（`--g-out`），不动 `--reveal-hold` 本身——悬停弹层的关闭（`engine/frame.js`）和胶囊的收起也用它，那两处要留出指针挪过去的时间。写成 `:where()` 是为了不压过默认主题「出现时」的那几条。默认主题给这组规则加了新的类，新的类还是旧的时长：在「浏览文件夹」里上下划一下看有没有拖影。
 - 跳到消息时的那一圈（`g3-chat.css`）：引擎落点后给消息节点加 `emph`（`engine/core.js` 的 `scrollToMessage`），默认主题在 `library/css/stream.css` 里用 `.cafe-m.emph :is(.cat-bubble, .bubble, …)::after` 画圈、动效是 `msg-emph`、时长 `--dur-emph`。石墨把猫的消息那一圈挪到 `.msg.cat::after` 上（它本来就是定位的元素、伪元素空着），动效和时长照用。默认主题哪天给 `.msg.cat` 用上了 `::after`，或者改了类名，圈会不见或者画两个：在对话里点一条回复上的引用看一眼。

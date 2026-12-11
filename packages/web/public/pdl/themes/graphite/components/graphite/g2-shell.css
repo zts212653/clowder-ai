@@ -234,6 +234,11 @@
 :root[data-look="graphite"] .inbox { position: static; inline-size: auto; block-size: auto; max-block-size: none; margin: 0; padding: 24px 24px 0; border-radius: 0; box-shadow: none; background: var(--bg-page); }
 :root[data-look="graphite"] .pop-host[data-pop="inbox"] { bottom: anchor(bottom); }   /* 铺到主区的底：默认给停在底部的输入框让出位置，待办是整页，不让 */
 :root[data-look="graphite"] .inbox > .float-body { inline-size: 100%; max-inline-size: 768px; margin-inline: auto; }
+/* 工作台展开为整页时，主区被它整个盖着（宿主留着主区的层、只是不画），但「铺在主区里」的弹层还照被盖住的那一栏的位置落：
+   待办只盖住左边一截，右边露着展开的工作台，两页叠在一起。这时改成铺在工作台上——它这时就是整个主区，底下也没有要让的输入框。
+   按声明认（data-within="main"），不单认待办：默认主题看图、看剪辑的弹层是同一种声明，一起落对。
+   展开时从侧栏去别处、待办开着时再展开，这两头由 g1-wide.js 收 */
+:root[data-look="graphite"]:has(.split.wide > .panel.ws) .pop-host[data-within="main"] { position-anchor: --ws-panel; bottom: anchor(bottom); }
 /* 待办开着的时候，侧栏里「当前」的只有待办这一项：被它盖住的那个对话、那个页面入口不再画成选中 */
 .g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .cafe-trow.selected,
 .g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] { background: none; }
