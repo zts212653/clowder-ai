@@ -46,6 +46,9 @@ const FINALIZATION_TIMEOUT_MS = 30_000;
 const LATE_FINALIZATION_MAX_RETRY_MS = 60_000;
 // A descendant can keep the provider's pipes open after it exits; its output gets this long.
 const OUTPUT_GRACE_MS = 2_000;
+// A degraded host has no kernel job to reap its provider: closing one asks the host's own
+// `disconnect` handler to stop the direct child, and only force-kills the host after this bound.
+const DEGRADED_CLOSE_GRACE_MS = 500;
 
 const finalizingProviders = new Map<
   string,
@@ -206,6 +209,42 @@ function degradedHost(message: unknown): string | null {
 }
 
 /**
+ * End a host and wait for it to be gone. A degraded host owns no job, so it is first asked to run
+ * its own `disconnect` reaper: Windows `kill` is TerminateProcess and would skip it, leaving the
+ * provider it started behind. Only a host that outlives the grace is force-killed.
+ */
+async function endProviderHost(
+  host: ChildProcess,
+  exited: Promise<void>,
+  job: WindowsJobOwnerEntry | undefined,
+): Promise<void> {
+  if (host.exitCode !== null || host.signalCode !== null) return;
+  if (!job) {
+    if (host.connected) {
+      try {
+        host.disconnect();
+      } catch {
+        // The channel may already be gone; the exit/kill path below still ends the host.
+      }
+    }
+    let graceTimer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        exited,
+        new Promise<void>((resolve) => {
+          graceTimer = setTimeout(resolve, DEGRADED_CLOSE_GRACE_MS);
+          graceTimer.unref();
+        }),
+      ]);
+    } finally {
+      if (graceTimer) clearTimeout(graceTimer);
+    }
+  }
+  if (host.exitCode === null && host.signalCode === null) host.kill();
+  await exited;
+}
+
+/**
  * Start a provider host and wait until its job owns it. Throws a recoverable error when the host
  * cannot be owned in time; nothing has been launched then, and the host is already ended.
  */
@@ -324,8 +363,7 @@ export async function prepareWindowsProviderHost(
       return host;
     },
     async close() {
-      if (host.exitCode === null && host.signalCode === null) host.kill();
-      await exited;
+      await endProviderHost(host, exited, job);
       // Degraded hosts have no kernel proof to read. The host exit is still observed, so the turn
       // can settle; the caller gets an explicit reason instead of a fabricated job verdict.
       if (!job)
@@ -491,9 +529,28 @@ async function runHost(dataDir: string): Promise<void> {
   let degraded = false;
   const onDisconnect = (): void => {
     // A degraded host owns no kernel job, so KILL_ON_JOB_CLOSE cannot reap the provider for it.
-    // Best effort on the direct child; the caller still observes this host's exit.
-    if (degraded && provider && provider.exitCode === null && provider.signalCode === null) provider.kill();
-    process.exit(0);
+    // Kill the direct child and leave only once it is gone (bounded), so the caller's close() never
+    // observes this host exited while the provider it started still runs.
+    const liveProvider =
+      degraded && provider && provider.exitCode === null && provider.signalCode === null ? provider : undefined;
+    if (!liveProvider) {
+      process.exit(0);
+      return;
+    }
+    let leaving = false;
+    const leave = (): void => {
+      if (leaving) return;
+      leaving = true;
+      process.exit(0);
+    };
+    liveProvider.once('exit', leave);
+    const timer = setTimeout(leave, DEGRADED_CLOSE_GRACE_MS);
+    timer.unref();
+    try {
+      liveProvider.kill();
+    } catch {
+      leave();
+    }
   };
   process.once('disconnect', onDisconnect);
   // The API that started this host waits for it, so it is still this process's parent here.
@@ -560,8 +617,12 @@ async function runHost(dataDir: string): Promise<void> {
       const path = message.path;
       if (!holdWorkingDirectory) {
         // Degraded: no helper holds the tree, but the host can still verify and enter the cwd.
-        process.chdir(path);
-        settleDirectory(windowsWorkingDirectory('.'));
+        try {
+          process.chdir(path);
+          settleDirectory(windowsWorkingDirectory('.'));
+        } catch {
+          process.exit(65);
+        }
         return;
       }
       void holdWorkingDirectory(path)
