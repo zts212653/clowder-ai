@@ -265,7 +265,7 @@ function bindSidebar() {
         },
       },
       listed = tests[CS.group] ? visible.filter(tests[CS.group]) : visible,
-      none = { empty: !listed.length };
+      none = { empty: !!CS.tag && !listed.length };
     if (CS.group !== 'project')
       return {
         ...none,
