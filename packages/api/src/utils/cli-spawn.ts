@@ -50,6 +50,7 @@ import { ProcessLivenessProbe } from './ProcessLivenessProbe.js';
 import { RUNTIME_ONLY_LIFECYCLE_ENV_KEYS } from './runtime-only-env.js';
 import { sanitizeCliStderr } from './sanitize-cli-stderr.js';
 import { createStderrTail } from './stderr-tail.js';
+import { sanitizeChildNodeOptions } from './child-node-environment.js';
 import { type WindowsProviderHost, windowsProviderHostScopeFor } from './windows-provider-host.js';
 
 const log = createModuleLogger('cli-spawn');
@@ -290,44 +291,11 @@ export interface CliPlainTextResult {
   command: string;
 }
 
-function splitNodeOptions(value: string): string[] {
-  const tokens: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | undefined;
-  for (const char of value) {
-    if (quote !== undefined) {
-      current += char;
-      if (char === quote) quote = undefined;
-    } else if (char === '"' || char === "'") {
-      current += char;
-      quote = char;
-    } else if (/\s/.test(char)) {
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-    } else {
-      current += char;
-    }
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
-/**
- * Host isolation may start the API with Node permission flags (`--permission` / `--allow-*`).
- * Those flags belong to the Host process only: forwarding them through NODE_OPTIONS makes every
- * Node-based CLI and its helper scripts emit SecurityWarning output, and can deny the reads/writes
- * those tools need. Keep the operator's other Node options byte-for-byte.
- */
-export function sanitizeChildNodeOptions(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const kept = splitNodeOptions(value).filter((token) => {
-    const flag = token.replace(/^['"]|['"]$/g, '');
-    return !/^--(?:experimental-)?permission(?:=|$)/.test(flag) && !/^--allow-[a-z-]+(?:=|$)/.test(flag);
-  });
-  return kept.length ? kept.join(' ') : undefined;
-}
+export {
+  childProcessEnvironment,
+  sanitizeChildExecArgv,
+  sanitizeChildNodeOptions,
+} from './child-node-environment.js';
 
 function terminationStageForSignal(signal: NodeJS.Signals | undefined): CliTimeoutTerminalContext['finalStage'] {
   if (signal === 'SIGINT') return 'interrupt';

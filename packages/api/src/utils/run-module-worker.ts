@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
+import { childProcessEnvironment } from './child-node-environment.js';
 import type { ModuleProcessMetrics, ModuleWorkerTiming } from './module-worker-timing.js';
 
 export interface ModuleWorkerRequest {
@@ -141,6 +142,7 @@ export function runModuleWorker<T>(request: ModuleWorkerRequest): Promise<T> {
         if (request.isolation === 'process') {
           const child = fork(new URL(`./module-process.${extension}`, import.meta.url), [], {
             execArgv: ['--max-old-space-size=256'],
+            env: childProcessEnvironment(),
             serialization: 'advanced',
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
           });

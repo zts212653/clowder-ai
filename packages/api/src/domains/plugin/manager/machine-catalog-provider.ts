@@ -262,9 +262,14 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   private async refresh(checkedAt: number): Promise<OfficialPluginCatalogSnapshot> {
     this.checkedAt = checkedAt;
     const { contractOverlay, loadCatalog, validateCatalog } = this.options;
-    const taxonomyPromise = Promise.resolve().then(this.options.loadTaxonomy).then(readTaxonomy);
-    const settleTaxonomy = () =>
-      taxonomyPromise.catch((error: unknown) => {
+    // Discovery starts the primary, taxonomy and overlay requests together. Attach the taxonomy
+    // recovery synchronously: when taxonomy rejects while the catalog is still pending, a catch
+    // handler attached only after `Promise.all` settles would be too late and Node would treat
+    // the rejection as uncaught (api-crash-1: ECONNRESET at raw.githubusercontent.com).
+    const taxonomyPromise = Promise.resolve()
+      .then(this.options.loadTaxonomy)
+      .then(readTaxonomy)
+      .catch((error: unknown) => {
         log.warn(
           { err: error, event: 'machine_catalog_taxonomy_failed', errorCode: 'CATALOG_FETCH_FAILED' },
           'Machine plugin taxonomy refresh failed; serving the bundled taxonomy',
@@ -280,10 +285,10 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
         { err: error, event: 'machine_catalog_refresh_failed', errorCode: 'CATALOG_FETCH_FAILED' },
         'Machine plugin catalog refresh failed; serving the bundled catalog',
       );
-      this.onlineTaxonomy = await settleTaxonomy();
+      this.onlineTaxonomy = await taxonomyPromise;
       return this.reject('CATALOG_FETCH_FAILED');
     }
-    this.onlineTaxonomy = await settleTaxonomy();
+    this.onlineTaxonomy = await taxonomyPromise;
 
     let validation: MachineCatalogValidationResult;
     let overlay: MachineCatalogValidationResult | undefined;

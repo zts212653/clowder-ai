@@ -36,11 +36,16 @@ export async function resolveConfiguredMemberMcpFamilies(
     });
     names = servers.map((server) => server.name);
   } else {
-    names = config
-      ? resolveServersForCat(config, catId, { accessScope })
-          .filter((server) => server.enabled && isManagedCatCafeSplit(server))
-          .map((server) => server.name)
-      : [...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()];
+    // A clean instance persists an empty capability document. That is an uninitialised member,
+    // not an instruction to run without the Host's collaboration families: resolveMemberMcp()
+    // publishes the same five-family fallback, so the gateway's launch bound must admit it too.
+    const uninitialised = config !== null && config.capabilities.length === 0;
+    names =
+      config && !uninitialised
+        ? resolveServersForCat(config, catId, { accessScope })
+            .filter((server) => server.enabled && isManagedCatCafeSplit(server))
+            .map((server) => server.name)
+        : [...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()];
   }
   return [
     ...new Set(
