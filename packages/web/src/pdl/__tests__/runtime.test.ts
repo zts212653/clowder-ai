@@ -10736,7 +10736,7 @@ describe('Agent Access detection readiness', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -12379,7 +12379,7 @@ describe('member detect entry', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -13380,4 +13380,182 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
   } finally {
     dom.window.close();
   }
+});
+
+describe('first-run detection and local session import feedback', () => {
+  it('renders the detection busy state synchronously before the request settles', async () => {
+    let detections = 0;
+    let release: ((value: unknown) => void) | undefined;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          if (detections === 1) {
+            return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] };
+          }
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const idle = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(idle.disabled).toBe(false);
+      idle.click();
+      const busy = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      expect(busy.getAttribute('aria-busy')).toBe('true');
+      expect(busy.textContent).toContain('检测中…');
+      expect(w.document.body.textContent).toContain('正在检测本地客户端…');
+      release?.({ roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] });
+      await w.__settled();
+      const settled = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(settled.disabled).toBe(false);
+      expect(settled.textContent).toContain('重新检测');
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('retries an empty detection even when readiness still says ready', async () => {
+    let detections = 0;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [],
+            detectedRuntimes: [],
+            readiness: { state: 'ready' },
+            partialFailures: [{ id: 'candidate-' + detections }],
+          };
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.busy')).toBe(false);
+      expect(w.eval('S.popOn.nativeSetup')).toBe(true);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
+      expect(w.eval('S.nativeSetup.partialFailures')).toEqual([{ id: 'candidate-1' }]);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      expect(w.document.body.textContent).toContain('正在自动恢复检测');
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(1);
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('shows a usable empty state instead of a blank tool select when there are no members', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      expect(w.document.getElementById('im-tool')).toBeNull();
+      expect(w.document.body.textContent).toContain('暂无可用成员');
+      expect(w.document.body.textContent).toContain('去组建猫猫小队');
+      expect(w.document.body.textContent).toContain('加一只猫');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the session-id verifier available when a member has zero recent sessions', async () => {
+    const verified: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/abc') {
+            verified.push('abc');
+            return {
+              session: {
+                sessionId: 'abc',
+                firstPrompt: 'Verified by id',
+                projectPath: '/project',
+                lastActivityAt: 1793664000000,
+              },
+            };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      const tool = w.document.getElementById('im-tool') as HTMLSelectElement | null;
+      expect(tool).not.toBeNull();
+      expect(tool?.options).toHaveLength(1);
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+      expect(verify?.disabled).toBe(true);
+
+      filter!.value = 'abc';
+      filter!.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('最近会话里没有匹配的，可以按 ID 核对');
+      const enabled = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement;
+      expect(enabled.disabled).toBe(false);
+      enabled.click();
+      await w.__settled();
+      expect(verified).toEqual(['abc']);
+      expect(w.document.body.textContent).toContain('Verified by id');
+    } finally {
+      dom.window.close();
+    }
+  });
 });

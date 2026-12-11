@@ -2687,7 +2687,7 @@ function ChatBinding({
   const firstMessageChanged = useCallback(
     (admission: NewConversationAdmission, preview: RoutingPreviewState) => {
       admissionRef.current = admission;
-      if (admission.intent && !admission.intent.creationStarted) {
+      if (admission.intent && !admission.optionsLocked) {
         if (homeDirtyRef.current.title && (admission.intent.title ?? '') !== (ui.current.homeTitle ?? '')) {
           admission.updateTitle(ui.current.homeTitle ?? '');
         } else if (!homeDirtyRef.current.title) {

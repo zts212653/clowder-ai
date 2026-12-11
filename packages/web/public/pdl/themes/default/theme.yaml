@@ -173,9 +173,18 @@ pdl:
                           disabled: $.busy
                         - type: button
                           icon: refresh
-                          label: t:nativeSetup.detect
+                          label: $.detectLabel
                           act: nativeDetect
                           disabled: $.busy
+                          busy: $.busy
+                    - type: notice
+                      tone: info
+                      text: t:nativeSetup.detectingDetail
+                      when: $.busy
+                    - type: notice
+                      tone: warn
+                      text: t:nativeSetup.retryingDetail
+                      when: $.retrying
                     - type: box
                       variant: inline
                       note: native-probe-status
@@ -19441,7 +19450,23 @@ pdl:
       wide: true
       submitLabel: t:importSession.notifications.foot
       blocks:
+        - type: notice
+          tone: info
+          when: "!$.tools"
+          text: t:importSession.noMembers
+          action:
+            - type: button
+              label: t:importSession.createTeam
+              act: open
+              args:
+                ref: members.detect
+            - type: button
+              label: t:importSession.addCat
+              act: open
+              args:
+                page: memberNew
         - type: settings
+          when: $.tools
           rows:
             - kind: field
               label: t:importSession.sessionFrom
@@ -19477,6 +19502,7 @@ pdl:
                     page: memberNew
         - type: list
           id: im-sess
+          when: $.cats
           label: t:importSession.recentSessions
           searchable: true
           actions:
@@ -19502,7 +19528,7 @@ pdl:
             act: cafeImVerify
             args:
               v: "@q"
-            when: "@q"
+            disabled: "@emptyQuery"
           row:
             layout: two
             title: "@first"

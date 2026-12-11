@@ -834,6 +834,8 @@
     "sessionFrom": "Session source",
     "assignTo": "Which cat takes over",
     "noMembersForTool": "No member uses this tool yet",
+    "noMembers": "No members available yet. Build your cat team or add a member first.",
+    "createTeam": "Build your cat team",
     "addCat": "Add a cat",
     "recentSessions": "Recent sessions",
     "refreshList": "Refresh list",

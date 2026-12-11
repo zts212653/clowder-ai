@@ -1227,6 +1227,8 @@
     "sessionFrom": "会话来自",
     "assignTo": "交给哪只猫",
     "noMembersForTool": "还没有用这个工具的成员",
+    "noMembers": "暂无可用成员，请先组建猫猫小队或添加成员",
+    "createTeam": "去组建猫猫小队",
     "addCat": "加一只猫",
     "recentSessions": "最近会话",
     "refreshList": "刷新列表",

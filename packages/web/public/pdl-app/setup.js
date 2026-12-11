@@ -74,14 +74,19 @@ function bindSetup() {
     m.sessLoad = 'loading';
     render(true);
     if (!m.cat || !m.catIds.includes(m.cat)) {
-      m.sessLoad = 'empty';
+      m.sessLoad = '';
+      m.sessions = [];
+      m.verify = null;
+      render(true);
       return;
     }
     try {
       const { sessions } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessions = sessions;
-      m.sessLoad = m.sessions.length ? '' : 'empty';
+      // Do not use load:'empty' here: that short-circuits the list header and
+      // its search field, which is the only way to verify a session by id.
+      m.sessLoad = '';
       m.error = '';
     } catch (error) {
       if (CS.modal !== m || m.cat !== cat) return;

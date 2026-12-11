@@ -1991,6 +1991,7 @@ function bindMembers() {
   S.nativeSetup = null;
   S.nativeSetupFrom = null;
   let nativeRetryTimer;
+  let nativeDetectDuringRender = false;
   beforeRender(function () {
     const setup = S.nativeSetup;
     if (setup && (!S.popOn.nativeSetup || S.route !== setup.route)) {
@@ -2000,7 +2001,12 @@ function bindMembers() {
     }
     if (S.popOn.nativeSetup && !S.nativeSetup) {
       if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'guide';
-      A.nativeDetect({ refresh: false });
+      nativeDetectDuringRender = true;
+      try {
+        A.nativeDetect({ refresh: false });
+      } finally {
+        nativeDetectDuringRender = false;
+      }
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
       if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') {
@@ -2058,6 +2064,9 @@ function bindMembers() {
       submitError: '',
       failedPartner: null,
     });
+    // Paint the busy state before the request starts. Without this the whole
+    // re-detect window looks frozen and the button stays clickable.
+    if (!nativeDetectDuringRender) render(true);
     return settleHold(
       act('nativeDetect', { journeyId: setup.journeyId, refresh: String(data.refresh !== false) })
         .then(async function (result) {
@@ -2126,11 +2135,22 @@ function bindMembers() {
         })
         .finally(function () {
           setup.busy = false;
+          // Readiness alone is not trustworthy: older hosts still report
+          // "ready" after every probe timed out. Keep retrying while the
+          // snapshot is empty or explicitly asks for a retry, bounded by
+          // retryCount so a genuinely empty machine eventually settles.
+          const detectedRuntimes = setup.detectedRuntimes || [];
+          const partialFailures = setup.partialFailures || [];
+          const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
+          const retryableProbe =
+            setup.readiness?.action === 'retry' ||
+            (!!setup.readiness && setup.readiness.state !== 'ready') ||
+            incompleteProbe;
           if (
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
-            setup.readiness?.state === 'starting' &&
+            retryableProbe &&
             !setup.submitError &&
             setup.retryCount < 15
           ) {
@@ -2138,7 +2158,7 @@ function bindMembers() {
               nativeRetryTimer = undefined;
               if (S.nativeSetup === setup && S.popOn.nativeSetup && S.route === setup.route)
                 return A.nativeDetect({ refresh: false, startupRetry: true });
-            }, 1500);
+            }, Math.min(1500 + setup.retryCount * 125, 2000));
           }
           return chatDataRender();
         }),
@@ -2303,6 +2323,8 @@ function bindMembers() {
         selected.length,
       ),
       busy,
+      retrying: !!nativeRetryTimer,
+      detectLabel: busy ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
       guide,
       createDisabled:
         busy ||
