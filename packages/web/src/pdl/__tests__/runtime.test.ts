@@ -9242,6 +9242,16 @@ it.each([
     expect(model().value).toBe('Alternate · other-provider');
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'committing typed input keeps the route').toBe(route);
+    if (adapterReady) {
+      // A committed model opens a new plugin catalog. Wait for its choices before opening the menu.
+      await w.__settled();
+      const catalogs = vi
+        .mocked(apiFetch)
+        .mock.calls.flatMap(([path, init]) =>
+          path === '/api/agent-providers/models' ? [JSON.parse(String(init?.body))] : [],
+        );
+      expect(catalogs).toContainEqual(expect.objectContaining({ ref: adapter, model: route }));
+    }
     model().value = '';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'typing can clear the previous choice').toBe('');
@@ -9521,6 +9531,9 @@ it('uses the first-show launch readiness boolean to enable or disable its button
     const content = w.document.createElement('template') as HTMLTemplateElement;
     for (const startDisabled of [false, true]) {
       content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { startDisabled: ${startDisabled} })`);
+      const heading = content.content.querySelector('h1[data-title]');
+      expect(heading?.getAttribute('aria-label')).toBe('一起做出第一个 HTML 作品');
+      expect(heading?.querySelector('.help-q')?.getAttribute('aria-label')).toBeTruthy();
       const launch = content.content.querySelector<HTMLButtonElement>('[data-act="qsStartCollab"]');
       expect(launch?.disabled).toBe(startDisabled);
     }

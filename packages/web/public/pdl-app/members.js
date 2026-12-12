@@ -39,7 +39,7 @@ function bindMembers() {
             refresh: false,
           })
         : meta && runtimeCatalogState(form, cat.id);
-      const preferences = memberPreferences(form, state);
+      const preferences = memberDisplayPreferences(form, state);
       const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
       const modelStatus = state?.load === 'loading'
         ? 'loading'
@@ -349,7 +349,8 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+          const preferences = memberDisplayPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+            breed = c.breedDisplayName === (c.nickname || c.displayName) ? c.name : c.breedDisplayName,
             dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
@@ -372,9 +373,9 @@ function bindMembers() {
             modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : readableMemberModelLabel(preferences.modelLabel),
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
-            modelLine: memberDisplayLine(preferences, c.form),
+            modelLine: [breed, memberDisplayLine(preferences, c.form)].filter(Boolean).join(' · '),
             full: memberFullLabel(
-              c.breedDisplayName,
+              breed,
               c.nickname || c.displayName,
               memberDisplayLine(preferences, c.form),
             ),
@@ -558,6 +559,39 @@ function bindMembers() {
       ? projectMemberModelLabel(value)
       : dshRouteLabel(value) || value || '';
   }
+  // A reload can land between the first write and its response. Keep only the team's reported
+  // local defaults while the fresh catalog is loading. Never feed this caption into the editor or a save.
+  function usesLocalModel(form) {
+    return form.configurationSource === 'native_tool' && !form.accountRef && !form.defaultModel &&
+      !form.cliConfigArgs?.length && !Object.keys(form.env || {}).length &&
+      (form.carrier !== 'acp' || (!form.acpStartupArgs && form.acpCommand === 'plugin-agent'));
+  }
+  function memberDisplayPreferences(form, state) {
+    const preferences = memberPreferences(form, state);
+    const loading = state ? state.load === 'loading' : !meta && !failed;
+    if (!loading || preferences.catalog || !usesLocalModel(form)) return preferences;
+    let snapshot;
+    try {
+      snapshot = JSON.parse(sessionStorage.getItem('clowder:team-models'));
+    } catch {
+      return preferences;
+    }
+    if (!Array.isArray(snapshot?.models) || typeof snapshot.at !== 'number' ||
+        snapshot.owner !== chatPort.themeReadScope?.snapshot().ownerUserId) return preferences;
+    const age = Date.now() - snapshot.at;
+    if (age < 0 || age >= NATIVE_MODEL_CACHE_TTL) return preferences;
+    const hint = snapshot.models.find((item) =>
+      item?.catId === form.catId && item.ref === (form.acpAgentProvider || form.clientId) && item.carrier === form.carrier,
+    );
+    if (!hint || typeof hint.defaultModel !== 'string' || typeof hint.defaultModelLabel !== 'string' ||
+        typeof hint.defaultEffortLabel !== 'string') return preferences;
+    return {
+      ...preferences,
+      model: hint.defaultModel,
+      modelLabel: nativeDefaultLabel(hint),
+      effortLabel: preferences.effortLabel || hint.defaultEffortLabel,
+    };
+  }
   function memberDisplayLine(preferences, f) {
     const follows = f?.configurationSource === 'native_tool' && !f?.defaultModel;
     const model = modelCaption(preferences?.model, preferences?.modelLabel);
@@ -653,6 +687,16 @@ function bindMembers() {
         f.acpAgentProvider = ref;
     }
     if (f.clientId === 'google' && f.carrier === 'acp' && f.acpAgentProvider === officialAgyAdapter) {
+      // The native plugin owns its read-only launcher. A personal profile requires a bound OAuth account.
+      if (
+        !f.agyAcpEnabled &&
+        f.configurationSource === 'native_tool' &&
+        !f.accountRef &&
+        (!f.acpCommand || f.acpCommand === 'plugin-agent')
+      ) {
+        f.acpCommand = 'plugin-agent';
+        return;
+      }
       f.agyAcpEnabled = true;
       if (!f.acpCommand || f.acpCommand === 'plugin-agent') {
         f.acpCommand = 'agy';
@@ -1447,9 +1491,21 @@ function bindMembers() {
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
+      if (state.form.acpAgentProvider === officialAgyAdapter) bindPreferredPlugin(state.form);
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
     } else if (key === 'accountRef') {
-      state.form.configurationSource = 'native_tool';
+      const f = state.form;
+      f.configurationSource = 'native_tool';
+      // Undo the launcher generated for a temporary account selection, never a saved profile or a custom command.
+      if (
+        f.acpAgentProvider === officialAgyAdapter &&
+        f.carrier === 'acp' &&
+        f.agyAcpEnabled &&
+        !state.original.agyAcpEnabled &&
+        f.acpCommand === 'agy' &&
+        f.acpStartupArgs === 'acp'
+      )
+        Object.assign(f, { agyAcpEnabled: false, acpCommand: 'plugin-agent', acpStartupArgs: '' });
     }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
@@ -2782,6 +2838,26 @@ function bindMembers() {
           return row.prepared.value;
         }),
       );
+      const models = targets.flatMap(({ slot: { form }, capabilities }, index) => {
+        if (prepared[index].status !== 'fulfilled' || !usesLocalModel(form) || !capabilities?.defaultModel ||
+            capabilities.defaultModelStatus === 'unavailable') return [];
+        return [{
+          catId: form.catId,
+          ref: form.acpAgentProvider || form.clientId,
+          carrier: form.carrier,
+          defaultModel: capabilities.defaultModel,
+          defaultModelLabel: capabilities.defaultModelLabel || capabilities.defaultModel,
+          defaultEffortLabel: capabilities.defaultEffortLabel || '',
+        }];
+      });
+      if (models.length) {
+        try {
+          const owner = chatPort.themeReadScope?.snapshot().ownerUserId;
+          sessionStorage.setItem('clowder:team-models', JSON.stringify({ at: Date.now(), owner, models }));
+        } catch {
+          // Storage may be disabled. The normal live read remains authoritative.
+        }
+      }
       // Submit all prepared roles together and keep successful receipts independent of sibling failures.
       const results = await Promise.allSettled(
         prepared.map(async (result, index) => {
@@ -2852,7 +2928,7 @@ function bindMembers() {
           id: created.id,
           name: created.nickname || created.displayName || created.name || slot.form.displayName,
           handle: created.mentionPatterns?.[0] || slot.form.mentionPatterns,
-          model: created.defaultModel || capabilities?.defaultModelLabel,
+          model: dshRouteLabel(created.defaultModel, true) || (capabilities && nativeDefaultLabel(capabilities)),
           effort: created.cli?.effort || capabilities?.defaultEffortLabel,
           speed: created.cli?.serviceTier,
           carrier: slot.form.carrier,

@@ -107,6 +107,13 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat: CatData | nul
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
   const entered = trimText(form.acpCommand);
   const workerOwnedOpenCode = official && form.clientId === 'opencode' && entered === 'plugin-agent';
+  const workerOwnedAgy =
+    form.clientId === 'google' &&
+    form.acpAgentProvider === agyAdapterRef &&
+    !officialAgy &&
+    form.configurationSource === 'native_tool' &&
+    !form.accountRef &&
+    entered === 'plugin-agent';
   const savedTransport =
     cat?.acp &&
     form.acpAgentProvider === (cat.agentProvider ?? cat.acp.agentProvider) &&
@@ -122,12 +129,16 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat: CatData | nul
     return { command: 'plugin-agent', startupArgs: [] };
   const transport = form.acpTransport ?? 'stdio';
   const command =
-    (official && entered === 'plugin-agent' ? '' : entered) ||
+    (official && entered === 'plugin-agent' && !workerOwnedAgy ? '' : entered) ||
     (usesSavedAgyAdapter ? 'agy' : officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');
   const startupArgs = splitCommandArgs(
     trimText(form.acpStartupArgs) ||
-      (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
+      (usesSavedAgyAdapter
+        ? 'acp'
+        : officialAgy || workerOwnedAgy
+          ? ''
+          : defaultAcpStartupArgsForClient(form.clientId, transport)),
   );
   const maxLiveProcesses = optionalPositiveInteger(form.acpMaxLiveProcesses, 'ACP Max Processes');
   const idleTtlMinutes = optionalPositiveInteger(form.acpIdleTtlMinutes, 'ACP Idle TTL');

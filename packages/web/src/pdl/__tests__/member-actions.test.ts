@@ -857,12 +857,105 @@ it('prefers runtime.defaultCarrier and exposes the catalog default service tier 
   expect(JSON.parse(String(catalogCall?.[1]?.body))).toMatchObject({ ref });
 });
 
-it('resolves the reported native model and current workspace for an ordinary new AGY member', async () => {
+it('keeps the signed AGY plugin launcher and chosen model on a native member create and alias edit', async () => {
   const ref = 'plugin:official.agent-agy/agy';
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref, available: true, clientId: 'google', carriers: ['acp'], isFirstParty: true }] }],
+      });
+    return read(path, init);
+  });
+  const { blank } = await readMemberSettings();
+  const saved = await saveMember(
+    {
+      ...blank,
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: ref,
+      acpCommand: 'plugin-agent',
+      acpStartupArgs: '',
+      defaultModel: 'gemini-4-neon-high',
+      name: 'Notes',
+      roleDescription: 'notes',
+      mentionPatterns: '@notes',
+    },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    agentProvider: ref,
+    configurationSource: 'native_tool',
+    acp: { command: 'plugin-agent', startupArgs: [] },
+    defaultModel: 'gemini-4-neon-high',
+  });
+  expect(writes.at(-1)?.body).not.toHaveProperty('agyProfile');
+  expect(writes.at(-1)?.body).not.toHaveProperty('accountRef');
+  const cat = { ...saved, accountRef: undefined };
+  await saveMember({ ...initialState(cat), mentionPatterns: '@alias' }, cat, cat.configurationRevision);
+  expect(writes.at(-1)?.body).toMatchObject({ mentionPatterns: ['@alias'] });
+  for (const key of ['agyProfile', 'accountRef', 'acp', 'agentProvider', 'defaultModel'])
+    expect(writes.at(-1)?.body).not.toHaveProperty(key);
+});
+
+it('requires a replacement personal OAuth before saving an AGY profile whose account was cleared', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const google = { ...profiles[0], id: 'personal', clientId: 'google', builtin: false };
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/accounts') return Response.json({ providers: [google], projectPath: '/test/project' });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref, available: true, clientId: 'google', carriers: ['acp'], isFirstParty: true }] }],
+      });
+    return read(path, init);
+  });
+  const cat = {
+    ...cats[0],
+    clientId: 'google',
+    carrier: 'acp' as const,
+    agentProvider: ref,
+    configurationSource: 'managed_account' as const,
+    accountRef: google.id,
+    defaultModel: 'gemini-4-neon-high',
+    acp: { command: 'G:/custom/agy.exe', startupArgs: ['acp'] },
+    agyProfile: {
+      enabled: true,
+      carrier: 'acp' as const,
+      profileId: 'existing',
+      model: 'gemini-4-neon-high',
+      trustedWorkspaces: ['G:/explicit'],
+    },
+  };
+  const form = {
+    ...initialState(cat),
+    nickname: 'Edited',
+    accountRef: '',
+    configurationSource: 'native_tool' as const,
+  };
+  await expect(saveMember(form, cat, cat.configurationRevision)).rejects.toThrow(/个人 OAuth.*选择账号/);
+  await expect(saveMember(form, null, undefined)).rejects.toThrow(/个人 OAuth.*选择账号/);
+  expect(writes).toHaveLength(0);
+  await saveMember(
+    { ...form, accountRef: google.id, configurationSource: 'managed_account' },
+    cat,
+    cat.configurationRevision,
+  );
+  expect(writes.at(-1)?.body).toEqual({ nickname: 'Edited', expectedRevision: cat.configurationRevision });
+  const legacy = { ...cat, accountRef: undefined, configurationSource: 'native_tool' as const };
+  await saveMember({ ...initialState(legacy), nickname: 'Legacy' }, legacy, legacy.configurationRevision);
+  expect(writes.at(-1)?.body).toEqual({ nickname: 'Legacy', expectedRevision: legacy.configurationRevision });
+});
+
+it('resolves the personal OAuth model and current workspace for an explicitly enabled AGY profile', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const google = { ...profiles[0], id: 'personal', clientId: 'google', builtin: false };
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/accounts') return Response.json({ providers: [google], projectPath: '/test/project' });
     if (path === '/api/agent-providers/models') {
-      expect(JSON.parse(String(init?.body))).toMatchObject({ ref });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ ref, accountRef: google.id });
       return Response.json({ defaultModel: 'gemini-native-high', models: [{ value: 'gemini-native-high' }] });
     }
     return read(path, init);
@@ -875,6 +968,10 @@ it('resolves the reported native model and current workspace for an ordinary new
       carrier: 'acp',
       acpAgentProvider: ref,
       agyAcpEnabled: true,
+      acpCommand: 'agy',
+      acpStartupArgs: 'acp',
+      accountRef: google.id,
+      configurationSource: 'managed_account',
       name: 'Project helper',
       roleDescription: 'notes',
       mentionPatterns: '@helper',
@@ -884,8 +981,15 @@ it('resolves the reported native model and current workspace for an ordinary new
   );
   expect(writes.at(-1)?.body).toMatchObject({
     agentProvider: ref,
+    accountRef: google.id,
+    acp: { command: 'agy', startupArgs: ['acp'] },
     mentionPatterns: ['@helper'],
-    agyProfile: { carrier: 'acp', model: 'gemini-native-high', autoApprove: false, trustedWorkspaces: ['/test/project'] },
+    agyProfile: {
+      carrier: 'acp',
+      model: 'gemini-native-high',
+      autoApprove: false,
+      trustedWorkspaces: ['/test/project'],
+    },
   });
 });
 

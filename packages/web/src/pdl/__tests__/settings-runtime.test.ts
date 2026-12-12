@@ -950,6 +950,23 @@ it('projects the inherited member model and its source from the requested catalo
     })),
   };
   Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '' });
+  w.sessionStorage.setItem(
+    'clowder:team-models',
+    JSON.stringify({
+      at: Date.now(),
+      models: [
+        { catId: 'codex', ref: 'other', carrier: 'app_server', defaultModel: 'wrong-client' },
+        {
+          catId: 'codex',
+          ref: 'openai',
+          carrier: 'app_server',
+          defaultModel: 'neon-high',
+          defaultModelLabel: 'Neon',
+          defaultEffortLabel: 'high',
+        },
+      ],
+    }),
+  );
   port.data = { ...port.data, chat: fixtureInput(data).chat };
   w.clowderChat.update(port);
   action.mockImplementation(async (name) => {
@@ -969,6 +986,13 @@ it('projects the inherited member model and its source from the requested catalo
   try {
     expect(action.mock.calls.filter(([name]) => name === 'memberRuntimeModels')).toHaveLength(0);
     w.eval("go('members')");
+    expect(w.eval('VM.members().rows[0].modelLine')).toContain('Neon (High) · neon-high high');
+    const snapshot = JSON.parse(w.sessionStorage.getItem('clowder:team-models'));
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, owner: 'other' }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, at: Date.now() - 60_001 }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify(snapshot));
     await w.__settled();
     expect(w.eval('VM.members().rows[0]')).toMatchObject({
       model: 'gpt-tool',
@@ -2199,6 +2223,40 @@ describe('r136 setting owners through copied views', () => {
       expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
       expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
       expect(frame?.hasAttribute('srcdoc')).toBe(false);
+      host.innerHTML = w.eval(
+        "pdlViewOf('file.body', { name: 'preview.html', htmlPreview: true, documentFrame: '/grant/read', actions: {} })",
+      );
+      const reader = host.querySelector('iframe[src="/grant/read"]');
+      expect(reader?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(reader?.hasAttribute('data-frame-key')).toBe(false);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('waits for the demo document before accessing its window and sends the latest stage on load', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval(
+        "PDL_BLOCKS.frame({title:'Demo', standalone:true, html:'<!doctype html>', message:{stage:'design'}}, {}, {})",
+      );
+      const frame = host.querySelector('iframe');
+      const postMessage = vi.fn();
+      const access = vi.fn(() => ({ postMessage }));
+      Object.defineProperty(frame, 'contentWindow', { get: access });
+      w.document.body.append(host);
+      w.frameMessages();
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'review' });
+      w.frameMessages();
+      expect(access).not.toHaveBeenCalled();
+      frame.dispatchEvent(new w.Event('load'));
+      w.frameMessages();
+      expect(postMessage.mock.calls).toEqual([[{ stage: 'review' }, '*']]);
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'final' });
+      w.frameMessages();
+      expect(postMessage).toHaveBeenLastCalledWith({ stage: 'final' }, '*');
+      host.remove();
     } finally {
       await w.__settled();
       dom.window.close();

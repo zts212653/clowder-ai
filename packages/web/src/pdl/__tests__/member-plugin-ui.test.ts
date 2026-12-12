@@ -122,12 +122,32 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     ]);
   });
 
-  it('binds the official AGY V1 on Windows and supplies the native ACP launch defaults', async () => {
-    const { VM, CHANGES } = await createMembersHarness();
+  it('keeps the plugin-owned AGY launcher when editing a quick-start member without a personal profile', async () => {
+    const { VM, CHANGES, testCats } = await createMembersHarness();
+    const cat = testCats[0];
+    Object.assign(cat, { clientId: 'google', carrier: 'acp' });
+    Object.assign(cat.form, {
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: 'plugin:official.agent-agy/agy',
+      acpCommand: 'plugin-agent',
+      acpStartupArgs: '',
+      defaultModel: '',
+    });
+    CHANGES.md({ type: 'change', target: { dataset: { k: 'nickname' }, value: 'Notes' } });
+    expect(VM.member()).toMatchObject({
+      form: { active: { agyProfile: false }, d: { acpCmd: 'plugin-agent', acpArgs: '', model: '' } },
+    });
+  });
+
+  it('keeps native AGY on plugin-owned ACP until a personal account is selected', async () => {
+    const { VM, CHANGES, S } = await createMembersHarness();
+    S.route = 'memberNew';
+    S.param = '';
     const change = (k: string, value: string) => CHANGES.md({ type: 'change', target: { dataset: { k }, value } });
     const form = () =>
       (
-        VM.member() as {
+        VM.memberNew() as {
           form: { runtimeChoice: string; hasPluginRuntimes: boolean; d: { acpCmd: string; acpArgs: string } };
         }
       ).form;
@@ -136,11 +156,42 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     change('carrier', 'acp');
     expect(form().runtimeChoice).toBe('plugin:official.agent-agy/agy');
     expect(form().hasPluginRuntimes).toBe(false);
+    expect(form()).toMatchObject({ active: { agyProfile: false }, d: { acpCmd: 'plugin-agent', acpArgs: '' } });
+    change('accountRef', 'personal');
+    expect(form()).toMatchObject({ active: { agyProfile: true }, configurationSource: 'managed_account' });
     expect(form().d).toMatchObject({ acpCmd: 'agy', acpArgs: 'acp' });
+    change('accountRef', '');
+    expect(form()).toMatchObject({ active: { agyProfile: false }, d: { acpCmd: 'plugin-agent', acpArgs: '' } });
+    change('accountRef', 'personal');
     change('acpCommand', 'G:/configured/agy.exe');
     change('carrier', 'cli');
     change('carrier', 'acp');
     expect(form().d).toMatchObject({ acpCmd: 'G:/configured/agy.exe', acpArgs: 'acp' });
+  });
+
+  it('does not replace a saved explicit AGY profile when its account is changed', async () => {
+    const { VM, CHANGES, testCats } = await createMembersHarness();
+    const cat = testCats[0];
+    Object.assign(cat, { clientId: 'google', carrier: 'acp' });
+    Object.assign(cat.form, {
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: 'plugin:official.agent-agy/agy',
+      acpCommand: 'agy',
+      acpStartupArgs: 'acp',
+      agyAcpEnabled: true,
+      agyProfileId: 'existing',
+      agyTrustedWorkspaces: 'G:/explicit',
+      accountRef: 'personal',
+      configurationSource: 'managed_account',
+    });
+    CHANGES.md({ type: 'change', target: { dataset: { k: 'accountRef' }, value: '' } });
+    expect(VM.member()).toMatchObject({
+      form: {
+        active: { agyProfile: true },
+        d: { acpCmd: 'agy', acpArgs: 'acp', agyProfile: 'existing', agyDirs: 'G:/explicit' },
+      },
+    });
   });
 
   it('keeps a V1 duplicate out of the Windows choices and selects the DSH plugin from the client field', async () => {

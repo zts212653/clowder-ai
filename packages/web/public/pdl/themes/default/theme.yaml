@@ -26325,7 +26325,6 @@ pdl:
                   when: $.documentEditing
             - type: frame
               title: $.name
-              key: $.documentFrame
               src: $.documentFrame
               standalone: true
               tall: true

@@ -21,6 +21,7 @@ import {
 import type { TemplateCard } from '@/components/first-run-quest/TemplateStep';
 import type { AccountsResponse } from '@/components/hub-accounts.types';
 import { serializeCommandArgs } from '@/components/hub-cat-editor.acp';
+import { usesAgyAcp } from '@/components/hub-cat-editor.agy';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
   agyAdapterRef,
@@ -596,19 +597,18 @@ export async function saveMember(
     form.carrier === 'acp' ? form.acpAgentProvider : null,
   ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
+  const personalAgy = form.acpAgentProvider === agyAdapterRef && usesAgyAcp(form);
+  if (personalAgy && !account && (!baseline || (baseline.accountRef && baseline.agyProfile?.carrier === 'acp')))
+    throw new Error('此 AGY 隔离配置需要个人 OAuth，请重新选择账号后保存。');
   const context = { accountAuthType: account?.authType ?? null, adapter };
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };
-  // An isolated profile requires the native model ID even when the picker follows the tool default.
-  if (
-    !baseline &&
-    value.configurationSource === 'native_tool' &&
-    value.acpAgentProvider === agyAdapterRef &&
-    value.agyAcpEnabled &&
-    !value.defaultModel
-  ) {
-    const catalog = await readMemberRuntimeModels(JSON.stringify({ ref: value.acpAgentProvider, refresh: false }));
+  // An isolated profile needs the selected account's model ID even when following its default.
+  if (!baseline && personalAgy && account && !value.defaultModel) {
+    const catalog = await readMemberRuntimeModels(
+      JSON.stringify({ ref: agyAdapterRef, accountRef: account.id, refresh: false }),
+    );
     value.defaultModel = catalog.defaultModel ?? '';
   }
   const prefix = `member-draft:v1:${API_URL}:${apiSessionIdentity.getSnapshot().ownerUserId}:${accounts.projectPath}:`;

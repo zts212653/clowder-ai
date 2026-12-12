@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 
 const source = await readFile(new URL('../public/pdl-app/members.js', import.meta.url), 'utf8');
 
-function setup() {
+function setup(sessionStorage) {
   const A = {};
   const VM = {};
   const CHANGES = {};
@@ -62,6 +62,7 @@ function setup() {
   }));
 
   const ctx = createContext({
+    sessionStorage,
     A,
     VM,
     setTimeout(callback, ms) {
@@ -141,7 +142,7 @@ function setup() {
           if (scenario.firstResponse && id === 'architect') await scenario.firstResponse;
           if (scenario.rejectArchitect && id === 'architect') throw new Error('bad request (400)');
           if (scenario.rejectSecond && id === 'reviewer') throw new Error('owner rejected');
-          return { id: 'saved-' + id };
+          return { id: 'saved-' + id, defaultModel: scenario.savedModel };
         }
         if (action === 'membersRead') return {};
         if (action === 'qsRuntimeModels') {
@@ -383,6 +384,54 @@ test('allows another client or manual model input when a required model is missi
   assert.equal(row.runtimeDisabled, false);
   assert.equal(row.modelDisabled, false);
   assert.equal(VM.nativeSetup().createDisabled, true);
+});
+
+test('the first team can reload during submission without losing inherited model captions or storing credentials', async () => {
+  const store = new Map();
+  const { A, S, scenario } = setup({ setItem: (k, v) => store.set(k, v), getItem: (k) => store.get(k) });
+  await A.nativeDetect({ refresh: false });
+  const [local, managed, custom] = S.nativeSetup.rows;
+  for (const row of [local, managed, custom]) {
+    Object.assign(row.slot.form, {
+      catId: row.slot.id,
+      configurationSource: 'native_tool',
+      defaultModel: '',
+      acpAgentProvider: 'plugin:sample/tool',
+    });
+    row.capabilities = {
+      defaultModel: 'neon-high',
+      defaultModelLabel: 'Neon',
+      defaultEffortLabel: 'high',
+      accountOptions: ['private'],
+    };
+  }
+  managed.slot.form.accountRef = 'private';
+  custom.slot.form.env = { SCOPE: 'private' };
+  const first = Promise.withResolvers();
+  scenario.firstResponse = first.promise;
+  const creating = A.nativeCreate();
+  await new Promise(setImmediate);
+  const snapshot = JSON.parse(store.get('clowder:team-models') || 'null');
+  first.resolve();
+  await creating;
+  assert.deepEqual(snapshot?.models, [
+    {
+      catId: 'architect',
+      ref: 'plugin:sample/tool',
+      carrier: 'cli',
+      defaultModel: 'neon-high',
+      defaultModelLabel: 'Neon',
+      defaultEffortLabel: 'high',
+    },
+  ]);
+});
+
+test('the showcase shows the saved provider and model instead of exposing an ACP tuple', async () => {
+  const { A, scenario, calls } = setup();
+  scenario.savedModel = '["deepseek-official","deepseek-flash"]';
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  assert.equal(calls.find(({ action }) => action === 'qsEnter').args.cats[0].model, 'deepseek-official/deepseek-flash');
 });
 
 test('a slow DSH preparation finishes before the first create receipt can be interrupted by reload', async () => {

@@ -14,6 +14,8 @@ ENGINE_PARTS.framePost = function (key, data) {
 /* 独立 HTML 内容的通用数据绑定：属性变化只发消息，不重载 iframe。
    消息含义由内容与应用约定，组件不认识页面或业务阶段。 */
 function frameMessage(el) {
+  /* data 文档首次 load 前，向 contentWindow 发消息会激活临时的空白文档。等 load 把 _frameMessage 置空后只发最新值。 */
+  if (el._frameMessage === undefined && el.matches('[src^="data:text/html"]')) return;
   const value = el.getAttribute('data-frame-message');
   if (el._frameMessage === value) return;
   el.contentWindow.postMessage(JSON.parse(value), '*'); el._frameMessage = value;
