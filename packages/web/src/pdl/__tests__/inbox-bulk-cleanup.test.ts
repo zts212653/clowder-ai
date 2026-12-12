@@ -22,21 +22,20 @@ function inbox() {
       navigation: { state: 'anchored', approvalCardRef: { threadId: 'source', messageId: `${id}-mid` } },
     },
   });
-  let rows = [
-    approval('taste', 'F221', true),
-    approval('profile', 'F231', false),
-    {
-      decisionRef: 'mention:one',
-      summary: 'Mention',
-      userMention: {
-        threadId: 'source',
-        messageId: 'mention',
-        expectedRevision: 7,
-        content: 'Please read',
-        timestamp: now,
-      },
+  const taste = approval('taste', 'F221', true);
+  const profile = approval('profile', 'F231', false);
+  const firstMention = {
+    decisionRef: 'mention:one',
+    summary: 'Mention',
+    userMention: {
+      threadId: 'source',
+      messageId: 'mention',
+      expectedRevision: 7,
+      content: 'Please read',
+      timestamp: now,
     },
-  ];
+  };
+  let rows = [taste, profile, firstMention];
   const remove = (key: string) => {
     rows = rows.filter((r) => r.decisionRef !== key);
   };
@@ -116,12 +115,20 @@ function inbox() {
       rows.forEach((r) => {
         if ('approval' in r) r.approval.navigation.approvalCardRef.messageId = 'shared';
       }),
-    addMention: () =>
+    taste,
+    profile,
+    firstMention,
+    reviseMention: () => {
+      rows = rows.map((r) =>
+        r === firstMention ? { ...r, userMention: { ...r.userMention, expectedRevision: 8 } } : r,
+      );
+    },
+    addMention: (threadId = 'other') =>
       rows.push({
         decisionRef: 'mention:two',
         summary: 'Second mention',
         userMention: {
-          threadId: 'other',
+          threadId,
           messageId: 'two',
           expectedRevision: 9,
           content: 'Second content',
@@ -203,6 +210,112 @@ it('handles selected mentions together so a single undo receipt covers every req
   expect(app.vm().bulk).toMatchObject({ succeeded: 2, failed: 0 });
 });
 
+it('isolates a stale mention after an atomic 409 and retries only the failed frozen coordinate', async () => {
+  const app = inbox();
+  app.addMention();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"mention"})');
+  const conflict = Object.assign(new Error('Requests changed'), { status: 409 });
+  app.post.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
+  await app.confirm().submit();
+  expect(app.vm().bulk).toMatchObject({ succeeded: 1, failed: 1 });
+  expect(app.read('CS.ib.apPick')).toEqual({ 'mention:one': true });
+  await app.confirm('reject', true).submit();
+  const first = { threadId: 'source', messageId: 'mention', expectedRevision: 7 };
+  const second = { threadId: 'other', messageId: 'two', expectedRevision: 9 };
+  expect(app.post.mock.calls.map(([, , body]) => body.requests)).toEqual([[first, second], [first], [second], [first]]);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 1, failed: 0 });
+});
+
+it('does not replay an ambiguous transport failure or resume a split after navigation', async () => {
+  for (const status of [503, 409]) {
+    const app = inbox();
+    app.addMention();
+    await app.load();
+    app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"mention"})');
+    app.post.mockImplementationOnce(async () => {
+      if (status === 409) app.navigate('approvals');
+      throw Object.assign(new Error('Request failed'), { status });
+    });
+    await app.confirm().submit();
+    expect(app.post).toHaveBeenCalledOnce();
+    if (status === 503) expect(app.vm().bulk).toMatchObject({ succeeded: 0, failed: 2 });
+  }
+});
+
+it('never sends two mentions for the same thread together', async () => {
+  const app = inbox();
+  app.addMention('source');
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"mention"})');
+  app.post.mockRejectedValueOnce(Object.assign(new Error('Superseded'), { status: 409 }));
+  await app.confirm().submit();
+  expect(app.post.mock.calls.map(([, , body]) => body.requests?.map((r) => r.messageId))).toEqual([
+    ['mention'],
+    ['two'],
+  ]);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 1, failed: 1 });
+});
+
+it('isolates a locally detected version change before sending the remaining mentions', async () => {
+  const app = inbox();
+  app.addMention();
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"mention"})');
+  const confirmation = app.confirm();
+  app.reviseMention();
+  await confirmation.submit();
+  expect(app.post.mock.calls.map(([, , body]) => body.requests)).toEqual([
+    [{ threadId: 'other', messageId: 'two', expectedRevision: 9 }],
+  ]);
+  expect(app.vm().bulk).toMatchObject({ succeeded: 1, failed: 1 });
+});
+
+it('bounds long summaries and bodies without truncating keys, origins, versions or write snapshots', async () => {
+  const app = inbox();
+  const long = '文'.repeat(178) + '𠮷'.repeat(2000) + 'hidden-tail';
+  const digest = 'digest'.repeat(40);
+  const { taste } = app;
+  Object.assign(taste, {
+    summary: long,
+    originalApprovalCard: { cardRef: { threadId: 'source', messageId: 'taste-mid' }, block: { bodyMarkdown: long } },
+  });
+  Object.assign(taste.approval.detail, { decisionDigest: digest, quotes: [long, long] });
+  app.firstMention.userMention.content = long;
+  await app.load();
+  app.read('A.cafeIbBulkToggle(); A.cafeIbBulkPick({kind:"all"})');
+  const confirmation = app.confirm();
+  const [card, , mention] = confirmation.vm.items;
+  expect(card.title.length).toBeLessThan(230);
+  expect(card.title).toMatch(/𠮷…$/u);
+  expect(card.sub.length).toBeLessThan(digest.length + 260);
+  expect(card.sub).toContain('approval:taste · source / taste-mid · ' + digest);
+  expect(mention.sub).toContain('mention:one · source / mention · rev 7');
+  expect(mention.sub.length).toBeLessThan(260);
+  expect(JSON.stringify(confirmation.vm.items)).not.toContain('hidden-tail');
+  await confirmation.submit();
+  expect(app.action.mock.calls[0][1]).toMatchObject({ expectedApproval: expect.stringContaining('hidden-tail') });
+});
+
+it('blocks single and bulk approval of inline profiles and taste without a displayed digest', async () => {
+  const app = inbox();
+  Object.assign(app.taste.approval, { detail: {} });
+  app.profile.approval.inlineApprovable = true;
+  await app.load();
+  for (const row of app.vm().main.decide) {
+    expect(row.ctx).toMatchObject({ canDecide: false, canReject: true });
+    app.context.__done = { decision: row.ctx.decisionRef, res: 'accept' };
+    await expect(app.read('A.cafeIbDone(__done)')).resolves.toBe(false);
+  }
+  app.read('A.cafeIbBulkToggle()');
+  for (const kind of ['profile', 'taste']) {
+    app.read(`A.cafeIbBulkPick({kind:'${kind}'})`);
+    expect(app.confirm('accept').submitDisabled).toBe(true);
+    expect(app.confirm('reject').submitDisabled).toBe(false);
+  }
+  expect(app.action).not.toHaveBeenCalled();
+});
+
 it('continues after post-write refresh failure and never replays the consumed confirmation', async () => {
   const app = inbox();
   await app.load();
@@ -221,6 +334,9 @@ it('continues after post-write refresh failure and never replays the consumed co
   expect(app.vm().bulk).toMatchObject({ succeeded: 2, failed: 0 });
   await expect(confirmation.submit()).resolves.toBe(false);
   expect(app.action).toHaveBeenCalledTimes(2);
+  expect(app.vm().bulk.refreshError).toBe('Refresh failed');
+  app.navigate('approvals');
+  expect(app.vm().bulk.refreshError).toBe('');
 });
 
 it('retries the frozen failed item after it leaves the current page', async () => {

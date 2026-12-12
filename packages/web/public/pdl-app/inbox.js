@@ -358,6 +358,18 @@ function bindInbox() {
       });
     return (binding && binding.recovery) || (source && source.inboxRecoveries && source.inboxRecoveries[proposalId]);
   }
+  function canApprove(item) {
+    const digest = item.detail?.decisionDigest;
+    return (
+      item.resolution === 'open' &&
+      !!item.inlineApprovable &&
+      item.decisionMode !== 'claim-select' &&
+      item.sourceFeatureId !== 'F306' &&
+      item.sourceFeatureId !== 'F231' &&
+      (item.sourceFeatureId !== 'F221' || (typeof digest === 'string' && digest.trim().length > 0)) &&
+      !(item.sourceFeatureId === 'F260' && item.detail.conflict)
+    );
+  }
   A.cafeIbDone = async function (d) {
     requireCurrent();
     const matches = read
@@ -385,6 +397,7 @@ function bindInbox() {
         { expectedMessageId: current.messageId, expectedRevision: current.expectedRevision },
       );
     } else if (row && row.approval) {
+      if (d.res === 'accept' && !canApprove(row.approval)) return false;
       const args = {
         id: row.approval.proposalId,
         owner: read.identity.ownerUserId,
@@ -409,6 +422,7 @@ function bindInbox() {
       return confirmed;
     },
     requireCurrent: requireCurrent,
+    canApprove: canApprove,
     load: load,
     writable: function (item) {
       const recovery = recoveryFor(item.proposalId);
@@ -530,10 +544,7 @@ function bindInbox() {
                       !CS.ib.bulk &&
                       writable &&
                       (r.approval
-                        ? r.approval.resolution === 'open' &&
-                          r.approval.inlineApprovable &&
-                          r.approval.decisionMode !== 'claim-select' &&
-                          !(r.approval.sourceFeatureId === 'F260' && r.approval.detail.conflict)
+                        ? canApprove(r.approval)
                         : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
                     rejectRes: 'reject',
                     acceptRes: 'accept',

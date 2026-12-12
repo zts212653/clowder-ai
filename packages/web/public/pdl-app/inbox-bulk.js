@@ -7,6 +7,19 @@ function bindInboxBulk(service) {
   CS.ib.bulkRunning = false;
   CS.ib.bulkResults = [];
   CS.ib.bulkRefreshError = '';
+  function excerpt(parts) {
+    const chars = [];
+    for (const part of parts) {
+      if (typeof part !== 'string' || !part) continue;
+      if (chars.length) chars.push(' ', '/', ' ');
+      // Stop reading as soon as the summary is full, without splitting Unicode code points.
+      for (const character of part) {
+        if (chars.length >= 180) return chars.slice(0, 179).join('') + '…';
+        chars.push(character);
+      }
+    }
+    return chars.join('');
+  }
   function entries() {
     const read = service.read();
     return (read ? read.items : [])
@@ -24,7 +37,7 @@ function bindInboxBulk(service) {
         return {
           key: row.decisionRef,
           id: m ? m.messageId : ref ? ref.messageId : row.decisionRef,
-          title: row.summary || (m && m.content) || '',
+          title: excerpt([row.summary || m?.content]),
           row: row,
           time: m ? m.timestamp : a && a.createdAt,
           type: m
@@ -35,18 +48,7 @@ function bindInboxBulk(service) {
                 ? 'profile'
                 : 'proposal',
           canReject: !!m || !!(a && a.resolution === 'open' && a.sourceFeatureId !== 'F306' && service.writable(a)),
-          canApprove: !!(
-            a &&
-            a.resolution === 'open' &&
-            a.inlineApprovable &&
-            a.decisionMode !== 'claim-select' &&
-            a.sourceFeatureId !== 'F306' &&
-            a.sourceFeatureId !== 'F231' &&
-            (a.sourceFeatureId !== 'F221' ||
-              (a.detail && typeof a.detail.decisionDigest === 'string' && !!a.detail.decisionDigest)) &&
-            !(a.sourceFeatureId === 'F260' && a.detail.conflict) &&
-            service.writable(a)
-          ),
+          canApprove: !!a && service.canApprove(a) && service.writable(a),
         };
       });
   }
@@ -72,12 +74,12 @@ function bindInboxBulk(service) {
   function errorText(failure) {
     return failure && typeof failure.message === 'string' ? failure.message : String(failure);
   }
-  async function refresh() {
+  async function refresh(ticket) {
     try {
       await service.load();
-      CS.ib.bulkRefreshError = service.confirmed() ? '' : tc('inboxRefresh.retained');
+      if (epoch === ticket) CS.ib.bulkRefreshError = service.confirmed() ? '' : tc('inboxRefresh.retained');
     } catch (failure) {
-      CS.ib.bulkRefreshError = errorText(failure);
+      if (epoch === ticket) CS.ib.bulkRefreshError = errorText(failure);
     }
   }
   function receipt(entry, error) {
@@ -92,6 +94,23 @@ function bindInboxBulk(service) {
         }),
     );
   }
+  function writeGroups(chosen) {
+    const groups = [],
+      mentions = [],
+      threads = new Set();
+    for (const entry of chosen) {
+      const mention = entry.row.userMention;
+      // The atomic mention writer accepts at most one snapshot per thread.
+      if (!mention || threads.has(mention.threadId)) {
+        groups.push([entry]);
+        continue;
+      }
+      if (!mentions.length) groups.push(mentions);
+      threads.add(mention.threadId);
+      mentions.push(entry);
+    }
+    return groups;
+  }
   async function run(m) {
     if (m.used || CS.ib.bulkRunning) return false;
     ready(m.owner, m.ticket, true);
@@ -103,33 +122,27 @@ function bindInboxBulk(service) {
       })
     )
       return false;
-    m.used = true;
-    const chosen = chatDataCopy(m.entries),
-      groups = [],
-      mentions = [];
-    chosen.forEach(function (entry) {
-      if (entry.row.userMention) {
-        if (!mentions.length) groups.push(mentions);
-        mentions.push(entry);
-      } else groups.push([entry]);
-    });
-    CS.ib.bulkRunning = true;
-    CS.ib.bulkLastAction = m.res;
-    CS.ib.bulkResults = [];
-    CS.ib.bulkRefreshError = '';
     try {
+      m.used = true;
+      CS.ib.bulkRunning = true;
+      CS.ib.bulkLastAction = m.res;
+      CS.ib.bulkResults = [];
+      CS.ib.bulkRefreshError = '';
+      // MODAL_INIT already copied the selection. Group those frozen entries without re-reading the picks.
+      const groups = writeGroups(m.entries);
       render(true);
-      await refresh();
-      for (const group of groups) {
-        if (epoch !== m.ticket) break;
+      await refresh(m.ticket);
+      while (groups.length && epoch === m.ticket) {
+        ready(m.owner, m.ticket, false);
+        const group = groups.shift().filter(function (entry) {
+          const current = service.currentRow(entry.key);
+          if (!current || chatDataEqual(current, entry.row)) return true;
+          receipt(entry, tc('mediaReview.conflict'));
+          return false;
+        });
+        if (!group.length) continue;
         let error = '';
         try {
-          // UI refresh failure does not replace the canonical writer's owner/version verification.
-          ready(m.owner, m.ticket, false);
-          group.forEach(function (entry) {
-            const current = service.currentRow(entry.key);
-            if (current && !chatDataEqual(current, entry.row)) throw new Error(tc('mediaReview.conflict'));
-          });
           if (group[0].row.userMention) {
             // The native atomic writer returns one undo receipt for the whole selected mention group.
             await api.post(
@@ -153,18 +166,24 @@ function bindInboxBulk(service) {
             if ((await chatPort.action('inboxDecide', args)) === false) throw new Error(tc('inbox.bulk.failedItem'));
           }
         } catch (failure) {
+          // Only a 409 guarantees the atomic group wrote nothing. Never replay an ambiguous write.
+          if (group.length > 1 && failure?.status === 409 && epoch === m.ticket) {
+            groups.unshift(...group.map((entry) => [entry]));
+            await refresh(m.ticket);
+            continue;
+          }
           error = errorText(failure);
         }
         if (epoch !== m.ticket) break;
         group.forEach(function (entry) {
           receipt(entry, error);
         });
-        await refresh();
+        await refresh(m.ticket);
         render(true);
       }
     } catch (failure) {
       if (epoch === m.ticket)
-        chosen.forEach(function (entry) {
+        m.entries.forEach(function (entry) {
           if (
             !CS.ib.bulkResults.some(function (r) {
               return r.key === entry.key;
@@ -185,6 +204,7 @@ function bindInboxBulk(service) {
     CS.ib.bulk = !CS.ib.bulk;
     CS.ib.apPick = {};
     CS.ib.bulkResults = [];
+    CS.ib.bulkRefreshError = '';
     render(true);
   };
   A.cafeIbBulkPick = function (d) {
@@ -233,6 +253,14 @@ function bindInboxBulk(service) {
     m.used = false;
     m.stage = 'confirm';
   };
+  function* previewContent(row) {
+    yield row.originalApprovalCard?.block?.bodyMarkdown;
+    yield row.userMention?.content;
+    const detail = row.approval?.detail;
+    if (!detail) return;
+    if (Array.isArray(detail.quotes)) yield* detail.quotes;
+    for (const field of ['quote', 'scene', 'rationale', 'content', 'summary']) yield detail[field];
+  }
   function preview(entry) {
     const a = entry.row.approval,
       mention = entry.row.userMention;
@@ -241,16 +269,6 @@ function bindInboxBulk(service) {
       : a && a.navigation.state === 'anchored'
         ? a.navigation.approvalCardRef
         : null;
-    const content = [];
-    const block = entry.row.originalApprovalCard && entry.row.originalApprovalCard.block;
-    if (block && block.bodyMarkdown) content.push(block.bodyMarkdown);
-    if (mention) content.push(mention.content);
-    if (a && a.detail) {
-      if (Array.isArray(a.detail.quotes)) content.push(a.detail.quotes.join(' / '));
-      ['quote', 'scene', 'rationale', 'content', 'summary'].forEach(function (field) {
-        if (typeof a.detail[field] === 'string' && a.detail[field]) content.push(a.detail[field]);
-      });
-    }
     const version = mention
       ? 'rev ' + mention.expectedRevision
       : a && a.sourceFeatureId === 'F221'
@@ -258,11 +276,13 @@ function bindInboxBulk(service) {
         : a && typeof a.createdAt === 'number'
           ? new Date(a.createdAt).toLocaleString()
           : '';
+    const body = excerpt(previewContent(entry.row));
     return {
       id: entry.key,
-      title: tc('inbox.bulk.types.' + entry.type) + ' · ' + entry.title,
+      kindLabel: tc('inbox.bulk.types.' + entry.type),
+      title: entry.title,
       sub: [
-        content.join(' / '),
+        body === entry.title ? '' : body,
         entry.key,
         ref
           ? ref.threadId + ' / ' + ref.messageId
@@ -329,6 +349,7 @@ function bindInboxBulk(service) {
     reset: function () {
       invalidate();
       CS.ib.bulk = false;
+      CS.ib.bulkRefreshError = '';
     },
     invalidate: invalidate,
     resetSession: function () {

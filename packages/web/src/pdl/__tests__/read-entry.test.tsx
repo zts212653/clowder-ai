@@ -40,6 +40,8 @@ afterEach(cleanup);
 it.each([
   'unavailable',
   'changed',
+  'missing-digest',
+  'different-digest',
 ] as const)('freshly verifies the Hub before inbox decisions when its cached item is %s', async (failure) => {
   const old = useApprovalHubStore.getState();
   const item = storeItem({
@@ -49,11 +51,12 @@ it.each([
     detail: { decisionDigest: 'shown' },
   });
   const writer = vi.fn(async () => true);
+  const approve = vi.fn(async () => {});
   const fresh = vi.fn(async () => {
     useApprovalHubStore.setState({
       pendingReadAvailable: failure !== 'unavailable',
       isLoading: false,
-      items: [{ ...item, summary: 'Changed proposal' }],
+      items: [failure === 'changed' ? { ...item, summary: 'Changed proposal' } : item],
     });
   });
   useApprovalHubStore.setState({
@@ -64,6 +67,7 @@ it.each([
     ensurePending: vi.fn(async () => {}),
     fetchPending: fresh,
     rejectProposal: writer,
+    approveProposal: approve,
   });
   try {
     const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
@@ -72,13 +76,15 @@ it.each([
         inbox.result.current.action('inboxDecide', {
           id: item.proposalId,
           owner: 'owner',
-          res: 'reject',
+          res: failure.endsWith('-digest') ? 'accept' : 'reject',
+          ...(failure === 'different-digest' ? { displayedDigest: 'other' } : {}),
           expectedApproval: JSON.stringify(visibleApproval(item)),
         }),
       ).rejects.toThrow();
     });
     expect(fresh).toHaveBeenCalledOnce();
     expect(writer).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
   } finally {
     useApprovalHubStore.setState(old);
   }

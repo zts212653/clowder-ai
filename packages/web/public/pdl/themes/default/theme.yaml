@@ -11426,6 +11426,10 @@ pdl:
                 p: $.who
     cafe.inbox.bulkResults:
       blocks:
+        - type: status
+          tone: warn
+          text: $.refreshError
+          when: $.refreshError
         - type: toolbar
           id: ib-tb-bulk-results
           when: $.results
@@ -18937,14 +18941,16 @@ pdl:
         - type: text
           text: t:inbox.bulk.confirmReject
           when: ["!$.isResult", "!$.approving"]
-        - type: list
-          id: ib-bulk-items
+        - type: kv
           when: "!$.isResult"
           from: $.items
           item:
-            title: "@title"
-            sub: "@sub"
-          row: inbox.item
+            k: "@kindLabel"
+            v:
+              - text: "@title"
+                strong: true
+              - br: true
+              - text: "@sub"
         - type: status
           text: $.resultSummary
           when: $.isResult

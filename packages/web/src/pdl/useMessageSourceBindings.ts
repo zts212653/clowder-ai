@@ -539,6 +539,9 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
         !item ||
         item.ownerUserId !== args.owner ||
         (args.expectedApproval !== undefined && !matchesApprovalSnapshot(item, args.expectedApproval)) ||
+        (args.res === 'accept' &&
+          item.sourceFeatureId === 'F221' &&
+          args.displayedDigest !== item.detail?.decisionDigest) ||
         !(args.res === 'accept' ? isApprovalItemBatchDecidable(item) : isApprovalItemBatchRejectable(item))
       )
         throw new Error('请重新读取提议');

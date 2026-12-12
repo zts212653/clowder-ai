@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -16,7 +16,7 @@ test(
   'inbox cleanup confirms, continues past errors, retries failures and approves the displayed taste',
   { timeout: 240_000 },
   async () => {
-    const { listPackages, readPackage, themeRoots } = await import(
+    const { installPackage, listPackages, readPackage, themeRoots } = await import(
       '../../../api/src/domains/console-themes/packages.ts'
     );
     const evidence =
@@ -35,6 +35,10 @@ test(
     let browser, page, diagnostic;
     try {
       const roots = themeRoots(path.join(env.distDirPath, 'isolated-themes'), path.join(web, 'public/pdl/themes'));
+      // Run the same long-list checks against the published DSH package when supplied by the theme checkout.
+      const dshZip = process.env.INBOX_DSH_THEME_ZIP;
+      if (dshZip) await installPackage(roots, await readFile(dshZip));
+      const dsh = dshZip ? await readPackage(roots, 'dsh-system') : null;
       const packages = await listPackages(roots),
         theme = await readPackage(roots, 'default');
       // An imported package that retains the published message-id/legacy-action contract and has no inline receipts.
@@ -69,7 +73,7 @@ test(
         i18n: {},
         assets: {},
       };
-      let legacyMode = false;
+      let activeTheme = 'sys:1';
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 180000 });
       browser = await chromium.launch({
         headless: true,
@@ -85,13 +89,16 @@ test(
         ['taste', 'pending'],
         ['profile', 'pending'],
       ]);
-      let mention = true,
+      const ignored = new Set();
+      const undoId = '33cabc60-287a-460f-a442-6ca471dd4db3';
+      let revisionOffset = 0,
+        staleFirst = false,
         tasteAttempts = 0,
         approveGate,
         undoReceipt = null,
         hideFailed = false,
         legacyAttempts = 0;
-      diagnostic = () => ({ posts, errors, requests, states: [...states], mention });
+      diagnostic = () => ({ posts, errors, requests, states: [...states], ignored: [...ignored] });
       const items = [
         ['taste', 'F221', true, 'Taste proposal'],
         ['profile', 'F231', false, 'Profile update'],
@@ -126,36 +133,34 @@ test(
             approval: Object.fromEntries(Object.entries(i).filter(([key]) => key !== 'ownerUserId')),
             linkedNeedsMe: [],
           })),
-        ...(mention
-          ? [
-              {
-                decisionRef: 'mention:one',
-                kind: 'mention',
-                summary: 'Please read the fixture',
-                userMention: {
-                  threadId: CURRENT_THREAD,
-                  messageId: 'fixture-mention',
-                  expectedRevision: 7,
-                  content: 'Please read the fixture',
-                  catId: 'codex-astra',
-                  timestamp: now,
-                },
-              },
-              {
-                decisionRef: 'mention:two',
-                kind: 'mention',
-                summary: 'Second fixture mention',
-                userMention: {
-                  threadId: CURRENT_THREAD,
-                  messageId: 'fixture-mention-two',
-                  expectedRevision: 9,
-                  content: 'Second fixture mention',
-                  catId: 'codex-astra',
-                  timestamp: now,
-                },
-              },
-            ]
-          : []),
+        ...[
+          {
+            decisionRef: 'mention:one',
+            kind: 'mention',
+            summary: 'Please read the fixture',
+            userMention: {
+              threadId: CURRENT_THREAD,
+              messageId: 'fixture-mention',
+              expectedRevision: 7 + revisionOffset,
+              content: 'Please read the fixture',
+              catId: 'codex-astra',
+              timestamp: now,
+            },
+          },
+          {
+            decisionRef: 'mention:two',
+            kind: 'mention',
+            summary: 'Second fixture mention',
+            userMention: {
+              threadId: 'composer-proof-1',
+              messageId: 'fixture-mention-two',
+              expectedRevision: 9 + revisionOffset,
+              content: 'Second fixture mention',
+              catId: 'codex-astra',
+              timestamp: now,
+            },
+          },
+        ].filter((row) => !ignored.has(row.userMention.messageId)),
       ];
       const routeRequests = async (route) => {
         const request = route.request(),
@@ -182,7 +187,7 @@ test(
             },
           });
         if (url.pathname === '/api/config/console-themes')
-          return json({ themes: { active: legacyMode ? 'pkg:legacy-inbox' : 'sys:1', customs: [] } });
+          return json({ themes: { active: activeTheme, customs: [] } });
         if (url.pathname === '/api/console-themes/packages')
           return json({
             packages: [
@@ -196,6 +201,7 @@ test(
             ],
           });
         if (url.pathname === '/api/console-themes/packages/legacy-inbox') return json(legacyTheme);
+        if (url.pathname === '/api/console-themes/packages/dsh-system' && dsh) return json(dsh);
         if (url.pathname === '/api/console-themes/packages/default') return json(theme);
         if (url.pathname === '/api/concierge/work/decisions') {
           const rows = url.searchParams.get('mentionPeriod') === 'handled' ? [] : decisions();
@@ -225,22 +231,35 @@ test(
         if (url.pathname === '/api/concierge/work/mentions/last-handling') return json({ receipt: undoReceipt });
         if (url.pathname === '/api/concierge/work/mentions/undo' && request.method() === 'POST') {
           const body = request.postDataJSON();
-          assert.equal(body.undoId, 'fixture-undo');
+          assert.equal(body.undoId, undoReceipt?.undoId);
+          assert.equal(undoReceipt.remaining, 2);
           posts.push({ path: url.pathname, body });
-          mention = true;
+          ignored.clear();
+          revisionOffset += 2;
           undoReceipt = null;
           return json({ restored: 2 });
         }
         if (url.pathname === '/api/concierge/work/mentions/handle' && request.method() === 'POST') {
           const body = request.postDataJSON();
-          assert.deepEqual(body.requests, [
-            { threadId: CURRENT_THREAD, messageId: 'fixture-mention', expectedRevision: 7 },
-            { threadId: CURRENT_THREAD, messageId: 'fixture-mention-two', expectedRevision: 9 },
-          ]);
           posts.push({ path: url.pathname, body });
-          mention = false;
-          undoReceipt = { undoId: 'fixture-undo', remaining: 2 };
-          return json({ undoId: 'fixture-undo', handled: 2 });
+          // The real writer validates the whole snapshot, including thread uniqueness, before writing.
+          const refs = body.requests;
+          const pending = decisions().flatMap((row) => (row.userMention ? [row.userMention] : []));
+          if (
+            new Set(refs.map((ref) => ref.threadId)).size !== refs.length ||
+            refs.some((ref) => {
+              const row = pending.find((m) => m.threadId === ref.threadId && m.messageId === ref.messageId);
+              return (
+                !row ||
+                ref.expectedRevision !== row.expectedRevision ||
+                (staleFirst && ref.messageId === 'fixture-mention')
+              );
+            })
+          )
+            return json({ error: 'Requests changed; reread before handling' }, 409);
+          for (const ref of refs) ignored.add(ref.messageId);
+          undoReceipt = { undoId, remaining: refs.length };
+          return json({ undoId, handled: refs.length });
         }
         const match = url.pathname.match(
           /^\/api\/(taste-proposals|profile-updates)\/(taste(?:-approved|-legacy)?|profile)\/(reject|approve)$/,
@@ -313,6 +332,10 @@ test(
         ],
       );
       assert.match(await inbox.innerText(), /Synthetic source failure/);
+      assert.deepEqual(posts[2].body.requests, [
+        { threadId: CURRENT_THREAD, messageId: 'fixture-mention', expectedRevision: 7 },
+        { threadId: 'composer-proof-1', messageId: 'fixture-mention-two', expectedRevision: 9 },
+      ]);
       await page.screenshot({ path: path.join(evidence, 'partial-result.png'), fullPage: true });
       const popup = () => page.locator('[data-pop="chat.modal"]');
       await popup().locator('[data-act="close"][data-popup="chat.modal"]').last().click();
@@ -409,8 +432,25 @@ test(
         await page.screenshot({ path: path.join(evidence, `finished-${width}.png`), fullPage: true });
       }
       await writeFile(path.join(evidence, 'after.html'), await page.content());
+      await inbox.locator('[data-act="cafeIbBulkToggle"]').click();
+      await inbox.locator('[data-act="cafeIbBulkPick"][data-kind="mention"]').click();
+      await inbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="reject"]').click();
+      staleFirst = true;
+      await confirm.locator('button[type="submit"]').click();
+      await popup()
+        .getByText(/已处理 1 项 · 失败 1 项|1 processed · 1 failed/)
+        .waitFor();
+      assert.deepEqual(
+        posts.slice(6).map((p) => p.body.requests.map((r) => r.messageId)),
+        [['fixture-mention', 'fixture-mention-two'], ['fixture-mention'], ['fixture-mention-two']],
+      );
+      assert.deepEqual([...ignored], ['fixture-mention-two']);
+      await popup().locator('[data-act="modal"][data-retry="true"]').click();
+      assert.match(await confirm.innerText(), /fixture-mention · rev 9/);
+      assert.doesNotMatch(await confirm.innerText(), /fixture-mention-two/);
+      await page.screenshot({ path: path.join(evidence, 'mention-retry.png'), fullPage: true });
       await context.close();
-      legacyMode = true;
+      activeTheme = 'pkg:legacy-inbox';
       states.set('taste-legacy', 'pending');
       items.push({
         ...items[0],
@@ -453,6 +493,65 @@ test(
       assert.equal(posts.length, beforeLegacy + 2);
       assert.equal(posts.at(-1).path, '/api/taste-proposals/taste-legacy/reject');
       await legacyContext.close();
+      activeTheme = dsh ? 'pkg:dsh-system' : 'sys:1';
+      for (let i = 0; i < 18; ++i) {
+        const proposalId = 'long-' + i;
+        states.set(proposalId, 'pending');
+        items.push({
+          ...items[0],
+          proposalId,
+          summary: 'Long proposal ' + i,
+          detail: {
+            decisionDigest: 'digest-' + i + '-' + 'a'.repeat(64),
+            quotes: ['长正文'.repeat(2000) + 'hidden-tail'],
+          },
+          navigation: {
+            ...items[0].navigation,
+            approvalCardRef: { threadId: CURRENT_THREAD, messageId: proposalId + '-mid' },
+          },
+        });
+      }
+      const longContext = await browser.newContext({ serviceWorkers: 'block' });
+      await longContext.route('**/*', routeRequests);
+      page = await longContext.newPage();
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#stream').waitFor();
+      if (dsh) await page.waitForFunction(() => typeof PACK_LOADED !== 'undefined' && PACK_LOADED === 'dsh-system');
+      await page.locator('[data-entry="inbox"]').first().click();
+      const longInbox = page.locator('.cafe-inbox');
+      await longInbox.locator('[data-act="cafeIbBulkToggle"]').click();
+      await longInbox.locator('[data-act="cafeIbBulkPick"][data-kind="taste"]').click();
+      await longInbox.locator('[data-act="modal"][data-v="ibBulk"][data-res="reject"]').click();
+      const longForm = popup().locator('form[data-form="cafeModal"]');
+      await longForm.getByText(/digest-17/).waitFor();
+      const summary = await longForm.innerText();
+      assert.doesNotMatch(summary, /hidden-tail/);
+      assert.match(summary, /approval:long-17/);
+      assert.match(summary, /long-17-mid/);
+      const fragments = summary.match(/(?:长正文)+/g) ?? [];
+      assert.equal(fragments.length, 18);
+      assert.ok(fragments.every((text) => text.length <= 200));
+      assert.ok(summary.includes('digest-17-' + 'a'.repeat(64)));
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        const last = longForm.getByText(/digest-17/);
+        await last.scrollIntoViewIfNeeded();
+        const bounds = await longForm.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, scroll: el.scrollWidth, client: el.clientWidth };
+        });
+        assert.ok(bounds.left >= 0 && bounds.right <= width && bounds.scroll <= bounds.client);
+        assert.ok(
+          await last.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1),
+          `Last confirmation entry is clipped at ${width}px`,
+        );
+        assert.ok(await last.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+        await longForm.locator('button[type="submit"]').click({ trial: true });
+        await page.screenshot({ path: path.join(evidence, `long-list-${width}.png`), fullPage: true });
+      }
+      assert.equal(posts.length, beforeLegacy + 2);
+      await longContext.close();
       assert.deepEqual(errors, []);
       assert.ok(requests.filter((r) => r.path === '/api/approval-hub/pending').length >= 6);
       await writeFile(
@@ -472,6 +571,8 @@ test(
             },
             groupedMentions: 2,
             undoRestored: 2,
+            conflictIsolated: true,
+            longList: { theme: activeTheme, version: dsh?.version ?? theme.version, count: 18, widths: [390, 1440] },
             offPageRetry: true,
             legacyConfirmationAndResult: true,
             freshHubReads: requests.filter((r) => r.path === '/api/approval-hub/pending').length,

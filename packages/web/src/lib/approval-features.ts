@@ -24,9 +24,11 @@ export function approvalFeatureMeta(featureId: ApprovalProducerId): ApprovalFeat
 
 export function isApprovalItemBatchDecidable(item: ApprovalHubItem): boolean {
   const hasEntityConflict = item.sourceFeatureId === 'F260' && Boolean(item.detail.conflict);
+  const digest = item.detail?.decisionDigest;
   return (
     isApprovalItemBatchRejectable(item) &&
     item.sourceFeatureId !== 'F231' &&
+    (item.sourceFeatureId !== 'F221' || (typeof digest === 'string' && digest.trim().length > 0)) &&
     item.inlineApprovable &&
     item.decisionMode !== 'claim-select' &&
     !hasEntityConflict
