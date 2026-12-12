@@ -1,0 +1,61 @@
+{
+  "theme": {
+    "fontOptions": {
+      "bundled": "Bundled (Geist)"
+    }
+  },
+  "chat": {
+    "older": {
+      "done": ""
+    },
+    "sidebar": {
+      "groupFilter": "{0}",
+      "grouping": {
+        "unnamed": ""
+      }
+    }
+  },
+  "settingsUi": {
+    "theme": {
+      "defaultReadSize": "15"
+    }
+  },
+  "graphite": {
+    "palette": {
+      "find": "Find a conversation, or go somewhere"
+    },
+    "sidebar": {
+      "noProject": "No project",
+      "attach": "Attach a Claude Code / Codex session…"
+    },
+    "bowl": {
+      "minutes": "{0} min ago",
+      "hours": "{0} h ago",
+      "days": "{0} d ago"
+    },
+    "home": {
+      "inProject": "What should we work on in {0}?"
+    },
+    "pick": {
+      "usual": "Default",
+      "find": "Search models…",
+      "more": "More settings",
+      "failed": "Couldn't save. Try again.",
+      "unsaved": "This cat's last save didn't finish. Sort it out in member settings first."
+    }
+  },
+  "nativeSetup": {
+    "title": "Set up a team"
+  },
+  "home": {
+    "greeting": "What should we work on?"
+  },
+  "pdlDoc": {
+    "heads": {
+      "team": "Team",
+      "context": "Rules & memory",
+      "abilities": "Capabilities",
+      "system": "System"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+/* 石墨 · 字：哪类字用哪一档（字号阶梯本身在 theme.yaml 的色板里；零碎的字重和半档字号在 g0-snap.css 里归档）。
+   默认主题按零件各定各的字号，同一页上能碰到 11 / 12 / 12.5 / 13 / 14 / 20 六档；这里按「这是什么字」重新归档：
+   页面标题 15/600 · 小节标题 13/600 · 一行的名字 13/400（选中或当前 500）· 控件 12.5 · 次要信息 12 · 标签 11。
+   浮层（菜单、对话框、待办）画在 .app 外面，所以前缀用根节点上的 data-look */
+
+/* 新对话页中间那句话：20 / 500，界面的字体（默认主题给它的是展示字体和 600），行高 1.4 */
+:root[data-look="graphite"] .greet { font-family: var(--font-text); font-weight: 500; line-height: 1.4; }
+
+/* 小节标题（页面里一节的标题、浮层和面板的标题）：和正文一样大，靠字重 */
+:root[data-look="graphite"] :is(.section-title, .ws-h) { font-size: var(--fs-l); font-weight: 600; }
+/* 读的字：比界面上的字深一档，不用最深的那档（最深的留给标题和名字） */
+:root[data-look="graphite"] :is(.msg-body, .md, .prose, .bubble) { color: var(--g-said); }
+
+/* 一行的名字：侧栏的入口和对话、列表行、菜单项、表单项，都是 13/400，界面墨色；当前的那一个 500、最深 */
+:root[data-look="graphite"] :is(.lr-title, .row-title, .nav-item, .menu button, .field > label, .field > .label) { color: var(--fg); }
+:root[data-look="graphite"] :is(.lr.selected > .lr-head .lr-title, .menu button:is([aria-current="true"], [aria-checked="true"]), .nav-item:is([aria-current="page"], [aria-current="true"])) { color: var(--fg-strong); font-weight: 500; }
+/* 菜单项和侧栏、列表的行是同一档（默认小半号，点开菜单时和旁边的行对不上） */
+:root[data-look="graphite"] .menu button { font-size: var(--fs-l); }
+/* 工作台顶上的标签页：当前那一个 500（默认主题两种都是 480，归档之后分不出来） */
+:root[data-look="graphite"] aside.panel.ws .ws-head .ws-chip[aria-selected="true"] > .ws-chip-t { font-weight: 500; }
+/* 折叠块的那一行（「运行日志」「内置词典」）是一行普通的字，不是标题 */
+:root[data-look="graphite"] .ws-fold-h { font-weight: 400; color: var(--fg); }
+/* 卡片和格子的标题：名字，不是标题——500 就够 */
+:root[data-look="graphite"] :is(.vw-card-t, .cgrid-t) { font-weight: 500; }
+
+/* 控件：分段、筛选胶囊、按钮、下拉一律 12.5；常态 400，选中 500 */
+:root[data-look="graphite"] :is(.seg button, button.chip, .btn:not(.btn-icon), .select, .select-t) { font-size: var(--fs-m); }
+/* 填字的框：里面是人打的字，和行里的名字一档；写消息的那个框是读的字那一档 */
+:root[data-look="graphite"] :is(.input, .ifield) { font-size: var(--fs-l); }
+:root[data-look="graphite"] .composer :is(textarea.input, .ta-ghost) { font-size: var(--fs-xl); }
+:root[data-look="graphite"] :is(.seg button, button.chip):not([aria-pressed="true"], [aria-selected="true"]) { font-weight: 400; }
+:root[data-look="graphite"] .btn:not(.btn-icon, [data-primary]) { font-weight: 400; }
+
+/* 分组的小标签（列表里的「昨天」「更早」、菜单里的分组名）：11、次要墨色、不加粗 */
+:root[data-look="graphite"] .lr-section-label { font-size: var(--fs-xs); font-weight: 400; color: var(--fg-muted); }

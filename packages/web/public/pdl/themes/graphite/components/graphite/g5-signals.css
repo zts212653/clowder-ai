@@ -1,0 +1,23 @@
+/* 石墨 · 信号（工作台面板 cafe.ws.signals）。结构和数据是默认主题的；行的声明在 theme.yaml 里重写过（推导脚本的 signalRow）：
+   副标题是「来源 · 时间」，等级是行尾的一个短标记（T1）。这里管摆法。
+
+   一行：标题（放得下两行）+ 来源和时间，行尾是等级。勾选框和「更多」平时不出现（见 g9-reveal.css），
+   位置在标题和等级之间那片空白的右端——标题和上面的搜索框、筛选同一条左边线，等级贴着右边线。 */
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-head > * { grid-row: 1; }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-head > .lr-lead { grid-column: aside; margin-inline-start: 8px; }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-head > .lr-main { margin-inline-start: 0; }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-col:has(> .btn-icon) + .lr-col { min-inline-size: 20px; padding-inline: 4px 0; color: var(--fg-muted); font-family: var(--font-mono); font-size: var(--fs-xs); text-align: end; }
+
+/* 选了几篇才出现的那一行动作：它顶替的是「共 N 篇」那一行，占同样高，列表不跟着跳。不垫底色，动作是一排安静的字 */
+:root[data-look="graphite"] .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection { flex: none; flex-wrap: nowrap; align-items: center; gap: 0; block-size: 20px; min-block-size: 20px; margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }   /* 和它顶替的「共 N 篇」那一行一样高；按钮之间靠各自的内边距隔开 */
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection > .btn { flex: none; padding-inline: 8px; background: none; box-shadow: none; border-color: transparent; color: var(--fg); }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection > .btn[data-v="del"]:is(:hover, :focus-visible) { color: var(--danger); }
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection > .btn:last-child { margin-inline-end: -2px; color: var(--fg-muted); }   /* 字的右边和行尾的等级对齐 */
+
+/* 这段时间没有学习活动：一行灰字，不占一整块 */
+:root[data-look="graphite"] .g-shell aside.panel.ws [data-view="cafe.ws.signals"] > .empty { display: block; min-block-size: 0; margin-block-end: 6px; padding: 0; color: var(--fg-muted); font-size: var(--fs-s); text-align: start; }
+:root[data-look="graphite"] .g-shell aside.panel.ws [data-view="cafe.ws.signals"] > .empty + .ws-dhead { margin-block-start: 6px; }
+/* 默认主题给工具行开头放了一个 0 宽、带负边距的占位（::before，抵掉它原来的间隙）；间隙已经收成 0，这个占位会把整排往左带 8，去掉 */
+.g-shell aside.panel.ws [data-view="cafe.ws.signals"] .toolbar.vw-selection::before { content: none; }

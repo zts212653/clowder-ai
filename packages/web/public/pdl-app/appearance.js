@@ -115,7 +115,8 @@ function bindAppearance() {
         name: theme.name,
         n: theme.n,
         kind: kind,
-        source: theme.src,
+        // 随代码发布的主题包和系统主题一样跟着版本走，不列它自己的版本号；导入的包才列
+        source: kind === 'package' && theme.builtin ? tc('pdlDoc.sysSub') : theme.src,
         version: theme.base && theme.base.v,
         palette: theme.palette,
         accent: themeAccent(theme),

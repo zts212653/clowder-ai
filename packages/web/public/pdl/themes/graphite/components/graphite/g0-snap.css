@@ -1,0 +1,60 @@
+/* 石墨 · 字重和字号归档。由 test/browser/theme-preview/derive-graphite.mjs 从默认主题的样式表推出来，不要手改。
+   默认主题写了十几种介于中间的字重（430、470、520、590、620…），中文落到系统字体上只有常规 / 中等 / 半粗三档：
+   同一类字在这里是常规、到那里成了粗体。石墨只留三档（400 正文、500 选中或当前、600 标题和名字），其余的在原选择器上改回最近的一档。
+   字号同理：落在石墨两档之间的 11.5px 归到最小那一档 */
+:root[data-look="graphite"] .btn:not(.btn-icon, .btn-text, [aria-pressed], [data-primary], .danger) { font-weight: 500; }
+:root[data-look="graphite"] .btn[data-primary]:not(.danger) { font-weight: 500; }
+:root[data-look="graphite"] .seg button[aria-pressed="true"] { font-weight: 500; }
+:root[data-look="graphite"] button.chip[aria-pressed="true"] { font-weight: 500; }
+:root[data-look="graphite"] input[type="file"].input::file-selector-button, :root[data-look="graphite"] input[type="file"].input::-webkit-file-upload-button { font-weight: 500; }
+:root[data-look="graphite"] .nav .cafe-trow:not(.selected) .lr-title { font-weight: 400; }
+:root[data-look="graphite"] .yn-decide-btn { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .ws-head .ws-chip[data-okey] > .ws-chip-t { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws .panel-body .ctabs > button.chip[aria-pressed="true"], :root[data-look="graphite"] aside.panel.ws .panel-body .ctabs > button.chip[aria-selected="true"] { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body .lr-title { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws .panel-body .lr[data-layout="tree"] .lr-title { font-weight: 400; }
+:root[data-look="graphite"] .yn-empty-label { font-weight: 600; }
+:root[data-look="graphite"] .yn-empty-title { font-weight: 600; }
+:root[data-look="graphite"] .yn-empty-desc { font-weight: 400; font-size: var(--fs-xs); }
+:root[data-look="graphite"] .yn-empty-manage { font-weight: 500; }
+:root[data-look="graphite"] .menu .lr-section-label[data-v="float"] { font-weight: 600; }
+:root[data-look="graphite"] .menu button { font-weight: 400; }
+:root[data-look="graphite"] .menu button[aria-current="true"], :root[data-look="graphite"] .menu button[aria-checked="true"] { font-weight: 500; }
+:root[data-look="graphite"] button[data-act="wsReopen"]:not(.rt-handle).btn-icon, :root[data-look="graphite"] button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon) { font-weight: 500; }
+:root[data-look="graphite"] .dialog:has(#yn-export-fmt) > .dlg-head h3 { font-weight: 600; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] :is(.vw-label, .lr-section-label) { font-weight: 600; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .lr .lr-title { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .lr .lr-sub { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .lr .lr-aside-t { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .lr.past .lr-title { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .lr-aside .btn:not(.switch) { font-weight: 500; font-size: var(--fs-xs); }
+@container ws-panel (max-width: 360px) { :root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .vw-para { font-size: var(--fs-xs); } }
+:root[data-look="graphite"] .yn-hub-empty-title { font-weight: 600; }
+:root[data-look="graphite"] [data-view="ws.board"] .g-legend { font-size: var(--fs-xs); }
+:root[data-look="graphite"] [data-view="ws.board"] svg.graph .g-node.card text { font-weight: 500; font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg > button[aria-pressed="true"] { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:nth-child(2) button[aria-pressed="true"]:not(.btn-icon) { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] > .vw-para { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] .lr-section-label { font-weight: 600; }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] .lr-col[data-w="time"] { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws [data-view="ynTeamLedger"] .lr-exp .kv { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:first-child { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b, :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b.ws-amber, :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b.ws-blue { font-weight: 600; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > span { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg > button[aria-pressed="true"] { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .section > .section-head :is(h2, h3, .section-title) { font-weight: 500; font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-section-label { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div > b { font-weight: 600; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div > span { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button { font-weight: 400; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button[aria-pressed="true"], :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button.on { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .section > .section-head .btn-text { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .vw-card-t { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .vw-label { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand .btn-text { font-weight: 500; }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand .vw-para { font-size: var(--fs-xs); }
+:root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > summary, :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > .ws-fold-h { font-weight: 500; }
+:root[data-look="graphite"] .cafe-m-in > .cafe-sysc b { font-weight: 500; }
+:root[data-look="graphite"] .vw-box[data-note="yn-fb-slip"] > dl.kvg > dd > .mono { font-size: var(--fs-xs); }
+:root[data-look="graphite"] .vw-box[data-note="yn-fb-slip"] .msg-body pre { font-size: var(--fs-xs); }
+:root[data-look="graphite"] .vw-box[data-note="yn-fb-slip"] > .ws-fold[data-note="yn-fb-tail"] .vw-code { font-size: var(--fs-xs); }

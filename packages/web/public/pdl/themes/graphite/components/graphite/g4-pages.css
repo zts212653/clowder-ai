@@ -1,0 +1,225 @@
+/* 石墨 · 新对话页、设置页、工作台面板（常态隐藏、悬停才出的那些在 g9-reveal.css） */
+
+/* ── 新对话页、空的对话 ── */
+/* 空的对话不写问候语，那三张提示卡（说说要做的事 / @ 一只猫 / 引用上下文）也不出现：它们做的事输入框里都有 */
+.g-shell [data-view="chat.welcome"] :is(.cafe-greet, .tpl-grid) { display: none; }
+/* 新对话页：输入框停在底部，和对话页的输入框同一个位置、同一个宽度（这一块的留白抄的是对话页的 .composer-wrap），
+   发出第一条消息、页面换成对话时它不动。中间是一句话，上沿后面躲着一只猫（g1-peek.js）；
+   这一块在页头和输入框之间居中、略偏上。连不上后端的提示条贴在输入框上面，和它一样宽。
+   「最近的作品」不在这一页出现（侧栏里「全部作品」就在手边） */
+.g-shell [data-view="cafe.home"] .vw-hero { position: relative; box-sizing: border-box; max-width: none; min-height: calc(100dvh - var(--row-h)); padding: 0 var(--gutter-main) var(--sp-l); gap: 0; }
+.g-shell [data-view="cafe.home"] .vw-hero .composer { width: 100%; margin-inline: auto; }
+.g-shell [data-view="cafe.home"] .vw-hero > .notice { align-self: center; box-sizing: border-box; width: 100%; max-width: var(--g-w); margin-block-end: var(--sp-l); }
+.g-shell [data-view="cafe.home"] [data-view="works.recent"] { display: none; }
+/* 那句话和猫：猫的盒子底边就是墙头（那句话的上沿），离字 2px；盒子底边往上 7px 渐隐，猫像是从字后面探出来的。
+   平时猫沉在下面，只有两个耳尖高过墙头；探头（.up）时升到眼睛刚好露出来。眼睛跟着 --lx / --ly 挪（脚本给），头也跟着偏一点。
+   升降用侧栏那排猫的同一条弹簧；时长都从宿主的时长变量算，「减少动态效果」时它们是 0 */
+.g-shell [data-view="cafe.home"] .cafe-greet { position: relative; inset-block-end: 1.5dvh; align-self: center; max-inline-size: 100%; margin-block: auto; padding-block: var(--sp-l); gap: 2px; }
+.g-shell [data-view="cafe.home"] .greet { overflow-wrap: anywhere; }
+.g-shell .g-peek { flex: none; inline-size: 96px; block-size: 72px; color: var(--fg); pointer-events: none; transition: color var(--dur-med);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 7px), transparent calc(100% - 1px)); mask-image: linear-gradient(#000 calc(100% - 7px), transparent calc(100% - 1px)); }
+.g-shell .g-peek > svg { display: block; inline-size: 96px; block-size: 72px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.g-shell .g-peek-cat { translate: 0 30px; transition: translate calc(var(--dur-slow) * .8) var(--g-spring); }
+.g-shell .g-peek-head { fill: var(--bg-page); stroke: currentColor; stroke-width: 1.8; transition: d calc(var(--dur-med) * 1.5) var(--g-spring); }
+.g-shell .g-peek-look { translate: calc(var(--lx, 0) * 1px) calc(var(--ly, 0) * 1px); transition: translate var(--dur-fast) ease-out; }
+.g-shell .g-peek-eyes { fill: var(--fg-strong); opacity: 0; transform-box: fill-box; transform-origin: center; transition: opacity var(--dur-med), scale calc(var(--dur-fast) * .75) ease-in; }
+.g-shell .g-peek.blink .g-peek-eyes { scale: 1 .1; }
+.g-shell .g-peek.up { color: var(--fg-strong); }
+.g-shell .g-peek.up .g-peek-cat { translate: calc(var(--lx, 0) * .32px) 3px; }
+.g-shell .g-peek.up .g-peek-eyes { opacity: 1; }
+.g-shell .g-peek[data-off] { color: var(--fg-muted); }
+.g-shell .g-peek[data-off] .g-peek-cat { translate: 0 35px; }
+.g-shell .g-peek[data-now] :is(.g-peek-cat, .g-peek-head, .g-peek-look, .g-peek-eyes) { transition: none; }
+/* 句子里的项目名：一个不带样子的按钮，字和句子一样；下面一道虚线说明它能点（指到这句话才出，见 g9-reveal.css） */
+.g-shell .greet > .g-say-pick { appearance: none; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; cursor: pointer;
+  text-decoration: underline dotted 1px color-mix(in oklab, currentColor 45%, transparent); text-underline-offset: 6px; }
+/* 对话名：这一页不问名字。发出第一条消息时后端按内容起一个，进了对话点顶栏的标题随时能改。
+   默认主题在消息上面常放着一个「对话名」输入框；石墨不画它——点进输入框时也不冒出来，输入框的大小不因为点了一下就变。
+   只有草稿里已经带着名字（以前填过、还没发出去）时才显示：会被用上的名字不能藏着 */
+.g-shell .vw-hero .composer .toolbar:has(.input-title) { height: 34px; min-height: 0; }
+.g-shell .vw-hero .composer .toolbar:has(.input-title:placeholder-shown) { display: none; }
+.g-shell .vw-hero .composer .input-title { height: 34px; padding: 10px 4px 0; font-size: var(--fs-l); font-weight: 500; }
+/* 这一页的动作槽（home.actions）：石墨里平时是空的——协作引导标成隐藏，「接上已有会话」挪到侧栏的 ⋯ 菜单和命令面板
+   （见推导脚本的 homeActions、home），空的时候这一行不画。插件往这个槽里插了东西才有：放在页头那一行的右端
+   （这一页的页头是空的），一行灰字，不带图标，指到才亮。它在结构里排在输入框后面；输入框贴底以后下面没有地方了，
+   所以用定位放上去 */
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar { position: absolute; inset-block-start: calc(-1 * var(--row-h)); inset-inline-end: var(--sp-l); block-size: var(--row-h); gap: 2px; flex-wrap: nowrap; }
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn > svg { display: none; }
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
+
+/* ── 悬停和键盘焦点的反馈 ── */
+/* 默认主题的图标按钮靠「悬停变成强调色」表达，又全局关掉了焦点框；石墨的强调色就是墨色，变了等于没变。
+   图标按钮悬停给一块底色，键盘走到的东西补一圈焦点环（输入框有自己的焦点样式，不重复）。
+   「键盘走到」= 浏览器认它是键盘焦点（:focus-visible），而且最近确实在用键盘挪焦点（根节点上的 data-g-keys，g1-keys.js 记的）：
+   光看前一条的话，鼠标点过的按钮在按下任何键（截图快捷键里的 Shift 也算）时会冒出一圈 */
+:root[data-look="graphite"] .btn-icon:not([aria-pressed]):hover, :root[data-look="graphite"][data-g-keys] .btn-icon:not([aria-pressed]):focus-visible { background: var(--bg-hover); }
+:root[data-look="graphite"][data-g-keys] :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--focus); outline-offset: 1px; }
+:root[data-look="graphite"][data-g-keys] :is(.lr-head, .nav-item, .cafe-ghead, .cafe-trow, .row):focus-visible { outline-offset: -2px; }
+
+/* ── 头像 ── */
+/* 一圈细线收边：底色很深或很浅的头像不会化进背景里 */
+:root[data-look="graphite"] .avatar[data-img] { outline: 1px solid var(--line); outline-offset: -1px; }
+/* 自带的八张照片底边和下面两角有抠图留下的痕迹（白边、一条身体的弧线）：放大一点、往下让，把那一圈裁到圆外面。
+   头顶到耳尖有余量，不伤耳朵。只管主题自带的照片，自己上传的头像不动 */
+:root[data-look="graphite"] .avatar[data-img][style*="/assets/portrait."]::before { background-size: 110%; background-position: 50% 20%; }
+
+/* 正在跑的头像外面有一圈（.avatar.run，默认主题画的），颜色取这只猫的名字色——石墨里名字色是灰的，那一圈就看不出来。
+   在跑是状态，用信号色。（所有成员头像都带 data-live，那是「这是谁」；在跑的才有 .run） */
+:root[data-look="graphite"] .avatar.run { --name-1: var(--info); --name-2: var(--info); --name-3: var(--info); --name-4: var(--info); --name-5: var(--info); --name-6: var(--info); }
+
+/* ── 身份色 ── */
+/* 名字不上色：色板里六个名字色是同一种灰。消息刻度和回放时间线是靠颜色分辨「这一条是谁说的」，在那里改用六个色调 */
+:root[data-look="graphite"] :is(.cafe-mini, .rp-scrub) { --name-1: var(--tint-1); --name-2: var(--tint-2); --name-3: var(--tint-3); --name-4: var(--tint-4); --name-5: var(--tint-5); --name-6: var(--tint-6); }
+/* 六个色调留给标签。头像的底色也取它（没有图的头像是一个字加底色）：头像不上色，压回同一种灰 */
+:root[data-look="graphite"] .avatar { --tint-1: var(--g-av-bg); --tint-2: var(--g-av-bg); --tint-3: var(--g-av-bg); --tint-4: var(--g-av-bg); --tint-5: var(--g-av-bg); --tint-6: var(--g-av-bg); }
+
+/* ── 整页的节奏 ── */
+/* 页头、工具行、各节之间 20 一档（默认 32）；页头一行 28 高，标题和右边的按钮对齐在中线上 */
+.g-shell .main .page { gap: 20px; padding-top: 24px; }
+.g-shell .main .page-head { min-height: 28px; align-items: center; }
+.g-shell .main .page .section { gap: 6px; }
+/* 小节标题行、提示框：左边的字（图标）和右边的按钮在一条中线上（默认各贴各的边，字号收小之后差出三四个像素） */
+:root[data-look="graphite"] :is(.section-head, .notice) { align-items: center; }
+
+/* ── 列表和设置行：平铺 ── */
+/* 整页里的列表不装进卡片：一行一行直接铺在纸面上，行与行之间一条细线，指到的那一行有一块圆角底色。
+   （浮层、对话框、工作台里的卡片照旧：那里它们是从别的东西上托起来的一块） */
+/* 行里的字和页面标题左边对齐：行自己有 12 的内边距（指到时那块底色要比字宽出一圈），整组往外让出这 12 */
+.g-shell .main .page .group,
+:root[data-look="graphite"] .inbox .group { background: none; box-shadow: none; padding: 0; border-radius: 0; margin-inline: -12px; }
+.g-shell .main .page .group .group { margin-inline: 0; }   /* 套在行里的那一组已经在外面那组让出来的位置上了 */
+.g-shell .main .page .group > :is(.row, .lr) { border-radius: 8px; }
+/* 组里不是「行」的东西（工具条、折叠块）没有行的那 12 内边距：补上，和行里的字对齐 */
+.g-shell .main .page .group > :is(.toolbar, .ws-fold) { margin-inline: 12px; }
+/* 行首是小图标或色点的：那一格比图标宽出一圈（28 里放 16），图标因此比标题缩进 6。收掉这一圈，图标的左边就是标题的左边 */
+.g-shell .main .page .group > .lr > .lr-head > .lr-lead:has(> :is(.vw-meta, .theme-dot)) { margin-inline: -6px; }
+/* 可以拖动排序的行：拖动手柄平时不显示（见 g9-reveal.css），它的位置让到左边的留白里，头像和标题对齐 */
+.g-shell .main .page .group:has(> .lr > .lr-head > .lr-grip) { margin-inline-start: -24px; }
+.g-shell .main .page .group > .lr > .lr-head:has(> .lr-grip) { padding-inline-start: 4px; }
+.g-shell .main .page .group > .lr > .lr-head > .lr-grip { margin-inline-end: 0; }
+.g-shell .main .page .group > .lr > .lr-head > .lr-grip + .lr-lead { margin-inline-start: 6px; }
+/* 列表里的分组小标签（「昨天」「更早」）是整页的一个直接孩子，和下面的列表之间也隔着一整档节奏：收回来，贴着它管的那一组 */
+.g-shell .main .page > .lr-section-label { height: auto; margin: 8px 0 -12px; }
+.g-shell .main .page > .lr-section-label:first-of-type { margin-top: 0; }
+
+/* ── 下拉、按钮 ── */
+/* 工具行里的下拉（排序、筛选）：平时就是一行字加一个箭头，指到才有底色；设置行里的下拉是「值」，留着底色 */
+:root[data-look="graphite"] .toolbar .select { background: none; box-shadow: none; color: var(--fg-muted); }
+:root[data-look="graphite"] .toolbar .select:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--bg-hover); color: var(--fg); }
+/* 排在工具行最前面的那个下拉：没有底色之后，它的字要和上面的标题对齐（内边距让到外面去） */
+/* （下拉自己限宽「不超过外面那一层」，而外面那一层的宽度已经被这 9 收窄了：把限宽放回去，不然最长的那个选项会被截成省略号） */
+:root[data-look="graphite"] .toolbar > .select-wrap:first-child > .select { margin-inline-start: -9px; max-inline-size: calc(100% + 9px); }
+:root[data-look="graphite"] .toolbar > .select-wrap { flex-shrink: 0; }   /* 放不下就让后面的按钮换行，不把下拉里的字挤成省略号 */
+/* 小按钮：12、26 高 */
+:root[data-look="graphite"] .btn.btn-sm:not(.btn-icon) { font-size: var(--fs-s); height: 26px; }
+
+/* ── 待办（整页，版心见 g2-shell.css） ── */
+/* 标题和右边的按钮对齐在一条中线上（默认标题贴着上沿）；标题和别的页面标题同一档 */
+:root[data-look="graphite"] .ws-dhead { align-items: center; }
+:root[data-look="graphite"] .inbox .ws-dhead { min-height: 28px; }
+:root[data-look="graphite"] .inbox .ws-h { font-size: var(--fs-title); }
+/* 标题、小标签、每一行的字在同一条左边线上（默认三样各缩进各的）。行的底色比字宽出 12（和整页里的列表一样）：
+   滚动的那一层会裁掉伸出去的部分，所以它自己先往外让 12，再用内边距把内容放回原位 */
+:root[data-look="graphite"] .inbox .vw-scrollbox { margin-inline: -12px; padding-inline: 12px; padding-bottom: 120px; }
+:root[data-look="graphite"] .inbox .lr-section-label { height: 24px; margin: 16px 0 2px; }
+:root[data-look="graphite"] .inbox .lr-section-label:first-child { margin-top: 12px; }
+:root[data-look="graphite"] .inbox .group > .lr { border-radius: 8px; }
+:root[data-look="graphite"] .inbox .lr-head { padding-inline: 12px; }
+/* 提到你的那句话在这一页可以读到两行（默认截成一行，要点进去才看得到后半句） */
+:root[data-look="graphite"] .inbox .lr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+/* 行尾的操作在这一页是主操作（同意、拒绝、完成），一直在；默认主题把所有行尾操作都留到指到才出。次要的那几个仍然指到才出，见 g9-reveal.css */
+:root[data-look="graphite"] .inbox .lr-acts { opacity: 1; visibility: visible; }
+/* 行首那一格是空的时候（不显示），后面的字不该还留着和它之间的那一段间距 */
+:root[data-look="graphite"] .lr > .lr-head > .lr-lead:empty + * { margin-inline-start: 0; }
+
+/* ── 分段和筛选胶囊：同一种东西 ── */
+/* 一排安静的字，选中的那个有一块底色、深一档；外面不套槽、不描边。计数跟在后面，小一号 */
+:root[data-look="graphite"] .seg { background: none; box-shadow: none; padding: 0; gap: 2px; }
+:root[data-look="graphite"] :is(.seg button, .ctabs > button.chip) { height: 26px; padding: 0 9px; border-radius: 6px; background: none; box-shadow: none; border: 0; color: var(--fg-muted); }
+:root[data-look="graphite"] :is(.seg button, .ctabs > button.chip):hover { color: var(--fg); }
+:root[data-look="graphite"] :is(.seg button, .ctabs > button.chip):is([aria-pressed="true"], [aria-selected="true"]) { background: var(--bg-selected); box-shadow: none; color: var(--fg-strong); }
+:root[data-look="graphite"] :is(.seg button, .ctabs > button.chip) > :is(.c, .num) { font-size: var(--fs-xs); color: var(--fg-muted); opacity: 1; }
+
+/* ── 列表 ── */
+/* 整张列表没有一行带行首图标时，不留那一格空白（默认留着是为了和带图标的行对齐）。
+   前缀用根节点：待办浮层画在 .app 外面，里面「等你决定」那几行也是这种情况 */
+:root[data-look="graphite"] .lr-list:not(:has(.lr-lead:not(:empty))) .lr-lead:empty { display: none; }
+
+/* ── 设置页 ── */
+
+/* 主题页里石墨没有的两项不出现：
+   - 「布局：三栏 / 两栏」——石墨只有一条侧栏，没有窄栏可收；
+   - 「背景」——石墨不用壁纸。
+   以前在别的主题下选过的两栏、壁纸不会带进来（g1-base.js 里拦掉了），所以这两项藏着不会留下改不回去的状态 */
+.g-shell .row.setting:has(#st-layout),
+.g-shell .section:has([data-change="bgPick"]) { display: none; }
+/* （藏掉的那一行是这组的第一行，下一行顶上去之后不该再带着行与行之间的那条线） */
+.g-shell .row.setting:has(#st-layout) + .row::before { display: none; }
+/* 「固定到窄栏」同理（菜单画在 .app 外面） */
+:root[data-look="graphite"] [data-act="rail"] { display: none; }
+/* 主题列表里石墨那一行的色点：包没有地方声明自己的颜色，列表给的是默认配色的强调色；用着石墨时改成墨色 */
+/* （在石墨下调一下字号这类个人样式，会自动复制出一份「石墨 2」并切过去：正在用的那一行也一样） */
+.g-shell :is(.lr-head[data-id="pkg:graphite"], .lr.selected > .lr-head[data-act="pdlThemeUse"]) .theme-dot { --u-background: var(--accent) !important; }
+
+/* ── 工作台 ── */
+/* 首页的入口是一列安静的行：图标、名字，和侧栏里的一行同一个样子。默认主题把每个入口画成一张带图标徽章的卡片，
+   十七张卡片排成一面墙。那句说明指到这一行时出现在行尾（见 g9-reveal.css）。工作台拉宽、铺满时分成两三列 */
+:root[data-look="graphite"] .yn-empty { gap: 12px; }
+:root[data-look="graphite"] .yn-empty-sec { gap: 2px; }
+:root[data-look="graphite"] .yn-empty-label { display: flex; align-items: center; height: 24px; padding: 0; font-size: var(--fs-xs); font-weight: 400; letter-spacing: 0; color: var(--fg-muted); }
+/* 行自己有 8 的内边距（指到时那块底色比字宽出一圈），整列往外让出这 8：图标落在小标签的左边线上 */
+:root[data-look="graphite"] .yn-empty-list { grid-template-columns: minmax(0, 1fr); gap: 0 16px; width: auto; margin-inline: -8px; }
+@container yn-cards (min-width: 640px) { :root[data-look="graphite"] .yn-empty-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container yn-cards (min-width: 1000px) { :root[data-look="graphite"] .yn-empty-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+:root[data-look="graphite"] :is(.yn-empty-item, .yn-empty-manage) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; height: 32px; min-height: 0; padding: 0 8px; border-radius: 6px; background: none; box-shadow: none; translate: none; scale: none; }
+:root[data-look="graphite"] :is(.yn-empty-item, .yn-empty-manage):is(:hover, :focus-visible) { background: var(--bg-hover); box-shadow: none; translate: none; }
+:root[data-look="graphite"] .yn-empty-item::after { content: none; }
+:root[data-look="graphite"] .yn-empty-item .yn-empty-ic { width: 16px; height: 16px; border-radius: 0; background: none; box-shadow: none; color: var(--fg-muted); }
+:root[data-look="graphite"] .yn-empty-item:is(:hover, :focus-visible) .yn-empty-ic { color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-ic > .ic { width: 16px; height: 16px; }
+:root[data-look="graphite"] .yn-empty-main { flex: 1 1 auto; flex-direction: row; align-items: baseline; gap: 12px; }
+:root[data-look="graphite"] .yn-empty-title { flex: none; font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-desc { flex: 1 1 0; min-width: 0; text-align: end; font-size: var(--fs-s); letter-spacing: 0; color: var(--fg-muted); }
+/* 「管理工具…」是这一列的最后一行，不是另一种胶囊按钮 */
+:root[data-look="graphite"] .yn-empty-foot { padding: 0; margin-inline: -8px; }
+:root[data-look="graphite"] .yn-empty-manage { width: 100%; font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+:root[data-look="graphite"] .yn-empty-manage > .ic { width: 16px; height: 16px; color: var(--fg-muted); }
+/* 面板里的列表：行自己有 6 的内边距（指到时那块底色比内容宽出一圈），整组往外让出这 6——行里第一样东西
+   （头像、标题）落在面板内容的左边线上，和上面的筛选、搜索框、小标签对齐。文件树按层级缩进，不在此列 */
+.g-shell aside.panel.ws .panel-body .group.lr-list:not(:has(> .lr[data-layout="tree"])) { margin-inline: -6px; }
+.g-shell aside.panel.ws .panel-body :is(.group, #yn-sec-standby) .group.lr-list { margin-inline: 0; }   /* 套在行里的列表；没回传猫粮的账号是一排小卡片，不是行 */
+/* 行首是个小东西的（任务的状态、看板的点、信号的勾选框）：那一格固定 28 宽、东西摆在中间，比左边线缩进一截。
+   让这一格贴着里面的东西，它的左边就是左边线；同一张列表里行首都是同一种东西，标题仍然上下对齐 */
+.g-shell aside.panel.ws .panel-body .lr-lead:has(> :is(.tk-st, .dot, .status-dot, .cafe-check, .vw-meta)) { inline-size: auto; min-inline-size: 0; }
+/* 面板里的设置行（开关、滑块、分段那种）：和列表行一个摆法——行自己 6 的内边距，整组往外让 6，
+   行名落在左边线上，行尾的控件贴右边线 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .group:has(> .row.setting) { margin-inline: -6px; }
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .group > .row.setting { padding-inline: 6px; }
+/* 默认主题给几块面板（猫粮、管理工具）的小标签、小节标题、说明各加了 2 的缩进；工具条最前面那个选项目的按钮自己有 8 的内边距。
+   都收掉，落回同一条左边线 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body :is(.section-head, .vw-label, .lr-section-label) { padding-inline: 0; }
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body .vw-para { margin-inline: 0; }
+/* 「管理工具」展开为整页：默认主题只把内容限到 680 宽、靠左贴着，右边空一大片，看着还是那条窄栏。
+   石墨里和工作台首页一个摆法——居中的一栏（和首页同一个宽度 --g-w、同一条左边线），每组排两列，
+   第二列的图标和首页第二列对在一条线上（列间距 20 = 首页的 16 + 两边行内边距的差）；一屏能看全。
+   分组比这一栏宽出两边各 6（行自己有 6 的内边距，图标落在小标题的左边线上、开关贴右边线）；面板不够宽时退回贴边。
+   两列时格子之间不画线（上下相邻的不再是同一列的前后两行）。面板够宽才排两列，窄栏照旧一列。
+   首页展开后默认主题给它左右各加了 4 的内边距，比运维、管理工具这几页的左边线往里 4：收掉，三页落在同一条线上 */
+:root[data-look="graphite"] .split.wide aside.panel.ws .panel-body .yn-empty { padding-inline: 0; }
+:root[data-look="graphite"] .split.wide > aside.panel.ws [data-view="ynTools"] :is(.vw-para, .vw-label, .lr-section-label) { inline-size: auto; max-width: none; margin-inline: max(0px, calc((100% - var(--g-w)) / 2)); }
+:root[data-look="graphite"] .split.wide > aside.panel.ws [data-view="ynTools"] .group { inline-size: auto; max-width: none; margin-inline: max(-6px, calc((100% - var(--g-w) - 12px) / 2)); }
+@container ws-panel (min-width: 668px) {
+  :root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .group.lr-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  :root[data-look="graphite"] aside.panel.ws .panel-body [data-view="ynTools"] .group.lr-list > .lr:not(.ws-tool) + .lr:not(.ws-tool) { border-top: 0; }
+  :root[data-look="graphite"] aside.panel.ws [data-view="ynTools"] .group.lr-list > .lr + .lr::before { content: none; }
+}
+.g-shell aside.panel.ws .panel-body .toolbar > .target:first-child { margin-inline-start: calc(-1 * var(--sp-s)); }
+/* 各账号的猫粮：这张列表在默认主题里垫着一块底、描着边。和别的面板一样平铺 */
+:root[data-look="graphite"] .g-shell aside.panel.ws .panel-body [data-view="ynOpsQuota"] .group.lr-list { background: none; box-shadow: none; border-radius: 0; }
+/* 猫粮面板里的图：柱子和比例条是数据不是「选中」，保持蓝色（见色板里 --yn-blue 的说明）。
+   「高频工具」的图例写着「蓝 原生 / 黄 扩展」，条和「原生」的标记都得真是蓝的 */
+.g-shell :is(.group.bars, #yn-sec-top-tools) { --yn-blue: var(--g-chart-blue); }
+.g-shell #yn-sec-top-tools { --info: var(--g-chart-blue); }
+/* 各账号的猫粮：用量正常不是需要提醒的状态，百分比前面的点用中性色，只让偏紧的那几个亮出警示色 */
+.g-shell :is(#yn-sec-monitored, #yn-sec-standby) { --info: var(--fg-faint); }

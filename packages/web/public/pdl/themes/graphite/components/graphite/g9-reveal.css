@@ -1,0 +1,128 @@
+/* 石墨 · 常态隐藏、悬停才出的东西，全在这一个文件里
+   规矩：
+   - 只收"次要的、知道在哪儿的人才会用"的东西；主操作和状态不藏。
+   - 只在有悬停能力的设备上藏；触屏上照常显示。
+   - 键盘走到它、或它正处在按下 / 展开的状态时，一直显示。
+   - 用透明度藏（位置留着，出现时版面不跳）。
+   每一组两条：先藏，再写什么时候出。 */
+
+@media (hover: hover) {
+  /* ── 默认主题自己藏着的那几样：离开就收 ──
+     行尾的操作、消息上的工具条、分组头的操作、图钉，默认主题让它们在指针离开后再留 0.6 秒、然后用 0.4 秒淡出
+     （「停留期间仍然可以点」）。它们都画在自己那一行、那条消息的范围里，指针本来就到得了，用不着留；
+     留着的话，一列行挨着排的地方（浏览文件夹、设置里的列表）指针往下一划，划过的每一行都还亮着一排图标，像拖影。
+     石墨里离开就淡出（0.08 秒），出现照旧；行里给图标让出来的宽度、和图标互换的那格数据，跟着同一个数回来。
+     （写成 :where：出现时的那几条规则比这里靠后算，照常生效。悬停弹出来的名片、胶囊不在这里——
+     它们要留出指针从触发的地方挪过去的时间，用的还是默认的 --reveal-hold） */
+  :root[data-look="graphite"] { --g-out: .08s; }
+  :root[data-look="graphite"] :where(.lr-acts, .cafe-acts, .cafe-hov, .nav-pin) { transition: opacity var(--g-out) ease, visibility 0s linear var(--g-out), color var(--dur-fast), background var(--dur-fast); }
+  :root[data-look="graphite"] :where(.lr-main) { transition: padding-right 0s linear var(--g-out); }
+  :root[data-look="graphite"] :where(.swap-d) { transition: opacity var(--dur-fast) ease var(--g-out); }
+
+  /* ── 侧栏 ── */
+  /* 标题行上的「更多操作」（搜索是主操作，不藏）；
+     展开着的分组的条数和箭头（折叠着的分组一直带着条数和箭头：不然看不出这一行是收起来的、里面还有东西） */
+  .g-shell .nav-head > .btn:not([data-act="searchOpen"]),
+  .g-shell .nav .cafe-ghead[aria-expanded="true"] :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav:hover .nav-head > .btn,
+  .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
+  .g-shell .nav .cafe-ghead:is(:hover, :focus-within) :is(.c, .tw) { opacity: 1; }
+  /* 常在的搜索靠边站，悬停才出的「更多操作」出在它里侧：藏着的那个留的空位并进标题后面的空白里，边上不会空一块。
+     只换摆放的先后；触屏上两个都常在，照原来的顺序 */
+  .g-shell .nav-head > .btn[data-act="searchOpen"] { order: 1; }
+  /* 筛选条：第一项的名字（按什么分）是对话列表的标题，一直在（样子和位置见 g2-shell.css）；它的下拉箭头和同一行别的
+     （「标签」、展开 / 收起、定位）悬停侧栏才出。一直显示的时候：键盘走到这一行、正在按标签筛选、「标签」的浮层开着、
+     分法的菜单开着（两个浮层都画在侧栏外面，入口自己不带展开的标记，所以看的是浮层在不在；分法的菜单认它里面改的那个状态 cs.group）。
+     用鼠标点过之后不留着：看的是键盘的焦点（:focus-visible），不是「刚点过」 */
+  .g-shell .cafe-navbar :is(.btn, .cafe-drop > svg) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav:hover .cafe-navbar :is(.btn, .cafe-drop > svg),
+  .g-shell .cafe-navbar:has(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) :is(.btn, .cafe-drop > svg),
+  :root:has([data-pop="navTags"], [data-pop="menu"] [data-path="cs.group"]) .g-shell .cafe-navbar :is(.btn, .cafe-drop > svg) { opacity: 1; }
+
+  /* ── 新对话页 ── */
+  /* 中间那句话里的项目名：说明它能点的那道虚线，指到这句话才出；键盘走到它、项目菜单开着时一直在
+     （菜单画在页面外面，入口自己不带展开的标记，所以看的是菜单在不在——从输入框里那个按钮打开的也算）。
+     同一件事输入框里的项目按钮一直能做，所以这里可以藏 */
+  .g-shell .greet > .g-say-pick { text-decoration-color: transparent; transition: text-decoration-color var(--dur-fast); }
+  .g-shell .greet:hover > .g-say-pick,
+  .g-shell .greet > .g-say-pick:focus-visible,
+  :root[data-look="graphite"]:has(.pop-host[data-pop="chat.pop"] [data-page^="projPick"]) .greet > .g-say-pick { text-decoration-color: color-mix(in oklab, currentColor 45%, transparent); }
+
+  /* ── 对话 ── */
+  /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */
+  /* （打开列表、展开侧栏这两个不藏：侧栏收起之后，它们是把侧栏叫回来的唯一入口） */
+  .g-shell .chat-head > .citem > .btn-icon:not(.nav-toggle, .cafe-expand) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .chat-head:hover > .citem > .btn-icon,
+  .g-shell .chat-head > .citem > .btn-icon:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) { opacity: 1; }
+
+  /* 一条消息的时间、召回和轨迹、送达状态 */
+  .g-shell .msg .msg-head .time,
+  .g-shell .msg .msg-head[data-g-model]::after,
+  .g-shell .msg .msg-meta-end,
+  .g-shell .msg.user-msg .msg-deliv { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .cafe-m:is(:hover, :focus-within) :is(.msg-head .time, .msg-meta-end, .msg-deliv),
+  .g-shell .cafe-m:is(:hover, :focus-within) .msg-head[data-g-model]::after { opacity: 1; }
+  /* 时间藏着的时候不在一行中间留空位：猫的消息里它挪到常在的东西（名字、标签、接收对象、引用）之后，
+     空位并进行尾的空白；你的消息靠右排，它挪到最里侧，引用贴到气泡的右边线。
+     头部那层盒子摊平成这一行的直接成员才排得动。只换摆放的先后；触屏上时间常在，照原来的顺序 */
+  .g-shell .msg > .author-row > .msg-head { display: contents; }
+  .g-shell .msg.cat > .author-row > .msg-head > .time,
+  .g-shell .msg.cat > .author-row > .msg-head[data-g-model]::after { order: 1; }
+  .g-shell .msg.user-msg > .author-row > .msg-head > .time { order: -2; }
+
+  /* 输入框里的麦克风 */
+  .g-shell .composer [data-act="cafeMic"] { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .composer:is(:hover, :focus-within) [data-act="cafeMic"] { opacity: 1; }
+
+  /* ── 设置页和其它整页 ── */
+  /* 说明用的问号：指到它所在的标题或那一行才出 */
+  .g-shell .help-q { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell :is(.page-head, .section-head, .row, .lr, .lr-section-label):is(:hover, :focus-within) .help-q,
+  .g-shell .help-q:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+
+  /* 页头的「更多操作」：旁边有加号、探测这类主操作时才藏。它是页头唯一的按钮时不藏——
+     Skill、MCP、插件扩展这几页的「添加 / 安装」只在这个菜单里 */
+  .g-shell .page-head .page-actions > [data-act="menu"]:not(:only-child) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .page-head:hover .page-actions > [data-act="menu"],
+  .g-shell .page-head .page-actions > [data-act="menu"]:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+
+  /* 只读配置行的「只读 / 需重启」：值一直在，这两个标记指到那一行才出（这一组的说明里已经讲过）。
+     标记排到值的前面：值始终贴着右边、和别的卡片对齐，标记出现时不挤它 */
+  .g-shell .row-trail > :is(.sys-v, .status) ~ .status { order: -1; opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .row:is(:hover, :focus-within) > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
+
+  /* ── 信号 ── 勾选框：指到这一行、键盘走进这一行、它已经勾上、或者列表里已经有勾上的，才出。「更多」：指到或走进这一行才出 */
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list :is(.cafe-check, .lr-col > .btn-icon) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr:is(:hover, :focus-within) :is(.cafe-check, .lr-col > .btn-icon),
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .cafe-check[aria-checked="true"],
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list:has(.cafe-check[aria-checked="true"]) .cafe-check,
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .group.lr-list .lr-col > .btn-icon[aria-expanded="true"] { opacity: 1; }
+  /* 信号源：每行的「抓取」指到或走进这一行才出，开关一直在 */
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .lr-ctl > .btn[data-act="wsFetch"] { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell aside.panel.ws [data-view="cafe.ws.signals"] .lr:is(:hover, :focus-within) .lr-ctl > .btn[data-act="wsFetch"] { opacity: 1; }
+  /* ── 工作台首页 ── */
+  /* 入口只留图标和名字；那句说明指到这一行（或键盘走到它）时出现在行尾，位置一直留着 */
+  :root[data-look="graphite"] .yn-empty-item .yn-empty-desc { opacity: 0; transition: opacity var(--dur-fast); }
+  :root[data-look="graphite"] .yn-empty-item:is(:hover, :focus-visible) .yn-empty-desc { opacity: 1; }
+
+  /* ── 待办 ── */
+  /* 每一行的主操作（同意、拒绝、完成；这一行只有一个操作时就是它）一直在；「回到原处」「不再提醒」指到这一行才出，
+     位置排在主操作的左边：不显示的时候各行的主操作仍然贴着右边对齐 */
+  :root[data-look="graphite"] .inbox .lr-acts > .btn:not([data-act="cafeIbDone"], :only-child) { order: -1; opacity: 0; transition: opacity var(--dur-fast); }
+  :root[data-look="graphite"] .inbox .lr:is(:hover, :focus-within) .lr-acts > .btn { opacity: 1; }
+
+  /* 可排序的行：拖动手柄 */
+  .g-shell .lr .lr-grip { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .lr:is(:hover, :focus-within) .lr-grip { opacity: 1; }
+
+  /* ── 「发给谁」的下拉 ── */
+  /* 猫的行尾那一格：平时是勾（发给的是它），指到这一行、键盘走到按钮上、或它旁边那一块开着时换成箭头 */
+  :root[data-look="graphite"] button.g-pick-cfg .g-pick-on { opacity: 1; }
+  :root[data-look="graphite"] .g-pick-go { opacity: 0; }
+  :root[data-look="graphite"] .lr-head:hover > .lr-end .g-pick-go, :root[data-look="graphite"] .g-pick-cfg:is(:focus-visible, [aria-expanded="true"]) .g-pick-go { opacity: 1; }
+  :root[data-look="graphite"] .lr-head:hover > .lr-end button.g-pick-cfg .g-pick-on, :root[data-look="graphite"] button.g-pick-cfg:is(:focus-visible, [aria-expanded="true"]) .g-pick-on { opacity: 0; }
+  /* 「推理强度」后面的齿轮（去这只猫的成员页）：指到旁边那一块、或键盘走到它上面时才出
+     （不看「焦点在这一块里」：这一块一开出来焦点就放进去了，那样齿轮等于一直在） */
+  :root[data-look="graphite"] .g-pick-more { opacity: 0; transition: opacity var(--dur-fast); }
+  :root[data-look="graphite"] .g-pick-side:hover .g-pick-more, :root[data-look="graphite"] .g-pick-more:focus-visible { opacity: 1; }
+}

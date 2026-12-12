@@ -1,0 +1,29 @@
+/* 石墨 · 功能看板（工作台面板 ws.board）。结构和数据都是默认主题的，这里只改摆法。
+
+   功能列表：一行 = 编号（等宽、灰，自成一列）+ 名字 + 行尾的进度。状态不画点：
+   在做的、待审批的把状态写在行尾，没动静的（待建议）什么都不写——扫一眼，有字的就是要看的。
+   展开之后的阶段和事项缩进到名字底下。 */
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-title > .mono:first-child { display: inline-block; inline-size: 44px; color: var(--fg-muted); font-size: var(--fs-xs); }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-lead:has(> .dot[data-tone="idle"]) { display: none; }
+/* 列表的行是按列对齐的网格（组件库 rows.css 的 [data-cols]）：状态搬到名字后面那一列（aside），各行的状态自然对成一列；
+   行里的东西都钉在第一行，不然先画的状态会把名字挤到下一行 */
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-head > * { grid-row: 1; }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-head > .lr-lead:has(> .dot:not([data-tone="idle"])) { grid-column: aside; margin-inline-start: 12px; }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-head > .lr-main { margin-inline-start: 0; }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-lead > .dot:not([data-tone="idle"]) { inline-size: auto; block-size: auto; border-radius: 0; background: none; animation: none; color: var(--info); font-size: var(--fs-s); line-height: 1; white-space: nowrap; }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-lead > .dot:not([data-tone="idle"])::after { content: attr(data-tip); }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-lead > .dot[data-tone="warn"] { color: var(--warn); }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-lead > .dot[data-tone="ok"] { color: var(--ok); }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-col[data-w="num"] { color: var(--fg-muted); font-size: var(--fs-xs); }
+.g-shell aside.panel.ws [data-view="ws.board"] .lr:not([data-layout="tree"]) > .lr-more.lr-exp { padding-inline-start: 44px; }   /* 里面的事项行自己还有 6 的内边距，合起来正好落在名字底下 */
+.g-shell aside.panel.ws [data-view="ws.board"] .lr-more .lr-text { padding-inline-start: 6px; color: var(--fg-muted); font-size: var(--fs-s); }
+
+/* 依赖全景：图例是一行灰字，不垫底；这个筛选下没有连线时只说一句、给一个去处，不是一张带徽标的卡片 */
+.g-shell aside.panel.ws [data-view="ws.board"] .g-legend { margin-block: 4px 8px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.g-shell aside.panel.ws [data-view="ws.board"] .yn-hub-empty { align-items: flex-start; gap: 8px; margin: 0; padding: 12px 0; border: 0; border-radius: 0; background: none; box-shadow: none; text-align: start; }
+.g-shell aside.panel.ws [data-view="ws.board"] .yn-hub-empty-badge,
+.g-shell aside.panel.ws [data-view="ws.board"] .yn-hub-empty-desc { display: none; }
+.g-shell aside.panel.ws [data-view="ws.board"] .yn-hub-empty-title { color: var(--fg-muted); font-size: var(--fs-l); font-weight: 400; }
+.g-shell aside.panel.ws [data-view="ws.board"] .yn-hub-empty-actions { margin: 0; }
+/* 图铺在纸面上，只留一圈细线标出能拖动的范围，不垫一整块底色 */
+.g-shell aside.panel.ws [data-view="ws.board"] .group.g-wrap { background: none; box-shadow: inset 0 0 0 1px var(--line); }

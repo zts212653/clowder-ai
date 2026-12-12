@@ -1,0 +1,13 @@
+/* 石墨 · 运维（工作台面板 cafe.ws.ops）里猫粮以外的几个分区：项目治理、休息提醒、观测、后台会话……
+   结构和数据是默认主题的，这里只改摆法，让它们和猫粮那一区一个样子：顶上一行是「分区 + 这一区的动作」，下面平铺。 */
+
+/* 这一区的动作（刷新、预览提醒）在默认主题里单占一行、靠右。提到选分区的那一行上去；
+   那一行左边是下拉，所以整条不接鼠标，只有动作自己接 */
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .toolbar:first-child + .ws-dhead:has(> .grow:empty) { margin-block-start: -40px; pointer-events: none; }
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .toolbar:first-child + .ws-dhead:has(> .grow:empty) > .ws-acts { pointer-events: auto; }
+
+/* 观测的几个数：不装在灰卡片里，两列平铺，数字在上、说明在下 */
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .kv { gap: 4px 16px; }
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .kv > div { padding: 6px 0; border-radius: 0; background: none; box-shadow: none; }
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .kv > div > b { font-size: var(--fs-title); font-weight: 600; }
+.g-shell aside.panel.ws [data-view="cafe.ws.ops"] > .kv > div > span { color: var(--fg-muted); font-size: var(--fs-s); }

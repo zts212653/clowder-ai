@@ -1,0 +1,256 @@
+/* 石墨 · 外壳：侧栏、对话行、主区顶栏（常态隐藏、悬停才出的那些在 g9-reveal.css） */
+
+/* 侧栏和主区之间只隔一条细线（窄屏上侧栏是浮在内容上面的抽屉，用默认的投影，不用这条线） */
+.g-shell .nav { background: var(--bg-nav); }
+@media (min-width: 961px) { .g-shell .nav { box-shadow: 1px 0 0 var(--line); } }
+
+/* 没有窄栏时的排版。默认主题有三处写死了「最左边有一条窄栏」，石墨的布局树里没有它，不改的话主区会被排进那一列窄的： */
+/* 1. 桌面上收起侧栏：只剩主区一列 */
+@media (min-width: 961px) { .g-shell.app:has(> .nav.cafe-hidden) { grid-template-columns: minmax(0, 1fr); } }
+/* 2. 窄屏上侧栏是抽屉：从屏幕最左边滑出；工作台不给窄栏留边 */
+@media (max-width: 960px) {
+  .g-shell .nav { left: 0; }
+  .g-shell .split.has-panel .panel { width: min(var(--span-7), 100vw); }
+  .g-shell .split.wide .panel { width: 100vw; }
+}
+/* 3. 手机宽度：主区占满，工作台占满 */
+@media (max-width: 640px) {
+  .g-shell.app, .g-shell.app.no-nav { grid-template-columns: minmax(0, 1fr); }
+  .g-shell .split.has-panel .panel, .g-shell .split.wide .panel { width: 100vw; }
+  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像（谁在跑看头像外面那一圈，见 g4-pages.css）；中间那段弹性空白让给标题 */
+  .g-shell .chat-head .cafe-people > .cafe-ellip { display: none; }
+  .g-shell .chat-head > .cells-flex { flex-grow: 0; }
+}
+
+/* 页头里把侧栏叫回来的两个按钮（g1-navback.js 加的，带 .g-navback）：只在主区的页面上出现，工作台和弹窗里的页头不带。
+   默认主题自己放在页头右端的那一对（记忆、回收站）收掉，这两页用的也是最前面这一对：每一页都在标题左边 */
+:root[data-look="graphite"] .g-navback { display: none; }
+.g-shell .main .layer .page-head > .page-actions > :is(.nav-toggle, .cafe-expand):not(.g-navback) { display: none; }
+/* （设置有自己的侧栏，不跟着收起：只有侧栏真的收着的时候才出「展开侧栏」） */
+@media (min-width: 961px) { .g-shell.app:has(> .nav.cafe-hidden) .main .layer .g-navback.cafe-expand { display: inline-flex; } }
+@media (max-width: 960px) { .g-shell .main .layer .g-navback.nav-toggle { display: inline-flex; } }
+
+/* 侧栏标题行 */
+.g-shell .nav-head .nav-title { font-size: var(--fs-l); font-weight: 600; letter-spacing: -0.1px; }
+/* 对话侧栏（底下有那排猫的那一条；设置的侧栏没有）的标题前面放项目 logo：三只猫的剪影，用标题的字色填（浅色下黑、深色下白）。
+   图是默认主题的素材 brand.logo（默认主题放在窄栏顶上，石墨不画窄栏），引擎把它挂在根上的 --asset-brand-logo，这里拿它当遮罩。
+   20 见方，墨迹约占 91%：中心对准下面入口图标那一列（x 24），标题的字挪到 42、和入口的字对齐；标题行的高度不变 */
+.g-shell .nav:has(.g-crew) > .nav-head > .nav-title { display: flex; align-items: center; }
+.g-shell .nav:has(.g-crew) > .nav-head > .nav-title::before {
+  content: ''; flex: none; width: 20px; height: 20px; margin: 0 8px 0 -2px;
+  background: currentColor;
+  -webkit-mask: var(--asset-brand-logo) center / contain no-repeat; mask: var(--asset-brand-logo) center / contain no-repeat;
+}
+
+/* 入口：一行 30 高，图标是次要墨色，当前那一个整行深一档 */
+.g-shell .nav-item { height: 30px; border-radius: 6px; gap: 10px; }
+.g-shell .nav-item > svg { color: var(--fg-muted); }
+.g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) > svg { color: var(--fg-strong); }
+/* 待办的件数是「有几件事等你」：琥珀色的小圆牌，侧栏里唯一带颜色的东西 */
+.g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
+
+/* 筛选条的第一项（按什么分：最近 / 项目 / 置顶 / 系统 / 收藏）就是对话列表的标题，一直在；同一行别的（它的下拉箭头、「标签」、
+   展开 / 收起 / 定位）悬停侧栏才出，见 g9-reveal.css。
+   - 样子照分组名：同一档字号字重、同一条左边线（20）。颜色压一档（.cafe-drop 本来的灰）：它说的是「下面按什么分」，不是又一个分组；
+   - 位置照一个分组标题：和上面的入口隔 16px（两个分组之间也是这么多），行高 30，下面 4px 接列表；
+   - 列表只有一段、而且是按分法自己排成的那一段时（最近 / 置顶 / 系统 / 收藏），那一段的标题和它是同一个词，不画。
+     标题不画就没处点开合，所以这一段总是展开的（以前在别的主题下收起过，也照样露出来）。
+     「最近」里另有置顶或对话组时是好几段，各段的标题照常 */
+.g-shell .cafe-navbar { padding-top: 16px; margin-bottom: 4px; }
+.g-shell .cafe-navbar > .cells { min-block-size: 30px; }
+.g-shell .cafe-navbar .cafe-drop { padding-inline-start: 12px; font-size: var(--fs-m); font-weight: 500; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)) > .gsec-h:has(> .cafe-ghead[data-f="sec"]) { display: none; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)):has(> .gsec-h > .cafe-ghead[data-f="sec"]) > .gsec-b > .gsec-rows { display: block; }
+.g-shell .nav [data-view="nav.threads"] > .gsec:not(.gsec ~ .gsec):not(:has(~ .gsec)):has(> .gsec-h > .cafe-ghead[data-f="sec"]) > .gsec-b > .gsec-peek { display: none; }
+/* 筛选条里的「标签」。默认主题把它从下拉菜单换成了带搜索的浮层：入口成了亮字的按钮、箭头在前，浮层有半个侧栏那么宽、
+   每行两行高、当前项前面打勾。石墨里它和旁边的「项目」是一对，还是下拉的样子——
+   入口：灰字、字在前、小箭头在后（尺寸照 .cafe-drop）；
+   浮层：照菜单的尺寸，192 宽、行高 31、当前项铺底加粗不打勾，「管理标签…」是最后一行；
+   搜索只在标签多到一屏放不下（八项起）时出现，已经在搜的时候不收回去 */
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"] { flex-direction: row-reverse; block-size: var(--ctl-s); padding: 0 var(--sp-s); gap: var(--sp-xs); border: 0; border-radius: var(--r-s); background: none; box-shadow: none; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"]:hover { background: none; color: var(--accent-fg); }
+:root[data-look="graphite"] .g-shell .cafe-navbar .btn[data-act="navTagsToggle"] > svg { inline-size: 12px; block-size: 12px; }
+/* （外框照默认主题给菜单的那一套写：同样的底、圆角、描边和模糊，两个下拉并排开看不出是两种东西） */
+:root[data-look="graphite"] [data-pop="navTags"] > .pop { inline-size: 192px; border-radius: 12px; background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 84%, transparent); box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong), var(--shadow-float); backdrop-filter: saturate(165%) blur(24px); }
+:root[data-look="graphite"] [data-pop="navTags"] .float-body { gap: 0; padding: 5px; }
+:root[data-look="graphite"] [data-pop="navTags"] .search { margin-block-end: 5px; }
+:root[data-look="graphite"] [data-pop="navTags"] .search > .input { block-size: 28px; font-size: var(--fs-m); }
+:root[data-look="graphite"] [data-pop="navTags"] .float-body:not(:has(.lr:nth-child(8))) > .search:has(> .input:placeholder-shown) { display: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-list { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-head { min-block-size: 31px; padding: 0 10px; border-radius: 7px; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-lead { display: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr::before { content: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .lr-main { padding-inline-end: 0; }
+:root[data-look="graphite"] [data-pop="navTags"] :is(.lr-title, .toolbar > .btn) { line-height: 1.55; letter-spacing: -0.01em; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar { display: block; margin: 0; padding: 0; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar::before { content: none; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar > .btn.btn-sm { justify-content: flex-start; inline-size: 100%; block-size: 31px; padding: 0 10px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--fg); font-size: var(--fs-l); font-weight: 400; }
+:root[data-look="graphite"] [data-pop="navTags"] .toolbar > .btn.btn-sm:hover { background: var(--bg-hover); color: var(--fg-strong); }
+/* 菜单里的当前项：铺底加粗就够了，后面不再打一个勾 */
+:root[data-look="graphite"] .menu .menu-current { display: none; }
+
+/* 分组标题（项目名）：和对话行一个量级，500；收起的那组退成次要墨色。下面不画横线 */
+.g-shell .nav .cafe-ghead > .cafe-gbtn { border-bottom: 0; }
+.g-shell .nav .cafe-ghead .n { font-size: var(--fs-m); font-weight: 500; color: var(--fg); }
+.g-shell .nav .cafe-ghead[aria-expanded="false"] .n { color: var(--fg-muted); }
+.g-shell .nav .cafe-ghead :is(.c, .tw) { font-size: var(--fs-xs); color: var(--fg-muted); }
+/* 有名字的分组不带图标；没名字的那组（不属于任何项目）留着图标，不然这一行是空的 */
+.g-shell .nav .cafe-ghead .cafe-glead:has(.n:not(:empty)) > svg { display: none; }
+.g-shell .nav .cafe-ghead .cafe-glead > svg { color: var(--fg-faint); }
+
+/* 列表末尾的「展开其余 N 条更早会话」：一行灰字，字和对话标题同一条左边线（箭头落在行首置顶按钮那一格），不画分隔线 */
+.g-shell .nav .nav-earlier { justify-content: flex-start; gap: 4px; min-height: 30px; margin-block-start: 8px; padding: 0 8px 0 17px; border: 0; border-radius: 6px; font-size: var(--fs-s); }
+
+/* 左栏窄的时候（最窄 200，见 g1-navw.js；下面几条在更窄时也成立，万一读到的宽度没被抬上来）：
+   - 侧栏不横着滚：放不下的收掉或省略，不出横向滚动条；
+   - 筛选条那一行：标题（项目 / 最近 …）至少留两个字，不会被悬停才出的按钮挤没；一行放不下全部按钮时（侧栏窄于 232）
+     先收「展开全部 / 折叠全部」，再窄（窄于 172）连「标签」也收，「定位当前对话」一直在；
+   - 对话行行尾的角标（「@谁 N」这类）长了自己省略，不把行撑出侧栏 */
+.g-shell .nav > .nav-scroll { overflow-x: hidden; }
+.g-shell .cafe-navbar { container-type: inline-size; }
+.g-shell .cafe-navbar .cafe-ellip { min-inline-size: 2em; }
+@container (width < 216px) { .g-shell .cafe-navbar .citem:is([data-ckey="projOpen"], [data-ckey="projClose"]) { display: none; } }
+@container (width < 156px) { .g-shell .cafe-navbar .citem[data-ckey="tag"] { display: none; } }
+.g-shell .nav .lr-head > .lr-aside { flex: 0 1 auto; min-inline-size: 0; }
+.g-shell .nav .lr-head > .lr-aside > .lr-aside-b { flex: 0 1 auto; min-inline-size: 0; }
+.g-shell .nav .lr-head > .lr-aside > .lr-aside-b > .badge { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 默认主题给侧栏的滚动条一直留着位置（6px）。右边距让出这 6，行的右边线才和侧栏头、侧栏底的按钮是同一条 */
+.g-shell .nav > .nav-scroll { padding-inline-end: calc(var(--sp-s) - 6px); }
+/* 侧栏里行尾的东西只有一条右边线：离行的右边 8px（侧栏宽 240 时在 224）。入口行（「待办」的数字牌）本来就是 8；
+   对话行和分组标题照默认主题是 12，行尾的数字、箭头、悬停才出的操作都比数字牌靠里 4px。
+   行尾的数字和数字牌一样宽（16），单个数字正好落在数字牌里那个数字的正下方 */
+.g-shell .nav .cafe-trow > .lr-head,
+.g-shell .nav .cafe-ghead > .cafe-gbtn { padding-inline-end: var(--sp-s); }
+.g-shell .nav .cafe-trow .badge.count { min-width: 16px; }
+
+/* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
+.g-shell .nav .cafe-trow { border-radius: 6px; }
+.g-shell .nav .cafe-trow.selected { background: var(--bg-selected); box-shadow: none; }
+.g-shell .nav .cafe-trow:not(.selected):hover { background: var(--bg-hover); }
+.g-shell .nav .cafe-trow .lr-head { min-height: 30px; padding-block: 0; }
+.g-shell .nav .cafe-trow .lr-title { font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+.g-shell .nav .cafe-trow.selected .lr-title { font-weight: 500; color: var(--fg-strong); }
+/* 行尾那一小块（谁 @ 了你、几条没看）：默认贴着行顶放（它本来是两行里的下面一行），一行高的行里放到正中 */
+.g-shell .nav .cafe-trow .lr-aside-d { align-self: center; display: flex; align-items: center; height: auto; }
+.g-shell .nav .cafe-trow .lr-aside-b { line-height: 1; }
+.g-shell .nav .cafe-trow .lr-main { position: relative; }
+/* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留）。
+   副行是默认主题对话行的第二行：谁在跑、参与的猫、几件事等着。默认主题给它写显示的规则有多长，这条就要比它更长——
+   所以挂在 :root 上写，不跟着它的写法一层一层对；它以后换结构、加长选择器，这条也还盖得住 */
+:root[data-look="graphite"] .g-shell .nav .cafe-trow :is(.lr-sub, .yn-lr-sub) { display: none; }
+/* 标题和行尾之间留 20px（行里的间距 12 + 标题右边的 8）。默认主题在窄侧栏里把两样都收掉了，标题会贴到行尾的字上 */
+.g-shell .nav .cafe-trow > .lr-head { column-gap: var(--lr-gap); }
+.g-shell .nav .cafe-trow > .lr-head > .lr-main { min-width: min(52px, 100%); padding-inline-end: var(--sp-s); }
+.g-shell .nav .cafe-trow .lr-aside-t { display: none; }
+/* 行尾：角标和操作叠在同一格里，谁出现谁占位（默认主题在窄侧栏里把它们上下叠成两层，那是给两行高的行用的）。
+   时间不显示，所以平时这一格只有角标那么宽，没有角标就不占宽度，标题能写多长写多长；
+   指到这一行、键盘走进这一行、或它的菜单开着时，操作出现、角标让位 */
+/* （这一格先按一行字的高度立一条轨道、再在行里居中，角标在轨道里居中：和标题走的是同一套算法，
+   两者落在同一条中线上，不会因为各自取整差出一个像素） */
+.g-shell .nav .cafe-trow .lr-aside { display: grid; grid-template-rows: 1lh; align-content: center; align-items: center; justify-items: end; }
+.g-shell .nav .cafe-trow .lr-aside > * { grid-area: 1 / 1; }
+.g-shell .nav .cafe-trow .lr-aside-swap { min-height: 0; }
+.g-shell .nav .cafe-trow .lr-aside-swap > .lr-acts.swap { display: none; }
+/* 操作出现时往标题那边借 16px（标题和行尾之间本来留着 20）：这样只有长到离行尾不足 4px 的标题才会被截短，
+   其余的指上去不动；行尾的字比两个按钮宽的行（「@… 2」这种），这一格的宽度指不指都一样 */
+.g-shell .nav .cafe-trow .lr-aside-swap > .lr-acts.swap { margin-inline-start: -16px; }
+.g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-swap > .lr-acts.swap,
+.g-shell .nav .cafe-trow.tap-on .lr-aside-swap > .lr-acts.swap { display: flex; }
+.g-shell .nav .cafe-trow > .lr-head:is(:hover, :focus-visible, :has(.lr-acts:focus-within, .lr-acts [aria-expanded="true"])) .lr-aside-b,
+.g-shell .nav .cafe-trow.tap-on .lr-aside-b { opacity: 0; }
+/* 行首的置顶按钮：默认贴在两行高的行的左上角；一行高的行里放到行首那一格的正中 */
+.g-shell .nav .cafe-trow > .lr-pre { top: 50%; left: 8px; translate: 0 -50%; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) > .lr-head::before { content: ""; position: absolute; left: 8px; top: 50%; translate: 0 -50%; border-radius: 50%; pointer-events: none; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase) > .lr-head::before { width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
+.g-shell .nav .cafe-trow:has(.yn-trow-pending):not(:has(.yn-run-phrase)) > .lr-head::before { left: 10px; width: 6px; height: 6px; background: var(--warn); }
+/* 行首那一格平时画状态；指到这一行、或键盘走进这一行时，让给置顶按钮（不指的时候按钮点不到，免得点行首误触） */
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):not(:hover, :focus-within) .lr-pin { opacity: 0; pointer-events: none; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):is(:hover, :focus-within) > .lr-head::before { opacity: 0; }
+.g-shell .nav .cafe-trow .badge.count { background: none; color: var(--fg-muted); font-size: var(--fs-xs); font-weight: 400; padding: 0; }
+/* 行尾的数字是「几件事等你决定」时用警示色：这条对话正在跑、行首画着转圈的时候，等你决定也还看得见 */
+.g-shell .nav .cafe-trow:has(.yn-trow-pending) .badge.count { color: var(--warn); font-weight: 500; }
+@keyframes g-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .g-shell .nav .cafe-trow > .lr-head::before { animation: none; } }
+
+/* 主区顶栏：标题在左 */
+.g-shell .chat-head .chat-title { font-size: var(--fs-l); font-weight: 500; }
+/* 侧栏底：一排猫，同一行的右端是进设置的齿轮（都是 g1-crew.js 画进页脚的）。齿轮是组件库的小图标按钮，
+   和这一栏顶上的搜索同一种、同一条右边线；它一直在——进设置只有这一个看得见的入口。
+   猫叠着站一排（g1-crew.js）：每只是摆在这一排左上角的一个 22 的圆，位置全靠位移——第 i 只在 i × 间距。
+   间距跟着这一排的宽度走（这一排是个尺寸容器）：放得下就是 18（压住 4），放不下就均匀挤紧，所以不用按宽度收起来。
+   第一只的左边贴着这一栏的左边线（16）。后一只压着前一只；被指到的那只（data-on）放大、浮到最上面，
+   它前面的往左让 6、后面的往右让 6，它自己不挪。放大和让开用同一条略带回弹的弹簧（--g-spring，阻尼比 0.8、过冲约 1.5%，
+   不认 linear() 的浏览器退回一条缓出曲线）；放下的时候层级是慢慢降回去的，所以刚放下的那只不会一下子钻到邻居下面。
+   指得到的只有头像本身（外面这层不接指针）：看得见哪只的脸，指到的就是哪只 */
+.g-shell { --g-spring: cubic-bezier(.2, .8, .2, 1); }
+@supports (transition-timing-function: linear(0, 1)) {
+  .g-shell { --g-spring: linear(0, 0.048, 0.16, 0.299, 0.442, 0.574, 0.688, 0.782, 0.856, 0.911, 0.951, 0.979, 0.997, 1.007, 1.013, 1.015, 1.015, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1, 1, 1, 1, 1); }
+}
+.g-shell .nav-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 10px 16px; }
+.g-shell .nav-foot > .g-crew { position: relative; flex: 1 1 0; min-inline-size: 0; block-size: 28px; container-type: inline-size; anchor-name: --g-crew; }
+.g-shell .g-cat {
+  --g-p: min(18px, calc((100cqi - 22px) / max(1, var(--n) - 1)));
+  position: absolute; inset: 3px auto auto 0; inline-size: 22px; block-size: 22px; pointer-events: none;
+  translate: calc(var(--i) * var(--g-p) + var(--g-dx, 0px)) 0; scale: var(--g-s, 1); z-index: calc(var(--i) + 1);
+  transition: translate var(--dur-slow) var(--g-spring), scale var(--dur-slow) var(--g-spring), z-index var(--g-tz, var(--dur-med)) linear;
+}
+.g-shell .g-cat > .avatar { position: absolute; inset: 0; inline-size: 22px; block-size: 22px; padding: 0; border: 0; cursor: pointer; pointer-events: auto; }
+.g-shell .g-cat[data-on] { --g-s: 1.18; --g-tz: 0s; z-index: 100; }
+.g-shell .g-cat[data-on] ~ .g-cat { --g-dx: 6px; }
+.g-shell .g-cat:has(~ .g-cat[data-on]) { --g-dx: -6px; }
+.g-shell .g-more { display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--bg-nav); box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 1.5px var(--line-strong); color: var(--fg-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
+.g-shell .g-more:hover { color: var(--fg-strong); }
+.g-shell .g-more:focus-visible { outline: none; }
+:root[data-g-keys] .g-shell .g-more:focus-visible { box-shadow: 0 0 0 2px var(--bg-nav), inset 0 0 0 2px var(--focus); }
+.g-shell .nav-foot > .btn { flex: none; }
+/* 插件入口的读取状态（「正在读取插件入口…」、读取失败和重试）：浮在那排猫的正上方、压在列表尾巴上，不占位——
+   它来、它走，栏里别的东西都不动。宿主画在标题下面占一行的那一条藏掉，这里的是 g1-crew.js 照宿主的画法放进页脚的那一份。
+   摆法跟上面的入口行同一套格子：行首 16 宽的一格放状态（读取中是对话行「正在跑」的那个圈，失败是「等你决定」的那个点），字从 42 起。
+   进：等一拍再淡入、往上落 4（读得快就不露面）；出：停一拍再淡出、往下沉 4。时长跟着 --dur-med，「减少动态效果」时一起归零。
+   平时点得穿它（下面的对话行照常点），只有重试按钮接得住点击；失败是留着不走的，列表底下多垫一段，最后几行滚得出来 */
+.g-shell .nav > .nav-plugin-status { display: none; }
+.g-shell .g-note { position: absolute; inset-inline: 0; inset-block-end: 100%; padding: 20px 14px 4px 16px; background: linear-gradient(to top, var(--bg-nav) 58%, transparent); pointer-events: none;
+  opacity: 0; translate: 0 4px; visibility: hidden; transition: opacity calc(var(--dur-med) * 1.5) ease-in var(--dur-med), translate calc(var(--dur-med) * 1.5) ease-in var(--dur-med), visibility 0s linear calc(var(--dur-med) * 2.5); }
+.g-shell .g-note[data-on] { opacity: 1; translate: 0 0; visibility: visible; transition: opacity var(--dur-med) ease-out calc(var(--dur-med) * 1.5), translate var(--dur-med) ease-out calc(var(--dur-med) * 1.5), visibility 0s; }
+@starting-style { .g-shell .g-note[data-on] { opacity: 0; translate: 0 4px; } }
+.g-shell .g-note > .nav-plugin-status { flex-wrap: nowrap; gap: 10px; padding: 0; font-size: var(--fs-xs); line-height: 16px; }
+.g-shell .g-note > .nav-plugin-status > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-shell .g-note > .nav-plugin-status::before { content: ""; flex: none; box-sizing: border-box; border-radius: 50%; }
+.g-shell .g-note > [data-plugin-entries-status="loading"]::before { width: 9px; height: 9px; margin-inline: 3.5px; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
+.g-shell .g-note > [data-plugin-entries-status="error"]::before { width: 6px; height: 6px; margin-inline: 5px; background: var(--warn); }
+.g-shell .g-note .btn { flex: none; margin-inline-start: auto; pointer-events: auto; }
+.g-shell .nav:has(.g-note[data-on] > [data-plugin-entries-status="error"]) > .nav-scroll { padding-block-end: 48px; }
+:root[data-motion="reduce"] .g-shell .g-note > .nav-plugin-status::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { .g-shell .g-note, .g-shell .g-note[data-on] { translate: none; } .g-shell .g-note > .nav-plugin-status::before { animation: none; } }
+/* 标题前面是它所在的项目（theme.yaml 里加进顶栏的那一项），读起来像一条路径：reading-notes / 年份筛选。
+   项目名是灰的、不可点，太长就截断；标题自己的内边距收掉一截，斜杠两边才一样宽。手机宽度放不下，只留标题 */
+.g-shell .chat-head [data-ckey="project"] { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 8px; min-inline-size: 0; color: var(--fg-muted); font-size: var(--fs-l); }
+.g-shell .chat-head [data-ckey="project"] > .vw-meta { max-inline-size: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: inherit; }
+.g-shell .chat-head [data-ckey="project"]::after { content: "/"; color: var(--fg-faint); }
+.g-shell .chat-head [data-ckey="project"] + [data-ckey="title"] > .chat-title { margin-inline-start: -4px; }
+@media (max-width: 640px) { .g-shell .chat-head [data-ckey="project"] { display: none; } }
+.g-shell .chat-head .cafe-people { color: var(--fg-muted); font-size: var(--fs-s); }
+
+/* 右边的消息刻度：平时很淡 */
+.g-shell .cafe-mini { opacity: .35; transition: opacity var(--dur-fast); }
+.g-shell .cafe-mini:hover { opacity: 1; }
+
+/* 待办是一整页：还是同一个弹层，落点从「贴着入口」改成了铺在主区上（theme.yaml 的 popups.inbox），
+   所以侧栏和工作台都还在、还能点；关掉它（右上角、Esc，或者去别的页面）就回到原来那一页。
+   版心、上边距和别的页面一样（.page：最宽 768、四周 24）。弹层画在 .app 外面，前缀用根节点上的 data-look */
+:root[data-look="graphite"] .pop-host[data-pop="inbox"] { padding: 0; align-items: stretch; justify-items: stretch; }
+:root[data-look="graphite"] .inbox { position: static; inline-size: auto; block-size: auto; max-block-size: none; margin: 0; padding: 24px 24px 0; border-radius: 0; box-shadow: none; background: var(--bg-page); }
+:root[data-look="graphite"] .pop-host[data-pop="inbox"] { bottom: anchor(bottom); }   /* 铺到主区的底：默认给停在底部的输入框让出位置，待办是整页，不让 */
+:root[data-look="graphite"] .inbox > .float-body { inline-size: 100%; max-inline-size: 768px; margin-inline: auto; }
+/* 工作台展开为整页时，主区被它整个盖着（宿主留着主区的层、只是不画），但「铺在主区里」的弹层还照被盖住的那一栏的位置落：
+   待办只盖住左边一截，右边露着展开的工作台，两页叠在一起。这时改成铺在工作台上——它这时就是整个主区，底下也没有要让的输入框。
+   按声明认（data-within="main"），不单认待办：默认主题看图、看剪辑的弹层是同一种声明，一起落对。
+   展开时从侧栏去别处、待办开着时再展开，这两头由 g1-wide.js 收 */
+:root[data-look="graphite"]:has(.split.wide > .panel.ws) .pop-host[data-within="main"] { position-anchor: --ws-panel; bottom: anchor(bottom); }
+/* 待办开着的时候，侧栏里「当前」的只有待办这一项：被它盖住的那个对话、那个页面入口不再画成选中 */
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .cafe-trow.selected,
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] { background: none; }
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .cafe-trow.selected .lr-title,
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] { color: var(--fg); font-weight: 400; }
+.g-shell .nav:has(.nav-item[data-ref="inbox"][aria-current="page"]) .nav-item:not([data-ref="inbox"])[aria-current] > svg { color: inherit; }

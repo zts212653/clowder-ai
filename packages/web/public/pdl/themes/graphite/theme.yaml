@@ -1,0 +1,1549 @@
+id: graphite
+name: 简约主题
+version: "2.0.0"
+contractVersion: 0.4.0
+# 叠在系统默认主题上的增量：只写和它不一样的地方（颜色、字体、不用壁纸），页面、组件和文案沿用默认主题
+uses:
+  - graphite
+assets:
+  font.geist:
+    family: Geist
+    weight: 100 900
+    license: OFL-1.1
+    copyright: Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  font.geist-mono:
+    family: Geist Mono
+    weight: 100 900
+    license: OFL-1.1
+    copyright: Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  # 八只猫的照片头像（256 见方）：随产品发的卡通头像在石墨里按品种换成它们，见 components/graphite/g1-portrait.js
+  portrait.xian:
+    label: 布偶
+  portrait.yan:
+    label: 缅因
+  portrait.shuo:
+    label: 暹罗
+  portrait.mo:
+    label: 梵花
+  portrait.jing:
+    label: 蓝猫
+  portrait.li:
+    label: 狸花
+  portrait.ban:
+    label: 孟加拉
+  portrait.jin:
+    label: 金渐层
+pdl:
+  # 只有一条侧栏：去掉窄栏，它上面的入口（待办、设置）并进侧栏；不用壁纸。
+  # 设置的入口分成四组（团队 / 规则与记忆 / 能力 / 系统；团队、系统用默认主题已有的文案，另两个组名在石墨的 i18n 里），顺序同默认主题，第一行是回到对话。
+  # 额度在石墨里叫「猫粮」：走文案包的在 i18n 里改；额度面板有两个小节标题写在视图里，这个视图抄一份改掉标题。
+  # 布局树、插槽、视图只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
+  # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs
+  panels:
+    ops:
+      - t:workbench.panels.ops
+      - wrench
+      - ""
+      - yn-home
+      - t:workbench.panels.operationsHelp
+  popups:
+    inbox:
+      view: cafe.inbox.float
+      when: s.inboxOpen
+      at: center
+      exit:
+        - x
+        - esc
+      drag: false
+      close: close
+      closeArgs:
+        path: s.inboxOpen
+      demo:
+        - act: inboxToggle
+      within: main
+    navFind:
+      view: nav.find
+      when: cs.navFind
+      at: center
+      topLayer: true
+      exit:
+        - outside
+        - esc
+        - pick
+      drag: false
+      close: close
+      closeArgs:
+        path: cs.navFind
+      demo:
+        - act: searchOpen
+  rows:
+    signal.item:
+      layout: two
+      key: "@id"
+      lead:
+        - control:
+            type: check
+            variant: row
+            value: "@checked"
+            act: pick
+            args:
+              path: ws.sigSel
+              id: "@id"
+            label:
+              t: wsSignals.list.selectNamed
+              args:
+                - "@title"
+      title: "@title"
+      sub:
+        parts:
+          - parts:
+              - text: "@source"
+                when: "@source"
+              - lit: " · "
+                when: "@source"
+              - of: "@time"
+                fmt: stamp
+            sep: ""
+          - text: t:wsSignals.list.sub
+            when: "@note"
+          - text:
+              t: wsSignals.list.studyCountSuffix
+              args:
+                - "@study"
+            when: "@study"
+          - parts:
+              - parts:
+                  - " · "
+                  - of: "@st"
+                    map:
+                      inbox: t:wsSignals.inbox
+                      starred: t:threadRow.section.favorites
+                      read: t:wsSignals.read
+                      archived: t:workbench.signalState.archived
+                      _: "@st"
+                sep: ""
+            when: $.list.allStates
+        sep: ""
+      cols:
+        - w: auto
+          control:
+            type: more
+            args:
+              k: "@id"
+            items:
+              - label: t:wsSignals.markRead
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v: read
+              - label:
+                  of: "@starred"
+                  map:
+                    "true": t:workbench.star.true
+                    "false": t:wsSignals.starred
+                    _: "@starred"
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v:
+                    of: "@starred"
+                    map:
+                      "true": inbox
+                      "false": starred
+                      _: "@starred"
+              - label: t:wsSignals.archive
+                act: setStatus
+                args:
+                  entity: sig
+                  id: "@id"
+                  v: archived
+        - v:
+            parts:
+              - T
+              - "@tier"
+            sep: ""
+          w: auto
+        - control: []
+      act: wsSub
+      args:
+        k: signals
+        v: "@id"
+    signal.activity:
+      layout: two
+      title: "@title"
+      sub:
+        parts:
+          - parts:
+              - text: "@source"
+                when: "@source"
+              - lit: " · "
+                when: "@source"
+              - of: "@time"
+                fmt: stamp
+            sep: ""
+      act: wsSub
+      args:
+        k: signals
+        v: "@id"
+      cols:
+        - w: auto
+          v:
+            parts:
+              - chips: "@acts"
+                each:
+                  chip:
+                    t: workbench.timelineAct
+                    args:
+                      - "@kind"
+                      - "@who"
+              - control:
+                  type: button
+                  iconOnly: true
+                  icon: jump
+                  label: t:wsCommunity.openThread
+                  act: goThread
+                  args:
+                    id: "@thread"
+            sep: ""
+        - control: []
+    works.item:
+      layout: two
+      key: "@id"
+      lead:
+        - control:
+            type: chip
+            thumb: "@thumbnailSource"
+          when: "@thumbnailSource"
+        - icon: "@type"
+          size: m
+          tip:
+            t: common.artType
+            args:
+              - "@type"
+          variant: meta
+          when:
+            - "!@thumbnailSource"
+      title: "@name"
+      inline:
+        - dot: warn
+          tip:
+            t: works.item.staleTip
+            args:
+              - "@revision.own"
+              - "@revision.cur"
+          when: "@stale"
+      sub:
+        - text: "@threadTitle"
+          when: "@pastedImage"
+        - text: "@threadTitle"
+          when:
+            - "!@pastedImage"
+            - of: "@scope"
+              map:
+                global: true
+                _: false
+            - of: "@group"
+              map:
+                thread: false
+                _: true
+      cols:
+        - v:
+            who: "@cat"
+            form: avatar
+          w: icon
+          tip:
+            t: workbench.identity
+            args:
+              - "@catName"
+              - "@catHandle"
+        - v:
+            text:
+              of: "@at"
+              fmt: stamp
+          w: time
+      acts:
+        slot: ws.works.work
+        ctx: "@"
+      act: workOpen
+      args: "@args"
+  views:
+    chat.header:
+      vm: ynChatHeader
+      bare: true
+      blocks:
+        - type: toolbar
+          variant: head
+          key: chat.header.bar
+          kind: actions
+          items:
+            - key: navToggle
+              locked: true
+              type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - key: navExpand
+              locked: true
+              type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
+            - key: project
+              locked: true
+              type: text
+              variant: meta
+              text: $.projectIndex.name
+              when: "!$.projectIndex.noProject"
+            - type: button
+              variant: title
+              label: $.title
+              act: rename
+              args:
+                entity: title
+              tip: t:common.rename
+              note: "1"
+              when: "!$.editing"
+              locked: true
+            - type: input
+              variant: title
+              id: title-edit
+              value: $.title
+              label: t:threadRow.name
+              when: $.editing
+              args:
+                path: s.renaming
+              on:
+                enter: renameCommit
+                esc: close
+                blur: renameCommit
+              locked: true
+            - type: grow
+            - type: button
+              key: stack
+              move: chat.header.bar
+              who: $.people
+              label: $.viewCatName
+              act: popOpen
+              args:
+                pop: people
+              tip: t:chatHeader.participants
+              aria:
+                t: chatHeader.actions.peopleLabel
+                args:
+                  - $.peopleCount
+              note: "2"
+            - type: button
+              key: find
+              move: chat.header.bar
+              iconOnly: true
+              icon: search
+              label: t:chatHeader.findMessages
+              act: popOpen
+              args:
+                pop: find
+              pressed: $.findOpen
+            - type: component
+              key: more
+              move: chat.header.bar
+              use: rowMore
+              props:
+                k: $.id
+                items:
+                  - label:
+                      of: "@pinned"
+                      map:
+                        "true": t:chat.thread.pinLabel.true
+                        "false": t:composer.pin
+                        _: "@pinned"
+                    act: setStatus
+                    args:
+                      entity: pin
+                      id: "@id"
+                  - label:
+                      of: "@fav"
+                      map:
+                        "true": t:workbench.star.true
+                        "false": t:wsSignals.starred
+                        _: "@fav"
+                    act: setStatus
+                    args:
+                      entity: thread
+                      id: "@id"
+                      field: fav
+                  - label: t:chat.thread.menu.organize
+                    act: modal
+                    args:
+                      v: org
+                      id: "@id"
+                  - label: 导出对话…
+                    act: dialog
+                    args:
+                      kind: ynExport
+                      id: "@id"
+                  - label: t:chat.thread.menu.settings
+                    act: modal
+                    args:
+                      v: tset
+                      id: "@id"
+                  - label: t:threadSettings.reveal.title
+                    act: cafeReveal
+                    args:
+                      id: "@id"
+                  - slot: chat.thread.more
+                    args:
+                      id: "@id"
+                  - label: t:execDetail.forceReset.title
+                    act: opForceReset
+                    args:
+                      threadId: "@id"
+                    tone: danger
+                    when: "@running"
+                  - label: t:chat.thread.menu.moveToTrash
+                    act: remove
+                    args:
+                      entity: thread
+                      id: "@id"
+                    tone: danger
+            - type: button
+              key: ynProjectIndex
+              move: chat.header.bar
+              iconOnly: true
+              icon: refresh
+              label: $.projectIndex.shortLabel
+              tip:
+                of: $.projectIndex.working
+                map:
+                  "true": ""
+                  _: $.projectIndex.updateTip
+              busy: $.projectIndex.working
+              act: ynProjectIndex
+              disabled:
+                of: $.projectIndex.canUpdate
+                map:
+                  "true": false
+                  _: true
+              when: "!$.projectIndex.noProject"
+            - type: button
+              key: ynWorkbench
+              move: chat.header.bar
+              icon: panel
+              label: 工作台
+              act: wsReopen
+              when: "!$.panelOpen"
+    nav.find:
+      vm: navFind
+      bare: true
+      blocks:
+        - type: component
+          use: gPalette
+    cafe.home:
+      vm: cafeHome
+      blocks:
+        - type: toolbar
+          variant: head
+          items:
+            - type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
+            - type: grow
+        - type: box
+          variant: hero
+          blocks:
+            - type: head
+              variant: hero
+              title: t:home.greeting
+              note: "1"
+            - type: notice
+              when: $.state
+              tone:
+                of: $.state
+                map:
+                  failed: danger
+                  _: ""
+              strong:
+                of: $.state
+                map:
+                  failed: t:chat.homeStrong.failed
+                  _: ""
+              text:
+                t: chat.homeState
+                args:
+                  - $.state
+              action:
+                type: button
+                label: t:home.reconnect
+                act: cafeReconnect
+                when:
+                  of: $.state
+                  map:
+                    failed: true
+                    _: false
+            - type: view
+              id: chat.composer
+              when: "!$.preview"
+            - type: toolbar
+              note: "4"
+              items:
+                - type: slot
+                  slot: home.actions
+            - type: view
+              id: works.recent
+        - type: box
+          variant: dock
+          when: $.preview
+          blocks:
+            - type: view
+              id: chat.composer
+        - type: app
+          name: handle
+          region: panel
+    nav.cafe.shell:
+      vm: ynNavShell
+      bare: true
+      blocks:
+        - type: component
+          use: navShell
+          props:
+            label: t:chat.sidebar.label
+            title: t:chat.sidebar.title
+            hidden: $.hidden
+            scrollId: cafe-nav-scroll
+            slot: nav.cafe
+            actions:
+              - type: button
+                iconOnly: true
+                icon: search
+                label: t:common.search
+                pressed: $.findOpen
+                act: searchOpen
+              - type: more
+                variant: row
+                label: t:chat.sidebar.moreActions
+                items:
+                  - label: t:graphite.sidebar.attach
+                    act: modal
+                    args:
+                      v: import
+                  - label:
+                      t: chat.sidebar.menu.label
+                      args:
+                        - $.unclassified
+                    act: cafeAutoClassify
+                    why:
+                      of: $.classifying
+                      map:
+                        "true": t:common.loading
+                        "false": ""
+                        _: $.classifying
+                    when: $.unclassified
+                  - label: t:chat.sidebar.menu.classifyManually
+                    act: modal
+                    args:
+                      v: classify
+                    when: $.unclassified
+                  - label: $.markAllRead
+                    act: cafeReadAll
+                    when: $.markAllRead
+                  - label: t:trash.title
+                    act: open
+                    args:
+                      page: trash
+                  - label: t:chat.sidebar.menu.collapseSidebar
+                    act: toggle
+                    args:
+                      path: cs.navHidden
+            bar:
+              key: nav.cafe.bar
+              note:
+                of: $.route
+                map:
+                  chat: 11
+                  _: ""
+              items:
+                - key: group
+                  move: nav.cafe.bar
+                  control:
+                    type: component
+                    use: dropBtn
+                    props:
+                      label:
+                        t: chat.sidebar.groupFilter
+                        args:
+                          - of: $.group
+                            map:
+                              pinned: t:threadRow.section.pinned
+                              recent: t:threadRow.section.recent
+                              project: t:threadSettings.project
+                              system: t:threadRow.section.system
+                              favorites: t:threadRow.section.favorites
+                              _: $.group
+                      tip: t:chat.sidebar.tip
+                      items:
+                        - scope: t:chat.sidebar.grouping.group
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.pinned
+                                "1": "  "
+                                "2": $.counts.pinned
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: pinned
+                          cur:
+                            of: $.group
+                            map:
+                              pinned: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.recent
+                                "1": "  "
+                                "2": $.counts.recent
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: recent
+                          cur:
+                            of: $.group
+                            map:
+                              recent: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadSettings.project
+                                "1": "  "
+                                "2": $.counts.project
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: project
+                          cur:
+                            of: $.group
+                            map:
+                              project: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.system
+                                "1": "  "
+                                "2": $.counts.system
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: system
+                          cur:
+                            of: $.group
+                            map:
+                              system: true
+                              _: false
+                        - label:
+                            of:
+                              - 0
+                              - 1
+                              - 2
+                            item:
+                              of: "@"
+                              map:
+                                "0": t:threadRow.section.favorites
+                                "1": "  "
+                                "2": $.counts.favorites
+                            sep: ""
+                          act: set
+                          args:
+                            path: cs.group
+                            v: favorites
+                          cur:
+                            of: $.group
+                            map:
+                              favorites: true
+                              _: false
+                - key: tag
+                  move: nav.cafe.bar
+                  control:
+                    type: button
+                    icon: down
+                    label:
+                      of: $.hasTag
+                      map:
+                        "true":
+                          t: chat.sidebar.tagFilter
+                          args:
+                            - $.tagName
+                        _: t:common.tags
+                    pressed: $.hasTag
+                    act: navTagsToggle
+                - key: tagClear
+                  when: $.tag
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: close
+                    label: t:nav.clearTagFilter
+                    act: set
+                    args:
+                      path: cs.tag
+                      v: ""
+                      cast: "null"
+                - key: projOpen
+                  anchor: end
+                  when: $.byProject
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: chevboth
+                    label: t:chat.sidebar.expandProjects
+                    act: set
+                    args:
+                      path: cs.projAll
+                      v: "1"
+                - key: projClose
+                  anchor: end
+                  when: $.byProject
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: chevin
+                    label: t:chat.sidebar.collapseProjects
+                    act: set
+                    args:
+                      path: cs.projAll
+                      v: "0"
+                - key: locate
+                  move: nav.cafe.bar
+                  anchor: end
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: locate
+                    label: t:chat.sidebar.locateThread
+                    act: locate
+            body:
+              - type: view
+                id: nav.threads
+    member.card:
+      vm: memberCard
+      blocks:
+        - type: list
+          inline: true
+          from: $.rows
+          item:
+            ident:
+              - "@breed"
+              - "@handle"
+          row:
+            layout: two
+            key: "@who"
+            lead:
+              who: "@who"
+              form: avatar
+              size: xl
+            title: "@name"
+            sub:
+              of: "@ident"
+              sep: " · "
+        - type: text
+          parts:
+            - text: $.modelLabel
+              variant: meta
+              when: $.modelLabel
+            - text: $.model
+              variant: meta
+              when: "!$.modelLabel"
+        - type: text
+          parts:
+            - text: $.role
+          when: $.role
+        - type: component
+          use: gBowl
+          props:
+            who: $.who
+        - type: toolbar
+          items:
+            - type: button
+              label:
+                lit: t:memberCard.at
+              act: mention
+              args:
+                who: $.who
+            - type: button
+              label: t:common.details
+              act: open
+              args:
+                page: member
+                p: $.who
+    ynChatPop:
+      vm: chatPop
+      bare: true
+      blocks:
+        - type: view
+          id: ynBrowsePop
+          when: $.browse
+          stay: true
+        - type: component
+          use: gPicker
+          when:
+            - "!$.browse"
+            - of: $.kind
+              map:
+                target: true
+                _: false
+        - type: view
+          id: chat.pop
+          when:
+            - "!$.browse"
+            - of: $.kind
+              map:
+                target: false
+                _: true
+    ynOpsQuota:
+      vm: ynOpsQuota
+      blocks:
+        - type: toolbar
+          items:
+            - type: text
+              text: $.refreshLabel
+            - type: grow
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:workbench.quota.refreshAll
+              act: refresh
+              args:
+                k: quota
+        - type: stats
+          from: $.kpiCards
+        - type: toolbar
+          items:
+            - type: seg
+              value: $.activeTabOpt
+              options: $.tabOpts
+              act: set
+              args:
+                path: s.ynOpsTab|s.ynOpsPage
+        - type: section
+          id: yn-sec-monitored
+          when:
+            - $.isOverview
+            - $.hasMonitored
+          title: 各账号的猫粮
+          blocks:
+            - type: list
+              id: yn-ops-monitored
+              from: $.monitoredItems
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-standby
+          when:
+            - $.isOverview
+            - $.hasStandby
+          title: 没有回传猫粮的账号
+          blocks:
+            - type: list
+              id: yn-ops-standby
+              from: $.standbyItems
+              row:
+                layout: line
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - text: "@stateText"
+                    variant: meta
+        - type: section
+          id: yn-sec-usage-bars
+          when:
+            - $.isOverview
+            - $.hasUsageBars
+          title: 近 7 日 Token 趋势 · 蓝 输入 / 黄 输出
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: usage
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 近 7 日 Token 趋势
+                from: $.usageBars
+        - type: section
+          id: yn-sec-tool-bars
+          when:
+            - $.isOverview
+            - $.hasToolBars
+          title: 工具调用趋势 · 蓝 原生 / 黄 扩展
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 工具调用趋势（当前筛选）
+                from: $.toolBars
+        - type: list
+          id: yn-ops-daily
+          when: $.isDaily
+          groups: $.dailyGroups
+          empty: 暂无近 7 日调用明细。
+          row:
+            layout: two
+            key: "@key"
+            lead:
+              - who: "@who"
+                form: avatar
+            title:
+              - who: "@who"
+                form: title
+            sub:
+              - text: "@sub"
+            cols:
+              - v:
+                  - text: "@totalText"
+                w: num
+            bar:
+              pct: "@pct"
+              tone: "@barTone"
+        - type: toolbar
+          when:
+            - $.isDaily
+            - $.showDailyPager
+          items:
+            - type: button
+              label: 上一页
+              disabled: $.dailyPrevDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyPrevPage
+            - type: grow
+            - type: text
+              text: $.dailyPageText
+            - type: grow
+            - type: button
+              label: 下一页
+              disabled: $.dailyNextDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyNextPage
+        - type: toolbar
+          when: $.isTools
+          items:
+            - type: select
+              id: ws-tool-cat
+              options:
+                - v: ""
+                  label: t:memory.allCats
+                - from: $.cats
+                  item:
+                    v: "@id"
+                    label:
+                      t: workbench.identity
+                      args:
+                        - "@name"
+                        - "@handle"
+              value: $.tf
+              change: wsToolCat
+              label: t:common.cat
+            - type: select
+              id: ws-tool-type
+              options:
+                - v: ""
+                  label: t:inbox.allTypes
+                - v: native
+                  label: t:wsOps.nativeTools
+                - v: mcp
+                  label: t:wsOps.mcpBridge
+                - v: skill
+                  label: t:wsOps.skillCalls
+              value: $.tt
+              change: wsToolType
+              label: t:common.type
+            - type: select
+              id: ws-tool-range
+              options:
+                - v: "7"
+                  label: t:wsOps.last7d
+                - v: "14"
+                  label: t:wsOps.last14d
+                - v: "30"
+                  label: t:wsOps.last30d
+                - v: "90"
+                  label: t:wsOps.last90d
+                - v: "0"
+                  label: t:common.all
+              value: $.tr
+              change: wsToolRange
+              label: t:common.time
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+        - type: section
+          id: yn-sec-top-tools
+          when: $.isTools
+          title: 高频工具 · 蓝 原生 / 黄 扩展
+          blocks:
+            - type: list
+              id: yn-ops-top-tools
+              from: $.topToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                    mono: true
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-cat-tools
+          when: $.isTools
+          title: 成员活跃度
+          blocks:
+            - type: list
+              id: yn-ops-cat-tools
+              from: $.catToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                lead:
+                  - who: "@who"
+                    form: avatar
+                title:
+                  - who: "@who"
+                    form: title
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-rules
+          when: $.isRules
+          title: t:wsOps.routeRules
+          help: t:wsOps.routeHelp
+          blocks:
+            - type: settings
+              rows:
+                - label: t:workbench.quota.label
+                  help: t:workbench.quota.help
+                  control:
+                    type: switch
+                    value: $.review
+                    disabled: "!$.routingReady"
+                    act: toggle
+                    args:
+                      path: ws.rpReview
+                    label: t:workbench.quota.avoidOpus
+                - label: t:workbench.quota.designScope
+                  help: t:workbench.quota.preferOpus
+                  control:
+                    type: switch
+                    value: $.archive
+                    disabled: "!$.routingReady"
+                    act: toggle
+                    args:
+                      path: ws.rpArch
+                    label: t:workbench.quota.preferOpus
+            - type: text
+              variant: meta
+              text: $.ruleStatusText
+  spaces:
+    cafe:
+      home: home
+      start: true
+      threadView: chat
+      routes:
+        - chat
+        - home
+        - works
+        - work
+        - memoryPlugin
+        - trash
+        - export
+      prefix: plug-
+      panel: true
+      threadRoutes:
+        - chat
+        - home
+      routesFrom:
+        - panel.tools
+  layout:
+    background:
+      image: none
+      veil: 100
+    tree:
+      key: window
+      dir: row
+      grid:
+        cols: 12
+        gap: xl
+      kids:
+        - key: shell
+          dir: row
+          flat: true
+          grid:
+            cols: 11
+            gap: xl
+            gutter: main
+          kids:
+            - key: nav
+              dir: column
+              space: true
+              surface:
+                blur: 18
+              grid:
+                cols: 1
+                gap: s
+              slots:
+                - nav.cafe
+                - nav.settings
+            - key: body
+              dir: row
+              opens:
+                anchor: body
+                as: cover
+              grid:
+                cols: 11
+                gap: xl
+                gutter: main
+              kids:
+                - key: main
+                  dir: column
+                  pages: true
+                  surface:
+                    mode: relative
+                    opacity: 57
+                  grid:
+                    cols: 11
+                    gap: xl
+                    gutter: main
+                - key: panel
+                  dir: column
+                  tabs: true
+                  surface:
+                    blur: 18
+                  grid:
+                    cols: 12
+                    gap: xl
+                  slots:
+                    - panel.tools
+  slots:
+    rail.mark:
+      display: mark
+      label: t:entryLayout.slot.label
+      accepts: brand
+      extensible: false
+      kids: []
+    rail.bottom:
+      display: icon
+      label: t:entryLayout.slot.railBottom
+      accepts: "*"
+      opens:
+        anchor: main
+        as: cover
+      kids:
+        - id: settings
+          title: t:ext.settings
+          icon: gear
+          open:
+            space: settings
+          essential: true
+    home.actions:
+      display: button
+      label: t:home.guide
+      scope: page
+      accepts: page-item
+      kids:
+        - id: guide
+          title: t:home.guide
+          icon: play
+          scope: page
+          open:
+            node: guide.window
+            as: float
+          hidden: true
+    nav.cafe:
+      display: row
+      label: t:entryLayout.slot.conversationSidebar
+      accepts: "*"
+      kids:
+        - id: home
+          title: t:workbench.route.new
+          icon: newchat
+          open:
+            page: home
+            action: newConversation
+          essential: true
+        - id: inbox
+          title: t:inbox.title
+          icon: inbox
+          open:
+            action: inboxToggle
+          on: inboxOpen
+          badge: inbox
+        - id: works
+          title: t:home.allWorks
+          icon: works
+          open:
+            page: works
+          also:
+            - work
+        - ref: plugin:official.memory/workbench
+          hidden: true
+    nav.settings:
+      display: row
+      label: t:entryLayout.slot.settingsMenu
+      accepts: "*"
+      itemActions: []
+      extensible: false
+      opens:
+        anchor: main
+        as: cover
+      kids:
+        - id: cafe
+          title: t:chat.sidebar.title
+          open:
+            action: gReturn
+          icon: left
+        - id: "#team"
+        - id: members
+          title: t:member.title
+          icon: users
+          open:
+            page: members
+          also:
+            - member
+            - memberNew
+        - id: profiles
+          title: t:profiles.title
+          icon: person
+          open:
+            page: profiles
+        - id: accounts
+          title: t:accounts.title
+          icon: key
+          open:
+            page: accounts
+        - id: "#context"
+        - id: rules
+          title: t:rules.title
+          icon: rules
+          open:
+            page: rules
+        - id: memory
+          title: t:common.memory
+          icon: memory
+          open:
+            page: memory
+        - id: "#abilities"
+        - id: skills
+          title: Skill
+          icon: bolt
+          open:
+            page: skills
+          also:
+            - skill
+        - id: mcp
+          title: MCP
+          icon: box
+          open:
+            page: mcp
+          also:
+            - mcpItem
+            - mcpNew
+        - id: ext
+          title: t:ext.title
+          icon: puzzle
+          open:
+            page: ext
+          also:
+            - extItem
+        - id: market
+          title: t:mcp.market
+          icon: store
+          open:
+            page: market
+          also:
+            - marketItem
+        - id: "#system"
+        - id: appearance
+          title: t:system.theme
+          icon: palette
+          open:
+            page: appearance
+        - id: voice
+          title: t:voice.title
+          icon: wave
+          open:
+            page: voice
+        - id: system
+          title: t:env.title
+          icon: sliders
+          open:
+            page: system
+          also:
+            - general
+            - network
+            - notify
+            - env
+  # <<< derived
+  tokens:
+    # 取值填进默认主题自己的变量名，它的样式直接生效，不用再压一遍优先级。
+    # 浅色：四层纸——侧栏最沉、主区亮一点、卡片（输入框、弹层）纯白；灰都带一点蓝。强调色就是墨色，彩色只留给状态。
+    base:
+      --accent: "#18181b"
+      --accent-hover: "#000000"
+      --accent-fg: "#18181b"
+      --accent-soft: "#ececf0"
+      --focus: "#8b8b95"
+      --fg-on-accent: "#ffffff"
+      --switch-on: "#18181b"
+      --bg-rail: "#f4f4f6"
+      --bg-nav: "#f4f4f6"
+      --bg-page: "#fbfbfc"
+      --bg-group: "#ffffff"
+      --bg-raised: "#ffffff"
+      --bg-bubble: "#eeeef1"
+      --fg-strong: "#18181b"
+      --fg: "#3a3a41"
+      # 次要文字只有一档（默认主题的「次要」和「弱」两档填同一个灰）：文字一共三层——标题和正文、界面上的字、次要信息。
+      # 这一档在侧栏、主区、卡片三种底上都够 4.5:1；更淡的那档只给不可用的东西
+      --fg-muted: "#6b6b75"
+      --fg-faint: "#6b6b75"
+      --fg-disabled: "#9a9aa5"
+      --fg-muted-glass: "#6b6b75"
+      --fg-faint-glass: "#6b6b75"
+      --fg-disabled-glass: "#9a9aa5"
+      # 读的字（消息、文档）比界面上的字深一档
+      --g-said: "#27272a"
+      # 要你处理的件数：琥珀色的小圆牌（底 / 字）
+      --g-amber-fill: "#ed9a16"
+      --g-amber-ink: "#2b1b00"
+      --ok: "#1a7f37"
+      --warn: "#a35f00"
+      --danger: "#cf222e"
+      --info: "#6f4fc0"
+      --proto: "#6f4fc0"
+      --warn-soft: "#f7ecd9"
+      --danger-soft: "#fbe4e4"
+      # 猫的名字不上色：身份由头像和名字本身承担
+      --name-1: "#3a3a41"
+      --name-2: "#3a3a41"
+      --name-3: "#3a3a41"
+      --name-4: "#3a3a41"
+      --name-5: "#3a3a41"
+      --name-6: "#3a3a41"
+      # 六个色调是给标签用的（色点、新建标签的默认颜色），得是六种颜色。头像的底色也取它，在样式里压回灰色（--g-av-bg）
+      --tint-1: "#8f7fb0"
+      --tint-2: "#6f93b8"
+      --tint-3: "#84996a"
+      --tint-4: "#5f9f9b"
+      --tint-5: "#b0935f"
+      --tint-6: "#b67f91"
+      --g-av-bg: "#e0e0e5"
+      --d-hover: 5%
+      --d-btn: 7%
+      --d-selected: 8%
+      --d-inset: 4%
+      --d-code: 5%
+      --d-line: 8%
+      --d-line-strong: 14%
+      --d-wash: 9%
+      # 没有壁纸，也就不需要毛玻璃：各层直接用自己的底色
+      --blur-glass: 0px
+      --blur-soft: 0px
+      --glass-rail: var(--bg-rail)
+      --glass-nav: var(--bg-nav)
+      --glass-panel: var(--bg-nav)
+      --glass-raised: var(--bg-raised)
+      --glass-group: var(--bg-group)
+      --glass-secondary: var(--bg-page)
+      --glass-head: var(--bg-page)
+      --glass-inline: var(--bg-group)
+      # 默认主题用这个蓝标选中的筛选项、按下的图标、勾选的菜单项：石墨里选中是墨色，不另起一个颜色。
+      # 它还被拿去画两样不是「选中」的东西（在跑的消息前面的点、Token 趋势图的柱子），那两处在样式里把变量改回去
+      --yn-blue: var(--accent)
+      # 图表里的蓝（图例写着「蓝 输入 / 黄 输出」，柱子得真是蓝的）
+      --g-chart-blue: "#0071e3"
+      # 卡片的收边：浅色下主区和卡片只差一点点白，靠一圈细线把卡片的边界交代清楚；深色下两层的填色差够了，不描
+      # 终端：浅色模式下也是深底，和石墨的冷灰一个调子（默认主题的是暖棕）
+      --term-bg: "#18181b"
+      --term-fg: "#e4e4e7"
+      --term-dim: "#9c9ca6"
+      --term-ps: "#86c5b8"
+      --term-br: "#b79ce0"
+      --term-error: "#f2928a"
+      --term-ok: "#8fd0a3"
+      --yn-glass-bg: var(--bg-page)
+      --yn-composer-glass: var(--bg-raised)
+      --yn-composer-focus-glass: var(--bg-raised)
+      --yn-composer-shadow: 0 0 0 1px rgb(24 24 27 / 0.09), 0 10px 28px rgb(24 24 27 / 0.07)
+      --yn-shadow-pill: 0 0 0 1px rgb(24 24 27 / 0.08), 0 4px 12px rgb(24 24 27 / 0.06)
+      --font-display: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
+      --font-text: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
+      --font-mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace'
+      # 字号阶梯：界面上的字挤在 11–13 这一小段里，层次靠墨色和字重分，不靠字号拉开。
+      # 标签 11 · 次要信息 12 · 控件和紧凑行 12.5 · 一行的名字（侧栏、列表、菜单、表单）13 · 读的字 14 · 页面标题 15
+      --fs-xs: calc(11px * var(--fs-scale))
+      --fs-s: calc(12px * var(--fs-scale))
+      --fs-m: calc(12.5px * var(--fs-scale))
+      --fs-l: calc(13px * var(--fs-scale))
+      --fs-title: calc(15px * var(--fs-scale))
+      --fs-hero: calc(20px * var(--fs-scale))
+      --seg-fs: var(--fs-m)
+      --lh-read: "1.7"
+    dark:
+      --shade: "#000000"
+      --accent: "#ececee"
+      --accent-hover: "#ffffff"
+      --accent-fg: "#ececee"
+      --accent-soft: "#1c1c1f"
+      --focus: "#6d6d78"
+      --fg-on-accent: "#0d0d0f"
+      --switch-on: "#ececee"
+      --bg-rail: "#0b0b0c"
+      --bg-nav: "#0b0b0c"
+      --bg-page: "#101011"
+      --bg-group: "#151517"
+      --bg-raised: "#18181b"
+      --bg-bubble: "#1c1c1f"
+      --fg-strong: "#ececee"
+      --fg: "#c9c9cf"
+      --fg-muted: "#8e8e97"
+      --fg-faint: "#8e8e97"
+      --fg-disabled: "#5c5c64"
+      --fg-muted-glass: "#8e8e97"
+      --fg-faint-glass: "#8e8e97"
+      --fg-disabled-glass: "#5c5c64"
+      --g-said: "#dcdce0"
+      --g-amber-fill: "#f5b54a"
+      --g-amber-ink: "#1a1203"
+      --ok: "#6fcf8b"
+      --warn: "#f5b54a"
+      --danger: "#ef8a8a"
+      --info: "#b79ce0"
+      --proto: "#b79ce0"
+      --on-proto: "#0d0d0f"
+      --warn-soft: "#2a2110"
+      --danger-soft: "#2e1a1a"
+      --name-1: "#c9c9cf"
+      --name-2: "#c9c9cf"
+      --name-3: "#c9c9cf"
+      --name-4: "#c9c9cf"
+      --name-5: "#c9c9cf"
+      --name-6: "#c9c9cf"
+      --tint-1: "#a493c4"
+      --tint-2: "#86a8c9"
+      --tint-3: "#9cb082"
+      --tint-4: "#77b3af"
+      --tint-5: "#c2a677"
+      --tint-6: "#c797a8"
+      --g-av-bg: "#27272b"
+      --d-hover: 6%
+      --d-selected: 10%
+      --d-inset: 5%
+      --d-code: 6%
+      --d-line: 8%
+      --d-line-strong: 14%
+      --d-wash: 14%
+      --glass-inline: var(--bg-group)
+      --yn-blue: var(--accent)
+      --g-chart-blue: "#2997ff"
+      --term-bg: "#0c0c0e"
+      --yn-glass-bg: var(--bg-page)
+      --yn-composer-glass: var(--bg-raised)
+      --yn-composer-focus-glass: var(--bg-raised)
+      --yn-composer-shadow: "0 0 0 1px #27272b, 0 16px 40px rgb(0 0 0 / 0.4)"
+      --yn-shadow-pill: "0 0 0 1px #27272b, 0 6px 16px rgb(0 0 0 / 0.3)"

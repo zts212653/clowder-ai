@@ -1,0 +1,97 @@
+{
+  "theme": {
+    "fontOptions": {
+      "bundled": "内置字体（Geist）"
+    }
+  },
+  "chat": {
+    "older": {
+      "done": ""
+    },
+    "sidebar": {
+      "groupFilter": "{0}",
+      "grouping": {
+        "unnamed": ""
+      }
+    }
+  },
+  "threadSettings": {
+    "quotaSource": "猫粮来源"
+  },
+  "members": {
+    "routing": {
+      "quotaTight": "猫粮紧张",
+      "quotaCheck": "猫粮检测"
+    }
+  },
+  "accounts": {
+    "quota": "猫粮",
+    "quotaIdentityChanged": "登录身份已变化，已重新读取账号；请重新查询猫粮"
+  },
+  "workbench": {
+    "panels": {
+      "operationsHelp": "猫粮、观测、会话、治理与救援"
+    },
+    "quota": {
+      "help": "避开 @opus（省猫粮）"
+    },
+    "reason": {
+      "quota-window": "猫粮周期限制",
+      "quota_exhausted": "猫粮已用尽"
+    },
+    "opsSection": {
+      "quota": "猫粮"
+    }
+  },
+  "wsTeam": {
+    "source": {
+      "quota_probe": "猫粮探测"
+    }
+  },
+  "wsOps": {
+    "load": {
+      "stale": "猫粮数据加载失败，下面显示的可能是过期数据。"
+    }
+  },
+  "settingsUi": {
+    "theme": {
+      "defaultReadSize": "15"
+    }
+  },
+  "graphite": {
+    "palette": {
+      "find": "找对话，或者去哪儿"
+    },
+    "sidebar": {
+      "noProject": "无项目",
+      "attach": "接上 Claude Code / Codex 会话…"
+    },
+    "bowl": {
+      "minutes": "{0} 分钟前",
+      "hours": "{0} 小时前",
+      "days": "{0} 天前"
+    },
+    "home": {
+      "inProject": "在 {0} 里做点什么？"
+    },
+    "pick": {
+      "usual": "默认",
+      "find": "搜索模型…",
+      "more": "更多设置",
+      "failed": "没改成，再试一次",
+      "unsaved": "这只猫上一次保存还没完成，先到成员设置里处理"
+    }
+  },
+  "nativeSetup": {
+    "title": "组建小队"
+  },
+  "home": {
+    "greeting": "今天做点什么？"
+  },
+  "pdlDoc": {
+    "heads": {
+      "context": "规则与记忆",
+      "abilities": "能力"
+    }
+  }
+}
