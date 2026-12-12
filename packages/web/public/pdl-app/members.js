@@ -2223,6 +2223,9 @@ function bindMembers() {
           setup.occupiedAliases = result.occupiedAliases || [];
           setup.partialFailures = result.partialFailures;
           setup.singleClientReuseMode = result.singleClientReuseMode;
+          // On the first scan, keep provisional clients visible without turning their
+          // temporary assignments into durable choices for the completed recommendation.
+          if (setup.firstRun && setup.readiness?.state === 'starting' && !setup.rows.length) return chatDataRender();
           const hasSelectableRuntime = setup.detectedRuntimes.some(function (runtime) {
             return runtime.selectable;
           });

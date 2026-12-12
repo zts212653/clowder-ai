@@ -134,10 +134,11 @@ async function syncQuickStartPreview(messages) {
     !q?.launched ||
     !canOpen() ||
     q.checkingOutput ||
-    !messages.some(
-      (message) =>
-        message?.type === 'assistant' && !message.isStreaming && q.relay.some((cat) => cat.id === message.catId),
-    )
+    (messages &&
+      !messages.some(
+        (message) =>
+          message?.type === 'assistant' && !message.isStreaming && q.relay.some((cat) => cat.id === message.catId),
+      ))
   )
     return;
   q.checkingOutput = true;
@@ -155,6 +156,12 @@ async function syncQuickStartPreview(messages) {
     }
   } finally {
     q.checkingOutput = false;
+    if (canOpen() && Date.now() < q.previewUntil && !q.previewTimer) {
+      q.previewTimer = setTimeout(() => {
+        q.previewTimer = undefined;
+        if (canOpen()) void syncQuickStartPreview();
+      }, 4_000);
+    }
   }
 }
 
@@ -344,7 +351,8 @@ function bindQuickStartShowcase() {
       }
       q.project = workspace.project;
       q.launched = true;
-      void syncQuickStartPreview(chatDataSnapshot.chat.messages);
+      q.previewUntil = Date.now() + 4 * 60_000;
+      void syncQuickStartPreview();
       return true;
     } finally {
       q.busy = false;

@@ -9529,6 +9529,39 @@ it('uses the first-show launch readiness boolean to enable or disable its button
   }
 });
 
+it('opens the first-show HTML when it appears between assistant messages', async () => {
+  const { dom, w } = await boot();
+  try {
+    await w.eval(`
+      S.thread = 'first-show';
+      S.quickStartShowcase = {
+        threadId: S.thread, launched: true, project: 'G:/isolated',
+        output: 'clowder-first-show-deadbeef.html', previewUntil: Date.now() + 10_000,
+      };
+      window.__previewTest = { sourceChecks: 0, output: undefined };
+      chatAction = async (name, {path}) => {
+        if (name === 'qsFileSource' && ++window.__previewTest.sourceChecks === 2) return { worktreeId: 'local', path };
+        return false;
+      };
+      A.wsFile = async ({p, w, renderHtml}) => {
+        window.__previewTest.output = { path: p, worktreeId: w, renderHtml };
+        return true;
+      };
+      syncQuickStartPreview();
+    `);
+    expect(w.eval('window.__previewTest.output')).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 4200));
+    expect(w.eval('window.__previewTest.sourceChecks')).toBe(2);
+    expect(w.eval('window.__previewTest.output')).toEqual({
+      path: 'clowder-first-show-deadbeef.html',
+      worktreeId: 'local',
+      renderHtml: true,
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('renders an inherited model as an active value and persists carrier, account and model selections', async () => {
   const runtime = { id: 'cli', label: 'Local CLI', installed: true, selectable: true };
   const slot = {
@@ -13678,7 +13711,7 @@ describe('first-run detection and local session import feedback', () => {
             return detections === 1
               ? { roleSlots: [slot], detectedRuntimes: [desktop], readiness: { state: 'starting', action: 'retry' } }
               : {
-                  roleSlots: [{ ...slot, runtime }],
+                  roleSlots: [{ ...slot, runtime }, { ...slot, id: 'reviewer', runtime: desktop }],
                   detectedRuntimes: [desktop, runtime],
                   readiness: { state: 'ready' },
                 };
@@ -13691,12 +13724,14 @@ describe('first-run detection and local session import feedback', () => {
       if (!w.eval('S.popOn.nativeSetup')) w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       expect(w.eval('S.nativeSetup.firstRun')).toBe(true);
+      expect(w.eval('S.nativeSetup.rows.length')).toBe(0);
       expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
       expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 1700));
       await w.__settled();
       expect(detections).toBe(2);
       expect(w.eval('S.nativeSetup.detectedRuntimes.map((row) => row.id)')).toContain('native-client');
+      expect(w.eval('S.nativeSetup.rows.map((row) => row.slot.runtime.id)')).toEqual(['native-client', 'desktop']);
       expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
     } finally {
       w.eval('S.popOn.nativeSetup=false');
