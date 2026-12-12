@@ -206,7 +206,7 @@ function navSwitchC(c, f, a, then, force, before) {
   if (k >= 0) { navCoverKept(c, k, f, a, then); return; }
   const own = navIdsFrom(c, 0), dirty = !force && navEls(own).some(leaveDirty);
   (force ? function (ids, fn) { fn(); } : navLeave)(own.concat(navCoveringIds(c)), function () {   /* force：程序里的切换（没有触发元素，比如保存之后跳转），不问 */
-    if (before) before();
+    if (before && before() === false) return;   /* 已通过离开检查，宿主接管目标页的导航 */
     navUncover(c);
     const s = navStack(c), k = navKey(f, a);
     if (navKey(s[0].f, s[0].a) === k && !ctCoverable(c)) { navDrop(s.slice(1)); NAV.st[c] = [s[0]]; }   /* 切到自己的底层：上面的层出栈，底层露出来 */

@@ -686,7 +686,10 @@ function pdlOpenNode(o, el, id) {
 function spaceOpen(v) {
   const t = v !== S.space && navSpaceTarget(v);
   if (!t) { go((PDL_SPACES[v] || {}).home || S.route); return; }
-  navSwitchC(ctPages(), t.f, t.a, null, false, function () { S.space = v; });
+  navSwitchC(ctPages(), t.f, t.a, null, false, function () {
+    if (ENGINE_PARTS.switchSpace?.(v, t.f)) return false;
+    S.space = v;
+  });
 };
 /* 关掉一个打开的节点（close { node }）：在栈里就返回一层，在栈底就关掉它所在的覆盖 */
 function nodeClose(k) {

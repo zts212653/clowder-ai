@@ -4,6 +4,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  CHAT_THREAD_ROUTE_EVENT,
+  getThreadIdFromPathname,
+  pushThreadRouteWithHistory,
+} from '@/components/ThreadSidebar/thread-navigation';
+import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
 import type { ChatPort } from '../types';
@@ -118,6 +124,66 @@ async function bootTheme() {
 
   return { w, evalIn, triggerResize, port, data };
 }
+
+describe('returning from settings to the conversation space', () => {
+  it.each([
+    'kept',
+    'logout',
+    'switched',
+    'reauthenticated',
+    'deleted',
+    'removed',
+    'new',
+  ])('respects the current route and owner (%s)', async (scenario) => {
+    const { w, evalIn, data, port } = await bootTheme();
+    const id = data.threadId;
+    const path = `/thread/${id}#chat-${id}`;
+    let identity: ApiSessionIdentity = { ownerUserId: 'test-owner', generation: 1 };
+    port.themeReadScope = { snapshot: () => identity, ensure: async () => {}, subscribe: () => () => {} };
+    const thread = vi.fn((next: string) =>
+      pushThreadRouteWithHistory(next, {
+        history: w.history,
+        location: w.location,
+        dispatchEvent: (event) => w.dispatchEvent(new w.Event(event.type)),
+      }),
+    );
+    port.action = async (name, args) => {
+      if (name === 'thread') thread(args.id);
+    };
+    w.history.replaceState({}, '', path);
+    w.addEventListener(CHAT_THREAD_ROUTE_EVENT, () => {
+      data.threadId = getThreadIdFromPathname(w.location.pathname);
+      port.data = fixtureInput(data);
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.update(port);
+    });
+    try {
+      evalIn("spaceOpen('settings'); go('appearance');");
+      expect(data.threadId).toBe('default');
+      expect(w.location.hash).toBe('#appearance');
+      const owners: Record<string, string | null> = {
+        logout: null,
+        switched: 'other-owner',
+        reauthenticated: 'test-owner',
+      };
+      if (scenario in owners) identity = { ownerUserId: owners[scenario], generation: 2 };
+      if (scenario === 'deleted' || scenario === 'removed') {
+        data.threads = scenario === 'removed' ? [] : [{ ...data.threads[0], deletedAt: Date.now() }];
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+      if (scenario === 'new') await evalIn('A.newConversation()');
+      else evalIn("spaceOpen('cafe')");
+      await w.__settled();
+      const kept = scenario === 'kept';
+      expect(thread).toHaveBeenCalledTimes(kept ? 1 : 0);
+      expect(data.threadId).toBe(kept ? id : 'default');
+      expect(w.location.pathname + w.location.hash).toBe(kept ? path : '/#home');
+    } finally {
+      w.close();
+    }
+  });
+});
 
 describe('generic page: full layout contract across all PDL containers', () => {
   it('skips floating toolbar layout reads on ordinary chat renders without a full page', async () => {

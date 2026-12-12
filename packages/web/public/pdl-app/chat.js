@@ -1023,6 +1023,26 @@ window.clowderChat = {
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
     };
+    // Settings release the host's current thread. Retain only the return target for this signed-in session.
+    let settingsThread;
+    ENGINE_PARTS.switchSpace = function (next, target) {
+      const session = chatPort.themeReadScope?.snapshot();
+      const previous = settingsThread;
+      settingsThread = undefined;
+      if (next === 'settings' && S.route === 'chat' && chatPort.threadId !== 'default' && session?.ownerUserId) {
+        settingsThread = { id: chatPort.threadId, session };
+      } else if (
+        S.space === 'settings' &&
+        target === 'chat' &&
+        chatPort.threadId === 'default' &&
+        previous &&
+        previous.session === session &&
+        sidebarData().threads.some((thread) => thread.id === previous.id && !thread.deletedAt)
+      ) {
+        void A.thread({ id: previous.id });
+        return true;
+      }
+    };
     ENGINE_PARTS.normalizePage = function (route, id) {
       return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
     };
