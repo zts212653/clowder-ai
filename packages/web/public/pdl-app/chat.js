@@ -1252,15 +1252,17 @@ window.clowderChat = {
       });
       return thread ? { id: id, thread: thread, previous: data.threadId } : null;
     }
+    let threadSelectionVersion = 0;
     function chatSelectThread(pending) {
       const data = typeof sidebarData === 'function' ? sidebarData() : null;
       if (!data || !pending || data.threadId !== pending.previous) return false;
+      pending.version = ++threadSelectionVersion;
       data.threadId = pending.id;
       return true;
     }
     function chatRestoreThread(pending) {
       const data = typeof sidebarData === 'function' ? sidebarData() : null;
-      if (!data || !pending || data.threadId !== pending.id) return false;
+      if (!data || !pending || pending.version !== threadSelectionVersion || data.threadId !== pending.id) return false;
       data.threadId = pending.previous;
       return true;
     }
@@ -1338,11 +1340,8 @@ window.clowderChat = {
           },
         );
       };
-      return new Promise(function (resolve, reject) {
-        requestAnimationFrame(function () {
-          run().then(resolve, reject);
-        });
-      });
+      // The selected row and title are already in place. Notify the host before the next frame can be busy painting history.
+      return Promise.resolve().then(run);
     };
     A.threadOpen = A.thread;
     A.newConversation = function () {
