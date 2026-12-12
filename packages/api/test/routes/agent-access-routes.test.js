@@ -1,16 +1,27 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { sessionImplementationKey } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
-import { dshDesktopAdapterRef, officialDshClient } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import {
+  dshDesktopAdapterRef,
+  officialDshClient,
+} from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { createInitialPluginWaiter } from '../../dist/domains/plugin/manager/initial-plugin-installation.js';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup, routeOptions = {}) {
-  const app = Fastify();
+async function fixture(
+  t,
+  agentAdaptersV2,
+  findDshDesktop,
+  readCustomAcp = () => [],
+  startup,
+  { logger, ...routeOptions } = {},
+) {
+  const app = logger ? Fastify({ logger }) : Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
   app.addHook('preHandler', async (request) => {
@@ -67,6 +78,7 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
       }),
     setSplitAuthority: (id, value) => splitAuthorities.set(id, value),
     readDshConnectionGeneration: routes.readDshConnectionGeneration,
+    readDetection: routes.readDetection,
   };
 }
 
@@ -402,6 +414,214 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
   assert.deepEqual(f.calls, []);
 });
 
+function statefulAdapters(entries) {
+  const authorities = new Map();
+  const bindings = new Map();
+  const declarations = new Map();
+  for (const entry of entries) {
+    const instance = {
+      pluginId: entry.pluginId,
+      pluginInstanceId: entry.pluginId + '-instance',
+      packageDigest: entry.pluginId + '-bytes',
+      lifecycleRevision: 1,
+      lifecycleState: 'installed',
+      activationState: 'enabled',
+      runtimeState: 'healthy',
+    };
+    const binding = {
+      ref: 'plugin:' + entry.pluginId + '/' + entry.contributionId,
+      pluginInstanceId: instance.pluginInstanceId,
+      packageDigest: instance.packageDigest,
+      lifecycleRevision: 1,
+    };
+    authorities.set(entry.pluginId, { instance });
+    bindings.set(binding.ref, { binding, entry });
+    declarations.set(instance.pluginInstanceId, {
+      protocolVersion: 2,
+      adapters: [
+        {
+          id: entry.contributionId,
+          clientId: entry.clientId,
+          carriers: [entry.carrier ?? 'cli'],
+          operations: [],
+        },
+      ],
+    });
+  }
+  return {
+    authorities,
+    runtime: {
+      list: async () => [...bindings.values()].map(({ binding }) => binding),
+      declaration: (instanceId) => declarations.get(instanceId),
+      describe: async () => ({ title: 'Stateful fixture' }),
+      async detectWithBinding(target) {
+        const found = bindings.get('plugin:' + target.pluginId + '/' + target.contributionId);
+        if (!found) return;
+        if (found.entry.detect) return found.entry.detect();
+        return { ...found.entry.state, binding: found.binding };
+      },
+    },
+  };
+}
+
+test('aborting during the bounded startup wait returns a clean retry response', async (t) => {
+  const f = await fixture(t, { list: async () => [] }, undefined, () => [], { initialPluginsStarting: () => true });
+  const requestRaw = new EventEmitter();
+  requestRaw.aborted = false;
+  const replyRaw = new EventEmitter();
+  replyRaw.destroyed = false;
+  const logs = [];
+  const request = {
+    raw: requestRaw,
+    log: {
+      info: (...args) => logs.push(args),
+      warn() {},
+    },
+  };
+  const reply = { raw: replyRaw };
+  const pending = f.readDetection(request, reply, 'owner', {}, '/test/project');
+  setTimeout(() => requestRaw.emit('aborted'), 150);
+  const result = await pending;
+  assert.deepEqual(result, { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  assert.equal(requestRaw.listenerCount('aborted'), 0);
+  assert.equal(replyRaw.listenerCount('close'), 0);
+  assert.ok(logs.some(([fields]) => fields.event === 'agent-adapter-probe-summary'));
+});
+
+test('expected adapter states stay candidates while timeouts and probe errors degrade locally', async (t) => {
+  const ready = statefulAdapters([
+    {
+      pluginId: 'fixture.installed',
+      contributionId: 'installed',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3' },
+    },
+    {
+      pluginId: 'fixture.missing',
+      contributionId: 'missing',
+      clientId: 'kimi',
+      state: { status: 'not-installed' },
+    },
+    {
+      pluginId: 'fixture.login',
+      contributionId: 'login',
+      clientId: 'anthropic',
+      state: { status: 'login-required' },
+    },
+    {
+      pluginId: 'fixture.setup',
+      contributionId: 'setup',
+      clientId: 'google',
+      state: { status: 'ready', requiresSetup: true },
+    },
+  ]);
+  const f = await fixture(t, ready.runtime);
+  for (const [pluginId, value] of ready.authorities) f.setSplitAuthority(pluginId, value);
+  const expected = (await f.request()).json();
+  assert.deepEqual(expected.readiness, { state: 'ready' });
+  assert.equal(expected.partialFailures, undefined);
+  assert.deepEqual(
+    expected.candidates.map(({ id, installed, readiness }) => [id, installed, readiness?.status]),
+    [
+      ['plugin:fixture.installed/installed', true, undefined],
+      ['plugin:fixture.missing/missing', false, undefined],
+      ['plugin:fixture.login/login', true, 'login_required'],
+      ['plugin:fixture.setup/setup', true, undefined],
+    ],
+  );
+  assert.equal(expected.candidates.find(({ id }) => id === 'plugin:fixture.setup/setup')?.requiresSetup, true);
+
+  const degraded = statefulAdapters([
+    {
+      pluginId: 'fixture.ready',
+      contributionId: 'ready',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3' },
+    },
+    {
+      pluginId: 'fixture.slow',
+      contributionId: 'slow',
+      clientId: 'kimi',
+      detect: async () => {
+        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+      },
+    },
+    {
+      pluginId: 'fixture.broken',
+      contributionId: 'broken',
+      clientId: 'anthropic',
+      detect: async () => {
+        throw new Error('fixture probe failed');
+      },
+    },
+  ]);
+  const g = await fixture(t, degraded.runtime);
+  for (const [pluginId, value] of degraded.authorities) g.setSplitAuthority(pluginId, value);
+  const result = (await g.request()).json();
+  assert.deepEqual(result.readiness, { state: 'ready' });
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    ['plugin:fixture.ready/ready'],
+  );
+  assert.deepEqual(result.partialFailures.map(({ id }) => id).sort(), [
+    'plugin:fixture.broken/broken',
+    'plugin:fixture.slow/slow',
+  ]);
+});
+
+test('structured probe and summary logs expose only bounded timings and identifiers', async (t) => {
+  const logs = [];
+  const logger = {
+    level: 'info',
+    stream: {
+      write(line) {
+        logs.push(JSON.parse(line));
+      },
+    },
+  };
+  const fixtureState = statefulAdapters([
+    {
+      pluginId: 'fixture.ready',
+      contributionId: 'ready',
+      clientId: 'openai',
+      state: { status: 'ready', version: '1.2.3', configuredModel: 'fixture-model' },
+    },
+    {
+      pluginId: 'fixture.slow',
+      contributionId: 'slow',
+      clientId: 'kimi',
+      detect: async () => {
+        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+      },
+    },
+  ]);
+  const f = await fixture(t, fixtureState.runtime, undefined, () => [], undefined, { logger });
+  for (const [pluginId, value] of fixtureState.authorities) f.setSplitAuthority(pluginId, value);
+  assert.equal((await f.request()).statusCode, 200);
+  const probes = logs.filter(({ event }) => event === 'agent-adapter-probe');
+  assert.equal(probes.length, 2);
+  for (const probe of probes) {
+    assert.equal(typeof probe.adapterRef, 'string');
+    assert.equal(typeof probe.adapterId, 'string');
+    assert.equal(typeof probe.clientId, 'string');
+    assert.equal(typeof probe.durationMs, 'number');
+    assert.ok(probe.durationMs >= 0);
+  }
+  assert.deepEqual(probes.map(({ adapterId, outcome }) => [adapterId, outcome]).sort(), [
+    ['ready', 'ready'],
+    ['slow', 'timeout'],
+  ]);
+  const summary = logs.find(({ event }) => event === 'agent-adapter-probe-summary');
+  assert.ok(summary);
+  assert.equal(typeof summary.totalDurationMs, 'number');
+  assert.equal(typeof summary.readyCount, 'number');
+  assert.equal(typeof summary.failureCount, 'number');
+  assert.equal(summary.failureCount, 1);
+  const serialized = JSON.stringify(logs);
+  assert.ok(!serialized.includes('fixture-model'));
+  assert.ok(!serialized.includes('fixture-secret'));
+});
+
 async function verifyDesktopOwnership(t, repacked) {
   const ref = 'plugin:official.agent-dsh/dsh';
   const command = 'C:/DSH/resources/runtime/cli/bin/dsh.cmd';
@@ -589,7 +809,7 @@ test('initial plugin startup only holds detection for the bounded startup window
   const pending = (await f.request()).json();
   const elapsedMs = performance.now() - startedAt;
   assert.deepEqual(pending, { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
-  assert.ok(elapsedMs < 1_500, `the bounded startup poll took ${elapsedMs}ms`);
+  assert.ok(elapsedMs >= 400 && elapsedMs < 1_500, `the bounded startup poll took ${elapsedMs}ms`);
   assert.ok(listCalls > 0, 'the active adapter list is read while startup is still settling');
   starting = false;
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
@@ -613,10 +833,7 @@ test('active bundled adapters bypass unrelated initial plugin startup', async (t
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'ready' });
   // A Desktop adapter that the Host cannot project stays a skip, not a false candidate.
-  assert.equal(
-    body.candidates.length,
-    bundled.bindings.filter(({ ref }) => ref !== dshDesktopAdapterRef).length,
-  );
+  assert.equal(body.candidates.length, bundled.bindings.filter(({ ref }) => ref !== dshDesktopAdapterRef).length);
   assert.ok(startingCalls > 0);
 });
 
@@ -754,23 +971,25 @@ test('probes run concurrently and one hung probe is reported as a bounded timeou
     ],
   };
   const started = performance.now();
-  const f = await fixture(t, {
-    list: async () => [fastBinding, slowBinding],
-    declaration: () => declaration,
-    describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
-    async detectWithBinding(target, { signal }) {
-      if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
-      // A hung adapter probe: only the per-probe deadline releases it.
-      await new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
-      return { status: 'ready', binding: slowBinding };
+  const f = await fixture(
+    t,
+    {
+      list: async () => [fastBinding, slowBinding],
+      declaration: () => declaration,
+      describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
+      async detectWithBinding(target, { signal }) {
+        if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
+        // A hung adapter probe: only the per-probe deadline releases it.
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        return { status: 'ready', binding: slowBinding };
+      },
     },
-  },
-  undefined,
-  undefined,
-  undefined,
-  { probeTimeoutMs: 200 },
+    undefined,
+    undefined,
+    undefined,
+    { probeTimeoutMs: 200 },
   );
   f.setSplitAuthority(fast.pluginId, { instance: fastInstance });
   f.setSplitAuthority(slow.pluginId, { instance: slowInstance });

@@ -18,6 +18,7 @@ function setup() {
   const scenario = {
     detectEmpty: false,
     starting: false,
+    partialEmpty: false,
     noModel: false,
     requireInitialModel: false,
     rejectSecond: false,
@@ -65,7 +66,7 @@ function setup() {
     VM,
     setTimeout(callback, ms) {
       assert.ok(ms >= 1500 && ms <= 2000, 'startup retry stays within the bounded 1.5s–2s backoff');
-      timers.set(++timerId, callback);
+      timers.set(++timerId, { callback, ms });
       return timerId;
     },
     clearTimeout(id) {
@@ -108,6 +109,13 @@ function setup() {
         if (action === 'nativeDetect') {
           if (scenario.starting)
             return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'starting', action: 'retry' } };
+          if (scenario.partialEmpty)
+            return {
+              roleSlots: [],
+              detectedRuntimes: [],
+              readiness: { state: 'ready' },
+              partialFailures: [{ id: 'slow-client' }],
+            };
           if (scenario.detectEmpty) return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'failed' } };
           if (scenario.fallbackRuntime)
             return {
@@ -189,9 +197,10 @@ function setup() {
     beforePaint,
     timers,
     async advanceRetry() {
-      const [[id, callback]] = timers;
+      const [[id, entry]] = timers;
       timers.delete(id);
-      await callback();
+      await entry.callback();
+      return entry.ms;
     },
   };
 }
@@ -420,7 +429,7 @@ test('waits for startup and automatically detects the ready team without showing
   assert.equal(VM.nativeSetup().showDetectionSummary, false);
   assert.equal(timers.size, 1);
   scenario.starting = false;
-  await advanceRetry();
+  assert.equal(await advanceRetry(), 1500);
   assert.equal(VM.nativeSetup().readyCount, 1);
   assert.equal(VM.nativeSetup().items.length, 3);
   assert.equal(calls.filter(({ action, args }) => action === 'nativeDetect' && args.refresh === 'false').length, 2);
@@ -431,7 +440,9 @@ test('bounds startup retries and cancels them when leaving the popup', async () 
   const pending = setup();
   pending.scenario.starting = true;
   await pending.A.nativeDetect({ refresh: false });
-  for (let i = 0; i < 15 && pending.timers.size; i++) await pending.advanceRetry();
+  const delays = [];
+  for (let i = 0; i < 6; i++) delays.push(await pending.advanceRetry());
+  assert.deepEqual(delays, [1500, 1625, 1750, 1875, 2000, 2000]);
   assert.equal(pending.timers.size, 0);
   // The bounded retry budget settles instead of looping forever.
   assert.ok(pending.VM.nativeSetup().readiness.state === 'starting');
@@ -567,4 +578,30 @@ test('a client with an unready default carrier shows its setup hint and offers a
   assert.equal(runtime.selectable, true);
   assert.equal(runtime.setupHint, 'Select an account or use the local CLI.');
   assert.equal(view.readyCount, 1);
+});
+
+test('bounds partial-failure retries when no candidate is ready', async () => {
+  const { A, VM, scenario, timers, advanceRetry } = setup();
+  scenario.partialEmpty = true;
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().showDetectionSummary, true);
+  assert.equal(VM.nativeSetup().partialFailureCount, 1);
+  const delays = [];
+  for (let i = 0; i < 6; i++) delays.push(await advanceRetry());
+  assert.deepEqual(delays, [1500, 1625, 1750, 1875, 2000, 2000]);
+  assert.equal(timers.size, 0);
+});
+
+test('an auto retry keeps already answered candidates instead of truncating them', async () => {
+  const { A, VM, scenario, timers, advanceRetry } = setup();
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().items.length, 3);
+  scenario.starting = true;
+  await A.nativeDetect({ refresh: false, startupRetry: true });
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(VM.nativeSetup().noClients, false);
+  scenario.starting = false;
+  await advanceRetry();
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(timers.size, 0);
 });

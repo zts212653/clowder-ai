@@ -2195,15 +2195,16 @@ function bindMembers() {
     if (data.refresh !== false) nativeModelCache.clear();
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
+    const retrying = data.startupRetry && previous;
     const setup = (S.nativeSetup = {
       route: S.route,
-      retryCount: data.startupRetry ? previous.retryCount + 1 : 0,
+      retryCount: retrying ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
       firstRun: previous?.firstRun ?? nativeFirstRun(),
-      detectedRuntimes: [],
+      detectedRuntimes: retrying ? previous.detectedRuntimes : [],
       readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
-      partialFailures: [],
+      partialFailures: retrying ? previous.partialFailures : [],
       detecting: true,
       creating: false,
       creatingRowId: '',
@@ -2218,10 +2219,17 @@ function bindMembers() {
       act('nativeDetect', { journeyId: setup.journeyId, refresh: String(data.refresh !== false) })
         .then(async function (result) {
           if (S.nativeSetup !== setup) return;
-          setup.detectedRuntimes = result.detectedRuntimes;
+          const starting = result.readiness?.state === 'starting';
+          const answered = result.detectedRuntimes || [];
+          setup.detectedRuntimes =
+            starting && previous?.detectedRuntimes?.length
+              ? answered.concat(
+                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                )
+              : answered;
           setup.readiness = result.readiness;
-          setup.occupiedAliases = result.occupiedAliases || [];
-          setup.partialFailures = result.partialFailures;
+          setup.occupiedAliases = result.occupiedAliases || (starting && previous?.occupiedAliases) || [];
+          setup.partialFailures = result.partialFailures || [];
           setup.singleClientReuseMode = result.singleClientReuseMode;
           const hasSelectableRuntime = setup.detectedRuntimes.some(function (runtime) {
             return runtime.selectable;
@@ -2237,7 +2245,7 @@ function bindMembers() {
           }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
-            if (old?.created) return old;
+            if (old?.created || old?.slot.creationForm) return old;
             // A re-detect must never wash an already-chosen local client into the host's fallback
             // (often a remote, unconfigured adapter): keep the row's runtime while it still exists in
             // the snapshot, and never pick a non-selectable runtime when a usable client is available.
@@ -2296,8 +2304,20 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
+          const preserved =
+            starting && previous?.rows?.length
+              ? previous.rows.filter(
+                  (row) =>
+                    !row.created &&
+                    !row.slot.creationForm &&
+                    !refreshedIds.has(row.slot.id) &&
+                    row.slot.runtime &&
+                    setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime.id),
+                )
+              : [];
           setup.rows = refreshed.concat(
-            setup.rows.filter((row) => row.created && !refreshedIds.has(row.slot.id)),
+            preserved,
+            setup.rows.filter((row) => (row.created || row.slot.creationForm) && !refreshedIds.has(row.slot.id)),
           );
           await Promise.all(
             setup.rows
@@ -2326,14 +2346,15 @@ function bindMembers() {
           });
           const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
           const retryableProbe =
-            setup.readiness?.action === 'retry' ||
-            (!!setup.readiness && setup.readiness.state !== 'ready') ||
-            incompleteProbe;
+            setup.readiness?.state === 'starting' ||
+            (!hasSelectableRuntime &&
+              (setup.readiness?.action === 'retry' ||
+                (!!setup.readiness && setup.readiness.state !== 'ready') ||
+                incompleteProbe));
           if (
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
-            !hasSelectableRuntime &&
             retryableProbe &&
             !setup.submitError &&
             setup.retryCount < 6

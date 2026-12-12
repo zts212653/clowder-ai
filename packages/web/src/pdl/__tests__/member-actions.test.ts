@@ -328,9 +328,7 @@ it('reads Desktop model choices through the same plugin catalog endpoint as sett
     expect.objectContaining({ method: 'POST', body: target }),
     undefined,
   );
-  expect(
-    vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('/dsh-setup/inspect')),
-  ).toBe(false);
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('/dsh-setup/inspect'))).toBe(false);
 });
 
 it('keeps DSH inspect and test explicit and quotes the prepared launch using the original argument serializer', async () => {
@@ -475,6 +473,36 @@ it('renders ready candidates and role slots when three other probes time out', a
   expect(detected.detectedRuntimes.every((runtime) => runtime.selectable)).toBe(true);
   expect(detected.roleSlots.length).toBeGreaterThan(0);
   expect(detected.roleSlots.some((slot) => slot.selectable)).toBe(true);
+});
+
+it('keeps answered candidates through a starting readiness and partial probe failures', async () => {
+  const candidate = {
+    id: 'plugin:fixture/ready',
+    label: 'Fixture',
+    clientId: 'openai',
+    installed: true,
+    models: [],
+    requiresSetup: false,
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'starting', action: 'retry' },
+        candidates: [candidate],
+        partialFailures: [{ id: 'plugin:fixture/slow' }],
+      });
+    if (path === '/api/accounts') return Response.json({ providers: profiles, projectPath: '/test/project' });
+    if (path === '/api/cat-templates') return Response.json({ templates: [template] });
+    if (path === '/api/cats') return Response.json({ cats: [] });
+    throw new Error(String(path));
+  });
+  const result = await detectNativeMembers('journey-starting', false);
+  expect(result.readiness).toEqual({ state: 'starting', action: 'retry' });
+  expect(result.partialFailures).toEqual(['plugin:fixture/slow']);
+  expect(result.detectedRuntimes).toHaveLength(1);
+  expect(result.roleSlots.length).toBeGreaterThan(0);
+  expect(result.roleSlots.every((slot) => slot.runtime?.id === candidate.id)).toBe(true);
+  expect(result.roleSlots.some((slot) => slot.selected)).toBe(true);
 });
 
 it('keeps readiness distinct from a successful empty probe and skips context IO on failure', async () => {
@@ -695,10 +723,12 @@ it('recommends the usable native carrier and retains explicit authenticated choi
     form: { carrier: 'sdk', configurationSource: 'managed_account', accountRef: 'gateway' },
     selectable: true,
   });
-  const native = await readQuickStartRoleModels(JSON.stringify({
-    slot: { ...slot, initialModelIndex: 0 },
-    runtime: { ...runtime, requiresExplicitModel: true, configuredModel: 'ready', models: ['other', 'ready'] },
-  }));
+  const native = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: { ...slot, initialModelIndex: 0 },
+      runtime: { ...runtime, requiresExplicitModel: true, configuredModel: 'ready', models: ['other', 'ready'] },
+    }),
+  );
   expect(native.slot).toMatchObject({ form: { carrier: 'cli', defaultModel: 'ready' }, selectable: true });
 });
 
@@ -1575,7 +1605,6 @@ it('distributes native and required account models and preserves a manual model 
   ]);
 });
 
-
 it('skips slow agent runtime probing on readMemberSettings when includeRuntimeDetection is false', async () => {
   const baseFetch = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
@@ -1594,7 +1623,6 @@ it('skips slow agent runtime probing on readMemberSettings when includeRuntimeDe
   expect(meta.runtimes.some((runtime) => runtime.id.startsWith('plugin:'))).toBe(false);
   expect(vi.mocked(apiFetch)).not.toHaveBeenCalledWith('/api/agent-access/v1/detect', expect.anything());
 });
-
 
 it('requests lightweight membersRead on members:list and coalesces plugin operation bursts', async () => {
   const { readFileSync } = await import('node:fs');
