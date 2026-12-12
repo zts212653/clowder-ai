@@ -510,6 +510,47 @@ async function verifyDesktopOwnership(t, repacked) {
 test('a compatible trusted DSH adapter owns Desktop onboarding across disable and enable', (t) =>
   verifyDesktopOwnership(t, false));
 
+test('default Desktop preparation uses the current trusted source without a stale selection receipt', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = owner;
+  });
+  const source = { command: 'desktop-dsh.cmd', cwd: 'project', nativeHome: 'home', nativeCwd: 'home/profiles/desktop' };
+  let calls = 0;
+  registerDshSetupRoutes(app, {
+    readDshAdapterDesktop: async () => ({ installed: true, dshDesktop: true, command: source.command }),
+    resolveDesktopLaunch: async () => source,
+    prepareDesktop: async (desktop, revision, provider, model, home) => {
+      calls += 1;
+      assert.deepEqual([desktop, revision, provider, model, home], [source, undefined, undefined, undefined, undefined]);
+      return {
+        id: 'first-run',
+        provider: 'desktop',
+        model: 'recommended',
+        launch: { command: source.command, args: ['--profile', 'acp'], env: { DSH_HOME: 'managed' } },
+      };
+    },
+    audit: async () => {},
+  });
+  const prepare = (payload) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/cats/dsh-setup/prepare',
+      remoteAddress: '127.0.0.1',
+      headers: { host: 'localhost:3004' },
+      payload,
+    });
+  const defaultRequest = { runtimeId: dshDesktopAdapterRef, useCurrentDesktop: true };
+  assert.equal((await prepare({ ...defaultRequest, runtimeId: 'custom' })).statusCode, 400);
+  assert.equal((await prepare({ ...defaultRequest, memberId: 'other' })).statusCode, 400);
+  const response = await prepare(defaultRequest);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().model, 'recommended');
+  assert.equal(calls, 1);
+});
+
 test('a local DSH archive cannot claim the official Desktop discovery entry', (t) => verifyDesktopOwnership(t, true));
 
 test('selected stable detection keeps the external candidate shape and rejects a replaced generation', async (t) => {

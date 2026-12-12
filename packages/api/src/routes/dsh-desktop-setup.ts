@@ -128,13 +128,16 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
 /** Persist only the selected route and source references; credentials remain owned by Desktop. */
 export async function prepareDshDesktopSetup(
   source: DshDesktopSource,
-  revision: string,
-  provider: string,
-  model: string,
+  revision: string | undefined,
+  provider?: string,
+  model?: string,
   existingHome?: string,
 ) {
   const current = await readDshDesktopSetup(source);
-  if (current.state.revision !== revision) throw Error('dsh_setup_changed');
+  if (revision !== undefined && current.state.revision !== revision) throw Error('dsh_setup_changed');
+  provider ??= current.view.provider;
+  model ??= current.view.model;
+  if (!provider || !model) throw Error('dsh_setup_credential_missing');
   const route = current.state.providers.find((route) => route.id === provider);
   if (!route || !route.models.some((item) => item.id === model)) throw Error('dsh_selection_invalid');
   if (route.credential === 'missing') throw Error('dsh_setup_credential_missing');
