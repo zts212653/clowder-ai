@@ -3,7 +3,7 @@ import type { AppendMessageInput, MessageAppendListener, StoredMessage } from '.
 import { canonicalizeAppendMessageInput, DEFAULT_THREAD_ID, generateSortableId } from '../ports/MessageStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import { withOwnerUncertaintyIndex as withUncertaintyIndex } from './owner-uncertainty-lua.js';
-import { serializeExtra } from './redis-message-parsers.js';
+import { serializeExtra, serializeMessageContentBlocks } from './redis-message-parsers.js';
 import { withUserMentionIndex } from './user-mention-index-lua.js';
 
 function withOwnerUncertaintyIndex(script: string, hashKey: number, indexExpression: string): string {
@@ -100,7 +100,9 @@ function serializeMessage(
     ...(message.lifecycle ? { lifecycle: JSON.stringify(message.lifecycle) } : {}),
     mentions: JSON.stringify(message.mentions),
     timestamp: String(message.timestamp),
-    ...(message.contentBlocks !== undefined ? { contentBlocks: JSON.stringify(message.contentBlocks) } : {}),
+    ...(message.contentBlocks !== undefined
+      ? { contentBlocks: serializeMessageContentBlocks(message.contentBlocks) }
+      : {}),
     ...(message.toolEvents !== undefined ? { toolEvents: JSON.stringify(message.toolEvents) } : {}),
     ...(message.metadata ? { metadata: JSON.stringify(message.metadata) } : {}),
     ...(hasHostExtra ? { extra: serializeExtra(hostExtra) } : {}),

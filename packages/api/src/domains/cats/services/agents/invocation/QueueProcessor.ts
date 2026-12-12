@@ -1318,11 +1318,10 @@ export class QueueProcessor {
       // attachments): a quote-only comment keeps its words in contentBlocks and
       // leaves Queue text empty. A body that is still empty reaches no carrier;
       // its source goes back to the Queue for a fresh turn to project.
-      const appendBody = appendContextAttachmentsToPrompt(
-        claimed.payload.content,
-        sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []),
-      );
-      if (!appendBody.trim() && imagePaths.length === 0) {
+      const blocks = sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []);
+      const appendBody = appendContextAttachmentsToPrompt(claimed.payload.content, blocks);
+      // Live Append has no file channel. Leave the original input for a complete fresh turn.
+      if (blocks.some((block) => block.type === 'file') || (!appendBody.trim() && imagePaths.length === 0)) {
         await queue.restoreClaimedEntries(input.threadId, [input.entryId]);
         return { outcome: 'rejected', reason: 'append_unavailable' };
       }

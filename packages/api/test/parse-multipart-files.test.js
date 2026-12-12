@@ -56,6 +56,56 @@ describe('parseMultipart with mixed image + file attachments', () => {
     assert.equal(result.contentBlocks[2].fileSize, 'fake-pdf'.length);
   });
 
+  it('carries a bounded UTF-8 text upload through message replay without reopening its URL', async () => {
+    const { parseMultipart } = await import('../dist/routes/parse-multipart.js');
+    const { projectTextUploads } = await import(
+      '../dist/domains/cats/services/agents/routing/context-attachment-prompt.js'
+    );
+    const { safeParseContentBlocks, safeParseDraftContentBlocks, serializeMessageContentBlocks } = await import(
+      '../dist/domains/cats/services/stores/redis/redis-message-parsers.js'
+    );
+    const { MessageContentsSchema } = await import('@cat-cafe/shared');
+    const text = '原文\n"quoted"';
+    const files = [
+      ['readme.txt', Buffer.from(text)],
+      ['binary.txt', Buffer.from([0xff])],
+      ['nul.txt', Buffer.from('a\0b')],
+      ['wrong.md', Buffer.from('wrong extension')],
+      ['large.txt', Buffer.alloc(16 * 1024, 'x')],
+    ];
+    const parts = [
+      { type: 'field', fieldname: 'content', value: 'read it' },
+      ...files.map(([filename, buffer]) => ({
+        type: 'file',
+        fieldname: 'images',
+        filename,
+        mimetype: 'text/plain',
+        toBuffer: async () => buffer,
+      })),
+    ];
+    const result = await parseMultipart({ parts: () => createAsyncIterator(parts) }, uploadDir);
+    assert.equal(result.content, 'read it');
+    const stored = serializeMessageContentBlocks(result.contentBlocks);
+    const raw = JSON.parse(stored);
+    assert.equal(raw[1].inlineText, text);
+    assert.ok(raw.slice(2).every((file) => file.inlineText === undefined));
+    assert.equal(projectTextUploads(MessageContentsSchema.parse(raw)).text, '');
+    assert.equal(projectTextUploads(safeParseDraftContentBlocks(stored)).text, '');
+    const replay = safeParseContentBlocks(stored);
+    assert.equal(JSON.stringify(result.contentBlocks), JSON.stringify(replay));
+    assert.equal(JSON.stringify(replay).includes('inlineText'), false);
+    assert.equal(projectTextUploads(result.contentBlocks).text, projectTextUploads(replay).text);
+    const projected = projectTextUploads(replay);
+    assert.deepEqual(projected.blocks, [replay[0], ...replay.slice(2)]);
+    assert.ok(projected.text.includes(JSON.stringify({ fileName: 'readme.txt', content: text })));
+    assert.ok(!projected.text.includes('/uploads/'));
+    assert.equal(replay[1].type, 'file');
+    for (const change of [{ inlineText: undefined }, { fileSize: 1 }, { mimeType: 'application/pdf' }]) {
+      const invalid = safeParseContentBlocks(JSON.stringify([{ ...raw[1], ...change }]));
+      assert.deepEqual(projectTextUploads(invalid), { blocks: invalid, text: '' });
+    }
+  });
+
   it('rejects unsupported non-image MIME types', async () => {
     const { parseMultipart } = await import('../dist/routes/parse-multipart.js');
 

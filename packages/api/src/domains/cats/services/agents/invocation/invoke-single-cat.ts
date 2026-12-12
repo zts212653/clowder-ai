@@ -12,6 +12,7 @@ import {
   codexV2OAuthRoleRef,
   kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
+  officialAgentBindings,
   openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
@@ -346,6 +347,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { projectTextUploads } from '../routing/context-attachment-prompt.js';
 import { HostProviderLaunchRejected } from '../session-contract/types.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
@@ -3504,6 +3506,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // (independent of injectSystemPrompt). Staging content goes to runtime
     // prompt path, NOT compiled native L0 (砚砚 PR #2221 R1 P2 boundary).
     const stagingPrepend = isScopedMember ? '' : buildStagingPrepend(catId);
+    const adapter = officialAgentBindings.metadata(frozenExecutionBinding.implementation?.key);
+    const uploads =
+      !isScopedMember && adapter && !adapter.remoteHttp
+        ? projectTextUploads(params.contentBlocks)
+        : { blocks: params.contentBlocks, text: '' };
     let promptWithInvocationAdditions = '';
     let effectivePrompt = '';
     let projectionDeltaSize: 'small' | 'large' | undefined;
@@ -3526,6 +3533,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // F070-P2: missionPrefix (dispatch context) is prepended for external projects.
       const composedPrompt = [
         prompt,
+        uploads.text,
         firstReplyNamingInstruction,
         ...invocationPromptAdditions,
         ...presentationSegments,
@@ -3947,7 +3955,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         : {}),
       ...(workingDirectory ? { workingDirectory } : {}),
-      ...(params.contentBlocks ? { contentBlocks: params.contentBlocks } : {}),
+      ...(uploads.blocks?.length ? { contentBlocks: uploads.blocks } : {}),
       ...(params.uploadDir ? { uploadDir: params.uploadDir } : {}),
       ...(deps.resolveTrustedImagePath ? { resolveTrustedImagePath: deps.resolveTrustedImagePath } : {}),
       ...(signal ? { signal } : {}),

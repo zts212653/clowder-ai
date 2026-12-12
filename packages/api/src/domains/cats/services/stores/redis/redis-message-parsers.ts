@@ -1,4 +1,5 @@
 import { isTargetResponseRecord } from '@cat-cafe/shared';
+import { INLINE_TEXT_UPLOAD_BYTES, uploadedText } from '../../../../../utils/file-storage.js';
 /**
  * Redis message field parsers — 从 RedisMessageStore 拆出的纯函数
  *
@@ -113,11 +114,39 @@ export function safeParseToolEvents(raw: string | undefined): readonly StoredToo
   }
 }
 
+export function serializeMessageContentBlocks(blocks: readonly MessageContent[]): string {
+  return JSON.stringify(
+    blocks.map((block) =>
+      block.type === 'file' && uploadedText in block ? { ...block, inlineText: block[uploadedText] } : block,
+    ),
+  );
+}
+
 export function safeParseContentBlocks(raw: string | undefined): readonly MessageContent[] | undefined {
   if (!raw) return undefined;
   try {
-    const result = MessageContentsSchema.safeParse(JSON.parse(raw));
-    return result.success ? (result.data as MessageContent[]) : undefined;
+    const stored: { inlineText?: unknown }[] = JSON.parse(raw);
+    const result = MessageContentsSchema.safeParse(stored);
+    if (!result.success) return undefined;
+    // Keep the public message and draft schemas closed to client-provided file text.
+    const blocks = result.data as MessageContent[];
+    if (!raw.includes('"inlineText"')) return blocks;
+    let remaining = INLINE_TEXT_UPLOAD_BYTES;
+    return blocks.map((block, index) => {
+      if (block.type !== 'file' || block.mimeType !== 'text/plain' || !block.fileName.toLowerCase().endsWith('.txt'))
+        return block;
+      const text = stored[index]?.inlineText;
+      if (
+        typeof text !== 'string' ||
+        !text ||
+        text.includes('\0') ||
+        block.fileSize > remaining ||
+        Buffer.byteLength(text) !== block.fileSize
+      )
+        return block;
+      remaining -= block.fileSize;
+      return { ...block, [uploadedText]: text };
+    });
   } catch {
     return undefined;
   }
