@@ -598,9 +598,11 @@ async function flushResult(
     },
   };
 
-  // Post aggregated result to thread (with source for persistence)
+  // Post aggregated result to thread (with source for persistence).
+  // Use system sender identity so PublishingMessageStore projects actor={kind:'system', id:'multi-mention-result'}
+  // on the unified message.publish stream instead of misattributing the Host summary as a user message.
   const stored = await messageStore.append({
-    from: { kind: 'external', connectorId: 'multi-mention-result' },
+    from: { kind: 'system', service: 'multi-mention-result' },
     userId,
     content,
     mentions: [],
