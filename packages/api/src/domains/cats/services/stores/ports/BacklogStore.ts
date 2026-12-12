@@ -209,8 +209,9 @@ export class BacklogStore implements IBacklogStore {
     if (unchanged) return existing;
 
     const now = Date.now();
+    const { dependencies: _previousDependencies, ...existingWithoutDependencies } = existing;
     const updated: BacklogItem = {
-      ...existing,
+      ...existingWithoutDependencies,
       title: input.title,
       summary: input.summary,
       priority: input.priority,

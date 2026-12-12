@@ -401,6 +401,8 @@ export class RedisBacklogStore implements IBacklogStore {
       tags: [...input.tags],
       status: input.initialStatus ?? 'open',
       createdBy: input.createdBy,
+      ...(input.dependencies ? { dependencies: input.dependencies } : {}),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
       createdAt: now,
       updatedAt: now,
       audit: [
@@ -478,8 +480,9 @@ export class RedisBacklogStore implements IBacklogStore {
     if (unchanged) return existing;
 
     const now = Date.now();
+    const { dependencies: _previousDependencies, ...existingWithoutDependencies } = existing;
     const updated: BacklogItem = {
-      ...existing,
+      ...existingWithoutDependencies,
       title: input.title,
       summary: input.summary,
       priority: input.priority,
@@ -913,6 +916,9 @@ export class RedisBacklogStore implements IBacklogStore {
     const key = BacklogKeys.detail(item.id);
     const pipeline = this.redis.multi();
     pipeline.hset(key, this.serializeItem(item));
+    if (!item.dependencies) {
+      pipeline.hdel(key, 'dependencies');
+    }
     if (this.ttlSeconds !== null) {
       pipeline.expire(key, this.ttlSeconds);
       pipeline.expire(BacklogKeys.userList(item.userId), this.ttlSeconds);
@@ -935,6 +941,7 @@ export class RedisBacklogStore implements IBacklogStore {
       updatedAt: String(item.updatedAt),
     };
     if (item.suggestion) result.suggestion = JSON.stringify(item.suggestion);
+    if (item.dependencies) result.dependencies = JSON.stringify(item.dependencies);
     if (item.lease) result.lease = JSON.stringify(item.lease);
     if (item.approvedAt) result.approvedAt = String(item.approvedAt);
     if (item.dispatchedAt) result.dispatchedAt = String(item.dispatchedAt);
@@ -950,6 +957,9 @@ export class RedisBacklogStore implements IBacklogStore {
   private hydrateItem(data: Record<string, string>): BacklogItem {
     const suggestion = data.suggestion
       ? this.parseJson(data.suggestion, null as BacklogItem['suggestion'] | null)
+      : null;
+    const dependencies = data.dependencies
+      ? this.parseJson(data.dependencies, null as BacklogItem['dependencies'] | null)
       : null;
     const lease = data.lease ? this.parseJson(data.lease, null as BacklogLease | null) : null;
     const approvedAt = data.approvedAt ? Number.parseInt(data.approvedAt, 10) : null;
@@ -967,6 +977,7 @@ export class RedisBacklogStore implements IBacklogStore {
       updatedAt: Number.parseInt(data.updatedAt ?? '0', 10),
       audit: this.parseJson(data.audit, []),
       ...(suggestion ? { suggestion } : {}),
+      ...(dependencies ? { dependencies } : {}),
       ...(lease ? { lease } : {}),
       ...(data.dispatchedThreadId ? { dispatchedThreadId: data.dispatchedThreadId } : {}),
       ...(data.dispatchedThreadPhase ? { dispatchedThreadPhase: data.dispatchedThreadPhase as ThreadPhase } : {}),
