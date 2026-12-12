@@ -50,6 +50,7 @@ function bindSetup() {
       m.catIds = catIds;
       if (!m.cat || !catIds.includes(m.cat)) {
         const first = cats(m)[0];
+        if (first && !m.cat) popLoadDefaults('chat.modal');
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
         m.sel = null;

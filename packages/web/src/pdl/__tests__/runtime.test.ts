@@ -3952,6 +3952,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(document.querySelector('.app > .app-topbar')).toBeNull();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
       expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelectorAll('#main [data-act="wsReopen"]:not(.rt-handle)')).toHaveLength(0);
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
       expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
 
@@ -11200,6 +11201,10 @@ describe('Agent Access detection readiness', () => {
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       const probe = w.document.querySelector('[data-note="native-probe"]');
+      const clients = probe?.querySelectorAll('ul[data-note="native-probe-status"] > li[data-note="native-client"]');
+      expect(clients).toHaveLength(2);
+      expect(clients?.[0]?.textContent).toContain('Local Agent');
+      expect(clients?.[1]?.textContent).toContain('Unknown');
       expect(probe?.textContent).toContain('sample-cli');
       expect(probe?.textContent).toContain('PATH');
       expect(probe?.textContent).toContain('探测失败');
@@ -13890,6 +13895,42 @@ describe('first-run detection and local session import feedback', () => {
       expect(w.document.body.textContent).toContain('暂无可用成员');
       expect(w.document.body.textContent).toContain('去组建猫猫小队');
       expect(w.document.body.textContent).toContain('加一只猫');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('accepts asynchronous import defaults on Escape but still protects a typed name', async () => {
+    const { dom, w, ui } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      const escape = () => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.eval('A.importOpen()');
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      escape();
+      expect(ui.modal).toBeNull();
+      const loading = w.eval('A.importOpen()');
+      const title = w.document.getElementById('im-title') as HTMLInputElement;
+      title.value = 'Keep this name';
+      title.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await loading;
+      escape();
+      expect(ui.modal).not.toBeNull();
+      expect(w.document.querySelector('[data-pop="confirm"]')).not.toBeNull();
     } finally {
       dom.window.close();
     }

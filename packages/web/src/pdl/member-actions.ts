@@ -39,7 +39,7 @@ import {
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
 import { readAgentAccessDetection } from '@/components/settings/members/agent-access-discovery';
-import { DSH_SETUP_TIMEOUT_MS } from '@/components/settings/members/dsh-setup-client';
+import { dshSetupRequest, type PreparedDshConnection } from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -267,24 +267,18 @@ export async function saveMemberStrategy(catId: string, form: StrategyFormState)
 }
 
 export async function runMemberProviderSetup(op: string, body: string) {
-  const response = await apiFetch(
-    `/api/cats/dsh-setup/${op}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
-    op === 'inspect' || op === 'prepare' ? { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS } : undefined,
-  );
-  const receipt = await response.json();
-  if (!response.ok) throw Object.assign(new Error(receipt.error), { profiles: receipt.profiles });
-  return op === 'prepare'
-    ? {
-        ...receipt,
-        launch: {
-          acpCommand: receipt.command,
-          acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
-          defaultModel: '',
-          cliEffort: '',
-        },
-      }
-    : receipt;
+  if (op === 'inspect' || op === 'test') return dshSetupRequest(op, body);
+  if (op !== 'prepare') throw new Error('dsh_setup_unavailable');
+  const receipt = await dshSetupRequest<PreparedDshConnection>(op, body);
+  return {
+    ...receipt,
+    launch: {
+      acpCommand: receipt.command,
+      acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
+      defaultModel: '',
+      cliEffort: '',
+    },
+  };
 }
 
 /**

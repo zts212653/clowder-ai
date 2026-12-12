@@ -2251,7 +2251,7 @@ function bindMembers() {
       }
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
-      if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') {
+      if (S.nativeSetup.creating) {
         S.popOn.nativeSetup = true;
         return;
       }
@@ -2379,6 +2379,8 @@ function bindMembers() {
             if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
             return chatDataRender();
           }
+          // The Host has answered. Model catalogs can still take seconds, so paint the confirmed count first.
+          if (!setup.rows.length && setup.readiness?.state === 'ready') chatDataRender();
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
@@ -2593,7 +2595,9 @@ function bindMembers() {
     const rows = g.rows.map(function (row, index) {
       const p = row.slot;
       const form = p.form;
-      const caps = row.capabilities;
+      const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
+      const caps = switching ? undefined : row.capabilities;
+      const modelInput = switching ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
       const selectable = p.selectable && !existingId && !p.identityConflict;
       // A row is locked only while its own POST is in flight, or after that POST returned 200.
@@ -2664,13 +2668,13 @@ function bindMembers() {
         form,
         handle: form.mentionPatterns,
         runtimeOptions,
-        modelInput: row.modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
-        modelValue: row.modelInput ?? form.defaultModel,
+        modelInput: modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelValue: modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
         effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],
         effortManaged,
-        effortDisplay: caps ? followEffort : unavailable,
+        effortDisplay: switching ? '' : caps ? followEffort : unavailable,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
@@ -2718,12 +2722,13 @@ function bindMembers() {
     const selected = rows.filter((row) => row.selected && !row.existingId);
     const guide = S.nativeSetupFrom === 'guide';
     const hasCreated = g.rows.some((row) => row.created);
+    const initialScan = g.detecting && !rows.length && !(g.readiness?.state === 'ready' && detectedRuntimes.length);
     return {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
-      showDetectionSummary: (!g.detecting || !!rows.length) && (!g.readiness || g.readiness.state === 'ready'),
-      initialScan: g.detecting && !rows.length,
+      showDetectionSummary: !initialScan && (!g.readiness || g.readiness.state === 'ready'),
+      initialScan,
       noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
@@ -2979,7 +2984,7 @@ function bindMembers() {
   }
 
   A.nativeSetupSkip = function () {
-    if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') return;
+    if (S.nativeSetup.creating) return;
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
     const from = S.nativeSetupFrom;

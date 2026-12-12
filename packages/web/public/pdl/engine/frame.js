@@ -282,6 +282,11 @@ treeMatch('[data-focus]', scrimSync, true);
    - 其余弹窗里的表单：打开时记下各字段的值（POP_SNAP），离开时比较；提交（submit）后重新记。搜索框里是查询，不算改动。 */
 const POP_SNAP = {};
 function popVals(host) { return Array.prototype.filter.call(host.querySelectorAll('form input, form textarea, form select'), function (el) { return !el.closest('.search'); }).map(function (el) { return el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value; }).join('\u0001'); }
+/* 异步初值在下一帧才出现时，只为仍未编辑的弹窗重新记录初值。 */
+function popLoadDefaults(k) {
+  const host = document.querySelector('.pop-host[data-pop="' + k + '"]');
+  if (host && !leaveDirty(host)) delete POP_SNAP[k];
+}
 function popSnap() {
   const live = {}; let focused = false;
   document.querySelectorAll(POP_SEL).forEach(function (host) { const k = host.dataset.pop; live[k] = 1; if (!(k in POP_SNAP)) { POP_SNAP[k] = popVals(host); focused = popFocus(host) || focused; } });

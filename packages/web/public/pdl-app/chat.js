@@ -892,10 +892,14 @@ window.clowderChat = {
     };
     VM.chatHeader = function () {
       const held = {};
+      const layout = pdlLayout();
+      const shellToggle =
+        (layout.panelToggles === 'integrated' || layout.shellHeader === 'panels.topbar') && VM.panelToggles().shown;
       return chatThreadHeader({
         ...chatRead('chatHeader'),
         editing: !!S.renaming,
         panelOpen: !!S.panel,
+        showWorkbenchButton: !S.panel && !shellToggle,
         get tasksOpen() {
           if (!('tasksOpen' in held)) {
             const source = projectData('workbench');

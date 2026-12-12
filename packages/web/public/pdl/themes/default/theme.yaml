@@ -203,6 +203,7 @@ pdl:
                       when: $.retrying
                     - type: box
                       variant: inline
+                      tag: ul
                       note: native-probe-status
                       blocks:
                         - type: each
@@ -210,6 +211,7 @@ pdl:
                           blocks:
                             - type: box
                               variant: inline
+                              tag: li
                               note: native-client
                               blocks:
                                 - type: text
@@ -14647,7 +14649,7 @@ pdl:
               icon: panel
               label: 工作台
               act: wsReopen
-              when: "!$.panelOpen"
+              when: $.showWorkbenchButton
     memory.matters:
       vm: memoryMatters
       error: t:memoryOwners.matter.readError

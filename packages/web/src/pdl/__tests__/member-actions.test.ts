@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialState, type StrategyFormState } from '@/components/hub-cat-editor.model';
+import { dshSetupRequest } from '@/components/settings/members/dsh-setup-client';
 import { refreshCatsNow, saveCatOrder } from '@/hooks/useCatData';
 import { primeCoCreatorConfigCache } from '@/hooks/useCoCreatorConfig';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import {
   createNativeMember,
   detectNativeMembers,
@@ -370,6 +372,56 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
     message: 'dsh_setup_profile_required',
     profiles: ['work'],
   });
+});
+
+it('waits for automatic Desktop preparation before a connection test and releases the next request on failure', async () => {
+  const preparing = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch)
+    .mockReturnValueOnce(preparing.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'dsh_setup_changed' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ revision: 'next' }));
+  const automatic = dshSetupRequest('prepare', { runtimeId: 'dsh', useCurrentDesktop: true });
+  const testing = runMemberProviderSetup('test', '{"id":"receipt"}');
+  const read = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+  await Promise.resolve();
+  const whilePreparing = vi.mocked(apiFetch).mock.calls.length;
+  preparing.resolve(Response.json({ id: 'saved' }));
+  await expect(automatic).resolves.toEqual({ id: 'saved' });
+  await expect(testing).rejects.toThrow('dsh_setup_changed');
+  await expect(read).resolves.toEqual({ revision: 'next' });
+  expect(whilePreparing).toBe(1);
+  expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([
+    '/api/cats/dsh-setup/prepare',
+    '/api/cats/dsh-setup/test',
+    '/api/cats/dsh-setup/inspect',
+  ]);
+});
+
+it('isolates queued Desktop writes and shared inspections when the active session changes', async () => {
+  const firstRead = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch)
+    .mockReturnValueOnce(firstRead.promise)
+    .mockResolvedValueOnce(Response.json({ revision: 'current' }));
+  observeApiSessionOwner('first');
+  try {
+    const first = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+    await Promise.resolve();
+    const queued = dshSetupRequest('prepare', { runtimeId: 'dsh', useCurrentDesktop: true });
+    observeApiSessionOwner('second');
+    const current = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+    firstRead.resolve(Response.json({ revision: 'previous' }));
+    const [read, write, next] = await Promise.allSettled([first, queued, current]);
+    expect(read).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    expect(write).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    expect(next).toEqual({ status: 'fulfilled', value: { revision: 'current' } });
+    expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([
+      '/api/cats/dsh-setup/inspect',
+      '/api/cats/dsh-setup/inspect',
+    ]);
+    expect(vi.mocked(apiFetch).mock.calls[1][2]?.sessionIdentity).toBe(apiSessionIdentity.getSnapshot());
+  } finally {
+    observeApiSessionOwner(null);
+  }
 });
 
 it('reuses a single ready client and sends each model lookup and new member to its selected carrier', async () => {
