@@ -392,41 +392,31 @@ async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   journal: Journal,
   entries: readonly OfficialPluginCatalogEntry[],
+  promotions: ReadonlyMap<string, PluginInventorySnapshot>,
   activateAsPrepared = false,
 ) {
   let migrationFailed = false;
   const entryIds = new Set(entries.map(({ pluginId }) => pluginId));
-  for (const entry of entries) {
+  const newDefaults = new Set<string>();
+  const concurrency = options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY;
+  await forEachWithConcurrency(entries, concurrency, async (entry) => {
     options.signal?.throwIfAborted();
-    if (entry.distribution !== 'bundled') throw new Error('Initial distribution defaults require bundled archives');
-    if (options.bundledLocalArchiveMigrations?.has(entry.pluginId) && options.replaceBundledLocalArchive) {
-      const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
-      const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
-      const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
-      if (isBundledArchivePromotion(entry, installed)) {
+    const promotion = promotions.get(entry.pluginId);
+    if (promotion && options.replaceBundledLocalArchive) {
+      await options.replaceBundledLocalArchive(entry, promotion).catch((error: unknown) => {
         options.signal?.throwIfAborted();
-        await options.replaceBundledLocalArchive(entry, inventory).catch((error: unknown) => {
-          options.signal?.throwIfAborted();
-          migrationFailed = true;
-          // A previous install must not complete a failed migration or erase its retry receipt.
-          entryIds.delete(entry.pluginId);
-          options.progress?.failed(entry.pluginId, 'install-failed');
-          options.onFailure(entry.pluginId, error);
-        });
-        if (!entryIds.has(entry.pluginId)) continue;
-      }
+        migrationFailed = true;
+        // A previous install must not complete a failed migration or erase its retry receipt.
+        entryIds.delete(entry.pluginId);
+        options.progress?.failed(entry.pluginId, 'install-failed');
+        options.onFailure(entry.pluginId, error);
+      });
     }
+    if (!entryIds.has(entry.pluginId)) return;
     const pending = journal.plugins.find((p) => p.pluginId === entry.pluginId);
     if (!pending && !(await options.inventory.read.instances.list(entry.pluginId)).length) {
-      journal.plugins.push({
-        pluginId: entry.pluginId,
-        catalogId: entry.catalogId,
-        version: entry.version,
-        packageDigest: entry.packageDigest,
-        enabled: true,
-        done: false,
-      });
-    } else if (!pending) {
+      newDefaults.add(entry.pluginId);
+    } else if (!pending || (pending.done && promotion)) {
       // An existing owner install or uninstall takes precedence over the bundled default.
       options.progress?.completed(entry.pluginId);
     } else if (!pending.done && !pending.instanceId && pending.packageDigest !== entry.packageDigest) {
@@ -435,8 +425,20 @@ async function prepareWithBundledDefaults(
       pending.version = entry.version;
       pending.packageDigest = entry.packageDigest;
     }
-  }
+  });
   options.signal?.throwIfAborted();
+  // Preserve catalog order regardless of the completion order of independent upgrades.
+  for (const entry of entries) {
+    if (!newDefaults.has(entry.pluginId)) continue;
+    journal.plugins.push({
+      pluginId: entry.pluginId,
+      catalogId: entry.catalogId,
+      version: entry.version,
+      packageDigest: entry.packageDigest,
+      enabled: true,
+      done: false,
+    });
+  }
   await saveJournal(options.statePath, journal);
   const bundled: InitialPluginPlan = {
     journal,
@@ -447,7 +449,7 @@ async function prepareWithBundledDefaults(
     let failed = migrationFailed;
     await forEachWithConcurrency(
       bundled.records.filter((record) => !record.done),
-      options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY,
+      concurrency,
       async (record) => {
         const individual = { ...bundled, records: [record] };
         if ((await installPending(options, individual)) || (await activateInstalled(options, individual)))
@@ -479,11 +481,25 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
   // archives have been inspected. Register their individual waits before that handoff.
   const completed = new Set(journal.plugins.filter(({ done }) => done).map(({ pluginId }) => pluginId));
   options.progress?.planned([...bundledIds].filter((pluginId) => !completed.has(pluginId)));
+  // A completed first-install receipt does not resume an old package selected for upgrade.
+  const promotions = new Map<string, PluginInventorySnapshot>();
+  const concurrency = options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY;
+  await forEachWithConcurrency(entries, concurrency, async (entry) => {
+    options.signal?.throwIfAborted();
+    if (entry.distribution !== 'bundled') throw new Error('Initial distribution defaults require bundled archives');
+    if (!options.bundledLocalArchiveMigrations?.has(entry.pluginId) || !options.replaceBundledLocalArchive) return;
+    const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
+    const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
+    const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
+    if (!isBundledArchivePromotion(entry, installed)) return;
+    promotions.set(entry.pluginId, inventory);
+    if (completed.has(entry.pluginId)) options.progress?.planned([entry.pluginId]);
+  });
   const prioritySet = options.priorityBundledIds?.size ? options.priorityBundledIds : undefined;
   const priorityEntries = prioritySet ? entries.filter((entry) => prioritySet.has(entry.pluginId)) : entries;
   const deferredEntries = prioritySet ? entries.filter((entry) => !prioritySet.has(entry.pluginId)) : [];
   const priority = priorityEntries.length
-    ? await prepareWithBundledDefaults(options, journal, priorityEntries)
+    ? await prepareWithBundledDefaults(options, journal, priorityEntries, promotions)
     : undefined;
   return {
     async activate() {
@@ -491,7 +507,7 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
       const priorityFailed = priority?.failed || activationFailed;
       options.onPriorityBundledSettled?.(priorityFailed ? 'failed' : 'ready');
       const deferred = deferredEntries.length
-        ? await prepareWithBundledDefaults(options, journal, deferredEntries, true)
+        ? await prepareWithBundledDefaults(options, journal, deferredEntries, promotions, true)
         : undefined;
       // A local repair reuses the journal and must not depend on the optional remote catalog.
       if (priorityFailed || deferred?.failed || options.progress?.retryIds?.some((id) => bundledIds.has(id))) return;

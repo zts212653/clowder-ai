@@ -619,6 +619,89 @@ for (const scenario of [
   });
 }
 
+for (const oldReceipt of [false, true]) {
+  test(`a ready bundled upgrade settles independently of a stalled upgrade (journal=${oldReceipt})`, async () => {
+    const f = await fixture();
+    const [slow, fast] = f.entries;
+    const releases = f.entries.map((entry, i) => ({
+      ...entry,
+      distribution: 'bundled',
+      packageName: `@clowder-ai/${entry.catalogId}`,
+      version: '0.2.0-alpha.1',
+      packageDigest: `sha512-${Buffer.alloc(64, 31 + i).toString('base64')}`,
+    }));
+    for (const prior of f.entries) {
+      await f.control.installPackage({
+        manifest: manifest({ pluginId: prior.pluginId, version: prior.version, signals: undefined }),
+        computedPackageDigest: prior.packageDigest,
+        expectedPackageDigest: prior.packageDigest,
+        packagePluginId: prior.pluginId,
+        provenance: { kind: 'local-archive', packageName: `@clowder-ai/${prior.catalogId}` },
+      });
+    }
+    if (oldReceipt) {
+      const plugins = f.entries.map((entry) => ({ ...entry, enabled: true, done: true }));
+      await writeFile(f.options.statePath, JSON.stringify({ schemaVersion: 1, plugins }));
+    }
+    const started = Promise.withResolvers();
+    const releaseSlow = Promise.withResolvers();
+    const options = {
+      ...f.options,
+      bundledDefaults: releases,
+      priorityBundledIds: new Set(['test.agent']),
+      bundledLocalArchiveMigrations: new Set(f.entries.map((entry) => entry.pluginId)),
+      async replaceBundledLocalArchive(entry, snapshot) {
+        if (entry.pluginId === slow.pluginId) {
+          await releaseSlow.promise;
+          if (oldReceipt) throw new Error('restart failed');
+        }
+        const [instance] = snapshot.instances;
+        await f.control.upgradePackage({
+          manifest: manifest({ pluginId: entry.pluginId, version: entry.version, signals: undefined }),
+          packagePluginId: entry.pluginId,
+          computedPackageDigest: entry.packageDigest,
+          expectedPackageDigest: entry.packageDigest,
+          pluginInstanceId: instance.pluginInstanceId,
+          expectedLifecycleRevision: instance.lifecycleRevision,
+          provenance: { kind: 'catalog', catalogId: entry.catalogId, packageName: entry.packageName },
+        });
+      },
+    };
+    const setup = createInitialPluginSetup({
+      signal: new AbortController().signal,
+      retryDelays: [],
+      onFailure: (error) => assert.fail(String(error)),
+      async run(progress) {
+        const prepared = await prepareInitialPluginInstallation({ ...options, progress });
+        started.resolve();
+        await prepared.activate();
+      },
+    });
+    setup.retry();
+    try {
+      await Promise.race([started.promise, setup.waitForActive()]);
+      assert.equal(setup.isPluginPending(fast.pluginId), true);
+      await setup.waitForPlugin(fast.pluginId, 2_000);
+      assert.equal(setup.isPluginPending(fast.pluginId), false);
+      assert.equal(setup.isPluginPending(slow.pluginId), true);
+    } finally {
+      releaseSlow.resolve();
+      await setup.waitForActive();
+    }
+    assert.equal(setup.isPluginPending(slow.pluginId), false);
+    assert.deepEqual(
+      setup.snapshot().failed,
+      oldReceipt ? [{ pluginId: slow.pluginId, reason: 'install-failed' }] : [],
+    );
+    assert.deepEqual(f.errors, oldReceipt ? [[slow.pluginId, 'Error: restart failed']] : []);
+    assert.equal((await f.inventory.read.instances.getCurrent(fast.pluginId)).packageDigest, releases[1].packageDigest);
+    assert.equal(
+      (await f.inventory.read.instances.getCurrent(slow.pluginId)).packageDigest,
+      oldReceipt ? slow.packageDigest : releases[0].packageDigest,
+    );
+  });
+}
+
 test('an old journal receipt outside the current selection never reactivates', async () => {
   const f = await fixture();
   const pluginId = 'official.agent-access';
