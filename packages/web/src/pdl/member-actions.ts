@@ -13,6 +13,7 @@ import { buildNativeCreationPayload } from '@/components/first-run-quest/native-
 import type { NativePartner } from '@/components/first-run-quest/native-onboarding';
 import {
   buildQuickStartTeam,
+  quickStartCarriers,
   type QuickStartRoleSlot,
   type QuickStartRuntime,
   type QuickStartServiceTier,
@@ -362,16 +363,12 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const { slot, runtime, model, customModel, carrier, accountRef } = input;
   const { initialModelIndex, ...savedSlot } = slot;
   const sameRuntime = slot.runtime?.id === runtime.id;
-  const declaredCarriers = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
-  const carriers = declaredCarriers?.length
-    ? declaredCarriers
-    : [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
-  const declaredCarrier =
-    [runtime.defaultCarrier, ...carriers, runtime.memberCarrier].find(
-      (value) => !!value && carriers.includes(value),
-    ) ?? carriers[0];
+  const { carriers, recommended } = quickStartCarriers(runtime);
   const currentCarrier = carrier ?? (sameRuntime ? slot.form.carrier : undefined);
-  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : declaredCarrier;
+  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : recommended;
+  const support = runtime.supportsNativeTool;
+  const nativeCarrierReady =
+    runtime.nativeReady && (typeof support === 'object' ? support[nextCarrier] : support) !== false;
   const accountChoices = runtime.accounts;
   const requestedAccount = accountRef ?? (sameRuntime ? slot.form.accountRef : '');
   const managed =
@@ -413,11 +410,14 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
   let initialModel: string | undefined;
   if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+    const reportedModel = managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel;
     if (requiresModel) {
-      initialModel = modelValues[initialModelIndex % modelValues.length];
+      initialModel =
+        initialModelIndex === 0 && reportedModel && modelValues.includes(reportedModel)
+          ? reportedModel
+          : modelValues[initialModelIndex % modelValues.length];
     } else if (initialModelIndex > 0 && modelValues.length > 1) {
-      const defaultModel =
-        (managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel) || modelValues[0];
+      const defaultModel = reportedModel || modelValues[0];
       const alternatives = modelValues.filter((value) => value !== defaultModel);
       if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
       initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
@@ -451,7 +451,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
       form,
       customModel: !!form.defaultModel && (customModel ?? (sameBinding && slot.customModel)),
       serviceTier,
-      selectable: runtime.selectable && !modelRequired,
+      selectable: runtime.selectable && (nativeCarrierReady || !!managed) && !modelRequired,
     },
     capabilities: {
       modelOptions,
@@ -468,7 +468,10 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),
       ],
-      defaultModelLabel: managed ? catalog?.defaultModelLabel : runtime.configuredModel || catalog?.defaultModelLabel,
+      defaultModelLabel: catalog?.defaultModelLabel || (!managed ? runtime.configuredModel : undefined),
+      defaultModelStatus:
+        catalog?.defaultModelStatus ??
+        (adapterRef && (!catalog || catalog.status === 'unavailable') ? 'unavailable' : undefined),
       defaultEffortLabel: managed
         ? catalog?.defaultEffortLabel
         : runtime.configuredEffort || catalog?.defaultEffortLabel,

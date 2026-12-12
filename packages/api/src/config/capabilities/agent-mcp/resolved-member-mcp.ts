@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
 import {
   SHARED_BROWSER_RESOLVER,
@@ -8,7 +9,13 @@ import {
 } from '../../../domains/browser/shared-browser-descriptor.js';
 import { resolveEnvReferences } from '../../../utils/env-references.js';
 import { findMonorepoRoot } from '../../../utils/monorepo-root.js';
-import { resolveBinaryRoot, resolvePencilCommand, resolveServersForCat } from '../capability-orchestrator.js';
+import {
+  resolveBinaryRoot,
+  resolveClientIdForCat,
+  resolveDiscoveredVariant,
+  resolvePencilCommand,
+  resolveServersForCat,
+} from '../capability-orchestrator.js';
 import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from '../invoke-capability-root.js';
 import { readInvocationMcpConfig } from '../invoke-mcp-config.js';
 import { resolveManagedMcpEntrypoint } from '../managed-mcp-config.js';
@@ -21,6 +28,8 @@ type CapturedMemberMcpServer = McpServerDescriptor & {
   readonly catCafe: boolean;
   readonly plugin: boolean;
   readonly legacyCodexDiscovery?: true;
+  readonly passiveCodexDiscovery?: true;
+  readonly memberNativeDiscovery?: true;
   readonly unavailable?: true;
 };
 
@@ -87,14 +96,25 @@ export async function resolveMemberMcp({
       configuredNames.push(
         ...config.capabilities.flatMap((cap) => (cap.type === 'mcp' ? [cap.id.replace(/:/g, '__')] : [])),
       );
-      const legacyNodeRepl = config.capabilities.find((cap) => cap.id === 'node_repl' && cap.type === 'mcp');
-      const legacyCodexDiscovery =
-        legacyNodeRepl?.source === 'external' &&
-        legacyNodeRepl.discoveredFrom === 'codex' &&
-        !legacyNodeRepl.mcpServerOverride &&
-        !legacyNodeRepl.allowCrossCarrier &&
-        !legacyNodeRepl.discoveredFromAliases?.length &&
-        !legacyNodeRepl.sourceVariants?.length;
+      const mcpCapabilities = new Map(
+        config.capabilities.filter((cap) => cap.type === 'mcp').map((cap) => [cap.id, cap]),
+      );
+      const clientId = resolveClientIdForCat(catId);
+      const nodeRepl = mcpCapabilities.get('node_repl');
+      const variants = nodeRepl?.sourceVariants ?? [];
+      const primaryVariant = variants[0];
+      const codexOnlyDiscovery =
+        nodeRepl?.source === 'external' &&
+        nodeRepl.discoveredFrom === 'codex' &&
+        !nodeRepl.mcpServerOverride &&
+        !nodeRepl.allowCrossCarrier &&
+        !nodeRepl.discoveredFromAliases?.length;
+      const legacyCodexDiscovery = codexOnlyDiscovery && variants.length === 0;
+      const passiveCodexDiscovery =
+        codexOnlyDiscovery &&
+        variants.length === 1 &&
+        primaryVariant?.discoveredFrom === nodeRepl.discoveredFrom &&
+        isDeepStrictEqual(primaryVariant.mcpServer, nodeRepl.mcpServer);
       for (const server of resolveServersForCat(config, catId, { accessScope })) {
         managedNames.push(server.name);
         if (!server.enabled) {
@@ -155,6 +175,9 @@ export async function resolveMemberMcp({
             });
         } else if (server.command) {
           const env = pluginMcpEnvironment(server, {});
+          const capability = server.capabilityId ? mcpCapabilities.get(server.capabilityId) : undefined;
+          const memberNativeDiscovery =
+            capability && !capability.mcpServerOverride && resolveDiscoveredVariant(capability, clientId);
           servers.push({
             ...server,
             command: resolveMcpCommand(server.command, workingDir, configSourceRoot),
@@ -163,7 +186,9 @@ export async function resolveMemberMcp({
             env,
             catCafe: false,
             plugin: server.source === 'plugin' && Boolean(env?.CLOWDER_PLUGIN_ACTION_TOKEN),
+            ...(memberNativeDiscovery ? { memberNativeDiscovery: true } : {}),
             ...(legacyCodexDiscovery && server.capabilityId === 'node_repl' ? { legacyCodexDiscovery: true } : {}),
+            ...(passiveCodexDiscovery && server.capabilityId === 'node_repl' ? { passiveCodexDiscovery: true } : {}),
           });
         }
       }

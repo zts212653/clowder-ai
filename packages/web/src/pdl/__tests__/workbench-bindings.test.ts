@@ -1039,9 +1039,9 @@ it('uses a connected file location matching the active conversation and resolves
     return original(path, input);
   });
   const { result } = renderHook(() => useWorkbenchBindings(data, workspace));
-  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project: '' });
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project: '', recommended: project });
   locations[0]!.connection = 'connected';
-  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project });
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project, recommended: project });
   await result.current.action('qsFileSource', { project: '/project/other', path: 'clowder-first-show-deadbeef.html' });
   await result.current.action('qsFileSource', { project, path: '../clowder-first-show-deadbeef.html' });
   await expect(
@@ -1056,4 +1056,20 @@ it('uses a connected file location matching the active conversation and resolves
     selectedRoot: project,
     path: 'clowder-first-show-deadbeef.html',
   });
+});
+
+it('checks the recommendation against the authorized catalog for a default conversation', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const project = 'G:\\Isolated Project';
+  const data = fixtureData();
+  data.threads = [{ ...data.threads[0]!, id: data.threadId, projectPath: 'default' }];
+  vi.mocked(apiFetch).mockImplementation((path, input) => {
+    if (path === '/api/projects/cwd') return Promise.resolve(response({ path: project }));
+    if (path === '/api/workspace/file-locations')
+      return Promise.resolve(response({ locations: [{ root: 'g:/isolated project', status: 'available', connection: 'connected' }] }));
+    return original(path, input);
+  });
+  const { result } = renderHook(() => useWorkbenchBindings(data, workspace));
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project, recommended: project });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/projects/pick-directory')).toBe(false);
 });

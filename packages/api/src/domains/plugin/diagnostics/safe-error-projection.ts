@@ -28,6 +28,8 @@ export interface SafeErrorProjection {
    * It names the denied API and the missing grant, which a bare `ERR_ACCESS_DENIED` loses.
    */
   readonly message?: string;
+  /** Closed-set Node filesystem grant associated with a permission denial. */
+  readonly permission?: 'FileSystemRead' | 'FileSystemWrite';
   /** System-call name, bounded and shape-checked. */
   readonly syscall?: string;
   /** Offending path, bounded. Only kept together with a recognized system code. */
@@ -146,7 +148,11 @@ function permissionMessage(error: object, code: string | number | undefined): st
  * Structured OS failure detail. Kept only for errors that already carry a recognized system
  * code, so a plugin-authored object cannot smuggle free text through these fields.
  */
-function systemDetail(error: object, code: string | number | undefined): {
+function systemDetail(
+  error: object,
+  code: string | number | undefined,
+): {
+  permission?: SafeErrorProjection['permission'];
   syscall?: string;
   path?: string;
   errno?: number;
@@ -155,9 +161,19 @@ function systemDetail(error: object, code: string | number | undefined): {
   const syscall = read(error, 'syscall');
   const path = read(error, 'path');
   const errno = read(error, 'errno');
+  const nodePermission = code === 'ERR_ACCESS_DENIED' ? read(error, 'permission') : undefined;
+  const permission =
+    nodePermission === 'FileSystemRead' || nodePermission === 'FileSystemWrite' ? nodePermission : undefined;
+  const resource = permission && permissionMessage(error, code) ? read(error, 'resource') : undefined;
+  const resourcePath =
+    typeof resource === 'string' && /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(resource) && !/[\r\n\0]/u.test(resource)
+      ? resource
+      : undefined;
+  const location = typeof path === 'string' && path.length > 0 ? path : resourcePath;
   return {
+    permission,
     syscall: typeof syscall === 'string' && SYSCALL.test(syscall) ? syscall : undefined,
-    path: typeof path === 'string' && path.length > 0 ? path.slice(0, MAX_PATH) : undefined,
+    path: location?.slice(0, MAX_PATH),
     errno: typeof errno === 'number' && Number.isSafeInteger(errno) ? errno : undefined,
   };
 }

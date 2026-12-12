@@ -73,6 +73,21 @@ pdl:
               title: t:home.guide
               actions:
                 - type: button
+                  icon:
+                    of: $.player.playing
+                    map:
+                      "true": pause
+                      "false": play
+                  label:
+                    of: $.player.playing
+                    map:
+                      "true": t:guide.pause
+                      "false": t:guide.resume
+                  act: rpPlay
+                  when:
+                    - $.player
+                    - "!$.player.ended"
+                - type: button
                   icon: refresh
                   label: t:guide.replay
                   act: guideReplay
@@ -406,6 +421,7 @@ pdl:
                       id: $.fieldIds.model
                       label: t:runtime.model
                       value: $.modelInput
+                      curValue: $.modelValue
                       placeholder: $.modelPlaceholder
                       listFrom: $.modelOptions
                       input: nativeModelInput
@@ -15966,6 +15982,10 @@ pdl:
                               succeeded: t:common.status.completed
                               running: t:memoryOwners.stateNote.approving
                               failed: t:chat.deliveryState.failed
+                              response_failed: t:delivery.response_failed
+                              response_stopped: t:delivery.response_stopped
+                              response_replied: t:delivery.response_replied
+                              response_empty: t:delivery.response_empty
                               unavailable: t:delivery.recovery.unavailable
                               unknown: t:wsTrace.event.result.
                               _: "@state"
@@ -15977,6 +15997,8 @@ pdl:
                                 of: "@state"
                                 map:
                                   failed: danger
+                                  response_failed: danger
+                                  response_replied: ok
                                   succeeded: ok
                                   read: ok
                                   unavailable: warn
@@ -17250,11 +17272,7 @@ pdl:
               items:
                 - type: button
                   primary: true
-                  label:
-                    of: $.browse.linking
-                    map:
-                      "true": t:wsFiles.addFolder
-                      _: t:composerPop.useFolder
+                  label: $.browse.useLabel
                   act: cafeUseFolder
                   disabled: $.browse.noPick
                   tip:
@@ -18205,12 +18223,44 @@ pdl:
                 - type: each
                   from: $.relay
                   blocks:
-                    - type: text
-                      variant: value
-                      text: "@label"
+                    - type: box
+                      variant: inline
+                      note: quick-start-relay-member
+                      blocks:
+                        - type: avatar
+                          lead: "@id"
+                          size: s
+                        - type: text
+                          variant: value
+                          text: "@name"
+            - type: box
+              variant: inline
+              note: quick-start-workspace
+              blocks:
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.workspace
                 - type: text
                   variant: value
-                  text: t:quickStart.showcase.preview
+                  text: $.workspacePath
+                  when: $.workspacePath
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.connected
+                  when: $.workspaceConnected
+                - type: button
+                  label: t:quickStart.showcase.useWorkspace
+                  act: qsSelectWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
+                  when: $.workspaceNeedsConnection
+                - type: button
+                  label: t:quickStart.showcase.browse
+                  act: qsBrowseWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
             - type: notice
               tone: warn
               text: $.error

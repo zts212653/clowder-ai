@@ -31,5 +31,7 @@ export function memberDisplayLine(input: MemberDisplayInput): string {
 }
 
 export function memberFullName(input: MemberDisplayInput): string {
-  return [input.breed, input.name, memberDisplayLine(input)].filter(Boolean).join(' · ');
+  return [input.breed === input.name ? undefined : input.breed, input.name, memberDisplayLine(input)]
+    .filter(Boolean)
+    .join(' · ');
 }

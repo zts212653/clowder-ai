@@ -41,6 +41,19 @@ it('never preselects an adapter requiring setup even when it is installed', () =
   expect(plan.roleSlots.every((slot) => !slot.selected)).toBe(true);
 });
 
+it('recommends an available native carrier when the declared preference is unavailable', () => {
+  const runtime = {
+    ...client,
+    defaultCarrier: 'sdk' as const,
+    supportedCarriers: ['sdk', 'cli'] as const,
+    supportsNativeTool: { sdk: false, cli: true },
+  };
+  const plan = buildQuickStartTeam([runtime], templates, [], [], 'journey');
+  expect(plan.roleSlots[0]?.form.carrier).toBe('cli');
+  expect(plan.roleSlots[0]?.selected).toBe(true);
+  expect(plan.detectedRuntimes[0]?.supportedCarriers).toEqual(['sdk', 'cli']);
+});
+
 it('treats every installed adapter without an explicit setup/login signal as native-ready', () => {
   // Standard adapters (OpenCode, OpenCode Run JSON, HTTP A2A, ...) report `installed: true` and no
   // `requiresSetup`; they must not need extra positive markers to appear in the first-run team.

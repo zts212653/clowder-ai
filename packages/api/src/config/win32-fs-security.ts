@@ -214,14 +214,34 @@ export async function getWin32LocalGroupSid(name: string, signal?: AbortSignal):
   const cacheKey = name.toLowerCase();
   const cached = cachedLocalGroupSids.get(cacheKey);
   if (cached) return cached;
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
-    "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.LocalAccounts\\Microsoft.PowerShell.LocalAccounts.psd1')",
-    `$group = Microsoft.PowerShell.LocalAccounts\Get-LocalGroup -Name ${escapePowerShellSingleQuotedLiteral(name)}`,
-    '[Console]::Out.Write($group.SID.Value)',
-  ].join('\n');
+  const script = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -TypeDefinition @"
+using System.Runtime.InteropServices;
+using System.Text;
+public static class ClowderLocalGroupLookup {
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+  public static extern bool LookupAccountName(
+    string systemName, string accountName, byte[] sid, ref uint sidSize,
+    StringBuilder domain, ref uint domainSize, out int use);
+}
+"@
+$machine = [Environment]::MachineName
+$name = ${escapePowerShellSingleQuotedLiteral(name)}
+$sid = [byte[]]::new(68)
+$domain = [Text.StringBuilder]::new(256)
+$sidSize = [uint32]$sid.Length
+$domainSize = [uint32]$domain.Capacity
+$use = 0
+$found = [ClowderLocalGroupLookup]::LookupAccountName(
+  $null, "$machine\$name", $sid, [ref]$sidSize, $domain, [ref]$domainSize, [ref]$use)
+# SidTypeAlias identifies local groups. Machine qualification excludes domain groups and similarly named users.
+if ($found -and $use -eq 4 -and $domain.ToString() -eq $machine) {
+  [Console]::Out.Write([Security.Principal.SecurityIdentifier]::new($sid, 0).Value)
+}
+`;
   const sid = await new Promise<string | null>((resolve) => {
     execFile(
       windowsPowerShellPath(),

@@ -23,6 +23,7 @@ function setup() {
     rejectSecond: false,
     rejectArchitect: false,
     followOnly: false,
+    defaultModelStatus: undefined,
     defaultServiceTier: undefined,
     defaultServiceTierLabel: undefined,
     fallbackRuntime: false,
@@ -122,6 +123,7 @@ function setup() {
             singleClientReuseMode: !scenario.extraRuntimes.length,
           };
         }
+        if (action === 'nativePrepare') return JSON.parse(args.value).form;
         if (action === 'nativeCreate') {
           const { id } = JSON.parse(args.value);
           if (scenario.rejectArchitect && id === 'architect') throw new Error('bad request (400)');
@@ -145,7 +147,8 @@ function setup() {
               form,
             },
             capabilities: {
-              defaultModelLabel: runtime.label + ' default',
+              defaultModelLabel: scenario.defaultModelStatus ? undefined : runtime.label + ' default',
+              defaultModelStatus: scenario.defaultModelStatus,
               defaultEffortLabel: 'auto',
               defaultServiceTier: scenario.defaultServiceTier,
               defaultServiceTierLabel: scenario.defaultServiceTierLabel,
@@ -215,6 +218,18 @@ test('allows typing a model when the only reported option is to follow the local
   assert.equal(view.items[0].modelOptions[0].label, 'One CLI default（跟随本机）');
   assert.equal(view.items[0].modelDisabled, false);
   assert.equal(view.createDisabled, false);
+});
+
+test('labels a tool-selected default separately from an unavailable catalog', async () => {
+  for (const status of ['unreported', 'unavailable']) {
+    const { A, VM, scenario } = setup();
+    scenario.defaultModelStatus = status;
+    await A.nativeDetect({ refresh: false });
+    const row = VM.nativeSetup().items[0];
+    assert.equal(row.modelPlaceholder, 'composerPop.memberModel.' + status);
+    assert.equal(row.modelOptions[0].v, '');
+    assert.equal(row.modelDisabled, false);
+  }
 });
 
 test('personality changes survive capability refresh when switching models', async () => {
@@ -530,4 +545,26 @@ test('a login-required client with a command gets inline guidance instead of a d
   const blocked = VM.nativeSetup().detectedRuntimes.find(({ id }) => id === 'no-auth');
   assert.equal(blocked.setupTarget, 'inline');
   assert.equal(blocked.setupLabel, '');
+});
+
+test('a client with an unready default carrier shows its setup hint and offers alternatives', async () => {
+  const { A, VM, scenario } = setup();
+  scenario.extraRuntimes = [
+    {
+      id: 'mixed-carriers',
+      label: 'Example',
+      selectable: true,
+      installed: true,
+      defaultCarrier: 'sdk',
+      supportsNativeTool: { sdk: false, cli: true },
+      setupHint: 'Select an account or use the local CLI.',
+    },
+  ];
+  await A.nativeDetect({ refresh: false });
+  const view = VM.nativeSetup();
+  const runtime = view.detectedRuntimes.find(({ id }) => id === 'mixed-carriers');
+  assert.equal(runtime.state, 'needsConfig');
+  assert.equal(runtime.selectable, true);
+  assert.equal(runtime.setupHint, 'Select an account or use the local CLI.');
+  assert.equal(view.readyCount, 1);
 });

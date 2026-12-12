@@ -665,6 +665,43 @@ it('uses declared transport, model and effort options and disables Fast when tha
   expect(switched.slot.form.defaultModel).toBe('other');
 });
 
+it('recommends the usable native carrier and retains explicit authenticated choices', async () => {
+  const runtime = {
+    id: 'example',
+    clientId: 'anthropic',
+    label: 'Client',
+    installed: true,
+    nativeReady: true,
+    selectable: true,
+    defaultCarrier: 'sdk',
+    supportedCarriers: ['sdk', 'cli'],
+    supportsNativeTool: { sdk: false, cli: true },
+    models: ['ready'],
+    accounts: [{ id: 'gateway', label: 'Gateway', models: ['ready'], requiresModel: true }],
+  };
+  const slot = { id: 'maker', selected: true, selectable: true, form: initialState() };
+  const readBinding = (changes = {}) => readQuickStartRoleModels(JSON.stringify({ slot, runtime, ...changes }));
+  expect((await readBinding()).slot).toMatchObject({
+    form: { carrier: 'cli', configurationSource: 'native_tool', accountRef: '' },
+    selectable: true,
+  });
+  const explicitSdk = await readBinding({ carrier: 'sdk' });
+  expect(explicitSdk.slot).toMatchObject({
+    form: { carrier: 'sdk', configurationSource: 'native_tool', accountRef: '' },
+    selectable: false,
+  });
+  expect(explicitSdk.capabilities.carrierOptions?.map(({ value }) => value)).toEqual(['sdk', 'cli']);
+  expect((await readBinding({ carrier: 'sdk', accountRef: 'gateway', model: 'ready' })).slot).toMatchObject({
+    form: { carrier: 'sdk', configurationSource: 'managed_account', accountRef: 'gateway' },
+    selectable: true,
+  });
+  const native = await readQuickStartRoleModels(JSON.stringify({
+    slot: { ...slot, initialModelIndex: 0 },
+    runtime: { ...runtime, requiresExplicitModel: true, configuredModel: 'ready', models: ['other', 'ready'] },
+  }));
+  expect(native.slot).toMatchObject({ form: { carrier: 'cli', defaultModel: 'ready' }, selectable: true });
+});
+
 it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   const ref = 'plugin:sample.runner/example';

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type CatId, resolveCliEffortOverride } from '@cat-cafe/shared';
+import { safeErrorProjection } from '../../../../plugin/diagnostics/safe-error-projection.js';
 import type * as Service from '../../types.js';
 import type { AgentMessage, AgentServiceOptions as InvokeOptions, MessageMetadata } from '../../types.js';
 import { projectSessionEvent } from './event-projection.js';
@@ -481,6 +482,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     let startMayHaveAccepted = false;
     let terminal: AgentMessage | undefined;
     let completionReceiptFailed = false;
+    let phase = 'open_session';
     try {
       const prepared = await this.prepare(options, signal, prompt, metadata);
       live = prepared.live;
@@ -496,6 +498,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
           }),
         });
       }
+      phase = 'start_turn';
       startMayHaveAccepted = true;
       const started = await this.input.provider.startTurn(
         host.sessionId,
@@ -507,6 +510,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         startMayHaveAccepted = false;
         throw new SessionFailure(started.code, started.reason);
       }
+      phase = 'turn';
       live.turn = { ...started.turn, invocationId: live.turn.invocationId };
       if (!signal.aborted) this.register(live, metadata, options ?? {}, started.initialInputRead);
       for await (const message of this.consume(
@@ -527,6 +531,15 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }
     } catch (error) {
       const failure = signal.aborted && error === signal.reason ? new SessionFailure('cancelled') : this.failure(error);
+      if (!signal.aborted && !(error instanceof SessionFailure) && this.input.log) {
+        const diagnostic = safeErrorProjection(error);
+        if (diagnostic.code === 'ERR_ACCESS_DENIED') {
+          this.input.log.warn(
+            { catId: this.input.catId, invocationId: options?.invocationId, phase, error: diagnostic },
+            'Agent session filesystem permission denied',
+          );
+        }
+      }
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
         ...(failure.code === 'cancelled' ? { providerOutcome: 'cancelled' as const } : {}),

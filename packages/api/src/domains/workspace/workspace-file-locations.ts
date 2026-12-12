@@ -52,9 +52,16 @@ export async function readWorkspaceFileLocations(inventory = createWorkspaceRoot
     readAuthorizedWorkspaceFileLocations(inventory),
   ]);
   const state = readLinkedRootState();
+  const proposed = new Map(
+    candidates.locations.map((location) => [`${location.status}:${location.root}`, location]),
+  );
+  for (const location of authority.locations) {
+    const key = `${location.status}:${location.root}`;
+    if (!proposed.has(key)) proposed.set(key, location);
+  }
   return {
-    ...candidates,
-    locations: candidates.locations.map((location) => {
+    inventory: candidates.inventory === 'partial' || authority.inventory === 'partial' ? 'partial' : 'available',
+    locations: [...proposed.values()].map((location) => {
       const connected = authority.locations.some(
         (entry) =>
           entry.status === 'available' &&

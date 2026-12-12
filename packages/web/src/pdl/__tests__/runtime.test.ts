@@ -8980,6 +8980,8 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
         if (name === 'membersRead') return meta;
         if (name === 'nativeDetect')
           return { roleSlots: [structuredClone(partner)], detectedRuntimes: [partner.runtime] };
+        if (name === 'nativePrepare')
+          return { ...JSON.parse(args.value).form, acpStartupArgs: savedArgs.join(' '), env: savedEnv };
         if (name === 'nativeCreate') return { id: 'new-dsh' };
         if (name === 'memberRuntimeModels' || name === 'qsRuntimeModels') {
           const quick = name === 'qsRuntimeModels' ? JSON.parse(args.value || '{}') : undefined;
@@ -9062,7 +9064,12 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
     create.click();
     await w.__settled();
     const creation = calls.mock.calls.find(([name]) => name === 'nativeCreate')?.[1];
-    expect(JSON.parse(creation?.value ?? '{}').form).toMatchObject({ clientId: 'acp', acpCommand: command });
+    expect(JSON.parse(creation?.value ?? '{}').form).toMatchObject({
+      clientId: 'acp',
+      acpCommand: command,
+      acpStartupArgs: savedArgs.join(' '),
+      env: savedEnv,
+    });
   } finally {
     dom.window.close();
   }
@@ -9481,7 +9488,9 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { cats: [
       { name: '<Architect & Co>', model: 'gpt-5.4', effort: 'high', speed: 'Fast' },
       { name: 'Reviewer', effort: 'medium' },
-    ] })`);
+    ], relay: [{ id: 'codex', name: '<Architect & Co>' }, { id: 'opus', name: 'Reviewer' }],
+      workspacePath: 'G:/isolated', workspaceConnected: true,
+    })`);
     const receipt = content.content.querySelector('[data-note="quick-start-team"]');
     expect(Array.from(receipt?.querySelectorAll('.vw-strong') ?? [], (name) => name.textContent)).toEqual([
       '<Architect & Co>',
@@ -9489,6 +9498,17 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     ]);
     expect(receipt?.textContent).toContain('<Architect & Co> · gpt-5.4 · high · Fast');
     expect(receipt?.textContent).toContain(`Reviewer · ${w.eval("tc('memberForm.runtime.follow')")} · medium`);
+    const relay = content.content.querySelector('[data-note="quick-start-relay"]');
+    expect(relay?.querySelectorAll('.avatar')).toHaveLength(2);
+    expect(
+      Array.from(
+        relay?.querySelectorAll('[data-note="quick-start-relay-member"] .lr-text') ?? [],
+        (name) => name.textContent,
+      ),
+    ).toEqual(['<Architect & Co>', 'Reviewer']);
+    const workspace = content.content.querySelector('[data-note="quick-start-workspace"]');
+    expect(workspace?.textContent).toContain('G:/isolated');
+    expect(workspace?.querySelector('[data-act="qsBrowseWorkspace"]')).toBeTruthy();
   } finally {
     dom.window.close();
   }
@@ -9508,7 +9528,7 @@ it('uses the first-show launch readiness boolean to enable or disable its button
   }
 });
 
-it('keeps first-run local defaults as hints and submits custom models and account switches', async () => {
+it('renders an inherited model as an active value and persists carrier, account and model selections', async () => {
   const runtime = { id: 'cli', label: 'Local CLI', installed: true, selectable: true };
   const slot = {
     id: 'architect',
@@ -9539,6 +9559,7 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
           customModel: request.model === undefined ? previous.customModel : request.customModel,
           form: {
             ...previous.form,
+            carrier: request.carrier ?? previous.form.carrier,
             defaultModel,
             accountRef: request.accountRef ?? previous.form.accountRef,
           },
@@ -9561,6 +9582,10 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
               ],
           defaultModelLabel: 'detected-model',
           defaultEffortLabel: 'medium',
+          carrierOptions: [
+            { value: 'cli', label: 'CLI' },
+            { value: 'sdk', label: 'SDK' },
+          ],
         },
       };
     };
@@ -9575,14 +9600,29 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     const account = () => w.document.getElementById('native-architect-account') as HTMLSelectElement;
     const role = w.document.querySelector('[data-note="native-role"]');
     expect(model().tagName).toBe('INPUT');
-    expect(model().value).toBe('');
-    expect(model().placeholder).toBe('detected-model（跟随本机）');
+    expect(model().value).toBe('detected-model（跟随本机）');
+    expect(model().dataset.cur).toBe('');
     expect(effort.value).toBe('');
     expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+    const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
+    for (const expanded of [true, false, true]) {
+      carrier().click();
+      expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
+      expect(w.document.querySelectorAll('#menu').length).toBe(Number(expanded));
+    }
+    const sdk = w.document.querySelector('#menu button[data-v="sdk"]');
+    sdk.focus();
+    sdk.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    expect(w.document.activeElement).toBe(carrier());
+    carrier().click();
+    w.document.querySelector('#menu button[data-v="sdk"]').click();
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ carrier: 'sdk' });
+    expect(carrier().getAttribute('aria-expanded')).toBe('false');
     w.eval('A.selPick({for:"native-architect-account",v:"work"})');
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ accountRef: 'work' });
@@ -9616,7 +9656,56 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: '' });
     expect(preferences.at(-1)).not.toHaveProperty('customModel');
-    expect(model().value).toBe('');
+    expect(model().value).toBe('detected-model（跟随本机）');
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('shows the saved breed, client, resolved model and effort in the recipient picker', async () => {
+  const ref = 'plugin:test.agent/local';
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        name: '缅因猫',
+        nickname: '砚砚',
+        displayName: '砚砚',
+        breedDisplayName: '砚砚',
+        clientId: 'native',
+        carrier: 'app_server',
+        agentProvider: ref,
+        configurationSource: 'native_tool',
+        defaultModel: '',
+        cli: { effort: 'xhigh' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const act = port.action,
+        read = port.get;
+      port.get = (path, params) =>
+        path === '/api/agent-providers'
+          ? Promise.resolve({ libraries: [{ clients: [{ name: 'Local Agent', ref }] }] })
+          : read(path, params);
+      port.action = (name, args, element) =>
+        name === 'memberRuntimeModels'
+          ? Promise.resolve({
+              status: 'live',
+              models: [{ value: 'native-model', label: 'Native model' }],
+              defaultModel: 'native-model',
+              defaultModelLabel: 'Native model',
+            })
+          : act(name, args, element);
+    },
+  );
+  try {
+    w.eval('CS.pop={kind:"target"}; render(true)');
+    await w.__settled();
+    expect(w.document.querySelector('[data-pop="chat.pop"]').textContent).toContain(
+      '缅因猫 · 砚砚 · Local Agent / app_server · Native model · xhigh',
+    );
   } finally {
     dom.window.close();
   }
@@ -9636,6 +9725,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
+  const preparations: string[] = [];
   const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
     const previous = port.action;
     port.action = (name, args, element) => {
@@ -9660,6 +9750,11 @@ it('creates only pending selected native partners and retains adjusted preferenc
         const partner = JSON.parse(args.value);
         if (partner.id === 'second' && reject) return Promise.reject(new Error('native owner rejected'));
         return { id: partner.id };
+      }
+      if (name === 'nativePrepare') {
+        const { id, form } = JSON.parse(args.value);
+        preparations.push(id);
+        return form;
       }
       return previous(name, args, element);
     };
@@ -9686,6 +9781,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     reject = false;
     await w.eval('A.nativeCreate()');
     expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'second', 'third']);
+    expect(preparations).toEqual(['first', 'second', 'third']);
     expect(creates[2]).toEqual(creates[1]);
     expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
     expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');

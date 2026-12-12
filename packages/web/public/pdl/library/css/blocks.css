@@ -236,12 +236,15 @@
   resize: vertical;
 }
 [data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] {
-  align-items: baseline;
+  align-items: center;
 }
-[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] > .sys-v + .sys-v::before {
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay-member"] + [data-note="quick-start-relay-member"]::before {
   content: "→";
-  padding-inline-end: 6px;
   color: var(--fg-muted);
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-workspace"] {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 [data-view="chat.quickStartShowcase"] [data-note="quick-start-actions"] {
   justify-content: flex-end;

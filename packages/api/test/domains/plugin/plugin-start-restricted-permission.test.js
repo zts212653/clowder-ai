@@ -96,6 +96,15 @@ test('a permission-model denial keeps the real message and system detail without
   assert.equal(projected.path, 'G:\\run\\state\\project\\.claude\\skills\\persistent-skill');
   assert.equal(projected.errno, -4092);
 
+  const deniedPath = '\\\\?\\G:\\run\\state\\agent\\profile';
+  const mkdirDenied = Object.assign(
+    new Error('Access to this API has been restricted. Use --allow-fs-write to manage permissions.'),
+    { code: 'ERR_ACCESS_DENIED', permission: 'FileSystemWrite', resource: deniedPath },
+  );
+  assert.equal(safeErrorProjection(mkdirDenied).permission, 'FileSystemWrite');
+  assert.equal(safeErrorProjection(mkdirDenied).path, deniedPath);
+  assert.equal(safeErrorProjection(Object.assign(mkdirDenied, { resource: 'FAKE_DEF011_SECRET' })).path, undefined);
+
   const spoofed = Object.assign(new Error('token=FAKE_DEF011_SECRET'), { code: 'ERR_ACCESS_DENIED' });
   assert.equal(safeErrorProjection(spoofed).message, undefined, 'only the fixed Node permission text is kept');
   assert.doesNotMatch(JSON.stringify(safeErrorProjection(spoofed)), /FAKE_DEF011_SECRET/);

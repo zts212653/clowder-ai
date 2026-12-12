@@ -1626,8 +1626,13 @@ function ChatBinding({
         ui.current.pop = null;
         pushThreadRouteWithHistory(args.id, window);
         return;
+      case 'qsSend':
       case 'send': {
         if (!session.ownerUserId || apiSessionIdentity.getSnapshot() !== session) return false;
+        const showcase = name === 'qsSend';
+        if (showcase && (!args.target || args.threadId !== threadId || current.current.threadId !== threadId))
+          return false;
+        const target = showcase ? args.target : ui.current.target;
         const input = ui.current.draft!['chat-input'];
         if (runtimeAnswerContext.current) {
           const id = runtimeAnswerContext.current,
@@ -1673,7 +1678,7 @@ function ChatBinding({
             images.map((file) => [file.name, file.size, file.lastModified]),
             contexts,
             state.replyToMessage?.id ?? null,
-            ui.current.target,
+            target,
             ui.current.whisper ? ui.current.whisperTo : null,
           ]),
           keyed: sentThread !== 'default',
@@ -1683,7 +1688,7 @@ function ChatBinding({
                   content: input.trim(),
                   images,
                   contextAttachments: contexts,
-                  ...(ui.current.target ? { explicitTargetCats: [ui.current.target] } : {}),
+                  ...(target ? { explicitTargetCats: [target] } : {}),
                   ...(ui.current.whisper
                     ? { whisper: { visibility: 'whisper', whisperTo: ui.current.whisperTo } }
                     : {}),
@@ -1697,7 +1702,7 @@ function ChatBinding({
                     ui.current.whisper ? { visibility: 'whisper', whisperTo: ui.current.whisperTo } : undefined,
                     state.replyToMessage?.id,
                     contexts.length ? contexts : undefined,
-                    ui.current.target ? [ui.current.target] : undefined,
+                    target ? [target] : undefined,
                     {
                       idempotencyKey: attemptKey,
                       composerDraftRevision,

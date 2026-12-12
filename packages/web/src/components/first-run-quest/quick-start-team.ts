@@ -15,6 +15,7 @@ export interface QuickStartRuntime extends RuntimeChoice {
   pluginId?: string;
   adapterKey?: string;
   supportedCarriers?: readonly HubCatEditorFormState['carrier'][];
+  supportsNativeTool?: boolean | Partial<Record<HubCatEditorFormState['carrier'], boolean>>;
   capabilities?: {
     carriers?: HubCatEditorFormState['carrier'][];
     serviceTiers?: QuickStartServiceTier[];
@@ -78,17 +79,18 @@ function matchesPreferredProvider(runtime: QuickStartRuntime, provider: string) 
   return token !== '' && runtimeIdentities(runtime).has(token);
 }
 
-/** The carrier the adapter itself declares, never the order of an arbitrary array. */
-function preferredCarrier(runtime: QuickStartRuntime) {
-  const carriers = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
-  const supported = carriers?.length ? carriers : undefined;
-  const candidates = [runtime.defaultCarrier, ...(supported ?? []), runtime.memberCarrier];
-  return (
-    candidates.find(
-      (carrier): carrier is HubCatEditorFormState['carrier'] =>
-        !!carrier && (!supported || supported.includes(carrier)),
-    ) ?? (runtime.acp ? 'acp' : 'cli')
-  );
+export function quickStartCarriers(runtime: QuickStartRuntime) {
+  const declared = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
+  const fallback = runtime.defaultCarrier ?? runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli');
+  const carriers = declared?.length ? declared : [fallback];
+  const preferred =
+    runtime.defaultCarrier && carriers.includes(runtime.defaultCarrier) ? runtime.defaultCarrier : carriers[0];
+  const support = runtime.supportsNativeTool;
+  const recommended =
+    typeof support === 'object' && support[preferred] === false
+      ? carriers.find((carrier) => support[carrier] === true) ?? preferred
+      : preferred;
+  return { carriers, recommended };
 }
 
 export function buildQuickStartTeam(
@@ -262,7 +264,7 @@ export function buildQuickStartTeam(
     if (runtime) {
       slot.form = {
         ...slot.form,
-        ...runtimeDefaults({ ...runtime, memberCarrier: preferredCarrier(runtime) }),
+        ...runtimeDefaults({ ...runtime, memberCarrier: quickStartCarriers(runtime).recommended }),
       };
     }
   }

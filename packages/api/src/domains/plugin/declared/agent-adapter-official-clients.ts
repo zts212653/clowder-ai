@@ -29,7 +29,7 @@ export const codexAdapterRef = 'plugin:official.agent-codex/codex';
 const codexAppServerId = 'codex-app-server';
 const codexAppServer = BUNDLED_AGENT_BINDINGS.find(
   ({ pluginId }) => pluginId === codexAdapter.pluginId,
-)?.contributions.find(({ id }) => id === codexAppServerId);
+)?.contributions.find(({ carriers }) => carriers.includes('app_server'));
 export const codexV2OAuthRoleRef =
   codexAppServer?.legacyRefs?.[0] ?? 'plugin:' + codexAdapter.pluginId + '/' + codexAppServerId;
 export const codexAppServerClientId = codexAppServer?.clientId;
@@ -72,6 +72,7 @@ export function resolveRuntimeMemberSessionRef(
 }
 
 export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
+  if (member.carrier !== 'app_server') return false;
   const ref = resolveRuntimeMemberSessionRef(member);
   return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), codexV2OAuthRoleRef);
 }

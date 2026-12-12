@@ -17,6 +17,46 @@ function bindMembers() {
   const cats = function () {
     return model().cats;
   };
+  const chatPop = VM.chatPop;
+  let recipientClients = new Map();
+  VM.chatPop = function () {
+    const pop = chatPop?.();
+    if (pop?.kind !== 'target' || !pop.members.length) return pop;
+    if (projectionNeeded) projectionNeeded.add('memberRecipientClients');
+    const roster = new Map(cats().map((cat) => [cat.id, cat]));
+    return {
+      ...pop,
+      members: pop.members.map(function (member) {
+        const cat = roster.get(member.id);
+        if (!cat) return member;
+        const form = cat.form;
+        const ref = form.acpAgentProvider;
+        const state = ref
+          ? catalogReadState({
+              ref,
+              accountRef: form.accountRef || undefined,
+              model: form.defaultModel || undefined,
+              customStartup: !!form.cliConfigArgs.length,
+              refresh: false,
+            })
+          : meta && runtimeCatalogState(form, cat.id);
+        const preferences = memberPreferences(form, state);
+        const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
+        const client = recipientClients.get(ref) || cat.clientId;
+        const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
+        const modelStatus = state?.load === 'loading'
+          ? 'loading'
+          : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
+            ? 'unavailable'
+            : 'unreported';
+        const label = preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + modelStatus);
+        return {
+          ...member,
+          full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label, preferences.effortLabel || preferences.effort].filter(Boolean).join(' · '),
+        };
+      }),
+    };
+  };
   async function act(name, args, element) {
     try {
       return await chatPort.action(name, args, element);
@@ -86,7 +126,9 @@ function bindMembers() {
     });
   });
   api.on('cat-cafe:plugin-operation-changed', function (event) {
-    if (!page || !event?.pluginId) return;
+    if (!event?.pluginId) return;
+    if (CS.pop?.kind === 'target') readRecipientClients();
+    if (!page) return;
     if (pending) {
       refreshQueued = true;
       return;
@@ -467,7 +509,7 @@ function bindMembers() {
     return line && follows && model ? line + ' · ' + tc('nativeSetup.followsLocal') : line;
   }
   function memberFullLabel(breed, name, line) {
-    return [breed, name, line].filter(Boolean).join(' · ');
+    return [breed !== name && breed, name, line].filter(Boolean).join(' · ');
   }
   function preferencesVM(cloud, f, catalogState, poolDefault, id, isDsh) {
     if (cloud) return null;
@@ -634,10 +676,20 @@ function bindMembers() {
             refresh: false,
           },
         );
+    return catalogReadState(request);
+  }
+  function catalogReadState(request) {
     const key = JSON.stringify(request);
     if (!catalogs.has(key)) catalogs.set(key, { request: request, load: 'loading', value: null });
     if (projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
     return catalogs.get(key);
+  }
+  function readRecipientClients() {
+    settleHold(api.get('/api/agent-providers').then(function ({ libraries }) {
+      recipientClients = new Map(libraries.flatMap((library) => library.clients.map(({ ref, name }) => [ref, name])));
+    }, function () {
+      recipientClients = new Map();
+    }).finally(chatDataRender));
   }
   // Refresh: read the current catalog again past the server's cache; the list on screen stays until it arrives.
   A.memberCatalogRefresh = function () {
@@ -660,6 +712,7 @@ function bindMembers() {
     );
   };
   api.on('sources:needed', function (diff) {
+    if (diff.added.includes('memberRecipientClients')) readRecipientClients();
     diff.added
       .filter(function (key) {
         return key.indexOf('memberCatalog:') === 0;
@@ -2082,7 +2135,12 @@ function bindMembers() {
   });
 
   function nativeRuntimeState(runtime) {
-    if (runtime.selectable) return runtime.readyForQuickStart === false ? 'needsConfig' : 'ready';
+    if (runtime.selectable) {
+      const capability = runtime.supportsNativeTool;
+      const defaultSupport =
+        capability && typeof capability === 'object' ? capability[runtime.defaultCarrier] : capability;
+      return runtime.readyForQuickStart === false || defaultSupport === false ? 'needsConfig' : 'ready';
+    }
     if (runtime.readiness?.status === 'login_required') return 'loginRequired';
     if (runtime.readiness?.status === 'error') return 'partialFailure';
     if (runtime.discoveryStatus === 'adapter_missing') return 'unsupported';
@@ -2339,9 +2397,10 @@ function bindMembers() {
               ? tc('nativeSetup.openSettings')
               : '',
         setupHint:
-          destination.target === 'inline' && state !== 'ready' && !runtime.readiness?.loginCommand
+          runtime.setupHint ||
+          (destination.target === 'inline' && !runtime.readiness?.loginCommand && state !== 'ready'
             ? tc('nativeSetup.inlineSetupHint')
-            : '',
+            : ''),
       };
     });
     const setupNotice = detectedRuntimes.find((runtime) => runtime.setupTarget !== 'inline');
@@ -2402,9 +2461,12 @@ function bindMembers() {
       const follow = tc('nativeSetup.followNative');
       // The default row keeps the empty value ('' means "follow the local default") but says which
       // default it follows, so the control itself answers "which model will actually run".
+      const defaultModelStatus = caps?.defaultModelStatus;
       const followModel = caps?.defaultModelLabel
         ? tc('nativeSetup.followNativeModel', caps.defaultModelLabel)
-        : follow;
+        : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
+          ? tc('composerPop.memberModel.' + defaultModelStatus)
+          : follow;
       const followEffort = caps?.defaultEffortLabel
         ? tc('nativeSetup.followNativeEffort', caps.defaultEffortLabel)
         : follow;
@@ -2437,7 +2499,8 @@ function bindMembers() {
         form,
         handle: form.mentionPatterns,
         runtimeOptions,
-        modelInput: row.modelInput ?? form.defaultModel,
+        modelInput: row.modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelValue: row.modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
         effortOptions: options(
@@ -2467,7 +2530,7 @@ function bindMembers() {
           caps?.defaultEffortLabel
         ),
         carrier: form.carrier,
-        carrierDisabled: locked || !p.runtime?.selectable,
+        carrierDisabled: locked || row.loading || !p.runtime?.selectable,
         carrierOptions: caps?.carrierOptions?.length ? options(caps.carrierOptions) : null,
         identityConflict: p.identityConflict,
         aliasConflict: !existingId && conflicts.has(p.id),
@@ -2508,7 +2571,7 @@ function bindMembers() {
       noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
-      readyCount: readyRuntimes.filter((runtime) => runtime.readyForQuickStart !== false).length,
+      readyCount: detectedRuntimes.filter((runtime) => runtime.state === 'ready').length,
       totalCount: g.detectedRuntimes.length,
       singleClientReuseMode: g.singleClientReuseMode,
       createLabel: g.creating
@@ -2635,8 +2698,12 @@ function bindMembers() {
         active = row.slot;
         setup.creatingRowId = active.id;
         render(true);
-        // Send the current form exactly once; no snapshot is kept to lock the row after a failure.
-        row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(active) });
+        const input = JSON.stringify(active);
+        if (row.prepared?.input !== input) {
+          const form = await act('nativePrepare', { value: input });
+          row.prepared = { input, value: JSON.stringify({ ...active, form }) };
+        }
+        row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: row.prepared.value });
         setup.createdProgress.done += 1;
         setup.creatingRowId = '';
         render(true);

@@ -227,6 +227,15 @@ function bindSetup() {
     );
     return startBrowse();
   };
+  A.qsBrowseWorkspace = function (d, el) {
+    CS.ppRoot = '';
+    CS.ppPick = null;
+    A.popOpen({ pop: 'projPick', page: 'browse', mode: 'showcase-workspace' }, el);
+    return startBrowse(d.path).then(function (opened) {
+      if (!opened && CS.pop?.mode === 'showcase-workspace') toast(tc('quickStart.showcase.error.browse'));
+      return opened;
+    });
+  };
   const popPage = A.popPage;
   A.popPage = function (d) {
     if (CS.pop && CS.pop.kind === 'projPick' && d.v === 'browse') {
@@ -265,7 +274,8 @@ function bindSetup() {
         }),
       );
     }
-    const linking = CS.pop.mode === 'workspace-root';
+    const showcase = CS.pop.mode === 'showcase-workspace';
+    const linking = CS.pop.mode === 'workspace-root' || showcase;
     const selected = CS.ppPick || (linking ? CS.ppRoot : '');
     const restriction = (picker && selected && (picker.directories[selected] || {}).projectRestriction) || '';
     return Object.assign({}, vm, {
@@ -286,6 +296,7 @@ function bindSetup() {
         restriction: restriction,
         noPick: !selected || !!restriction,
         linking: linking,
+        useLabel: tc(showcase ? 'quickStart.showcase.useWorkspace' : linking ? 'wsFiles.addFolder' : 'composerPop.useFolder'),
       },
     });
   };
@@ -350,6 +361,12 @@ function bindSetup() {
     return Object.assign({}, model, { preflight: path && path !== 'default' ? cafeProjectVM(path) : null });
   };
   A.cafeUseFolder = async function () {
+    if (CS.pop?.mode === 'showcase-workspace') {
+      const path = CS.ppPick || CS.ppRoot;
+      if (!path) return false;
+      CS.pop = null;
+      return A.qsSelectWorkspace({ path: path });
+    }
     if (CS.pop?.mode === 'workspace-root') {
       const path = CS.ppPick || CS.ppRoot;
       if (!path) return false;

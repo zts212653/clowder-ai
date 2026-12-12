@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { agentAdapterDetection } from '@clowder-ai/agent-contract';
@@ -141,6 +141,11 @@ test(
     }
   },
 );
+
+test('Windows local group lookup rejects a user or an absent account', { skip: process.platform !== 'win32' }, async () => {
+  assert.equal(await resolveWin32LocalGroupSid(userInfo().username), null);
+  assert.equal(await resolveWin32LocalGroupSid('Clowder.NoSuchLocalGroup'), null);
+});
 
 test(
   'Windows existing-profile inspection passes a resolved group SID to the ACL probe',

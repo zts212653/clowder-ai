@@ -318,7 +318,13 @@ function leaveForms(els, then) {
 /* 关一个弹窗：离开检查之后执行它声明的 close；force = 不问（连带关闭、确认过放弃） */
 function popClose(k, force) {
   const host = document.querySelector('.pop-host[data-pop="' + k + '"]');
-  const shut = function () { delete POP_SNAP[k]; const act = (PDL_POPUPS[k] || {}).close; if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true); };
+  const shut = function () {
+    const returnTo = k === 'menu' && S.menu?.selectId && host?.contains(document.activeElement) ? POP_TRIG[k] : null;
+    delete POP_SNAP[k];
+    const act = (PDL_POPUPS[k] || {}).close;
+    if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true);
+    if (returnTo) anchorEl(returnTo)?.focus({ preventScroll: true });
+  };
   if (force) shut(); else leave(host, shut);
 }
 /* Esc：只关最上面一个弹窗，而且它要声明了 esc */

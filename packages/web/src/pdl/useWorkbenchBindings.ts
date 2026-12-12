@@ -440,44 +440,46 @@ export function useWorkbenchBindings(
       await refreshSidebarThreadSnapshot();
       return thread;
     }
-    if (name === 'qsPickDirectory') {
-      const selected = await write<{ path: string }>('/api/projects/pick-directory', {});
-      if (!selected.path) return { path: '' };
-      const { linked } = await write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
+    if (name === 'qsConnectWorkspace') {
+      const directory = await readDirectory(args.path);
+      if (directory.projectRestriction) return { path: '' };
+      return write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
         name: 'first-show-' + crypto.randomUUID().slice(0, 8),
-        path: selected.path,
-      });
-      return { path: linked.root };
+        path: directory.current,
+      }).then(({ linked }) => ({ path: linked.root }));
     }
-    if (name === 'qsWorkspace' || name === 'qsFileSource') {
+    if (name === 'qsFileSource') {
       const project = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
-      if (!project || project === 'default') return { project: '' };
-      if (name === 'qsFileSource') {
-        if (project !== args.project || !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path))
-          return { project: '' };
-        return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
-          selectedRoot: project,
-          path: args.path,
-        }).then(
-          (result) => (result.kind === 'file' ? result : false),
-          () => false,
-        );
-      }
-      const { locations } = await request<{
-        locations: { root: string; status: string; connection: string }[];
-      }>('/api/workspace/file-locations');
+      if (!project || project === 'default' || project !== args.project ||
+        !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path)) return false;
+      return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
+        selectedRoot: project,
+        path: args.path,
+      }).then(
+        (result) => (result.kind === 'file' ? result : false),
+        () => false,
+      );
+    }
+    if (name === 'qsWorkspace') {
+      const activeProject = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
+      const chosen = args.project || activeProject;
+      const explicit = chosen && chosen !== 'default' ? chosen : '';
+      const [{ path: recommended }, { locations }] = await Promise.all([
+        explicit ? { path: explicit } : request<{ path: string }>('/api/projects/cwd'),
+        request<{ locations: { root: string; status: string; connection: string }[] }>('/api/workspace/file-locations'),
+      ]);
       const normalize = (path: string) => {
         const slashes = path.replaceAll('\\', '/').replace(/\/+$/, '');
         return /^(?:[a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes;
       };
-      const path = normalize(project);
+      const path = normalize(recommended);
+      const connected = locations.some(({ root, status, connection }) => {
+        const base = normalize(root);
+        return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
+      });
       return {
-        project: locations.some(({ root, status, connection }) => {
-          const base = normalize(root);
-          return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
-        })
-          ? project
-          : '',
+        project: connected ? recommended : '',
+        recommended,
       };
     }
     if (name === 'projectBrowse') {

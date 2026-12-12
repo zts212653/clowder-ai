@@ -5,10 +5,10 @@
       "pluginId": "official.agent-agy",
       "version": "0.2.0-alpha.15",
       "filename": "clowder-ai-agent-agy-0.2.0-alpha.15.tgz",
-      "sha256": "325f28258eb5af4be783be7ab02ade9834282a4c74c537aba3cc41cfc76294ff",
-      "sri": "sha512-4GxrYJ/iredEtdvuPqrtJcU4v4faCGWQb9u0C4k/Tyak8sSZloUSDBsqdPaliC/A3VKrYVB0IzW3k3GU7/8SgA==",
-      "contentSri": "sha512-Wf1tqOtmVQjH6NJgRirAea9xC8qQ7NgBzXnwgkexQ7c/NYikVSGZVzxuqJcYrPPMDhASbVbPT2tLYDTeS2U0fQ==",
-      "size": 102116,
+      "sha256": "9f6d80680bca3b8a63e37648c429f04b4b4433a63db2b405ad6f1020e09e097e",
+      "sri": "sha512-SU2NB08i2CHKGvdbm5Edsh7MTucp57D/8DJ5N/F8duaws2KYKLd/fqJ82eAsk0WVw2pxnrw0kVM9ZZwOKlRBCQ==",
+      "contentSri": "sha512-yUp7BM50a6qzbu49usva7XLaqZuO4zCBy+FxiDuPBLuumgLAQhL+83TmQ3FBcR05JYQcLkxZgx+oLxHC9RFh3Q==",
+      "size": 102839,
       "manifest": {
         "pluginId": "official.agent-agy",
         "version": "0.2.0-alpha.15",
@@ -575,10 +575,10 @@
       "pluginId": "official.agent-claude-code",
       "version": "0.2.0-alpha.14",
       "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.14.tgz",
-      "sha256": "0d288df615390eb6785c60e32502e4bc0922a4a31929743be8176b615f72c8dd",
-      "sri": "sha512-9yMTEb96/sqKZ53ELhTjjbacexnGr6+EYwxA+JWOZtbFZwzut/K2tg1WDxyG4lCfC1L7WVTiQGlEA1jbTU9ojA==",
-      "contentSri": "sha512-w+s5tSWJg+bi6hfCntSip3t5dzXeKcEsLJ2LBWjxGNo7O6sOd5k70wCkmuy0SvuIhb5HWlz7JLyOA8VndWtA7w==",
-      "size": 792670,
+      "sha256": "c4c50d4a79c94c595fd3b0714ad9f0b9e6c65c001863e1424de59c68877dd506",
+      "sri": "sha512-KVgm8qq4i4zqP0OU7VvaQQwzuC8yUZa11U/ozJwLpIMxwkWxA4ux/Aj1jbnAgypIk9ZEQQBhKYa6MNcbCopn+w==",
+      "contentSri": "sha512-+ohpLQLi5hpd0g85h5uy++fR3rmtZPsHQIDalMFFybGE0Ys6DnxRTEFfWv8r5iiYvGtwlNY7Ch5qO5vP59PyPA==",
+      "size": 793230,
       "manifest": {
         "pluginId": "official.agent-claude-code",
         "version": "0.2.0-alpha.14",
@@ -1218,10 +1218,10 @@
       "pluginId": "official.agent-codex",
       "version": "0.2.0-alpha.16",
       "filename": "clowder-ai-agent-codex-0.2.0-alpha.16.tgz",
-      "sha256": "3add4aa225345379faf2c1a06a84d06f69255129524b0fff6428084af0792cce",
-      "sri": "sha512-TM2peuN0CJy7KT2sda+EckLRaRg9vU/084Y/GOL4lyOuNey7nd/91lT8bfVvo7YyZk8odYHJJB0kHBXCVg/w7w==",
-      "contentSri": "sha512-hdlunn0PVT1uN+qKa8NpvA7CuKG71fd4eObfzttAvY8kizySh35CQEaxGdyJtC1jLnFJUiDRD4ek2Rx+E1/i/Q==",
-      "size": 137122,
+      "sha256": "3af5751b4529c471ee3c80f52db7d8dc716b898ea264dbb9fc7ed88edb987824",
+      "sri": "sha512-9GG/hxgQtw9rQC3T/fsbBczCcPNorym5oc7wm6Y2ldO494IQ0/I0aOWCqVM/Ub6E7yV3jnvBnfGlbzWa6AXGvQ==",
+      "contentSri": "sha512-ZiH5SatZNz3zNkd5tvlld/82OuyuccxidPE0+tH7tZtzCT1of8uiAXJ4YCrK1GO68BHizs7W78FqDzxEN/4Ang==",
+      "size": 137246,
       "manifest": {
         "pluginId": "official.agent-codex",
         "version": "0.2.0-alpha.16",
@@ -1607,7 +1607,8 @@
               }
             },
             "legacyRefs": [
-              "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+              "plugin:local.agent-codex-app-server-candidate/codex-app-server",
+              "plugin:official.agent-codex/codex-app-server"
             ],
             "nativeFileResources": [
               {
@@ -2602,10 +2603,10 @@
       "pluginId": "official.agent-opencode",
       "version": "0.2.0-alpha.14",
       "filename": "clowder-ai-agent-opencode-0.2.0-alpha.14.tgz",
-      "sha256": "bf12b7b3844f4d3ab18d2f86c5fa9201a2871a1bf9aa12856567f32b997faff9",
-      "sri": "sha512-MLETFLo279BxVjHK02oXHwd397A/zUaB/p0gBsW8Ld6BPrP9j6OFjOr8RGm7pYNT1fKjjGdqq52A7PB5hnLiPw==",
-      "contentSri": "sha512-RaK4uCGN7q5R+bXDCo6llrQs2H5Tkklfl6isSSpNyRSAgQfyLOOQ5pATiyoGziRGUl9ddx/P3HDyVWDbmiKC3w==",
-      "size": 23221,
+      "sha256": "5686aafc0e82485471863fe651b186bd13cdff330f4aa20081afd7c1608ec6d8",
+      "sri": "sha512-Ls+zE+/aOcEzvoFN8xjahHEa3WbRRq3Bp1awqp+d2c/wPOHSy7KoMqox7jmOIPCtCCBE8Jb+etlAG+FnMBJX/g==",
+      "contentSri": "sha512-RB+OElZpt6kZpvIw2nY13TQhevPVKJCVJezn58XO+qCvqmBZPlEEWUf+YwWPXFywG1MUzUJmvR0aLOm2C7/ePg==",
+      "size": 23603,
       "manifest": {
         "pluginId": "official.agent-opencode",
         "version": "0.2.0-alpha.14",

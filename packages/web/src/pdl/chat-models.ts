@@ -569,9 +569,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const modelLabel = dshModelLabel(cat.defaultModel);
       const followsLocal = cat.configurationSource === 'native_tool' && !cat.defaultModel;
       const effort = cat.cli?.effort ?? '';
+      const name = cat.nickname || cat.displayName;
+      const breed = (cat.breedDisplayName === name ? cat.name : cat.breedDisplayName) ?? '';
       return {
         id: cat.id,
-        name: cat.nickname || cat.displayName,
+        name,
         handle: cat.mentionPatterns[0] ?? '',
         avatarPath: cat.avatar,
         color: cat.color,
@@ -581,8 +583,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         effort,
         followsLocal,
         full: memberFullName({
-          breed: cat.breedDisplayName ?? '',
-          name: cat.nickname || cat.displayName,
+          breed,
+          name,
           model: cat.defaultModel,
           modelLabel,
           effort,
@@ -591,7 +593,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           followSuffix,
         }),
         role: cat.roleDescription,
-        breed: cat.breedDisplayName ?? '',
+        breed,
       };
     });
   };
@@ -980,6 +982,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             live:
               (item.state === 'busy' || item.state === 'delivered' || item.processing) &&
               !item.cloud &&
+              !item.responseState &&
               member !== 'done'
                 ? (member ?? '')
                 : '',
