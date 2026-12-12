@@ -691,9 +691,15 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       let inputFile: string | undefined;
       const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
       if (nativeInput && scope.prepareHelperInput) {
+        const nativeCwd = scope.registeredAcpLaunch?.cwd;
+        // A verified native CWD can be outside the Host's write scope. The helper's input
+        // belongs in the private launch area in that case, while the native CWD stays verified.
         helperBase =
-          scope.registeredAcpLaunch?.cwd ??
-          (nativeInput.runDirectory ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory) : undefined);
+          nativeCwd && (process.permission?.has('fs.write', nativeCwd) ?? true)
+            ? nativeCwd
+            : nativeInput.runDirectory
+              ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory)
+              : undefined;
         helperHome = await createAgentLaunchHome(helperBase);
         inputFile = resolve(helperHome, 'input.json');
         preparedHelper = await scope.prepareHelperInput(nativeInput, helperHome, home, signal);
