@@ -530,8 +530,11 @@ export function registerAgentAccessRoutes(
     if (ref !== dshDesktopAdapterRef || !agentAdaptersV2) return;
     const lifetime = requestLifetime(request, reply);
     try {
-      const probe = await probeAdapter(officialDshClient, lifetime.signal).catch(() => undefined);
-      return probe ? await projectDshDesktop(probe.row.state, probe.binding, true) : undefined;
+      const listed = (await agentAdaptersV2.list()).find((binding) => binding.ref === ref);
+      if (!listed) return;
+      // Inspect and prepare follow the same generation and bounded probe as recommendation.
+      const outcome = await detectListedAdapter(listed, lifetime.signal).catch(() => undefined);
+      return outcome?.kind === 'candidate' ? outcome.row : undefined;
     } finally {
       lifetime.close();
     }

@@ -433,11 +433,14 @@ async function verifyDesktopOwnership(t, repacked) {
     ? { kind: 'local-archive' }
     : { kind: 'catalog', catalogId: 'official.agent-dsh', packageName: '@clowder-ai/agent-dsh' };
   let compatible = true;
+  let probes = 0;
+  const desktopRefreshes = [];
   const f = await fixture(
     t,
     {
       list: async () => (instance.activationState === 'enabled' ? [binding()] : []),
       detectWithBinding: async (_target, { catalog }) => {
+        probes++;
         assert.equal(catalog.pluginId, instance.pluginId);
         return { status: 'ready', binding: binding() };
       },
@@ -447,11 +450,14 @@ async function verifyDesktopOwnership(t, repacked) {
         adapters: [{ id: 'dsh', clientId: 'acp', carriers: ['acp'], operations: [], implicitBinding: false }],
       }),
     },
-    async () => ({
-      command,
-      startupArgs,
-      state: compatible ? { status: 'ready', version: '0.2.0' } : { status: 'unavailable' },
-    }),
+    async ({ refresh } = {}) => {
+      desktopRefreshes.push(refresh);
+      return {
+        command,
+        startupArgs,
+        state: compatible ? { status: 'ready', version: '0.2.0' } : { status: 'unavailable' },
+      };
+    },
     () => [saved],
   );
   f.setSplitAuthority(instance.pluginId, {
@@ -473,6 +479,10 @@ async function verifyDesktopOwnership(t, repacked) {
   );
   assert.equal(enabled.candidates.at(-1).acp.agentProvider, ref);
   assert.deepEqual((await f.prepareDsh({ runtimeId: 'dsh' })).json(), { error: 'dsh_setup_adapter_required' });
+  const detections = probes;
+  assert.equal((await f.prepareDsh({ runtimeId: ref })).statusCode, 422);
+  assert.equal(probes, detections, 'preparation should reuse the just-detected adapter generation');
+  assert.notEqual(desktopRefreshes.at(-1), true, 'preparation should not force a second Windows registry scan');
 
   const initialGeneration = await f.readDshConnectionGeneration();
   assert.ok(initialGeneration);
