@@ -2,11 +2,30 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
+import { resolveBashCommand } from './test-bash-runtime.mjs';
+
+const windows = process.platform === 'win32';
+const bash = windows ? resolveBashCommand() : '/bin/bash';
+
+function bashPath(path) {
+  if (!windows) return path;
+  return path.replaceAll('\\', '/').replace(/^([a-z]):\//i, (_, drive) => '/' + drive.toLowerCase() + '/');
+}
+
+function nativePath(path) {
+  if (!windows) return path;
+  return path.replace(/^\/([a-z])\//i, (_, drive) => drive.toUpperCase() + ':/');
+}
+
+function fixturePath(...directories) {
+  return [...directories, process.env.PATH].filter(Boolean).join(delimiter);
+}
 
 function runBash(snippet, env = {}) {
-  return spawnSync('/bin/bash', ['--noprofile', '--norc', '-c', snippet], {
+  assert.ok(bash, 'Git Bash is required to exercise the Node runtime guard on Windows');
+  return spawnSync(bash, ['--noprofile', '--norc', '-c', snippet], {
     cwd: resolve(import.meta.dirname, '..'),
     encoding: 'utf8',
     env: {
@@ -50,11 +69,11 @@ test('node runtime guard rejects Node 26 and accepts Node 24', () => {
     const result = runBash(`
 set -e
 source scripts/lib/node-runtime-guard.sh
-if node_runtime_supported "${node26}"; then
+if node_runtime_supported "${bashPath(node26)}"; then
   printf 'bad-node26'
   exit 1
 fi
-node_runtime_supported "${node24}"
+node_runtime_supported "${bashPath(node24)}"
 printf 'ok'
 `);
 
@@ -70,7 +89,7 @@ test('node runtime guard reads a bare major when FORCE_COLOR is set', () => {
     `
 set -e
 source scripts/lib/node-runtime-guard.sh
-node_runtime_major "${process.execPath}"
+node_runtime_major "${bashPath(process.execPath)}"
 `,
     { FORCE_COLOR: '3' },
   );
@@ -82,7 +101,7 @@ node_runtime_major "${process.execPath}"
 test('node runtime guard verdict is unchanged by FORCE_COLOR', () => {
   const snippet = `
 source scripts/lib/node-runtime-guard.sh
-if node_runtime_supported "${process.execPath}"; then printf 'supported'; else printf 'unsupported'; fi
+if node_runtime_supported "${bashPath(process.execPath)}"; then printf 'supported'; else printf 'unsupported'; fi
 `;
 
   const plain = runBash(snippet);
@@ -107,7 +126,7 @@ test('node runtime guard finds Homebrew node@24 before unsupported current node'
       brew,
       `#!/bin/bash
 if [ "\${1:-}" = "--prefix" ] && [ "\${2:-}" = "node@24" ]; then
-  printf '%s\\n' "${join(tmp, 'brew', 'node@24')}"
+  printf '%s\\n' "${bashPath(join(tmp, 'brew', 'node@24'))}"
   exit 0
 fi
 exit 1
@@ -121,11 +140,11 @@ set -e
 source scripts/lib/node-runtime-guard.sh
 find_supported_node_runtime
 `,
-      { PATH: `${join(tmp, 'current', 'bin')}:${join(tmp, 'bin')}:${process.env.PATH ?? ''}` },
+      { PATH: fixturePath(join(tmp, 'current', 'bin'), join(tmp, 'bin')) },
     );
 
     assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
-    assert.equal(realpathSync(result.stdout.trim()), realpathSync(expected));
+    assert.equal(realpathSync(nativePath(result.stdout.trim())), realpathSync(expected));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -143,7 +162,7 @@ test('node runtime guard re-execs to pinned Node 24 when current Node 25 is othe
       brew,
       `#!/bin/bash
 if [ "\${1:-}" = "--prefix" ] && [ "\${2:-}" = "node@24" ]; then
-  printf '%s\\n' "${join(tmp, 'brew', 'node@24')}"
+  printf '%s\\n' "${bashPath(join(tmp, 'brew', 'node@24'))}"
   exit 0
 fi
 exit 1
@@ -153,23 +172,21 @@ exit 1
     writeFileSync(
       script,
       `#!/bin/bash
-source "${resolve(import.meta.dirname, '..')}/scripts/lib/node-runtime-guard.sh"
+source "${bashPath(resolve(import.meta.dirname, '..'))}/scripts/lib/node-runtime-guard.sh"
 ensure_supported_node_runtime "$0"
 command -v node
 `,
       { mode: 0o755 },
     );
 
-    const result = runBash(`"${script}"`, {
-      PATH: `${join(tmp, 'current', 'bin')}:${join(tmp, 'bin')}:${process.env.PATH ?? ''}`,
-      CAT_CAFE_NODE_BIN: expected,
+    const result = runBash(`"${bashPath(script)}"`, {
+      PATH: fixturePath(join(tmp, 'current', 'bin'), join(tmp, 'bin')),
+      CAT_CAFE_NODE_BIN: bashPath(expected),
     });
 
     assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
     const selectedNode = result.stdout.trim();
-    const selectedVersion = spawnSync(selectedNode, ['-p', 'process.versions.node'], {
-      encoding: 'utf8',
-    });
+    const selectedVersion = runBash(`"${selectedNode}" -p 'process.versions.node'`);
     assert.equal(selectedVersion.status, 0, `stdout:\n${selectedVersion.stdout}\nstderr:\n${selectedVersion.stderr}`);
     assert.match(selectedVersion.stdout.trim(), /^24\./);
     assert.match(result.stderr, /pinned to Node 24/);
@@ -348,6 +365,7 @@ if (!startDevGuardCallMatch) {
   throw new Error('Could not locate ensure_supported_node_runtime call in scripts/start-dev.sh');
 }
 const startDevGuardCall = startDevGuardCallMatch[0].trim();
+const readShellCommand = windows ? "tr '\\000' ' ' < /proc/$$/cmdline" : 'ps -ww -p "$$" -o command=';
 
 for (const [label, currentVersion] of [
   [`pinned branch (${unpinnedSupportedVersion} -> ${pinnedTargetVersion})`, unpinnedSupportedVersion],
@@ -365,37 +383,39 @@ for (const [label, currentVersion] of [
         script,
         `#!/bin/bash
 if [ "\${CAT_CAFE_NODE_RUNTIME_GUARD_REEXEC:-0}" != "1" ]; then
-  printf 'BEFORE=%s\\n' "$(ps -ww -p "$$" -o command=)"
+  printf 'BEFORE=%s\\n' "$(${readShellCommand})"
 fi
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-source "${resolve(import.meta.dirname, '..')}/scripts/lib/node-runtime-guard.sh"
+source "${bashPath(resolve(import.meta.dirname, '..'))}/scripts/lib/node-runtime-guard.sh"
 ${startDevGuardCall}
-printf 'AFTER=%s\\n' "$(ps -ww -p "$$" -o command=)"
+printf 'AFTER=%s\\n' "$(${readShellCommand})"
 `,
         { mode: 0o755 },
       );
 
       for (const target of ['./scripts/start-dev.sh', script]) {
-        const result = spawnSync(target, ['--daemon', '--quick', '--cat-cafe-daemon-token=argv0-token'], {
+        assert.ok(bash, 'Git Bash is required to exercise startup re-exec on Windows');
+        const argv = ['--daemon', '--quick', '--cat-cafe-daemon-token=argv0-token'];
+        const result = spawnSync(windows ? bash : target, windows ? [bashPath(target), ...argv] : argv, {
           cwd: tmp,
           encoding: 'utf8',
           env: {
             HOME: tmp,
-            PATH: [join(tmp, 'current', 'bin'), process.env.PATH].filter(Boolean).join(':'),
-            CAT_CAFE_NODE_BIN: expected,
+            PATH: fixturePath(join(tmp, 'current', 'bin')),
+            CAT_CAFE_NODE_BIN: bashPath(expected),
           },
         });
 
         assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
-        const lines = result.stdout.trim().split('\n');
+        const lines = result.stdout.split(/\r?\n/u);
         const beforeLine = lines.find((line) => line.startsWith('BEFORE='));
         const afterLine = lines.find((line) => line.startsWith('AFTER='));
         assert.ok(beforeLine, `missing BEFORE line in ${result.stdout}`);
         assert.ok(afterLine, `missing AFTER line in ${result.stdout}`);
         const before = beforeLine.slice('BEFORE='.length);
         const after = afterLine.slice('AFTER='.length);
-        assert.equal(after, before, `re-exec mutated ps command for ${target} on ${label}`);
+        assert.equal(after, before, `re-exec mutated shell command for ${target} on ${label}`);
       }
     } finally {
       rmSync(tmp, { recursive: true, force: true });

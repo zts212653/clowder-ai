@@ -13,8 +13,12 @@ function setup() {
   const S = { popOn: { nativeSetup: true }, route: 'chat' };
   const calls = [];
   let beforePaint;
+  let timerId = 0;
+  const timers = new Map();
   const scenario = {
     detectEmpty: false,
+    starting: false,
+    partialEmpty: false,
     noModel: false,
     requireInitialModel: false,
     rejectSecond: false,
@@ -49,6 +53,14 @@ function setup() {
   const ctx = createContext({
     A,
     VM,
+    setTimeout(callback, ms) {
+      assert.ok(ms > 0);
+      timers.set(++timerId, { callback, ms });
+      return timerId;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
     S,
     CHANGES,
     INPUTS,
@@ -76,6 +88,15 @@ function setup() {
       async action(action, args) {
         calls.push({ action, args });
         if (action === 'nativeDetect') {
+          if (scenario.starting)
+            return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'starting', action: 'retry' } };
+          if (scenario.partialEmpty)
+            return {
+              roleSlots: [],
+              detectedRuntimes: [],
+              readiness: { state: 'ready' },
+              partialFailures: [{ id: 'slow-client' }],
+            };
           if (scenario.detectEmpty) return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'failed' } };
           return {
             roleSlots: scenario.requireInitialModel
@@ -122,7 +143,23 @@ function setup() {
   });
 
   runInContext(source + '\nbindMembers();', ctx);
-  return { A, VM, CHANGES, INPUTS, S, calls, scenario, beforePaint };
+  return {
+    A,
+    VM,
+    CHANGES,
+    INPUTS,
+    S,
+    calls,
+    scenario,
+    beforePaint,
+    timers,
+    async advanceRetry() {
+      const [[id, entry]] = timers;
+      timers.delete(id);
+      await entry.callback();
+      return entry.ms;
+    },
+  };
 }
 
 test('native setup presents independent role rows even when a single client is ready', async () => {
@@ -276,4 +313,63 @@ test('an unchecked role can fill its required model before joining the selection
   await A.nativeSelect({ id: 'architect' });
   assert.equal(read().selected, true);
   assert.equal(VM.nativeSetup().createDisabled, false);
+});
+
+test('waits for startup and automatically detects the ready team without showing zero clients', async () => {
+  const { A, VM, calls, scenario, timers, advanceRetry } = setup();
+  scenario.starting = true;
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().noClients, false);
+  assert.equal(VM.nativeSetup().showDetectionSummary, false);
+  assert.equal(timers.size, 1);
+  scenario.starting = false;
+  assert.equal(await advanceRetry(), 500);
+  assert.equal(VM.nativeSetup().readyCount, 1);
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(calls.filter(({ action, args }) => action === 'nativeDetect' && args.refresh === 'false').length, 2);
+  assert.equal(timers.size, 0);
+});
+
+test('bounds startup retries and cancels them when leaving the popup', async () => {
+  const pending = setup();
+  pending.scenario.starting = true;
+  await pending.A.nativeDetect({ refresh: false });
+  const delays = [];
+  for (let i = 0; i < 3; i++) delays.push(await pending.advanceRetry());
+  assert.deepEqual(delays, [500, 1500, 4500]);
+  assert.equal(pending.timers.size, 0);
+  assert.equal(pending.VM.nativeSetup().readiness.state, 'starting');
+
+  const closed = setup();
+  closed.scenario.starting = true;
+  await closed.A.nativeDetect({ refresh: false });
+  closed.S.nativeSetupFrom = 'members';
+  closed.A.nativeSetupSkip();
+  assert.equal(closed.timers.size, 0);
+});
+
+test('bounds partial-failure retries when no candidate is ready', async () => {
+  const { A, VM, scenario, timers, advanceRetry } = setup();
+  scenario.partialEmpty = true;
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().showDetectionSummary, true);
+  assert.equal(VM.nativeSetup().partialFailureCount, 1);
+  const delays = [];
+  for (let i = 0; i < 3; i++) delays.push(await advanceRetry());
+  assert.deepEqual(delays, [500, 1500, 4500]);
+  assert.equal(timers.size, 0);
+});
+
+test('an auto retry keeps already answered candidates instead of truncating them', async () => {
+  const { A, VM, scenario, timers, advanceRetry } = setup();
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().items.length, 3);
+  scenario.starting = true;
+  await A.nativeDetect({ refresh: false, retry: true });
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(VM.nativeSetup().noClients, false);
+  scenario.starting = false;
+  await advanceRetry();
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(timers.size, 0);
 });

@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { withOpenCodeSecretGuard } from '@cat-cafe/mcp-server/dist/secret-opencode-config.js';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 // Exercise the production supervisor without propagating test-only loaders into the isolated client cwd.
 import { AcpClient } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { protectNativeProviderResult } from '../src/domains/cats/services/agents/invocation/secret-provider-result.js';
 import {
   createAcpSessionState,
   transformAcpEvent,
-} from '../src/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
-import { ensureKimiSecretHooks } from '../src/domains/cats/services/agents/providers/kimi-secret-hooks.js';
-import { withOpenCodeSecretGuard } from '../src/domains/cats/services/agents/providers/opencode-secret-config.js';
+} from '../src/domains/cats/services/agents/session-contract/acp-event-projection.js';
 import { startNativeProbeApi } from './helpers/secret-native-api.js';
 
 for (const provider of ['opencode', 'kimi'] as const)
@@ -64,7 +64,19 @@ for (const provider of ['opencode', 'kimi'] as const)
             let args: string[];
             let extra: Record<string, string>;
             if (provider === 'kimi') {
-              await ensureKimiSecretHooks({ HOME: root, KIMI_CODE_HOME: join(root, '.kimi-code') });
+              const home = join(root, '.kimi-code');
+              await mkdir(home, { mode: 0o700 });
+              const script = secretRuntimeScript('secret-kimi-hook.mjs');
+              const command = JSON.stringify(`"${process.execPath}" "${script}"`);
+              await writeFile(
+                join(home, 'config.toml'),
+                ['PreToolUse', 'PostToolUse']
+                  .map(
+                    (event) => `[[hooks]]\nevent = "${event}"\nmatcher = "Shell"\ncommand = ${command}\ntimeout = 30\n`,
+                  )
+                  .join(''),
+                { mode: 0o600 },
+              );
               args = ['--output-format', 'stream-json', '-p', 'Run the supplied native tool once.'];
               extra = {
                 KIMI_CODE_HOME: join(root, '.kimi-code'),

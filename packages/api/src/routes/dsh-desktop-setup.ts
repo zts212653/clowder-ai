@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
+import { createWin32PrivateDirectory } from '../config/win32-fs-security.js';
 import { buildChildEnv } from '../utils/cli-spawn.js';
 import { resolveDshDesktopLaunch } from '../utils/dsh-desktop-launch.js';
 import { pathsEqual } from '../utils/project-path.js';
@@ -70,9 +71,14 @@ async function runtimeFile(source: DshDesktopSource) {
   const plan = resolveDshDesktopLaunch(source.command, []);
   if (!plan) throw Error('dsh_setup_custom_startup');
   const directory = await managedDesktopRoot(source.cwd);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (lstatSync(directory).isSymbolicLink() || !lstatSync(directory).isDirectory())
-    throw Error('dsh_setup_storage_invalid');
+  const parent = dirname(directory);
+  const root = dirname(parent);
+  if (!pathsEqual(root, realpathSync(root))) throw Error('dsh_setup_storage_invalid');
+  for (const path of [parent, directory]) {
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    if (!lstatSync(path).isDirectory() || !pathsEqual(path, realpathSync(path)))
+      throw Error('dsh_setup_storage_invalid');
+  }
   const script = join(directory, `credentials-${digest(DSH_DESKTOP_RUNTIME)}.mjs`);
   try {
     writeFileSync(script, DSH_DESKTOP_RUNTIME, { mode: 0o600, flag: 'wx' });
@@ -153,11 +159,12 @@ export async function prepareDshDesktopSetup(
     if (
       resolve(dirname(home)) !== resolve(current.runtime.directory) ||
       !z.string().uuid().safeParse(basename(home)).success ||
-      lstatSync(home).isSymbolicLink() ||
-      !lstatSync(home).isDirectory()
+      !lstatSync(home).isDirectory() ||
+      !pathsEqual(home, realpathSync(home))
     )
       throw Error('dsh_setup_storage_invalid');
-  } else mkdirSync(home, { mode: 0o700 });
+  } else if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  else mkdirSync(home, { mode: 0o700 });
   const path = join(home, `member-${id}.patch.yml`);
   const patch = stringify([
     { id: 'credentials', disabled: true },

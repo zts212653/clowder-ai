@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { withOpenCodeSecretGuard } from '../src/domains/cats/services/agents/providers/opencode-secret-config.js';
+import { withOpenCodeSecretGuard } from '@cat-cafe/mcp-server/dist/secret-opencode-config.js';
 import { startNativeProbeApi } from './helpers/secret-native-api.js';
 
 for (const scenario of ['clean', 'blocked', 'unavailable'])

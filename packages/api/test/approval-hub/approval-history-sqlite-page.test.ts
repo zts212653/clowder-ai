@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { ScheduleMutationProposalStore } from '../../src/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 test('real schedule store pages >200 tied decisions with range seeks and survives removal of its cursor anchor', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new ScheduleMutationProposalStore(db);
   try {
     const ids = Array.from({ length: 251 }, (_, i) => `schedule-${String(i).padStart(4, '0')}`);

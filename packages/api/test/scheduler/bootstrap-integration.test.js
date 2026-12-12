@@ -7,8 +7,10 @@ describe('TaskRunnerV2 bootstrap integration', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
-    applyMigrations(db);
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
+    initializeHostSchedulerSchema(db);
   });
 
   afterEach(() => db.close());
@@ -16,22 +18,11 @@ describe('TaskRunnerV2 bootstrap integration', () => {
   it('registers core and independently supplied TaskSpecs and lists them', async () => {
     const { TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js');
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
-    const { createSummaryCompactionTaskSpec } = await import('../../dist/domains/memory/SummaryCompactionTaskSpec.js');
 
     const ledger = new RunLedger(db);
     const runner = new TaskRunnerV2({
       logger: { info: () => {}, error: () => {} },
       ledger,
-    });
-
-    // Minimal deps for each spec
-    const summarySpec = createSummaryCompactionTaskSpec({
-      db,
-      enabled: () => true,
-      getThreadLastActivity: async () => null,
-      getMessagesAfterWatermark: async () => [],
-      generateAbstractive: async () => null,
-      logger: { info: () => {}, error: () => {} },
     });
 
     const fixtureSpec = {
@@ -41,11 +32,11 @@ describe('TaskRunnerV2 bootstrap integration', () => {
       execute: async () => undefined,
     };
 
-    runner.register(summarySpec);
+    runner.register({ ...fixtureSpec, id: 'core-task-fixture' });
     runner.register(fixtureSpec);
 
     const ids = runner.getRegisteredTasks();
-    assert.deepEqual(ids.sort(), ['installed-task-fixture', 'summary-compact']);
+    assert.deepEqual(ids.sort(), ['core-task-fixture', 'installed-task-fixture']);
   });
 
   it('rejects duplicate task id', async () => {

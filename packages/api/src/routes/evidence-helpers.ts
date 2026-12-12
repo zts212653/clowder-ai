@@ -1,12 +1,13 @@
-import { access, readdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute } from 'node:path';
+import {
+  EXPANSION_HEALTH_SOURCE_REVISION,
+  type ExpansionFunnelMeta,
+  type ExpansionHealthGateReason,
+  type SuggestedCrossPostAction,
+} from '@cat-cafe/shared';
+import type { EvidenceEntityMatch, EvidenceSearchItem } from '@clowder-ai/plugin-memory-contract/search';
 
-import type { SuggestedCrossPostAction } from '@cat-cafe/shared';
-import type {
-  EntityMatch,
-  EvidenceDrillDown,
-  EvidenceStatus as MemoryEvidenceStatus,
-} from '../domains/memory/interfaces.js';
+export type EvidenceDrillDown = NonNullable<EvidenceSearchItem['drillDown']>;
 
 export interface EvidenceFreshness {
   status: 'fresh' | 'stale' | 'unknown';
@@ -34,7 +35,20 @@ export type EvidenceSourceType =
   | 'discussion'
   | 'commit';
 export type EvidenceMatchRank = 'high' | 'mid' | 'low';
-export type EvidenceStatus = MemoryEvidenceStatus | 'draft' | 'pending' | 'published';
+export type EvidenceStatus =
+  | 'active'
+  | 'done'
+  | 'archived'
+  | 'review'
+  | 'invalidated'
+  | 'superseded'
+  | 'drifted'
+  | 'stale'
+  | 'historical'
+  | 'retired'
+  | 'draft'
+  | 'pending'
+  | 'published';
 
 export interface EvidenceResult {
   readRef?: import('@cat-cafe/shared').ReadRef;
@@ -44,7 +58,7 @@ export interface EvidenceResult {
   matchRank: EvidenceMatchRank;
   rank?: number;
   sourceHash?: string;
-  relevance?: import('../domains/memory/relevance-evidence.js').RelevanceEvidence;
+  relevance?: ReturnType<typeof relevanceEvidence>;
   /** F263 AC-A2: retrieval score from the store, never used as direct-hit identity. */
   retrievalScore?: number;
   sourceType: EvidenceSourceType;
@@ -79,7 +93,7 @@ export interface EvidenceResult {
   /** DF-3: explainability — which field matched (always present) */
   matchReason?: string;
   /** F209 Phase B: entity alias / mention explanation for retrieval-anchor hits */
-  entityMatches?: EntityMatch[];
+  entityMatches?: EvidenceEntityMatch[];
   /** Derived explanations omitted to fit the topk envelope; no direct appendix pager exists. */
   entityMatchesOmitted?: number;
   entityMatchesDrillUnavailable?: 'derived-appendix-not-pageable';
@@ -99,41 +113,6 @@ export interface EvidenceResult {
 
 /** F163: Boost source attribution (search-path reranking, not injection) */
 export type BoostSource = 'authority_boost' | 'retrieval_rerank' | 'compression_summary' | 'legacy';
-
-export function normalizeTags(input: string | string[] | undefined, defaultOrigin = 'origin:git'): string[] {
-  const defaults = ['project:cat-cafe', defaultOrigin];
-  if (input == null) return defaults;
-
-  const tags = (Array.isArray(input) ? input : [input])
-    .flatMap((value) => value.split(','))
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-
-  if (tags.length === 0) return defaults;
-
-  // project:cat-cafe is always present (P0 governance constraint)
-  if (!tags.includes('project:cat-cafe')) {
-    tags.unshift('project:cat-cafe');
-  }
-
-  return tags;
-}
-
-export function shouldDegradeToDocs(err: unknown): boolean {
-  if (err instanceof Error) {
-    const msg = err.message.toLowerCase();
-    return (
-      msg.includes('econnrefused') ||
-      msg.includes('etimedout') ||
-      msg.includes('timeout') ||
-      msg.includes('aborted') ||
-      msg.includes('network') ||
-      msg.includes('fetch failed')
-    );
-  }
-
-  return false;
-}
 
 /** Map an EvidenceKind (from index) to a display source type */
 export function mapKindToSourceType(kind: string): EvidenceSourceType {
@@ -172,104 +151,53 @@ export function sanitizeEvidenceDrillDown(drillDown?: EvidenceDrillDown): Eviden
   return drillDown;
 }
 
-/** Map a file path to a source type */
-export function classifySource(path: string): EvidenceSourceType {
-  if (path.includes('decisions')) return 'decision';
-  if (path.includes('phases')) return 'phase';
-  if (path.includes('features')) return 'feature';
-  if (path.includes('architecture')) return 'architecture';
-  if (
-    path.includes('lessons') ||
-    path.includes('reflections') ||
-    path.includes('postmortems') ||
-    path.includes('episodes')
-  )
-    return 'lesson';
-  if (path.includes('research')) return 'research';
-  if (path.includes('discussions')) return 'discussion';
-  return 'commit';
+export function rankToMatchRank(rank: number): EvidenceMatchRank {
+  if (rank <= 1) return 'high';
+  if (rank <= 4) return 'mid';
+  return 'low';
 }
 
-/** Degraded search: grep docs/ for matching files */
-export async function searchDocs(docsRoot: string, query: string, limit: number): Promise<EvidenceResult[]> {
-  const results: EvidenceResult[] = [];
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return results;
-
-  const dirs = ['decisions', 'architecture', 'features', 'phases', 'plans', 'lessons', 'research', 'discussions'];
-  for (const dir of dirs) {
-    let files: string[];
-    try {
-      files = await readdir(join(docsRoot, dir));
-    } catch {
-      continue;
-    }
-
-    for (const file of files) {
-      if (!file.endsWith('.md')) continue;
-      if (results.length >= limit) break;
-
-      const fullPath = join(docsRoot, dir, file);
-      let content: string;
-      try {
-        content = await readFile(fullPath, 'utf-8');
-      } catch {
-        continue;
-      }
-
-      const lower = content.toLowerCase();
-      const matched = terms.some((term) => lower.includes(term));
-      if (!matched) continue;
-
-      const relPath = `docs/${dir}/${file}`;
-      const firstLine =
-        content
-          .split('\n')
-          .find((line) => line.trim().startsWith('#'))
-          ?.replace(/^#+\s*/, '') ?? file;
-      const snippet = content.slice(0, 300);
-
-      results.push({
-        title: firstLine,
-        anchor: relPath,
-        snippet,
-        matchRank: 'low',
-        sourceType: classifySource(relative('', relPath)),
-        boostSource: ['legacy'],
-      });
-    }
-
-    if (results.length >= limit) break;
-  }
-
-  return results.slice(0, limit);
+function normalizeRecallText(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
-/**
- * Validate anchors: downgrade match rank to 'low' if a docs/ file is missing.
- * Does not remove results — just reduces trust signal.
- */
-export async function validateAnchors(results: EvidenceResult[], docsRoot: string): Promise<EvidenceResult[]> {
-  const docsRootAbs = resolve(docsRoot);
+export function relevanceEvidence(
+  item: Pick<EvidenceSearchItem, 'anchor' | 'title' | 'summary' | 'keywords' | 'passages'>,
+  query: string,
+): { state: 'exact_anchor' | 'exact_title' | 'phrase' | 'unknown' } {
+  const q = normalizeRecallText(query);
+  if (!q) return { state: 'unknown' };
+  const anchor = normalizeRecallText(item.anchor);
+  const queryTokens = q.split(/[^\p{L}\p{N}:._/-]+/u);
+  if (anchor === q || queryTokens.includes(anchor)) return { state: 'exact_anchor' };
+  if (normalizeRecallText(item.title) === q) return { state: 'exact_title' };
+  const fields = [
+    item.title,
+    item.summary ?? '',
+    ...(item.keywords ?? []),
+    ...(item.passages ?? []).map((p) => p.content),
+  ];
+  return {
+    state: q.length >= 2 && fields.some((text) => normalizeRecallText(text).includes(q)) ? 'phrase' : 'unknown',
+  };
+}
 
-  return Promise.all(
-    results.map(async (result) => {
-      if (!result.anchor.startsWith('docs/')) return result;
-      const [anchorPath = ''] = result.anchor.split('#');
-      const relativePath = anchorPath.slice('docs/'.length).replace(/^\/+/, '');
-      const filePath = resolve(docsRootAbs, relativePath);
-      const relativeToDocs = relative(docsRootAbs, filePath);
-
-      if (!relativePath || relativeToDocs.startsWith('..') || isAbsolute(relativeToDocs)) {
-        return { ...result, matchRank: 'low' as EvidenceMatchRank };
-      }
-
-      try {
-        await access(filePath);
-        return result;
-      } catch {
-        return { ...result, matchRank: 'low' as EvidenceMatchRank };
-      }
-    }),
-  );
+/** An unavailable expansion has no candidate or attachment to publish. */
+export function blockedExpansionHealth(
+  gateReason: Exclude<ExpansionHealthGateReason, 'eligible' | 'expansion_error'>,
+): ExpansionFunnelMeta {
+  return {
+    schemaVersion: 1,
+    cohort: 'natural_topk',
+    sourceRevision: EXPANSION_HEALTH_SOURCE_REVISION,
+    eligible: false,
+    gateReason,
+    followupWindow: { maxToolDistance: 20, maxWallClockMs: 300_000 },
+    attempted: false,
+    keyword: { probed: 0, added: 0, deduped: 0 },
+    sourceThread: { probed: 0, added: 0, deduped: 0 },
+    conventionEdge: { attempted: false, added: 0, deduped: 0, staleSkipped: 0 },
+    presented: 0,
+    hints: [],
+  };
 }

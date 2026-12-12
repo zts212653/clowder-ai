@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createCatId } from '@cat-cafe/shared';
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ConciergeThreadService } from '../../ConciergeThreadService.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import type { LiveCompanionCall } from '../LiveCompanionCall.js';
 import type { LiveCompanionSessions } from '../LiveCompanionSessions.js';
 import { assertOwnerLocalNoteLabIsolation, type OwnerLocalNoteLabOptions } from './owner-local-note-lab.js';
@@ -36,7 +36,7 @@ export interface OwnerLocalNoteSimulation {
   stop(): Promise<void>;
 }
 
-function simulatedNative(call: LiveCompanionCall): CodexLiveNativeClient {
+function simulatedNative(call: LiveCompanionCall): LiveNativeClient {
   return {
     async submitText() {
       throw new Error('Local note simulation has no text transport');

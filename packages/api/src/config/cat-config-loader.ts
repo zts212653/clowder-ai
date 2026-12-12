@@ -43,8 +43,10 @@ import { isUserSelectedCatalog } from './cat-catalog-initialization.js';
 import {
   bootstrapCatCatalog,
   type CatCatalogReadOptions,
+  readCatalogBytes,
   readCatCatalogRaw,
   readPublishedRoleCatalogSource,
+  readRoleCatalogSnapshotAsync,
 } from './cat-catalog-store.js';
 import { memberEnvironmentSchema } from './member-environment.js';
 import { captureMemberIdentitySources } from './member-identity-sources.js';
@@ -590,7 +592,10 @@ function mergeTemplateWithCatalog(templatePath: string, options: CatCatalogReadO
 
 /** Resolve an already captured catalog snapshot through the same merge used by routing. */
 export function mergeRuntimeCatalogSnapshot(templatePath: string, catalogRaw: string, runtimeRolesOnly = false) {
-  const baseRaw = readTemplate(templatePath);
+  return combineRuntimeCatalog(readTemplate(templatePath), catalogRaw, runtimeRolesOnly);
+}
+
+function combineRuntimeCatalog(baseRaw: string, catalogRaw: string, runtimeRolesOnly: boolean) {
   const baseJson = JSON.parse(baseRaw) as Record<string, unknown>;
   const catalogJson = JSON.parse(catalogRaw) as Record<string, unknown>;
   const merged = deepMergeConfig(baseJson, catalogJson);
@@ -729,6 +734,27 @@ export function loadCatConfig(filePath?: string): CatCafeConfig {
 
 export function loadRuntimeCatConfig(templatePath?: string): CatCafeConfig {
   return loadResolvedCatConfig(templatePath, { runtimeRolesOnly: true });
+}
+
+/** Request readers share the mtime-validated catalog and template bytes. */
+export async function loadRuntimeCatConfigAsync(
+  templatePath: string,
+  snapshot?: Awaited<ReturnType<typeof readRoleCatalogSnapshotAsync>>,
+): Promise<CatCafeConfig> {
+  const loaded = snapshot ?? (await readRoleCatalogSnapshotAsync(dirname(templatePath), templatePath, 'read'));
+  if (loaded.templateRaw === undefined) throw new Error('Runtime cat template is unavailable');
+  let base = loaded.templateRaw;
+  const basePath = process.env.CAT_TEMPLATE_BASE_PATH?.trim();
+  if (basePath && resolve(basePath) !== resolve(templatePath)) {
+    try {
+      const shipped = await readCatalogBytes(resolve(basePath));
+      if (shipped) base = JSON.stringify(deepMergeConfig(JSON.parse(shipped.toString('utf8')), JSON.parse(base)));
+    } catch {
+      // The project template is the existing fallback for an unavailable shipped template.
+    }
+  }
+  const merged = combineRuntimeCatalog(base, loaded.source, true);
+  return captureMemberIdentitySources(parseCatConfig(merged.raw), merged.catalog);
 }
 
 /** Explicit disk repair for catalog maintenance callers. Runtime startup uses loadRuntimeCatConfig. */

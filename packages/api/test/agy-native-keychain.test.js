@@ -14,7 +14,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { prepareAgyNativeKeychain } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-keychain.js';
+import { prepareAgyNativeKeychain } from '../dist/config/native-accounts/agy-private-keychain.js';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-private-keychain-')));
@@ -47,9 +47,11 @@ test('creates only profile-owned keychain and preferences, preserving OAuth fall
   mkdirSync(join(oauth, '..'), { recursive: true });
   writeFileSync(oauth, 'existing synthetic OAuth fixture');
   await prepareAgyNativeKeychain(f);
-  assert.equal(statSync(f.keychain).mode & 0o777, 0o600);
-  assert.equal(statSync(f.plist).mode & 0o777, 0o600);
-  assert.equal(statSync(join(f.profileHome, 'Library/Keychains')).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(f.keychain).mode & 0o777, 0o600);
+    assert.equal(statSync(f.plist).mode & 0o777, 0o600);
+    assert.equal(statSync(join(f.profileHome, 'Library/Keychains')).mode & 0o777, 0o700);
+  }
   assert.equal(readFileSync(oauth, 'utf8'), 'existing synthetic OAuth fixture');
   assert.equal(f.calls.filter(([op]) => op === 'create-keychain').length, 1);
   await prepareAgyNativeKeychain(f);

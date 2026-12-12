@@ -9,8 +9,8 @@ describe('Phase 2: Cron trigger + ContextSpec', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const schema = await import('../../dist/domains/memory/schema.js');
-    schema.applyMigrations(db);
+    const schema = await import('../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js');
+    schema.initializeHostSchedulerSchema(db);
     RunLedger = (await import('../../dist/infrastructure/scheduler/RunLedger.js')).RunLedger;
     TaskRunnerV2 = (await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js')).TaskRunnerV2;
     ledger = new RunLedger(db);

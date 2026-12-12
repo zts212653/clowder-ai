@@ -1,7 +1,8 @@
 import type { CatId } from '@cat-cafe/shared';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import { type AgentMessage, appendProviderSubexecutionEvent, type MessageMetadata } from '../../types.js';
-import { buildCodexServedModelMismatchEvent } from '../providers/codex-served-model.js';
+import { withNativeSignatureRemoval } from '../message-output-native-finalization.js';
+import { buildServedModelMismatchEvent } from './served-model.js';
 import type { AgentSessionEvent } from './types.js';
 
 export function projectSessionEvent(
@@ -25,10 +26,21 @@ export function projectSessionEvent(
       metadata.model = event.model ?? metadata.model;
       return [];
     case 'continuity':
-    case 'compaction_observed':
     case 'input_read':
     case 'input_completion':
       return [];
+    case 'compaction_observed':
+      if (!event.adapterAttested) return [];
+      message = {
+        type: 'status',
+        content: 'thinking',
+        contextCompaction: {
+          eventSource: 'adapter_native_checkpoint',
+          event: event.observation,
+          adapterAttested: true,
+        },
+      };
+      break;
     case 'thinking':
       message = { type: 'system_info', content: JSON.stringify({ type: 'thinking', text: event.text }) };
       break;
@@ -51,14 +63,47 @@ export function projectSessionEvent(
     case 'mcp_status':
       message = { type: 'system_info', content: JSON.stringify({ type: event.type, servers: event.servers }) };
       break;
+    case 'rich_block':
     case 'native_generated_image':
       message = { type: 'system_info', content: JSON.stringify({ type: 'rich_block', block: event.block }) };
+      break;
+    case 'semantic':
+      message = { type: 'provider_signal', semanticEvent: event.event };
+      break;
+    case 'native_goal_observed':
+      message = { type: 'provider_signal', nativeGoalObservation: event.observation };
+      break;
+    case 'task_progress':
+      message = {
+        type: 'system_info',
+        content: JSON.stringify({ type: 'task_progress', catId: ctx.catId, action: 'snapshot', tasks: event.tasks }),
+      };
+      break;
+    case 'web_search':
+      message = { type: 'system_info', content: JSON.stringify({ type: 'web_search', catId: ctx.catId, count: 1 }) };
+      break;
+    case 'warning':
+    case 'reconnecting':
+      message = {
+        type: 'system_info',
+        content: JSON.stringify({
+          type: event.type,
+          catId: ctx.catId,
+          message: event.message,
+          ...(event.type === 'reconnecting' && event.attempt !== undefined ? { attempt: event.attempt } : {}),
+        }),
+      };
       break;
     case 'recall_input_update':
       message = { type: event.type, toolUseId: event.callId, toolName: event.name, toolInput: event.input };
       break;
     case 'output':
-      message = { type: 'text', content: event.text, textMode: event.textMode };
+      message = {
+        type: 'text',
+        content: event.text,
+        textMode: event.textMode,
+        ...(event.hostOutput ? { hostOutput: event.hostOutput } : {}),
+      };
       if (event.message)
         message.outputMessage = {
           ...event.message,
@@ -85,6 +130,7 @@ export function projectSessionEvent(
         toolSource: event.source,
         toolRawPayload: event.rawPayload,
         toolResultStatus: event.status,
+        ...(event.errorCode ? { toolResultErrorCode: event.errorCode } : {}),
         toolInput: projectToolInput(event.input),
         content: typeof event.output === 'string' ? event.output : JSON.stringify(event.output),
       };
@@ -124,6 +170,7 @@ export function projectSessionEvent(
   const timestamp = Date.now();
   const projectedMetadata = {
     ...metadata,
+    ...(event.type === 'error' && event.cliDiagnostics ? { cliDiagnostics: event.cliDiagnostics } : {}),
     ...(Object.hasOwn(event, 'messageUsage') ? { usage: event.messageUsage } : {}),
   };
   const servedModel = event.type === 'done' && event.outcome === 'completed' ? event.nativeServedModel : undefined;
@@ -138,15 +185,18 @@ export function projectSessionEvent(
     metadata: projectedMetadata,
     timestamp,
   };
+  if (event.type === 'output' && event.nativeSignatureSuffix)
+    return [withNativeSignatureRemoval(projected, event.nativeSignatureSuffix)];
   if (event.type !== 'done' || !servedModel) return [projected];
-  const { carrier, eventType, ...observation } = servedModel;
+  const { provider, carrier, eventType, ...observation } = servedModel;
   Object.assign(projectedMetadata, observation, { modelVerified: true });
   const warning =
     metadata.model &&
-    buildCodexServedModelMismatchEvent({
+    buildServedModelMismatchEvent({
       catId: ctx.catId,
       requestedModel: metadata.model,
       ...observation,
+      provider,
       carrier,
       eventType,
       occurredAt: timestamp,

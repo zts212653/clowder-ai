@@ -3,11 +3,13 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { createTappedAcpClient } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-client-helpers.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { symbols } from 'pino';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { logger } from '../../dist/infrastructure/logger.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
+import { prepareWindowsProviderHost } from '../../dist/utils/windows-provider-host.js';
 
-test('the native ACP grant redacts only admitted credentials and keeps its exact session binding', async (t) => {
+test('the native ACP transport redacts only admitted credentials and keeps its exact session binding', async (t) => {
   const parent = await realpath(tmpdir());
   const cwd = await mkdtemp(join(parent, 'official-acp-wire-'));
   const secret = 'fixture-admitted-value-not-a-real-provider-credential';
@@ -53,20 +55,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `,
   );
-  const failure = Promise.withResolvers();
-  const client = createTappedAcpClient(
-    {
-      command: process.execPath,
-      args: [command],
-      cwd,
-      inheritParentEnv: false,
-      preparedEnv: {
-        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-        OPENAI_API_KEY: secret,
-      },
+  const logs = [];
+  t.mock.method(logger[symbols.streamSym], 'write', (line) => logs.push(line));
+  const client = new AcpClient({
+    command: process.execPath,
+    args: [command],
+    cwd,
+    inheritParentEnv: false,
+    preparedEnv: {
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      OPENAI_API_KEY: secret,
     },
-    () => failure.resolve,
-  );
+    ...(process.platform === 'win32' && { prepareProviderHost: () => prepareWindowsProviderHost({ dataDir: cwd }) }),
+  });
   t.after(async () => {
     await client.close().catch(() => {});
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
@@ -76,15 +77,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(dirname(await realpath(cwd)), parent);
     await rm(cwd, { recursive: true, force: true });
   });
-  const acp = createAgentAdapterAcpRuntime(async () => {
-    await client.initialize();
-    return { client, cwd };
-  }, t.signal);
-
-  assert.deepEqual(await acp.open({ hostSessionId: 'host-session' }, t.signal), {
-    ok: true,
-    nativeSessionId: nativeId,
-  });
+  await client.initialize();
+  assert.equal((await client.newSession(cwd)).sessionId, nativeId);
   const { records, invalidPaths } = await readWindowsJobOwnerRecords(cwd);
   assert.deepEqual(invalidPaths, []);
   assert.equal(records.length, process.platform === 'win32' ? 1 : 0);
@@ -93,17 +87,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(job.apiPid, client.pid);
     assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'present');
   }
-  const frames = await Array.fromAsync(
-    await acp.prompt({ hostSessionId: 'host-session', prompt: 'fixture prompt' }, t.signal),
-  );
-  assert.equal(frames.length, 2);
-  assert.equal(frames[0].kind, 'update');
-  assert.equal(frames[0].update.sessionId, nativeId);
-  const text = frames[0].update.update.content.text;
+  const frames = client.promptStream(nativeId, 'fixture prompt');
+  const first = await frames.next();
+  assert.equal(first.done, false);
+  assert.equal(first.value.sessionId, nativeId);
+  const text = first.value.update.content.text;
   assert.match(text, /fixture echo/);
   assert.ok(text.includes(ambient), 'ambient content outside the authorised env is not transformed');
   assert.ok(!text.includes(secret), 'the admitted credential must not reach the official prompt stream');
-  assert.deepEqual(frames[1], { kind: 'terminal', stopReason: 'end_turn', finalResponse: true });
+  assert.deepEqual(await frames.next(), { done: true, value: 'end_turn' });
+  assert.equal(client.hasPromptFinalResponse(nativeId), true);
 
   await assert.rejects(client.setSessionConfigOption(nativeId, 'model', 'fixture'), (error) => {
     assert.equal(error.code, -32012);
@@ -112,10 +105,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return true;
   });
   await assert.rejects(client.setSessionConfigOption(nativeId, 'model', 'close-fixture'), /ACP process exited/);
-  const { message } = await failure.promise;
-  assert.match(message, /fixture child exit/);
-  assert.ok(!message.includes(secret));
-  await acp.release('host-session');
+  const diagnostics = logs.join('');
+  assert.match(diagnostics, /fixture child exit/);
+  assert.ok(!diagnostics.includes(secret));
+  await client.close();
   if (job) {
     assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');
     assert.deepEqual(await readWindowsJobOwnerRecords(cwd), { records: [], invalidPaths: [] });

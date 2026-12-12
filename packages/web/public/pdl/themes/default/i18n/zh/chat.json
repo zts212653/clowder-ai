@@ -35,6 +35,10 @@
     }
   },
   "works": {
+    "emptyThread": "这条对话还没有作品。",
+    "showAllThreads": "查看所有对话的作品",
+    "resetFilters": "重置筛选",
+    "compactThread": "本对话",
     "groupBy": "分组",
     "searchPlaceholder": "搜索作品",
     "author": "作者",
@@ -640,10 +644,12 @@
       "libraryHealth": "图书馆健康度",
       "librarySummary": "{0} 个库，{1} 个已归档",
       "searchQuality": "搜索质量",
-      "hitRateWindow": "命中率 {0} · {1} 天",
-      "replayDrift": "重放漂移",
+      "hitRate": "命中率 {0}",
+      "replayDrift": "重放相似度",
       "label": "失效链接",
-      "value": "检索 {0} 次 · 反思 {1} 次 / {2} 天",
+      "value": "检索 {0} 次 · 反思 {1} 次",
+      "recallWindow": "召回 {0} 次 / {1} 天",
+      "indexUnavailable": "记忆索引服务暂时不可用。",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {
@@ -915,6 +921,15 @@
     }
   },
   "chatMessage": {
+    "usage": {
+      "input": "输入 {0} tokens",
+      "output": "输出 {0} tokens",
+      "total": "合计 {0} tokens",
+      "cacheRead": "缓存读取 {0} tokens",
+      "cost": "费用 ${0}",
+      "estimatedCost": "估算费用 ${0}",
+      "duration": "耗时 {0}"
+    },
     "process": {
       "processCount": "过程 {0} 段",
       "sum": "工具调用 成功 {0} · ",

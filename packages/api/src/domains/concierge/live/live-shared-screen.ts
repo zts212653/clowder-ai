@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 
 interface Frame {
   image: string;
@@ -30,7 +30,7 @@ export class LiveSharedScreen {
   private constructor(
     private readonly context: Context,
     private readonly broker: Broker,
-    readonly server: CodexAppServerJsonObject,
+    readonly server: JsonRecord,
   ) {}
   static async create(desktopRoot: string, authorize: (meta: unknown) => boolean): Promise<LiveSharedScreen> {
     const require = createRequire(import.meta.url);

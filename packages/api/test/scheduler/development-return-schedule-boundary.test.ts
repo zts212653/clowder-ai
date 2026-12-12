@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { DEVELOPMENT_RETURN_TEMPLATE_ID } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../src/infrastructure/scheduler/RunLedger.js';
 import { ScheduleMutationProposalStore } from '../../src/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../src/infrastructure/scheduler/TaskRunnerV2.js';
 import { scheduleRoutes } from '../../src/routes/schedule.js';
 
@@ -18,7 +18,7 @@ test('internal owner return is absent from public Schedule and cannot be forged,
     else process.env.DEFAULT_OWNER_USER_ID = previousOwner;
   });
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const definitions = new DynamicTaskStore(db),
     runner = new TaskRunnerV2({
       ledger: new RunLedger(db),

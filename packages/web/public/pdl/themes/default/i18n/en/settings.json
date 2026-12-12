@@ -1,4 +1,44 @@
 {
+  "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing. Check your connection and try again.","retry":"Retry setup"},
+  "pluginTaxonomy": {
+    "searchPlaceholder": "Search plugins by name, purpose, or tag",
+    "noMatches": "No plugins match this category.",
+    "category": {
+      "all": "All",
+      "bundled": "Bundled",
+      "core": "Core & productivity",
+      "workspace": "Docs & collaboration",
+      "connector": "Messaging",
+      "agent": "Agent engines",
+      "media": "Media & creation",
+      "other": "Desktop & extras"
+    },
+    "setup": {
+      "zero-config": "Ready to use",
+      "requires-config": "Credentials required",
+      "requires-cli": "Local CLI required"
+    },
+    "capability": {
+      "panel": "Panel",
+      "document-preview": "Document preview",
+      "agent-tools": "Agent tools",
+      "messaging": "Messaging",
+      "memory": "Memory",
+      "desktop-overlay": "Desktop overlay",
+      "workflow": "Workflow",
+      "media": "Media",
+      "browser-bridge": "Browser bridge"
+    },
+    "platform": {
+      "win32": "Windows",
+      "darwin": "macOS",
+      "linux": "Linux"
+    },
+    "allPlatforms": "All platforms",
+    "onlyPlatform": "Only {0}",
+    "unsupportedWithPlatforms": "{0} · Unsupported on this system",
+    "unsupported": "Unsupported on this system"
+  },
   "member": {
     "availability": {
       "label": {
@@ -976,6 +1016,7 @@
     },
     "contribution": {
       "kind": {
+        "lifecycle-hook": "Plugin lifecycle",
         "events": "Events"
       }
     },
@@ -994,6 +1035,19 @@
       }
     },
     "rules": {
+        "pluginHookEnabled": "Plugin fragment enabled",
+        "pluginHookDisabled": "Plugin fragment disabled",
+        "pluginHookFailure": "Most recent skipped fragment",
+        "pluginHookFailureReason": {
+          "unauthorized_section": "The plugin cannot write to this prompt section",
+          "over_budget": "The fragment exceeded the remaining space",
+          "deadline": "The plugin timed out",
+          "dispatch_budget": "The injection deadline was already reached",
+          "invalid_result": "The plugin returned an invalid fragment",
+          "action_failed": "The plugin action failed"
+        },
+        "disablePluginHook": "Disable injection",
+        "enablePluginHook": "Enable injection",
       "segmentMeta": {
         "true": "Variables: {{catName}}, {{catId}}, {{teammates}} · Takes effect in the next session after saving",
         "false": "Variables: {{catName}}, {{catId}}, {{teammates}} · Read-only"

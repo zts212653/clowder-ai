@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { scheduleRoutes } from '../../dist/routes/schedule.js';
+import { migrateSchedulerFixture } from './scheduler-migration-fixture.js';
 import './setup-cat-registry.js';
 
 const rowCount = Number(process.argv[2] ?? 6_741_450);
@@ -21,8 +21,8 @@ const app = Fastify({ logger: false });
 let runner;
 try {
   db.pragma('journal_mode = WAL');
-  applyMigrations(db);
-  db.exec('DROP INDEX idx_run_ledger_task_subject; DELETE FROM schema_version WHERE version >= 50');
+  migrateSchedulerFixture(db);
+  db.exec('DROP INDEX idx_run_ledger_task_subject; PRAGMA user_version = 0');
   const insert = db.prepare(`WITH RECURSIVE rows(n) AS (
     SELECT 1 UNION ALL SELECT n + 1 FROM rows WHERE n < ?
   ) INSERT INTO task_run_ledger (task_id, subject_key, outcome, signal_summary, duration_ms, started_at)
@@ -37,7 +37,7 @@ try {
   const beforeStats = [ledger.stats('shared-poller'), ledger.stats('busy-ci')];
   const beforeSample = ledger.queryBySubject('shared-poller', 'pr:synthetic/repo#4089', 200);
   const migrationStart = performance.now();
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const migrationMs = performance.now() - migrationStart;
   assert.deepEqual([ledger.stats('shared-poller'), ledger.stats('busy-ci')], beforeStats);
   assert.deepEqual(ledger.queryBySubject('shared-poller', 'pr:synthetic/repo#4089', 200), beforeSample);

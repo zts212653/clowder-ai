@@ -150,9 +150,9 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     return response.json();
   };
 
-  const waitForHistory = async () => {
-    for (let attempt = 0; attempt < 100 && !invalidations.length; attempt += 1) await wait(20);
-    assert.deepEqual(invalidations, [
+  const waitForHistory = async (after = 0) => {
+    for (let attempt = 0; attempt < 100 && invalidations.length === after; attempt += 1) await wait(20);
+    assert.deepEqual(invalidations.slice(after), [
       [
         OWNER,
         'entrusted_work_projection_invalidated',
@@ -218,7 +218,18 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     assert.equal(hydratedRawMessages, 512);
     await waitForHistory();
 
-    for (const scope of ['', '&projectId=%2Ftarget']) {
+    const projectScope = '&projectId=%2Ftarget';
+    for (const scope of ['', projectScope]) {
+      if (scope === projectScope) {
+        const after = invalidations.length;
+        hydratedRawMessages = 0;
+        const coldProject = await read(scope);
+        assert.deepEqual(coldProject.artifacts, []);
+        assert.equal(coldProject.complete, false);
+        assert.equal(coldProject.historyPending, true);
+        assert.equal(hydratedRawMessages, 512);
+        await waitForHistory(after);
+      }
       hydratedRawMessages = 0;
       const warm = await read(scope);
       assert.deepEqual(warm.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
@@ -388,10 +399,10 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     }
     assert.deepEqual(
       observed,
-      Array.from({ length: 3 }, () => ({
+      [3, 0, 0].map((hydrated) => ({
         names: ['target.png'],
         complete: true,
-        hydrated: 3,
+        hydrated,
       })),
     );
     assert.deepEqual(receipts, [receipt.id, receipt.id, receipt.id]);
@@ -600,7 +611,17 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       result.artifacts.map((artifact) => [artifact.name, artifact.sourceMessageId]),
       [['owned.pdf', owned.id]],
     );
+    const after = invalidations.length;
+    hydratedRawMessages = 0;
+    const coldLobby = await read();
+    assert.deepEqual(coldLobby.artifacts, []);
+    assert.equal(coldLobby.complete, false);
+    assert.equal(coldLobby.historyPending, true);
+    assert.equal(hydratedRawMessages, 512);
+    await waitForHistory(after);
     const lobby = await read();
+    assert.equal(lobby.historyPending, undefined);
+    assert.equal(lobby.complete, true);
     assert.deepEqual(
       lobby.artifacts.map((artifact) => artifact.name),
       ['other-project.pdf', 'owned.pdf'],

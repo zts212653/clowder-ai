@@ -168,9 +168,11 @@ import {
   proposalFromBody,
   proposalPath,
   proposalView,
+  readProposal,
   recheckProposal,
   requestProposalRevision,
 } from './proposal-models';
+import { withQuery } from './request-path';
 import { mountChat } from './runtime';
 import {
   type QuestionBinding,
@@ -495,13 +497,24 @@ function ChatBinding({
     socketConnected,
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
-  const loadEarlier = history.loadEarlier;
+  const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
+  const clipped = exportMids === undefined && history.messages.length > windowSize;
+  const viewportMessages = useMemo(
+    () => (clipped ? history.messages.slice(-windowSize) : history.messages),
+    [clipped, history.messages, windowSize],
+  );
+  const loadEarlier = useCallback(() => {
+    if (!clipped) return history.loadEarlier();
+    setMessageWindow({ id: threadId, count: windowSize + 20 });
+    return Promise.resolve(true);
+  }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
     () =>
       exportMids === undefined
-        ? history.messages
+        ? viewportMessages
         : selectMessagesForExport(history.messages, exportMids ?? []).messages,
-    [history.messages, exportMids],
+    [history.messages, viewportMessages, exportMids],
   );
   const { cats, isLoading: catsLoading } = useCatData();
   const hub = useHubSocket();
@@ -987,7 +1000,7 @@ function ChatBinding({
       },
       threads: store.threads,
       threadsLoading: store.threadsLoading,
-      messages: history.messages,
+      messages: viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -999,7 +1012,7 @@ function ChatBinding({
       contexts,
       reply: store.replyToMessage,
       loading: history.isLoadingHistory,
-      hasMore: history.hasMore,
+      hasMore: history.hasMore || clipped,
       connected: socketConnected,
       forwardingBlocked: connection.forwardingBlocked,
       projectPins: pinnedProjects,
@@ -1034,7 +1047,7 @@ function ChatBinding({
       newProjectId,
       store.threads,
       store.threadsLoading,
-      history.messages,
+      viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -1044,6 +1057,7 @@ function ChatBinding({
       store.replyToMessage,
       history.isLoadingHistory,
       history.hasMore,
+      clipped,
       socketConnected,
       connection.forwardingBlocked,
       pinnedProjects,
@@ -2549,15 +2563,11 @@ function ChatBinding({
             ? path.endsWith('/index')
               ? readPluginIndex(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length, -'/index'.length)))
               : readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
-            : request(
-                path + (params ? `?${new URLSearchParams(params)}` : ''),
-                options?.signal ? { signal: options.signal } : undefined,
-                options,
-              ),
+            : request(withQuery(path, params), options?.signal ? { signal: options.signal } : undefined, options),
       post: (path, params, body) => {
         const { method = 'POST', ...query } = params;
         return request(
-          path + (Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''),
+          withQuery(path, query),
           {
             method,
             headers: body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
@@ -3027,15 +3037,21 @@ export function ProposalRecordBinding({
   const source = useApprovalResult(
     target.feature,
     target.id,
-    'native',
-    (signal) =>
-      fetchApprovalProducerBody(
-        { owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '', producer: target.feature, proposalId: target.id },
-        proposalPath(target),
-        signal,
-      ),
+    target.feature === 'F231' ? 'message-native' : 'native',
+    (signal, fresh) =>
+      target.feature === 'F231'
+        ? readProposal(target, signal, fresh)
+        : fetchApprovalProducerBody(
+            {
+              owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
+              producer: target.feature,
+              proposalId: target.id,
+            },
+            proposalPath(target),
+            signal,
+          ),
     undefined,
-    false,
+    target.feature === 'F231',
   );
   const recoverySource = useApprovalResult<NonNullable<ProposalBinding['recovery']>>(
     target.feature,
@@ -3054,8 +3070,8 @@ export function ProposalRecordBinding({
   );
   const binding = useRef<ProposalBinding | null>(null);
   useEffect(() => {
-    void source.refresh();
-  }, [generation, source.refresh]);
+    if (target.feature !== 'F231' || generation > 1) void source.refresh();
+  }, [generation, source.refresh, target.feature]);
   const record = useMemo(() => {
     if (source.value === undefined) return undefined;
     try {

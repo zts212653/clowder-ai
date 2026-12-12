@@ -1,3 +1,4 @@
+/** @deprecated Compatibility contract for saved DSH turn continuity and legacy ACP peers. New adapter integrations use V2 declarations. */
 import { z } from 'zod';
 
 /**

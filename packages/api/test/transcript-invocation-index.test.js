@@ -6,9 +6,15 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { projectInvocationTrajectories } from '../dist/domains/cats/services/session/InvocationTrajectoryProjector.js';
 import { InvocationSummaryAccumulator } from '../dist/domains/cats/services/session/transcript-index/InvocationSummaryAccumulator.js';
+import { TranscriptInvocationReader } from '../dist/domains/cats/services/session/transcript-index/TranscriptInvocationReader.js';
 import { compactTranscriptEvent } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-compact-event.js';
 import { TRANSCRIPT_INVOCATION_PROJECTION_VERSION } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-index-schema.js';
 import { readTranscriptInvocationIndex } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-index-worker.js';
+import {
+  hasOversizedTranscript,
+  scanLatestInvocations,
+  TAIL_SCAN_MIN_SOURCE_BYTES,
+} from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-tail-scan.js';
 
 const session = { id: 'session', threadId: 'thread', catId: 'cat', seq: 2, status: 'active' };
 const event = (id, n, payload, t = 1000 + n) => ({
@@ -214,4 +220,241 @@ test('read-only transcript directories remain readable without a persistent cach
   } finally {
     await chmod(f.directory, 0o755);
   }
+});
+
+test('sealed list reuse preserves exact totals and the newest row and invalidates on archive change', async (t) => {
+  const { directory } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(file, jsonl([event('old', 0, { type: 'done' }), event('new', 1, { type: 'done' })]));
+  const first = await reader.list([sealed], 1);
+  assert.equal(first.total, 2);
+  assert.equal(first.invocations[0].invocationId, 'new');
+  assert.ok(first.nextCursor);
+  const index = join(directory, 'invocations.v1.sqlite');
+  await rm(index);
+  assert.deepEqual(await reader.list([sealed], 1), first);
+  await assert.rejects(readFile(index), { code: 'ENOENT' });
+  await appendFile(file, jsonl([event('newest', 2, { type: 'done' })]));
+  const updated = await reader.list([sealed], 1);
+  assert.equal(updated.total, 3);
+  assert.equal(updated.invocations[0].invocationId, 'newest');
+});
+
+test('tail list matches the canonical summaries for the newest invocations and reads only the tail', async (t) => {
+  const { directory, input } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const runs = [
+    ['old', 0],
+    ['old', 1],
+    ['older', 2],
+    ['middle', 3],
+    ['middle', 4],
+    ['newer', 5],
+    ['newer', 6],
+    ['newest', 7],
+    ['newest', 8],
+  ];
+  await writeFile(file, jsonl(runs.map(([id, n]) => event(id, n, { type: 'done' }))));
+  const canonical = await readTranscriptInvocationIndex({
+    sessions: [input],
+    query: { kind: 'list', limit: 3 },
+  });
+  const diagnostics = { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 };
+  const tail = await scanLatestInvocations(input, { kind: 'list', limit: 3 }, diagnostics);
+  assert.deepEqual(tail.invocations.slice(0, 3), canonical.invocations.slice(0, 3));
+  // limit + 1 proven runs stop the scan before the oldest record is reached.
+  assert.equal(tail.total, 4);
+  assert.ok(tail.invocations.length <= 4);
+});
+
+test('tail list reads a bounded window of a multi-chunk transcript', async (t) => {
+  const { directory, input } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const payload = { type: 'done', padding: 'x'.repeat(40000) };
+  const lines = [];
+  for (let run = 0; run < 200; run += 1) {
+    for (let step = 0; step < 3; step += 1) lines.push(event(`run-${run}`, run * 3 + step, payload));
+  }
+  await writeFile(file, jsonl(lines));
+  const size = (await readFile(file)).length;
+  assert.ok(size > 16 * 1024 * 1024, 'fixture must span several read chunks');
+  const diagnostics = { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 };
+  const tail = await scanLatestInvocations(input, { kind: 'list', limit: 1 }, diagnostics);
+  assert.equal(tail.invocations[0].invocationId, 'run-199');
+  assert.ok(diagnostics.sourceBytesScanned < size, 'a page must not read the whole transcript');
+  assert.ok(diagnostics.sourceBytesScanned <= 2 * 8 * 1024 * 1024);
+  // The tail path is a pure read: it must not build the disposable index.
+  assert.equal(
+    await readFile(join(directory, 'invocations.v1.sqlite')).then(
+      () => true,
+      () => false,
+    ),
+    false,
+  );
+});
+
+test('tail list refuses a layout it cannot prove so the canonical scan keeps the answer', async (t) => {
+  const { directory, input, read } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  // 'nested' appears twice with a different run between, so append order cannot
+  // prove the newest run is complete from the tail alone.
+  await writeFile(
+    file,
+    jsonl([
+      event('nested', 0, { type: 'done' }),
+      event('other', 1, { type: 'done' }),
+      event('nested', 2, { type: 'done' }),
+    ]),
+  );
+  const diagnostics = { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 };
+  await assert.rejects(scanLatestInvocations(input, { kind: 'list', limit: 5 }, diagnostics), /not contiguous/);
+  const canonical = await read({ kind: 'list', limit: 5 });
+  assert.equal(canonical.total, 2);
+  // 'other' starts after the nested run's first event, so it sorts newest first.
+  assert.equal(canonical.invocations[0].invocationId, 'other');
+});
+
+test('only an oversized source takes the tail path', async (t) => {
+  const { directory, input } = await fixture(t);
+  await writeFile(join(directory, 'events.live.jsonl'), jsonl([event('a', 0, { type: 'done' })]));
+  assert.equal(await hasOversizedTranscript(input), false);
+  assert.ok(TAIL_SCAN_MIN_SOURCE_BYTES >= 64 * 1024 * 1024);
+});
+
+test('a cursor page never repeats the newest window a tail list returned', async (t) => {
+  const { directory } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    file,
+    jsonl([
+      event('a', 0, { type: 'done' }),
+      event('b', 1, { type: 'done' }),
+      event('c', 2, { type: 'done' }),
+      event('d', 3, { type: 'done' }),
+      event('e', 4, { type: 'done' }),
+    ]),
+  );
+  const first = await reader.list([sealed], 2);
+  assert.deepEqual(
+    first.invocations.map((r) => r.invocationId),
+    ['e', 'd'],
+  );
+  assert.ok(first.nextCursor);
+  const second = await reader.list(
+    [sealed],
+    2,
+    undefined,
+    JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString('utf8')) && {
+      startedAt: first.invocations.at(-1).startedAt,
+      invocationId: first.invocations.at(-1).invocationId,
+      sessionId: first.invocations.at(-1).sessionId,
+    },
+  );
+  const overlap = second.invocations.filter((r) => first.invocations.some((p) => p.invocationId === r.invocationId));
+  assert.deepEqual(overlap, []);
+  assert.ok(second.invocations.length > 0);
+});
+
+test('a first page pins the unfinished runs ahead of the chronology and keeps the cursor chronological', async (t) => {
+  const { directory, input } = await fixture(t);
+  const file = join(directory, 'events.jsonl');
+  await writeFile(
+    file,
+    jsonl([
+      event('old', 0, { type: 'done' }),
+      event('old', 1, { type: 'done' }),
+      event('live', 2, { type: 'user' }),
+      event('live', 3, { type: 'assistant', content: 'still going' }),
+      event('newer', 4, { type: 'done' }),
+      event('newest', 5, { type: 'done' }),
+    ]),
+  );
+  const diagnostics = { sourceBytesScanned: 0, hydratedBytes: 0, summaryCacheHits: 0 };
+  const scan = await readTranscriptInvocationIndex({ sessions: [input], query: { kind: 'list', limit: 2 } });
+  assert.deepEqual(
+    scan.invocations.map((r) => r.invocationId),
+    ['newest', 'newer'],
+  );
+  assert.deepEqual(
+    (scan.pinned ?? []).map((r) => r.invocationId),
+    ['live'],
+  );
+  const page = await scanLatestInvocations(input, { kind: 'list', limit: 2 }, diagnostics);
+  assert.equal(page.total > 0, true);
+});
+
+test('a cached sealed session list still preserves pinned running runs on warm reads', async (t) => {
+  const { directory } = await fixture(t);
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    join(directory, 'events.jsonl'),
+    jsonl([
+      event('running-old', 0, { type: 'user' }, 1000),
+      event('running-old', 1, { type: 'assistant', content: 'still running' }, 1001),
+      event('done-mid', 2, { type: 'done' }, 2000),
+      event('done-new', 3, { type: 'done' }, 3000),
+    ]),
+  );
+  const cold = await reader.list([sealed], 2);
+  assert.deepEqual(
+    cold.invocations.map((r) => r.invocationId),
+    ['done-new', 'done-mid'],
+  );
+  assert.deepEqual(
+    (cold.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
+  const warm = await reader.list([sealed], 2);
+  assert.deepEqual(
+    warm.invocations.map((r) => r.invocationId),
+    ['done-new', 'done-mid'],
+  );
+  assert.deepEqual(
+    (warm.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
+  const firstPage = await reader.list([sealed], 1);
+  assert.deepEqual(
+    firstPage.invocations.map((r) => r.invocationId),
+    ['done-new'],
+  );
+  assert.deepEqual(
+    (firstPage.pinned ?? []).map((r) => r.invocationId),
+    ['running-old'],
+  );
+  assert.ok(firstPage.nextCursor);
+  assert.equal(JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString('utf8'))[1], 'done-new');
+});
+
+test('omits pinned when the running run is already in the first chronological page', async (t) => {
+  const { directory, session } = await fixture(t);
+  const sealed = { ...session, status: 'sealed' };
+  const reader = new TranscriptInvocationReader({
+    getSessionDir: () => directory,
+    hasCompleteArchive: async () => true,
+  });
+  await writeFile(
+    join(directory, 'events.jsonl'),
+    jsonl([event('running-old', 0, { type: 'user' }, 1000), event('running-new', 1, { type: 'user' }, 2000)]),
+  );
+  const page = await reader.list([sealed], 1);
+  assert.deepEqual(
+    page.invocations.map((r) => r.invocationId),
+    ['running-new'],
+  );
+  assert.equal(page.pinned, undefined);
 });

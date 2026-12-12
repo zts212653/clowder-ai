@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as wait } from 'node:timers/promises';
 import { RECALL_DISPLAY_DOC_KINDS } from '@cat-cafe/shared';
 import type { DispatchInput, SearchInput } from '@clowder-ai/plugin-memory-contract';
 import {
@@ -7,8 +6,20 @@ import {
   isCompatibleDescriptor,
   MEMORY_REQUIRED_OPERATIONS,
 } from '@clowder-ai/plugin-memory-contract';
+import type { cueSourceSummaryDispatchSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import { type EntityDispatchInput, entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { type EventDispatchInput, eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
+import {
+  type DistillationDispatchInput,
+  type GovernanceDispatchInput,
+  type perspectiveRunSchema,
+  type queryReplayDispatchSchema,
+  type reflectDispatchSchema,
+  reflectResultSchema,
+  type SearchExperimentInput,
+  searchExperimentResultSchema,
+} from '@clowder-ai/plugin-memory-contract/governance';
+import { type DiaryProjection, diaryProjectionResultSchema } from '@clowder-ai/plugin-memory-contract/library';
 import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
@@ -32,6 +43,7 @@ import {
   type MemoryThreadIndexWrite,
   memoryIndexStatusResult,
   memoryIndexSummaryCommitResult,
+  type ProjectBootstrapRequest,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { type MatterDispatchInput, matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
@@ -42,13 +54,30 @@ import {
   PRIMER_APPROVAL_OPERATION,
   type PrimerApprovalRequest,
   type ProfileDispatchInput,
+  type ProfileOwnerActionDispatchInput,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
+import type {
+  EntityProposalReadDispatch,
+  EventOwnerActionDispatch,
+  EventPageDispatch,
+  entityProposalCaptureDispatchSchema,
+  entityProposalDecisionDispatchSchema,
+  eventCorrectionCaptureDispatchSchema,
+  eventCorrectionDispatchSchema,
+  memoryApprovalDispatchSchema,
+  profileProposalCaptureDispatchSchema,
+  profileProposalDispatchSchema,
+  profileProposalsByTargetDispatchSchema,
+  tasteProposalCaptureDispatchSchema,
+  tasteProposalDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/proposals';
 import {
   type MemoryCueInvocationRequest,
   type MemoryRecallAnchorRequest,
   type MemoryRecallCandidateRequest,
   type MemoryRecallEventRequest,
+  type MemoryRecallMetricsRequest,
   type MemoryRecallPersistRequest,
   type MemoryRecallStatsRequest,
   type MemoryRecallTimelineRequest,
@@ -67,7 +96,6 @@ import {
   tasteWriteOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/taste';
 import { z } from 'zod';
-import type { PersistRecallEvents } from '../../../memory/recall-correlation-hook.js';
 import {
   invocationNotStarted,
   type PluginInvocationEffect,
@@ -83,7 +111,6 @@ import type { DeclaredActionSurface } from '../../declared/declared-cloud-conver
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginPackageRecord } from '../../host-inventory/types.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import { OfficialPluginInstallError } from '../../official-package-errors.js';
 
 export const MEMORY_PLUGIN_ID = 'official.memory';
 export const MEMORY_PACKAGE_NAME = '@clowder-ai/memory-plugin';
@@ -118,6 +145,33 @@ export class MemoryProviderCallError extends Error {
 }
 
 type MemoryDispatch =
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/curation').curationDispatchSchema>
+  | z.infer<typeof cueSourceSummaryDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/cue').cueToolDispatchSchema>
+  | EventPageDispatch
+  | EventOwnerActionDispatch
+  | z.infer<typeof entityProposalCaptureDispatchSchema>
+  | z.infer<typeof entityProposalDecisionDispatchSchema>
+  | EntityProposalReadDispatch
+  | z.infer<typeof eventCorrectionCaptureDispatchSchema>
+  | z.infer<typeof eventCorrectionDispatchSchema>
+  | GovernanceDispatchInput
+  | z.infer<typeof queryReplayDispatchSchema>
+  | z.infer<typeof perspectiveRunSchema>
+  | DistillationDispatchInput
+  | z.infer<typeof tasteProposalCaptureDispatchSchema>
+  | z.infer<typeof tasteProposalDispatchSchema>
+  | z.infer<typeof memoryApprovalDispatchSchema>
+  | z.infer<typeof profileProposalCaptureDispatchSchema>
+  | z.infer<typeof profileProposalDispatchSchema>
+  | z.infer<typeof profileProposalsByTargetDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/library').diaryProjectionSchema>
+  | import('@clowder-ai/plugin-memory-contract/library').LibraryReadDispatch
+  | import('@clowder-ai/plugin-memory-contract/library').LibraryWriteDispatch
+  | import('@clowder-ai/plugin-memory-contract/recall').MemoryRecallToolUsageRequest
+  | import('@clowder-ai/plugin-memory-contract/library').LibraryPageDocumentDispatch
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/library').knowledgeDispatchSchema>
+  | z.infer<typeof reflectDispatchSchema>
   | DispatchInput
   | EntityDispatchInput
   | EventDispatchInput
@@ -125,31 +179,92 @@ type MemoryDispatch =
   | MemoryIndexSummaryCommit
   | MemoryIndexSummaryMaintain
   | MemoryIndexThreadRecall
-  | MemoryProjectIndexRequest
+  | Extract<MemoryProjectIndexRequest, { operation: 'index.project.read' | 'index.project.snooze' }>
+  | ProjectBootstrapRequest
   | MemoryProjectDocuments
+  | import('@clowder-ai/plugin-memory-contract/maintenance').MemoryEvidenceRebuildRequest
   | MemoryThreadIndexWrite
+  | import('@clowder-ai/plugin-memory-contract/maintenance').MemoryThreadIndexObserve
   | MemoryIndexVectorsCommit
   | MemoryIndexVectorsFinish
   | MemoryIndexVectorsMaintain
   | MemoryIndexVectorsPrepare
   | MatterDispatchInput
   | ProfileDispatchInput
+  | ProfileOwnerActionDispatchInput
   | CapsuleApprovalRequest
   | CorpusApprovalRequest
   | PrimerApprovalRequest
   | MemoryCueInvocationRequest
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/cue').cueRecallThreadEventsDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/cue').cueRecallPageDispatchSchema>
   | MemoryRecallAnchorRequest
+  | import('@clowder-ai/plugin-memory-contract/recall').MemoryRecallLifecycleRequest
+  | import('@clowder-ai/plugin-memory-contract/recall').MemoryRecallTrajectoryRequest
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/cue').cueSourceDisplayDispatchSchema>
   | MemoryRecallCandidateRequest
   | MemoryRecallEventRequest
+  | MemoryRecallMetricsRequest
   | MemoryRecallPersistRequest
   | MemoryRecallStatsRequest
   | MemoryRecallTimelineRequest
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/search').messageNavigationSourceDispatchSchema>
+  | import('@clowder-ai/plugin-memory-contract/search').CallbackEvidenceDispatch
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/library').publishedEvidenceSourceDispatchSchema>
+  | import('@clowder-ai/plugin-memory-contract/search').EvidenceSearchDispatch
+  | import('@clowder-ai/plugin-memory-contract/search').EvidenceCoverageDispatch
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/search').messageSearchDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/people').peopleDispositionEpisodesDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/people').peopleRecallDisplayDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/search').memorySearchAnswerReadDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/search').searchAnswerPublicationDispatchSchema>
+  | { operation: 'people.propose'; input: unknown }
+  | Extract<
+      z.infer<ReturnType<typeof import('@clowder-ai/plugin-memory-contract/people').createPeopleDispatchSchema>>,
+      {
+        operation:
+          | 'people.owner.list'
+          | 'people.owner.get'
+          | 'people.owner.source'
+          | 'people.owner.usage'
+          | 'people.owner.action';
+      }
+    >
+  | Extract<
+      z.infer<ReturnType<typeof import('@clowder-ai/plugin-memory-contract/people').createPeopleDispatchSchema>>,
+      {
+        operation:
+          | 'people.proposal.decide'
+          | 'people.proposal.status'
+          | 'people.defer'
+          | 'people.deferred.list'
+          | 'people.deferred.action'
+          | 'people.recall'
+          | 'people.drill'
+          | 'people.claim.correct'
+          | 'people.claim.retire'
+          | 'people.event.amend'
+          | 'people.redact'
+          | 'people.abstain';
+      }
+    >
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/people').peoplePersonForgetDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/people').peopleProposalForgetDispatchSchema>
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/people').peopleProposalForgetInspectSchema>
   | SearchAnswerWrite
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/governance').tasteObservatoryDispatchSchema>
+  | import('@clowder-ai/plugin-memory-contract/taste').TasteViewDispatch
+  | z.infer<typeof import('@clowder-ai/plugin-memory-contract/taste').tasteCueDisplayDispatchSchema>
+  | Extract<
+      import('@clowder-ai/plugin-memory-contract/governance').ReflectionLedgerRequest,
+      { operation: 'reflection.ledger.pending' | 'reflection.ledger.deliver' }
+    >
+  | import('@clowder-ai/plugin-memory-contract/governance').PublishGovernanceDispatch
   | TasteBrowseDispatchInput
   | TasteWriteDispatchInput;
 
 export async function callMemoryOwner<T>(
-  provider: MemoryPluginHost,
+  provider: Pick<MemoryPluginHost, 'attempt'>,
   request: MemoryDispatch,
   schema: z.ZodType<T>,
   userId: string,
@@ -157,8 +272,13 @@ export async function callMemoryOwner<T>(
     threadId?: string;
     invocationId?: string;
     privateOwnerAccess?: boolean;
+    ownerAuthProvenance?: PluginCallContext['ownerAuthProvenance'];
+    browserAuthority?: PluginCallContext['browserAuthority'];
+    browserActionBinding?: PluginCallContext['browserActionBinding'];
+    conversationRead?: PluginCallContext['conversationRead'];
+    publicReply?: true;
     signal?: AbortSignal;
-    assertCurrent?: () => void;
+    assertCurrent?: () => void | Promise<void>;
   } = {},
 ): Promise<T> {
   const outcome = await provider.attempt(
@@ -168,10 +288,15 @@ export async function callMemoryOwner<T>(
       userId,
       threadId: scope.threadId ?? 'default',
       memoryPrivateOwnerAccess: scope.privateOwnerAccess,
+      ownerAuthProvenance: scope.ownerAuthProvenance,
+      browserAuthority: scope.browserAuthority,
+      browserActionBinding: scope.browserActionBinding,
+      conversationRead: scope.conversationRead,
+      publicReply: scope.publicReply,
       invocationId: scope.invocationId ?? randomUUID(),
       assertCurrent: async () => {
         scope.signal?.throwIfAborted();
-        scope.assertCurrent?.();
+        await scope.assertCurrent?.();
       },
     },
     scope.signal,
@@ -196,18 +321,16 @@ export function isAdmittedMemoryPackage(record: PluginPackageRecord): boolean {
 export class MemoryPluginHost {
   #nextActivation = 0;
   #pendingCalls = new Set<Promise<PluginInvocationOutcome>>();
-  #hostCalls = new Set<Promise<unknown>>();
-  #startingMemory?: string;
   #activeMemory?: string;
   #requiresMatterDescriptionRoles = false;
-  #rollbackDraining = false;
   #recallStopPending?: string;
   #projectIndexReady?: () => void;
-  #hostMemoryReady?: () => void;
+  #pluginReady?: () => void;
   #searchAnswerWriterReady?: () => void;
   #binding?: {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
+    abort: AbortController;
     capsuleApproval: boolean;
     corpusApproval: boolean;
     primerApproval: boolean;
@@ -262,7 +385,9 @@ export class MemoryPluginHost {
         `Memory package is missing operations: ${missing.join(', ')}`,
       );
     }
+    const previousBinding = this.#binding;
     this.#binding = {
+      abort: new AbortController(),
       identity: {
         pluginInstanceId: instanceId,
         pluginVersion: packageRecord.version,
@@ -285,6 +410,7 @@ export class MemoryPluginHost {
       ),
       ready: false,
     };
+    previousBinding?.abort.abort(new Error('memory_activation_changed'));
   }
 
   markReady(instanceId: string) {
@@ -293,14 +419,16 @@ export class MemoryPluginHost {
     binding.ready = true;
     this.#activeMemory = instanceId;
     this.logger?.info(binding.identity, 'Memory plugin activated');
-    if (binding.projectIndex && !this.#rollbackDraining) this.#projectIndexReady?.();
+    if (binding.projectIndex) this.#projectIndexReady?.();
     if (this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
+    this.#pluginReady?.();
   }
 
   deactivate(instanceId: string) {
     const binding = this.#binding;
     if (binding?.identity.pluginInstanceId !== instanceId) return;
     this.#binding = undefined;
+    binding.abort.abort(new Error('memory_activation_changed'));
   }
 
   beginStop(instanceId: string) {
@@ -309,17 +437,16 @@ export class MemoryPluginHost {
     this.deactivate(instanceId);
   }
 
-  async finishStop(instanceId: string, resumeHost = true): Promise<void> {
+  async finishStop(instanceId: string): Promise<void> {
     if (this.#recallStopPending !== instanceId) return;
     await Promise.allSettled(this.#pendingCalls);
     if (this.#recallStopPending !== instanceId) return;
     this.#recallStopPending = undefined;
     if (this.#activeMemory === instanceId) this.#activeMemory = undefined;
-    if (resumeHost && this.canUseHostMemory()) this.#hostMemoryReady?.();
   }
 
-  onHostMemoryReady(listener: () => void): void {
-    this.#hostMemoryReady = listener;
+  onPluginReady(listener: () => void): void {
+    this.#pluginReady = listener;
   }
 
   onProjectIndexReady(listener: () => void): void {
@@ -331,7 +458,7 @@ export class MemoryPluginHost {
   }
 
   canWriteSearchAnswers() {
-    return this.#binding?.ready === true && this.#binding.searchAnswerWrite && !this.#rollbackDraining;
+    return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
   }
 
   isReady() {
@@ -339,51 +466,15 @@ export class MemoryPluginHost {
   }
 
   hasProjectIndexWriter() {
-    return this.#binding?.ready === true && this.#binding.projectIndex && !this.#rollbackDraining;
-  }
-
-  canUseHostMemory() {
-    return (
-      !this.#activeMemory &&
-      !this.#binding &&
-      !this.#startingMemory &&
-      !this.#recallStopPending &&
-      !this.#rollbackDraining
-    );
-  }
-
-  beginMemoryStart(admission: PluginRuntimeAdmission) {
-    if (!isAdmittedMemoryPackage(admission.packageRecord)) return undefined;
-    this.#startingMemory = admission.instance.pluginInstanceId;
-    return Promise.allSettled([...this.#hostCalls]);
-  }
-
-  finishMemoryStart(instanceId: string): void {
-    if (this.#startingMemory === instanceId) this.#startingMemory = undefined;
-  }
-
-  runHostMemory<T>(work: () => T | Promise<T>): Promise<T> {
-    if (!this.canUseHostMemory()) return Promise.reject(new MemoryProviderCallError('not_started'));
-    const call = Promise.resolve().then(work);
-    this.#hostCalls.add(call);
-    return call.finally(() => this.#hostCalls.delete(call));
+    return this.#binding?.ready === true && this.#binding.projectIndex;
   }
 
   canMaintainVectors() {
-    return this.#binding?.ready === true && this.#binding.vectorMaintenance && !this.#rollbackDraining;
+    return this.#binding?.ready === true && this.#binding.vectorMaintenance;
   }
 
   canCommitSummary() {
-    return this.#binding?.ready === true && this.#binding.summaryCommit && !this.#rollbackDraining;
-  }
-
-  usesLegacyRecallProtection() {
-    return (
-      !this.#rollbackDraining &&
-      this.#startingMemory === undefined &&
-      this.#recallStopPending === undefined &&
-      (this.#binding ? this.#binding.ready && !this.#binding.threadRecall : this.#activeMemory === undefined)
-    );
+    return this.#binding?.ready === true && this.#binding.summaryCommit;
   }
 
   searchDocuments(input: SearchInput, userId: string, signal?: AbortSignal) {
@@ -391,12 +482,28 @@ export class MemoryPluginHost {
     return callMemoryOwner(this, { operation: 'search.query', input }, documentSearchResult, userId, { signal });
   }
 
-  readIndexStatus(generationId: MemoryIndexStatusRequest['input']['generationId'], userId: string) {
+  readIndexStatus(
+    generationId: MemoryIndexStatusRequest['input']['generationId'],
+    userId: string,
+    options?: {
+      passageEmbeddingReady: boolean;
+      privateCatalogAccess: boolean;
+      generationSelection?: MemoryIndexStatusRequest['input']['generationSelection'];
+    },
+  ) {
     return callMemoryOwner(
       this,
-      { operation: 'index.status', input: { generationId } },
+      {
+        operation: 'index.status',
+        input: {
+          generationId,
+          ...(options && { passageEmbeddingReady: options.passageEmbeddingReady }),
+          ...(options?.generationSelection && { generationSelection: options.generationSelection }),
+        },
+      },
       memoryIndexStatusResult,
       userId,
+      { ownerAuthProvenance: options?.privateCatalogAccess ? 'strict' : undefined },
     );
   }
 
@@ -450,75 +557,105 @@ export class MemoryPluginHost {
     await callMemoryOwner(this, { operation: 'recall.anchors.refresh', input: {} }, z.null(), userId);
   }
 
-  async persistRecallEvents(
-    scope: Parameters<PersistRecallEvents>[0],
-    events: Parameters<PersistRecallEvents>[1],
-    projections?: Parameters<PersistRecallEvents>[2],
-  ) {
-    await callMemoryOwner(
-      this,
-      {
-        operation: 'recall.persist',
-        input: {
-          ...projections,
-          events: events.map((event) => ({
-            ...event,
-            threadId: scope.threadId,
-            candidates: event.candidates.map((candidate) => ({ ...candidate })),
-            consumed: event.consumed.map((consumption) => ({ ...consumption })),
-          })),
-        },
-      },
-      z.null(),
-      scope.userId,
-      scope,
-    );
-  }
-
   readRecallEvent(input: MemoryRecallEventRequest['input'], userId: string) {
     return callMemoryOwner(this, { operation: 'recall.event', input }, memoryRecallEventResult, userId);
   }
 
-  /** Keep the old activation live until its admitted calls have returned. */
-  async drainForRollback<T>(restore: () => Promise<T>): Promise<T> {
-    if (this.#rollbackDraining) {
-      throw new OfficialPluginInstallError('MEMORY_ROLLBACK_BUSY', 'A memory rollback is already in progress');
-    }
-    const previousBinding = this.#binding;
-    this.#rollbackDraining = true;
-    const timeout = new AbortController();
-    try {
-      if (this.#pendingCalls.size > 0) {
-        await Promise.race([
-          Promise.allSettled(this.#pendingCalls),
-          wait(15_000, undefined, { signal: timeout.signal }).then(() => {
-            throw new OfficialPluginInstallError(
-              'MEMORY_ROLLBACK_BUSY',
-              'Memory operations did not finish before rollback',
-            );
-          }),
-        ]);
-      }
-      return await restore();
-    } finally {
-      timeout.abort();
-      this.#rollbackDraining = false;
-      if (this.#binding !== previousBinding && this.#binding?.ready && this.#binding.projectIndex)
-        this.#projectIndexReady?.();
-      if (this.#binding !== previousBinding && this.canWriteSearchAnswers()) this.#searchAnswerWriterReady?.();
-      if (previousBinding && this.canUseHostMemory()) this.#hostMemoryReady?.();
-    }
+  async projectDiary(ownerUserId: string, entry: DiaryProjection['input']['diary']) {
+    if (!this.isReady()) return false;
+    const {
+      diaryId,
+      catId,
+      localDate,
+      revision,
+      volumeNo,
+      entryKind,
+      traceKind,
+      writtenAt,
+      updatedAt,
+      headline,
+      bodyMarkdown,
+      summary,
+      status,
+      sealedAt,
+    } = entry;
+    const result = await callMemoryOwner(
+      this,
+      {
+        operation: 'library.diary.project',
+        input: {
+          diary: {
+            diaryId,
+            catId,
+            localDate,
+            revision,
+            volumeNo,
+            entryKind,
+            traceKind,
+            writtenAt,
+            updatedAt,
+            headline,
+            bodyMarkdown,
+            summary,
+            status,
+            sealedAt,
+          },
+        },
+      },
+      diaryProjectionResultSchema,
+      ownerUserId,
+      { privateOwnerAccess: true },
+    );
+    return result.outcome === 'applied';
+  }
+
+  async reflect(
+    query: string,
+    caller: {
+      userId: string;
+      catId?: string;
+      threadId?: string;
+      invocationId?: string;
+      assertCurrent?: PluginCallContext['assertCurrent'];
+    },
+  ) {
+    const outcome = await this.attempt(
+      { operation: 'memory.reflect', input: { query } },
+      {
+        userId: caller.userId,
+        catId: caller.catId ?? 'user',
+        threadId: caller.threadId ?? 'default',
+        invocationId: caller.invocationId ?? randomUUID(),
+        assertCurrent: caller.assertCurrent ?? (async () => {}),
+      },
+    );
+    if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
+    return reflectResultSchema.parse(outcome.value);
+  }
+
+  recordSearchExperiment(input: SearchExperimentInput, userId: string, signal: AbortSignal) {
+    return callMemoryOwner(this, { operation: 'f163.search_experiment', input }, searchExperimentResultSchema, userId, {
+      signal,
+    });
+  }
+
+  async dispatchGovernance(
+    request: GovernanceDispatchInput | DistillationDispatchInput | z.infer<typeof queryReplayDispatchSchema>,
+    caller: PluginCallContext,
+  ) {
+    const outcome = await this.attempt(request, caller);
+    if (outcome.status === 'failed') return { status: 503, error: 'Governance unavailable' };
+    return z.record(z.unknown()).parse(outcome.value);
   }
 
   attempt(
     request: MemoryDispatch,
     caller: PluginCallContext,
-    searchSignal?: AbortSignal,
+    requestSignal?: AbortSignal,
   ): Promise<PluginInvocationOutcome> {
     const binding = this.#binding;
     if (
       !binding?.ready ||
-      this.#rollbackDraining ||
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||
@@ -538,21 +675,38 @@ export class MemoryPluginHost {
       return Promise.resolve(invocationNotStarted(new Error('memory_unavailable')));
     }
     const { pluginInstanceId } = binding.identity;
-    const assertActivation = () => {
-      if (this.#binding !== binding) throw new Error('memory_activation_changed');
-    };
+    const requestLifetime = requestSignal ?? caller.signal;
+    const signal = requestLifetime ? AbortSignal.any([requestLifetime, binding.abort.signal]) : binding.abort.signal;
+    if (signal.aborted) return Promise.resolve(invocationNotStarted(signal.reason));
+    let query: string | undefined;
+    if (
+      request.operation === 'search.query' ||
+      request.operation === 'search.evidence' ||
+      request.operation === 'search.evidence_coverage' ||
+      request.operation === 'search.messages'
+    ) {
+      query = request.input.query.trim();
+    } else if (request.operation === 'library.page_search_documents') {
+      query = request.input.q.trim();
+    } else if (request.operation === 'cue.prepare') {
+      query = caller.memorySearch?.query;
+    }
     const scopedCaller: PluginCallContext = {
       ...caller,
-      memorySearch:
-        request.operation === 'search.query' ? { query: request.input.query.trim(), signal: searchSignal } : undefined,
+      signal,
+      memorySearch: query === undefined ? undefined : { query, signal },
       assertCurrent: async () => {
-        assertActivation();
+        signal.throwIfAborted();
         await caller.assertCurrent();
-        assertActivation();
+        signal.throwIfAborted();
       },
     };
     const invocation = withPluginCallContext(pluginInstanceId, scopedCaller, async () => {
-      const outcome = await binding.actions.attempt(pluginInstanceId, 'memory.dispatch', request);
+      const result = await binding.actions.attempt(pluginInstanceId, 'memory.dispatch', request);
+      const outcome: PluginInvocationOutcome =
+        result.status === 'returned' && signal.aborted
+          ? { status: 'failed', effect: 'unknown', error: signal.reason }
+          : result;
       this.logger?.debug(
         {
           ...binding.identity,

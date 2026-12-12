@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { getAcpConfig } from '../../dist/config/cat-config-loader.js';
 import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import { ExecutionAdmissionConflict } from '../../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 for (const change of ['startup-args', 'removed', 'damaged', 'unchanged', 'after-freeze']) {
   test(`catalog ACP launch source handles ${change} without mixing a new binding with an old pool`, async (t) => {
@@ -46,26 +46,19 @@ for (const change of ['startup-args', 'removed', 'damaged', 'unchanged', 'after-
       );
     write(before);
     assert.deepEqual(getAcpConfig(catId, root), before, 'the test must read the real catalog/template owner');
-    const pools = new Map(),
-      services = [];
-    t.after(() => Promise.all(services.map((service) => service.disposeHostService())));
-    const build = async () => {
-      const service = await createAcpServiceForConfig({
-        projectRoot: root,
-        profileId: catId,
-        config,
-        effectiveModel: '',
-        acpConfig: getAcpConfig(catId, root),
-        resolveCurrentAcpConfig: () => getAcpConfig(catId, root),
-        bootstrapRoot: join(root, 'bootstrap'),
-        poolRegistry: pools,
-        log: { info() {}, warn() {} },
-      });
-      assert.ok(service);
-      services.push(service);
-      return service;
-    };
-    const service = await build();
+    const read = () => getAcpConfig(catId, root);
+    const input = (acpConfig = read()) => ({
+      projectRoot: root,
+      config,
+      model: '',
+      acpConfig: { ...acpConfig, bootstrapRoot: join(root, 'bootstrap') },
+      readCurrentAcpConfig: () => {
+        const latest = read();
+        return latest && { ...latest, bootstrapRoot: join(root, 'bootstrap') };
+      },
+    });
+    const build = () => configuredAcpMemberForAdmission(t, input());
+    const member = build();
     const capture = (current) =>
       prepareInvocationExecutionBinding(
         { threadStore: null, apiUrl: 'http://127.0.0.1:13004' },
@@ -78,20 +71,21 @@ for (const change of ['startup-args', 'removed', 'damaged', 'unchanged', 'after-
     };
     if (!['unchanged', 'after-freeze'].includes(change)) {
       mutate();
-      await assert.rejects(capture(service), ExecutionAdmissionConflict);
-      assert.equal(pools.get(catId).getMetrics().coldStartCount, 0);
+      await assert.rejects(capture(member.service), ExecutionAdmissionConflict);
+      assert.equal(member.getMetrics().coldStartCount, 0);
       if (change === 'startup-args') {
-        await service.disposeHostService();
-        const next = await build();
-        await capture(next);
-        assert.deepEqual(pools.get(catId).clientFactory().config.args, ['--after']);
+        await member.retire();
+        const next = build();
+        await capture(next.service);
+        assert.equal(next.matches(input({ ...before, startupArgs: ['--after'] })), true);
+        assert.equal(next.matches(input(before)), false);
       } else assert.equal(getAcpConfig(catId, root), undefined);
       return;
     }
-    const binding = await capture(service);
+    const binding = await capture(member.service);
     if (change === 'after-freeze') mutate();
     assert.deepEqual(binding.providerOptions.frozenAcpMcpServers, []);
-    assert.deepEqual(pools.get(catId).clientFactory().config.args, ['--before']);
-    assert.equal(pools.get(catId).getMetrics().coldStartCount, 0);
+    assert.equal(member.matches(input(before)), change !== 'after-freeze');
+    assert.equal(member.getMetrics().coldStartCount, 0);
   });
 }

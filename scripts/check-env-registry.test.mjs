@@ -47,6 +47,7 @@ const ALLOWLIST = new Map([
     'SystemRoot',
     'Windows OS-provided SystemRoot spelling used by taskkill and the ACP PowerShell verifier; not an app setting',
   ],
+  ['WINDIR', 'Windows OS-provided fallback for the SystemRoot directory used by the native launcher'],
   ['PROGRAMFILES', 'Windows OS variable (ImageExporter.ts Chrome detection)'],
   ['PATHEXT', 'Windows OS variable (capability-orchestrator.ts executable extension lookup)'],
   ['ComSpec', 'Windows OS-provided command shell path used by the ACP frozen spawn plan; not an app setting'],

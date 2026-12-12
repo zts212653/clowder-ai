@@ -25,13 +25,16 @@ import {
   isTimelinePublished,
   type Viewer,
 } from '../domains/cats/services/stores/visibility.js';
-import { matchesMatterSourceSelection } from '../domains/memory/matters/matter-source.js';
 import { getDefaultUploadDir } from '../utils/upload-paths.js';
 import { recordAnchorDrillEvent, recordAnchorPreviewEvent } from './anchor-event-log.js';
 import { recordAnchorFullDrill } from './anchor-telemetry.js';
 import { projectRichBlocksSummary, truncateHead } from './callback-anchor-helpers.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
-import { projectCallbackMessageBody, projectCallbackMessageCitation } from './callback-message-body.js';
+import {
+  matchesCallbackSourceSelection,
+  projectCallbackMessageBody,
+  projectCallbackMessageCitation,
+} from './callback-message-body.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
 import { isReadableApprovalDecisionReceipt } from './callback-readable-approval-receipt.js';
 import { mergeCallbackMessageWindow, readCallbackMessageWindow } from './callback-visible-history.js';
@@ -149,7 +152,7 @@ export function registerCallbackMessageReadRoutes(app: FastifyInstance, opts: Ca
         reply.status(404);
         return { error: 'Message not found' };
       }
-      if (sourceSelection && !matchesMatterSourceSelection(message, sourceSelection))
+      if (sourceSelection && !matchesCallbackSourceSelection(message, sourceSelection))
         return reply.status(409).send({ error: 'source_revision_changed' });
       // A preview is not delivery evidence. Only this exact requested full body may
       // claim an ordinary pending target; typed wait/action/domain owners stay out.

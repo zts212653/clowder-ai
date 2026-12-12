@@ -2,7 +2,6 @@
 
 import type { RichCardBlock, RichMessageExtra } from '@cat-cafe/shared';
 import { getCoCreatorConfig } from '../../../../../config/cat-config-loader.js';
-import { formatInjectionProvenance } from '../../../../memory/injection-provenance.js';
 import { formatPromptTime, formatPromptTimeRange } from '../../format-time.js';
 import type { ContextSurfaceProjection } from '../../session/context/context-surface-projection.js';
 import type { AppendMessageInput } from '../../stores/ports/MessageStore.js';
@@ -148,8 +147,24 @@ export function buildBriefingMessage(
     bodyParts.push(
       `**关键决策**:\n${top3
         .map((decision, index) => {
-          const ref = coverageMap.threadMemory?.decisionRefs?.[index] ?? { threadId };
-          return `- ${decision} ${formatInjectionProvenance(ref)}`;
+          const ref = coverageMap.threadMemory?.decisionRefs?.[index];
+          const fields = [
+            ['threadId', ref?.threadId || threadId],
+            ['messageId', ref?.messageId],
+            ['sessionId', ref?.sessionId],
+            ['eventNo', ref?.eventNo],
+            ['invocationId', ref?.invocationId],
+          ]
+            .filter(([, value]) => value !== undefined)
+            .map(
+              ([key, value]) =>
+                key +
+                '=' +
+                String(value)
+                  .replace(/[\r\n;\]]/g, ' ')
+                  .trim(),
+            );
+          return `- ${decision} [provenance: ${fields.join('; ')}]`;
         })
         .join('\n')}`,
     );

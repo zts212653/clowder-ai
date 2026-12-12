@@ -466,14 +466,16 @@ describe('F167 Phase P: wakeWhen cancel/replace/delivery tests', () => {
     },
     async () => {
       const { default: Database } = await import('better-sqlite3');
-      const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+      const { initializeHostSchedulerSchema } = await import(
+        '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+      );
       const { DynamicTaskStore } = await import('../dist/infrastructure/scheduler/DynamicTaskStore.js');
       const { createServer } = await import('../../mcp-server/dist/index.js');
       const { handleHoldBall } = await import('../../mcp-server/dist/tools/callback-tools.js');
       const root = mkdtempSync(path.join(os.tmpdir(), 'f306-readonly-entry-'));
       const dbPath = path.join(root, 'scheduler.sqlite');
       const db = new Database(dbPath);
-      applyMigrations(db);
+      initializeHostSchedulerSchema(db);
       const store = new DynamicTaskStore(db);
       const deps = makeStubDeps({ dynamicTaskStore: store, threadStore });
       const app = await createApp(deps);
@@ -502,8 +504,8 @@ describe('F167 Phase P: wakeWhen cancel/replace/delivery tests', () => {
         });
       let heldId;
       try {
-        const command = `python3 -c 'import sqlite3; c=sqlite3.connect("file:${dbPath}?mode=ro",uri=True);print(c.execute("select count(*) from schema_version").fetchone()[0])'`;
-        const expected = String(db.prepare('select count(*) as n from schema_version').get().n);
+        const command = `python3 -c 'import sqlite3; c=sqlite3.connect("file:${dbPath}?mode=ro",uri=True);print(c.execute("select user_version from pragma_user_version").fetchone()[0])'`;
+        const expected = String(db.pragma('user_version', { simple: true }));
         const denied = await fetch(`${apiUrl}/api/callbacks/hold-ball`, {
           method: 'POST',
           headers: {

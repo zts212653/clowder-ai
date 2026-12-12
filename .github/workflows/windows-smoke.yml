@@ -71,12 +71,12 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import tsx --test --test-timeout=120000
-          test/agy-native-neon-xhigh.test.js
+          test/config/agy-gemini-models.test.js
           test/native-agy-discovery.test.js
-          test/acp/agy-acp-profile-job.test.js
+          test/domains/plugin/native-profile-job.test.js
           test/agy-account-list-acl.test.ts
-      - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
-        run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
+      - name: Anchor mode writer and hook temporary paths (#1912)
+        run: node --test packages/api/test/services/anchor-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -143,21 +143,20 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
           test/issue1371-codex-direct-wiring.test.js
-          test/plugin-agent-codex-app-server-transport.test.js
-          test/plugin-agent-codex-executable-version.test.js
+          test/domains/plugin/plugin-agent-codex-app-server-transport.test.js
+          test/domains/plugin/declared-codex-app-server.test.js
           test/official-codex-cli-image.test.js
           test/codex-v2-ordinary-mcp-boundary.test.ts
       - name: DSH packaged secret guard admission
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test test/secret-dsh.test.ts
-      - name: Memory credential scanner regressions
+      - name: Host credential admission and provider output protection
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/secret-scanner.test.js
-          packages/api/test/memory/secret-scanner-review.test.js
-          packages/api/test/memory/secret-scanner-collection.test.js
-          packages/api/test/memory/collection-index-builder-security.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --test --test-timeout=60000
+          test/host-secrets-allowlist.test.js test/secret-provider-output.test.ts
       - name: Windows transcript retention, file sharing and sealing
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -172,11 +171,11 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test --test-timeout=60000 --test-name-pattern="managed layout"
           test/codex-managed-layout-diagnostic.test.ts
-      - name: Plugin native auth link diagnostic
+      - name: Plugin native account isolation
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
-          test/f320-plugin-account.test.ts
+          node --import tsx --test --test-timeout=60000
+          test/f320-api-auth-consumers.test.ts
       - name: Workspace root cold-store, HTTP and persistence regressions
         run: node packages/api/scripts/test-workspace-roots.mjs
       - name: Windows workspace path compatibility regression
@@ -210,14 +209,13 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-concurrency=1 --test-timeout=90000
-          test/a2a-1577-sdk-input-seam.test.mjs
+          test/agent-session-contract/a2a-1577-sdk-input-seam.test.mjs
       - name: Official Claude CLI launch and authentication (synthetic process)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
-          test/native-claude-print-defaults.test.js
-          test/official-claude-print-image.test.js
+          test/domains/plugin/official-claude-print-image.test.js
       - name: Desktop isolation and installer profile contracts
         run: >-
           node --test
@@ -391,11 +389,13 @@ jobs:
         env:
           NODE_ENV: test
           REDIS_URL: redis://127.0.0.1:0
-      - name: Memory repository boundary regressions
+      - name: Library owner admission and plugin package staging
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/flat-scanner-boundaries.test.js
-          packages/api/test/memory/structured-scanner.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=60000
+          test/domains/plugin/library-write-provider.test.js
+          test/domains/plugin/plugin-staging-recovery.test.js
       - name: Windows-relevant tests
         run: |
           node --test packages/api/test/cli-spawn-win.test.js

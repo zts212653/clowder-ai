@@ -25,10 +25,10 @@ import {
   CURRENT_CORPUS_PROFILE_URI,
   CURRENT_RELATIONSHIP_PROFILE_URI,
   DEFAULT_PROFILE_USER_ID,
+  profileUserRelativePath,
 } from '@cat-cafe/shared/profile-contract';
 import { profilePointerEmitted } from '../../../../../infrastructure/telemetry/instruments.js';
 import { saveSpan } from '../../../../../utils/member-save-diagnostics.js';
-import { FileProfileRepository } from '../../profile/ProfileRepository.js';
 import { L0DependencySignatureTracker } from './l0-dependency-signature.js';
 import { type L0CacheGeneration, L0ProfileCache, type L0Projection } from './l0-profile-cache.js';
 
@@ -70,13 +70,13 @@ export async function warmL0Cache(
   catIds: string[],
   logger?: { warn: (obj: Record<string, unknown>, msg: string) => void },
   userId: string = process.env.CAT_CAFE_USER_ID ?? DEFAULT_PROFILE_USER_ID,
-  capture?: (catId: string, userId: string) => FrozenL0Input,
+  capture?: (catId: string, userId: string) => FrozenL0Input | Promise<FrozenL0Input>,
 ): Promise<void> {
   await Promise.all(
     catIds.map((catId) =>
       saveSpan(
         'l0.compile',
-        async () => compileL0ViaSubprocess({ catId, userId, frozenInput: capture?.(catId, userId) }),
+        async () => compileL0ViaSubprocess({ catId, userId, frozenInput: await capture?.(catId, userId) }),
         {
           catId,
         },
@@ -160,7 +160,7 @@ export interface CompileL0Options {
 
 type L0ProjectionContext =
   | { readonly projection: 'frozen'; readonly profileSignature: string }
-  | { readonly projection: Exclude<L0Projection, 'owner'>; readonly profileSignature: string }
+  | { readonly projection: L0Projection; readonly profileDir?: undefined; readonly profileSignature: string }
   | { readonly projection: 'owner'; readonly profileDir: string; readonly profileSignature: string | null };
 
 function resolveProjection(options: CompileL0Options): L0Projection {
@@ -176,8 +176,9 @@ function resolveProjectionContext(
   cacheKey: string,
   projection: L0Projection,
 ): L0ProjectionContext {
-  if (projection !== 'owner') return { projection, profileSignature: `l0-projection:${projection}` };
-  const profileDir = new FileProfileRepository({ dataDir: options.dataDir }).profileDir(userId);
+  if (projection !== 'owner' || !options.dataDir)
+    return { projection, profileSignature: `l0-projection:${projection}` };
+  const profileDir = resolve(options.dataDir, profileUserRelativePath(userId));
   return {
     projection,
     profileDir,
@@ -187,7 +188,7 @@ function resolveProjectionContext(
 
 function projectionProfileIsCurrent(context: L0ProjectionContext): boolean {
   return (
-    context.projection !== 'owner' ||
+    !('profileDir' in context && context.profileDir) ||
     (context.profileSignature !== null &&
       l0Cache.profileSignatureIsCurrent(context.profileDir, context.profileSignature))
   );
@@ -211,6 +212,7 @@ export async function compileL0ViaSubprocess(options: CompileL0Options): Promise
   const frozenKey = frozen ? `${frozen.compilerVersion}:${frozen.inputDigest}` : undefined;
   const key =
     l0Cache.key(userId, catId, projection, frozenKey) +
+    (!frozen && options.dataDir ? '\0' + resolve(options.dataDir) : '') +
     (!frozen && options.runtimeModel ? `\0${options.runtimeModel}` : '');
   const cwd = options.cwd ?? process.cwd();
   const scriptPath = resolveL0CompilerScriptPath(cwd);
@@ -291,9 +293,13 @@ async function doCompileL0(
           '--cat',
           catId,
           ...(options.runtimeModel ? ['--runtime-model', options.runtimeModel] : []),
-          ...(projectionContext.projection === 'owner'
+          ...('profileDir' in projectionContext && projectionContext.profileDir
             ? ['--profile-dir', projectionContext.profileDir]
-            : ['--projection', projectionContext.projection]),
+            : [
+                '--projection',
+                projectionContext.projection,
+                ...(projectionContext.projection === 'owner' ? ['--without-profile'] : []),
+              ]),
         ]),
     ...(outPath ? ['--out', outPath] : []),
   ];

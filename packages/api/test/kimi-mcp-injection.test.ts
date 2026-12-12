@@ -8,12 +8,9 @@ import { dirname, join } from 'node:path';
 import { mock, type TestContext, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import {
-  captureKimiMcpConfig,
-  prepareKimiMcpConfig,
-} from '../src/domains/cats/services/agents/providers/kimi-mcp-config.js';
 import { buildChildEnv } from '../src/utils/cli-spawn.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { captureKimiMcpFixture, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'kimi-mcp-injection-'));
@@ -60,11 +57,11 @@ async function fixture(t: TestContext) {
       CAT_CAFE_API_URL: 'http://127.0.0.1:1',
       CAT_CAFE_CALLBACK_TOKEN: 'test-secret',
     };
-    const active = await prepareKimiMcpConfig({
+    const active = await prepareKimiMcpFixture({
       workingDirectory: workspace,
       callbackEnv,
       mcpServerPath: join(dist, 'index.js'),
-      frozenKimiMcpConfig: await captureKimiMcpConfig({
+      frozenNativeMcpConfig: await captureKimiMcpFixture({
         workingDirectory: workspace,
         mcpServerPath: join(dist, 'index.js'),
         callbackEnv: { CAT_CAFE_CAT_ID: callbackEnv.CAT_CAFE_CAT_ID, KIMI_CODE_HOME: callbackEnv.KIMI_CODE_HOME },
@@ -77,7 +74,7 @@ async function fixture(t: TestContext) {
     }
   };
   const lease = () =>
-    prepareKimiMcpConfig({
+    prepareKimiMcpFixture({
       workingDirectory: workspace,
       callbackEnv: { CAT_CAFE_CAT_ID: 'kimi', KIMI_CODE_HOME: join(root, 'native') },
     });
@@ -166,7 +163,7 @@ test('Kimi preserves a credential file owned by its caller', async (t) => {
   const credentialFile = join(root, 'owner-credentials.json');
   const original = JSON.stringify({ invocationId: 'current-invocation', callbackToken: 'current-callback' });
   await writeFile(credentialFile, original, { mode: 0o600 });
-  const lease = await prepareKimiMcpConfig({
+  const lease = await prepareKimiMcpFixture({
     workingDirectory: workspace,
     callbackEnv: { CAT_CAFE_CAT_ID: 'kimi', CAT_CAFE_CREDENTIAL_FILE: credentialFile },
   });
@@ -239,9 +236,9 @@ test('Kimi refuses concurrent replacement and preserves externally edited config
   const original = '{"original":true}';
   await writeFile(file, original);
   const active = await lease();
-  await assert.rejects(lease(), /workspace is in use or requires recovery/);
+  await assert.rejects(lease(), /workspace configuration is in use or requires recovery/);
   await writeFile(file, '{"external-edit":true}');
-  await assert.rejects(active.dispose(), /original preserved at/);
+  await assert.rejects(active.dispose(), /requires recovery/);
   assert.equal(await readFile(file, 'utf8'), '{"external-edit":true}');
 });
 
@@ -265,11 +262,11 @@ test('Kimi refuses a project target that is the native HOME MCP configuration', 
   const original = '{"mcpServers":{},"native-home":true}\n';
   await writeFile(file, original);
   await assert.rejects(
-    prepareKimiMcpConfig({
+    prepareKimiMcpFixture({
       workingDirectory: workspace,
       callbackEnv: { CAT_CAFE_CAT_ID: 'kimi', KIMI_CODE_HOME: join(workspace, '.kimi-code') },
     }),
-    /native HOME/i,
+    /native configuration/i,
   );
   assert.equal(await readFile(file, 'utf8'), original);
 });
@@ -280,11 +277,11 @@ test('Kimi refuses a native HOME alias before its MCP directory exists', async (
   const alias = `${workspace}-alias`;
   await fs.symlink(workspace, alias, process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(
-    prepareKimiMcpConfig({
+    prepareKimiMcpFixture({
       workingDirectory: alias,
       callbackEnv: { CAT_CAFE_CAT_ID: 'kimi', KIMI_CODE_HOME: join(workspace, '.kimi-code') },
     }),
-    /native HOME/i,
+    /native configuration/i,
   );
   assert.equal(existsSync(file), false);
 });

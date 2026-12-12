@@ -8,12 +8,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
-import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { SessionChainStore } from '../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { buildCancelMessages, SocketManager } from '../../dist/infrastructure/websocket/SocketManager.js';
+import { openAcpFixture } from '../helpers/configured-acp-member.js';
 import { appendTestLifecycleResponseSource } from '../helpers/message-from-fixtures.js';
 
 // A socket cancellation is a request. The route owns the one terminal after
@@ -45,36 +44,30 @@ for (const bridged of [false, true]) {
         });
       });
       const root = await mkdtemp(join(tmpdir(), 'cancel-acp-baseline-'));
-      const pools = new Map();
+      let member;
       const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
       // This fixture verifies cancel delivery, not trust in the machine's Temp ancestors.
       // Strict-mode rejection remains covered by the native bootstrap security tests.
       if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
       try {
-        const native = await createAcpServiceForConfig({
-          projectRoot: root,
-          bootstrapRoot: join(root, 'bootstrap'),
-          profileId: 'codex',
-          config,
-          effectiveModel: '',
-          acpConfig: {
-            command: 'node',
-            startupArgs: [
-              fileURLToPath(new URL('../fixtures/agent-session-reference/fake-acp-agent.mjs', import.meta.url)),
-            ],
+        const opened = await openAcpFixture(
+          t,
+          {
+            projectRoot: root,
+            config,
+            model: '',
+            acpConfig: {
+              bootstrapRoot: join(root, 'bootstrap'),
+              command: 'node',
+              startupArgs: [
+                fileURLToPath(new URL('../fixtures/agent-session-reference/fake-acp-agent.mjs', import.meta.url)),
+              ],
+            },
           },
-          poolRegistry: pools,
-          log: { info() {}, warn() {} },
-        });
-        assert.ok(native);
-        const service = bridged
-          ? new AgentSessionBridgeService({
-              catId: 'codex',
-              provider: new AcpSessionProvider({ catId: 'codex', service: native }),
-              passHostOptions: true,
-              resolveHostSession: () => ({ sessionId: 'host' }),
-            })
-          : native;
+          bridged,
+        );
+        const { service } = opened;
+        member = opened.member;
         const tracker = new InvocationTracker();
         const threadId = `cancel-acp-${bridged}`;
         const batch = tracker.startAll(threadId, ['codex'], 'user1');
@@ -92,6 +85,7 @@ for (const bridged of [false, true]) {
               create: () => ({ invocationId: 'child-turn', callbackToken: 'fixture-token' }),
               verify: () => ({ ok: false }),
             },
+            sessionChainStore: new SessionChainStore(),
             sessionManager: {
               get: async () => null,
               getOrCreate: async () => ({}),
@@ -155,9 +149,9 @@ for (const bridged of [false, true]) {
         assert.equal(store.getById(responseMessageId).lifecycle.status, 'canceled');
         assert.equal(store.getById(responseMessageId).lifecycle.invocationId, 'child-turn');
         assert.ok(requests[0].message.seq < done[0].message.seq);
-        assert.equal(pools.get('codex').getMetrics().activeLeaseCount, 0);
+        assert.equal(member.getMetrics().activeLeaseCount, 0);
       } finally {
-        await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
+        await member?.stop();
         if (previousMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
         else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = previousMode;
         await rm(root, { recursive: true, force: true });

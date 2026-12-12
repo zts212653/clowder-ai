@@ -218,7 +218,7 @@ test('allowlisted DTOs, resume once, default fields, credentials are not logged'
   const callbackEnv = { CAT_CAFE_CALLBACK_TOKEN: 'secret' };
   const toolExecutionPolicy = { mode: 'read_only', replayDeniedToolNames: ['write'] };
   const requiredTools = ['tools::read'];
-  const hostOnly = { runtimeInteractionPort: {}, agentCarrierSessionFactory: () => {}, spawnCliOverride: () => {} };
+  const hostOnly = { runtimeInteractionPort: {}, spawnCliOverride: () => {} };
   await collect(
     bridge.invoke(
       'x',

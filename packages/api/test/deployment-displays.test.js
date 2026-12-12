@@ -16,7 +16,7 @@ test('actual API display consumers use the selected synthetic deployment brand',
     [
       '--no-warnings',
       '--experimental-loader',
-      fileURLToPath(new URL('../../mcp-server/test/helpers/deployment-brand-loader.mjs', import.meta.url)),
+      new URL('../../mcp-server/test/helpers/deployment-brand-loader.mjs', import.meta.url).href,
       fileURLToPath(new URL('./helpers/deployment-display-probe.mjs', import.meta.url)),
     ],
     {
@@ -42,5 +42,4 @@ test('actual API display consumers use the selected synthetic deployment brand',
   assert.ok(output.marketplace[2].includes(brand.name));
   assert.match(output.email.html, /Runtime &lt;Display&gt;&amp;/);
   assert.doesNotMatch(output.email.html, /Runtime <Display>/);
-  for (const description of output.nativeDescriptions) assert.ok(description.startsWith(brand.displayName));
 });

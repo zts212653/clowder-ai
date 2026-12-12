@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MESSAGE_SEARCH_RESPONSE_BUDGET } from '@cat-cafe/shared';
 import { extractConciergeActions } from '../dist/domains/concierge/concierge-reply-validator.js';
 import {
   buildConciergeSearchContext,
   formatConciergeHandleBinding,
 } from '../dist/domains/concierge/concierge-search-context.js';
-import { MESSAGE_SEARCH_RESPONSE_BUDGET } from '../dist/domains/memory/message-search-budget.js';
 
 const responseBudget = () => ({
   budgetChars: MESSAGE_SEARCH_RESPONSE_BUDGET,
@@ -76,9 +76,7 @@ test('unavailable message search stays distinguishable from an exhaustive empty 
   const context = await buildConciergeSearchContext({
     userMessage: 'piano',
     threadId: 'concierge-carrier',
-    messageSearch: async () => {
-      throw new Error('fixture unavailable');
-    },
+    messageSearch: async () => null,
   });
   assert.equal(context.handles.length, 0);
   assert.match(context.contextString, /暂不可用/);

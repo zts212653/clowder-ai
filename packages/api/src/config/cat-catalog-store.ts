@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { CatCafeConfig } from '@cat-cafe/shared';
 import { projectRoleCatalog } from '../domains/cats/roles/role-catalog-projection.js';
@@ -19,6 +20,35 @@ export function readStoredCatCatalog(projectRoot: string): Buffer | null {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return null;
   }
+}
+
+// Request-time reads use async I/O and share the read for a file version.
+const catalogBytes = new Map<string, { stamp: string; bytes: Promise<Buffer | null> }>();
+export async function readCatalogBytes(path: string): Promise<Buffer | null> {
+  const metadata = await stat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (!metadata) {
+    catalogBytes.delete(path);
+    return null;
+  }
+  const stamp = JSON.stringify([metadata.mtimeMs, metadata.ctimeMs, metadata.size]);
+  const cached = catalogBytes.get(path);
+  if (cached?.stamp === stamp) return cached.bytes;
+
+  const bytes = readFile(path).catch((error: NodeJS.ErrnoException) => {
+    if (catalogBytes.get(path)?.bytes === bytes) catalogBytes.delete(path);
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  catalogBytes.delete(path);
+  catalogBytes.set(path, { stamp, bytes });
+  if (catalogBytes.size > 32) {
+    const oldest = catalogBytes.keys().next();
+    if (!oldest.done) catalogBytes.delete(oldest.value);
+  }
+  return bytes;
 }
 
 export function readRoleCatalogTemplate(templatePath: string): CatCafeConfig | null {
@@ -56,6 +86,36 @@ export function readCatCatalog(projectRoot: string): CatCafeConfig | null {
 export function readRoleCatalogSnapshot(projectRoot: string, templatePath: string, purpose: 'read' | 'write') {
   const stored = readStoredCatCatalog(projectRoot);
   const template = readRoleCatalogTemplate(templatePath);
+  return projectRoleCatalogSnapshot(projectRoot, purpose, stored, template);
+}
+
+export async function readRoleCatalogSnapshotAsync(
+  projectRoot: string,
+  templatePath: string,
+  purpose: 'read' | 'write',
+) {
+  const [stored, template] = await Promise.all([
+    readCatalogBytes(resolveCatCatalogPath(projectRoot)),
+    readCatalogBytes(templatePath),
+  ]);
+  const templateRaw = template?.toString('utf8');
+  return {
+    ...projectRoleCatalogSnapshot(
+      projectRoot,
+      purpose,
+      stored,
+      templateRaw ? (JSON.parse(templateRaw) as CatCafeConfig) : null,
+    ),
+    templateRaw,
+  };
+}
+
+function projectRoleCatalogSnapshot(
+  projectRoot: string,
+  purpose: 'read' | 'write',
+  stored: Buffer | null,
+  template: CatCafeConfig | null,
+) {
   const source = stored?.toString('utf8') ?? null;
   const proposed = projectRoleCatalog(source, template, true);
   // Read access may publish compatibility additions once their inherited MCP blocks are in effect.

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { createProjectBootstrapProvider } from '../../dist/domains/plugin/host-surface/memory/project-index-provider.js';
 import { projectSetupRoute } from '../../dist/routes/projects-setup.js';
 
 const HEADERS = { 'x-cat-cafe-user': 'test-user', 'content-type': 'application/json' };
@@ -36,79 +37,60 @@ describe('POST /api/projects/setup', () => {
     await rm(fakeCatCafeRoot, { recursive: true, force: true });
   });
 
-  it('persists the owner through the real setup bootstrap bridge', async () => {
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { ExpeditionBootstrapService } = await import('../../dist/domains/memory/ExpeditionBootstrapService.js');
-    const { ensureProjectCollection } = await import('../../dist/domains/memory/bootstrap-collection-bridge.js');
-    const { LibraryCatalog } = await import('../../dist/domains/memory/LibraryCatalog.js');
-    const dataDir = mkdtempSync(join(tmpdir(), 'setup-bridge-data-'));
-    const catalog = new LibraryCatalog();
-    const stores = new Map();
-    const stateManager = {
-      claim: async () => true,
-      markReady: () => {},
-    };
-    const service = new ExpeditionBootstrapService(stateManager, {
-      rebuildIndex: (projectPath, ownerUserId) =>
-        ensureProjectCollection(projectPath, catalog, stores, dataDir, ownerUserId),
-      getFingerprint: () => 'setup-real-bridge',
-    });
-    const ownerApp = buildApp(fakeCatCafeRoot, {
-      memoryBootstrapService: service,
-      socketManager: { emitToUser: () => {} },
-    });
-    try {
-      const res = await ownerApp.inject({
-        method: 'POST',
-        url: '/api/projects/setup',
-        headers: HEADERS,
-        payload: { projectPath: testRoot, mode: 'skip' },
-      });
-      assert.equal(res.statusCode, 200);
-      for (let i = 0; i < 60 && catalog.list().length === 0; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      const manifests = catalog.list();
-      assert.equal(manifests.length, 1);
-      assert.equal(manifests[0].ownerUserId, 'test-user');
-      assert.equal(manifests[0].sensitivity, 'private');
-      for (const store of stores.values()) store.close();
-    } finally {
-      await ownerApp.close();
-      rmSync(dataDir, { recursive: true, force: true });
-    }
-  });
-
-  it('passes the authenticated identity into the setup-triggered memory bootstrap', async () => {
-    const { ExpeditionBootstrapService } = await import('../../dist/domains/memory/ExpeditionBootstrapService.js');
-    const seenOwners = [];
-    const stateManager = {
-      claim: async () => true,
-      markReady: () => {},
-    };
-    const service = new ExpeditionBootstrapService(stateManager, {
-      rebuildIndex: async (_projectPath, ownerUserId) => {
-        seenOwners.push(ownerUserId);
-        return { docsIndexed: 1, durationMs: 1 };
+  it('routes setup indexing and progress through the plugin with the authenticated owner', async () => {
+    const calls = [];
+    const events = [];
+    const bootstrap = createProjectBootstrapProvider({
+      async attempt(command, caller) {
+        calls.push({ command, caller });
+        assert.equal(command.operation, 'index.project.bootstrap');
+        return {
+          status: 'returned',
+          value: {
+            status: 'ready',
+            docsIndexed: 1,
+            durationMs: 6,
+            summary: {
+              projectName: 'fixture',
+              techStack: [],
+              dirStructure: [],
+              coreModules: [],
+              docsList: [],
+              tierCoverage: {},
+              kindCoverage: {},
+            },
+            progress: [
+              { phase: 'summarizing', phaseIndex: 3, totalPhases: 4, docsProcessed: 1, docsTotal: 1, elapsedMs: 6 },
+            ],
+          },
+        };
       },
-      getFingerprint: () => 'setup-owner-test',
     });
     const ownerApp = buildApp(fakeCatCafeRoot, {
-      memoryBootstrapService: service,
-      socketManager: { emitToUser: () => {} },
+      memoryBootstrapService: bootstrap,
+      socketManager: { emitToUser: (...event) => events.push(event) },
     });
     try {
-      const res = await ownerApp.inject({
+      const response = await ownerApp.inject({
         method: 'POST',
         url: '/api/projects/setup',
         headers: HEADERS,
         payload: { projectPath: testRoot, mode: 'skip' },
       });
-      assert.equal(res.statusCode, 200);
-      for (let i = 0; i < 30 && seenOwners.length === 0; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      assert.deepEqual(seenOwners, ['test-user']);
+      assert.equal(response.statusCode, 200);
+      for (let attempt = 0; attempt < 30 && events.length < 2; attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].caller.userId, 'test-user');
+      assert.equal(calls[0].caller.ownerAuthProvenance, 'strict');
+      assert.equal(calls[0].command.input.projectPath, testRoot);
+      assert.deepEqual(
+        events.map(([owner, event]) => [owner, event]),
+        [
+          ['test-user', 'index:progress'],
+          ['test-user', 'index:complete'],
+        ],
+      );
     } finally {
       await ownerApp.close();
     }

@@ -1,4 +1,5 @@
 import { catRegistry, type SessionRecord, type TurnExecutionRecord } from '@cat-cafe/shared';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../config/account-environment-templates.js';
 import { getCatModel } from '../../../config/cat-models.js';
 import { captureCodexLaunchPolicy } from '../../../config/codex-cli.js';
 import {
@@ -11,14 +12,13 @@ import {
   freezeExecutionAccountBinding,
 } from '../../cats/services/agents/invocation/execution-account-binding.js';
 import { freezeExecutionWorkspace } from '../../cats/services/agents/invocation/execution-workspace.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../../cats/services/agents/providers/env-map.js';
 import { watcherPanelSessionChainKey, watcherSessionChainKey } from '../../cats/services/session/session-scope.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOptions.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions, AuditContext } from '../../cats/services/types.js';
-import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherSourceExecution, watcherSourceParent } from './watcher-source-result.js';
 import { watcherToolSurface } from './watcher-surface.js';
@@ -40,7 +40,7 @@ export async function watcherInvocationAuthority(
     ALLOWED_WORKSPACE_DIRS: process.env.ALLOWED_WORKSPACE_DIRS ?? process.cwd(),
     ...(process.env.CAT_CAFE_DATA_DIR ? { CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR } : {}),
   };
-  const surface = watcherToolSurface(scopeEnv);
+  const configuredSurface = watcherToolSurface();
   const parentInvocationId = watcherSourceParent(run.session.catId, source.invocationId);
   const admitted = await watcherSourceExecution(owners.executions, run.session, source);
   const sourceAuth = await owners.registry.peekRecord(source.invocationId);
@@ -64,13 +64,12 @@ export async function watcherInvocationAuthority(
       source.threadId,
       parentInvocationId,
       undefined,
-      surface.policy,
+      configuredSurface.policy,
       source.causal?.triggerMessageId,
       sourceAuth?.ownerAuthProvenance ?? 'unknown',
     ));
   scopeEnv.CAT_CAFE_INVOCATION_ID = auth.invocationId;
   scopeEnv.CAT_CAFE_CALLBACK_TOKEN = auth.callbackToken;
-  const configuredSurface = watcherToolSurface(scopeEnv);
   const execution = previousAuth
     ? undefined
     : await owners.executions.createRunning({
@@ -168,7 +167,7 @@ export async function capturePluginWatcherOptions(
   const { workspace, binding } = launch;
   const mode = policy.mode;
   if (mode !== 'watcher' && mode !== 'watcher_panel') throw new Error('watcher_tool_policy_mismatch');
-  if (!(mode === 'watcher' ? service.codexWatcherModes?.bounded : service.watcherPanel)) return {};
+  if (!(mode === 'watcher' ? service.watcherModes?.bounded : service.watcherPanel)) return {};
   const { codexOrdinaryNativeProfile } =
     (await service.captureInvocationOptions?.({
       signal,
@@ -207,7 +206,7 @@ export async function* invokeWatcherProvider(
 ) {
   const owner = options.auditContext;
   options.signal?.throwIfAborted();
-  const processOwned = service.windowsProviderHosts && (service.codexWatcherModes?.bounded || service.watcherPanel);
+  const processOwned = service.windowsProviderHosts && (service.watcherModes?.bounded || service.watcherPanel);
   const scope = processOwned
     ? process.platform === 'win32'
       ? await createWindowsProviderHostScope({ execution: owner })

@@ -116,6 +116,21 @@ test('compileL0ViaSubprocess (no outPath) returns stdout as compiled L0', async 
   assert.ok(!call.args.includes('--out'), 'no --out when outPath omitted');
 });
 
+test('the live Host compiler omits legacy Profile paths unless explicitly given a diagnostic root', async () => {
+  clearL0Cache();
+  const root = seedRepoRoot();
+  const spawnFn = buildFakeSpawn({ stdout: 'HOST-L0' });
+  await compileL0ViaSubprocess({ catId: 'codex', userId: 'fixture-owner', cwd: root, spawnFn });
+  assert.deepEqual(spawnFn.calls[0].args, [
+    resolve(root, SCRIPT_REL),
+    '--cat',
+    'codex',
+    '--projection',
+    'owner',
+    '--without-profile',
+  ]);
+});
+
 test('F231: canonical profileDir is user-scoped and independent of compiler cwd', async () => {
   clearL0Cache();
   const root = seedRepoRoot();

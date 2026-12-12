@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openBundledAgentRuntime } from '../../scripts/helpers/registered-native-member.mjs';
 
 export async function setupBundledOfficialAgentRuntime(
@@ -9,7 +9,7 @@ export async function setupBundledOfficialAgentRuntime(
   pluginIds,
   { grantAgentAdapterNativeRuntime, resolveAgentAdapterV2Transport } = {},
 ) {
-  const parent = resolve(tmpdir());
+  const parent = await realpath(tmpdir());
   const projectRoot = await mkdtemp(join(parent, 'official-agent-worker-test-'));
   let opened;
   t.after(async () => {

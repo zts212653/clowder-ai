@@ -145,6 +145,14 @@ async function handleEditorBridgeRequest(
       error: { code: result.reason.toLowerCase(), message: 'Editor session unavailable' },
     });
   } catch (error: unknown) {
+    if (
+      parsed.data.operation === 'content.settle' &&
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'EBUSY' || (process.platform === 'win32' && error.code === 'EPERM'))
+    ) {
+      return reply.status(409).send({ ok: false, error: { code: 'file_in_use', message: 'The file is in use' } });
+    }
     return sendBridgeError(reply, error);
   }
 }

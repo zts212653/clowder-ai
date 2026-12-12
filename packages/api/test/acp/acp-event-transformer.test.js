@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 const { transformAcpEvent, createAcpSessionState } = await import(
-  '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+  '../../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'
 );
 
 const catId = 'gemini';
@@ -183,12 +183,22 @@ describe('transformAcpEvent', () => {
     assert.equal(result.toolName, undefined);
   });
 
+  function observeToolStart(state, toolCallId) {
+    const first = transformAcpEvent(
+      { sessionId: 's1', update: { sessionUpdate: 'tool_call', toolCallId, toolName: 'test-tool' } },
+      catId,
+      metadata,
+      state,
+    );
+    assert.equal(first.type, 'tool_use');
+  }
+
   // F197 AC-A2/A3/A6 — tool_call_update lifecycle
   it('tool_call_update without status (progress) → null (F197 AC-A2: no double-pending)', () => {
     // Progress update for a toolCallId that already has pending tool_use → don't re-emit
     const state = createAcpSessionState();
     // Pre-seed state: toolCallId tc-xx already has emitted tool_use
-    state.emittedToolUseByCallId.add('tc-xx');
+    observeToolStart(state, 'tc-xx');
     const update = {
       sessionId: 's1',
       update: {
@@ -204,7 +214,7 @@ describe('transformAcpEvent', () => {
 
   it('tool_call_update(status=completed) for existing toolCallId → tool_result only (F197 AC-A2)', () => {
     const state = createAcpSessionState();
-    state.emittedToolUseByCallId.add('tc-yy');
+    observeToolStart(state, 'tc-yy');
     const update = {
       sessionId: 's1',
       update: {
@@ -244,7 +254,7 @@ describe('transformAcpEvent', () => {
 
   it('tool_call_update(status=failed) for existing toolCallId → tool_result with content (F197 AC-A6f)', () => {
     const state = createAcpSessionState();
-    state.emittedToolUseByCallId.add('tc-fail');
+    observeToolStart(state, 'tc-fail');
     const update = {
       sessionId: 's1',
       update: {
@@ -274,7 +284,7 @@ describe('transformAcpEvent', () => {
     const result = transformAcpEvent(update, catId, metadata, state);
     assert.equal(result.type, 'tool_use', 'no status / pending → single tool_use');
     assert.equal(result.toolName, 'search_evidence');
-    assert.ok(state.emittedToolUseByCallId.has('tc-pending'), 'state must record emittedToolUse');
+    assert.equal(transformAcpEvent(update, catId, metadata, state), null);
   });
 
   it('tool_call (in_progress) → tool_use only (F197 AC-A1)', () => {
@@ -293,12 +303,11 @@ describe('transformAcpEvent', () => {
     assert.equal(result.toolName, 'search_evidence');
   });
 
-  it('duplicate final update for same toolCallId → null (砚砚 PR review P1: finalEmittedByCallId guard)', () => {
-    // 砚砚 PR 一审 P1: finalEmittedByCallId is written but never read.
+  it('duplicate final update for same toolCallId → null (final replay guard)', () => {
     // ACP stream replay / duplicate final update would produce N tool_result for same toolCallId.
     // Spec KD-5 "仅一次 final tool_result" must be enforced.
     const state = createAcpSessionState();
-    state.emittedToolUseByCallId.add('tc-dup');
+    observeToolStart(state, 'tc-dup');
     const update = {
       sessionId: 's1',
       update: {
@@ -363,7 +372,7 @@ describe('transformAcpEvent', () => {
   it('tool_call(final) follows pending tool_call(in_progress) → tool_result ONLY (cloud-1 P1#2)', () => {
     // ACP sequence: tool_call(in_progress) → tool_call(completed+content)
     // Pre-fix: second event always emitted [tool_use, tool_result] — duplicate pending.
-    // Post-fix: detect emittedToolUseByCallId, emit only tool_result.
+    // Post-fix: detect an active call, emit only tool_result.
     const state = createAcpSessionState();
     // First event: pending
     const pending = transformAcpEvent(
@@ -406,7 +415,7 @@ describe('transformAcpEvent', () => {
   });
 
   it('final tool_call followed by final tool_call_update for same toolCallId → second is null (cloud-1 P2)', () => {
-    // Cloud reviewer flagged: even though finalEmittedByCallId is set after first
+    // Cloud reviewer flagged: even though the final call is recorded after first
     // final, second final from different sessionUpdate kind must also be guarded.
     const state = createAcpSessionState();
     const first = transformAcpEvent(
@@ -448,7 +457,7 @@ describe('transformAcpEvent', () => {
     // Pre-fix bug: no-status content was being treated as final.
     // Post-fix: only status=completed/failed triggers tool_result; progress stays null.
     const state = createAcpSessionState();
-    state.emittedToolUseByCallId.add('tc-prog');
+    observeToolStart(state, 'tc-prog');
     const update = {
       sessionId: 's1',
       update: {

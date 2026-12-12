@@ -5,15 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-test('importing the Host SDK transport, catalog and history does not load the unused SDK runtime', () => {
+test('importing the Host adapter access, catalog and history leaves the SDK runtime unloaded', () => {
   const root = mkdtempSync(join(tmpdir(), 'sdk-lazy-import-'));
-  const entry = new URL(
-    '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.ts',
+  const entry = new URL('../src/domains/plugin/declared/agent-adapter/agent-adapter-access.ts', import.meta.url).href;
+  const catalog = new URL('../src/routes/runtime-catalog-probe.ts', import.meta.url).href;
+  const history = new URL(
+    '../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.ts',
     import.meta.url,
   ).href;
-  const catalog = new URL('../src/routes/runtime-catalog-probe.ts', import.meta.url).href;
-  const history = new URL('../src/domains/cats/services/session/import/LocalSessionInspection.ts', import.meta.url)
-    .href;
   const script = `
     import { registerHooks } from 'node:module';
     const hooks = registerHooks({load(url, context, next) {
@@ -21,10 +20,10 @@ test('importing the Host SDK transport, catalog and history does not load the un
       return next(url, context);
     }});
     try {
-      const {createClaudeSdkTransport} = await import(${JSON.stringify(entry)});
+      const {createAgentAdapterV2Access} = await import(${JSON.stringify(entry)});
       await import(${JSON.stringify(catalog)});
       await import(${JSON.stringify(history)});
-      if (typeof createClaudeSdkTransport() !== 'function') throw new Error('Host SDK registration unavailable');
+      if (typeof createAgentAdapterV2Access !== 'function') throw new Error('Host adapter registration unavailable');
       console.log('unused-sdk-not-loaded');
     } finally { hooks.deregister(); }
   `;

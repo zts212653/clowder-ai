@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 let db;
 
@@ -14,7 +14,7 @@ describe('PackTemplateStore', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const mod = await import('../../dist/infrastructure/scheduler/PackTemplateStore.js');
     PackTemplateStore = mod.PackTemplateStore;
   });

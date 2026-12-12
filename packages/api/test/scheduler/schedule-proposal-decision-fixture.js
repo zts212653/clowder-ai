@@ -9,14 +9,13 @@ import {
 import { F139ApprovalAdapter } from '../../dist/domains/approval-hub/adapters/F139ApprovalAdapter.js';
 import { installApprovalDecisionReceiptHooks } from '../../dist/domains/approval-hub/approval-decision-receipt-hooks.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import {
   fingerprintDynamicTaskDef,
   ScheduleMutationProposalStore,
 } from '../../dist/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { templateRegistry } from '../../dist/infrastructure/scheduler/templates/registry.js';
 import { scheduleProposalDecisionRoutes } from '../../dist/routes/schedule-proposal-decision-routes.js';
@@ -28,7 +27,7 @@ export async function createDecisionFixture(options = {}) {
   const previousOwnerUserId = process.env.DEFAULT_OWNER_USER_ID;
   process.env.DEFAULT_OWNER_USER_ID = OWNER;
   const db = new Database(options.dbPath ?? ':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const dynamicStore = new DynamicTaskStore(db);
   const store = new ScheduleMutationProposalStore(db);
   const runner = new TaskRunnerV2({

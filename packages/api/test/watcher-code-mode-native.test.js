@@ -131,7 +131,7 @@ test(
       assert.deepEqual(
         inventory.toolNames,
         [
-          ...watcherToolSurface({}).tools.map((tool) => tool.name),
+          ...watcherToolSurface().tools.map((tool) => tool.name),
           'apply_patch',
           'clock__curr_time',
           'list_mcp_resources',

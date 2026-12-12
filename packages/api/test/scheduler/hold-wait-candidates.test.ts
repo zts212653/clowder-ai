@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { HOLD_WAIT_CANDIDATE_FILTER } from '../../src/infrastructure/scheduler/hold-wait-candidate-schema.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { countHydratedRows, definition } from '../helpers/dynamic-task-read-cost-fixture.js';
 
 function hold(id: string, enabled: boolean, status: string) {
@@ -21,7 +21,7 @@ function hold(id: string, enabled: boolean, status: string) {
 test('the 4-second execution poll decodes only armed holds and rides the schedule-list index', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const store = new DynamicTaskStore(db);
   db.transaction(() => {
     for (let i = 0; i < 1000; i++) store.insert(hold(`hold-ball-history-${i}`, false, 'fired'));

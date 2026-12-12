@@ -3,9 +3,18 @@ import { SessionImplementationRegistry } from '../../dist/domains/cats/services/
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { createUnifiedSessionGrant } from '../../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 
-export function bundledAgentRegistry({ ref, pluginInstanceId, lifetime, invoke, grant, packageRoot, localArchive }) {
+export function bundledAgentRegistry({
+  ref,
+  pluginInstanceId,
+  lifetime,
+  invoke,
+  packageRoot,
+  localArchive,
+  shipped,
+  adapterDeclaration,
+  resolveTransport,
+}) {
   const definition = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === ref.pluginId);
   assert.ok(definition, `Official fixture needs a real bundled declaration: ${ref.pluginId}`);
   const { catalogId, manifest, producer } = definition;
@@ -28,14 +37,19 @@ export function bundledAgentRegistry({ ref, pluginInstanceId, lifetime, invoke, 
       packageDigest,
       provenance: localArchive
         ? { kind: 'local-archive', packageName: producer.packageName }
-        : { kind: 'catalog', catalogId, packageName: producer.packageName },
+        : {
+            kind: 'catalog',
+            catalogId,
+            packageName: producer.packageName,
+            ...(shipped && { dependencyClosure: 'shipped' }),
+          },
     },
   };
   const prefix = `${ref.contributionId}.`;
   const access = createAgentAdapterV2Access(
     { readCurrentAuthority: async () => admission },
     {
-      agentAdapterV2: () => producer.adapterDeclaration,
+      agentAdapterV2: () => adapterDeclaration ?? producer.adapterDeclaration,
       agentAdapterPackageRoot: () => packageRoot,
       operationActivationSignal: () => lifetime,
       invoke(instance, actionName, input, context) {
@@ -43,8 +57,7 @@ export function bundledAgentRegistry({ ref, pluginInstanceId, lifetime, invoke, 
         return invoke(instance, actionName.slice(prefix.length), input, context);
       },
     },
-    undefined,
-    (request) => createUnifiedSessionGrant({ ...request, grant }),
+    resolveTransport,
   );
   const registry = new SessionImplementationRegistry();
   access.registerSession(admission, registry);

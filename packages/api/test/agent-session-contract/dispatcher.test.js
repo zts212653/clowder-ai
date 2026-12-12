@@ -77,6 +77,48 @@ test('deliveryId reaches input, inspect and read receipt unchanged; unknown is n
   assert.equal(f.provider.calls.inspect.length, 1);
 });
 
+for (const persistent of [false, true]) {
+  test(`failed input completion persistence retries the exact retained proof once (persistent=${persistent})`, async () => {
+    const f = await liveFixture({}, {}, (provider) => {
+      provider.support.inputCompletionReceipt = 'supported';
+      provider.inputResult = { status: 'unknown' };
+    });
+    const completions = [];
+    const result = await f.dispatcher.dispatch(
+      {
+        ...supplement,
+        async onInputCompleted(completed) {
+          completions.push(completed);
+          if (persistent || completions.length === 1) throw Error('completion storage unavailable');
+        },
+      },
+      dispatchOptions,
+    );
+    assert.equal(result.acceptance, 'unknown');
+    f.provider.inbox.push(turn('input_completion', { deliveryId: 'delivery', completed: false, sessionId: 'foreign' }));
+    f.provider.inbox.push(turn('input_completion', { deliveryId: 'delivery', completed: true }));
+    f.provider.inbox.push(turn('input_completion', { deliveryId: 'delivery', completed: false }));
+    const messages = await f.finish();
+    assert.deepEqual(completions, [true, true], 'retry uses the first matching proof and never resends input');
+    assert.equal(f.provider.calls.input.length, 1);
+    assert.equal(f.releases, 1);
+    assert.deepEqual(
+      messages.map(({ type, errorCode, providerOutcome, providerTeardown }) => [
+        type,
+        errorCode,
+        providerOutcome,
+        providerTeardown,
+      ]),
+      persistent
+        ? [
+            ['error', 'input_completion_receipt_failed', undefined, undefined],
+            ['done', 'input_completion_receipt_failed', 'completed', undefined],
+          ]
+        : [['done', undefined, 'completed', undefined]],
+    );
+  });
+}
+
 test('missing deliveryId gets a UUID; mismatch and force never reach provider', async () => {
   const f = await liveFixture();
   await f.dispatcher.dispatch({ text: 'x', messageIds: [] }, dispatchOptions);

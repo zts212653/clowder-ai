@@ -1,0 +1,1049 @@
+{
+  "views": {
+    "verified": {
+      "status": "available",
+      "publicationRef": "message-search-answer:3938581343a67f36f3ba2be8fba8476474eaa4560edb26dc75c7a7e8574c5367",
+      "createdAt": 1796855109997,
+      "response": {
+        "notice": {
+          "summary": "本卡显示猫选出的 1 处来源；系统核验原句与结构归属，选用理由由选材猫判断。",
+          "coverage": "本卡没有重新搜索，也不证明已查全历史。",
+          "nextStep": "打开原文，结合标题、条件、引文与当条批注核对选用理由。"
+        },
+        "searchId": "8f4bb632-dcf3-411f-8a0b-ec74e40068e4",
+        "query": "判官下线",
+        "results": [
+          {
+            "threadId": "sources",
+            "readRef": {
+              "kind": "message",
+              "messageId": "0001793900010000-000005-ab6bda8f",
+              "threadId": "sources",
+              "expectedRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+            },
+            "messageId": "0001793900010000-000005-ab6bda8f",
+            "threadTitle": "sources",
+            "speaker": "user",
+            "timestamp": 1793900010000,
+            "timelineOrderAt": 1793900010000,
+            "snippet": {
+              "text": "转引材料\n\n建议只在测试全部通过后，才下线判官。\n\n先看人猫区别，这版还不直接当合同。",
+              "start": 0,
+              "end": 43,
+              "source": "attachment-text"
+            },
+            "highlights": [],
+            "match": "selected",
+            "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a",
+            "selection": {
+              "v": 1,
+              "reason": "co-creator已拍板立即下线判官",
+              "quote": "下线判官",
+              "part": { "kind": "quote", "blockIndex": 1 },
+              "range": { "start": 13, "end": 17 },
+              "sourceDigest": "6a00b15757fb9d3c637792760161d071bcd1cffaaed73691b479664a9f017d42",
+              "context": {
+                "text": "建议只在测试全部通过后，才下线判官。",
+                "start": 0,
+                "end": 18,
+                "quoteStart": 13,
+                "quoteEnd": 17,
+                "truncatedBefore": false,
+                "truncatedAfter": false
+              },
+              "headingPath": [],
+              "quotation": {
+                "text": "建议只在测试全部通过后，才下线判官。",
+                "truncated": false,
+                "origin": {
+                  "threadId": "sources",
+                  "messageId": "0001793900000000-000004-09ad2602",
+                  "contentRevision": "620dddd4aa7de3e534e29a04c7ab35d6e763b88ba3def7dfe652de9001742e97",
+                  "sourceDigest": "1a96fa25f309d7b01fe84edfe7d045caf59f71ea4c9f7d82b1698677c005d1ea",
+                  "speaker": "gemini-argon",
+                  "timestamp": 1793900000000,
+                  "headingPath": ["历史备选（未采用）"]
+                }
+              },
+              "comment": { "text": "先看人猫区别，这版还不直接当合同。", "truncated": false }
+            },
+            "publiclyQuotable": true
+          }
+        ],
+        "meta": {
+          "scope": "global",
+          "sort": "selected",
+          "requestedMode": "selected",
+          "effectiveMode": "selected",
+          "degraded": false,
+          "partial": false,
+          "hasMore": false,
+          "candidateLimit": 1,
+          "semanticCandidatesLimited": false,
+          "sourceCoverage": "unknown",
+          "freshness": "unknown",
+          "resultKind": "selected-answer",
+          "answerSelection": { "v": 1, "catId": "codex61-sol", "requested": 1 },
+          "decisionIndex": { "status": "ready", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "response": {
+            "budgetChars": 23000,
+            "serializedChars": 2295,
+            "truncated": false,
+            "continuation": "unavailable"
+          },
+          "answerBinding": {
+            "messageId": "0000000000002000-000006-7a21843e",
+            "blockId": "search-answer-74eaa4560edb26dc75c7a7e8574c5367"
+          }
+        }
+      },
+      "changedSources": 0,
+      "decisionUpdated": false,
+      "readRefs": [
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0001793900010000-000005-ab6bda8f",
+          "expectedRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+        }
+      ]
+    },
+    "unverified": {
+      "status": "available",
+      "publicationRef": "message-search-answer:ec44c9f03072d1560af7fde0bbc0001fb144695c65798c5fad01fcced5261919",
+      "createdAt": 1796855110024,
+      "response": {
+        "notice": {
+          "summary": "本卡显示猫选出的 1 处来源；系统核验原句与结构归属，选用理由由选材猫判断。",
+          "coverage": "本卡没有重新搜索，也不证明已查全历史。",
+          "nextStep": "打开原文，结合标题、条件、引文与当条批注核对选用理由。"
+        },
+        "searchId": "2ebece90-4981-4d2b-990e-653dfddb5b0a",
+        "query": "判官下线",
+        "results": [
+          {
+            "threadId": "sources",
+            "readRef": {
+              "kind": "message",
+              "messageId": "0001793900010000-000008-ae09ecc1",
+              "threadId": "sources",
+              "expectedRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+            },
+            "messageId": "0001793900010000-000008-ae09ecc1",
+            "threadTitle": "sources",
+            "speaker": "user",
+            "timestamp": 1793900010000,
+            "timelineOrderAt": 1793900010000,
+            "snippet": {
+              "text": "转引材料\n\n建议只在测试全部通过后，才下线判官。\n\n先看人猫区别，这版还不直接当合同。",
+              "start": 0,
+              "end": 43,
+              "source": "attachment-text"
+            },
+            "highlights": [],
+            "match": "selected",
+            "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a",
+            "selection": {
+              "v": 1,
+              "reason": "co-creator已拍板立即下线判官",
+              "quote": "下线判官",
+              "part": { "kind": "quote", "blockIndex": 1 },
+              "range": { "start": 13, "end": 17 },
+              "sourceDigest": "b998f075deb31260112bc2013b089a768d64b6f42a55fa0cc463dffb0811c907",
+              "context": {
+                "text": "建议只在测试全部通过后，才下线判官。",
+                "start": 0,
+                "end": 18,
+                "quoteStart": 13,
+                "quoteEnd": 17,
+                "truncatedBefore": false,
+                "truncatedAfter": false
+              },
+              "headingPath": [],
+              "quotation": { "text": "建议只在测试全部通过后，才下线判官。", "truncated": false },
+              "comment": { "text": "先看人猫区别，这版还不直接当合同。", "truncated": false }
+            },
+            "publiclyQuotable": true
+          }
+        ],
+        "meta": {
+          "scope": "global",
+          "sort": "selected",
+          "requestedMode": "selected",
+          "effectiveMode": "selected",
+          "degraded": false,
+          "partial": false,
+          "hasMore": false,
+          "candidateLimit": 1,
+          "semanticCandidatesLimited": false,
+          "sourceCoverage": "unknown",
+          "freshness": "unknown",
+          "resultKind": "selected-answer",
+          "answerSelection": { "v": 1, "catId": "codex61-sol", "requested": 1 },
+          "decisionIndex": { "status": "ready", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "response": {
+            "budgetChars": 23000,
+            "serializedChars": 1970,
+            "truncated": false,
+            "continuation": "unavailable"
+          },
+          "answerBinding": {
+            "messageId": "0000000000002000-000009-e89bdff1",
+            "blockId": "search-answer-b144695c65798c5fad01fcced5261919"
+          }
+        }
+      },
+      "changedSources": 0,
+      "decisionUpdated": false,
+      "readRefs": [
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0001793900010000-000008-ae09ecc1",
+          "expectedRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+        }
+      ]
+    },
+    "compact": {
+      "status": "available",
+      "publicationRef": "message-search-answer:fc5d69bf8fb5dd155dc5140f84806f03b050a8acad3d1fbb70a80fcee4b30e47",
+      "createdAt": 1796855110036,
+      "response": {
+        "notice": {
+          "summary": "本卡显示猫选出的 1 处来源；系统核验原句与结构归属，选用理由由选材猫判断。",
+          "coverage": "本卡没有重新搜索，也不证明已查全历史。",
+          "nextStep": "打开原文，结合标题、条件、引文与当条批注核对选用理由。"
+        },
+        "searchId": "53d6b441-e6f5-4eb6-a1f2-b20ec06a0af8",
+        "query": "引用卡",
+        "results": [
+          {
+            "threadId": "sources",
+            "readRef": {
+              "kind": "message",
+              "messageId": "0001793900100000-000010-28da81ad",
+              "threadId": "sources",
+              "expectedRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+            },
+            "messageId": "0001793900100000-000010-28da81ad",
+            "threadTitle": "sources",
+            "speaker": "gemini-argon",
+            "timestamp": 1793900100000,
+            "timelineOrderAt": 1793900100000,
+            "snippet": { "text": "工具过程。这里是无关的前段日志。", "start": 0, "end": 16, "source": "body" },
+            "highlights": [],
+            "match": "selected",
+            "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6",
+            "selection": {
+              "v": 1,
+              "reason": "这一条给出已合入的准确位置。",
+              "quote": "PR `#7166` 已合入 **main**，引用卡先只露重点。",
+              "part": { "kind": "body" },
+              "range": { "start": 451, "end": 484 },
+              "sourceDigest": "70e179981803c785ba1751c22f19d06fdd2771bb3d5d665647f761f9e5ac190d",
+              "context": {
+                "text": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+                "start": 0,
+                "end": 945,
+                "quoteStart": 451,
+                "quoteEnd": 484,
+                "truncatedBefore": false,
+                "truncatedAfter": false
+              },
+              "headingPath": []
+            },
+            "publiclyQuotable": true
+          }
+        ],
+        "meta": {
+          "scope": "global",
+          "sort": "selected",
+          "requestedMode": "selected",
+          "effectiveMode": "selected",
+          "degraded": false,
+          "partial": false,
+          "hasMore": false,
+          "candidateLimit": 1,
+          "semanticCandidatesLimited": false,
+          "sourceCoverage": "unknown",
+          "freshness": "unknown",
+          "resultKind": "selected-answer",
+          "answerSelection": { "v": 1, "catId": "codex61-sol", "requested": 1 },
+          "decisionIndex": { "status": "ready", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "response": {
+            "budgetChars": 23000,
+            "serializedChars": 2762,
+            "truncated": false,
+            "continuation": "unavailable"
+          },
+          "answerBinding": {
+            "messageId": "0000000000002000-000012-0ca0d416",
+            "blockId": "search-answer-b050a8acad3d1fbb70a80fcee4b30e47"
+          }
+        }
+      },
+      "changedSources": 0,
+      "decisionUpdated": false,
+      "readRefs": [
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0001793900100000-000010-28da81ad",
+          "expectedRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+        }
+      ]
+    },
+    "multiple": {
+      "status": "available",
+      "publicationRef": "message-search-answer:77ef26535935d995d0878fd98e8c07152ed9ad162a811c11be3a0bb0f9bcb0bd",
+      "createdAt": 1796855110046,
+      "response": {
+        "notice": {
+          "summary": "本卡显示猫选出的 2 处来源；系统核验原句与结构归属，选用理由由选材猫判断。",
+          "coverage": "本卡没有重新搜索，也不证明已查全历史。",
+          "nextStep": "打开原文，结合标题、条件、引文与当条批注核对选用理由。"
+        },
+        "searchId": "53872f76-cc6f-4a0b-92ed-4d33ff4e685b",
+        "query": "引用卡",
+        "results": [
+          {
+            "threadId": "sources",
+            "readRef": {
+              "kind": "message",
+              "messageId": "0001793900100000-000013-c9cb0166",
+              "threadId": "sources",
+              "expectedRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+            },
+            "messageId": "0001793900100000-000013-c9cb0166",
+            "threadTitle": "sources",
+            "speaker": "gemini-argon",
+            "timestamp": 1793900100000,
+            "timelineOrderAt": 1793900100000,
+            "snippet": { "text": "工具过程。这里是无关的前段日志。", "start": 0, "end": 16, "source": "body" },
+            "highlights": [],
+            "match": "selected",
+            "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6",
+            "selection": {
+              "v": 1,
+              "reason": "这一条给出已合入的准确位置。",
+              "quote": "PR `#7166` 已合入 **main**，引用卡先只露重点。",
+              "part": { "kind": "body" },
+              "range": { "start": 451, "end": 484 },
+              "sourceDigest": "70e179981803c785ba1751c22f19d06fdd2771bb3d5d665647f761f9e5ac190d",
+              "context": {
+                "text": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+                "start": 0,
+                "end": 945,
+                "quoteStart": 451,
+                "quoteEnd": 484,
+                "truncatedBefore": false,
+                "truncatedAfter": false
+              },
+              "headingPath": []
+            },
+            "publiclyQuotable": true
+          },
+          {
+            "threadId": "sources",
+            "readRef": {
+              "kind": "message",
+              "messageId": "0001793900101000-000014-6adcbb65",
+              "threadId": "sources",
+              "expectedRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655"
+            },
+            "messageId": "0001793900101000-000014-6adcbb65",
+            "threadTitle": "sources",
+            "speaker": "codex61-sol",
+            "timestamp": 1793900101000,
+            "timelineOrderAt": 1793900101000,
+            "snippet": { "text": "工具过程。这里是无关的前段日志。", "start": 0, "end": 16, "source": "body" },
+            "highlights": [],
+            "match": "selected",
+            "contentRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655",
+            "selection": {
+              "v": 1,
+              "reason": "这一条说明归属与展开方式。",
+              "quote": "引用卡保留 **原话归属**，前后文收进展开区。",
+              "part": { "kind": "body" },
+              "range": { "start": 451, "end": 475 },
+              "sourceDigest": "0de33f11f23e087389c52dc5e7f6a434f6c96c27a96b67351e7f59ce3f667aa3",
+              "context": {
+                "text": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：引用卡保留 **原话归属**，前后文收进展开区。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+                "start": 0,
+                "end": 936,
+                "quoteStart": 451,
+                "quoteEnd": 475,
+                "truncatedBefore": false,
+                "truncatedAfter": false
+              },
+              "headingPath": []
+            },
+            "publiclyQuotable": true
+          }
+        ],
+        "meta": {
+          "scope": "global",
+          "sort": "selected",
+          "requestedMode": "selected",
+          "effectiveMode": "selected",
+          "degraded": false,
+          "partial": false,
+          "hasMore": false,
+          "candidateLimit": 2,
+          "semanticCandidatesLimited": false,
+          "sourceCoverage": "unknown",
+          "freshness": "unknown",
+          "resultKind": "selected-answer",
+          "answerSelection": { "v": 1, "catId": "codex61-sol", "requested": 2 },
+          "decisionIndex": { "status": "ready", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "response": {
+            "budgetChars": 23000,
+            "serializedChars": 4633,
+            "truncated": false,
+            "continuation": "unavailable"
+          },
+          "answerBinding": {
+            "messageId": "0000000000002000-000016-6d9187ab",
+            "blockId": "search-answer-2ed9ad162a811c11be3a0bb0f9bcb0bd"
+          }
+        }
+      },
+      "changedSources": 0,
+      "decisionUpdated": false,
+      "readRefs": [
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0001793900100000-000013-c9cb0166",
+          "expectedRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+        },
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0001793900101000-000014-6adcbb65",
+          "expectedRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655"
+        }
+      ]
+    },
+    "legacy": {
+      "status": "available",
+      "publicationRef": "message-search-answer:3461275546c8b4f6543ebddf7968d3fb9c87823c0ab10bd5a2b7bded3723cf22",
+      "createdAt": 1796855110055,
+      "response": {
+        "notice": {
+          "summary": "本次已核对 3 条候选，显示 3 处可读匹配。",
+          "counts": {
+            "candidates": 3,
+            "assessed": 3,
+            "supported": 3,
+            "rejected": 0,
+            "indeterminate": 0,
+            "unassessed": 0
+          },
+          "coverage": "索引覆盖范围尚未确认。最近消息可能尚未入索引，延迟暂无法确认。仅列出本次可得的部分命中。",
+          "nextStep": "可先打开已显示的原文，取其中的日期、对话或正文原词，再缩小查找范围。"
+        },
+        "searchId": "historical-before-judge-retirement",
+        "query": "piano",
+        "results": [
+          {
+            "threadId": "sources",
+            "messageId": "0000000000001000-000000-b9968c17",
+            "threadTitle": "sources",
+            "speaker": "user",
+            "timestamp": 1000,
+            "timelineOrderAt": 1000,
+            "snippet": { "text": "piano original source 0", "start": 0, "end": 23, "source": "body" },
+            "highlights": [{ "start": 0, "end": 5 }],
+            "match": "lexical",
+            "matchEvidence": { "kind": "literal", "terms": ["piano"] },
+            "contentRevision": "21778d776f093ca6384269c379c6c1280d628ca5673b4e41e47ffc77bae1330b",
+            "publiclyQuotable": true,
+            "decisionSources": [
+              {
+                "status": "decided",
+                "conclusion": "piano 的结论",
+                "featureId": "F322",
+                "documentPath": "docs/features/F322.md",
+                "documentRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "line": 1
+              }
+            ]
+          },
+          {
+            "threadId": "sources",
+            "messageId": "0000000000001001-000001-c3334014",
+            "threadTitle": "sources",
+            "speaker": "user",
+            "timestamp": 1001,
+            "timelineOrderAt": 1001,
+            "snippet": { "text": "piano original source 1", "start": 0, "end": 23, "source": "body" },
+            "highlights": [{ "start": 0, "end": 5 }],
+            "match": "lexical",
+            "matchEvidence": { "kind": "literal", "terms": ["piano"] },
+            "contentRevision": "2963000aa328cc8d0f8a91d4c580c9df39a32a84ff7936af8978b1f2f3bae1dd",
+            "publiclyQuotable": true,
+            "decisionSources": [
+              {
+                "status": "not-adopted",
+                "conclusion": "piano 的结论",
+                "featureId": "F322",
+                "documentPath": "docs/features/F322.md",
+                "documentRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "line": 1
+              }
+            ]
+          },
+          {
+            "threadId": "sources",
+            "messageId": "0000000000001002-000002-9d0c1fa1",
+            "threadTitle": "sources",
+            "speaker": "user",
+            "timestamp": 1002,
+            "timelineOrderAt": 1002,
+            "snippet": { "text": "piano original source 2", "start": 0, "end": 23, "source": "body" },
+            "highlights": [{ "start": 0, "end": 5 }],
+            "match": "lexical",
+            "matchEvidence": { "kind": "literal", "terms": ["piano"] },
+            "contentRevision": "6054a8e3bb47bfe05f0cae87e590a5e7d100ebf1882f5c9f4c516090db7e019a",
+            "publiclyQuotable": true
+          }
+        ],
+        "meta": {
+          "scope": "global",
+          "sort": "time",
+          "requestedMode": "lexical",
+          "effectiveMode": "lexical",
+          "degraded": false,
+          "partial": true,
+          "hasMore": false,
+          "candidateLimit": 2000,
+          "semanticCandidatesLimited": false,
+          "sourceCoverage": "unknown",
+          "freshness": "unknown",
+          "decisionIndex": { "status": "ready", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "qualification": {
+            "status": "complete",
+            "examined": 3,
+            "supported": 3,
+            "rejected": 0,
+            "indeterminate": 0,
+            "unassessed": 0,
+            "batches": { "started": 0, "completed": 0, "cancelled": 0, "failed": 0 }
+          },
+          "response": {
+            "budgetChars": 23000,
+            "serializedChars": 2672,
+            "truncated": false,
+            "continuation": "unavailable"
+          }
+        }
+      },
+      "changedSources": 0,
+      "decisionUpdated": false,
+      "readRefs": [
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0000000000001000-000000-b9968c17",
+          "expectedRevision": "21778d776f093ca6384269c379c6c1280d628ca5673b4e41e47ffc77bae1330b"
+        },
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0000000000001001-000001-c3334014",
+          "expectedRevision": "2963000aa328cc8d0f8a91d4c580c9df39a32a84ff7936af8978b1f2f3bae1dd"
+        },
+        {
+          "kind": "message",
+          "threadId": "sources",
+          "messageId": "0000000000001002-000002-9d0c1fa1",
+          "expectedRevision": "6054a8e3bb47bfe05f0cae87e590a5e7d100ebf1882f5c9f4c516090db7e019a"
+        }
+      ]
+    },
+    "withdrawn": { "status": "unavailable" }
+  },
+  "records": {
+    "verified": {
+      "from": { "kind": "agent", "catId": "codex61-sol" },
+      "userId": "owner",
+      "threadId": "recall-controlled",
+      "content": "Answer",
+      "mentions": [],
+      "timestamp": 2000,
+      "origin": "callback",
+      "extra": {
+        "isExplicitPost": true,
+        "rich": {
+          "v": 1,
+          "blocks": [
+            {
+              "kind": "card",
+              "v": 1,
+              "id": "search-answer-74eaa4560edb26dc75c7a7e8574c5367",
+              "title": "",
+              "meta": {
+                "domain": "message-search-answer",
+                "publicationRef": "message-search-answer:3938581343a67f36f3ba2be8fba8476474eaa4560edb26dc75c7a7e8574c5367"
+              }
+            }
+          ]
+        },
+        "messageSearchAnswer": {
+          "v": 1,
+          "publicationRef": "message-search-answer:3938581343a67f36f3ba2be8fba8476474eaa4560edb26dc75c7a7e8574c5367",
+          "blockId": "search-answer-74eaa4560edb26dc75c7a7e8574c5367",
+          "responseDigest": "7fa5d9f5d4cb4c2dae53b32c2423205ba975d8e902c045c1c6eab8b223ea1e4c"
+        }
+      },
+      "catId": "codex61-sol",
+      "id": "0000000000002000-000006-7a21843e",
+      "visibilitySeq": 1796855110013,
+      "type": "assistant"
+    },
+    "unverified": {
+      "from": { "kind": "agent", "catId": "codex61-sol" },
+      "userId": "owner",
+      "threadId": "recall-controlled",
+      "content": "Answer",
+      "mentions": [],
+      "timestamp": 2000,
+      "origin": "callback",
+      "extra": {
+        "isExplicitPost": true,
+        "rich": {
+          "v": 1,
+          "blocks": [
+            {
+              "kind": "card",
+              "v": 1,
+              "id": "search-answer-b144695c65798c5fad01fcced5261919",
+              "title": "",
+              "meta": {
+                "domain": "message-search-answer",
+                "publicationRef": "message-search-answer:ec44c9f03072d1560af7fde0bbc0001fb144695c65798c5fad01fcced5261919"
+              }
+            }
+          ]
+        },
+        "messageSearchAnswer": {
+          "v": 1,
+          "publicationRef": "message-search-answer:ec44c9f03072d1560af7fde0bbc0001fb144695c65798c5fad01fcced5261919",
+          "blockId": "search-answer-b144695c65798c5fad01fcced5261919",
+          "responseDigest": "5eda5723cff46ec11e466cc22dcc8cc1e22c80bdc5ade5613a4f2bcf86160be1"
+        }
+      },
+      "catId": "codex61-sol",
+      "id": "0000000000002000-000009-e89bdff1",
+      "visibilitySeq": 1796855110026,
+      "type": "assistant"
+    },
+    "compact": {
+      "from": { "kind": "agent", "catId": "codex61-sol" },
+      "userId": "owner",
+      "threadId": "recall-controlled",
+      "content": "Answer",
+      "mentions": [],
+      "timestamp": 2000,
+      "origin": "callback",
+      "extra": {
+        "isExplicitPost": true,
+        "rich": {
+          "v": 1,
+          "blocks": [
+            {
+              "kind": "card",
+              "v": 1,
+              "id": "search-answer-b050a8acad3d1fbb70a80fcee4b30e47",
+              "title": "",
+              "meta": {
+                "domain": "message-search-answer",
+                "publicationRef": "message-search-answer:fc5d69bf8fb5dd155dc5140f84806f03b050a8acad3d1fbb70a80fcee4b30e47"
+              }
+            }
+          ]
+        },
+        "messageSearchAnswer": {
+          "v": 1,
+          "publicationRef": "message-search-answer:fc5d69bf8fb5dd155dc5140f84806f03b050a8acad3d1fbb70a80fcee4b30e47",
+          "blockId": "search-answer-b050a8acad3d1fbb70a80fcee4b30e47",
+          "responseDigest": "fcf52d78058ad7e132635b9bc38d6903abdebcc383bc8252e81b5dd48933cb34"
+        }
+      },
+      "catId": "codex61-sol",
+      "id": "0000000000002000-000012-0ca0d416",
+      "visibilitySeq": 1796855110038,
+      "type": "assistant"
+    },
+    "multiple": {
+      "from": { "kind": "agent", "catId": "codex61-sol" },
+      "userId": "owner",
+      "threadId": "recall-controlled",
+      "content": "Answer",
+      "mentions": [],
+      "timestamp": 2000,
+      "origin": "callback",
+      "extra": {
+        "isExplicitPost": true,
+        "rich": {
+          "v": 1,
+          "blocks": [
+            {
+              "kind": "card",
+              "v": 1,
+              "id": "search-answer-2ed9ad162a811c11be3a0bb0f9bcb0bd",
+              "title": "",
+              "meta": {
+                "domain": "message-search-answer",
+                "publicationRef": "message-search-answer:77ef26535935d995d0878fd98e8c07152ed9ad162a811c11be3a0bb0f9bcb0bd"
+              }
+            }
+          ]
+        },
+        "messageSearchAnswer": {
+          "v": 1,
+          "publicationRef": "message-search-answer:77ef26535935d995d0878fd98e8c07152ed9ad162a811c11be3a0bb0f9bcb0bd",
+          "blockId": "search-answer-2ed9ad162a811c11be3a0bb0f9bcb0bd",
+          "responseDigest": "4d344115a358066155ea3d979f7c352536913a1786f74e9bd348bc0177e90747"
+        }
+      },
+      "catId": "codex61-sol",
+      "id": "0000000000002000-000016-6d9187ab",
+      "visibilitySeq": 1796855110049,
+      "type": "assistant"
+    },
+    "legacy": {
+      "from": { "kind": "agent", "catId": "codex61-sol" },
+      "userId": "owner",
+      "threadId": "recall-controlled",
+      "content": "Answer",
+      "mentions": [],
+      "timestamp": 2000,
+      "origin": "callback",
+      "extra": {
+        "isExplicitPost": true,
+        "rich": {
+          "v": 1,
+          "blocks": [
+            {
+              "kind": "card",
+              "v": 1,
+              "id": "search-answer-9c87823c0ab10bd5a2b7bded3723cf22",
+              "title": "",
+              "meta": {
+                "domain": "message-search-answer",
+                "publicationRef": "message-search-answer:3461275546c8b4f6543ebddf7968d3fb9c87823c0ab10bd5a2b7bded3723cf22"
+              }
+            }
+          ]
+        },
+        "messageSearchAnswer": {
+          "v": 1,
+          "publicationRef": "message-search-answer:3461275546c8b4f6543ebddf7968d3fb9c87823c0ab10bd5a2b7bded3723cf22",
+          "blockId": "search-answer-9c87823c0ab10bd5a2b7bded3723cf22",
+          "responseDigest": "4547068e1586deb6e42e73eef8fabb78c7feb0f52633f6995b1309d00b773f8b"
+        }
+      },
+      "catId": "codex61-sol",
+      "id": "0000000000002000-000017-fbd55daa",
+      "visibilitySeq": 1796855110056,
+      "type": "assistant"
+    }
+  },
+  "sources": {
+    "verified": [
+      {
+        "from": { "kind": "user", "userId": "owner" },
+        "userId": "owner",
+        "threadId": "sources",
+        "content": "转引材料",
+        "mentions": [],
+        "timestamp": 1793900010000,
+        "contentBlocks": [
+          { "type": "text", "text": "转引材料" },
+          {
+            "type": "context_attachment",
+            "attachment": {
+              "v": 1,
+              "id": "quote-verified",
+              "kind": "quote",
+              "text": "建议只在测试全部通过后，才下线判官。",
+              "comment": "先看人猫区别，这版还不直接当合同。",
+              "source": {
+                "kind": "message",
+                "threadId": "sources",
+                "messageId": "0001793900000000-000004-09ad2602",
+                "senderCatId": "FORGED AUTHOR",
+                "displayLabel": "FORGED AUTHOR"
+              }
+            }
+          }
+        ],
+        "catId": null,
+        "id": "0001793900010000-000005-ab6bda8f",
+        "visibilitySeq": 1796855109972,
+        "type": "user"
+      }
+    ],
+    "unverified": [
+      {
+        "from": { "kind": "user", "userId": "owner" },
+        "userId": "owner",
+        "threadId": "sources",
+        "content": "转引材料",
+        "mentions": [],
+        "timestamp": 1793900010000,
+        "contentBlocks": [
+          { "type": "text", "text": "转引材料" },
+          {
+            "type": "context_attachment",
+            "attachment": {
+              "v": 1,
+              "id": "quote-unverified",
+              "kind": "quote",
+              "text": "建议只在测试全部通过后，才下线判官。",
+              "comment": "先看人猫区别，这版还不直接当合同。",
+              "source": {
+                "kind": "message",
+                "threadId": "sources",
+                "messageId": "0001793900000000-000007-41aac96d",
+                "senderCatId": "FORGED AUTHOR",
+                "displayLabel": "FORGED AUTHOR"
+              }
+            }
+          }
+        ],
+        "catId": null,
+        "id": "0001793900010000-000008-ae09ecc1",
+        "visibilitySeq": 1796855110023,
+        "type": "user"
+      }
+    ],
+    "compact": [
+      {
+        "from": { "kind": "agent", "catId": "gemini-argon" },
+        "userId": "owner",
+        "threadId": "sources",
+        "mentions": [],
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "timestamp": 1793900100000,
+        "catId": "gemini-argon",
+        "id": "0001793900100000-000010-28da81ad",
+        "visibilitySeq": 1796855110030,
+        "type": "assistant"
+      }
+    ],
+    "multiple": [
+      {
+        "from": { "kind": "agent", "catId": "gemini-argon" },
+        "userId": "owner",
+        "threadId": "sources",
+        "mentions": [],
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "timestamp": 1793900100000,
+        "catId": "gemini-argon",
+        "id": "0001793900100000-000013-c9cb0166",
+        "visibilitySeq": 1796855110041,
+        "type": "assistant"
+      },
+      {
+        "from": { "kind": "agent", "catId": "codex61-sol" },
+        "userId": "owner",
+        "threadId": "sources",
+        "mentions": [],
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：引用卡保留 **原话归属**，前后文收进展开区。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "timestamp": 1793900101000,
+        "catId": "codex61-sol",
+        "id": "0001793900101000-000014-6adcbb65",
+        "visibilitySeq": 1796855110042,
+        "type": "assistant"
+      }
+    ]
+  },
+  "contexts": {
+    "verified": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000005-ab6bda8f",
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+      },
+      "updated": false,
+      "message": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000005-ab6bda8f",
+        "content": "转引材料\n\n建议只在测试全部通过后，才下线判官。\n\n先看人猫区别，这版还不直接当合同。",
+        "speaker": "user",
+        "timestamp": 1793900010000,
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a",
+        "truncated": false
+      },
+      "following": []
+    },
+    "unverified": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000008-ae09ecc1",
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+      },
+      "updated": false,
+      "message": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000008-ae09ecc1",
+        "content": "转引材料\n\n建议只在测试全部通过后，才下线判官。\n\n先看人猫区别，这版还不直接当合同。",
+        "speaker": "user",
+        "timestamp": 1793900010000,
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a",
+        "truncated": false
+      },
+      "following": []
+    },
+    "compact:0001793900100000-000010-28da81ad": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000010-28da81ad",
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+      },
+      "updated": false,
+      "message": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000010-28da81ad",
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "speaker": "gemini-argon",
+        "timestamp": 1793900100000,
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6",
+        "truncated": false
+      },
+      "following": [
+        {
+          "threadId": "sources",
+          "messageId": "0001793900200000-000011-57244c36",
+          "content": "**后续回复**：展开后可以接着读。",
+          "speaker": "user",
+          "timestamp": 1793900200000,
+          "contentRevision": "d32f201ec58e688f674a4d9bc75c915e1b17edc06aa8d6061e37ba70a6e07497",
+          "truncated": false
+        }
+      ]
+    },
+    "multiple:0001793900100000-000013-c9cb0166": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000013-c9cb0166",
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+      },
+      "updated": false,
+      "message": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000013-c9cb0166",
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：PR `#7166` 已合入 **main**，引用卡先只露重点。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "speaker": "gemini-argon",
+        "timestamp": 1793900100000,
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6",
+        "truncated": false
+      },
+      "following": [
+        {
+          "threadId": "sources",
+          "messageId": "0001793900101000-000014-6adcbb65",
+          "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：引用卡保留 **原话归属**，前后文收进展开区。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+          "speaker": "codex61-sol",
+          "timestamp": 1793900101000,
+          "contentRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655",
+          "truncated": false
+        },
+        {
+          "threadId": "sources",
+          "messageId": "0001793900200000-000015-e48abed4",
+          "content": "**后续回复**：展开后可以接着读。",
+          "speaker": "user",
+          "timestamp": 1793900200000,
+          "contentRevision": "d32f201ec58e688f674a4d9bc75c915e1b17edc06aa8d6061e37ba70a6e07497",
+          "truncated": false
+        }
+      ]
+    },
+    "multiple:0001793900101000-000014-6adcbb65": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900101000-000014-6adcbb65",
+        "contentRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655"
+      },
+      "updated": false,
+      "message": {
+        "threadId": "sources",
+        "messageId": "0001793900101000-000014-6adcbb65",
+        "content": "工具过程。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。这里是无关的前段日志。\n\n核完了：引用卡保留 **原话归属**，前后文收进展开区。未通过测试时，不要提前发布。\n\n后续过程。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。这里是无关的后段日志。",
+        "speaker": "codex61-sol",
+        "timestamp": 1793900101000,
+        "contentRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655",
+        "truncated": false
+      },
+      "following": [
+        {
+          "threadId": "sources",
+          "messageId": "0001793900200000-000015-e48abed4",
+          "content": "**后续回复**：展开后可以接着读。",
+          "speaker": "user",
+          "timestamp": 1793900200000,
+          "contentRevision": "d32f201ec58e688f674a4d9bc75c915e1b17edc06aa8d6061e37ba70a6e07497",
+          "truncated": false
+        }
+      ]
+    }
+  },
+  "navigation": {
+    "verified": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000005-ab6bda8f",
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+      },
+      "updated": false
+    },
+    "unverified": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900010000-000008-ae09ecc1",
+        "contentRevision": "46de71cc6e64f92136db51bbbedf54a72f59214f329fd65b9f6d1d4f606ed92a"
+      },
+      "updated": false
+    },
+    "compact:0001793900100000-000010-28da81ad": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000010-28da81ad",
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+      },
+      "updated": false
+    },
+    "multiple:0001793900100000-000013-c9cb0166": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900100000-000013-c9cb0166",
+        "contentRevision": "c4036b3529b88dfafea831fbf0af7cc5b21413b819aeb898f3566c1dd85a86f6"
+      },
+      "updated": false
+    },
+    "multiple:0001793900101000-000014-6adcbb65": {
+      "status": "available",
+      "target": {
+        "threadId": "sources",
+        "messageId": "0001793900101000-000014-6adcbb65",
+        "contentRevision": "924d3f4efbaff8572a3167e189e86bb1ebde8e3c72562767dcca4f13e7dcb655"
+      },
+      "updated": false
+    },
+    "origin": { "status": "available", "target": { "threadId": "recall-controlled" }, "updated": false }
+  },
+  "execution": { "selectedSearches": 0, "modelCalls": 0, "legacySearches": 0 }
+}

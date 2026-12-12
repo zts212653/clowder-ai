@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { resolveClaudeEffortLevel } from '../dist/config/claude-cli-launch.js';
+import { createWin32PrivateDirectory } from '../dist/config/win32-fs-security.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveRuntimeMemberSessionRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-test('saved native Claude carrier selects its registered contribution and leaves inherited effort unset', () => {
+test('each saved native Claude carrier selects its registered contribution', () => {
   assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'sdk' }), {
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-sdk',
@@ -19,15 +19,6 @@ test('saved native Claude carrier selects its registered contribution and leaves
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-code',
   });
-  assert.equal(
-    resolveClaudeEffortLevel('native-claude', '', undefined, {
-      clientId: 'anthropic',
-      carrier: 'cli',
-      configurationSource: 'native_tool',
-      effort: '',
-    }),
-    '',
-  );
 });
 
 test('registered native Codex CLI keeps local provider and effort without admitting ambient API authentication', async (t) => {
@@ -36,6 +27,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
   assert.deepEqual(ref, { pluginId: 'official.agent-codex', contributionId: 'codex' });
   const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const home = join(projectRoot, 'codex-home');
+  const windows = process.platform === 'win32';
   const receipt = join(projectRoot, 'launch.json');
   const nativeId = '11111111-1111-4111-8111-111111111111';
   const localSettings = [
@@ -47,9 +39,9 @@ test('registered native Codex CLI keeps local provider and effort without admitt
     'apps = true',
     '',
   ].join('\n');
-  await mkdir(home);
+  if (windows) createWin32PrivateDirectory(home);
+  else await mkdir(home, { mode: 0o700 });
   await writeFile(join(home, 'config.toml'), localSettings);
-  const windows = process.platform === 'win32';
   const command = join(projectRoot, windows ? 'codex.cmd' : 'codex');
   const executable = windows ? join(projectRoot, 'fixture-codex.js') : command;
   if (windows) await writeFile(command, '@node "%~dp0\\fixture-codex.js" %*\r\n');
@@ -66,6 +58,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
       'await Array.fromAsync(process.stdin);',
       "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
       `send({ type: 'thread.started', thread_id: ${JSON.stringify(nativeId)} });`,
+      "send({ type: 'turn.started' });",
       "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'fixture' } });",
       "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } });",
     ].join('\n'),
@@ -101,6 +94,7 @@ test('registered native Codex CLI keeps local provider and effort without admitt
         signal: t.signal,
         workingDirectory: projectRoot,
         executionAccountProjectRoot: projectRoot,
+        nativeAccountHome: { path: home },
         executionPreferences: {
           clientId: 'openai',
           carrier: 'cli',
@@ -115,7 +109,10 @@ test('registered native Codex CLI keeps local provider and effort without admitt
     assert.equal(args[0], 'exec');
     assert.equal(args.includes('resume'), Boolean(sessionId));
     if (sessionId) assert.ok(args.includes(sessionId));
-    assert.ok(!args.some((arg) => arg === '--model' || /^model(?:_provider|_reasoning_effort)?=/.test(arg)));
+    assert.deepEqual(
+      args.filter((arg) => arg === '--model' || /^model(?:_provider|_reasoning_effort)?=/.test(arg)),
+      [],
+    );
     assert.equal(args.includes('--ignore-user-config'), false);
     assert.equal(args.filter((arg) => arg === 'features.plugins=false').length, 1);
     assert.ok(!args.includes('--enable=plugins') && !args.includes('-cfeatures.plugins=true'));

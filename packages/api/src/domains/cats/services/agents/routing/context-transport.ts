@@ -2,13 +2,24 @@
 
 import type { HierarchicalContextConfig } from '../../../../../config/hierarchical-context-config.js';
 import { sliceUnicodeSafe } from '../../../../../utils/unicode-safe-slice.js';
-import type { PushRecallPresentation } from '../../../../memory/f200-types.js';
 import { getMessageDisplayName } from '../../context/ContextAssembler.js';
 import { formatPromptTimeRange } from '../../format-time.js';
 import type { StoredMessage } from '../../stores/ports/MessageStore.js';
 import type { ThreadMemorySourceRef } from '../../stores/ports/ThreadStore.js';
 
 // --- Phase D: Coverage Map (AC-D2) ---
+
+export interface ContextWindowSupplement {
+  readonly signal: {
+    readonly subjectKey: string;
+    readonly tokenBudget: number;
+    readonly currentMessageId?: string;
+    readonly recentUserMessageIds: readonly string[];
+    readonly maxReferences: number;
+    readonly timeoutMs: number;
+  };
+  render(prompt: string, sourceCount: number): string;
+}
 
 export interface CoverageMap {
   omitted: { count: number; timeRange: { from: number; to: number }; participants: string[] };
@@ -469,7 +480,12 @@ interface EvidenceSearchable {
   >;
 }
 
-export type RecalledEvidenceCandidate = PushRecallPresentation['candidates'][number];
+export interface RecalledEvidenceCandidate {
+  anchor: string;
+  rank: number;
+  sourcePath?: string;
+  docKind?: string;
+}
 
 export interface RecallEvidenceResult {
   query: string;
@@ -486,15 +502,6 @@ export interface RecallEvidenceResult {
  * Content-free: it states that history exists and how to drill it, never what
  * the candidates say.
  */
-export function formatRecallPointer(input: { label: string; candidateCount: number }): string {
-  return [
-    `[${input.label} — pointer only]`,
-    `${input.candidateCount} 条启发式候选未展开正文（未经当前适用性校验，不构成真相源）。`,
-    '需要时自行检索：cat_cafe_search_evidence（交原句或编号，精确编号同时返回图谱关系）。',
-    `[/${input.label}]`,
-  ].join('\n');
-}
-
 /**
  * F263: Strip structural envelope blocks that carry no semantic signal for
  * evidence search queries. Without this, raw `.slice(0, 300)` on messages

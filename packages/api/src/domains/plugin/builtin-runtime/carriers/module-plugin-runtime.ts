@@ -2,8 +2,11 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AGENT_ACCESS_PLUGIN_ID,
-  type AgentAdapterDeclaration,
-  parseAgentAdapterDeclaration,
+  type AgentAdapterV1Declaration,
+  type AgentAdapterDeclaration as AgentAdapterV2Declaration,
+  agentAdapterDeclaration,
+  missingAgentAdapterAction,
+  parseAgentAdapterV1Declaration,
 } from '@clowder-ai/agent-contract';
 import {
   isPluginDeliveryInput,
@@ -19,11 +22,6 @@ import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLi
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
-import {
-  type AgentAdapterDeclaration as AgentAdapterV2Declaration,
-  agentAdapterDeclaration,
-  missingAgentAdapterAction,
-} from '../../declared/agent-adapter/agent-adapter-contract.js';
 import { handlesVerifiedNativeControl } from '../../declared/agent-adapter/verified-agent-archive.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
@@ -38,6 +36,11 @@ import {
 } from '../../external-runtime/types.js';
 import type { ExecutablePluginPackageRecord } from '../../host-inventory/types.js';
 import {
+  allowsSessionArchiveRead,
+  createPluginSessionArchiveHost,
+  type PluginSessionArchiveSource,
+} from '../../host-surface/conversation/plugin-session-archives.js';
+import {
   createPluginStreamsHost,
   type PluginMediaReadService,
   type PluginStreams,
@@ -46,6 +49,7 @@ import {
   createPluginMessagingHost,
   createUnavailablePluginMessagingHost,
   type PluginMessagingHost,
+  type PluginMessagingHostDeps,
 } from '../../host-surface/plugin-messaging-host.js';
 import {
   createPluginMessagingSubscriptionSession,
@@ -118,20 +122,25 @@ export interface ModulePluginHostShape {
   readonly tasks: PluginTaskHost;
   readonly members?: PluginNeutralHost['members'];
   readonly memberSessions?: PluginNeutralHost['memberSessions'];
+  readonly memberRuns?: PluginNeutralHost['memberRuns'];
+  readonly managedThreads?: PluginNeutralHost['managedThreads'];
+  readonly documentEncoder?: PluginNeutralHost['documentEncoder'];
+  readonly schedules?: PluginNeutralHost['schedules'];
   readonly usage?: PluginNeutralHost['usage'];
   readonly collectiveArtifactOwner?: PluginNeutralHost['collectiveArtifactOwner'];
   readonly collectiveMaterialSource?: PluginNeutralHost['collectiveMaterialSource'];
-  readonly memoryDatabase?: { readonly canonicalPath: string; readonly storageFormat: 1 };
+  readonly memoryDatabase?: {
+    readonly canonicalPath: string;
+    readonly storageFormat: 1;
+    readonly installPrivateSqlite: true;
+    readonly legacyPendingActionsPath?: string;
+  };
   readonly memoryEmbedding?: ReturnType<
     typeof import('../../host-surface/memory/memory-embedding-host.js').createMemoryEmbeddingHost
   >;
   readonly memoryData?: import('../../../../config/memory-data-locations.js').MemoryDataLocations;
-  readonly memoryThreadKv?: import('../../host-surface/memory/memory-thread-kv.js').MemoryThreadKvPort;
   readonly memorySource?: ReturnType<
     typeof import('../../host-surface/memory/memory-source-host.js').createMemorySourceHost
-  >;
-  readonly memoryIndexSources?: ReturnType<
-    typeof import('../../../cats/services/session/memory/memory-index-sources.js').createMemoryIndexSources
   >;
   readonly threads: PluginThreadHost;
   readonly messaging: PluginMessagingHost;
@@ -177,12 +186,11 @@ export interface ModulePluginRuntimeOptions {
     packageRecord: ExecutablePluginPackageRecord,
     pluginInstanceId: string,
     assertActivation: () => void,
-  ) =>
-    | Pick<
-        ModulePluginHostShape,
-        'memoryDatabase' | 'memoryThreadKv' | 'memorySource' | 'memoryIndexSources' | 'memoryData' | 'memoryEmbedding'
-      >
-    | undefined;
+    dataPath: string,
+    signal: AbortSignal,
+  ) => Promise<
+    Pick<ModulePluginHostShape, 'memoryDatabase' | 'memorySource' | 'memoryData' | 'memoryEmbedding'> | undefined
+  >;
   readonly taskStore?: ITaskStore;
   readonly taskOwnerUserId?: string;
   readonly taskThreadStore?: Pick<IThreadStore, 'get'> & Partial<Pick<IThreadStore, 'ensureOwnedThread'>>;
@@ -198,13 +206,19 @@ export interface ModulePluginRuntimeOptions {
     activationSignal?: AbortSignal,
   ) => Promise<PluginNeutralHost>;
   readonly threads?: PluginThreadProjectionDeps & {
+    readonly invocationSource?: import('../../host-surface/plugin-thread-host.js').PluginThreadInvocationSource;
+    readonly archiveSource?: PluginSessionArchiveSource;
     readonly threadDeepLinkUrl: (threadId: string) => string;
     readonly threadStore: IThreadStore;
     readonly ownerUserId: string;
     readonly projectPath: string;
   };
   readonly messaging?: {
-    readonly messageStore?: Pick<IMessageStore, 'getById'> & Partial<Pick<IMessageStore, 'getByIdempotencyKey'>>;
+    readonly allowOwnerMessageWindowRead?: (record: ExecutablePluginPackageRecord) => boolean;
+    readonly publishedSnapshotFence?: import('../../host-surface/conversation/plugin-published-snapshot.js').PublishedSnapshotReadFence;
+    readonly messageStore?: Pick<IMessageStore, 'getById'> &
+      Partial<Pick<IMessageStore, 'getByIdempotencyKey' | 'appendRichAttachment' | 'listOwnerMessageWindowSlice'>>;
+    readonly onRichAttachmentPublished?: PluginMessagingHostDeps['onRichAttachmentPublished'];
     readonly readMessageTargets?: (threadId: string, messageId: string) => Promise<readonly string[]>;
     readonly service: MessagingService;
     readonly delivery: Pick<SubscriptionDelivery, 'register' | 'unregister'>;
@@ -222,7 +236,7 @@ export interface ModulePluginRuntimeOptions {
 }
 
 interface LoadedModule {
-  readonly agentAdapter?: AgentAdapterDeclaration;
+  readonly agentAdapter?: AgentAdapterV1Declaration;
   readonly agentAdapterV2?: AgentAdapterV2Declaration;
   readonly packageRecord: ExecutablePluginPackageRecord;
   readonly packageDigest: string;
@@ -381,7 +395,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       // Validate the private package tree before reading its activation metadata.
       await located.verifyIntegrity();
       const rawAdapter = await readPackageAgentAdapterV1Declaration(located.rootDir);
-      const adapter = rawAdapter === undefined ? undefined : parseAgentAdapterDeclaration(rawAdapter);
+      const adapter = rawAdapter === undefined ? undefined : parseAgentAdapterV1Declaration(rawAdapter);
       if (adapter?.success === false)
         throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Invalid Agent adapter declaration');
       const rawAdapterV2 = await readPackageAgentAdapterDeclaration(located.rootDir);
@@ -420,15 +434,26 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         { ...this.options, variantMode: 'runtime' },
         async () => assertActivation(),
       );
-      const threads = this.options.threads
-        ? createPluginThreadHost({
-            ...this.options.threads,
-            pluginId: packageRecord.pluginId,
-            ownerUserId: this.options.threads.ownerUserId,
-            projectPath: this.options.threads.projectPath,
-            assertCurrent: assertActivation,
-            threadStore: this.options.threads.threadStore,
-          })
+      const threadServices = this.options.threads;
+      const threads = threadServices
+        ? {
+            ...createPluginThreadHost({
+              ...threadServices,
+              pluginInstanceId,
+              pluginId: packageRecord.pluginId,
+              assertCurrent: assertActivation,
+            }),
+            ...(threadServices.archiveSource && allowsSessionArchiveRead(packageRecord)
+              ? createPluginSessionArchiveHost({
+                  source: threadServices.archiveSource,
+                  threadStore: threadServices.threadStore,
+                  ownerUserId: threadServices.ownerUserId,
+                  pluginInstanceId,
+                  assertActivation,
+                  activationSignal: operationActivation.signal,
+                })
+              : {}),
+          }
         : createUnavailablePluginThreadHost();
       subscriptions = this.options.messaging
         ? createPluginMessagingSubscriptionSession({
@@ -444,7 +469,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         : createUnavailablePluginMessagingSubscriptionHost();
       const messaging = this.options.messaging
         ? createPluginMessagingHost({
+            ...(this.options.messaging.allowOwnerMessageWindowRead?.(packageRecord)
+              ? { ownerMessageWindowRead: true }
+              : {}),
             messageStore: this.options.messaging.messageStore,
+            ...(this.options.messaging.onRichAttachmentPublished
+              ? { onRichAttachmentPublished: this.options.messaging.onRichAttachmentPublished }
+              : {}),
             ...(this.options.messaging.readMessageTargets
               ? { readMessageTargets: this.options.messaging.readMessageTargets }
               : {}),
@@ -454,6 +485,8 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
             manifest: packageRecord.manifest,
             threadStore: this.options.messaging.threadStore,
             assertCurrent: assertActivation,
+            activationSignal: operationActivation.signal,
+            publishedSnapshotFence: this.options.messaging.publishedSnapshotFence,
             messaging: this.options.messaging.service,
             subscriptions: subscriptions.host,
           })
@@ -472,9 +505,17 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         assertActivation,
       );
       assertActivation();
+      const memory = await this.options.memoryHost?.(
+        packageRecord,
+        pluginInstanceId,
+        assertActivation,
+        settingsHost.dataPath,
+        operationActivation.signal,
+      );
+      assertActivation();
       const host: ModulePluginHostShape = {
         ...neutral,
-        ...this.options.memoryHost?.(packageRecord, pluginInstanceId, assertActivation),
+        ...memory,
         pluginInstanceId,
         config: settingsHost.config,
         secrets: settingsHost.secrets,
@@ -847,7 +888,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const loaded = this.#loaded.get(pluginInstanceId);
     return loaded?.execution.exited ? undefined : loaded?.publicActions;
   }
-  agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterDeclaration | undefined {
+  agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterV1Declaration | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;
   }

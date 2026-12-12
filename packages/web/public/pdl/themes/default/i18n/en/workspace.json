@@ -280,8 +280,7 @@
       "unknown": "provider_timeout expired without recovery evidence · routing-signal:a1a5… · turn-execution:8082…"
     },
     "rosterSub": {
-      "true": "{0} · {1} · Routing status and capability evidence temporarily incomplete",
-      "false": "{0} · {1} · {2}"
+      "true": "Routing status and capability evidence temporarily incomplete"
     },
     "rosterProfile": {
       "true": "Specialties: {0}",
@@ -911,6 +910,7 @@
     }
   },
   "wsReplay": {
+    "loadEarlier": "Load earlier replay messages",
     "partial": "Some supplemental records could not be loaded. This replay may be incomplete.",
     "load": {
       "loading": "Loading replay…",
@@ -1339,6 +1339,13 @@
     "flagRerank": "Auto re-rank memory search results"
   },
   "wsExec": {
+    "runningSessions": "Running sessions",
+    "recentRuns": "Recent runs",
+    "loadEarlier": "Load earlier runs",
+    "recoveredSession": "Recovered session",
+    "inputTokens": "Input {0}",
+    "outputTokens": "Output {0}",
+    "cost": "Cost ${0}",
     "loading": "Loading execution records…",
     "error": "Execution records temporarily unavailable.",
     "copyRunId": "Copy run ID",

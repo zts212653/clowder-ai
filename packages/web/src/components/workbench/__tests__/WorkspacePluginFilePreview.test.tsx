@@ -98,13 +98,66 @@ describe('WorkspacePluginFilePreview', () => {
     expect(postMessage).not.toHaveBeenCalled();
     ready('1.0.0');
     ready('1.0.0');
-    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+    const connectCalls = postMessage.mock.calls.filter(
+      ([msg]) => (msg as { kind?: string }).kind === 'cat-cafe-content-preview-connect',
+    );
+    expect(connectCalls).toHaveLength(1);
+    expect(connectCalls[0]).toEqual([
       { v: 1, kind: 'cat-cafe-content-preview-connect', bridgeVersion: '1.0.0', handshakeNonce },
       origin,
       [port2],
-    );
+    ]);
     expect(port1.postMessage).toHaveBeenCalledOnce();
     expect(port1.close).toHaveBeenCalledOnce();
+  });
+
+  it('pushes host theme tokens to the preview iframe on connect and live theme changes', async () => {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.style.setProperty('--bg-page', '#f5f1ea');
+    document.documentElement.style.setProperty('--accent', '#a9624a');
+    document.documentElement.style.setProperty('--font-text', '"Inter", sans-serif');
+    try {
+      const { ready, handshakeNonce, postMessage } = await open();
+      ready('1.0.0');
+      const themeCalls = () =>
+        postMessage.mock.calls
+          .map(
+            ([msg]) =>
+              msg as { kind?: string; handshakeNonce?: string; mode?: string; tokens?: Record<string, string> },
+          )
+          .filter((msg) => msg.kind === 'cat-cafe-content-preview-theme');
+
+      expect(themeCalls()).toHaveLength(1);
+      expect(themeCalls()[0]).toMatchObject({
+        v: 1,
+        kind: 'cat-cafe-content-preview-theme',
+        handshakeNonce,
+        mode: 'light',
+      });
+      expect(themeCalls()[0]?.tokens?.['--bg-page']).toBe('#f5f1ea');
+      expect(themeCalls()[0]?.tokens?.['--font-text']).toBe('"Inter", sans-serif');
+
+      act(() => {
+        document.documentElement.style.setProperty('--bg-page', '#ffffff');
+        document.documentElement.style.setProperty('--accent', '#0f1115');
+        document.documentElement.style.setProperty('--font-text', '"Source Serif 4", serif');
+      });
+      await vi.waitFor(() => expect(themeCalls()).toHaveLength(2));
+      expect(themeCalls()[1]?.mode).toBe('light');
+      expect(themeCalls()[1]?.tokens?.['--bg-page']).toBe('#ffffff');
+      expect(themeCalls()[1]?.tokens?.['--font-text']).toBe('"Source Serif 4", serif');
+
+      act(() => {
+        document.documentElement.dataset.theme = 'dark';
+        document.documentElement.style.setProperty('--bg-page', '#151517');
+      });
+      await vi.waitFor(() => expect(themeCalls()).toHaveLength(3));
+      expect(themeCalls()[2]?.mode).toBe('dark');
+      expect(themeCalls()[2]?.tokens?.['--bg-page']).toBe('#151517');
+    } finally {
+      delete document.documentElement.dataset.theme;
+      document.documentElement.removeAttribute('style');
+    }
   });
 
   it.each([undefined, '2.0.0'])('falls back before transfer for renderer version %s', async (version) => {

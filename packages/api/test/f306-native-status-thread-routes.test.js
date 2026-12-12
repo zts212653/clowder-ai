@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 
-async function fixture({ bindRace = false, statusError = false } = {}) {
+async function fixture({ bindRace = false, statusError = false, isSessionBusy } = {}) {
   const [{ nativeThreadStatusRoutes }, { ThreadStore }, { SessionChainStore }, { AgentRegistry }] = await Promise.all([
     import('../dist/routes/native-thread-status-routes.js'),
     import('../dist/domains/cats/services/stores/ports/ThreadStore.js'),
@@ -63,7 +63,7 @@ async function fixture({ bindRace = false, statusError = false } = {}) {
       };
     },
   });
-  await app.register(nativeThreadStatusRoutes, { threadStore, sessionChainStore, agentRegistry });
+  await app.register(nativeThreadStatusRoutes, { threadStore, sessionChainStore, agentRegistry, isSessionBusy });
   await app.ready();
   return { app, calls, source, sourceSession, target, targetSession, threadStore, sessionChainStore };
 }
@@ -185,6 +185,23 @@ test('fork rejects an inaccessible target before provider execution', async (t) 
     payload: { targetThreadId: foreign.id },
   });
   assert.equal(response.statusCode, 403);
+  assert.equal(
+    calls.some((call) => call.kind === 'fork'),
+    false,
+  );
+});
+
+test('fork keeps a busy source on its current native session without dispatching a provider call', async (t) => {
+  const { app, calls, source, target } = await fixture({ isSessionBusy: () => true });
+  t.after(() => app.close());
+  const response = await app.inject({
+    method: 'POST',
+    url: `/api/threads/${source.id}/sessions/codex/fork-native`,
+    headers: ownerHeaders,
+    payload: { targetThreadId: target.id },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().code, 'NATIVE_SESSION_BUSY');
   assert.equal(
     calls.some((call) => call.kind === 'fork'),
     false,

@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { verifyAcpBootstrap } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
-import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
-import { prepareDshSecretPatch } from '../../dist/domains/cats/services/agents/providers/dsh-secret-patch.js';
-import { inspectStandaloneDsh } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-acp-client.js';
+import { verifyAcpBootstrap } from '../../dist/config/acp-bootstrap/acp-bootstrap-context.js';
+import { auditedWindowsAcpStartup } from '../../dist/config/acp-bootstrap/acp-bootstrap-startup-policy.js';
+import { inspectDshNativeLaunch } from '../../dist/config/native-accounts/dsh-installation.js';
+import { resolveWindowsSpawnPlan } from '../../dist/utils/cli-spawn-win.js';
 
 const windows = { skip: process.platform !== 'win32' };
 const bridge = fileURLToPath(
@@ -35,22 +35,24 @@ function fixtureDshEntry(root, version = '0.2.3') {
   return entry;
 }
 
-test('Windows DSH startup admits the exact managed guard overlay, then rejects any patch delta', windows, async () => {
-  const root = mkdtempSync(join(tmpdir(), 'acp-dsh-secret-policy-'));
-  const entry = fixtureDshEntry(root);
-  const env = { ...cleanEnv, DSH_HOME: join(root, 'native-home') };
-  try {
-    const argv = await prepareDshSecretPatch('dsh', ['--profile', 'acp'], root);
-    assert.equal(auditedWindowsAcpStartup(process.execPath, [entry, ...argv], env), 'dsh-0.2.3');
-    assert.equal(auditedWindowsAcpStartup(process.execPath, [entry, ...argv, '--patch', 'unsafe.yml'], env), undefined);
-    const patch = argv.at(-1);
-    assert.ok(patch);
-    writeFileSync(patch, '!!js/function >\n  function() {}');
-    assert.equal(auditedWindowsAcpStartup(process.execPath, [entry, ...argv], env), undefined);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+test(
+  'a directly launched standalone DSH cannot attach an executable overlay at the shared-root exception',
+  windows,
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'acp-dsh-diagnostic-policy-'));
+    const entry = fixtureDshEntry(root);
+    const env = { ...cleanEnv, DSH_HOME: join(root, 'native-home') };
+    try {
+      const args = [entry, '--profile', 'acp'];
+      const patch = join(root, 'unexpected.patch.yml');
+      writeFileSync(patch, '[]');
+      assert.equal(auditedWindowsAcpStartup(process.execPath, args, env), 'dsh-0.2.3');
+      assert.equal(auditedWindowsAcpStartup(process.execPath, [...args, '--patch', patch], env), undefined);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('the retired Pi bridge no longer receives a shared-volume startup exception', windows, () => {
   assert.equal(auditedWindowsAcpStartup(process.execPath, args, cleanEnv), undefined);
@@ -178,7 +180,10 @@ test(
     const env = { ...cleanEnv, DSH_HOME: home };
     const args = ['--profile', 'acp'];
     const command = join(installation, 'dsh.cmd');
-    const discover = () => inspectStandaloneDsh({ command, args, projectRoot: root, poolKey: { projectPath: root } });
+    const discover = () => {
+      const selected = resolveWindowsSpawnPlan(command, args, { refresh: true });
+      return inspectDshNativeLaunch({ command: selected.command, args: selected.args, projectRoot: root, env: {} });
+    };
     const classify = (entry) => auditedWindowsAcpStartup(process.execPath, [entry, ...args], env);
     try {
       mkdirSync(installation);

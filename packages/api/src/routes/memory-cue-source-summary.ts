@@ -1,19 +1,19 @@
 import { RECALL_RESOLVER_FAMILIES, type RecallResolverFamily } from '@cat-cafe/shared';
-import type Database from 'better-sqlite3';
+import { cueSourceSummaryInputSchema, cueSourceSummaryResultSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import type { FastifyPluginAsync } from 'fastify';
-import { MemoryCueSourceSummaryReader } from '../domains/memory/cue/MemoryCueSourceSummaryReader.js';
-import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  callMemoryOwner,
+  type MemoryPluginHost,
+  MemoryProviderCallError,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
-import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 
 export interface MemoryCueSourceSummaryOptions {
-  evidenceDb: Database.Database;
-  projectMatter?: ReturnType<typeof createMatterCueReadProvider>['projectMatter'];
+  provider: MemoryPluginHost;
 }
 
 /** F321 A1b: owner-local, content-free source-anchor read model. */
 export const memoryCueSourceSummaryRoutes: FastifyPluginAsync<MemoryCueSourceSummaryOptions> = async (app, opts) => {
-  const reader = new MemoryCueSourceSummaryReader(opts.evidenceDb);
   app.get<{ Querystring: { resolverFamily?: string; sourceAnchor?: string } }>(
     '/api/memory/cues/source-summary',
     async (request, reply) => {
@@ -24,23 +24,30 @@ export const memoryCueSourceSummaryRoutes: FastifyPluginAsync<MemoryCueSourceSum
       if (!resolverFamily || !RECALL_RESOLVER_FAMILIES.includes(resolverFamily as RecallResolverFamily)) {
         return reply.status(400).send({ error: 'Invalid resolverFamily' });
       }
-      if (typeof sourceAnchor !== 'string' || !sourceAnchor.trim() || sourceAnchor.length > 500) {
-        return reply.status(400).send({ error: 'Invalid sourceAnchor' });
+      const input = cueSourceSummaryInputSchema.safeParse({ resolverFamily, sourceAnchor });
+      if (!input.success) return reply.status(400).send({ error: 'Invalid sourceAnchor' });
+      try {
+        const result = await callMemoryOwner(
+          opts.provider,
+          { operation: 'cue.source_summary', input: input.data },
+          cueSourceSummaryResultSchema,
+          ownerUserId,
+          {
+            privateOwnerAccess: true,
+            invocationId: request.id,
+            assertCurrent() {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Cue summary request closed');
+              request.assertSessionCurrent?.();
+            },
+          },
+        );
+        if ('error' in result) return reply.status(result.status).send({ error: result.error });
+        return result;
+      } catch (error) {
+        if (error instanceof MemoryProviderCallError)
+          return reply.status(503).send({ error: 'Cue source unavailable' });
+        throw error;
       }
-      if (resolverFamily === 'matter') {
-        const matterId = sourceAnchor.startsWith('matter:') ? sourceAnchor.slice('matter:'.length) : '';
-        if (!matterId || matterId !== matterId.trim() || matterId.length > 200)
-          return reply.status(404).send({ error: 'not_available' });
-        try {
-          if (!(await opts.projectMatter?.(ownerUserId, matterId)))
-            return reply.status(404).send({ error: 'not_available' });
-        } catch (error) {
-          if (error instanceof MemoryProviderCallError)
-            return reply.status(503).send({ error: 'Cue source unavailable' });
-          throw error;
-        }
-      }
-      return reader.summarize(ownerUserId, resolverFamily as RecallResolverFamily, sourceAnchor.trim());
     },
   );
 };

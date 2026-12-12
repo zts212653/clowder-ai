@@ -9,6 +9,14 @@ import { probeSvgImage } from './svg-image.js';
 
 export const ALLOWED_IMAGE_MIME_LIST = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'] as const;
 export type SupportedImageMime = (typeof ALLOWED_IMAGE_MIME_LIST)[number];
+export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, SupportedImageMime>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
 export const ALLOWED_IMAGE_MIMES: ReadonlySet<SupportedImageMime> = new Set(ALLOWED_IMAGE_MIME_LIST);
 export const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 const MAX_FILENAME_STEM_LENGTH = 240;
