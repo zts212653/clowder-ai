@@ -192,7 +192,7 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
 
 function isExecutableFile(path: string): boolean {
   try {
-    if (!statSync(path).isFile()) return false;
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false;
     accessSync(path, IS_WINDOWS ? constants.F_OK : constants.X_OK);
     return true;
   } catch {

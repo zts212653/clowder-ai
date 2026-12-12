@@ -2607,9 +2607,17 @@ function ChatBinding({
       if (
         old &&
         value &&
-        Object.keys(value).every((field) =>
-          Object.is((old as Record<string, unknown>)[field], (value as Record<string, unknown>)[field]),
-        )
+        Object.keys(value).every((field) => {
+          const before = (old as Record<string, unknown>)[field];
+          const after = (value as Record<string, unknown>)[field];
+          if (Object.is(before, after)) return true;
+          // The admission snapshot recreates its small state record and ordered list of member IDs.
+          return (
+            key === 'admission' &&
+            (field === 'homeState' || field === 'preferredCats') &&
+            JSON.stringify(before) === JSON.stringify(after)
+          );
+        })
       )
         next[key] = old;
     }

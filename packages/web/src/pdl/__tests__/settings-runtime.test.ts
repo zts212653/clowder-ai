@@ -751,7 +751,7 @@ it.each([
   let manifests = 0;
   let startupSignal: AbortSignal | null | undefined;
   vi.mocked(apiFetch).mockImplementation(async (url, options) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
     if (url === '/api/plugin-manager/pdl/race.healthy/index')
@@ -845,7 +845,7 @@ it('ignores a late startup list after a newer install projection disables a plug
   const keptFragments = { [healthy.pluginId]: fragment('healthy-install', healthy.displayName) };
   let lists = 0;
   vi.mocked(apiFetch).mockImplementation(async (url) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       lists += 1;
       return lists === 1 ? olderList.promise : Response.json({ plugins: [disabled, healthy] });
     }

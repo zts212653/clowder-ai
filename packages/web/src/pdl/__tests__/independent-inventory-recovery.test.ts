@@ -68,6 +68,7 @@ function fixture(
     onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
     settleHold: (promise: Promise<unknown>) => promise,
     chatDataRender: async () => {},
+    navStale: () => {},
     pdlRegister: (_fragment: object, id: string) => registered.push(id),
     pdlUnregister() {},
     setTimeout: (callback: () => void, delay: number) => {
@@ -88,7 +89,7 @@ function fixture(
     },
     status: () => vm.pluginEntriesLoad(),
     async start(operation = false) {
-      const read = phases.get('data');
+      const read = phases.get('theme');
       const register = phases.get('pdl');
       if (!read || !register) throw new Error('Plugin startup callbacks are missing');
       expect(read()).toBeUndefined();

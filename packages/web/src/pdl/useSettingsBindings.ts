@@ -125,11 +125,12 @@ export function useSettingsBindings() {
     pageActionError: '',
   });
   const inventoryRead = useRef(0);
-  const readPlugins = async (inventoryOnly = false) => {
+  const readPlugins = async (inventoryOnly = false, local = false) => {
     const read = ++inventoryRead.current;
     try {
+      const path = local ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins';
       const [plugins, pdl] = await Promise.all([
-        request<PluginManagerListResponse>('/api/plugin-manager/plugins', undefined, { afterCurrentGet: true }),
+        request<PluginManagerListResponse>(path, undefined, { afterCurrentGet: true }),
         inventoryOnly ? undefined : readPluginSpaces(),
       ]);
       if (read !== inventoryRead.current) return false;
@@ -281,7 +282,7 @@ export function useSettingsBindings() {
           data.current = { ...data.current, pageActionError: (error as Error).message };
         }
       } else if (name === 'settingsPluginsRead') {
-        return readPlugins(args.inventoryOnly === 'true');
+        return readPlugins(args.inventoryOnly === 'true', args.local === 'true');
       } else if (name === 'settingsPluginDetailRead') {
         await readPlugin(args.id);
       } else if (name === 'settingsPluginDocumentationRead') {
