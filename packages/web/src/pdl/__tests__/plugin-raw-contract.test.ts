@@ -73,6 +73,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     MENU_FNS: {},
     api: { on: vi.fn(), get: vi.fn(async () => ({ fragment: null })) },
     chatPort: { action: vi.fn() },
+    chatDataRender: async () => {},
     projectionNeeded: new Set(),
     placementData: () => owner,
     pcfState: () => ({}),
