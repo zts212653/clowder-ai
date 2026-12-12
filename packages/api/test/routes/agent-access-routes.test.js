@@ -502,6 +502,7 @@ test('expected adapter states stay candidates while timeouts and probe errors de
       pluginId: 'fixture.unreachable',
       contributionId: 'unreachable',
       clientId: 'anthropic',
+      launchPlan: [{ action: 'detect', executable: { source: 'path', command: 'example-agent' }, args: ['--version'] }],
       state: { status: 'unavailable' },
     },
     {
@@ -544,6 +545,9 @@ test('expected adapter states stay candidates while timeouts and probe errors de
       ['plugin:fixture.setup/setup', true, undefined],
     ],
   );
+  const failed = expected.candidates.find(({ id }) => id === 'plugin:fixture.unreachable/unreachable');
+  assert.equal(failed.setupHint, 'example-agent --version');
+  assert.equal(failed.setupTarget, 'inline');
   const missing = expected.candidates.find(({ id }) => id === 'plugin:fixture.missing/missing');
   assert.equal(missing.setupHint, 'fixture-cli');
   assert.equal(missing.setupTarget, 'inline');

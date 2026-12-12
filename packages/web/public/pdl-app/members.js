@@ -2425,7 +2425,7 @@ function bindMembers() {
         const command = runtime.readiness?.status === 'not_installed' && runtime.setupHint;
         setupHint = tc('nativeSetup.missingCommand', command || runtime.label);
       } else if (state === 'partialFailure') {
-        setupHint = tc('nativeSetup.probeFailed');
+        setupHint = tc('nativeSetup.probeFailed', runtime.setupHint || runtime.label);
       } else if (state === 'needsConfig' && !setupHint && destination.target === 'inline') {
         setupHint = tc('nativeSetup.inlineSetupHint');
       }
@@ -2510,13 +2510,16 @@ function bindMembers() {
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
-      const effortHint =
-        !locked && !row.loading && caps && !caps.effortOptions?.length
-          ? tc(caps.defaultModelStatus === 'unavailable' ? 'nativeSetup.effortUnavailable' : 'nativeSetup.effortNotReported')
-          : '';
+      // An empty value means inheritance, never a selectable reasoning level by itself.
+      const levels = caps?.effortOptions?.filter(({ value }) => value.trim()) || [];
+      const effortManaged = !levels.length;
       const followEffort = caps?.defaultEffortLabel
         ? tc('nativeSetup.followNativeEffort', caps.defaultEffortLabel)
-        : follow;
+        : effortManaged ? tc('nativeSetup.managedEffort') : follow;
+      const effortHint =
+        !row.loading && caps && effortManaged
+          ? tc(caps.defaultModelStatus === 'unavailable' ? 'nativeSetup.effortUnavailable' : 'nativeSetup.effortNotReported')
+          : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
@@ -2550,22 +2553,15 @@ function bindMembers() {
         modelValue: row.modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
-        effortOptions: options(
-          caps?.effortOptions,
-          caps?.effortOptions?.length
-            ? followEffort
-            : caps
-              ? caps.defaultEffortLabel
-                ? followEffort
-                : tc('nativeSetup.managedEffort')
-              : unavailable,
-        ),
+        effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],
+        effortManaged,
+        effortDisplay: caps ? followEffort : unavailable,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
         selectionDisabled: locked || (!p.selected && !selectable),
         modelDisabled: locked || !p.runtime?.selectable || !caps,
-        effortDisabled: disabled || !caps?.effortOptions?.length,
+        effortDisabled: locked || row.loading || !p.runtime?.selectable,
         speedOptions,
         serviceTier: p.serviceTier || '',
         hasExtras: !!(

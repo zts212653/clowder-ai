@@ -430,14 +430,6 @@ pdl:
                       placeholder: $.modelPlaceholder
                       disabled: true
                       when: $.modelDisabled
-                    - type: box
-                      variant: inline
-                      note: native-probe-live
-                      when: $.loading
-                      blocks:
-                        - type: text
-                          variant: meta
-                          text: t:nativeSetup.loadingModels
                     - type: select
                       id: $.fieldIds.effort
                       label: t:nativeSetup.effort
@@ -445,15 +437,28 @@ pdl:
                       from: $.effortOptions
                       change: nativePreference
                       disabled: $.effortDisabled
+                      when: "!$.effortManaged"
                       args:
                         k: effort
                         id: $.id
+                    - type: text
+                      variant: meta
+                      text: $.effortDisplay
+                      when: $.effortManaged
                     - type: button
                       label: t:nativeSetup.personality
                       act: nativeAdjust
                       args:
                         id: $.id
                       pressed: $.adjusting
+                - type: box
+                  variant: inline
+                  note: native-probe-live
+                  when: $.loading
+                  blocks:
+                    - type: text
+                      variant: meta
+                      text: t:nativeSetup.loadingModels
                 - type: box
                   variant: inline
                   note: native-role-extras

@@ -429,11 +429,20 @@ export function registerAgentAccessRoutes(
     const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
     const carriers = 'carriers' in entry ? entry.carriers : undefined;
     const hasAcp = !carriers || carriers.includes('acp');
-    const detection = 'launchPlan' in entry ? entry.launchPlan?.find(({ action }) => action === 'detect')?.executable : undefined;
+    const plan = 'launchPlan' in entry ? entry.launchPlan?.find(({ action }) => action === 'detect') : undefined;
+    const detection = plan?.executable;
     const command = detection?.source === 'path'
       ? detection.command
       : detection?.source === 'packageNode' ? detection.nativeInput?.command : undefined;
-    const missingCommand = status === 'not-installed' && command && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(command) ? command : undefined;
+    // Display only public command names and a literal version check, never helper paths or arbitrary arguments.
+    const versionCheck = detection?.source === 'path' && plan?.args?.length === 1 && plan.args[0] === '--version';
+    const probeCommand = command && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(command)
+      ? command + (versionCheck ? ' --version' : '')
+      : undefined;
+    const readinessStatus = status === 'not-installed' && probeCommand ? 'not_installed'
+      : status === 'unavailable' ? 'unknown'
+      : status === 'login-required' ? 'login_required'
+      : undefined;
     const row: CandidateRow = {
       id: listed.ref,
       label: probe.row.label,
@@ -448,15 +457,10 @@ export function registerAgentAccessRoutes(
       ...(metadata.defaultCarrier === undefined && carriers?.[0] ? { defaultCarrier: carriers[0] } : {}),
       ...(metadata.supportedCarriers === undefined && carriers ? { supportedCarriers: carriers } : {}),
       ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-      ...(missingCommand
-        ? {
-            setupTarget: 'inline' as const,
-            setupHint: missingCommand,
-            readiness: { status: 'not_installed' as const, checkedAt: Date.now() },
-          }
-        : status === 'login-required' || status === 'unavailable'
-          ? { readiness: { status: status === 'login-required' ? ('login_required' as const) : ('unknown' as const), checkedAt: Date.now() } }
-          : {}),
+      ...(probeCommand && (status === 'not-installed' || status === 'unavailable')
+        ? { setupTarget: 'inline' as const, setupHint: probeCommand }
+        : {}),
+      ...(readinessStatus ? { readiness: { status: readinessStatus, checkedAt: Date.now() } } : {}),
     };
     return {
       kind: 'candidate',

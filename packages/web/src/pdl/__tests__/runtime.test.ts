@@ -9639,6 +9639,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(model().value).toBe('detected-model（跟随本机）');
     expect(model().dataset.cur).toBe('');
     expect(effort.value).toBe('');
+    expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(false);
     expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
     expect(role?.textContent).toContain('本机默认模型 detected-model');
@@ -9675,8 +9676,13 @@ it('renders an inherited model as an active value and persists carrier, account 
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: 'my/custom-model', customModel: true });
-    expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(true);
-    expect(w.document.querySelector('[data-note="native-role"]').textContent).toContain('当前模型未提供可选的思考强度');
+    for (const choices of [null, [], [{ value: '', label: 'Default' }]]) {
+      w.eval('S.nativeSetup.rows[0].capabilities.effortOptions = ' + JSON.stringify(choices) + '; render(true)');
+      expect(w.document.querySelector('button[data-for="native-architect-effort"]')).toBeNull();
+      expect(w.document.querySelector('[data-note="native-role-grid"]').textContent).toContain('medium（跟随本机）');
+      expect(w.document.querySelector('[data-note="native-role"]').textContent).toContain('当前模型未提供可选的思考强度');
+      expect(model().disabled).toBe(false);
+    }
 
     w.eval('A.selPick({for:"native-architect-account",v:"saved"})');
     await w.__settled();
@@ -9809,6 +9815,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     model.dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
     const effort = w.document.getElementById('native-second-effort');
+    expect(Array.from(effort.options, (option: HTMLOptionElement) => option.value)).toEqual(['', 'high']);
     effort.value = 'high';
     effort.dispatchEvent(new w.Event('change', { bubbles: true }));
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").form.defaultModel')).toBe('chosen-model');
@@ -11157,6 +11164,8 @@ describe('Agent Access detection readiness', () => {
           label: 'Unknown',
           installed: false,
           selectable: false,
+          setupHint: 'other-cli --version',
+          setupTarget: 'inline',
           readiness: { status: 'unknown' },
         },
       ],
@@ -11171,6 +11180,9 @@ describe('Agent Access detection readiness', () => {
       expect(probe?.textContent).toContain('sample-cli');
       expect(probe?.textContent).toContain('PATH');
       expect(probe?.textContent).toContain('探测失败');
+      const failure = probe?.querySelectorAll('[data-note="native-client"]')[1];
+      expect(failure?.textContent).toContain('other-cli --version');
+      expect(failure?.textContent).toContain('PATH');
       expect(probe?.textContent).not.toContain('复制登录命令');
       expect(probe?.textContent).not.toContain('选择模型');
       expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
