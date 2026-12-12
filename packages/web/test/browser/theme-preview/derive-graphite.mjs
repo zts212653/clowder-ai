@@ -39,12 +39,17 @@ const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }
   icon: 'left',
   open: { action: 'gReturn' },
 }));
-// Settings: the same entries under three headings (the default theme already names them: pdlDoc.heads.*),
-// what a person reaches for first on top and system configuration last. An entry the default theme adds later
-// lands at the end of the last group instead of disappearing.
+// Settings: the same entries, in the default theme's order, under four headings named after what is set up there:
+// the team (who works, what each is good at, which login it runs on), what every cat is told and remembers,
+// what can be added to them (Skill, MCP, plugins, and the store that offers all three), and this app itself.
+// The default theme has one heading, collab, over the middle two; everything in the product is collaboration, so
+// it told those pages apart from nothing. Team and system keep the default theme's names (pdlDoc.heads.*); the
+// other two headings are graphite's own words, in its i18n. An entry the default theme adds later lands at the
+// end of the last group instead of disappearing.
 const groups = {
   team: ['members', 'profiles', 'accounts'],
-  collab: ['rules', 'memory', 'skills', 'mcp', 'ext', 'market'],
+  context: ['rules', 'memory'],
+  abilities: ['skills', 'mcp', 'ext', 'market'],
   system: ['appearance', 'voice', 'system'],
 };
 // Memory is a settings page in graphite, next to the rules: what the cats were told, then what they remember.

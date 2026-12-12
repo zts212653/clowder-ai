@@ -87,5 +87,11 @@
   },
   "home": {
     "greeting": "今天做点什么？"
+  },
+  "pdlDoc": {
+    "heads": {
+      "context": "规则与记忆",
+      "abilities": "能力"
+    }
   }
 }

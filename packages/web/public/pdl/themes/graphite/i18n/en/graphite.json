@@ -49,5 +49,13 @@
   },
   "home": {
     "greeting": "What should we work on?"
+  },
+  "pdlDoc": {
+    "heads": {
+      "team": "Team",
+      "context": "Rules & memory",
+      "abilities": "Capabilities",
+      "system": "System"
+    }
   }
 }
