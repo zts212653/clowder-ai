@@ -993,6 +993,26 @@ it('projects the inherited member model and its source from the requested catalo
     w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, at: Date.now() - 60_001 }));
     expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
     w.sessionStorage.setItem('clowder:team-models', JSON.stringify(snapshot));
+    const pendingRow = (defaultModel: string, effort?: string) => {
+      Object.assign(data.cats[0], { defaultModel, cli: effort ? { effort } : undefined });
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      w.clowderChat.update(port);
+      return w.eval('VM.members().rows[0]');
+    };
+    expect(pendingRow('neon-high')).toMatchObject({
+      model: 'neon-high',
+      modelLabel: 'neon-high',
+      modelSource: 'member',
+      modelLine: expect.stringContaining('neon-high high'),
+    });
+    const pendingMention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(pendingMention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'neon-high · high',
+    );
+    w.eval('CS.pop=null');
+    expect(pendingRow('other').modelLine).not.toContain('high');
+    expect(pendingRow('neon-high', 'low').modelLine).toContain('neon-high low');
+    pendingRow('');
     await w.__settled();
     expect(w.eval('VM.members().rows[0]')).toMatchObject({
       model: 'gpt-tool',

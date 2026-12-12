@@ -426,6 +426,30 @@ test('the first team can reload during submission without losing inherited model
   ]);
 });
 
+test('only a matching native model without its own effort inherits the reported effort during reload', async () => {
+  const store = new Map();
+  const { A, S, calls } = setup({ setItem: (k, v) => store.set(k, v), getItem: (k) => store.get(k) });
+  await A.nativeDetect({ refresh: false });
+  const [matching, other, explicit] = S.nativeSetup.rows;
+  for (const row of [matching, other, explicit]) {
+    Object.assign(row.slot.form, { catId: row.slot.id, configurationSource: 'native_tool' });
+    row.capabilities = { defaultModel: 'model', defaultModelLabel: 'Reported model', defaultEffortLabel: 'xhigh' };
+  }
+  other.slot.form.defaultModel = 'another-model';
+  explicit.slot.form.cliEffort = 'medium';
+  await A.nativeCreate();
+  const snapshot = JSON.parse(store.get('clowder:team-models') || 'null');
+  assert.deepEqual(snapshot?.models.map(({ catId, defaultEffortLabel }) => [catId, defaultEffortLabel]), [
+    ['architect', 'xhigh'],
+  ]);
+  const submitted = calls.filter(({ action }) => action === 'nativeCreate').map(({ args }) => JSON.parse(args.value));
+  assert.deepEqual(submitted.map(({ form }) => [form.defaultModel, form.cliEffort]), [
+    ['model', ''],
+    ['another-model', ''],
+    ['model', 'medium'],
+  ]);
+});
+
 test('the showcase shows the saved provider and model instead of exposing an ACP tuple', async () => {
   const { A, scenario, calls } = setup();
   scenario.savedModel = '["deepseek-official","deepseek-flash"]';

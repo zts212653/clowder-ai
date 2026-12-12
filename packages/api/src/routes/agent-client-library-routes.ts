@@ -106,10 +106,19 @@ export function registerAgentClientLibraryRoutes(
             }),
           });
           if (value) {
-            const configuredModel = value.configuredModel;
+            const { configuredModel, configuredEffort } = value;
+            const localEffort =
+              !accountRef && configuredEffort && (!model || model === configuredModel)
+                ? {
+                    defaultEffort: configuredEffort,
+                    defaultEffortLabel: configuredEffort,
+                    defaultEffortSource: 'tool_config' as const,
+                  }
+                : {};
             const result = {
               status: 'live' as const,
               ...value,
+              ...localEffort,
               // Keep the first-run catalog shape identical across catalog-only and
               // options-only adapters: a reported default model is always present
               // when the adapter knows one.
@@ -130,6 +139,7 @@ export function registerAgentClientLibraryRoutes(
               try {
                 const catalog = await adapters.catalog(ref, { cwd: root, model });
                 if (catalog && catalog.status !== 'unavailable' && catalog.models.length > value.models.length) {
+                  const sameDefault = !catalog.defaultModel || catalog.defaultModel === configuredModel;
                   return {
                     ...catalog,
                     ...(value.defaultServiceTier && !catalog.defaultServiceTier
@@ -142,6 +152,7 @@ export function registerAgentClientLibraryRoutes(
                     ...(value.effortOptions && !catalog.effortOptions
                       ? { effortOptions: value.effortOptions }
                       : {}),
+                    ...(sameDefault && !catalog.defaultEffort && !catalog.defaultEffortLabel ? localEffort : {}),
                     ...(configuredModel && !catalog.defaultModel
                       ? {
                           defaultModel: configuredModel,

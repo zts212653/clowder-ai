@@ -561,15 +561,15 @@ function bindMembers() {
   }
   // A reload can land between the first write and its response. Keep only the team's reported
   // local defaults while the fresh catalog is loading. Never feed this caption into the editor or a save.
-  function usesLocalModel(form) {
-    return form.configurationSource === 'native_tool' && !form.accountRef && !form.defaultModel &&
+  function usesLocalDefaults(form) {
+    return form.configurationSource === 'native_tool' && !form.accountRef && (!form.defaultModel || !form.cliEffort) &&
       !form.cliConfigArgs?.length && !Object.keys(form.env || {}).length &&
       (form.carrier !== 'acp' || (!form.acpStartupArgs && form.acpCommand === 'plugin-agent'));
   }
   function memberDisplayPreferences(form, state) {
     const preferences = memberPreferences(form, state);
     const loading = state ? state.load === 'loading' : !meta && !failed;
-    if (!loading || preferences.catalog || !usesLocalModel(form)) return preferences;
+    if (!loading || preferences.catalog || !usesLocalDefaults(form)) return preferences;
     let snapshot;
     try {
       snapshot = JSON.parse(sessionStorage.getItem('clowder:team-models'));
@@ -585,6 +585,11 @@ function bindMembers() {
     );
     if (!hint || typeof hint.defaultModel !== 'string' || typeof hint.defaultModelLabel !== 'string' ||
         typeof hint.defaultEffortLabel !== 'string') return preferences;
+    // Some clients require a saved model ID even when the user follows that model's local effort.
+    if (form.defaultModel)
+      return form.defaultModel === hint.defaultModel && hint.defaultEffortLabel
+        ? { ...preferences, effortLabel: hint.defaultEffortLabel }
+        : preferences;
     return {
       ...preferences,
       model: hint.defaultModel,
@@ -2839,8 +2844,10 @@ function bindMembers() {
         }),
       );
       const models = targets.flatMap(({ slot: { form }, capabilities }, index) => {
-        if (prepared[index].status !== 'fulfilled' || !usesLocalModel(form) || !capabilities?.defaultModel ||
+        if (prepared[index].status !== 'fulfilled' || !usesLocalDefaults(form) || !capabilities?.defaultModel ||
             capabilities.defaultModelStatus === 'unavailable') return [];
+        if (form.defaultModel && (form.defaultModel !== capabilities.defaultModel || !capabilities.defaultEffortLabel))
+          return [];
         return [{
           catId: form.catId,
           ref: form.acpAgentProvider || form.clientId,
