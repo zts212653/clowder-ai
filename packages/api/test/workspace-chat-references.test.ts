@@ -9,15 +9,46 @@ import { workspaceRoutes } from '../src/routes/workspace.js';
 
 const app = Fastify();
 let root: string;
+let externalParent: string;
+let externalRoot: string;
+let foreignExternalRoot: string;
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'chat-references-'));
   await writeFile(join(root, '报告.md'), '# Hello');
   await writeFile(join(root, '.env.local'), 'private');
+  await mkdir(join(root, 'secrets'));
+  await writeFile(join(root, 'secrets', 'hidden.txt'), 'secret-inside-registered');
   await symlink(join(root, '.env.local'), join(root, 'looks-public.md'));
   registerWorktrees([{ id: 'chat-reference-fixture', root, branch: 'test', head: '' }]);
+
+  externalParent = await mkdtemp(join(tmpdir(), 'chat-references-external-'));
+  externalRoot = join(externalParent, 'external-project');
+  foreignExternalRoot = join(externalParent, 'foreign-project');
+  await mkdir(join(externalRoot, 'docs'), { recursive: true });
+  await mkdir(join(externalRoot, 'secrets'), { recursive: true });
+  await mkdir(foreignExternalRoot, { recursive: true });
+  await writeFile(join(externalParent, 'outside.md'), 'outside-secret');
+  await writeFile(join(externalRoot, 'docs', 'report notes.md'), 'line1\nline2\nline3\nline4\nline5\nline6\nline7\n');
+  await writeFile(join(externalRoot, 'docs', '中文计划.md'), '# 计划');
+  await writeFile(join(externalRoot, '.env.local'), 'external-private');
+  await writeFile(join(externalRoot, 'secrets', 'token.txt'), 'external-secret');
+  await symlink(join(externalParent, 'outside.md'), join(externalRoot, 'escape.md'));
+  await writeFile(join(foreignExternalRoot, 'private.md'), 'foreign-only');
+
+  const threadMap: Record<string, { id: string; createdBy: string; projectPath: string }> = {
+    thread_fixture: { id: 'thread_fixture', createdBy: 'owner', projectPath: root },
+    thread_external: { id: 'thread_external', createdBy: 'owner', projectPath: externalRoot },
+    thread_foreign_external: {
+      id: 'thread_foreign_external',
+      createdBy: 'other-owner',
+      projectPath: foreignExternalRoot,
+    },
+    thread_disk_root: { id: 'thread_disk_root', createdBy: 'owner', projectPath: '/' },
+    thread_denied_subdir: { id: 'thread_denied_subdir', createdBy: 'owner', projectPath: join(root, 'secrets') },
+  };
   await app.register(workspaceRoutes, {
     threadStore: {
-      get: (id) => (id === 'thread_fixture' ? ({ id, createdBy: 'owner', projectPath: root } as never) : null),
+      get: (id) => (threadMap[id] ?? null) as never,
       list: () => [],
     },
   });
@@ -97,6 +128,7 @@ it('does not execute git arguments or read a foreign owner commit', async () => 
 after(async () => {
   await app.close();
   await rm(root, { recursive: true, force: true });
+  await rm(externalParent, { recursive: true, force: true });
 });
 
 it('resolves paths in one owner-bound batch, preserving real line and missing-file truth', async () => {
@@ -155,4 +187,113 @@ it('rejects invocation, callback and agent-key desktop reveal before validating 
       assert.equal(result.json().error, 'local_human_required');
     }
   }
+});
+
+it('discovers an external owner project root on cold start for file:// and relative links while preserving all security boundaries', async () => {
+  const encodedPath = join(externalRoot, 'docs', 'report notes.md').replaceAll(' ', '%20');
+  const fileUrl = `file://${encodedPath}#L7-L9`;
+  const normalizedPath = `${join(externalRoot, 'docs', 'report notes.md')}:7`;
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/workspace/chat-references',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      groups: [
+        {
+          threadId: 'thread_external',
+          references: [
+            fileUrl,
+            normalizedPath,
+            'docs/中文计划.md:1',
+            '.env.local',
+            'secrets/token.txt',
+            '../outside.md',
+            join(externalParent, 'outside.md'),
+            'escape.md',
+            'file://remote.example/share/report.md',
+            `file://${encodedPath}?query=1`,
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  const results = response.json().groups[0].results;
+
+  assert.equal(results[0].target?.kind, 'file');
+  assert.equal(results[0].target?.path, 'docs/report notes.md');
+  assert.equal(results[0].target?.line, 7);
+  assert.equal(results[1].target?.kind, 'file');
+  assert.equal(results[1].target?.path, 'docs/report notes.md');
+  assert.equal(results[1].target?.line, 7);
+  assert.equal(results[2].target?.kind, 'file');
+  assert.equal(results[2].target?.path, 'docs/中文计划.md');
+  assert.equal(results[2].target?.line, 1);
+
+  for (let i = 3; i < results.length; i++) {
+    assert.equal(results[i].target, null, `expected rejected reference at index ${i}`);
+  }
+
+  // Opening the resolved file immediately via /api/workspace/file succeeds without calling /api/workspace/worktrees first.
+  const openFile = await app.inject({
+    method: 'GET',
+    url: `/api/workspace/file?${new URLSearchParams({
+      worktreeId: results[0].target.worktreeId,
+      path: results[0].target.path,
+    })}`,
+    headers: { 'x-cat-cafe-user': 'owner' },
+  });
+  assert.equal(openFile.statusCode, 200, openFile.body);
+  assert.match(openFile.json().content, /line7/);
+});
+
+it('refuses cold-start discovery for foreign owners, disk roots, and denied subdirectories under registered roots', async () => {
+  const foreignRes = await app.inject({
+    method: 'POST',
+    url: '/api/workspace/chat-references',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      groups: [
+        { threadId: 'thread_foreign_external', references: ['private.md', join(foreignExternalRoot, 'private.md')] },
+      ],
+    },
+  });
+  assert.equal(foreignRes.statusCode, 200);
+  assert.deepEqual(
+    foreignRes.json().groups[0].results.map((r: { target: unknown }) => r.target),
+    [null, null],
+  );
+
+  // Confirm the foreign project root was not registered by the unauthorized probe.
+  const probeForeign = await app.inject({
+    method: 'POST',
+    url: '/api/workspace/chat-references',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      groups: [{ threadId: 'thread_external', references: [join(foreignExternalRoot, 'private.md')] }],
+    },
+  });
+  assert.equal(probeForeign.statusCode, 200);
+  assert.equal(probeForeign.json().groups[0].results[0].target, null);
+
+  const deniedRes = await app.inject({
+    method: 'POST',
+    url: '/api/workspace/chat-references',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      groups: [
+        { threadId: 'thread_disk_root', references: ['/etc/hosts', 'etc/hosts'] },
+        { threadId: 'thread_denied_subdir', references: ['hidden.txt', join(root, 'secrets', 'hidden.txt')] },
+      ],
+    },
+  });
+  assert.equal(deniedRes.statusCode, 200);
+  assert.deepEqual(
+    deniedRes.json().groups[0].results.map((r: { target: unknown }) => r.target),
+    [null, null],
+  );
+  assert.deepEqual(
+    deniedRes.json().groups[1].results.map((r: { target: unknown }) => r.target),
+    [null, null],
+  );
 });

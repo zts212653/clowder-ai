@@ -64,3 +64,34 @@ it('leaves plain-prose closing punctuation outside file and commit candidates', 
     expect(tree).toContain('"data-chat-reference":"881135a8f8"');
   }
 });
+
+it('normalizes safe local file:// links and #L line ranges into workspace references while rejecting unsafe file:// URLs', () => {
+  const tree = references(
+    '[report.md](file:///path/to/external-project/docs/report%20notes.md#L7-L9) ' +
+      '[中文](file://localhost/Users/demo/%E6%8A%A5%E5%91%8A.md#L12-L15) ' +
+      '[win](file:///C:/Users/demo/docs/plan.md#L7-L9) ' +
+      '[plan.md](docs/plan.md#L7-L9) ' +
+      '[bare](plan.md#L85-L89) ' +
+      '[ref][r]\n\n[r]: file:///path/to/ref.md#L21-L25',
+  );
+  for (const ref of [
+    '/path/to/external-project/docs/report notes.md:7',
+    '/Users/demo/报告.md:12',
+    'C:/Users/demo/docs/plan.md:7',
+    'docs/plan.md:7',
+    'plan.md:85',
+    '/path/to/ref.md:21',
+  ]) {
+    expect(tree).toContain(`"data-chat-reference":"${ref}"`);
+  }
+
+  const unsafe = references(
+    '[remote](file://remote.example/share/a.md) ' +
+      '[creds](file://user:pass@localhost/tmp/a.md) ' +
+      '[query](file:///tmp/a.md?foo=1) ' +
+      '[ctrl](file:///tmp/a%00.md) ' +
+      '[slash](file:///C:\\Users\\demo\\a.md) ' +
+      '[unc](file:////remote/share/a.md)',
+  );
+  expect(unsafe).not.toContain('data-chat-reference');
+});

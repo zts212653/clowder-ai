@@ -55,6 +55,7 @@ import {
   registerWorktrees,
   removeLinkedRoot,
   resolveWorkspaceFilesystemPath,
+  scopeForeignWorktreeEntries,
   WorkspaceSecurityError,
 } from '../domains/workspace/workspace-security.js';
 import {
@@ -336,31 +337,20 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
       ),
     ];
     const validatedProjects = await Promise.all(projectPaths.map((path) => validateNewProjectPath(path)));
-    if (
-      canonicalRepoRoot &&
-      validatedProjects.some((project) => project.ok && pathsEqual(project.path, canonicalRepoRoot!)) &&
-      !entries.some((entry) => pathsEqual(resolve(entry.root), canonicalRepoRoot!))
-    ) {
-      // Git may list a containing checkout. Preserve the exact selected, authorized project directory.
-      entries.unshift({
-        id: `project_${createHash('sha256').update(canonicalRepoRoot).digest('hex')}`,
-        root: canonicalRepoRoot,
-        branch: 'exported',
-        head: 'nogit',
-      });
-    }
-    // Prefix foreign repo worktree IDs with a short hash to prevent cross-repo collision
-    if (repoRoot) {
-      const prefix = createHash('sha256').update(repoRoot).digest('hex').slice(0, 6);
-      for (const e of entries) {
-        const canonicalId = e.id;
-        e.id = `${prefix}_${canonicalId}`;
-        e.canonicalId = canonicalId;
-      }
-    }
+    const scopedEntries = repoRoot
+      ? scopeForeignWorktreeEntries(
+          entries,
+          repoRoot,
+          canonicalRepoRoot,
+          Boolean(
+            canonicalRepoRoot &&
+              validatedProjects.some((project) => project.ok && pathsEqual(project.path, canonicalRepoRoot)),
+          ),
+        )
+      : entries;
     const rootState = readLinkedRootState();
     const all = await Promise.all(
-      [...entries, ...linked].map(async (entry) => {
+      [...scopedEntries, ...linked].map(async (entry) => {
         const resolvedRoot = await canonicalWorkspaceIdentityRoot(entry);
         return {
           ...entry,
@@ -388,7 +378,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         },
       ];
     });
-    registerWorktrees(entries);
+    registerWorktrees(scopedEntries);
     return { worktrees: [...all, ...projects] };
   });
 

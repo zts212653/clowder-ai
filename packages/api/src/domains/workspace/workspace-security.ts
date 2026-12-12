@@ -9,8 +9,10 @@ export {
 } from './roots/workspace-linked-roots.js';
 export { WorkspaceSecurityError } from './workspace-security-error.js';
 
+import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { pathsEqual } from '../../utils/project-path.js';
 import { resolveStartupProjectRoot } from '../../utils/startup-root.js';
 import { invalidateWorkspaceLinkArtifactCache } from './artifacts/workspace-link-artifact-cache.js';
 import { invalidateGitWorktreeCache, readGitWorktreeList } from './git-worktree-probe.js';
@@ -188,6 +190,40 @@ export async function listWorktrees(repoRoot?: string): Promise<WorktreeEntry[]>
   }
 
   return entries;
+}
+
+/**
+ * Scope discovered worktrees for a foreign `repoRoot`, preserving the exact authorized
+ * project directory when Git reports a containing checkout and prefixing IDs with a
+ * short hash to avoid cross-repo ID collisions.
+ */
+export function scopeForeignWorktreeEntries(
+  entries: WorktreeEntry[],
+  repoRoot: string,
+  canonicalRepoRoot?: string,
+  preserveExactProjectRoot = false,
+): WorktreeEntry[] {
+  const scoped = entries.map((entry) => ({ ...entry }));
+  if (
+    canonicalRepoRoot &&
+    preserveExactProjectRoot &&
+    !scoped.some((entry) => pathsEqual(resolve(entry.root), canonicalRepoRoot))
+  ) {
+    // Git may list a containing checkout. Preserve the exact selected, authorized project directory.
+    scoped.unshift({
+      id: `project_${createHash('sha256').update(canonicalRepoRoot).digest('hex')}`,
+      root: canonicalRepoRoot,
+      branch: 'exported',
+      head: 'nogit',
+    });
+  }
+  const prefix = createHash('sha256').update(repoRoot).digest('hex').slice(0, 6);
+  for (const entry of scoped) {
+    const canonicalId = entry.id;
+    entry.id = `${prefix}_${canonicalId}`;
+    entry.canonicalId = canonicalId;
+  }
+  return scoped;
 }
 
 export async function getWorktreeRoot(

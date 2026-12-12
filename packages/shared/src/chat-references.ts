@@ -83,6 +83,62 @@ export function parseChatGitHubUrl(
   };
 }
 
+const CHAT_LINE_FRAGMENT_RE = /^#?L([1-9]\d*)(?:-L([1-9]\d*))?$/;
+
+/** Parse `#L7` or `#L7-L9` line fragments into the 1-based starting line number. */
+export function parseChatLineFragment(fragment: string | undefined): number | null {
+  if (!fragment) return null;
+  const match = CHAT_LINE_FRAGMENT_RE.exec(fragment);
+  if (!match) return null;
+  const start = Number(match[1]);
+  if (!Number.isSafeInteger(start)) return null;
+  if (match[2] !== undefined && !Number.isSafeInteger(Number(match[2]))) return null;
+  return start;
+}
+
+/**
+ * Normalize a safe local `file://` URL (`file:///...` or `file://localhost/...`)
+ * into a local workspace path (with optional `:line` from `#L<n>` or `#L<n>-L<m>`).
+ * Rejects remote hosts, credentials, query strings, control characters, backslashes,
+ * UNC/double-slash paths, malformed URI escapes, and bare filesystem roots.
+ */
+export function normalizeChatLocalFileUrl(value: string): string | null {
+  if (value.length > 2048 || !/^file:\/\//i.test(value)) return null;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: local file URLs must not contain control characters or backslashes.
+  if (/[\x00-\x1f\x7f\\]/.test(value)) return null;
+
+  const hashIndex = value.indexOf('#');
+  const withoutHash = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
+  const fragment = hashIndex >= 0 ? value.slice(hashIndex + 1) : undefined;
+  if (withoutHash.includes('?')) return null;
+
+  const afterScheme = withoutHash.slice('file://'.length);
+  const slashIndex = afterScheme.indexOf('/');
+  if (slashIndex < 0) return null;
+
+  const authority = afterScheme.slice(0, slashIndex);
+  if (authority !== '' && authority.toLowerCase() !== 'localhost') return null;
+
+  const rawPathname = afterScheme.slice(slashIndex);
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPathname);
+  } catch {
+    return null;
+  }
+
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: decoded local file paths must not contain control characters or backslashes.
+  if (/[\x00-\x1f\x7f\\]/.test(decodedPath)) return null;
+  if (!decodedPath.startsWith('/') || decodedPath.startsWith('//')) return null;
+
+  const localPath = /^\/[A-Za-z]:\//.test(decodedPath) ? decodedPath.slice(1) : decodedPath;
+  if (localPath === '/' || /^\/?[A-Za-z]:\/?$/i.test(localPath)) return null;
+
+  const line = parseChatLineFragment(fragment);
+  const normalized = line !== null ? `${localPath}:${line}` : localPath;
+  return isChatPathCandidate(normalized) ? normalized : null;
+}
+
 export function isChatPathCandidate(value: string): boolean {
   return (
     value.length <= 2048 &&
@@ -91,7 +147,7 @@ export function isChatPathCandidate(value: string): boolean {
     !value.startsWith('//') &&
     !value.startsWith('#') &&
     (/^[\p{L}\p{N}_@-]+$/u.test(value) ||
-      /^(?:\/|~\/|\.\.?\/)/.test(value) ||
+      /^(?:\/|~\/|\.\.?\/|[a-z]:\/)/i.test(value) ||
       /^(?:[^\s<>*?"|:]+\/)+[^<>*?"|]*$/.test(value) ||
       /^[^\s<>*?"|/]+\.[a-z0-9]{1,12}(?::[1-9]\d*(?::[1-9]\d*)?)?$/i.test(value))
   );
@@ -105,7 +161,7 @@ export function isChatCommitCandidate(value: string): boolean {
 export function isExplicitChatPathReference(value: string): boolean {
   const file = /(?:^|\/)([^/]+)\.([a-z0-9_-]+)(?::([1-9]\d*)(?::[1-9]\d*)?)?$/i.exec(value);
   return (
-    /^(?:\/|~\/|\.\.?\/)/.test(value) ||
+    /^(?:\/|~\/|\.\.?\/|[a-z]:\/)/i.test(value) ||
     (!!file && (value.includes('/') || !!file[3]) && /[\p{L}_-]/u.test(file[1] + file[2]))
   );
 }
