@@ -5,7 +5,6 @@ import {
   kimiScopedAcpMemberPreparation,
 } from './config/native-accounts/kimi-member-preparation.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
-import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
@@ -325,7 +324,6 @@ import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/r
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
-import { invalidateWorkspaceLinkArtifactCache } from './domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';
@@ -467,7 +465,7 @@ import { resolveMessageStickerDirectories } from './routes/message-sticker-runti
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
-import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
+import { observeRecentWorkPublication } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -989,11 +987,7 @@ async function initializeApi(
     readDiagnostics: messageReadDiagnostics,
     onAppend: (msg) => {
       appendListener?.(msg);
-      const worksChanged = hasRecentWorkPublication(msg);
-      if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
-        if (worksChanged) invalidateWorkspaceLinkArtifactCache();
-        invalidateRecentWorksViewCache(msg.userId);
-      }
+      const worksChanged = observeRecentWorkPublication(msg);
       if (
         rawMessageStore instanceof RedisMessageStore &&
         (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
@@ -1503,7 +1497,7 @@ async function initializeApi(
   const priorTimelineListener = messageStore.onTimelineChanged;
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
-    const worksChanged = hasRecentWorkPublication(message);
+    const worksChanged = observeRecentWorkPublication(message);
     if (
       rawMessageStore instanceof RedisMessageStore &&
       (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
