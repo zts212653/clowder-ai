@@ -51,6 +51,13 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "接入 Claude Code 命令行与原生会话"
     },
+    "official.agent-codeagent": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": ["agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "接入 CodeAgent serve 与 CLI 原生会话"
+    },
     "official.agent-codex": {
       "category": "agent",
       "setupLevel": "requires-cli",
@@ -184,12 +191,26 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "保存并检索会话、证据和个人记忆"
     },
+    "official.paas-easter-egg": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": ["panel", "agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "与团队联签并下载离线 HTML 凭证"
+    },
     "official.quick-phrases": {
       "category": "core",
       "setupLevel": "zero-config",
       "capabilityTags": ["panel"],
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "在聊天输入框保存并复用常用用语"
+    },
+    "official.rsi-lab-portal": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": ["panel", "agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "在工作台访问 RSI Lab 并连接站点提供的 MCP 工具"
     },
     "official.storage-governance": {
       "category": "core",

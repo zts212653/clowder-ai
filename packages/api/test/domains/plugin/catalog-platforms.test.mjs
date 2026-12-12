@@ -151,7 +151,7 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
 });
 
-test('official cold start and failed catalog refresh keep seven Agent entries after taxonomy returns 404', async () => {
+test('official cold start and failed catalog refresh classify all sixteen bundled entries after taxonomy returns 404', async () => {
   const catalog = createHostOfficialPluginCatalog(
     async () => {
       throw new Error('Offline catalog');
@@ -163,7 +163,12 @@ test('official cold start and failed catalog refresh keep seven Agent entries af
   );
   const cold = catalog.localSnapshot();
   assert.equal(cold.status, 'bootstrap');
-  assert.equal(cold.entries.filter((entry) => entry.taxonomy?.category === 'agent').length, 7);
+  const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
+  assert.equal(bundled.length, 16);
+  assert.deepEqual(bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId), []);
+  const engines = bundled.filter((entry) => entry.taxonomy?.category === 'agent');
+  assert.equal(engines.length, 8);
+  assert.ok(engines.some((entry) => entry.pluginId === 'official.agent-codeagent'));
   const offline = await catalog.snapshot();
   assert.equal(offline.status, 'degraded');
   assert.deepEqual(offline.entries, cold.entries);

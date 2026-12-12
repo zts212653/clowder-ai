@@ -181,7 +181,7 @@ describe('plugin marketplace', () => {
     }
   });
 
-  it('renders all seven Agent engines from fallback taxonomy rows', async () => {
+  it('renders all eight Agent engines from fallback taxonomy rows', async () => {
     const taxonomy: Record<string, { category: string }> = fallbackTaxonomy.plugins;
     const plugins = bundledAgents.packages.map<PluginManagerListItem>(
       ({ pluginId, packageName, version, manifest }) => ({
@@ -217,11 +217,13 @@ describe('plugin marketplace', () => {
       agent?.click();
       expect(w.eval('VM.ext().category')).toBe('agent');
       const engines = plugins.filter((plugin) => plugin.category === 'agent');
-      expect(engines).toHaveLength(7);
+      expect(engines).toHaveLength(8);
+      expect(engines.map((plugin) => plugin.pluginId)).toEqual(bundledAgents.packages.map((entry) => entry.pluginId));
+      expect(engines.some((plugin) => plugin.pluginId === 'official.agent-codeagent')).toBe(true);
       for (const plugin of engines) {
         expect(w.document.querySelector('[data-view="page.ext"]')?.textContent).toContain(plugin.displayName);
       }
-      expect(w.eval('VM.ext().groups.flatMap((group) => group.items).length')).toBe(7);
+      expect(w.eval('VM.ext().groups.flatMap((group) => group.items).length')).toBe(8);
     } finally {
       dom.window.close();
     }
