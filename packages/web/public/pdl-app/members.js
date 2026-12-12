@@ -21,41 +21,49 @@ function bindMembers() {
   let recipientClients = new Map();
   VM.chatPop = function () {
     const pop = chatPop?.();
-    if (pop?.kind !== 'target' || !pop.members.length) return pop;
-    if (projectionNeeded) projectionNeeded.add('memberRecipientClients');
+    const rows = pop?.kind === 'target' ? pop.members : pop?.kind === 'mention' ? pop.mentions : null;
+    if (!rows?.length) return pop;
+    if (pop.kind === 'target' && projectionNeeded) projectionNeeded.add('memberRecipientClients');
     const roster = new Map(cats().map((cat) => [cat.id, cat]));
-    return {
-      ...pop,
-      members: pop.members.map(function (member) {
-        const cat = roster.get(member.id);
-        if (!cat) return member;
-        const form = cat.form;
-        const ref = form.acpAgentProvider;
-        const state = ref
-          ? catalogReadState({
-              ref,
-              accountRef: form.accountRef || undefined,
-              model: form.defaultModel || undefined,
-              customStartup: !!form.cliConfigArgs.length,
-              refresh: false,
-            })
-          : meta && runtimeCatalogState(form, cat.id);
-        const preferences = memberPreferences(form, state);
-        const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
-        const client = recipientClients.get(ref) || cat.clientId;
-        const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
-        const modelStatus = state?.load === 'loading'
-          ? 'loading'
-          : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
-            ? 'unavailable'
-            : 'unreported';
-        const label = preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + modelStatus);
-        return {
-          ...member,
-          full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label, preferences.effortLabel || preferences.effort].filter(Boolean).join(' · '),
-        };
-      }),
-    };
+    const items = rows.map(function (member) {
+      const cat = roster.get(member.id);
+      if (!cat) return member;
+      const form = cat.form;
+      const ref = form.acpAgentProvider;
+      const state = ref
+        ? catalogReadState({
+            ref,
+            accountRef: form.accountRef || undefined,
+            model: form.defaultModel || undefined,
+            customStartup: !!form.cliConfigArgs.length,
+            refresh: false,
+          })
+        : meta && runtimeCatalogState(form, cat.id);
+      const preferences = memberPreferences(form, state);
+      const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
+      const modelStatus = state?.load === 'loading'
+        ? 'loading'
+        : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
+          ? 'unavailable'
+          : 'unreported';
+      const label = modelCaption(
+        preferences.model,
+        preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + modelStatus),
+        preferences.effortLabel || preferences.effort,
+      );
+      if (pop.kind === 'mention') return { ...member, meta: [breed, label] };
+      const client = recipientClients.get(ref) || cat.clientId;
+      const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
+      return {
+        ...member,
+        full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    });
+    return pop.kind === 'mention'
+      ? { ...pop, mentions: items, mention: { ...pop.mention, items } }
+      : { ...pop, members: items };
   };
   async function act(name, args, element) {
     try {
@@ -522,17 +530,23 @@ function bindMembers() {
       ? (showPath ? route.join('/') : route[1] + ' · ' + route[0])
       : tc('memberForm.runtime.savedModel');
   }
+  // Keep the catalog name and the actual route together. Never print an opaque ACP tuple.
+  function modelCaption(id, label, effort) {
+    const route = dshRouteLabel(id, true);
+    const name = dshRouteLabel(label) || route;
+    return [name, effort, route && !name.includes(route) && route].filter(Boolean).join(' · ');
+  }
   // A catalog can group several native IDs under one display family. Show the actual local
   // variant in the caption and keep the selector's stored value unchanged.
-  function nativeDefaultLabel(catalog) {
+  function nativeDefaultLabel(catalog, showRoute = false) {
     const id = catalog.defaultModel || '';
     const label = dshRouteLabel(catalog.defaultModelLabel || id);
     const effort = catalog.defaultEffortLabel;
-    if (id.startsWith('[')) return label + ' · ' + dshRouteLabel(id, true);
+    if (id.startsWith('[')) return modelCaption(id, label);
     if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
       return label + ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
     }
-    return label;
+    return showRoute ? modelCaption(id, label) : label;
   }
   // One display formatter for every member surface: `品种 · 名字 · 模型 思考强度`. A native_tool
   // member that stores no model still shows the resolved local default (or "follows local" when the
@@ -546,7 +560,7 @@ function bindMembers() {
   }
   function memberDisplayLine(preferences, f) {
     const follows = f?.configurationSource === 'native_tool' && !f?.defaultModel;
-    const model = preferences?.modelLabel || preferences?.model || '';
+    const model = modelCaption(preferences?.model, preferences?.modelLabel);
     const effort = preferences?.effortLabel || preferences?.effort || '';
     const line = [model || (follows ? tc('nativeSetup.followNative') : ''), effort].filter(Boolean).join(' ');
     return line && follows && model ? line + ' · ' + tc('nativeSetup.followsLocal') : line;
@@ -2527,7 +2541,7 @@ function bindMembers() {
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
       const followModel = caps?.defaultModelLabel
-        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps))
+        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps, true))
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;

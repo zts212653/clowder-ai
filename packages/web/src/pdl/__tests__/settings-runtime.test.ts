@@ -961,6 +961,7 @@ it('projects the inherited member model and its source from the requested catalo
         models: [{ value: 'gpt-tool', label: 'GPT tool' }],
         defaultModel: 'gpt-tool',
         defaultModelLabel: 'GPT tool',
+        defaultEffort: 'high',
         defaultModelSource: 'client_report',
         defaultModelStatus: 'reported',
       };
@@ -972,6 +973,7 @@ it('projects the inherited member model and its source from the requested catalo
     expect(w.eval('VM.members().rows[0]')).toMatchObject({
       model: 'gpt-tool',
       modelLabel: 'GPT tool',
+      modelLine: expect.stringContaining('GPT tool · gpt-tool'),
       modelSource: 'client_report',
       modelStatus: 'reported',
       client: 'openai',
@@ -980,7 +982,15 @@ it('projects the inherited member model and its source from the requested catalo
     });
     expect(w.eval('VM.members().defaultCatOptions')).toEqual([{ id: 'codex', name: 'Codex', model: 'gpt-tool' }]);
     expect(w.eval('VM.members().preferences')).toEqual([]);
-    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('gpt-tool');
+    const memberList = w.document.querySelector('[data-view="page.members"]').textContent;
+    expect(memberList).toContain('gpt-tool');
+    expect(memberList).toContain('GPT tool · gpt-tool');
+    const mention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(mention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'GPT tool · high · gpt-tool',
+    );
+    expect(mention.mention.items).toEqual(mention.mentions);
+    w.eval('CS.pop=null');
     const reads = action.mock.calls.filter(([name]) => name === 'memberRuntimeModels');
     expect(reads).toHaveLength(1);
     expect(JSON.parse(reads[0][1].value)).toEqual({

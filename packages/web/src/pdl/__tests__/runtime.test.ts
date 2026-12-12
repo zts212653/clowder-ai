@@ -9811,14 +9811,16 @@ it('creates only pending selected native partners and retains adjusted preferenc
     await w.eval('A.nativeCreate()');
     expect(w.document.body.textContent).toContain('native owner rejected');
     expect(w.eval('VM.nativeSetup().failedPartner')).toEqual({ name: 'second', client: 'second' });
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second']);
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third']);
+    expect(w.eval('VM.nativeSetup().items.map(row => row.existingId)')).toEqual(['first', undefined, 'third']);
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
     reject = false;
     await w.eval('A.nativeCreate()');
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'second', 'third']);
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third', 'second']);
     expect(preparations).toEqual(['first', 'second', 'third']);
-    expect(creates[2]).toEqual(creates[1]);
-    expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
-    expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');
+    expect(creates[3]).toEqual(creates[1]);
+    expect(JSON.parse(creates[3].value).form.defaultModel).toBe('chosen-model');
+    expect(JSON.parse(creates[3].value).form.cliEffort).toBe('high');
     expect(w.eval('S.popOn.nativeSetup')).toBe(false);
   } finally {
     dom.window.close();
