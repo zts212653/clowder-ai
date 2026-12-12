@@ -9285,25 +9285,41 @@ pdl:
                 of: $.state
                 map:
                   failed: danger
+                  sendFailed: danger
+                  pendingCreate: warn
                   _: ""
               strong:
                 of: $.state
                 map:
                   failed: t:chat.homeStrong.failed
+                  sendFailed: t:chat.homeStrong.sendFailed
+                  pendingCreate: t:chat.homeStrong.pendingCreate
                   _: ""
               text:
-                t: chat.homeState
-                args:
-                  - $.state
+                of: $.hasErrorText
+                map:
+                  "true": $.errorText
+                  _:
+                    t: chat.homeState
+                    args:
+                      - $.state
               action:
-                type: button
-                label: t:home.reconnect
-                act: cafeReconnect
-                when:
-                  of: $.state
-                  map:
-                    failed: true
-                    _: false
+                - type: button
+                  label: t:home.reconnect
+                  act: cafeReconnect
+                  when:
+                    of: $.state
+                    map:
+                      failed:
+                        of: $.canReset
+                        map:
+                          "true": false
+                          _: true
+                      _: false
+                - type: button
+                  label: t:home.abandonNewConversation
+                  act: homeAdmissionReset
+                  when: $.canReset
             - type: view
               id: chat.composer
               when: "!$.preview"

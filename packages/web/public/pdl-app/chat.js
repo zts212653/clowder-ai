@@ -1053,6 +1053,15 @@ window.clowderChat = {
     SET_AFTER['cs.homePin'] = function (value) {
       return chatPort.action('homePin', { pinned: String(!!value) });
     };
+    A.homeAdmissionReset = function () {
+      CS.draft['chat-input'] = '';
+      CS.homeTitle = null;
+      CS.homePin = null;
+      CS.target = '';
+      CS.whisper = false;
+      CS.whisperTo = [];
+      return chatAction('homeAdmissionReset');
+    };
     INPUTS.cafeCompose = function (e) {
       const ta = e.target,
         before = CS.draft[ta.id] || '',
