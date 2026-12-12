@@ -1633,15 +1633,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.14",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.14.tgz",
-      "sha256": "77604c958f29c14b84c6a15af6857d8905fd4d5def835879fe527dfc2c6376db",
-      "sri": "sha512-tdYyM0U0fjFWnnG27QYh6rns1iR0V4i3K+ImVAKx4O5un09BzI/V7d+Q4SqgvgcRjOX3BlFOhjmUShjlNMeRCA==",
-      "contentSri": "sha512-GBfUTy42eBOVHASNCbPs0cnZQmu0hXRwXZNHQOBheISiBMeztD3g0NbSubtGeMHvXgh9H+zoQltupkpAZHcI2g==",
-      "size": 85371,
+      "version": "0.2.0-alpha.15",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.15.tgz",
+      "sha256": "fa39125fc85d79599ca9e83f8fff93c748691ea384be69d35cd7bdc2f984dee9",
+      "sri": "sha512-Klj00S9/PnkPtzR8EdDR2eELGC1xDzHG1cqWYE9q628Y5qNwCANQf5IrGsz72JpvxFWryGAkc2XRVQVX7tjYtA==",
+      "contentSri": "sha512-1iYOYPCRpr+zziZ4L2cBgE0kgQDSeh5JqkpAH5cjW+TDFsgLfZ+cHRAUnMVAPf+hsmJr8ue154VB8xqv8t5bqA==",
+      "size": 85327,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.14",
+        "version": "0.2.0-alpha.15",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
