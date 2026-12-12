@@ -233,3 +233,145 @@ it('keeps plugin components available before a theme and protects the theme over
   await runInContext(`THEME_PACKS.read = async () => ${forged}; themeStart[0]();`, context);
   assert.equal(runInContext('PDL_COMPONENTS.queue()', context), 'theme queue');
 });
+
+it('expands base theme $frag references in delta theme packs and falls back cleanly on missing fragments', async () => {
+  const context = replacementContext();
+  Object.assign(context, {
+    PANEL_VIEWS: {},
+    TITLES: {},
+    WS_GROUPS: [],
+    BUILTIN_THEMES: [],
+    NAV_OVERRIDE: {},
+    tc: (k: string) => k,
+    themeTokens: () => {},
+    pdlBaseTake: () => {},
+  });
+
+  // Base theme defines object and array fragments
+  runInContext(
+    `
+    pdlThemeLoad(
+      {
+        sysThemes: [{ id: 'sys:1', name: 'Default', skin: 'default', palette: 'cream' }],
+        frags: {
+          MAIN: { anchor: 'main', as: 'cover' },
+          SHARED_ITEMS: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+          OVERRIDABLE: { anchor: 'base' },
+        },
+        slots: {
+          'nav.settings': { opens: { $frag: 'MAIN' }, kids: [{ $frag: 'SHARED_ITEMS' }] },
+        },
+      },
+      { id: 'default', name: 'Default', version: '1.0.0', contractVersion: '0.4.0' },
+    );
+    `,
+    context,
+  );
+
+  // Case 1: Delta pack WITHOUT frags section inherits base fragments
+  runInContext(
+    `
+    pdlThemeLoad(
+      {
+        slots: {
+          'nav.settings': { opens: { $frag: 'MAIN' }, kids: [{ $frag: 'SHARED_ITEMS' }, { id: 'c', label: 'C' }] },
+        },
+      },
+      { id: 'frag-delta-no-frags', name: 'Frag Delta', version: '1.0.0', contractVersion: '0.4.0' },
+    );
+    `,
+    context,
+  );
+  assert.deepEqual(JSON.parse(runInContext(`JSON.stringify(PDL_SLOTS['nav.settings'])`, context)), {
+    opens: { anchor: 'main', as: 'cover' },
+    kids: [
+      { id: 'a', label: 'A' },
+      { id: 'b', label: 'B' },
+      { id: 'c', label: 'C' },
+    ],
+  });
+
+  // Case 2: Delta pack WITH own frags overrides same-named fragment while still inheriting base MAIN
+  runInContext(
+    `
+    pdlThemeLoad(
+      {
+        frags: { OVERRIDABLE: { anchor: 'delta' } },
+        views: {
+          'test.view': { main: { $frag: 'MAIN' }, custom: { $frag: 'OVERRIDABLE' } },
+        },
+      },
+      { id: 'frag-delta-partial', name: 'Frag Partial', version: '1.0.0', contractVersion: '0.4.0' },
+    );
+    `,
+    context,
+  );
+  assert.deepEqual(JSON.parse(runInContext(`JSON.stringify(PDL_VIEWS['test.view'])`, context)), {
+    main: { anchor: 'main', as: 'cover' },
+    custom: { anchor: 'delta' },
+  });
+
+  // Case 3: Missing fragment names both package and fragment, and pdlPackBoot falls back to sys:1
+  assert.throws(
+    () =>
+      runInContext(
+        `
+        pdlThemeLoad(
+          { views: { 'bad.view': { opens: { $frag: 'NO_SUCH_FRAG' } } } },
+          { id: 'broken-delta', name: 'Broken Delta', version: '1.0.0', contractVersion: '0.4.0' },
+        );
+        `,
+        context,
+      ),
+    /broken-delta.*NO_SUCH_FRAG/,
+  );
+  assert.equal(runInContext(`PDL_VIEWS['bad.view']`, context), undefined);
+
+  const saved: unknown[] = [];
+  Object.assign(context, {
+    console: { error: () => {} },
+    __docs: {
+      read: async () => ({ active: 'pkg:broken-delta', customs: [] }),
+      write: async (next: unknown) => {
+        saved.push(structuredClone(next));
+      },
+    },
+    __packs: {
+      readDefault: async () => ({
+        id: 'default',
+        name: 'Default',
+        version: '1.0.0',
+        contractVersion: '0.4.0',
+        components: {},
+        i18n: {},
+        assets: {},
+        pdl: {
+          sysThemes: [{ id: 'sys:1', name: 'Default', skin: 'default', palette: 'cream' }],
+          frags: { MAIN: { anchor: 'main', as: 'cover' } },
+          slots: { 'nav.settings': { opens: { $frag: 'MAIN' }, kids: [] } },
+        },
+      }),
+      list: async () => [
+        { id: 'broken-delta', name: 'Broken Delta', version: '1.0.0', contractVersion: '0.4.0', builtin: false },
+      ],
+      read: async () => ({
+        id: 'broken-delta',
+        name: 'Broken Delta',
+        version: '1.0.0',
+        contractVersion: '0.4.0',
+        components: {},
+        i18n: {},
+        assets: {},
+        pdl: { slots: { 'nav.settings': { opens: { $frag: 'NO_SUCH_FRAG' }, kids: [] } } },
+      }),
+    },
+  });
+  await runInContext('THEME_DOCS = __docs; THEME_PACKS = __packs; pdlPackBoot()', context);
+  assert.equal(runInContext('PACK_LOADED', context), null);
+  assert.equal(runInContext('pdlThemes().active', context), 'sys:1');
+  assert.equal(saved.length, 1);
+  assert.deepEqual(JSON.parse(runInContext(`JSON.stringify(PDL_SLOTS['nav.settings'].opens)`, context)), {
+    anchor: 'main',
+    as: 'cover',
+  });
+});

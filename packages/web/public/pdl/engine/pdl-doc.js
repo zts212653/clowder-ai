@@ -133,6 +133,7 @@ function pdlActivePack(t) {
   return PACK_LIST.some(function (p) { return p.id === id; }) ? id : null;
 }
 const pdlPackApply = function (p, appendScript) {
+  if (typeof pdlThemeCheckFrags === 'function') pdlThemeCheckFrags(p.pdl, p.id);
   const add = function (tag, text) { const el = document.createElement(tag); el.textContent = text; document.head.appendChild(el); };
   Object.keys(p.components).forEach(function (u) { p.components[u].css.forEach(function (x) { add('style', x); }); p.components[u].js.forEach(appendScript || function (x) { add('script', x); }); });
   Object.keys(p.i18n).forEach(function (l) { defineI18n(l, p.i18n[l]); });
@@ -220,9 +221,22 @@ const pdlPackBoot = async function (appendScript) {
   }
   function applyChoice(choice) {
     holdChoice(choice);
-    if (choice.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
+    let loadFailed = false;
+    if (choice.pack) {
+      try {
+        pdlPackApply(choice.pack, appendScript);
+        PACK_LOADED = choice.id;
+      } catch (error) {
+        loadFailed = true;
+        console.error(error);
+      }
+    }
     THEME_DEGRADED = false;
-    if (choice.missing && choice.themes.active === 'pkg:' + choice.id) {
+    if (
+      ((choice.missing && choice.themes.active === 'pkg:' + choice.id) ||
+        (loadFailed && choice.themes && pdlDesiredPack(choice.themes) === choice.id)) &&
+      PDL_SYS_THEMES[0]
+    ) {
       const themes = pdlThemes();
       themes.active = PDL_SYS_THEMES[0].id;
       pdlThemesSave(themes);

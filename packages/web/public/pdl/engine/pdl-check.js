@@ -17,8 +17,24 @@ vm.runInContext(defOf(/Object\.assign\(PDL_SCHEMA, \{[\s\S]*?\n\}\);\n/)[0], ctx
 /* 文案：视图里用 tr() 取的字在这里换成 't:键' 记号，这样能看出哪些字是文案键、哪些还是写死的字面量 */
 vm.runInContext("this.I18N = {}; this.defineI18nPack = function (ns, p) { this.I18N[ns] = p; return p; }; this.tc = function (k) { return 't:' + k; };", ctx);
 /* 主题的页面定义：每个主题的数据（构建从 pdl/*.yaml 合成的 pdl.js）里的视图、行模板、节点模板；片段引用（$frag）照加载时一样换成片段 */
-ctx.pdlThemeLoad = function (pdl) {
-  const expand = x => Array.isArray(x) ? x.flatMap(y => (y && y.$frag && Array.isArray(pdl.frags[y.$frag]) ? expand(pdl.frags[y.$frag]) : [expand(y)])) : !x || typeof x !== 'object' ? x : x.$frag ? expand(pdl.frags[x.$frag]) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expand(v)]));
+ctx.pdlThemeLoad = function (pdl, manifest) {
+  const ownFrags = (pdl && pdl.frags) || {}, frags = {}, themeId = (manifest && manifest.id) || 'unknown';
+  const expand = x => {
+    if (Array.isArray(x)) return x.flatMap(y => { const e = expand(y); return y && y.$frag && Array.isArray(e) ? e : [e]; });
+    if (!x || typeof x !== 'object') return x;
+    if (x.$frag) {
+      const name = x.$frag;
+      if (Object.prototype.hasOwnProperty.call(ownFrags, name)) {
+        if (!Object.prototype.hasOwnProperty.call(frags, name)) { frags[name] = {}; frags[name] = expand(ownFrags[name]); }
+        return frags[name];
+      }
+      if (Object.prototype.hasOwnProperty.call(ctx.PDL_FRAGS, name)) return ctx.PDL_FRAGS[name];
+      problems.push('theme ' + themeId + ': 片段 $frag ' + name + ' 不存在');
+      return undefined;
+    }
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expand(v)]));
+  };
+  Object.keys(ownFrags).forEach(n => { ctx.PDL_FRAGS[n] = expand({ $frag: n }); });
   ctx.PDL_POPUPS = Object.assign(ctx.PDL_POPUPS || {}, expand(pdl.popups || {}));
   Object.assign(ctx.PDL_VIEWS, expand(pdl.views || {})); Object.assign(ctx.PDL_ROWS, expand(pdl.rows || {})); Object.assign(ctx.PDL_NODES, expand(pdl.nodes || {}));
 };
