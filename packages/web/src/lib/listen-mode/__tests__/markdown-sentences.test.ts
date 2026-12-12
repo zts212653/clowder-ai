@@ -81,4 +81,14 @@ describe('F279 semantic Markdown sentence projection', () => {
     expect(sentences.map((sentence) => sentence.index)).toEqual([0, 1, 2, 3]);
     expect(sentences.every((sentence) => sentence.sourceStart < sentence.sourceEnd)).toBe(true);
   });
+
+  it('keeps single-tilde ranges intact while handling double-tilde strikethrough', () => {
+    const markdown = '预计 **600~900 条、共 3,000~4,000 元**，~~原估算~~。';
+    const [sentence] = extractListenSentences(markdown);
+
+    expect(sentence?.text).toBe('预计 600~900 条、共 3,000~4,000 元，原估算。');
+    expect(sentence?.fragments.map(({ start, end }) => markdown.slice(start, end)).join('')).toBe(
+      '预计 600~900 条、共 3,000~4,000 元，原估算。',
+    );
+  });
 });

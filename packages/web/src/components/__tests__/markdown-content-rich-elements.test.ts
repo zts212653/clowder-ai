@@ -153,3 +153,15 @@ describe('MarkdownContent h4-h6 headings', () => {
     expect(html).toContain('text-cafe-muted');
   });
 });
+
+/* ── GFM strikethrough (singleTilde disabled) ────────── */
+describe('MarkdownContent GFM strikethrough', () => {
+  it('keeps single-tilde numeric ranges literal and preserves bold + double-tilde strikethrough', () => {
+    const html = render('预计 **600~900 条、共 3,000~4,000 元**，~~原估算~~。');
+    expect(html).toContain('<strong');
+    expect(html).toContain('600~900 条、共 3,000~4,000 元</strong>');
+    expect(html).toMatch(/<del\b[^>]*>原估算<\/del>/);
+    expect(html.match(/<del\b/g)).toHaveLength(1);
+    expect(html).not.toContain('**');
+  });
+});

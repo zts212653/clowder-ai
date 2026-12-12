@@ -35,6 +35,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { MARKDOWN_GFM_OPTIONS } from './markdown-gfm-options.js';
 
 interface MarkdownNode {
   type: string;
@@ -46,7 +47,10 @@ interface MarkdownNode {
 }
 
 /** Same parse configuration the chat renderer feeds ReactMarkdown. */
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath, { singleDollarTextMath: false });
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, MARKDOWN_GFM_OPTIONS)
+  .use(remarkMath, { singleDollarTextMath: false });
 
 /** URLs explicitly embedded in authored prose, excluding quoted material and source code. */
 export function markdownInlineFileLinks(markdown: string): string[] {
