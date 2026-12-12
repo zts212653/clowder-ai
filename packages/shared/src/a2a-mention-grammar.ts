@@ -17,9 +17,15 @@ export const MAX_A2A_MENTION_TARGETS = 2;
 
 export const TOKEN_BOUNDARY_RE = /[\s,.:;!?()[\]{}<>，。！？、：；（）【】《》「」『』〈〉]/;
 export const HANDLE_CONTINUATION_RE = /[a-z0-9_.-]/;
+/**
+ * #969: Zero-width Unicode characters that break line-start @ detection.
+ * Intentionally excludes U+200C (ZWNJ), which concierge relay quotes (`> \u200C@handle`)
+ * use as an explicit anti-routing sentinel so quoted user text is not re-routed.
+ */
+const ZERO_WIDTH_RE = /(?:\u200B|\u200D|\uFEFF|\u00AD|\u2060)/g;
 const LEADING_MARKDOWN_MENTION_PREFIX_RE = /^(?:(?:>\s*)|(?:[-*+]\s+)|(?:\d+[.)]\s+))+/;
-const LINE_START_MARKDOWN_PREFIX_PATTERN = String.raw`\s*(?:(?:>\s*)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*`;
-const HANDLE_BOUNDARY_PATTERN = String.raw`(?=$|[\s,.:;!?()\[\]{}<>，。！？、：；（）【】《》「」『』〈〉]|[^a-z0-9_.-])`;
+const LINE_START_MARKDOWN_PREFIX_PATTERN = String.raw`\s*(?:(?:>\s*)|(?:[-*+]\s+)|(?:\d+[.)]\s+))*(?:\*+|_+)?`;
+const HANDLE_BOUNDARY_PATTERN = String.raw`(?=$|[*_]|[\s,.:;!?()\[\]{}<>，。！？、：；（）【】《》「」『』〈〉]|[^a-z0-9_.-])`;
 
 export interface MentionHandle<Id extends string = string> {
   readonly catId: Id;
@@ -59,7 +65,8 @@ export function isMentionPathSuffix(text: string, end: number): boolean {
 export function findLineStartMentions(text: string, handles: readonly MentionHandle[]): string[] {
   if (!text) return [];
   const entries = [...handles].sort((a, b) => b.pattern.length - a.pattern.length);
-  const normalizedText = repairLineStartMentionWhitespace(text.replace(/```[\s\S]*?```/g, ''), entries);
+  const stripped = text.replace(/```[\s\S]*?```/g, '').replace(ZERO_WIDTH_RE, '');
+  const normalizedText = repairLineStartMentionWhitespace(stripped, entries);
   return normalizedText.split(/\r?\n/).flatMap((line) => readLineStartHandles(line, entries));
 }
 
@@ -68,22 +75,34 @@ function readLineStartHandles(rawLine: string, entries: readonly MentionHandle[]
   const line = rawLine.trimStart().toLowerCase().replace(LEADING_MARKDOWN_MENTION_PREFIX_RE, '');
   const found: string[] = [];
   let cursor = 0;
-  while (line.charAt(cursor) === '@') {
-    const segment = line.slice(cursor);
+  while (cursor < line.length) {
+    const markerMatch = line.slice(cursor).match(/^(\*+|_+)/);
+    const openMarker = markerMatch ? markerMatch[1] : '';
+    const mentionStart = cursor + openMarker.length;
+    if (line.charAt(mentionStart) !== '@') break;
+
+    const segment = line.slice(mentionStart);
     const entry = entries.find(
-      (candidate) => segment.startsWith(candidate.pattern) && endsOnBoundary(segment, candidate),
+      (candidate) => segment.startsWith(candidate.pattern) && endsOnBoundary(segment, candidate, openMarker),
     );
     if (!entry) break;
     found.push(entry.catId);
-    cursor += entry.pattern.length;
+    cursor = mentionStart + entry.pattern.length;
+    if (openMarker && line.startsWith(openMarker, cursor)) {
+      cursor += openMarker.length;
+    }
     while (cursor < line.length && TOKEN_BOUNDARY_RE.test(line.charAt(cursor))) cursor += 1;
   }
   return found;
 }
 
-function endsOnBoundary(segment: string, entry: MentionHandle): boolean {
-  if (entry.stableIdFallback && isMentionPathSuffix(segment, entry.pattern.length)) return false;
-  const charAfter = segment[entry.pattern.length];
+function endsOnBoundary(segment: string, entry: MentionHandle, openMarker = ''): boolean {
+  let afterIdx = entry.pattern.length;
+  if (openMarker && segment.startsWith(openMarker, afterIdx)) {
+    afterIdx += openMarker.length;
+  }
+  if (entry.stableIdFallback && isMentionPathSuffix(segment, afterIdx)) return false;
+  const charAfter = segment[afterIdx];
   return !charAfter || TOKEN_BOUNDARY_RE.test(charAfter) || !HANDLE_CONTINUATION_RE.test(charAfter);
 }
 
