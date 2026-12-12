@@ -8,6 +8,33 @@ import { promisify } from 'node:util';
 import { DSH_DESKTOP_RUNTIME } from '../src/routes/dsh-desktop-runtime.js';
 import { resolveDshDesktopLaunch } from '../src/utils/dsh-desktop-launch.js';
 
+test('the read-only Desktop inspector exits after reporting even if a native import keeps a timer open', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-inspector-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bridge = join(root, 'bridge.mjs');
+  writeFileSync(bridge, DSH_DESKTOP_RUNTIME);
+  for (const module of [
+    'dsh-app-boot',
+    'dsh-credentials-local',
+    'dsh-credentials',
+    'dsh-llm-deepseek-api-key',
+    'dsh-llm-deepseek',
+    'dsh-llm-pi-ai',
+  ]) {
+    const lib = join(root, module, 'lib');
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(
+      join(lib, 'index.js'),
+      module === 'dsh-app-boot' ? "setInterval(() => {}, 60_000); throw Error('dsh_fixture_failure');" : '',
+    );
+  }
+  const { stdout } = await promisify(execFile)(process.execPath, [bridge, 'inspect', JSON.stringify({ nativeScope: root })], {
+    timeout: 4000,
+    windowsHide: true,
+  });
+  assert.deepEqual(JSON.parse(stdout), { error: 'dsh_fixture_failure' });
+});
+
 test(
   'Desktop bridge preserves record reads and refuses near-expiry OAuth before any refresh callback',
   { skip: !process.env.DSH_DESKTOP_TEST_COMMAND },
