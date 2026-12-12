@@ -1,5 +1,5 @@
 id: graphite
-name: 石墨
+name: 简约主题
 version: "2.0.0"
 contractVersion: 0.4.0
 # 叠在系统默认主题上的增量：只写和它不一样的地方（颜色、字体、不用壁纸），页面、组件和文案沿用默认主题
