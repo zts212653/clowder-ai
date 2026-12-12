@@ -4829,6 +4829,7 @@ async function initializeApi(
   };
   const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
+    pendingRestartResume: (pluginId) => pluginRuntime.lifecycle.pendingRestartResume(pluginId),
     async run(progress) {
       try {
         const prepared = await prepareHostInitialPlugins({

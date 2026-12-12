@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useMemoryRead } from '@/components/memory/page/use-memory-read';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
 import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
+import { readScopedRecallJson } from '@/hooks/recall-scoped-read';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -127,6 +129,40 @@ it('does not release owner reads after HTTP 200 while a cold memory install is s
   expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status, ...paths]);
 });
 
+it('shares restart across the memory workbench and drops recall reads for departed threads', async () => {
+  observeApiSessionOwner('restarting-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  const ready = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation(async (path) => (path === status ? ready.promise : Response.json({})));
+  const paths = [
+    '/api/memory/people?limit=20',
+    '/api/memory/profile',
+    '/api/memory/events?limit=20',
+    '/api/memory/entities',
+    '/api/memory/taste',
+    '/api/memory/library-feed',
+    '/api/memory/maintenance',
+    '/api/memory/catalog',
+    '/api/evidence/status',
+    '/api/f163/health-report',
+  ];
+  const reads = paths.map((path) => request(path));
+  let visible = true;
+  const closed = renderHook(() => useMemoryRead('/api/memory/taste?limit=1', undefined, visible));
+  visible = false;
+  await act(closed.rerender);
+  const previous = new AbortController();
+  const departed = request('/api/memory/recall?threadId=previous', { signal: previous.signal });
+  const current = '/api/memory/recall?days=7&source=all';
+  const recall = readScopedRecallJson(current, 'v1', new AbortController().signal);
+  previous.abort();
+  await expect(departed).rejects.toMatchObject({ name: 'AbortError' });
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status]);
+  ready.resolve(Response.json({ state: 'ready' }));
+  await Promise.all([...reads, recall]);
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, ...paths, current]);
+});
+
 it('leaves a disabled memory provider unavailable without retrying its status', async () => {
   observeApiSessionOwner('disabled-memory-owner');
   vi.mocked(apiFetch)
@@ -136,16 +172,20 @@ it('leaves a disabled memory provider unavailable without retrying its status', 
   expect(apiFetch).toHaveBeenCalledTimes(2);
 });
 
-it('bounds a stalled activation and lets the next owner read check again', async () => {
+it('bounds a stalled activation once for all consumers and lets the next owner read check again', async () => {
   observeApiSessionOwner('stalled-memory-owner');
   const status = '/api/memory/status?wait=initial';
   vi.mocked(apiFetch).mockImplementation(async () => Response.json({ state: 'starting', retryable: true }));
-  await expect(request('/api/memory/catalog')).rejects.toThrow('still starting');
+  await Promise.all([
+    expect(request('/api/memory/catalog')).rejects.toThrow('still starting'),
+    expect(request('/api/memory/taste')).rejects.toThrow('still starting'),
+  ]);
   expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status]);
   vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ state: 'ready', retryable: false }));
   vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ collections: [] }));
   await expect(request('/api/memory/catalog')).resolves.toEqual({ collections: [] });
-  expect(vi.mocked(apiFetch).mock.calls.slice(3).map(([path]) => path)).toEqual([status, '/api/memory/catalog']);
+  const retried = vi.mocked(apiFetch).mock.calls.slice(3);
+  expect(retried.map(([path]) => path)).toEqual([status, '/api/memory/catalog']);
 });
 
 it('pulls recall once on entry and uses message increments without re-reading when history or a final reply arrives', async () => {

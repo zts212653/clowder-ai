@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { ExternalPluginLifecycleService } from '../src/domains/plugin/external-plugin-lifecycle.js';
+import { HostInventoryControlPlane } from '../src/domains/plugin/host-inventory/control-plane.js';
+import { MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
 import { createInitialPluginSetup } from '../src/domains/plugin/manager/initial-plugin-setup.js';
 import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
@@ -40,6 +44,71 @@ test('the initial status wait expiring before admission is retryable only while 
   finish.resolve();
   await setup.waitForActive();
   assert.deepEqual((await app.inject({ url })).json(), { state: 'unavailable', retryable: false });
+});
+
+test('a completed install still waits for its own enabled provider to resume after restart', async (t) => {
+  const pluginId = 'test.memory';
+  const digest = `sha512-${createHash('sha512').update(pluginId).digest('base64')}`;
+  const store = new MemoryPluginInventoryStore();
+  const inventory = new HostInventoryControlPlane(store);
+  const { pluginInstanceId } = await inventory.installPackage({
+    manifest: {
+      pluginId,
+      version: '1.0.0',
+      contractVersion: '0.1.0',
+      name: 'Memory',
+      features: [{ id: 'source', name: 'Source', resources: [], capabilities: ['messaging.send'] }],
+      runtime: { transport: 'builtin' },
+    },
+    packagePluginId: pluginId,
+    computedPackageDigest: digest,
+    expectedPackageDigest: digest,
+  });
+  const resume = Promise.withResolvers<void>();
+  const lifecycle = new ExternalPluginLifecycleService({
+    store,
+    supervisor: { start: () => resume.promise, async stop() {} },
+  });
+  const prepared = await lifecycle.prepare(pluginInstanceId, 1);
+  await store.transaction(async ({ instances }) => {
+    await instances.put({ ...prepared, activationState: 'enabled', runtimeState: 'healthy' });
+  });
+  const setup = createInitialPluginSetup({
+    signal: new AbortController().signal,
+    async run() {},
+    pendingRestartResume: (id) => lifecycle.pendingRestartResume(id),
+    onFailure: (error) => assert.fail(String(error)),
+  });
+  setup.retry();
+  await setup.waitForActive();
+  assert.equal(setup.snapshot().status, 'complete');
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+  const app = Fastify();
+  t.after(() => app.close());
+  app.addHook('onRequest', async (request) => {
+    request.sessionUserId = 'owner';
+  });
+  let ready = false;
+  await app.register(memoryPageReadRoutes, {
+    ownerUserId: 'owner',
+    memoryStatus: () => (ready ? 'ready' : 'unavailable'),
+    waitForMemory: () => setup.waitForPlugin(pluginId, 1),
+    initialMemoryPending: () => setup.isPluginPending(pluginId),
+  });
+  const url = '/api/memory/status?wait=initial';
+  assert.equal(setup.isPluginPending('other.plugin'), false);
+  assert.deepEqual((await app.inject({ url })).json(), { state: 'starting', retryable: true });
+  let released = false;
+  const reader = setup.waitForPlugin(pluginId).then(() => {
+    released = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(released, false);
+  ready = true;
+  resume.resolve();
+  await reader;
+  assert.equal(setup.isPluginPending(pluginId), false);
+  assert.deepEqual((await app.inject({ url })).json(), { state: 'ready', retryable: false });
 });
 
 test('owner reads issued during memory activation reach the active provider on the first request', async (t) => {

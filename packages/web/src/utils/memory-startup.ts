@@ -2,7 +2,20 @@ import { apiFetch } from './api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from './api-session-identity';
 import { waitForPromiseWithSignal } from './bounded-fetch';
 
-const initialReads = new Set(['/api/memory/catalog', '/api/memory/recall', '/api/projects/index-state']);
+const initialReads = new Set([
+  '/api/memory/catalog',
+  '/api/memory/recall',
+  '/api/memory/people',
+  '/api/memory/profile',
+  '/api/memory/events',
+  '/api/memory/entities',
+  '/api/memory/taste',
+  '/api/memory/library-feed',
+  '/api/memory/maintenance',
+  '/api/evidence/status',
+  '/api/f163/health-report',
+  '/api/projects/index-state',
+]);
 const startup = new WeakMap<ApiSessionIdentity, Promise<void> | null>();
 
 /** Share startup across views. A dismissed view cannot cancel another view's first read. */

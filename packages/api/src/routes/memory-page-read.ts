@@ -75,8 +75,8 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     }
     const state = opts.memoryStatus?.() ?? 'unavailable';
     reply.header('Cache-Control', 'no-store');
-    // Before admission the provider has no binding. Only the installer's live plan
-    // can distinguish that window from a disabled, missing or failed plugin.
+    // Before admission the provider has no binding. An outstanding install or
+    // restart distinguishes that window from a disabled, missing or failed plugin.
     if (request.query.wait === 'initial' && state === 'unavailable' && opts.initialMemoryPending?.()) {
       return { state: 'starting', retryable: true };
     }
