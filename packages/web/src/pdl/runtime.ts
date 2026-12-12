@@ -1,4 +1,3 @@
-import { chatModels } from './chat-models';
 import { pdlAssetUrl, pdlDefaultThemePath, pdlScriptSources, pdlStyleSources } from './pdl-assets';
 import type { ChatPort } from './types';
 
@@ -103,6 +102,13 @@ function loadScripts(): Promise<void> {
   ).then(() => undefined);
 }
 
+let scripts: Promise<void> | undefined;
+
+export function prepareChatScripts() {
+  scripts ??= loadScripts();
+  return scripts;
+}
+
 let startup: Promise<void> | undefined;
 
 export function mountChat(port: ChatPort): Promise<void> {
@@ -114,7 +120,7 @@ async function startChat(port: ChatPort): Promise<void> {
   // Styles and scripts are independent work from the same build; neither waits for the other.
   // Nothing here waits for DOMContentLoaded: the layout already put the fetches in the document,
   // and a streaming Next document can stay "loading" long after this component has hydrated.
-  await Promise.all([loadStyles(), loadScripts()]);
+  const [{ chatModels }] = await Promise.all([import('./chat-models'), loadStyles(), prepareChatScripts()]);
   const engine = window.clowderChat as typeof window.clowderChat | undefined;
   if (typeof engine?.start !== 'function') {
     throw new Error('The PDL engine scripts loaded but window.clowderChat.start is not available');
