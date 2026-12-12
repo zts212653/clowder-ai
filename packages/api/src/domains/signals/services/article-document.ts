@@ -52,19 +52,112 @@ function toStringArray(value: unknown): readonly string[] {
   return results;
 }
 
+const VALUE_START_PREFIXES = new Set([':', '[', ',', '-']);
+
+function scanDoubleQuotedScalar(
+  yamlText: string,
+  startIndex: number,
+): { readonly chunk: string; readonly endIndex: number; readonly closed: boolean } {
+  let chunk = '"';
+  let escaped = false;
+
+  for (let i = startIndex + 1; i < yamlText.length; i += 1) {
+    const ch = yamlText[i];
+    if (escaped) {
+      chunk += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      chunk += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      return { chunk: `${chunk}"`, endIndex: i, closed: true };
+    }
+    chunk += ch === '\r' ? '\\r' : ch === '\n' ? '\\n' : ch;
+  }
+
+  return { chunk, endIndex: yamlText.length - 1, closed: false };
+}
+
+function findFrontmatterEndIndex(normalizedMarkdown: string): number {
+  let lastNonSpace = '';
+
+  for (let i = 4; i < normalizedMarkdown.length; i += 1) {
+    if (
+      normalizedMarkdown.startsWith('\n---\n', i) ||
+      (normalizedMarkdown.startsWith('\n---', i) && i + 4 === normalizedMarkdown.length)
+    ) {
+      return i;
+    }
+    const ch = normalizedMarkdown[i];
+    if (ch === '"' && VALUE_START_PREFIXES.has(lastNonSpace)) {
+      const scanned = scanDoubleQuotedScalar(normalizedMarkdown, i);
+      if (!scanned.closed) {
+        break;
+      }
+      i = scanned.endIndex;
+      lastNonSpace = '"';
+      continue;
+    }
+    if (ch !== ' ' && ch !== '\t') {
+      lastNonSpace = ch;
+    }
+  }
+
+  return normalizedMarkdown.indexOf('\n---\n', 4);
+}
+
+function repairUnescapedDoubleQuotedNewlines(yamlText: string): string {
+  let result = '';
+  let lastNonSpace = '';
+
+  for (let i = 0; i < yamlText.length; i += 1) {
+    const ch = yamlText[i];
+    if (ch === '"' && VALUE_START_PREFIXES.has(lastNonSpace)) {
+      const scanned = scanDoubleQuotedScalar(yamlText, i);
+      result += scanned.chunk;
+      i = scanned.endIndex;
+      lastNonSpace = '"';
+      continue;
+    }
+
+    result += ch;
+    if (ch !== ' ' && ch !== '\t') {
+      lastNonSpace = ch;
+    }
+  }
+
+  return result;
+}
+
+function parseFrontmatterYaml(yamlText: string): unknown {
+  try {
+    return parseYaml(yamlText) as unknown;
+  } catch (error) {
+    const repaired = repairUnescapedDoubleQuotedNewlines(yamlText);
+    if (repaired === yamlText) {
+      throw error;
+    }
+    return parseYaml(repaired) as unknown;
+  }
+}
+
 function parseFrontmatter(rawMarkdown: string): {
   readonly frontmatter: Record<string, unknown>;
   readonly content: string;
 } {
-  if (!rawMarkdown.startsWith('---\n')) {
+  const normalized = rawMarkdown.replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) {
     return {
       frontmatter: {},
       content: rawMarkdown,
     };
   }
 
-  const marker = '\n---\n';
-  const endIndex = rawMarkdown.indexOf(marker, 4);
+  const endIndex = findFrontmatterEndIndex(normalized);
   if (endIndex === -1) {
     return {
       frontmatter: {},
@@ -72,12 +165,13 @@ function parseFrontmatter(rawMarkdown: string): {
     };
   }
 
-  const yamlText = rawMarkdown.slice(4, endIndex);
-  const parsed = parseYaml(yamlText) as unknown;
+  const yamlText = normalized.slice(4, endIndex);
+  const parsed = parseFrontmatterYaml(yamlText);
+  const contentStart = normalized.startsWith('\n---\n', endIndex) ? endIndex + 5 : endIndex + 4;
 
   return {
     frontmatter: asRecord(parsed) ?? {},
-    content: rawMarkdown.slice(endIndex + marker.length),
+    content: normalized.slice(contentStart),
   };
 }
 
