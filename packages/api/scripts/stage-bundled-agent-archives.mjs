@@ -14,7 +14,7 @@ assert.ok(
 const features = selection === '--features';
 const group = features ? 'feature' : 'agent';
 const { packages } = JSON.parse(await readFile(join(directory, `${group}-archives.json`), 'utf8'));
-assert.ok(Array.isArray(packages) && packages.length === (features ? 6 : 7), `invalid ${group} archive count`);
+assert.ok(Array.isArray(packages) && packages.length === (features ? 8 : 7), `invalid ${group} archive count`);
 const sourceRoot = fileURLToPath(new URL('../src/domains/plugin/', import.meta.url));
 const targets = new Set();
 const staged = await Promise.all(
