@@ -107,8 +107,9 @@ function isApiBoundToLocalhost(): boolean {
 }
 
 function isDirectLocalCapabilityRequest(request: FastifyRequest): boolean {
-  if (!isApiBoundToLocalhost()) return false;
   if (!isLoopbackAddress(request.ip)) return false;
+  const socketPeer = request.socket?.remoteAddress;
+  if (socketPeer && !isLoopbackAddress(socketPeer)) return false;
   if (hasProxyForwardingHeaders(request)) return false;
 
   // Host is client-supplied; it only narrows requests after the peer socket is loopback.
@@ -120,6 +121,9 @@ function isDirectLocalCapabilityRequest(request: FastifyRequest): boolean {
 }
 
 export function isLocalCapabilityReadRequest(request: FastifyRequest): boolean {
+  // Keep the existing bind-host gate for read callers (plugin manager, agent client library,
+  // live transcript, etc.) because direct same-origin reads may omit Origin.
+  if (!isApiBoundToLocalhost()) return false;
   if (!isDirectLocalCapabilityRequest(request)) return false;
 
   // Direct same-origin reads may omit Origin. If a caller supplies one, it must
@@ -131,7 +135,8 @@ export function isLocalCapabilityReadRequest(request: FastifyRequest): boolean {
 export function isLocalCapabilityWriteRequest(request: FastifyRequest): boolean {
   if (!isDirectLocalCapabilityRequest(request)) return false;
 
-  // Capability writes are a direct-local Hub surface; headers narrow the loopback peer check.
+  // Capability writes require a direct loopback peer + Host + loopback Origin with no proxy
+  // headers, so per-request loopback proof holds even when API_SERVER_HOST=0.0.0.0 (#1174).
   return hasTrustedLocalOrigin(firstHeaderValue(request.headers.origin));
 }
 

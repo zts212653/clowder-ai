@@ -10,6 +10,11 @@ import {
   resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../../../dist/config/capabilities/capability-orchestrator.js';
+import {
+  isLocalCapabilityReadRequest,
+  isLocalCapabilityWriteRequest,
+  requireLocalCapabilityReadRequest,
+} from '../../../dist/config/capabilities/capability-write-guards.js';
 import { migrateStartupCodexMcpConfig } from '../../../dist/config/capabilities/startup-cli-config.js';
 import { capabilitiesMcpWriteRoutes } from '../../../dist/routes/capabilities-mcp-write.js';
 import '../../helpers/setup-cat-registry.js';
@@ -131,12 +136,13 @@ describe('capabilities MCP write routes', () => {
     assert.deepEqual(config?.capabilities, []);
   });
 
-  it('rejects local-looking MCP writes when the API is bound for LAN access', async () => {
+  it('allows direct localhost MCP writes when API_SERVER_HOST=0.0.0.0 (case 1)', async () => {
     setEnv('API_SERVER_HOST', '0.0.0.0');
 
     const res = await app.inject({
       method: 'POST',
       url: '/api/capabilities/mcp/install',
+      remoteAddress: '127.0.0.1',
       headers: LOCAL_OWNER_HEADERS,
       payload: {
         id: 'external-mcp',
@@ -144,10 +150,185 @@ describe('capabilities MCP write routes', () => {
       },
     });
 
-    assert.equal(res.statusCode, 403);
-    assert.match(JSON.parse(res.payload).error, /direct localhost/i);
+    assert.equal(res.statusCode, 200, res.payload);
+    const config = await readCapabilitiesConfig(projectRoot);
+    assert.ok(config?.capabilities.some((entry) => entry.id === 'external-mcp'));
+  });
+
+  it('rejects LAN and Tailscale peer MCP writes with local-looking headers when API_SERVER_HOST=0.0.0.0 (case 2)', async () => {
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+
+    for (const remoteAddress of ['192.168.1.50', '100.64.0.12', '::ffff:192.168.1.50']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/install',
+        remoteAddress,
+        headers: LOCAL_OWNER_HEADERS,
+        payload: {
+          id: 'external-mcp',
+          resolver: 'chrome-extension',
+        },
+      });
+
+      assert.equal(res.statusCode, 403, `remote peer ${remoteAddress} must be rejected`);
+      assert.match(JSON.parse(res.payload).error, /direct localhost/i);
+    }
+
     const config = await readCapabilitiesConfig(projectRoot);
     assert.deepEqual(config?.capabilities, []);
+  });
+
+  it('rejects loopback peer MCP writes with non-local Host, non-local Origin, or missing Origin when API_SERVER_HOST=0.0.0.0 (case 3)', async () => {
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+
+    const badHeadersList = [
+      { ...OWNER_HEADERS, host: 'lan.example.test:3004', origin: 'http://localhost:3003' },
+      { ...OWNER_HEADERS, host: 'localhost:3004', origin: 'https://evil.example.test' },
+      { ...OWNER_HEADERS, host: 'localhost:3004' },
+    ];
+
+    for (const headers of badHeadersList) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/install',
+        remoteAddress: '127.0.0.1',
+        headers,
+        payload: {
+          id: 'external-mcp',
+          resolver: 'chrome-extension',
+        },
+      });
+
+      assert.equal(res.statusCode, 403, `headers ${JSON.stringify(headers)} must be rejected`);
+      assert.match(JSON.parse(res.payload).error, /direct localhost/i);
+    }
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    assert.deepEqual(config?.capabilities, []);
+  });
+
+  it('rejects loopback peer MCP writes carrying any proxy forwarding header when API_SERVER_HOST=0.0.0.0 (case 4)', async () => {
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+
+    const proxyHeaderCases = [
+      { 'x-forwarded-for': '203.0.113.10' },
+      { forwarded: 'for=203.0.113.10;proto=https' },
+      { 'x-forwarded-host': 'hub.example.test' },
+      { 'x-forwarded-proto': 'https' },
+      { 'x-real-ip': '192.168.1.10' },
+      { 'x-client-ip': '192.168.1.10' },
+      { 'cf-connecting-ip': '203.0.113.10' },
+      { 'true-client-ip': '203.0.113.10' },
+    ];
+
+    for (const proxyHeader of proxyHeaderCases) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/install',
+        remoteAddress: '127.0.0.1',
+        headers: { ...LOCAL_OWNER_HEADERS, ...proxyHeader },
+        payload: {
+          id: 'external-mcp',
+          resolver: 'chrome-extension',
+        },
+      });
+
+      assert.equal(res.statusCode, 403, `proxy header ${JSON.stringify(proxyHeader)} must be rejected`);
+      assert.match(JSON.parse(res.payload).error, /direct localhost/i);
+    }
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    assert.deepEqual(config?.capabilities, []);
+  });
+
+  it('rejects missing session or header-only identity even for direct localhost writes when API_SERVER_HOST=0.0.0.0 (case 5)', async () => {
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+    setEnv('DEFAULT_OWNER_USER_ID', 'you');
+
+    for (const headers of [
+      { host: 'localhost:3004', origin: 'http://localhost:3003' },
+      { ...HEADER_ONLY_OWNER_HEADERS, host: 'localhost:3004', origin: 'http://localhost:3003' },
+    ]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/install',
+        remoteAddress: '127.0.0.1',
+        headers,
+        payload: {
+          id: 'external-mcp',
+          resolver: 'chrome-extension',
+        },
+      });
+
+      assert.equal(res.statusCode, 401);
+      assert.match(JSON.parse(res.payload).error, /session/i);
+    }
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    assert.deepEqual(config?.capabilities, []);
+  });
+
+  it('preserves owner checks, secret redaction, and audit logging under API_SERVER_HOST=0.0.0.0 (case 6)', async () => {
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+    setEnv('DEFAULT_OWNER_USER_ID', 'you');
+
+    const nonOwnerRes = await app.inject({
+      method: 'POST',
+      url: '/api/capabilities/mcp/install',
+      remoteAddress: '127.0.0.1',
+      headers: LOCAL_NON_OWNER_HEADERS,
+      payload: {
+        id: 'secret-mcp',
+        command: 'node',
+        args: ['server.js'],
+        env: { API_TOKEN: 'super-secret-value' },
+      },
+    });
+    assert.equal(nonOwnerRes.statusCode, 403);
+    assert.match(JSON.parse(nonOwnerRes.payload).error, /owner/);
+
+    const ownerRes = await app.inject({
+      method: 'POST',
+      url: '/api/capabilities/mcp/install',
+      remoteAddress: '127.0.0.1',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: {
+        id: 'secret-mcp',
+        command: 'node',
+        args: ['server.js'],
+        env: { API_TOKEN: 'super-secret-value' },
+      },
+    });
+    assert.equal(ownerRes.statusCode, 200, ownerRes.payload);
+    assert.ok(!ownerRes.payload.includes('super-secret-value'), 'response must redact secret env values');
+
+    const auditEntries = await readAuditLog(projectRoot, 20);
+    const serializedAudit = JSON.stringify(auditEntries);
+    assert.ok(auditEntries.length > 0, 'capability write must emit an audit entry');
+    assert.ok(!serializedAudit.includes('super-secret-value'), 'audit log must redact secret env values');
+    assert.ok(serializedAudit.includes('API_TOKEN'), 'audit log should retain redacted key name');
+  });
+
+  it('keeps the existing bind-host gate on isLocalCapabilityReadRequest while allowing direct localhost writes under API_SERVER_HOST=0.0.0.0', () => {
+    const directLoopbackReq = {
+      ip: '127.0.0.1',
+      hostname: 'localhost',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {
+        host: 'localhost:3004',
+        origin: 'http://localhost:3003',
+      },
+    };
+
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+    assert.equal(isLocalCapabilityWriteRequest(directLoopbackReq), true);
+    assert.equal(isLocalCapabilityReadRequest(directLoopbackReq), false);
+    assert.equal(requireLocalCapabilityReadRequest(directLoopbackReq)?.status, 403);
+
+    setEnv('API_SERVER_HOST', '127.0.0.1');
+    assert.equal(isLocalCapabilityWriteRequest(directLoopbackReq), true);
+    assert.equal(isLocalCapabilityReadRequest(directLoopbackReq), true);
+    assert.equal(requireLocalCapabilityReadRequest(directLoopbackReq), null);
   });
 
   it('rejects header-only identity for every MCP write route', async () => {
