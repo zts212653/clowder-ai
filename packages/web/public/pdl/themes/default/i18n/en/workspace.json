@@ -58,6 +58,7 @@
       "sub": " · Created Oct 19 00:12 · Updated 01:50"
     },
     "govern": {
+      "versionSummary": "{0} · Version {1}",
       "skipped": "Skipped",
       "existingClaudeFile": "CLAUDE.md (already exists)",
       "lastSynced": "Version {0} · Last synced {1}"
@@ -174,6 +175,7 @@
     "governOperation": {
       "remove": "Will delete",
       "write": "Will create",
+      "update": "Will update",
       "install": "Will link"
     },
     "governApply": {

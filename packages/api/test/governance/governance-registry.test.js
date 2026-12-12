@@ -171,4 +171,40 @@ describe('GovernanceRegistry', () => {
       });
     }
   });
+
+  it('reports never-synced after confirmed cleanup and recovers to healthy on re-bootstrap', async () => {
+    const report = {
+      projectPath: '/projects/ext',
+      timestamp: 100,
+      packVersion: '1.4.1',
+      dryRun: false,
+      selection: { docsLifecycle: true },
+      previewChecksum: 'chk-1',
+      actions: [],
+    };
+    await registry.recordBootstrap('/projects/ext', makeMeta('1.4.1'), report);
+    assert.equal((await registry.checkHealth('/projects/ext', '1.4.1')).status, 'healthy');
+
+    await registry.recordCleanup('/projects/ext', makeMeta('1.4.1'), { ...report, timestamp: 200 });
+    assert.equal((await registry.get('/projects/ext'))?.lastCleanupReport?.dryRun, false);
+    assert.deepEqual(await registry.checkHealth('/projects/ext', '1.4.1'), {
+      projectPath: '/projects/ext',
+      status: 'never-synced',
+      packVersion: null,
+      lastSyncedAt: null,
+      findings: [],
+    });
+    assert.deepEqual(await registry.listHealth('1.4.1'), [
+      {
+        projectPath: '/projects/ext',
+        status: 'never-synced',
+        packVersion: null,
+        lastSyncedAt: null,
+        findings: [],
+      },
+    ]);
+
+    await registry.recordBootstrap('/projects/ext', makeMeta('1.4.1'), { ...report, timestamp: 300 });
+    assert.equal((await registry.checkHealth('/projects/ext', '1.4.1')).status, 'healthy');
+  });
 });

@@ -1434,7 +1434,8 @@
         },
       };
     if (source.governance) {
-      const selected = source.governance.find((p) => p.projectPath === ui.govPath),
+      const govInstall = (status) => (status === 'healthy' ? 'installed' : status === 'stale' ? 'outdated' : 'missing'),
+        selected = source.governance.find((p) => p.projectPath === ui.govPath),
         g = ui.gov || {},
         prev = raw.governance?.path === ui.govPath ? raw.governance : null;
       return {
@@ -1458,7 +1459,7 @@
                   version: selected.packVersion,
                   status: selected.status,
                   uninstalled: selected.status === 'never-synced',
-                  install: g,
+                  install: govInstall(selected.status),
                   skillIds: g.sk,
                   rows: [
                     {
@@ -1489,13 +1490,19 @@
               }
             : {
                 list: true,
-                rows: source.governance.map((p) => ({
-                  id: p.projectPath,
-                  path: p.projectPath,
-                  status: p.status,
-                  version: p.packVersion,
-                  at: p.lastSyncedAt,
-                })),
+                rows: source.governance.map((p) => {
+                  const install = govInstall(p.status);
+                  return {
+                    id: p.projectPath,
+                    i: p.projectPath,
+                    path: p.projectPath,
+                    status: p.status,
+                    install,
+                    installed: install === 'installed',
+                    version: p.packVersion,
+                    at: p.lastSyncedAt,
+                  };
+                }),
               },
         },
       };
