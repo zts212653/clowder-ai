@@ -151,11 +151,10 @@ button.avatar { border: 0; padding: 0; cursor: pointer; }
 .pop-center { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); justify-items: center; align-items: start; padding: min(calc(2 * var(--g-mod)), 10vh) var(--sp-l) var(--sp-l); }   /* 对话框贴窗口网格的顶（固定的上边距，往下长；内容多了在正文里滚动）：内容变化时标题不跟着重新居中而跳动 */
 /* 独立插件页面在宿主提供的居中窗体内显示，内容过高时只滚动正文。 */
 .pop-host.pop-center:not([data-within]):has(> .plugin-frame-dialog) { padding: 0; }
-.pop-center > .plugin-frame-dialog { place-self: center; display: flex; flex-direction: column; inline-size: min(100%, 92vw, 920px); max-block-size: min(100%, 85dvh); overflow: clip; border-radius: var(--r-xl); background: var(--bg-raised); box-shadow: var(--shadow-raised); }
+.pop-center > .plugin-frame-dialog { place-self: center; display: flex; flex-direction: column; inline-size: min(100%, 92vw, 920px); block-size: min(85dvh, 720px); max-block-size: 100%; overflow: clip; border-radius: var(--r-xl); background: var(--bg-raised); box-shadow: var(--shadow-raised); }
 .plugin-frame-dialog > .float-head { flex: none; gap: var(--sp-s); padding: var(--sp-m) var(--sp-m) var(--sp-s) var(--sp-l); }
-.plugin-frame-dialog > .scroll { flex: 1 1 auto; min-block-size: 0; padding: 0; }
-.plugin-frame-dialog iframe.vw-widget { inline-size: 100%; max-inline-size: 100%; min-block-size: min(65dvh, 600px); border-radius: 0; }
-.plugin-frame-dialog .vw-widget[src] { block-size: min(70dvh, 640px); }
+.plugin-frame-dialog > .scroll { display: flex; flex-direction: column; flex: 1 1 0; min-block-size: 0; padding: 0; }
+.plugin-frame-dialog > .scroll > iframe.vw-widget { flex: 1 1 0; inline-size: 100%; min-block-size: 0; border-radius: 0; }
 .pop-fill { display: grid; padding: var(--sp-l); }
 .pop-top { display: grid; justify-items: center; align-content: start; padding: var(--sp-s); }
 .pop-inline { display: contents; }

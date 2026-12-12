@@ -28,7 +28,7 @@ test('centered frame dialogs fill their pane while other surfaces retain their l
         const unused = () => '', h = String, popX = () => '<button>Close</button>';
         const engineBack = unused, mdLite = unused, toastHtml = unused, undoBar = unused, copyFlash = unused;
         const pdlView = (id) => id === 'panel'
-          ? '<iframe class="vw-widget" data-frame-size title="Plugin panel" srcdoc="<p>Panel</p>" style="height:1200px"></iframe>'
+          ? '<iframe class="vw-widget" data-frame-size title="Plugin panel" srcdoc="<p style=height:1300px>Panel</p>" style="height:1200px"></iframe>'
           : '<section class="direct-view">Existing view</section>';
         ${overlays}
         window.openFixture = (popup) => {
@@ -51,8 +51,13 @@ test('centered frame dialogs fill their pane while other surfaces retain their l
       const body = frame.locator('.scroll');
       const iframe = await frame.locator('iframe').boundingBox();
       assert.ok(iframe && Math.abs(iframe.width - (await body.evaluate((node) => node.clientWidth))) < 2);
-      await body.evaluate((node) => { node.scrollTop = 300; });
-      assert.ok(await body.evaluate((node) => node.scrollTop > 0));
+      assert.ok(Math.abs(iframe.height - (await body.evaluate((node) => node.clientHeight))) < 2);
+      const content = frame.locator('iframe').contentFrame().locator('p');
+      assert.ok(await content.evaluate((node) => {
+        const doc = node.ownerDocument.scrollingElement;
+        doc.scrollTop = 300;
+        return doc.scrollTop > 0;
+      }));
     };
     await checkCenter('center', 1440, 900);
     await checkCenter(undefined, 420, 740);
