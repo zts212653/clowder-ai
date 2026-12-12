@@ -21,6 +21,7 @@ const documentKeySchema = z.object({
   projectPath: z.string().min(1).max(4096),
   relativePath: z.string().min(1).max(4096),
 });
+const documentReadSchema = documentKeySchema.extend({ optional: z.literal('1').optional() });
 const documentStateSchema = z.object({
   identity: documentKeySchema.extend({ contentDigest: z.string().min(1).max(256) }),
   sentences: z
@@ -194,9 +195,10 @@ export function registerTtsListenRoutes(app: FastifyInstance, options: TtsListen
   app.get<{ Querystring: unknown }>('/api/tts/listen/document', async (request, reply) => {
     const userId = requireReadIdentity(request);
     if (!userId) return reply.status(401).send({ error: 'Identity required' });
-    const parsed = documentKeySchema.safeParse(request.query);
+    const parsed = documentReadSchema.safeParse(request.query);
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid request', details: parsed.error.issues });
     const state = repository.loadDocument(documentKey(userId, parsed.data));
+    if (!state && parsed.data.optional) return reply.status(204).send();
     if (!state) return reply.status(404).send({ error: 'Listen document not found' });
     const reconciled = await reconcileDocumentCache(cacheDir, repository, state);
     return {
