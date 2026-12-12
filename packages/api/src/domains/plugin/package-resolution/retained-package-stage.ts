@@ -1,9 +1,9 @@
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createModuleLogger } from '../../../infrastructure/logger.js';
-import { packageDirectoryName } from './filesystem-package-locator.js';
-import { StaticTreeIdentity } from './static-tree-identity.js';
-import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from './types.js';
+import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
+import { StaticTreeIdentity } from '../external-runtime/static-tree-identity.js';
+import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from '../external-runtime/types.js';
 
 type TreeIdentity = ReadonlyMap<string, string>;
 

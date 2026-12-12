@@ -13,7 +13,7 @@ import {
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { effectivePluginConfigurationValue } from '../manager/plugin-configuration-values.js';
-import { resolveDeclaredPackage } from './declared-package-resolution.js';
+import { resolveDeclaredPackage } from '../package-resolution/declared-package-resolution.js';
 import { pluginResourceRoot, resolvePackageFile } from './declared-resource-paths.js';
 import type { DeclaredStaticResourceHost } from './declared-static-resources.js';
 import type { DeclaredMcpLaunch } from './native-mcp-launches.js';

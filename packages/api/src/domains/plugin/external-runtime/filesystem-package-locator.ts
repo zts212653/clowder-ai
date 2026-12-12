@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
+import { packageArchiveIdentity, RetainedPackageStageCache } from '../package-resolution/retained-package-stage.js';
 import type { PluginManifestValidator } from './package-staging.js';
 import { stageVerifiedPackageArchive } from './package-staging.js';
 import type { PackageLocatePhase, PackageTreeSize } from './package-staging-diagnostics.js';
 import { readVerifiedPackageConsoleFiles, readVerifiedPackageStaticFile } from './package-static-file.js';
-import { packageArchiveIdentity, RetainedPackageStageCache } from './retained-package-stage.js';
 import {
   type VerifiedPluginPackage,
   type VerifiedPluginPackageLocator,

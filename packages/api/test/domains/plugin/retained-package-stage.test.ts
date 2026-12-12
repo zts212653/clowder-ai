@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import {
-  RetainedPackageStageCache,
   type RetainablePackage,
-} from '../../../src/domains/plugin/external-runtime/retained-package-stage.ts';
+  RetainedPackageStageCache,
+} from '../../../src/domains/plugin/package-resolution/retained-package-stage.ts';
 
 const manifest = {
   pluginId: 'test.retained',
