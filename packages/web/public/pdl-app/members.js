@@ -34,6 +34,7 @@ function bindMembers() {
         const state = ref
           ? catalogReadState({
               ref,
+              catId: cat.id,
               accountRef: form.accountRef || undefined,
               model: form.defaultModel || undefined,
               customStartup: !!form.cliConfigArgs.length,
@@ -49,7 +50,10 @@ function bindMembers() {
           : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
             ? 'unavailable'
             : 'unreported';
-        const label = preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + modelStatus);
+        const label =
+          preferences.modelLabel ||
+          preferences.model ||
+          tc('composerPop.memberModel.' + (preferences.catalog?.message === 'model_catalog_not_configured' ? 'notConfigured' : modelStatus));
         return {
           ...member,
           full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label, preferences.effortLabel || preferences.effort].filter(Boolean).join(' · '),
@@ -662,11 +666,17 @@ function bindMembers() {
       desktop && (desktop.acp?.agentProvider || (desktop.id.startsWith('plugin:') ? desktop.id : ''));
     const request = desktop
       ? desktopRef
-        ? { ref: desktopRef, accountRef: f.accountRef || undefined, model: catalogModels.get(f) || undefined, refresh: false }
+        ? {
+            ref: desktopRef,
+            catId: id || undefined,
+            accountRef: f.accountRef || undefined,
+            model: catalogModels.get(f) || undefined,
+            refresh: false,
+          }
         : { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
           f.acpAgentProvider
-            ? { ref: f.acpAgentProvider }
+            ? { ref: f.acpAgentProvider, catId: id || undefined }
             : { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
           {
             accountRef: f.accountRef || undefined,
@@ -1183,9 +1193,11 @@ function bindMembers() {
       // `d.model` stays the exact value a save writes; this is what the control shows the person.
       modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
       dshSetupError:
-        catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
-          ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
-          : '',
+        catalogState?.value?.message === 'model_catalog_not_configured'
+          ? tc('composerPop.memberModel.notConfigured')
+          : catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
+            ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
+            : '',
       identityProtection: cat && cat.identityProtection,
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',

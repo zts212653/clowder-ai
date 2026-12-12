@@ -404,7 +404,13 @@ test(
       assert.equal(selected.statusCode, 200, selected.payload);
       assert.equal(selected.json().adapterOrigin.packageDigest, admission.instance.packageDigest);
       const state = selected.json().candidates[0].state;
-      assert.equal(state.status, 'ready', id);
+      assert.equal(state.status, id === 'codex' ? 'login-required' : 'ready', id);
+      if (id === 'codex') {
+        assert.equal(state.requiresSetup, true);
+        assert.equal(state.setupTarget, 'accounts');
+        assert.match(state.setupHint, /自定义.*API.*登录/);
+        assert.notEqual(state.onboardingEligible, true);
+      }
       const version = id === 'codex' ? '1.2.3' : id === 'claude-code' ? '2.1.345' : undefined;
       assert.equal(state.version, version, id);
       assert.equal(await calls(id), priorCalls + (version ? 'called\n' : ''), id);

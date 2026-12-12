@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
@@ -29,7 +30,8 @@ async function routeFixture(t, { ref, admission, runtime }) {
       ],
     }),
   };
-  const registry = typeof runtime?.agentAdapterV2 === 'function' ? new SessionImplementationRegistry() : { has: () => true };
+  const registry =
+    typeof runtime?.agentAdapterV2 === 'function' ? new SessionImplementationRegistry() : { has: () => true };
   const access =
     typeof runtime?.agentAdapterV2 === 'function' ? createAgentAdapterV2Access(inventory, runtime) : undefined;
   const release = access?.registerSession({ ...admission, instance }, registry);
@@ -49,13 +51,13 @@ async function routeFixture(t, { ref, admission, runtime }) {
     agentAdaptersV2: access ?? runtime,
     projectRoot: () => root,
   });
-  const models = () =>
+  const models = (options = {}) =>
     app.inject({
       method: 'POST',
       url: '/api/agent-providers/models',
       headers,
       remoteAddress: '127.0.0.1',
-      payload: { ref },
+      payload: { ref, ...options },
     });
   return { instance, inventory, registry, app, models, root };
 }
@@ -105,6 +107,44 @@ test('a self-contained catalog declaration answers model discovery without a cal
   );
   assert.equal(calls.length, 1);
   assert.equal(calls[0].nativeRuntime, undefined, 'a self-contained catalog executes its declared module');
+});
+
+test('a bound catalog uses just the saved member home and launch arguments, never caller-supplied paths', async (t) => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-dsh', 'dsh');
+  admission.packageRecord.provenance.dependencyClosure = 'shipped';
+  const calls = [];
+  const { activation, runtime } = invocationRuntime(admission, declaration, async (_id, _action, params) => {
+    calls.push(params);
+    return { status: 'configured', models: [] };
+  });
+  t.after(() => activation.abort());
+  const f = await routeFixture(t, { ref, admission, runtime });
+  const prior = catRegistry.getAllIds().map((id) => [id, catRegistry.getOrThrow(id)]);
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, entry] of prior) catRegistry.register(id, entry.config, entry);
+  });
+  const catId = 'catalog-member';
+  const args = ['--profile', 'acp', '--patch', join(f.root, 'member.patch.yml')];
+  const acp = { command: 'dsh', startupArgs: args, agentProvider: ref };
+  const configurationTemplatePath = join(f.root, 'cat-template.json');
+  await writeFile(
+    configurationTemplatePath,
+    JSON.stringify({ version: 2, breeds: [{ catId, variants: [{ catId, acp }] }] }),
+  );
+  catRegistry.register(
+    catId,
+    { id: catId, clientId: 'acp', carrier: 'acp', agentProvider: ref, env: { DSH_HOME: f.root, OTHER: 'private' } },
+    { configurationTemplatePath },
+  );
+  const response = await f.models({ catId });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(calls[0], { registeredAcp: { home: f.root, args } });
+  assert.equal((await f.models({ catId, registeredAcp: { home: f.root, args } })).statusCode, 400);
+  assert.equal(calls.length, 1);
+  assert.equal((await f.models({ catId: 'unsaved-draft' })).statusCode, 200);
+  assert.deepEqual(calls[1], {});
 });
 
 test('a catalogProbe declaration resolves its launchPlan CLI on Windows .cmd shims', async (t) => {

@@ -821,6 +821,7 @@
   },
   "composerPop": {
     "memberModel": {
+      "notConfigured": "No models in this profile. Check the member profile and the provider’s model list, then refresh.",
       "loading": "Resolving model",
       "unreported": "Tool-selected model · not reported yet",
       "unavailable": "Could not read model catalog"
