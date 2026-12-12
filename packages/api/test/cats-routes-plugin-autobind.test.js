@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -204,5 +204,121 @@ describe('Phase 3B member plugin autobind on switch & create', () => {
       explicitOptOut.json().cat.agentProvider,
       process.platform === 'win32' ? 'plugin:official.agent-kimi/kimi' : null,
     );
+  });
+
+  it('migrates pre-V2 agentProvider: null on non-ACP members to official plugins and surfaces AGENT_PLUGIN_BINDING_REQUIRED when unbound (#2380)', async (t) => {
+    const prevConfigRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+    const prevTemplatePath = process.env.CAT_TEMPLATE_PATH;
+    const prevCodexHome = process.env.CODEX_HOME;
+    const prevCodexSqliteHome = process.env.CODEX_SQLITE_HOME;
+    const prevClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+    const { dir: projectRoot, claudeDir } = createTempProjectRoot();
+    copyFileSync(new URL('../../../cat-template.json', import.meta.url), join(projectRoot, 'cat-template.json'));
+    process.env.CAT_CAFE_CONFIG_ROOT = projectRoot;
+    process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
+    process.env.CLAUDE_CONFIG_DIR = claudeDir;
+    t.after(() => {
+      if (prevConfigRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+      else process.env.CAT_CAFE_CONFIG_ROOT = prevConfigRoot;
+      if (prevTemplatePath === undefined) delete process.env.CAT_TEMPLATE_PATH;
+      else process.env.CAT_TEMPLATE_PATH = prevTemplatePath;
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+      if (prevCodexSqliteHome === undefined) delete process.env.CODEX_SQLITE_HOME;
+      else process.env.CODEX_SQLITE_HOME = prevCodexSqliteHome;
+      if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir;
+    });
+
+    // Simulate a pre-#2267 cat-catalog.json where built-in non-ACP members stored agentProvider: null
+    writeFileSync(
+      join(projectRoot, '.cat-cafe', 'cat-catalog.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          memberInitialization: 'user_selected_v1',
+          breeds: [
+            {
+              id: 'legacy-claude',
+              catId: 'legacy-claude',
+              name: '布偶猫',
+              displayName: '布偶猫',
+              nickname: '宪宪',
+              avatar: '/avatars/ragdoll.png',
+              color: { primary: '#6366f1', secondary: '#eef2ff' },
+              mentionPatterns: ['@legacy-claude'],
+              roleDescription: 'Developer',
+              defaultVariantId: 'legacy-claude-default',
+              variants: [
+                {
+                  id: 'legacy-claude-default',
+                  clientId: 'anthropic',
+                  carrier: 'cli',
+                  configurationSource: 'native_tool',
+                  agentProvider: null,
+                  defaultModel: 'claude-sonnet-4-5',
+                  mcpSupport: true,
+                  personality: 'Direct',
+                  cli: { command: 'claude', outputFormat: 'stream-json' },
+                },
+              ],
+            },
+            {
+              id: 'legacy-codex',
+              catId: 'legacy-codex',
+              name: '缅因猫',
+              displayName: '缅因猫',
+              nickname: '砚砚',
+              avatar: '/avatars/maine-coon.png',
+              color: { primary: '#0f172a', secondary: '#f1f5f9' },
+              mentionPatterns: ['@legacy-codex'],
+              roleDescription: 'Reviewer',
+              defaultVariantId: 'legacy-codex-default',
+              variants: [
+                {
+                  id: 'legacy-codex-default',
+                  clientId: 'openai',
+                  carrier: 'app_server',
+                  configurationSource: 'native_tool',
+                  agentProvider: null,
+                  defaultModel: 'gpt-5.4',
+                  mcpSupport: true,
+                  personality: 'Direct',
+                },
+              ],
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      'utf-8',
+    );
+
+    const { default: Fastify } = await import('fastify');
+    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const app = Fastify();
+    t.after(() => app.close());
+    let registered = new Set([
+      'plugin:official.agent-claude-code/claude-code',
+      'plugin:official.agent-codex/codex-app-server',
+    ]);
+    await app.register(catsRoutes, { isAgentProviderRegistered: (ref) => registered.has(ref) });
+    const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/cats', headers });
+    assert.equal(listRes.statusCode, 200, listRes.body);
+    const byId = new Map(listRes.json().cats.map((c) => [c.id, c]));
+    assert.equal(byId.get('legacy-claude').agentProvider, 'plugin:official.agent-claude-code/claude-code');
+    assert.equal(byId.get('legacy-codex').agentProvider, 'plugin:official.agent-codex/codex-app-server');
+    assert.equal(byId.get('legacy-claude').unavailableReason, undefined);
+
+    // When the official plugin is disabled/unregistered, unavailableReason explains AGENT_PLUGIN_BINDING_REQUIRED
+    registered = new Set();
+    const disabledRes = await app.inject({ method: 'GET', url: '/api/cats', headers });
+    assert.equal(disabledRes.statusCode, 200, disabledRes.body);
+    const disabledClaude = disabledRes.json().cats.find((c) => c.id === 'legacy-claude');
+    assert.equal(disabledClaude.unavailableReason?.code, 'AGENT_PLUGIN_BINDING_REQUIRED');
+    assert.match(disabledClaude.unavailableReason?.message ?? '', /Agent 插件/);
   });
 });

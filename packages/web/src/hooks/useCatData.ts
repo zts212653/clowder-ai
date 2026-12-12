@@ -109,6 +109,8 @@ export interface CatData {
   mcpSupport?: boolean;
   /** F247: immutable transport identity for the built-in ChatGPT Pro cloud member. */
   identityProtection?: BuiltinCloudIdentityProtection;
+  /** Runtime plugin/registration unavailability surfaced to member settings. */
+  unavailableReason?: { code: string; message: string };
   /** F32-b P4: Human-readable variant label (e.g. "4.5", "Sonnet") */
   variantLabel?: string;
   /** F32-b P4: Whether this is the default variant for its breed */

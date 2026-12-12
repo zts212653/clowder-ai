@@ -1,7 +1,14 @@
 import type { CatCafeConfig, ClientId } from '@cat-cafe/shared';
-import { builtinAccountFamilyForClient, type NativeToolIdentity, nativeToolIdentityFor } from '@cat-cafe/shared';
+import {
+  builtinAccountFamilyForClient,
+  isBuiltinGptProIdentity,
+  type NativeToolIdentity,
+  nativeToolIdentityFor,
+} from '@cat-cafe/shared';
 import { LEGACY_GEMINI_CONSUMER_CAT_IDS, resolveAgyGeminiDefaultModel } from '../../../config/agy-gemini-models.js';
+import { officialAgentBindings } from '../../plugin/declared/agent-adapter-official-clients.js';
 import { isRecord, readStringArray, resolveVariantCatId } from './role-catalog-records.js';
+import { resolveCatCarrier } from './role-projection.js';
 import { normalizeMentionAlias } from './template-variant-backfill.js';
 
 // Legacy catalogs used these client IDs as provider values.
@@ -177,6 +184,23 @@ export function migrateCatalogVariants(
 
       if (migrateLegacyGeminiConsumerCarrier(variant, typeof breed.catId === 'string' ? breed.catId : undefined)) {
         dirty = true;
+      }
+
+      // #2380: pre-#2267 catalogs saved agentProvider: null on non-ACP first-party members
+      // because Host execution ran built-in non-ACP services directly. Migrate unflagged
+      // legacy nulls to implicit official bindings while preserving explicit V2 opt-outs.
+      if (variant.agentProvider === null && variant.agentProviderUnbound !== true) {
+        const resolvedCatId = resolveVariantCatId(breed, variant);
+        const carrier = resolveCatCarrier(variant as Parameters<typeof resolveCatCarrier>[0]);
+        if (
+          carrier !== 'acp' &&
+          !(resolvedCatId && isBuiltinGptProIdentity(resolvedCatId)) &&
+          typeof variant.clientId === 'string' &&
+          officialAgentBindings.implicit(variant.clientId, carrier) !== undefined
+        ) {
+          delete variant.agentProvider;
+          dirty = true;
+        }
       }
 
       const client = builtinAccountFamilyForClient((variant.clientId ?? variant.provider) as ClientId);

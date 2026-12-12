@@ -164,6 +164,8 @@ const catVariantSchema = z
       .regex(/^plugin:[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,63}$/)
       .nullable()
       .optional(),
+    /** Marks an explicit V2 unbind so pre-#2267 legacy null bindings can migrate to official plugins. */
+    agentProviderUnbound: z.boolean().optional(),
     accountRef: z.string().min(1).optional(), // F127: concrete account binding
     accountBindingMode: z.enum(['follow', 'override']).optional(),
     creationReceipt: z.object({ requestHash: z.string().length(64), payloadHash: z.string().length(64) }).optional(),

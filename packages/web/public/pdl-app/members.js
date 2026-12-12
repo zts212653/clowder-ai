@@ -284,7 +284,7 @@ function bindMembers() {
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
             ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
             on: enabled(c),
-            availability: projectMemberAvailability(c.id),
+            availability: c.unavailableReason ? 'unavailable' : projectMemberAvailability(c.id),
             cloud: carrier(c) === 'cloud',
           };
         }),
@@ -924,7 +924,7 @@ function bindMembers() {
       });
     if (!isDsh && f.acpAgentProvider && !pluginRuntimes.some((row) => row.id === f.acpAgentProvider))
       pluginRuntimes.unshift({ id: f.acpAgentProvider, label: f.acpAgentProvider });
-    if (!isDsh && !matchedPluginRows.some((row) => row.id === implicitRef && row.isFirstParty))
+    if (!isDsh && (!f.acpAgentProvider || !matchedPluginRows.some((row) => row.id === implicitRef && row.isFirstParty)))
       pluginRuntimes.unshift({ id: '', label: tc('memberForm.fields.pluginClientNone'), disabled: !canClearPlugin(f) });
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
@@ -1154,6 +1154,9 @@ function bindMembers() {
     if (!state) return null;
     const cat = state.member;
     const memberForm = form();
+    const unavailableNote =
+      (cat.unavailableReason && cat.unavailableReason.message) || (cat.roster && cat.roster.reason) || '';
+    const memberEnabled = !cat.roster || cat.roster.available;
     return {
       id: cat.id,
       load: memberLoad(),
@@ -1163,9 +1166,10 @@ function bindMembers() {
       model: memberForm.cloud ? cat.defaultModel : memberForm.preferences.model,
       modelLabel: memberForm.cloud ? cat.defaultModel : memberForm.preferences.modelLabel,
       modelSource: memberForm.cloud ? undefined : memberForm.preferences.modelSource,
-      on: !cat.roster || cat.roster.available,
-      is: { ok: !cat.roster || cat.roster.available },
-      note: cat.roster && cat.roster.reason,
+      on: memberEnabled,
+      state: unavailableNote ? 'unavailable' : '',
+      is: { ok: memberEnabled && !unavailableNote },
+      note: unavailableNote,
       form: memberForm,
     };
   };

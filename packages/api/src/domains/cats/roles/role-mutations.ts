@@ -36,6 +36,7 @@ function createBreedFromInput(input: RuntimeCatInput): StoredBreed {
         ...(input.creationReceipt ? { creationReceipt: input.creationReceipt } : {}),
         ...(input.configurationSource ? { configurationSource: input.configurationSource } : {}),
         ...(input.agentProvider !== undefined ? { agentProvider: input.agentProvider } : {}),
+        ...(input.agentProvider === null ? { agentProviderUnbound: true } : {}),
         carrier: input.carrier,
         ...(input.variantLabel != null && input.variantLabel.trim().length > 0
           ? { variantLabel: input.variantLabel.trim() }

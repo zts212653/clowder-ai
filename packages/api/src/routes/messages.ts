@@ -533,9 +533,18 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
       });
       if (preview.requiresConfirmation) {
         if (preview.targetCats.length === 0) {
+          const unavailableReasons = [
+            ...new Set(
+              (preview.unavailableTargets ?? [])
+                .map((id) => router.getUnavailableReason?.(id)?.message?.trim())
+                .filter((msg): msg is string => Boolean(msg)),
+            ),
+          ];
+          const baseError = '指定角色当前不可用，且没有有效接替成员，请选择可用角色后再发送。';
           return reply.code(409).send({
             code: 'ROUTING_TARGET_UNAVAILABLE',
-            error: '指定角色当前不可用，且没有有效接替成员，请选择可用角色后再发送。',
+            error: baseError,
+            ...(unavailableReasons.length > 0 ? { detail: `${baseError}（${unavailableReasons.join(' ')}）` } : {}),
             ...(preview.routingWarnings ? { routingWarnings: preview.routingWarnings } : {}),
           });
         }
