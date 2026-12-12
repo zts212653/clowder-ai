@@ -166,6 +166,7 @@ export function readCodexLaunchProjection(
     digest: string;
     commandAndArgsOnly: boolean;
     verifiedDesktopNodeRepl?: boolean;
+    disabledNatively?: boolean;
   }[];
   shellEnvironmentExclusions: readonly string[];
 } {
@@ -306,12 +307,17 @@ export function readCodexLaunchProjection(
         'tool_timeout_sec',
         'enabled',
       ]);
-      const verifiedDesktopNodeRepl =
-        name === 'node_repl' &&
+      const officialDesktopNodeRepl =
         /^[A-Z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[A-Za-z0-9._-]+\\app\\resources\\cua_node\\bin\\node_repl\.exe$/i.test(
           command,
-        ) &&
-        Boolean(argsList && argsList.length === 0) &&
+        ) ||
+        /^\/Applications\/(?:ChatGPT|Codex)\.app\/Contents\/Resources\/(?:app\/resources\/)?cua_node\/bin\/node_repl$/.test(
+          command,
+        );
+      const verifiedDesktopNodeRepl =
+        name === 'node_repl' &&
+        officialDesktopNodeRepl &&
+        (server.args === undefined || Boolean(argsList && argsList.length === 0)) &&
         Object.keys(server).every((key) => allowedNodeReplKeys.has(key)) &&
         (server.env === undefined ||
           (Boolean(serverEnv) && Object.values(serverEnv!).every((val) => typeof val === 'string')));
@@ -324,6 +330,7 @@ export function readCodexLaunchProjection(
           argsList.every((arg) => typeof arg === 'string') &&
           Object.keys(server).every((key) => key === 'command' || key === 'args'),
         ...(verifiedDesktopNodeRepl ? { verifiedDesktopNodeRepl: true } : {}),
+        ...(server.enabled === false ? { disabledNatively: true } : {}),
       };
     }),
     shellEnvironmentExclusions,

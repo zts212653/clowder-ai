@@ -196,13 +196,15 @@ export async function planOrdinaryCodexProcess(
   const projection = readCodexLaunchProjection(profile.credentialHome, cwd, [], { nativeHome: inherited.HOME });
   if (profile.nativeMcpDefinitionDigest !== projection.nativeMcpDefinitionDigest)
     rejected('ordinary Codex native MCP inventory changed');
+  // Entries the native config already turns off never start, so they need no ordinary-session approval.
+  const activeNativeMcp = projection.nativeMcpDefinitions.filter((definition) => !definition.disabledNatively);
   const nativeMcp =
-    profile.hasConfiguredMcp || legacy
-      ? { legacy: Boolean(legacy), definitions: projection.nativeMcpDefinitions }
-      : undefined;
+    profile.hasConfiguredMcp || legacy ? { legacy: Boolean(legacy), definitions: activeNativeMcp } : undefined;
+  // Without a resolved capability scope there is no Node REPL grant and every ambient native MCP stays disabled;
+  // only a grant that is being admitted needs the resolved scope behind it.
   if (
     role.mcpSupport !== false &&
-    (!mcp?.available || (nativeMcp && !mcp.resolved) || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared')
+    (!mcp?.available || (legacy && !mcp.resolved) || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared')
   )
     rejected('ordinary Codex requires an admitted shared MCP scope');
   const legacyProjection = legacy
