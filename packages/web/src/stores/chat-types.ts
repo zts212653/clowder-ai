@@ -756,6 +756,7 @@ export interface QueueEntry {
     source?: import('@cat-cafe/shared').ConnectorSource;
   };
   /** Server-owned executable recovery projection; absent only on legacy cached snapshots. */
+  retryAt?: number;
   recoveryActions?: QueueRecoveryAction[];
   taskHandoff?: boolean;
   taskHandoffWait?: {

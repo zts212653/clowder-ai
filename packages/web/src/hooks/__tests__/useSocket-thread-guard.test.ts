@@ -1084,7 +1084,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
     expect(mockSetThreadHasActiveInvocation).toHaveBeenCalledWith('thread-A', true);
   });
 
-  it('does not let a reduced background queue_updated snapshot erase a canonical Append action', async () => {
+  it('retains the retry time and canonical Append action through a reduced background queue_updated snapshot', async () => {
     mockStoreCurrentThreadId = 'thread-A';
     const canonicalEntry = {
       id: 'q-append',
@@ -1092,6 +1092,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
       userId: 'test-user',
       kind: 'conversation_input',
       content: 'append me',
+      retryAt: 12345,
       from: { kind: 'user', userId: 'test-user' },
       targetCats: ['opus'],
       mergedMessageIds: [],
@@ -1124,7 +1125,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
     act(() => {
       simulateServerEvent('queue_updated', {
         threadId: 'thread-B',
-        queue: [{ ...canonicalEntry, lifecycleActions: undefined }],
+        queue: [{ ...canonicalEntry, retryAt: undefined, lifecycleActions: undefined }],
         action: 'enqueued',
       });
     });

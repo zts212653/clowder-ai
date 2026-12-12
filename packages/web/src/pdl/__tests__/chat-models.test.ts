@@ -497,6 +497,37 @@ describe('chat contract projections', () => {
     expect(chatModels(data, fixtureUi()).chatComposer.queue).toBeNull();
   });
 
+  it('shows only the retrying input in Queue while an identical delivered input stays in History', () => {
+    const data = fixtureData();
+    data.executions = [];
+    data.input = '';
+    const delivered = data.messages[0];
+    const pending = { ...delivered, id: 'pending-copy', deliveredAt: undefined, lifecycle: undefined };
+    data.messages.push(pending);
+    const entry = {
+      id: 'retry-2',
+      threadId: data.threadId,
+      messageId: pending.id,
+      content: delivered.content,
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      retryAt: 1000,
+      createdAt: 900,
+    } as QueueEntry;
+    data.queue.push(entry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatStream.items.map((m) => m.mid)).toEqual(['user-1', 'reply-1']);
+    expect(vm.chatComposer.queue?.items).toMatchObject([{ key: entry.id, retryWaiting: true }]);
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    data.input = 'another message';
+    expect(vm.chatComposer.send.stop).toBe(false);
+    data.input = '';
+    data.queue = [];
+    expect(vm.chatComposer.send.stop).toBe(false);
+    expect(vm.chatStream.items.map((m) => m.mid)).toContain(pending.id);
+  });
+
   it('uses exact message ids for streamed replacements and reply references', () => {
     const data = fixtureData();
     const before = chatModels(data, fixtureUi()).chatStream.items[1];

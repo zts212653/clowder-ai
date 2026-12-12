@@ -422,6 +422,7 @@ async function guardThreadOwnership(
 
 export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, opts) => {
   const { threadStore, invocationQueue, queueProcessor, invocationTracker, socketManager, messageStore } = opts;
+  const enrichQueue = (entries: QueueEntry[]) => enrichQueueEntries(entries, messageStore, queueProcessor.queueRetryAt);
   registerCollectiveReplyRecovery(app, opts, (request, reply, threadId) =>
     guardThreadOwnership(request, reply, threadStore, threadId),
   );
@@ -1555,7 +1556,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     }));
     const queueEntries = invocationQueue.list(threadId, guard.userId);
     const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
-    const enrichedQueue = await enrichQueueEntries(queueEntries, messageStore);
+    const enrichedQueue = await enrichQueue(queueEntries);
     return {
       queue: await Promise.all(
         enrichedQueue.map(async (entry) => {
@@ -1606,7 +1607,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
         return {
           ...result,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision,
         };
       }
@@ -1615,7 +1616,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           outcome: 'recovered',
           recovery: result.recovery,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision: invocationQueue.snapshotRevision(threadId, guard.userId),
         };
       }
@@ -1736,7 +1737,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           error: '撤出未完成，消息仍保留在待处理队列中',
           code: 'QUEUE_WITHDRAWAL_FAILED',
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
         };
       }
       if (removed) {
@@ -2529,7 +2530,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               : '撤出未完成，消息仍保留在待处理队列中',
           code: cleared.length > 0 ? 'QUEUE_WITHDRAWAL_PARTIAL' : 'QUEUE_WITHDRAWAL_FAILED',
           cleared: cleared.map(projectPublicQueueEntry),
-          queue: await enrichQueueEntries(remaining, messageStore),
+          queue: await enrichQueue(remaining),
         };
       }
 
@@ -2548,7 +2549,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       cleared.push(claimed);
     }
     const remaining = invocationQueue.list(threadId, guard.userId);
-    const queue = await enrichQueueEntries(remaining, messageStore);
+    const queue = await enrichQueue(remaining);
     await emitQueueUpdated(
       socketManager,
       guard.userId,

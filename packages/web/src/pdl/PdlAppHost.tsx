@@ -117,7 +117,7 @@ import {
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall';
 import { getUserId } from '@/utils/userId';
-import { type ChatData, composerTrigger } from './chat-models';
+import { type ChatData, composerTrigger, isQueueRetryWaiting } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
@@ -1737,24 +1737,20 @@ function ChatBinding({
             (!args.executionId || e.executionId === args.executionId) &&
             e.cancelability.state === 'cancelable',
         );
+        // Snapshot the composer's waits before cancellation. A per-run stop must leave other waits alone.
+        const retrying =
+          name === 'stop' && !args.id && !args.executionId
+            ? current.current.queue.filter((entry) => entry.threadId === threadId && isQueueRetryWaiting(entry))
+            : [];
         await Promise.all(runs.map((run) => cancelProjectedExecution(run)));
-        // A retry-backoff entry has no live execution to cancel: stop must also withdraw the queue
-        // retries it is waiting on, otherwise the error loop keeps replaying after the click.
-        const retrying = current.current.queue.filter(
-          (entry) =>
-            entry.threadId === threadId &&
-            !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'),
-        );
         if (retrying.length) {
           await Promise.all(
             retrying.map((entry) =>
-              request(
-                `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`,
-                { method: 'DELETE' },
-              ).catch(() => undefined),
+              request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`, {
+                method: 'DELETE',
+              }),
             ),
-          );
-          await reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop');
+          ).finally(() => reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop'));
         }
         return;
       }

@@ -2532,6 +2532,65 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
     await waitFor(() => queuedIds(harness).length === 0);
   });
 
+  it('publishes an automatic retry wait and clears its timer on exact withdrawal', async () => {
+    const harness = createHarness({
+      routeExecution: async function* () {
+        throw new Error('backend_failure: service temporarily overloaded');
+      },
+    });
+    const { entry, message } = await admitMessage(harness);
+    await harness.processor.requestDrain('thread-1');
+    await waitFor(() => harness.log.warn.mock.calls.some(({ arguments: [info] }) => info.retryAt));
+    const updates = harness.socketManager.emitToUser.mock.calls
+      .filter(({ arguments: [, event] }) => event === 'queue_updated')
+      .map(({ arguments: [, , snapshot] }) => snapshot);
+    const pending = updates.at(-1).queue.find((row) => row.id === entry.id);
+    assert.equal(pending.status, 'queued');
+    assert.equal(pending.messageId, message.id);
+    assert.ok(pending.retryAt > Date.now());
+    assert.equal(pending.retryAt, harness.processor.queueRetryAt(entry.id));
+    assert.equal((await harness.queue.getDurableEntry('thread-1', entry.id)).retryAt, undefined);
+    assert.equal(
+      harness.socketManager.broadcastAgentMessage.mock.calls.some(({ arguments: [event] }) => event.type === 'error'),
+      false,
+    );
+    const claimed = await harness.queue.claimQueuedEntryForWithdrawal('thread-1', 'user-1', entry.id);
+    assert.ok(claimed);
+    const removed = await harness.queue.commitClaimedWithdrawal('thread-1', entry.id);
+    harness.processor.registerCallerDispatchQueueWithdrawal(removed);
+    assert.equal(harness.processor.queueRetryAt(entry.id), undefined);
+  });
+
+  for (const [kind, error] of [
+    ['permanent failure', Object.assign(new Error('permission denied'), { code: 'EACCES' })],
+    ['exhausted retry', new Error('backend_failure: service temporarily overloaded')],
+  ]) {
+    it('publishes one durable delivery failure for a pre-admission ' + kind, async () => {
+      const harness = createHarness({
+        processorOptions: { retryDeferral: { maxRetryAttempts: 0 } },
+        routeExecution: async function* () {
+          throw error;
+        },
+      });
+      const { entry, message } = await admitMessage(harness);
+      await harness.processor.requestDrain('thread-1');
+      await waitFor(() => harness.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id) === null);
+      const source = await harness.messageStore.getById(message.id);
+      assert.equal(source.lifecycle.dispatchRefs.length, 1);
+      const [ref] = source.lifecycle.dispatchRefs;
+      assert.equal(ref.phase, 'settled');
+      const failure = await harness.messageStore.getById(ref.statusMessageId);
+      assert.equal(failure.lifecycle.kind, 'delivery_failure');
+      assert.equal(failure.lifecycle.inputMessageId, message.id);
+      assert.equal(failure.lifecycle.sourceEntryId, entry.id);
+      assert.match(failure.content, /未送达/);
+      assert.equal(
+        harness.socketManager.broadcastAgentMessage.mock.calls.some(({ arguments: [event] }) => event.type === 'error'),
+        false,
+      );
+    });
+  }
+
   it('removes a permanent failure and delivers its timed-out sibling on retry', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_790_000_000_000 });
     const attempts = [];
