@@ -9,7 +9,7 @@
   const gutterBudget = 176;
   const saved = store.get(widthKey, null);
   let preferred = Number.isFinite(saved) && saved >= minimum ? saved : null;
-  let mounted, readingWidth;
+  let mounted, readingWidth, handleMetrics;
 
   const drawChat = PDL_BLOCKS.chatpage;
   PDL_BLOCKS.chatpage = function (block, scope, root) {
@@ -20,7 +20,7 @@
       const label = S.lang === 'en'
         ? `Resize conversation width (${side} edge)`
         : `调整会话正文宽度（${side === 'left' ? '左' : '右'}侧）`;
-      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-valuemin="${minimum}" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
+      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-valuemin="${minimum}" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0"${mounted ? handleMetrics : ' hidden'}></div>`;
     }).join('');
     // Keep the measured width in the host patch so its first layout uses the same reading column.
     const view = readingWidth ? html.replace(/^<div class="chat"[^>]*>/, opening => {
@@ -60,6 +60,8 @@
         surface.style.setProperty('--dsh-reading-width', readingWidth);
       const maximum = maxWidth();
       const hidden = maximum <= minimum;
+      // Keep the next keyed patch from hiding both handles only to show them again in onRender.
+      handleMetrics = `${hidden ? ' hidden' : ''} aria-valuemax="${maximum}" aria-valuenow="${resolved}"`;
       handles.forEach(handle => {
         if (handle.hidden !== hidden) handle.hidden = hidden;
         if (handle.getAttribute('aria-valuemax') !== String(maximum)) handle.setAttribute('aria-valuemax', maximum);
