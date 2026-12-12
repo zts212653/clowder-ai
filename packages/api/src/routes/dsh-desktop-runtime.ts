@@ -178,7 +178,7 @@ export async function apply(ctx, config) {
 if (process.argv[2] === 'inspect') {
   // This one-shot subprocess owns no Desktop state. Finish after flushing its
   // reply even when a native package keeps the Electron Node event loop alive.
-  const report = value => process.stdout.write(JSON.stringify(value), error => process.exit(error ? 1 : 0));
+  const report = value => process.stdout.write(JSON.stringify(value) + '\n', error => process.exit(error ? 1 : 0));
   inspect(JSON.parse(process.argv[3])).then(
     report,
     error => report({
