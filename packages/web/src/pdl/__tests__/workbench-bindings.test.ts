@@ -1051,13 +1051,18 @@ it('uses a connected file location matching the active conversation and resolves
   const original = vi.mocked(apiFetch).getMockImplementation()!;
   const locations = [{ root: '/project', status: 'available', connection: 'required' }];
   const project = '/project/nested';
+  let generated = false;
   const data = fixtureData();
   data.threads = [{ ...data.threads[0]!, id: data.threadId, projectPath: project }];
   vi.mocked(apiFetch).mockImplementation((path, input) => {
     if (path === '/api/workspace/file-locations') return Promise.resolve(response({ locations }));
     if (path === '/api/workspace/resolve-file-source')
       return Promise.resolve(
-        response({ kind: 'file', worktreeId: 'durable', path: 'nested/clowder-first-show-deadbeef.html' }),
+        response(
+          generated
+            ? { kind: 'file', worktreeId: 'durable', path: 'nested/clowder-first-show-deadbeef.html' }
+            : { kind: 'missing' },
+        ),
       );
     return original(path, input);
   });
@@ -1069,14 +1074,19 @@ it('uses a connected file location matching the active conversation and resolves
   await result.current.action('qsFileSource', { project, path: '../clowder-first-show-deadbeef.html' });
   await expect(
     result.current.action('qsFileSource', { project, path: 'clowder-first-show-deadbeef.html' }),
+  ).resolves.toBe(false);
+  generated = true;
+  await expect(
+    result.current.action('qsFileSource', { project, path: 'clowder-first-show-deadbeef.html' }),
   ).resolves.toMatchObject({
     worktreeId: 'durable',
     path: 'nested/clowder-first-show-deadbeef.html',
   });
   const sources = vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/workspace/resolve-file-source');
-  expect(sources).toHaveLength(1);
+  expect(sources).toHaveLength(2);
   expect(JSON.parse(String(sources[0]?.[1]?.body))).toEqual({
     selectedRoot: project,
+    probe: true,
     path: 'clowder-first-show-deadbeef.html',
   });
 });

@@ -460,6 +460,7 @@ export function useWorkbenchBindings(
         !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path)) return false;
       return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
         selectedRoot: project,
+        probe: true,
         path: args.path,
       }).then(
         (result) => (result.kind === 'file' ? result : false),

@@ -18,8 +18,22 @@ test('a configured workspace is listed and opens through the same canonical file
   try {
     registerWorkspaceFileSourceRoutes(app, () => 'operator');
     const output = 'clowder-first-show-deadbeef.html';
-    await writeFile(join(root, output), '<!doctype html><title>Showcase</title>');
     const canonical = await realpath(root);
+    const resolveOutput = (path: string, probe = false) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/workspace/resolve-file-source',
+        headers,
+        payload: { selectedRoot: canonical, path, ...(probe && { probe }) },
+      });
+    assert.equal((await resolveOutput(output)).statusCode, 404);
+    const pending = await resolveOutput(output, true);
+    assert.equal(pending.statusCode, 200, pending.body);
+    assert.deepEqual(pending.json(), { kind: 'missing' });
+    assert.equal((await resolveOutput('../outside.html', true)).statusCode, 403);
+    assert.equal((await resolveOutput('.env', true)).statusCode, 403);
+    await writeFile(join(root, output), '<!doctype html><title>Showcase</title>');
+    assert.equal((await resolveOutput(output, true)).json().kind, 'file');
     const inventory = await app.inject({ method: 'GET', url: '/api/workspace/file-locations', headers });
     assert.equal(inventory.statusCode, 200, inventory.body);
     assert.ok(
