@@ -10,6 +10,7 @@ import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadS
 import type { LocalSessionList, LocalSessionMetadata } from '../domains/cats/services/types.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
+import { validateProjectPathDetailed } from '../utils/project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { registerLocalSessionListRoute } from './local-session-list-routes.js';
 
@@ -110,6 +111,12 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
         const session = await options.inspectLocalSession(catId, sessionId, { userId });
         if (session.sessionId !== sessionId || session.clientId !== cat.config.clientId)
           throw new Error('Native session inspection returned a different identity');
+        const project = await validateProjectPathDetailed(session.projectPath);
+        if (!project.ok && project.reason === 'denied_root')
+          return reply.status(403).send({
+            code: 'SESSION_PROJECT_DENIED',
+            error: '此会话的项目目录不在当前实例的授权范围内。请改选已授权项目的会话，或在原项目已获授权的实例中导入。',
+          });
         return { session: { ...session, firstPrompt: humanSessionFirstLine(session.firstPrompt) } };
       } catch (error) {
         return reply.status(409).send(localSessionFailure(error));

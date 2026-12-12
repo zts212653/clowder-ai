@@ -5518,6 +5518,56 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       await writer.flush(newInfo);
     });
 
+  it('keeps an unavailable exact session bound and explains how to recover without replacing it', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
+    const chain = new SessionChainStore();
+    const identity = { catId: 'gemini38', threadId: 'unavailable-resume', userId: 'owner' };
+    const old = await chain.create(identity);
+    await chain.update(old.id, { cliSessionId: 'existing-native-session' });
+    const deps = makeDeps();
+    deps.sessionManager.get = async () => 'existing-native-session';
+    deps.sessionManager.resolveWorkingDirectory = () => process.cwd();
+    const attempts = [];
+    const messages = await collect(
+      invokeSingleCat(
+        {
+          ...deps,
+          sessionChainStore: chain,
+          sessionSealer: new SessionSealer(chain),
+          threadStore: {
+            get: async () => ({ projectPath: process.cwd(), createdBy: 'owner' }),
+            updateParticipantActivity: async () => {},
+          },
+        },
+        {
+          ...identity,
+          prompt: 'Latest message',
+          isLastCat: true,
+          rebuildPromptAfterSessionSeal: async () => 'Recovered history',
+          service: {
+            requiresExactSavedResume: () => true,
+            async *invoke(_prompt, options) {
+              attempts.push([options.sessionId, options.requireExactResume]);
+              const failure = { catId: identity.catId, errorCode: 'resume_unavailable', timestamp: Date.now() };
+              yield { ...failure, type: 'error', error: 'Antigravity conversation unavailable' };
+              yield { ...failure, type: 'done' };
+            },
+          },
+        },
+      ),
+    );
+    assert.deepEqual(attempts, [['existing-native-session', true]]);
+    const active = await chain.getActive(identity.catId, identity.threadId, identity.userId);
+    assert.equal(active.id, old.id);
+    assert.equal(active.cliSessionId, 'existing-native-session');
+    const error = messages.find((message) => message.type === 'error');
+    assert.equal(error.errorCode, 'resume_unavailable');
+    assert.match(error.error, /Antigravity conversation unavailable/);
+    assert.match(error.error, /授权.*封存会话/);
+    assert.equal(messages.at(-1).errorCode, 'resume_unavailable');
+  });
+
   it('F325 refuses Native replacement without history or after visible provider output', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');

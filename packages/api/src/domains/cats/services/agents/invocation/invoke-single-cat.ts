@@ -4065,6 +4065,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         msg = { ...msg, metadata: { ...msg.metadata, usageCarrier: hostExecutionBoundary.carrier } };
       }
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);
+      if (
+        msg.type === 'error' &&
+        msg.errorCode === 'resume_unavailable' &&
+        sessionId &&
+        activeSessionRecordForResume?.cliSessionId === sessionId &&
+        deps.sessionSealer
+      ) {
+        const guidance =
+          '无法续接原生会话。请核对原客户端的登录授权和项目目录后重试。如需改用新会话，请在工作台为该成员选择「封存会话」，再重新发送。';
+        msg = { ...msg, error: msg.error ? `${guidance}（${msg.error}）` : guidance };
+      }
       if (executionAccount && msg.metadata)
         msg = {
           ...msg,
