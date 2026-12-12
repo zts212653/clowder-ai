@@ -57,6 +57,17 @@ test('centered frame dialogs fill their pane while other surfaces retain their l
     await checkCenter('center', 1440, 900);
     await checkCenter(undefined, 420, 740);
 
+    await frame.locator('iframe').evaluate((node) => {
+      node.style.height = '150px';
+      node.srcdoc = '<style>body{margin:0;height:100vh;display:grid;grid-template-rows:40px 1fr 40px}</style>' +
+        '<header>Feedback</header><main><textarea aria-label="Description"></textarea></main><footer>Send</footer>';
+    });
+    const shortFrame = await frame.locator('iframe').boundingBox();
+    assert.ok(shortFrame && shortFrame.height >= 740 * 0.64, 'a viewport-sized form keeps a usable vertical pane');
+    const description = frame.locator('iframe').contentFrame().getByRole('textbox', { name: 'Description' });
+    await description.fill('Example feedback');
+    assert.equal(await description.inputValue(), 'Example feedback');
+
     await page.evaluate(() => window.openFixture({ at: 'trigger', title: 'Trigger' }));
     const companion = await page.locator('.pop-trigger > .plugin-float').boundingBox();
     assert.equal(companion?.x, 68);
