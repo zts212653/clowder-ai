@@ -186,6 +186,59 @@ describe('returning from settings to the conversation space', () => {
 });
 
 describe('generic page: full layout contract across all PDL containers', () => {
+  it('paints late first history in small batches without deferring older pages or an explicit jump', async () => {
+    const { w, evalIn, data, port } = await bootTheme();
+    try {
+      const publish = (messages: typeof data.messages) => {
+        data.messages = messages;
+        port.data = fixtureInput(data);
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      };
+      const history = Array.from({ length: 32 }, (_, i) => ({
+        ...data.messages[0],
+        id: 'late-' + i,
+        content: 'Late history ' + i,
+        timestamp: data.messages[0].timestamp + i,
+      }));
+      data.threadId = 'late';
+      data.threads = [{ ...data.threads[0], id: data.threadId }];
+      publish([]);
+      await w.__settled();
+      evalIn(`
+        window.sizes = [];
+        onRender(() => window.sizes.push(document.querySelectorAll('#stream .cafe-m[data-mid]').length));
+      `);
+      publish(history);
+      await w.__settled();
+      expect(w.sizes).toEqual([6, 18, 30, 32]);
+      const stream = w.document.getElementById('stream');
+      expect(stream.querySelector('[data-mid="late-0"]')).toBeTruthy();
+      const older = history
+        .slice(0, 16)
+        .map((row) => ({ ...row, id: 'older-' + row.id, timestamp: row.timestamp - 32 }));
+      w.sizes = [];
+      publish([...older, ...history]);
+      await w.__settled();
+      expect(w.sizes).toEqual([32, 48]);
+      expect(w.document.getElementById('stream') === stream).toBe(true);
+      data.threadId = 'jump';
+      data.threads = [{ ...data.threads[0], id: data.threadId }];
+      publish([]);
+      await w.__settled();
+      publish(history.map((row) => ({ ...row, id: 'jump-' + row.id })));
+      await new Promise((resolve) => w.requestAnimationFrame(resolve));
+      expect(w.document.querySelectorAll('#stream .cafe-m[data-mid]')).toHaveLength(6);
+      evalIn("scrollToMessage('jump-late-0', () => {})");
+      expect(w.clowderChat.messageJumpPending).toBe(true);
+      expect(w.document.querySelectorAll('#stream .cafe-m[data-mid]')).toHaveLength(32);
+      await w.__settled();
+      expect(w.clowderChat.messageJumpTarget).toBe('jump-late-0');
+    } finally {
+      w.close();
+    }
+  });
+
   it('skips floating toolbar layout reads on ordinary chat renders without a full page', async () => {
     const { w, evalIn } = await bootTheme();
     expect(w.document.querySelector('.vw-page-full.page')).toBeNull();

@@ -688,16 +688,7 @@ function chatUpdate(port) {
       chatDataRender();
       return;
     }
-    const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat')
-      ENGINE_PARTS.deferUnitsFill = function (id) {
-        return id === 'stream:chat' || id === 'stream:theater';
-      };
-    try {
-      go(target, openNewConversation ? { address: true } : undefined);
-    } finally {
-      ENGINE_PARTS.deferUnitsFill = priorFill;
-    }
+    go(target, openNewConversation ? { address: true } : undefined);
     const timing = sidebarThreadRouteChanged();
     if (timing && timing.id === S.thread && S.route === target) {
       requestAnimationFrame(function () {
@@ -757,6 +748,15 @@ window.clowderChat = {
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);
     receiveChatData(port.data);
+    // A thread can open with an empty shell. Defer the first history batch even if it arrives after navigation.
+    let paintedHistoryThread;
+    ENGINE_PARTS.deferUnitsFill = function (id) {
+      return (
+        (id === 'stream:chat' || id === 'stream:theater') &&
+        paintedHistoryThread !== chatPort.threadId &&
+        !window.clowderChat.messageJumpPending
+      );
+    };
     // Register first: beforeRender runs last, onRender runs first, so only the
     // projection is recorded, not the other bindings' post-render effects.
     beforeRender(function () {
@@ -779,6 +779,7 @@ window.clowderChat = {
         });
         return;
       }
+      paintedHistoryThread = chatMessageIndex.size ? chatPort.threadId : undefined;
       const added = Array.from(next).filter(function (key) {
           return !heldNeeded.has(key);
         }),
