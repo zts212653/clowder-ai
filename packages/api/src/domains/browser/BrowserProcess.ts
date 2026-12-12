@@ -15,6 +15,7 @@
 import { type ChildProcess, fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { childProcessEnvironment } from '../../utils/child-env/child-node-environment.js';
 
 export interface BrowserEndpoint {
   port: number;
@@ -155,6 +156,7 @@ function defaultSpawn(): ChildProcess {
   const entry = new URL(`./browser-process-entry.${source ? 'ts' : 'js'}`, import.meta.url);
   return fork(fileURLToPath(entry), [], {
     execArgv: source ? ['--import', 'tsx'] : [],
+    env: childProcessEnvironment(),
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
 }

@@ -278,12 +278,26 @@ async function readIdentity(roots: ThemeRoots, dir: string, builtin: boolean) {
   return metadata;
 }
 
+type ListedPackage = Awaited<ReturnType<typeof readIdentity>> & { builtin?: true };
+
+/** One unreadable folder must not take the whole catalog down: warn and keep the healthy packages. */
+async function listedPackage(roots: ThemeRoots, dir: string, builtin: boolean): Promise<ListedPackage | null> {
+  try {
+    const packageIdentity = await readIdentity(roots, dir, builtin);
+    return builtin ? { ...packageIdentity, builtin: true } : packageIdentity;
+  } catch (error) {
+    console.warn(`[console-themes] skipping unreadable package ${dir}: ${(error as Error).message}`);
+    return null;
+  }
+}
+
 export async function listPackages(roots: ThemeRoots) {
   const [builtin, custom] = await Promise.all([packageIds(roots.builtin), packageIds(roots.custom)]);
-  return Promise.all([
-    ...builtin.map(async (id) => ({ ...(await readIdentity(roots, join(roots.builtin, id), true)), builtin: true })),
-    ...custom.filter((id) => !builtin.includes(id)).map((id) => readIdentity(roots, join(roots.custom, id), false)),
+  const packages = await Promise.all([
+    ...builtin.map((id) => listedPackage(roots, join(roots.builtin, id), true)),
+    ...custom.filter((id) => !builtin.includes(id)).map((id) => listedPackage(roots, join(roots.custom, id), false)),
   ]);
+  return packages.filter((entry): entry is ListedPackage => entry !== null);
 }
 
 export async function readPackage(roots: ThemeRoots, id: string) {
@@ -331,7 +345,15 @@ export async function readPackage(roots: ThemeRoots, id: string) {
       };
     }
   }
-  return { ...identity(theme), ...(builtin ? { builtin: true } : {}), uses, pdl: theme.pdl, components, i18n, assets };
+  return {
+    ...identity(theme),
+    ...(builtin ? { builtin: true } : {}),
+    uses,
+    pdl: theme.pdl,
+    components,
+    i18n,
+    assets,
+  };
 }
 
 export async function exportPackage(roots: ThemeRoots, id: string): Promise<Buffer> {

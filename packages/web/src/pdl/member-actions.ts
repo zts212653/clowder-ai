@@ -175,14 +175,15 @@ export async function readVoiceChoices() {
   return (await request<{ voices: CatVoiceOption[] }>('/api/tts/voices')).voices;
 }
 
-export async function readMemberSettings() {
+export async function readMemberSettings(options?: { includeRuntimeDetection?: boolean }) {
+  const includeRuntimeDetection = options?.includeRuntimeDetection ?? true;
   const [accounts, templates, snapshot, strategies, discovered, directory, libraries, l0, { cats }] = await Promise.all(
     [
       request<AccountsResponse>('/api/accounts'),
       request<{ templates: TemplateCard[] }>('/api/cat-templates'),
       request<{ config: ConfigData }>('/api/config'),
       request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-      readMemberRuntimes().catch(() => []),
+      includeRuntimeDetection ? readMemberRuntimes().catch(() => []) : Promise.resolve([]),
       request<{
         clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
         windowsPluginOnlyRouting?: boolean;

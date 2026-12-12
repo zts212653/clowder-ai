@@ -26,6 +26,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import {
   HELPER_READY,
@@ -148,6 +149,21 @@ export function resolveWindowsJobDirectory(dataDir?: string): string {
   return join(resolveCatCafeDataRoot(dataDir), WINDOWS_JOB_DIRECTORY);
 }
 
+/**
+ * #DEF-002: give the helper a private, known-writable TEMP. On locked-down hosts the inherited
+ * TEMP can be missing, redirected or ACE-restricted, and Add-Type's CodeDom temp directory then
+ * fails before the job is created. A child-local override avoids depending on that directory.
+ */
+function helperEnvironment(directory: string): NodeJS.ProcessEnv {
+  const temporary = join(directory, '.tmp');
+  try {
+    mkdirSync(temporary, { recursive: true, mode: 0o700 });
+  } catch {
+    // Best effort: an unwritable directory leaves the inherited TEMP in charge.
+  }
+  return { ...process.env, TEMP: temporary, TMP: temporary };
+}
+
 export interface WindowsApiJob {
   record: WindowsJobOwnerEntry;
   /** Data root holding this job's owner record and its execution links. */
@@ -205,11 +221,16 @@ export async function adoptWindowsApiJob(
   const helper = spawn('powershell.exe', powershellArgs(script), {
     stdio: [options.controllerPid ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    env: helperEnvironment(directory),
   });
   let stdout = '';
   let stderr = '';
+  // Chunk boundaries are not character boundaries; decode once across the whole stream so a
+  // multi-byte Chinese diagnostic is never split into replacement characters.
+  const stdoutDecoder = new StringDecoder('utf8');
+  const stderrDecoder = new StringDecoder('utf8');
   helper.stderr?.on('data', (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString()).slice(-2_000);
+    stderr = (stderr + stderrDecoder.write(chunk)).slice(-2_000);
   });
   const outcome = await new Promise<string>((resolve) => {
     const timer = setTimeout(() => {
@@ -221,7 +242,7 @@ export async function adoptWindowsApiJob(
       resolve(value);
     };
     helper.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      stdout += stdoutDecoder.write(chunk);
       if (stdout.includes(HELPER_READY)) finish(HELPER_READY);
       else if (stdout.includes('JOB_FAILED')) finish(stdout.trim().split('\n').pop() ?? 'JOB_FAILED');
     });

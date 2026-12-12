@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { MessageChannel, Worker } from 'node:worker_threads';
+import { childProcessEnvironment } from '../../../utils/child-env/child-node-environment.js';
 import { captureWindowsProviderHostContext } from '../../../utils/windows-provider-host.js';
 import { currentPluginCallContext, currentPluginOwnerRequestContext } from '../carrier/plugin-call-context.js';
 import { currentOwnerOperation, currentOwnerOperationRequest } from '../carrier/plugin-owner-operation-context.js';
@@ -87,6 +88,7 @@ export class ModuleExecutionWorker {
   #leaseProcess(instanceId: string): ModuleExecutionLease {
     const child = fork(this.#bootstrap(), {
       execArgv: [],
+      env: childProcessEnvironment(),
       serialization: 'advanced',
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });

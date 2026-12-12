@@ -107,3 +107,21 @@ test('caches a small theme without starting a worker and offloads a larger repla
   assert.strictEqual((await readPackage(roots, 'personal')).pdl, large.pdl);
   assert.equal(workerStarts, 1);
 });
+
+test('skips empty and broken package folders while listing healthy built-in and custom themes', async (t) => {
+  const roots = await fixture(t);
+  await mkdir(join(roots.builtin, 'healthy'), { recursive: true });
+  await writeFile(join(roots.builtin, 'healthy', 'theme.yaml'), `${header('healthy')}pdl: {views: {}}\n`);
+  await mkdir(join(roots.builtin, 'empty'), { recursive: true });
+  await mkdir(join(roots.custom, 'broken'), { recursive: true });
+  await writeFile(join(roots.custom, 'broken', 'theme.yaml'), 'id: [not-a-string\n');
+  await mkdir(join(roots.custom, 'personal'), { recursive: true });
+  await writeFile(join(roots.custom, 'personal', 'theme.yaml'), `${header('personal')}pdl: {views: {}}\n`);
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
+  t.after(() => t.mock.restoreAll());
+
+  assert.deepEqual(await listPackages(roots), [{ ...identity('healthy'), builtin: true }, identity('personal')]);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings.join('\n'), /skipping unreadable package/);
+});

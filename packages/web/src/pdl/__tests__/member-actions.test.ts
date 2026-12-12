@@ -1489,3 +1489,105 @@ it('distributes native and required account models and preserves a manual model 
     ['a', true, true],
   ]);
 });
+
+it('skips slow agent runtime probing on readMemberSettings when includeRuntimeDetection is false', async () => {
+  const baseFetch = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (String(path) === '/api/agent-access/v1/detect') {
+      throw new Error('detect must not run for members:list');
+    }
+    if (String(path) === '/api/agent-providers') {
+      return Response.json({ libraries: [] });
+    }
+    return baseFetch(path, init);
+  });
+
+  const meta = await readMemberSettings({ includeRuntimeDetection: false });
+  expect(meta.accounts).toEqual(profiles);
+  expect(meta.templates).toEqual([template]);
+  expect(meta.runtimes.some((runtime) => runtime.id.startsWith('plugin:'))).toBe(false);
+  expect(vi.mocked(apiFetch)).not.toHaveBeenCalledWith('/api/agent-access/v1/detect', expect.anything());
+});
+
+it('requests lightweight membersRead on members:list and coalesces plugin operation bursts', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createContext, runInContext } = await import('node:vm');
+  const listeners: Record<string, Array<(arg?: unknown) => void>> = {};
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const pendingReads: Array<(value: unknown) => void> = [];
+  const metaStub = {
+    cats: [],
+    strategies: [],
+    blank: initialState(),
+    codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request', authMode: 'api_key' },
+    runtimes: [],
+    dshMembers: [],
+  };
+  const ctx = createContext({
+    VM: {},
+    A: {},
+    CHANGES: {},
+    INPUTS: {},
+    SET_AFTER: {},
+    PAGES: {},
+    ENT: {},
+    FORMS: {},
+    S: { route: 'members', param: null },
+    CS: { voice: {} },
+    document: { addEventListener() {} },
+    on() {},
+    formDraft() {},
+    beforeRender() {},
+    settleHold: <T>(p: T) => p,
+    render() {},
+    go() {},
+    tc: (k: string) => k,
+    tcOr: (k: string) => k,
+    pdlClone: <T>(v: T): T => JSON.parse(JSON.stringify(v)),
+    pdlView: () => null,
+    chatRead: () => ({ cats: [] }),
+    chatDataRender: async () => {},
+    chatPort: {
+      action: (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args });
+        if (name === 'membersRead') {
+          return new Promise((resolve) => pendingReads.push(resolve));
+        }
+        return Promise.resolve({});
+      },
+    },
+    api: {
+      on: (ev: string, fn: (arg?: unknown) => void) => {
+        listeners[ev] ??= [];
+        listeners[ev].push(fn);
+      },
+      get: async () => ({}),
+      post: async () => ({}),
+    },
+    memberFields: {},
+  });
+  runInContext(`${readFileSync('public/pdl-app/members.js', 'utf8')}\nbindMembers();`, ctx);
+
+  for (const fn of listeners['sources:needed'] ?? []) fn({ added: ['members:list'] });
+  expect(calls).toEqual([{ name: 'membersRead', args: { includeRuntimeDetection: 'false' } }]);
+
+  // Burst of plugin-operation-changed events while first read is still pending must coalesce into one refresh.
+  for (const pid of ['p1', 'p2', 'p3']) {
+    for (const fn of listeners['cat-cafe:plugin-operation-changed'] ?? []) fn({ pluginId: pid });
+  }
+  expect(calls).toHaveLength(1);
+
+  pendingReads.shift()!(metaStub);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toEqual({ name: 'membersRead', args: { includeRuntimeDetection: 'false' } });
+
+  pendingReads.shift()!(metaStub);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(calls).toHaveLength(2);
+
+  // Navigating to member creation requests full runtime detection.
+  for (const fn of listeners['sources:needed'] ?? []) fn({ added: ['members:new'] });
+  expect(calls[2]).toEqual({ name: 'membersRead', args: {} });
+  pendingReads.shift()!(metaStub);
+});
