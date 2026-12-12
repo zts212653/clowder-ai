@@ -32,7 +32,7 @@
     "runtime:status": "./scripts/runtime-worktree.sh status",
     "redis:user:start": "./scripts/user-redis.sh start",
     "redis:user:stop": "./scripts/user-redis.sh stop",
-    "redis:user:status": "./scripts/user-redis.sh status",
+    "redis:user:status": "node ./scripts/user-redis-status.mjs",
     "redis:user:backup": "./scripts/user-redis.sh backup",
     "redis:user:autobackup:install": "./scripts/user-redis-autobackup.sh install",
     "redis:user:autobackup:run": "./scripts/user-redis-autobackup.sh run",
