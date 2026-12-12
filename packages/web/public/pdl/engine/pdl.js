@@ -138,6 +138,7 @@ function pdlPluginNeed(pk) {
     pdlRegisterNodes(sub, pk, frag.inserts);
     PDL_PLUGIN_FRAGS[pk] = Object.assign({}, frag, { views: Object.assign({}, frag.views, sub.views), popups: sub.popups, requests: sub.requests, loaded: true });
     if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 插入可能锚在刚取回的子树里：从头再插一遍 */
+    if (ENGINE_PARTS.pluginRender) return ENGINE_PARTS.pluginRender();   /* 声明立即可用，同一帧到达的索引和子树由宿主合画 */
     render(true);
   });
 }
@@ -573,7 +574,12 @@ function pdlOpenTarget(spec, el) {
 }
 function pdlOpenOf(id, el, read) {
   const e = pdlEntry(id); if (!e || !e.open) return null;
-  const data = read && e.sources ? VM.plugin(e.plugin, e.sources) : {};
+  const data = read && e.sources ? pdlSourceOf(e) : {};
+  /* 角标可以晚于静态入口就绪；打开动作本身绑定了来源时，不能拿缺失的值或默认分支去执行。 */
+  if (data.load && (function bound(x) {
+    if (typeof x === 'string') return x[0] === '@' || x.indexOf('$.') === 0;
+    return x && typeof x === 'object' && x.lit == null && Object.values(x).some(bound);
+  })(e.open)) return null;
   let o = read ? pvDeep(e.open, data, data) : Object.assign({}, e.open), owner = id;
   if (o.ref) { const t = pdlEntry(o.ref); if (!t || !t.open) return null; owner = o.ref; o = Object.assign({}, t.open, o.args ? { args: Object.assign({}, t.open.args, o.args) } : {}); }   /* 引用：照真声明打开，参数可以覆盖 */
   if (o.action || o.space) return o;

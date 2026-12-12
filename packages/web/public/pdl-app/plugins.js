@@ -507,6 +507,7 @@ function bindPluginSpaces() {
     register();
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
+  ENGINE_PARTS.pluginRender = chatDataRender;
   ENGINE_PARTS.pluginLoad = function (id) {
     const signal = indexes.get(id)?.controller.signal;
     if (!signal || !plugOn(id)) return Promise.resolve({});
