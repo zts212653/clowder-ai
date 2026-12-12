@@ -165,6 +165,13 @@ describe('GovernanceBootstrapService F302', () => {
     for (const file of ['AGENTS.md', 'CLAUDE.md', '.codex/skills/tdd', '.codex/skills/.cat-cafe-shared-refs']) {
       await assert.rejects(lstat(join(targetProject, file)), { code: 'ENOENT' });
     }
+    assert.deepStrictEqual(await service.getRegistry().checkHealth(targetProject), {
+      projectPath: targetProject,
+      status: 'never-synced',
+      packVersion: null,
+      lastSyncedAt: null,
+      findings: [],
+    });
   });
 
   it('undo skips edited generated files and keeps capabilities.json byte-identical', async () => {

@@ -171,4 +171,97 @@ describe('GovernanceRegistry', () => {
       });
     }
   });
+
+  it('reports never-synced with cleared version/time after recordCleanup and restores healthy on re-install', async () => {
+    const meta = makeMeta('1.4.1');
+    const bootstrapReport = {
+      projectPath: '/ext/repo',
+      timestamp: 1000,
+      packVersion: '1.4.1',
+      dryRun: false,
+      selection: {},
+      previewChecksum: 'install-sum',
+      actions: [{ file: 'AGENTS.md', action: 'created', reason: 'generated' }],
+    };
+    const cleanupReport = {
+      projectPath: '/ext/repo',
+      timestamp: 2000,
+      packVersion: '1.4.1',
+      dryRun: false,
+      selection: {},
+      previewChecksum: 'cleanup-sum',
+      actions: [{ file: 'AGENTS.md', action: 'deleted', reason: 'generated content still matches' }],
+    };
+
+    await registry.recordBootstrap('/ext/repo', meta, bootstrapReport);
+    assert.equal((await registry.checkHealth('/ext/repo', '1.4.1')).status, 'healthy');
+
+    await registry.recordCleanup('/ext/repo', { ...meta, syncedAt: 2000 }, cleanupReport);
+    assert.ok(await registry.get('/ext/repo'), 'cleanup audit entry remains recorded');
+    assert.deepEqual(await registry.checkHealth('/ext/repo', '1.4.1'), {
+      projectPath: '/ext/repo',
+      status: 'never-synced',
+      packVersion: null,
+      lastSyncedAt: null,
+      findings: [],
+    });
+    assert.deepEqual(await registry.listHealth('1.4.1'), [
+      {
+        projectPath: '/ext/repo',
+        status: 'never-synced',
+        packVersion: null,
+        lastSyncedAt: null,
+        findings: [],
+      },
+    ]);
+
+    await registry.recordBootstrap('/ext/repo', { ...meta, syncedAt: 3000 }, { ...bootstrapReport, timestamp: 3000 });
+    assert.deepEqual(await registry.checkHealth('/ext/repo', '1.4.1'), {
+      projectPath: '/ext/repo',
+      status: 'healthy',
+      packVersion: '1.4.1',
+      lastSyncedAt: 3000,
+      findings: [],
+    });
+  });
+
+  it('treats legacy registry entries whose latest report is a cleanup as never-synced', async () => {
+    await mkdir(join(tmpDir, '.cat-cafe'), { recursive: true });
+    await writeFile(
+      join(tmpDir, '.cat-cafe/governance-registry.json'),
+      JSON.stringify({
+        entries: [
+          {
+            ...makeMeta('1.4.1'),
+            projectPath: '/ext/legacy-cleaned',
+            lastBootstrapReport: {
+              projectPath: '/ext/legacy-cleaned',
+              timestamp: 1000,
+              packVersion: '1.4.1',
+              actions: [],
+              dryRun: false,
+              selection: {},
+              previewChecksum: 'a',
+            },
+            lastCleanupReport: {
+              projectPath: '/ext/legacy-cleaned',
+              timestamp: 2000,
+              packVersion: '1.4.1',
+              actions: [],
+              dryRun: false,
+              selection: {},
+              previewChecksum: 'b',
+            },
+          },
+        ],
+      }),
+    );
+    assert.deepEqual(await registry.checkHealth('/ext/legacy-cleaned', '1.4.1'), {
+      projectPath: '/ext/legacy-cleaned',
+      status: 'never-synced',
+      packVersion: null,
+      lastSyncedAt: null,
+      findings: [],
+    });
+  });
 });
