@@ -88,6 +88,44 @@ test('a Windows Job helper timeout is retried once with a fresh, separately owne
   assert.equal(starts[1].launches.length, 1);
 });
 
+test('a cold Host missing its overall readiness deadline is replaced only after exit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { spawnHost, starts } = startupFixture([null, null]);
+  const pending = prepareWindowsProviderHost({ spawnHost });
+  starts[0].removeAllListeners('message');
+  t.mock.timers.tick(20_000);
+  const ready = await pending;
+  assert.equal(starts.length, 2);
+  assert.equal(starts[0].exitCode, 1);
+  assert.equal(starts[0].launches.length, 0);
+  assert.equal(ready.job.apiPid, starts[1].pid);
+});
+
+test('six concurrent providers bound cold ownership setup and release slots on startup failure', async () => {
+  const fixtures = Array.from({ length: 6 }, (_, index) =>
+    startupFixture(index === 0 ? ['JOB_FAILED_NOT_OUR_PROCESS'] : [null]),
+  );
+  let preparing = 0;
+  let peak = 0;
+  const results = await Promise.allSettled(
+    fixtures.map(({ spawnHost }) =>
+      prepareWindowsProviderHost({
+        spawnHost(...args) {
+          const host = spawnHost(...args);
+          peak = Math.max(peak, ++preparing);
+          host.once('message', () => preparing--);
+          return host;
+        },
+      }),
+    ),
+  );
+  assert.equal(peak, 2, 'only ownership handshakes share the cold-start limit');
+  assert.equal(preparing, 0);
+  assert.equal(results[0].status, 'rejected');
+  assert.match(results[0].reason.message, /JOB_FAILED_NOT_OUR_PROCESS/);
+  assert.ok(results.slice(1).every(({ status }) => status === 'fulfilled'));
+});
+
 test('a second timeout fails preparation without starting a provider or a third Host', async () => {
   const { spawnHost, starts } = startupFixture(['JOB_FAILED_TIMEOUT', 'JOB_FAILED_TIMEOUT:stage=membership']);
   await assert.rejects(prepareWindowsProviderHost({ spawnHost }), /JOB_FAILED_TIMEOUT:stage=membership/);

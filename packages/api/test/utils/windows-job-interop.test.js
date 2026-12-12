@@ -49,6 +49,10 @@ test('a source build loads the precompiled interop and never compiles with Add-T
   // The helper keeps Chinese diagnostics readable and marks an unloadable interop distinctly.
   assert.match(owner, /\[Console\]::OutputEncoding = \[Text\.UTF8Encoding\]::new\(\$false\)/);
   assert.match(owner, /JOB_FAILED_INTEROP_UNAVAILABLE/);
+  assert.equal(owner.match(/Get-CimInstance Win32_Process/g)?.length, 1, 'one query reads the provider and its parent');
+  assert.match(owner, /-Property ProcessId,ParentProcessId,CommandLine,CreationDate/);
+  assert.match(owner, /\$targetRow\.ParentProcessId -ne \$ControllerPid/);
+  assert.match(owner, /\$controllerRow\.CreationDate\.ToUniversalTime\(\)\.ToString\('o'\)/);
 });
 
 test('without a built DLL the source checkout keeps the Add-Type fallback', async (t) => {

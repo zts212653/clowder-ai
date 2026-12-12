@@ -250,10 +250,9 @@ test(
     const { dataDir } = fixture(t);
     const scope = await createWindowsProviderHostScope({ execution: EXECUTION, dataDir });
     const first = await scope.take();
+    t.after(() => killOwned(first.job.apiPid));
     const second = await scope.take();
-    t.after(() => {
-      for (const host of [first, second]) killOwned(host.job.apiPid);
-    });
+    t.after(() => killOwned(second.job.apiPid));
     assert.notEqual(first.job.jobName, second.job.jobName, 'a later provider gets its own job');
     for (const host of [first, second]) {
       const links = await readLinkedExecutions(host.job.jobName, dataDir);

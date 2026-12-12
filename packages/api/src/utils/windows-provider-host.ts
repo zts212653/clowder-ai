@@ -35,9 +35,12 @@ import {
 } from './windows-job-owner.js';
 
 const HOST_SCRIPT = fileURLToPath(import.meta.url);
-// Adoption is one PowerShell start plus Add-Type, about a second; the helper's own bound is 10s.
+// Bound the whole admission even when the helper continues to report stage progress.
 const READY_TIMEOUT_MS = 20_000;
 const RETRY_EXIT_TIMEOUT_MS = 2_000;
+const MAX_CONCURRENT_HOST_STARTS = 2;
+const waitingHostStarts: (() => void)[] = [];
+let activeHostStarts = 0;
 // After the host exits the helper still has to close the job, so a present verdict is re-read.
 const CLOSE_QUERY_ATTEMPTS = 5;
 const CLOSE_QUERY_INTERVAL_MS = 300;
@@ -204,6 +207,20 @@ function degradedHost(message: unknown): string | null {
     : 'windows_provider_job_interop_unavailable';
 }
 
+// Bound only the cold Node/PowerShell/CIM handshake. Queued starts get their entire readiness
+// budget when admitted, and already owned providers keep running in parallel.
+async function scheduleHostStart<T>(start: () => Promise<T>): Promise<T> {
+  if (activeHostStarts < MAX_CONCURRENT_HOST_STARTS) activeHostStarts++;
+  else await new Promise<void>((resolve) => waitingHostStarts.push(resolve));
+  try {
+    return await start();
+  } finally {
+    const next = waitingHostStarts.shift();
+    if (next) next();
+    else activeHostStarts--;
+  }
+}
+
 /**
  * Start a provider host and wait until its job owns it. Throws a recoverable error when the host
  * cannot be owned in time; nothing has been launched then, and the host is already ended.
@@ -230,7 +247,7 @@ export async function prepareWindowsProviderHost(
     type NotReady = { failure: string; helperTimedOut?: boolean };
     type Degraded = { degraded: string };
     const ready = await new Promise<WindowsJobOwnerEntry | Degraded | NotReady>((resolve) => {
-      const timer = setTimeout(() => resolve({ failure: 'host_ready_timeout' }), READY_TIMEOUT_MS);
+      const timer = setTimeout(() => resolve({ failure: 'host_ready_timeout', helperTimedOut: true }), READY_TIMEOUT_MS);
       const finish = (value: WindowsJobOwnerEntry | Degraded | NotReady): void => {
         clearTimeout(timer);
         resolve(value);
@@ -263,7 +280,7 @@ export async function prepareWindowsProviderHost(
     if ('failure' in ready && host.exitCode === null && host.signalCode === null) host.kill();
     return { host, ready, exited };
   };
-  let attempt = await prepareAttempt();
+  let attempt = await scheduleHostStart(prepareAttempt);
   if ('failure' in attempt.ready && attempt.ready.helperTimedOut) {
     const stopped = await Promise.race([
       attempt.exited.then(() => true),
@@ -271,7 +288,7 @@ export async function prepareWindowsProviderHost(
     ]);
     if (stopped) {
       console.warn(`[windows-provider-host] retrying ownership setup after ${attempt.ready.failure}`);
-      attempt = await prepareAttempt();
+      attempt = await scheduleHostStart(prepareAttempt);
     }
   }
   const { host, ready, exited } = attempt;
