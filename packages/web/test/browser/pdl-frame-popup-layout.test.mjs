@@ -28,7 +28,7 @@ test('centered frame dialogs fill their pane while other surfaces retain their l
         const unused = () => '', h = String, popX = () => '<button>Close</button>';
         const engineBack = unused, mdLite = unused, toastHtml = unused, undoBar = unused, copyFlash = unused;
         const pdlView = (id) => id === 'panel'
-          ? '<iframe class="vw-widget" title="Plugin panel" srcdoc="<p>Panel</p>" style="height:1200px"></iframe>'
+          ? '<iframe class="vw-widget" data-frame-size title="Plugin panel" srcdoc="<p>Panel</p>" style="height:1200px"></iframe>'
           : '<section class="direct-view">Existing view</section>';
         ${overlays}
         window.openFixture = (popup) => {
