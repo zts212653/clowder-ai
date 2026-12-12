@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Clowder AI</title>
+    <link rel="icon" href="/pdl/themes/default/assets/brand.logo.svg">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/panel.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="loading" role="status">正在打开 Clowder AI… <a href="/" hidden>重试</a></div>
+    <div id="app" hidden>
+      <nav id="sidebar" data-aria="v2.navigation">
+        <div class="brand"><img id="logo" alt="" width="32" height="32">Clowder AI</div>
+        <button id="new" data-icon="plus" data-t="v2.newProject"></button>
+        <h2 id="project-label" data-t="v2.projects"></h2>
+        <div id="projects" role="group" aria-labelledby="project-label"></div>
+        <div id="inbox" data-slot="rail.bottom"></div>
+        <div class="preferences">
+          <button id="theme"></button>
+          <button id="language" data-icon="globe"></button>
+        </div>
+        <button id="repair" data-icon="wrench" data-t="v2.repair"></button>
+        <div id="health-summary"></div>
+      </nav>
+      <div id="surface">
+        <div class="mobile">
+          <button id="toggle-nav" aria-controls="sidebar" aria-expanded="false" data-icon="menu" data-t="v2.projects"></button>
+          <strong>Clowder AI</strong>
+        </div>
+        <div id="notice" role="status" hidden></div>
+        <div id="error" role="alert" hidden></div>
+        <div id="workspace">
+          <main id="home">
+            <section>
+              <div id="greeting" data-view="cafe.home"></div>
+              <p class="subtle" id="hint"></p>
+              <form id="setup">
+                <label for="name" data-t="v2.projectName"></label>
+                <input id="name" maxlength="64" required autocomplete="off" data-placeholder="v2.example">
+                <fieldset id="choices" hidden>
+                  <legend data-t="v2.members"></legend>
+                  <div id="providers"></div>
+                </fieldset>
+                <button class="btn" data-primary id="create" data-icon="plus" data-t="v2.create"></button>
+              </form>
+            </section>
+          </main>
+          <main id="chat" hidden>
+            <header class="room">
+              <div class="room-title"><div id="project-title"></div><h1 id="team-title"></h1></div>
+              <div class="actions">
+                <div id="panels" data-slot="panel.tools"></div>
+                <select id="works" data-aria="common.works" hidden></select>
+                <span id="read-only" data-t="v2.readOnly" hidden></span>
+                <button id="new-thread" data-icon="newchat" data-t="v2.newThread"></button>
+              </div>
+            </header>
+            <section id="messages" data-aria="common.messages" tabindex="0"></section>
+            <form id="compose">
+              <div id="progress" role="status"></div>
+              <div class="controls">
+                <div id="targets" role="group" data-aria="v2.targets"></div>
+                <select id="mode" data-aria="v2.mode">
+                  <option value="relay" data-t="v2.relay"></option>
+                  <option value="group" data-t="v2.group"></option>
+                </select>
+              </div>
+              <label id="route" for="text"></label>
+              <textarea id="text" rows="2" maxlength="16000" required data-aria="v2.message"></textarea>
+              <div class="actions">
+                <div id="composer-tools" data-slot="chat.composer.tools"></div>
+                <div id="commands"></div>
+                <button id="send" class="btn" data-primary></button>
+                <button id="stop" class="btn danger" data-primary type="button" hidden data-icon="stop" data-t="common.stop"></button>
+              </div>
+            </form>
+            <div class="footer"><span id="connection" role="status"></span><span data-t="v2.shortcut"></span></div>
+          </main>
+          <aside id="workbench" hidden></aside>
+        </div>
+      </div>
+    </div>
+    <dialog id="thread-dialog" aria-labelledby="thread-label">
+      <form id="thread-form">
+        <h2 id="thread-label" data-t="v2.newThread"></h2>
+        <label for="thread-name" data-t="v2.threadName"></label>
+        <input id="thread-name" maxlength="64" autofocus autocomplete="off" required>
+        <p id="thread-error" role="alert"></p>
+        <div class="actions">
+          <button id="cancel" type="button" data-t="common.cancel"></button>
+          <button class="btn" data-primary data-t="common.create"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="diagnostics" aria-labelledby="repair-title">
+      <div class="actions">
+        <h2 id="repair-title" data-t="v2.repair"></h2>
+        <button id="dismiss" autofocus data-t="common.close"></button>
+      </div>
+      <dl id="health"></dl>
+      <p id="repair-hint"></p>
+      <ul id="issues"></ul>
+      <button id="refresh" class="btn" data-primary data-icon="refresh" data-t="v2.check"></button>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,1 @@
+{"name":"clowder-v2-spike","private":true,"type":"module","version":"0.1.0","engines":{"node":">=24.16.0"},"scripts":{"build":"node scripts/build.mjs","test":"node --test --test-concurrency=1 test/*.test.mjs","guard":"node scripts/guard.mjs"},"dependencies":{"yaml":"^2.9.0","tar":"^7.5.12"},"devDependencies":{"acorn":"^8.15.0","playwright-core":"^1.58.0"}}
