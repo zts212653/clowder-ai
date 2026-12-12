@@ -2860,10 +2860,23 @@ function bindMembers() {
       // Complete slow client preparation before any successful write can prompt a reload.
       const prepared = await Promise.allSettled(
         targets.map(async (row) => {
-          const input = JSON.stringify(row.slot);
+          const { slot, capabilities } = row;
+          const { form } = slot;
+          // Desktop freezes a route in the member patch. Validate the displayed native tuple through
+          // the same inspection as an explicit choice, keeping the editor's follow-local value empty.
+          const followDesktop =
+            slot.runtime?.id === officialDshAdapter &&
+            form.configurationSource === 'native_tool' &&
+            !form.accountRef &&
+            !form.defaultModel &&
+            capabilities?.defaultModelStatus === 'reported' &&
+            capabilities.defaultModel?.startsWith('[');
+          const input = JSON.stringify(
+            followDesktop ? { ...slot, form: { ...form, defaultModel: capabilities.defaultModel } } : slot,
+          );
           if (row.prepared?.input !== input) {
-            const form = await act('nativePrepare', { value: input });
-            row.prepared = { input, value: JSON.stringify({ ...row.slot, form }) };
+            const preparedForm = await act('nativePrepare', { value: input });
+            row.prepared = { input, value: JSON.stringify({ ...slot, form: preparedForm }) };
           }
           return row.prepared.value;
         }),

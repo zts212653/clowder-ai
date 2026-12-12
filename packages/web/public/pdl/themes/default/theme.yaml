@@ -150,7 +150,7 @@ pdl:
                 - type: button
                   label: t:nativeSetup.skip
                   act: nativeSetupSkip
-                  disabled: $.anyBusy
+                  disabled: $.creating
                 - type: button
                   primary: true
                   label: $.createLabel

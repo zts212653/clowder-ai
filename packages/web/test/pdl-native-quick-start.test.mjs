@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
+import { parse } from 'yaml';
 
 const source = await readFile(new URL('../public/pdl-app/members.js', import.meta.url), 'utf8');
 
@@ -501,6 +502,41 @@ test('the showcase shows the saved provider and model instead of exposing an ACP
   assert.equal(calls.find(({ action }) => action === 'qsEnter').args.cats[0].model, 'deepseek-official/deepseek-flash');
 });
 
+test('DSH prepares the reported follow-local route and preserves explicit model choices', async () => {
+  const { A, S, VM, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const reported = '["gateway","provider/flash"]';
+  const explicit = '["another","provider/flash"]';
+  const [inherited, chosen, unknown] = S.nativeSetup.rows;
+  for (const row of [inherited, chosen, unknown]) {
+    row.slot.runtime = { id: ref, selectable: true, dshDesktop: true };
+    Object.assign(row.slot.form, {
+      acpAgentProvider: ref,
+      configurationSource: 'native_tool',
+      carrier: 'acp',
+      defaultModel: row === chosen ? explicit : '',
+    });
+    row.capabilities = {
+      defaultModel: row === unknown ? undefined : reported,
+      defaultModelLabel: row === unknown ? undefined : 'Flash',
+      defaultModelStatus: row === unknown ? 'unreported' : 'reported',
+      modelOptions: [reported, explicit].map((value) => ({ value, label: 'Flash' })),
+    };
+  }
+  const first = VM.nativeSetup().items[0];
+  assert.match(first.modelInput, /gateway\/provider\/flash（跟随本机）/);
+  assert.equal(first.modelValue, '');
+  await A.nativeCreate();
+  for (const action of ['nativePrepare', 'nativeCreate']) {
+    const models = calls
+      .filter((call) => call.action === action)
+      .map(({ args }) => JSON.parse(args.value).form.defaultModel);
+    assert.deepEqual(models, [reported, explicit, '']);
+  }
+  assert.equal(inherited.slot.form.defaultModel, '');
+});
+
 test('a slow DSH preparation finishes before the first create receipt can be interrupted by reload', async () => {
   const { A, VM, scenario, calls } = setup();
   await A.nativeDetect({ refresh: false });
@@ -510,6 +546,8 @@ test('a slow DSH preparation finishes before the first create receipt can be int
   await new Promise(setImmediate);
   assert.equal(calls.filter(({ action }) => action === 'nativePrepare').length, 3);
   assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 0);
+  assert.equal(VM.nativeSetup().creating, true);
+  A.nativeSetupSkip();
   assert.equal(VM.nativeSetup().creating, true);
   slow.resolve();
   await creating;
@@ -682,6 +720,25 @@ test('waits for startup and automatically detects the ready team without showing
   assert.equal(VM.nativeSetup().items.length, 3);
   assert.equal(calls.filter(({ action, args }) => action === 'nativeDetect' && args.refresh === 'false').length, 2);
   assert.equal(timers.size, 0);
+});
+
+test('the default theme lets users skip during detection but not during creation', async () => {
+  const theme = parse(await readFile(new URL('../public/pdl/themes/default/theme.yaml', import.meta.url), 'utf8'));
+  const module = theme.pdl.modules.find(({ id }) => id === 'member-setup');
+  const dialog = module.views['members.setup.window'].blocks[0];
+  const skip = dialog.footer.find(({ act }) => act === 'nativeSetupSkip');
+  assert.equal(skip.disabled, '$.creating');
+  const { A, S, VM, scenario } = setup();
+  const pending = Promise.withResolvers();
+  scenario.detectPending = pending.promise;
+  const detecting = A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().detecting, true);
+  assert.equal(VM.nativeSetup().creating, false);
+  A.nativeSetupSkip();
+  pending.resolve();
+  await detecting;
+  assert.equal(S.nativeSetup, null);
+  assert.equal(S.popOn.nativeSetup, false);
 });
 
 test('bounds startup retries and cancels them when leaving the popup', async () => {
