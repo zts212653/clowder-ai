@@ -99,6 +99,21 @@ function seedRepoRoot() {
   return root;
 }
 
+test('packaged L0 runs the installed compiler while preserving the member workspace as cwd', async (t) => {
+  const installed = seedRepoRoot();
+  const workspace = seedRepoRoot();
+  const previous = process.env.CAT_CAFE_RUNTIME_ROOT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
+    else process.env.CAT_CAFE_RUNTIME_ROOT = previous;
+  });
+  process.env.CAT_CAFE_RUNTIME_ROOT = installed;
+  writeFileSync(join(installed, SCRIPT_REL), 'process.stdout.write(process.cwd())');
+  writeFileSync(join(workspace, SCRIPT_REL), "throw new Error('workspace mirror has no runtime dependencies')");
+  const output = await compileL0ViaSubprocess({ catId: 'desktop-member', cwd: workspace, dataDir: workspace });
+  assert.equal(output, workspace);
+});
+
 test('compileL0ViaSubprocess (no outPath) returns stdout as compiled L0', async () => {
   clearL0Cache();
   const root = seedRepoRoot();
