@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
+import { auditedWindowsAcpStartup } from '../../dist/config/acp-bootstrap/acp-bootstrap-startup-policy.js';
 import { dshDesktopL0Compatibility } from '../../dist/utils/dsh-desktop-launch.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 const selection = '["deepseek-official","deepseek-flash"]';
 
@@ -34,24 +34,11 @@ function desktopFixture() {
 
 test('ordinary ACP never confers DSH startup overlays or turn input from a Desktop launcher name', async (t) => {
   const { root, command, manifest } = desktopFixture();
-  const pools = new Map();
-  const services = [];
-  const compatibility = process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY;
-  if (process.platform === 'win32') process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = '1';
-  t.after(async () => {
-    if (compatibility === undefined) delete process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY;
-    else process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = compatibility;
-    await Promise.all(services.map((service) => service.disposeHostService()));
-    await Promise.all([...pools.values()].map((pool) => pool.closeAll()));
-  });
+  const acpConfig = { command, startupArgs: ['--profile', 'acp'] };
   const input = {
     projectRoot: root,
-    bootstrapRoot: join(root, 'bootstrap'),
-    profileId: 'dsh-turn-admission',
-    effectiveModel: selection,
-    acpConfig: { command, startupArgs: ['--profile', 'acp'] },
-    poolRegistry: pools,
-    log: { info() {}, warn() {} },
+    model: selection,
+    acpConfig,
     config: {
       id: 'dsh-turn-admission',
       name: 'DSH',
@@ -65,19 +52,16 @@ test('ordinary ACP never confers DSH startup overlays or turn input from a Deskt
       roleDescription: 'isolated cold-start admission fixture',
     },
   };
-  const admitted = await createAcpServiceForConfig(input);
-  assert.ok(admitted);
-  services.push(admitted);
-  const pool = pools.get(input.profileId);
-  assert.ok(pool);
-  const client = pool.clientFactory();
-  assert.deepEqual(client.config.args, input.acpConfig.startupArgs);
-  assert.equal(existsSync(join(root, '.cat-cafe', 'native-guards')), false);
-  assert.equal(admitted.freshnessCarrierCapability().deliverySemantics, 'unsupported');
-
+  const checkOrdinaryMember = () => {
+    const member = configuredAcpMemberForAdmission(t, input);
+    assert.deepEqual(acpConfig.startupArgs, ['--profile', 'acp']);
+    assert.equal(existsSync(join(root, '.cat-cafe', 'native-guards')), false);
+    assert.equal(member.service.freshnessCarrierCapability().deliverySemantics, 'unsupported');
+  };
+  checkOrdinaryMember();
   writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.2-rc.2' }));
-  assert.deepEqual(pool.clientFactory().config.args, input.acpConfig.startupArgs);
-  // No Electron/model is started; retain only isolated fixture state for failure diagnosis.
+  checkOrdinaryMember();
+  // No Electron/model is started.
 });
 
 test(

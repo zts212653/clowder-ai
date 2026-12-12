@@ -21,7 +21,7 @@ import { describe, it } from 'node:test';
 import { detectSuppressShapeInProviders } from './check-no-codex-provider-exit-suppression/ast-ownership.mjs';
 import { makeIsolatedFixture, runGuard } from './check-no-codex-provider-exit-suppression/test-scaffold.mjs';
 
-const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
+const PROVIDERS_DIR = 'packages/api/src/config/native-accounts';
 const UTILS_DIR = 'packages/api/src/utils';
 
 /**
@@ -334,7 +334,7 @@ describe('check-no-codex-provider-exit-suppression: AST ownership canaries', () 
     const tmpRoot = mkdtempSync(join(tmpdir(), 'r9-clean-'));
     mkdirSync(join(tmpRoot, PROVIDERS_DIR), { recursive: true });
     writeFileSync(
-      join(tmpRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'),
+      join(tmpRoot, PROVIDERS_DIR, 'codex-app-server-session.ts'),
       'export function noop() { return 1; }\n',
     );
     writeFileSync(join(tmpRoot, PROVIDERS_DIR, 'GeminiAgentService.ts'), 'export const _ = 1;\n');

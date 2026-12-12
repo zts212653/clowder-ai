@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { ManagedCommandWakeRecoverySweep } from '../dist/domains/ball-custody/ManagedCommandWakeRecoverySweep.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { MANAGED_COMMAND_RECOVERY_INDEX } from '../dist/infrastructure/scheduler/managed-command/recovery-schema.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { isolateManagedJobData } from './helpers/isolated-managed-job-data.js';
 import { auditRecoverySqlite } from './helpers/recovery-store-audit.js';
 
@@ -37,7 +37,7 @@ function task(n, settled = false) {
 test('the periodic wait selector caps real reads before decoding while settled history grows', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const writer = new DynamicTaskStore(db);
     for (let n = 0; n < 12; n++) writer.insert(task(n));
     for (const count of [100, 1000]) {
@@ -62,7 +62,7 @@ test('the periodic wait selector caps real reads before decoding while settled h
 test('five real delivery failures park the original wait without a second Message and survive due-index rebuilding', async () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     const waiting = task(42);
     waiting.params.holdLifecycle.managedCommand = {
@@ -145,7 +145,7 @@ test('five real delivery failures park the original wait without a second Messag
 test('explicit recheck resumes the original admission when its parked result has no Message yet', async () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     const waiting = task(4242);
     waiting.params.holdLifecycle.managedCommand = {
@@ -216,7 +216,7 @@ test('explicit recheck resumes the original admission when its parked result has
 test('explicit recheck separately observes an existing original Message without admitting another one', async () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     const waiting = task(4343);
     waiting.params.holdLifecycle.managedCommand = {
@@ -275,7 +275,7 @@ test('explicit recheck separately observes an existing original Message without 
 test('long healthy waits and batch deferral preserve zero failures for visited and unvisited owners', async () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     for (let n = 0; n < 120; n++) store.insert(task(n));
     let now = 1000;
@@ -306,7 +306,7 @@ test('long healthy waits and batch deferral preserve zero failures for visited a
 test('an admission capacity deferral is waiting rather than a delivery error', async () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     const waiting = task(999);
     waiting.params.holdLifecycle.managedCommand = {

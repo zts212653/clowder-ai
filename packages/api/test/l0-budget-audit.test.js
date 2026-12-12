@@ -3,11 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { catRegistry } from '@cat-cafe/shared';
+import { catRegistry, resolvePromptTemplateVariables } from '@cat-cafe/shared';
 import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
+import { profileCorpusRelativePath, relationshipPrimerRelativePath } from '@cat-cafe/shared/profile-contract';
 import { encodingForModel } from 'js-tiktoken';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 
@@ -17,7 +18,14 @@ const headers = { 'x-cat-cafe-user': 'fixture-owner' };
 
 test('live member audit counts the captured runtime prompt and notices roster growth without exposing source data', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'l0-budget-audit-'));
-  const envKeys = ['CAT_TEMPLATE_PATH', 'CAT_CAFE_CONFIG_ROOT', 'CAT_CAFE_DATA_DIR', 'CAT_CAFE_GLOBAL_CONFIG_ROOT'];
+  const envKeys = [
+    'CAT_TEMPLATE_PATH',
+    'CAT_CAFE_CONFIG_ROOT',
+    'CAT_CAFE_DATA_DIR',
+    'CAT_CAFE_GLOBAL_CONFIG_ROOT',
+    'CAT_CAFE_RUNTIME_ROOT',
+    'CAT_CAFE_WORKSPACE_ROOT',
+  ];
   const original = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   const restoreAuth = isolateAccountAuthEnvironment();
   const previousCwd = process.cwd();
@@ -57,6 +65,8 @@ test('live member audit counts the captured runtime prompt and notices roster gr
   process.env.CAT_CAFE_CONFIG_ROOT = dir;
   process.env.CAT_CAFE_DATA_DIR = dir;
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = dir;
+  process.env.CAT_CAFE_RUNTIME_ROOT = root;
+  process.env.CAT_CAFE_WORKSPACE_ROOT = dir;
   process.chdir(dir);
   const { loadResolvedCatConfig, toAllCatConfigs } = await import('../dist/config/cat-config-loader.js');
   const { readCatCatalogRaw } = await import('../dist/config/cat-catalog-store.js');
@@ -175,4 +185,114 @@ test('live member audit counts the captured runtime prompt and notices roster gr
   assert.equal(after.statusCode, 200, after.payload);
   assert.ok(after.json().members.find((member) => member.catId === 'codex').tokens > before);
   assert.equal(after.json().members.length, budget.members.length + 1);
+
+  await t.test(
+    'native admission, compiled preview and audit match the historical owner Profile projection',
+    async (t) => {
+      const catId = 'codex';
+      const userId = 'fixture-owner';
+      const catConfig = catRegistry.getOrThrow(catId).config;
+      const profileDir = join(dir, 'golden-profile');
+      writeFileSync(join(dir, '.cat-cafe/capabilities.json'), JSON.stringify({ version: 2, capabilities: [] }));
+      const entries = [
+        ['capsule', 'capsule', 'operator-capsule.md', 'Golden owner Capsule.'],
+        ['corpus', 'corpus', profileCorpusRelativePath(), 'Golden corpus.'],
+        [
+          'primer:' + catConfig.relationshipKey,
+          'primer',
+          relationshipPrimerRelativePath(catConfig.relationshipKey),
+          'Golden primer.',
+        ],
+      ];
+      const byId = new Map();
+      for (const [id, layer, path, content] of entries) {
+        const fullPath = join(profileDir, path);
+        mkdirSync(dirname(fullPath), { recursive: true });
+        writeFileSync(fullPath, content);
+        byId.set(id, {
+          id,
+          layer,
+          type: 'profile',
+          relationshipKey: layer === 'primer' ? catConfig.relationshipKey : null,
+          uri: '',
+          title: layer,
+          status: 'active',
+          revision: 'sha256:' + hash(content),
+          content,
+        });
+      }
+
+      const { createProfileMemoryProvider } = await import(
+        '../dist/domains/plugin/host-surface/memory/profile-memory-provider.js'
+      );
+      const { readOpeningIdentity } = createProfileMemoryProvider({
+        async attempt({ operation, input }, owner) {
+          assert.equal(operation, 'profile.get');
+          assert.equal(owner.userId, userId);
+          return { status: 'returned', value: byId.get(input.memoryId) ?? null };
+        },
+      });
+      const { prepareInvocationExecutionBinding } = await import(
+        '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
+      );
+      const { compileL0ViaSubprocess } = await import('../dist/domains/cats/services/agents/providers/l0-compiler.js');
+      const { HostTurnLifecycleHooks } = await import(
+        '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js'
+      );
+      const { LifecycleHookRegistry } = await import(
+        '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js'
+      );
+      const turnLifecycleHooks = new HostTurnLifecycleHooks(
+        new LifecycleHookRegistry(),
+        () => true,
+        undefined,
+        readOpeningIdentity,
+      );
+      const binding = await prepareInvocationExecutionBinding(
+        { apiUrl: 'http://127.0.0.1:13004', threadStore: null, turnLifecycleHooks },
+        {
+          catId,
+          userId,
+          threadId: 'golden',
+          ownerAuthProvenance: 'strict',
+          service: { injectsL0Natively: () => true },
+        },
+      );
+      const baseline = captureInvocationL0Input({
+        catId,
+        catConfig,
+        userId,
+        profileRepository: { profileDir: () => profileDir },
+      });
+      const live = await compileL0ViaSubprocess({
+        catId,
+        userId,
+        frozenInput: binding.frozenL0Input,
+        requireFrozenInput: true,
+      });
+      assert.ok(live.includes('Golden owner Capsule.'));
+      const displayName = resolvePromptTemplateVariables().PRODUCT_DISPLAY_NAME;
+      assert.ok(live.includes(`读源走本轮绑定的 ${displayName} 连接；勿用独立 App 的同名工具替代。`));
+      assert.equal(live, renderFrozenL0Input(baseline));
+
+      const goldenApp = (await import('fastify')).default();
+      t.after(() => goldenApp.close());
+      await goldenApp.register((await import('../dist/routes/cats.js')).catsRoutes, { readOpeningIdentity });
+      await goldenApp.register(
+        (await import('../dist/routes/prompt-injection-preview.js')).promptInjectionPreviewRoutes,
+        {
+          readOpeningIdentity,
+        },
+      );
+      const preview = await goldenApp.inject({ url: '/api/prompt-injection/compiled-preview?catId=' + catId, headers });
+      assert.equal(preview.statusCode, 200, preview.payload);
+      assert.equal(preview.json().systemPrompt, live);
+      const audited = await goldenApp.inject({ url: '/api/cats/l0-budget', headers });
+      assert.equal(audited.statusCode, 200, audited.payload);
+      assert.equal(
+        audited.json().members.find((member) => member.catId === catId).tokens,
+        encodingForModel('gpt-4o').encode(live, [], []).length,
+      );
+    },
+  );
 });

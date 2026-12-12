@@ -15,6 +15,7 @@ import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { hasRetainedDesktopLoss } from '../desktop-window-runtime/desktop-loss.js';
 import { pluginRuntimeDiagnostic } from '../diagnostics/plugin-runtime-diagnostic.js';
 import type { PluginInstanceRecord, PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
+import type { OfficialPluginTaxonomy } from '../official-catalog.js';
 import { sourceSemver } from './local-directory-semver.js';
 
 /** Catalog-owned metadata required to render an available plugin before installation. */
@@ -35,6 +36,9 @@ export interface PluginManagerCatalogCandidate {
   readonly icon?: PluginIconSpec;
   readonly iconBg?: string;
   readonly publisher?: string;
+  readonly keywords?: PluginManagerListItem['keywords'];
+  readonly taxonomy?: OfficialPluginTaxonomy;
+  readonly bundled?: boolean;
   readonly ownerAuthRequired: boolean;
   readonly contributions?: readonly PluginManagerContribution[];
 }
@@ -88,7 +92,9 @@ export function pluginManagerContributionsFromManifest(manifest: PluginManifest)
     name: contributionName(contribution),
     ...(contribution.type === 'tool' && contribution.description !== undefined
       ? { description: contribution.description }
-      : {}),
+      : contribution.type === 'lifecycle-hook'
+        ? { description: contribution.hook }
+        : {}),
   }));
 }
 
@@ -292,11 +298,15 @@ export function projectPluginManagerCatalogCandidate(
     sourceSemver.valid(packageRecord.version) !== null &&
     sourceSemver.gt(candidate.version, packageRecord.version);
 
-  return {
+  const platformSupported = candidate.taxonomy?.platforms.includes(process.platform);
+  const projected: PluginManagerListItem = {
     pluginId: candidate.pluginId,
     pluginInstanceId: instance?.pluginInstanceId ?? null,
     displayName: installedManifest?.name ?? packageRecord?.incompatibleManifest?.name ?? candidate.displayName,
     ...candidatePresentation(candidate, installedManifest),
+    ...(candidate.keywords === undefined ? {} : { keywords: candidate.keywords }),
+    ...(candidate.bundled === true ? { bundled: true } : {}),
+    ...(candidate.taxonomy === undefined ? {} : { ...candidate.taxonomy, platformSupported }),
     source: candidateSource(candidate, packageRecord),
     availableVersion: instance && !eligibleSource ? (packageRecord?.version ?? null) : candidate.version,
     installedVersion: packageRecord?.version ?? null,
@@ -342,4 +352,9 @@ export function projectPluginManagerCatalogCandidate(
         }
       : runtimeDiagnostic(instance)),
   };
+  if (platformSupported === false && projected.actions.install) {
+    projected.actions.install = false;
+    projected.actions.blockingReasons.push('platform-unsupported');
+  }
+  return projected;
 }

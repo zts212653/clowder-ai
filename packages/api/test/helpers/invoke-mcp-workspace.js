@@ -3,10 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
-import { resolveClaudeMcpConfig } from '../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
-import { buildCodexMcpLaunch } from '../../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
-import { writeOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
-import { upstreamMcpServersFromArgs } from './direct-mcp-contract.js';
+import { prepareNativeMemberMcpSources } from '../../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
+import { resolveProviderMcpConfig } from './native-mcp-resolution.js';
 
 export const memberIds = ['codex', 'opus', 'kimi', 'glm52'];
 export const callbackFixture = {
@@ -90,39 +89,18 @@ export function fixture(t) {
 }
 
 async function codexConfig(_f, workingDirectory) {
-  const { args } = await buildCodexMcpLaunch({ ...callbackFixture, CAT_CAFE_CAT_ID: 'codex' }, workingDirectory);
-  return Object.fromEntries(Object.entries(upstreamMcpServersFromArgs(args)).filter(([, server]) => server.enabled));
+  const frozen = await captureNativeMemberMcp('codex', workingDirectory);
+  const servers = prepareNativeMemberMcpSources(frozen, { ...callbackFixture, CAT_CAFE_CAT_ID: 'codex' });
+  return Object.fromEntries(Object.entries(servers).filter(([, server]) => server.enabled));
 }
 
 export const providers = {
   codex: codexConfig,
-  claude: async (f, workingDirectory) =>
-    (
-      await resolveClaudeMcpConfig({
-        workingDirectory,
-        mcpServerPath: f.mcpServerPath,
-        callbackEnv: { ...callbackFixture, CAT_CAFE_CAT_ID: 'opus' },
-      })
-    ).servers,
-  opencode: async (f, workingDirectory) => {
-    const path = await writeOpenCodeRuntimeConfig(
-      f.runtime,
-      'glm52',
-      'fixture',
-      {
-        providerName: 'fixture',
-        models: ['fixture'],
-        mcpServerPath: f.mcpServerPath,
-        catId: 'glm52',
-        allowedWorkspaceDirs: f.main,
-      },
+  claude: (f, workingDirectory) =>
+    resolveProviderMcpConfig({
+      provider: 'claude',
       workingDirectory,
-    );
-    const config = JSON.parse(readFileSync(path, 'utf8')).mcp ?? {};
-    return Object.fromEntries(
-      Object.entries(config)
-        .filter(([, v]) => v.enabled !== false)
-        .map(([name, v]) => [name, { ...v, command: v.command[0], args: v.command.slice(1), env: v.environment }]),
-    );
-  },
+      mcpServerPath: f.mcpServerPath,
+      callbackEnv: { ...callbackFixture, CAT_CAFE_CAT_ID: 'opus' },
+    }),
 };

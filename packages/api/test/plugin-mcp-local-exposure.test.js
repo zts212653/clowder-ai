@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import {
   readCapabilitiesConfigState,
   resolveServersForCat,
@@ -18,7 +19,6 @@ import {
   projectLocalPluginMcpCapabilities,
 } from '../dist/config/capabilities/plugin-mcp-exposure.js';
 import { readCapabilitySnapshot } from '../dist/domains/capabilities/capability-read-service.js';
-import { resolveAcpMcpServers } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 
 const id = 'plugin:dev.local-music:native';
 const config = () => ({ version: 2, capabilities: [] });
@@ -164,7 +164,7 @@ test('ordinary ACP discovery consumes the same new local installation policy', a
   const iterator = bindInvocationPluginMcpView(
     () =>
       (async function* () {
-        yield await resolveAcpMcpServers(root, [], undefined, {
+        yield await resolveAcpMcpServers(root, [], {
           mcpSupport: true,
           catId: 'codex',
           capabilitiesConfig: config(),

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
 export type SessionStatus = 'connected' | 'disconnected';
+export type TerminalSessionMode = 'tmux' | 'direct-pty';
 
 export interface SessionRecord {
   id: string;
   worktreeId: string;
-  paneId: string;
+  paneId?: string;
+  mode: TerminalSessionMode;
   userId: string;
   status: SessionStatus;
   createdAt: number;
@@ -13,7 +15,8 @@ export interface SessionRecord {
 
 export interface CreateSessionInput {
   worktreeId: string;
-  paneId: string;
+  paneId?: string;
+  mode?: TerminalSessionMode;
   userId: string;
 }
 
@@ -28,7 +31,8 @@ export class TerminalSessionStore {
     const record: SessionRecord = {
       id: randomUUID(),
       worktreeId: input.worktreeId,
-      paneId: input.paneId,
+      ...(input.paneId ? { paneId: input.paneId } : {}),
+      mode: input.mode ?? 'tmux',
       userId: input.userId,
       status: 'connected',
       createdAt: Date.now(),
@@ -71,6 +75,10 @@ export class TerminalSessionStore {
     const s = this.sessions.get(id);
     if (s) this.sessions.delete(id);
     return s;
+  }
+
+  clear(): void {
+    this.sessions.clear();
   }
 
   listByUser(userId: string): SessionRecord[] {

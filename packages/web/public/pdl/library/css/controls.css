@@ -77,6 +77,7 @@ textarea.input { height: auto; min-height: calc(3lh + 2 * var(--sp-s)); padding:
 .chips { display: flex; gap: var(--sp-xs); flex-wrap: wrap; align-items: center; }
 .tag-ed > .chip { margin-block: calc((var(--ctl-m) - var(--ctl-s)) / 2); }   /* 标签外占一个输入控件的行高；新增框换行时已有标签不随行高跳动。 */
 .chip { height: var(--ctl-s); padding: 0 var(--sp-s); border-radius: var(--r-full); background: var(--bg-field); color: var(--fg-strong); display: inline-flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-m); border: 0; white-space: nowrap; flex-shrink: 0; max-width: 100%; overflow: hidden; }   /* 一行高：文字不在标签里折行（窄栏里折行会压到下一行上）；不被挤窄，放不下整个换行 */
+[data-view="page.ext"] .lr-meta .chip { height: auto; min-height: var(--ctl-s); white-space: normal; overflow-wrap: anywhere; }
 .chip-thumb { width: var(--ctl-xs); height: var(--ctl-xs); object-fit: cover; border-radius: var(--r-s); flex: none; }
 button.chip { cursor: pointer; color: var(--fg-muted); }
 button.chip:hover { color: var(--fg-strong); }
@@ -112,6 +113,8 @@ button.avatar { border: 0; padding: 0; cursor: pointer; }
 [data-aname]:not([data-grid]) { anchor-name: attr(data-aname type(<custom-ident>)); }   /* 网格保留 --ct-box 与运行时名；其他结构锚点也各自保留两个名字。 */
 .anchor-spot { position: absolute; left: var(--u-dx, 0px); top: var(--u-dy, 0px); width: var(--u-sw, var(--sp-hairline)); height: var(--u-sh, var(--sp-hairline)); pointer-events: none; visibility: hidden; }
 .menu { position: fixed; z-index: var(--z-menu); min-width: calc(45 * var(--unit)); position-anchor: var(--u-anchor); position-visibility: always; position-area: bottom span-right; margin-block: var(--sp-xs); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }   /* 锚定：贴着打开它的元素，放不下翻到上方 / 左边 */
+.menu { max-height: min(460px, calc(100vh - 96px)); }
+.menu > .float-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .select-wrap[data-span] { max-inline-size: min(100%, var(--u-span)); }
 .menu[data-span] { inline-size: var(--u-span); max-inline-size: calc(100vw - 2 * var(--sp-s)); }
 .menu[data-span] [role="menuitem"] { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -63,13 +63,15 @@ describe('Schedule Routes', () => {
     previousOwnerUserId = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = 'user-1';
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../dist/infrastructure/scheduler/RunLedger.js');
     const { TaskRunnerV2 } = await import('../dist/infrastructure/scheduler/TaskRunnerV2.js');
     const { scheduleRoutes } = await import('../dist/routes/schedule.js');
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
 
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     runner = new TaskRunnerV2({ logger: silentLogger, ledger });
     taskStore = new TaskStore();
@@ -825,7 +827,9 @@ describe('Schedule Routes', () => {
     });
 
     it('keeps disabled dynamic tasks in the matching thread-scoped list before any run exists', async () => {
-      const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+      const { initializeHostSchedulerSchema } = await import(
+        '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+      );
       const { DynamicTaskStore } = await import('../dist/infrastructure/scheduler/DynamicTaskStore.js');
       const { RunLedger } = await import('../dist/infrastructure/scheduler/RunLedger.js');
       const { TaskRunnerV2 } = await import('../dist/infrastructure/scheduler/TaskRunnerV2.js');
@@ -834,7 +838,7 @@ describe('Schedule Routes', () => {
       const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
 
       const scopedDb = new Database(':memory:');
-      applyMigrations(scopedDb);
+      initializeHostSchedulerSchema(scopedDb);
       const scopedRunner = new TaskRunnerV2({ logger: silentLogger, ledger: new RunLedger(scopedDb) });
       const scopedStore = new DynamicTaskStore(scopedDb);
       const scopedApp = Fastify({ logger: false });

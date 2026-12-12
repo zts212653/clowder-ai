@@ -54,7 +54,7 @@ function* walkFiles(dir) {
 }
 
 function scanFile(repoRoot, filePath) {
-  const relPath = path.relative(repoRoot, filePath);
+  const relPath = path.relative(repoRoot, filePath).split(path.sep).join('/');
   const lines = readFileSync(filePath, 'utf-8').split(/\r?\n/);
   const violations = [];
 

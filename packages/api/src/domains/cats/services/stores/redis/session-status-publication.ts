@@ -6,6 +6,7 @@ if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 local previousStatus = redis.call('HGET', KEYS[1], 'status')
 local fields = cjson.decode(ARGV[2])
 local deleted = cjson.decode(ARGV[3])
+local oldCli = nil
 local oldCliKey = nil
 if ARGV[4] == '1' and ARGV[5] == '1' then
   for _, key in ipairs({KEYS[2], KEYS[3]}) do
@@ -16,7 +17,7 @@ end
 if ARGV[6] == '1' then
   local kind = redis.call('TYPE', KEYS[4]).ok
   if kind ~= 'none' and kind ~= 'string' then return redis.error_reply('invalid_session_cli_pointer') end
-  local oldCli = redis.call('HGET', KEYS[1], 'cliSessionId')
+  oldCli = redis.call('HGET', KEYS[1], 'cliSessionId')
   if oldCli and oldCli ~= '' then
     oldCliKey = string.sub(KEYS[4], 1, #KEYS[4] - #ARGV[7]) .. oldCli
     local oldKind = redis.call('TYPE', oldCliKey).ok
@@ -29,6 +30,9 @@ if previousStatus ~= redis.call('HGET', KEYS[1], 'status') then
   redis.call('HDEL', KEYS[1], '_sealingRecoveryDisposition', '_sealingRecoveryReason', '_sealingRecoveryFailures')
 end
 if ARGV[6] == '1' then
+  if oldCli and oldCli ~= '' and oldCli ~= ARGV[7] then
+    redis.call('HDEL', KEYS[1], 'hostExecutionBoundary')
+  end
   if oldCliKey and redis.call('GET', oldCliKey) == ARGV[1] then redis.call('DEL', oldCliKey) end
   redis.call('SET', KEYS[4], ARGV[1])
 end

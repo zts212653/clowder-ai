@@ -5,10 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  callbackEnvDiagnostic,
   materializeSessionMcpServers,
   supportsHttpMcpTransport,
-} from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
+} from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 
 const callback = {
   CAT_CAFE_API_URL: 'http://127.0.0.1:59999',
@@ -55,7 +54,7 @@ test('ACP native HTTP keeps five original names and pins private headers from th
     writeFileSync(file, JSON.stringify({ invocationId: 'A', callbackToken: 'owned-A' }), { mode: 0o600 });
     const source = ['collab', 'memory', 'signals', 'limb', 'audio'].map(own);
     const env = { ...callback, CAT_CAFE_CREDENTIAL_FILE: file, CAT_CAFE_MCP_TRANSPORT: 'shared' };
-    const http = await materializeSessionMcpServers(source, env, true);
+    const http = await materializeSessionMcpServers(source, env);
     assert.deepEqual(
       http.map((x) => x.name),
       source.map((x) => x.name),
@@ -69,7 +68,7 @@ test('ACP native HTTP keeps five original names and pins private headers from th
       );
     }
     writeFileSync(file, JSON.stringify({ invocationId: 'B', callbackToken: 'owned-B' }));
-    await assert.rejects(() => materializeSessionMcpServers(source, env, true), /mismatch/);
+    await assert.rejects(() => materializeSessionMcpServers(source, env), /mismatch/);
     assert.equal(Object.fromEntries(http[0].headers.map(({ name, value }) => [name, value]))['x-invocation-id'], 'A');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -98,7 +97,7 @@ test('ACP keeps managed servers on stdio for a client that advertises no HTTP MC
     writeFileSync(file, JSON.stringify({ invocationId: 'A', callbackToken: 'owned-A' }), { mode: 0o600 });
     const source = [own('collab')];
     const env = { ...callback, CAT_CAFE_CREDENTIAL_FILE: file, CAT_CAFE_MCP_TRANSPORT: 'shared' };
-    const bound = await materializeSessionMcpServers(source, env, true, false);
+    const bound = await materializeSessionMcpServers(source, env, false);
     assert.equal(bound[0].type, undefined);
     assert.equal(bound[0].command, process.execPath);
     const inherited = environment(bound[0]);
@@ -123,10 +122,4 @@ test('foreign MCP cannot obtain callback authority by configuring an action-toke
     env: [{ name: 'CLOWDER_PLUGIN_ACTION_TOKEN', value: 'forged' }],
   };
   assert.deepEqual(await materializeSessionMcpServers([server], callback), [server]);
-});
-
-test('ACP diagnostics expose presence only', () => {
-  assert.equal(callbackEnvDiagnostic(callback).hasInvocationId, true);
-  assert.equal(callbackEnvDiagnostic().hasCallbackToken, false);
-  assert.ok(!JSON.stringify(callbackEnvDiagnostic(callback)).includes('owned-A'));
 });

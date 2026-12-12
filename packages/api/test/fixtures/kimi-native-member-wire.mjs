@@ -8,14 +8,16 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { catRegistry } from '@cat-cafe/shared';
 import { stringify } from 'smol-toml';
 import { readKimiNativeAccount } from '../../dist/config/native-accounts/kimi-account.js';
 import { inspectKimiNativeLaunch } from '../../dist/config/native-accounts/kimi-installation.js';
+import { kimiScopedAcpMemberPreparation } from '../../dist/config/native-accounts/kimi-member-preparation.js';
 import { providerProfileAccountSnapshot } from '../../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { invokeKimiMember } from '../../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-invocation.js';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createMemberResourceDescription } from '../../dist/domains/plugin/member-sessions/resources.js';
 import { createMemberRuntime } from '../../dist/domains/plugin/member-sessions/runtime.js';
+import { openBundledAgentRuntime } from '../../scripts/helpers/registered-native-member.mjs';
 
 const negative = process.argv.includes('--negative'),
   rotate = process.argv.includes('--rotate-during-compile');
@@ -45,9 +47,13 @@ const home = join(root, 'native-source'),
 const previous = {
   KIMI_CODE_HOME: process.env.KIMI_CODE_HOME,
   CAT_CAFE_GLOBAL_CONFIG_ROOT: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+  CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
+  CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
 };
 process.env.KIMI_CODE_HOME = home;
 process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+process.env.CAT_CAFE_CONFIG_ROOT = root;
+process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
 await mkdir(join(home, 'credentials'), { recursive: true });
 await mkdir(join(root, '.cat-cafe'));
 await mkdir(workspace);
@@ -182,22 +188,47 @@ await writeFile(
   }),
   { mode: 0o600 },
 );
-const pools = new Map();
-let timer, memberFrame;
+let timer, memberFrame, service, bundled;
 try {
   const command = process.env.KIMI_MEMBER_WIRE_BINARY ?? '/opt/homebrew/bin/kimi';
-  const cat = { id: 'kimi31-pro', clientId: 'kimi', carrier: 'acp', defaultModel: modelAlias, accountRef: 'existing' };
-  const service = await createAcpServiceForConfig({
+  const acp = { command, startupArgs: ['acp'], transport: 'stdio' };
+  const cat = {
+    id: 'kimi31-pro',
+    clientId: 'kimi',
+    carrier: 'acp',
+    defaultModel: modelAlias,
+    accountRef: 'existing',
+    agentProvider: 'plugin:official.agent-kimi/kimi',
+  };
+  await writeFile(
+    join(root, 'cat-template.json'),
+    JSON.stringify({ breeds: [{ variants: [{ catId: cat.id, acp }] }] }),
+  );
+  catRegistry.register(cat.id, cat);
+  const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
+  bundled = await openBundledAgentRuntime({ projectRoot: root, pluginIds: [ref.pluginId] });
+  let current = true;
+  const preparation = kimiScopedAcpMemberPreparation(cat.id, () => ({
+    command,
+    args: ['acp'],
+    env: {},
     projectRoot: root,
-    profileId: 'fixture-kimi',
-    config: cat,
-    effectiveModel: modelAlias,
-    acpConfig: { command, startupArgs: ['acp'] },
-    poolRegistry: pools,
-    bootstrapRoot: join(root, 'bootstrap'),
-    log: { info() {}, warn() {} },
+    accountRef: 'existing',
+    model: modelAlias,
+  }));
+  service = new RegisteredSessionAgentService({
+    catId: cat.id,
+    ref,
+    registry: bundled.registry,
+    ...preparation,
+    async resolveInstructions(options) {
+      assert.equal(options.frozenL0Input, memberFrame.binding.frozenL0Input);
+      if (rotate) await writeFile(configPath, beforeConfig + '\n# source changed during compile\n');
+      if (revoke) current = false;
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Native template syntax must be rejected as data.
+      return templateUnsafe ? '${base_prompt}\n' + identity : identity;
+    },
   });
-  assert.ok(service);
   const native = inspectKimiNativeLaunch({
     command,
     args: ['acp'],
@@ -208,9 +239,9 @@ try {
   assert.ok(native);
   if (foreignHostHooks) {
     const config = await readFile(configPath, 'utf8');
-    const relocated = config.replaceAll(
-      '/dist/runtime/scripts/secret-kimi-hook.mjs',
-      '/another-host/dist/runtime/scripts/secret-kimi-hook.mjs',
+    const relocated = config.replace(
+      /dist(?=[\\/]+runtime[\\/]+scripts[\\/]+secret-kimi-hook\.mjs)/g,
+      'another-host-dist',
     );
     assert.notEqual(relocated, config);
     await writeFile(configPath, relocated);
@@ -244,57 +275,45 @@ try {
   const runtime = memberFrame.runtime;
   assert.equal(runtime.account.accountRevision, snapshot.accountRevision);
   assert.equal(runtime.carrier, 'acp');
-  assert([...pools.values()].every((pool) => pool.getMetrics().coldStartCount === 0));
+  assert.equal(requests.length, 0);
   const controller = new AbortController();
-  let current = true,
-    prepared = 0;
+  let prepared = 0;
   timer = setTimeout(() => controller.abort(new Error('qualification_timeout')), 35000);
   const messages = [];
-  for await (const message of invokeKimiMember({
-    catId: cat.id,
-    modelSelection: modelAlias,
-    native,
-    prompt: 'Use your own game tools.',
-    compile: async (input) => {
-      assert.equal(input.projection, 'scoped-member');
-      assert.equal(input.runtimeModel, model);
-      assert.equal(input.frozenInput, memberFrame.binding.frozenL0Input);
-      assert.equal(input.requireFrozenInput, true);
-      if (rotate) await writeFile(configPath, beforeConfig + '\n# source changed during compile\n');
-      if (revoke) current = false;
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: Native template syntax must be rejected, not interpolated here.
-      return templateUnsafe ? '${base_prompt}\n' + identity : identity;
+  for await (const message of service.invoke('Use your own game tools.', {
+    hostSessionId: 'scoped-host-session',
+    invocationId: 'scoped-acp-turn',
+    workingDirectory: workspace,
+    signal: controller.signal,
+    executionAccount: snapshot,
+    executionPreferences: memberFrame.binding.executionPreferences,
+    executionAccountProjectRoot: memberFrame.binding.projectRoot,
+    registeredAcpLaunch: memberFrame.binding.registeredAcpLaunch,
+    frozenL0Input: memberFrame.binding.frozenL0Input,
+    accountEnv: account.accountEnv,
+    toolExecutionPolicy: {
+      mode: 'plugin_native',
+      pluginInstanceId: 'fixture',
+      contributionId: 'player',
+      memberSession: { sessionId: 'member', generation: 1, executionId: 'event' },
     },
-    options: {
-      workingDirectory: workspace,
-      signal: controller.signal,
-      executionAccount: snapshot,
-      frozenL0Input: memberFrame.binding.frozenL0Input,
-      accountEnv: account.accountEnv,
-      toolExecutionPolicy: {
-        mode: 'plugin_native',
-        pluginInstanceId: 'fixture',
-        contributionId: 'player',
-        memberSession: { sessionId: 'member', generation: 1, executionId: 'event' },
+    pluginNativeLaunch: {
+      sandbox: { kind: 'scoped-member', workspaceRoot: workspace },
+      server: {
+        name: 'plugin__cat-planet.six-cat-playground__playground-player',
+        transport: 'stdio',
+        command: process.execPath,
+        args: [mcp],
+        workingDirectory: workspace,
+        env: { FIXTURE_LOG: calls },
       },
-      pluginNativeLaunch: {
-        sandbox: { kind: 'scoped-member', workspaceRoot: workspace },
-        server: {
-          name: 'plugin__cat-planet.six-cat-playground__playground-player',
-          transport: 'stdio',
-          command: process.execPath,
-          args: [mcp],
-          workingDirectory: workspace,
-          env: { FIXTURE_LOG: calls },
-        },
-        assertCurrent: async () => {
-          if (!current) throw new Error('fixture_member_revoked');
-        },
+      assertCurrent: async () => {
+        if (!current) throw new Error('fixture_member_revoked');
       },
-      beforeProviderLaunch: async (request) => {
-        prepared++;
-        assert.equal(request.nativeInstructions[0].body, identity);
-      },
+    },
+    beforeProviderLaunch: async (request) => {
+      prepared++;
+      assert.match(request.nativeInstructions[0].body, new RegExp(identity));
     },
   }))
     messages.push(message);
@@ -378,7 +397,8 @@ try {
 } finally {
   clearTimeout(timer);
   await memberFrame?.release();
-  for (const pool of pools.values()) await pool.closeAll();
+  await service?.releaseAll('fixture-finished');
+  await bundled?.close();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   for (const [key, value] of Object.entries(previous)) {

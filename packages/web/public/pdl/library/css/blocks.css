@@ -89,6 +89,12 @@
   border-radius: var(--r-m);
   background: var(--bg-group);
 }
+[data-pop="nativeSetup"] [data-note="native-probe"] {
+  padding: 4px 10px;
+}
+[data-pop="nativeSetup"] [data-note="native-probe-status"] {
+  gap: 4px;
+}
 [data-pop="nativeSetup"] [data-note="native-client"] {
   align-items: center;
   gap: 6px;
@@ -114,7 +120,7 @@
 [data-pop="nativeSetup"] [data-note="native-role-head"],
 [data-pop="nativeSetup"] [data-note="native-role-grid"] {
   display: grid;
-  grid-template-columns: 20px 40px minmax(0, 1fr) 114px 196px 114px 62px;
+  grid-template-columns: 20px 40px minmax(0, 1fr) 160px 196px 114px 62px;
   gap: 10px;
   align-items: center;
   min-width: 0;

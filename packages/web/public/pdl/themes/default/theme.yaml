@@ -157,6 +157,7 @@ pdl:
                       left:
                         - type: text
                           variant: value
+                          when: $.showDetectionSummary
                           text:
                             t: nativeSetup.summary
                             args:
@@ -185,6 +186,12 @@ pdl:
                             - type: box
                               variant: inline
                               note: native-client
+                              when:
+                                of: "@state"
+                                map:
+                                  ready: true
+                                  loginRequired: true
+                                  _: false
                               blocks:
                                 - type: text
                                   variant: value
@@ -2380,7 +2387,7 @@ pdl:
             t: wsExec.session
             args:
               - "@sessionSeq"
-          when: "@hasSession"
+          when: "@sessionId"
       stat:
         - text: —
           tip: t:wsSessions.member.noCurrentSession
@@ -2415,49 +2422,29 @@ pdl:
                   - of: "@kind"
                     map:
                       usage:
-                        t: wsSessions.member.overviewValue.usage
-                        args:
-                          - of: "@input"
-                            fmt: compact
-                          - of: "@output"
-                            fmt: compact
-                          - "@cache"
-                          - of: "@cost"
-                            fmt: dec2
-                          - t: wsSessions.context.tip.value
+                        parts:
+                          - t: wsExec.inputTokens
                             args:
-                              - "@hasCeiling"
-                              - of: "@used"
-                                fmt: num
-                              - of: "@ceiling"
-                                fmt: num
-                              - t: wsSessions.context.tip.source
-                                args:
-                                  - "@source"
-                          - "@runtimeKind"
-                          - "@life"
-                          - of: "@createdTimestamp"
-                            map:
-                              "true":
-                                of: "@created"
-                                fmt: ago
-                              _: "@created"
-                          - "@messages"
-                          - of: "@hasCompress"
-                            map:
-                              "false":
-                                t: wsSessions.compression.value.false
-                                args:
-                                  - t: wsSessions.compression.known
-                                    args:
-                                      - "@compressed"
-                                      - "@compress"
-                              "true":
-                                t: wsSessions.compression.known
-                                args:
-                                  - "@compressed"
-                                  - "@compress"
-                              _: "@hasCompress"
+                              - of: "@input"
+                                fmt: compact
+                            when:
+                              of: "@input"
+                              gte: 0
+                          - t: wsExec.outputTokens
+                            args:
+                              - of: "@output"
+                                fmt: compact
+                            when:
+                              of: "@output"
+                              gte: 0
+                          - t: wsExec.cost
+                            args:
+                              - of: "@cost"
+                                fmt: dec2
+                            when:
+                              of: "@cost"
+                              gte: 0
+                        sep: " · "
                       context:
                         t: wsSessions.context.tip.value
                         args:
@@ -2617,10 +2604,13 @@ pdl:
           layout: line
           key: "@key"
           title:
-            text:
-              t: wsExec.session
-              args:
-                - "@seq"
+            parts:
+              - t: wsExec.session
+                args:
+                  - "@seq"
+                when: "@seq"
+              - text: t:wsExec.recoveredSession
+                when: "!@seq"
           inline:
             - control:
                 type: status
@@ -2657,6 +2647,7 @@ pdl:
                   value: ""
                   v: "@sid"
                   label: t:wsStatus.copySessionId
+                  when: "@sid"
           expand:
             - type: list
               inline: true
@@ -3314,31 +3305,40 @@ pdl:
       title: "@name"
       icon: "@type"
       sub:
-        t: workbench.workCardSub
-        args:
-          - "@memberName"
-          - of: "@at"
-            fmt: at
+        of: "@pastedImage"
+        map:
+          "true":
+            t: workbench.workCardSub
+            args:
+              - "@threadTitle"
+              - of: "@at"
+                fmt: at
+          _:
+            of: "@memberName.length"
+            gte: 1
+            map:
+              "true":
+                t: workbench.workCardSub
+                args:
+                  - "@memberName"
+                  - of: "@at"
+                    fmt: at
+              _:
+                of: "@at"
+                fmt: at
       act: workOpen
       args:
         k: "@id"
       preview:
-        kind:
-          of: "@cover.state"
-          map:
-            image: image
-            _: "@type"
+        kind: "@previewKind"
         src:
-          of: "@cover.state"
+          of: "@previewKind"
           map:
-            image: "@coverSource"
-            _: "@source"
-        when:
-          of: "@type"
-          map:
-            image: true
-            video: true
-            _: false
+            video: "@source"
+            _: "@thumbnailSource"
+        label: "@micro.label"
+        detail: "@micro.detail"
+        when: "@previewKind"
       actions:
         - label: t:work.openInChat
           icon: jump
@@ -8171,6 +8171,48 @@ pdl:
                 size: s
               - text: t:wsTrace.timeline
     CHAT_FOOTER:
+      - type: text
+        variant: meta
+        when: "@usage"
+        text:
+          of: "@usage"
+          sep: " · "
+          item:
+            of: "@kind"
+            map:
+              input:
+                t: chatMessage.usage.input
+                args:
+                  - of: "@value"
+                    fmt: num
+              output:
+                t: chatMessage.usage.output
+                args:
+                  - of: "@value"
+                    fmt: num
+              total:
+                t: chatMessage.usage.total
+                args:
+                  - of: "@value"
+                    fmt: num
+              cacheRead:
+                t: chatMessage.usage.cacheRead
+                args:
+                  - of: "@value"
+                    fmt: num
+              cost:
+                t: chatMessage.usage.cost
+                args:
+                  - "@value"
+              estimatedCost:
+                t: chatMessage.usage.estimatedCost
+                args:
+                  - "@value"
+              duration:
+                t: chatMessage.usage.duration
+                args:
+                  - of: "@value"
+                    fmt: latency
       - type: view
         id: recovery.notice
         data: "@recovery"
@@ -9583,6 +9625,7 @@ pdl:
                 of: $.all.cat
                 map:
                   event: t:memory.eventsError
+                  entity: t:memoryOwners.health.indexUnavailable
                   _: t:frame.loadError
               retry:
                 act: cafeMemRetry
@@ -11079,27 +11122,17 @@ pdl:
               when: $.status
               from:
                 - l: t:memoryOwners.metric.backend
-                  v: $.status.evidence.backend
+                  v: $.status.counts.backend
                 - l: t:common.artType.file
-                  v:
-                    of: $.status.evidence.docs_count
-                    fmt: num
+                  v: $.status.counts.documents
                 - l: t:memoryOwners.metric.threads
-                  v:
-                    of: $.status.evidence.threads_count
-                    fmt: num
+                  v: $.status.counts.threads
                 - l: t:memoryOwners.metric.passages
-                  v:
-                    of: $.status.evidence.passages_count
-                    fmt: num
+                  v: $.status.counts.passages
                 - l: t:memoryOwners.metric.vectors
-                  v:
-                    of: $.status.evidence.vectors_count
-                    fmt: num
+                  v: $.status.counts.vectors
                 - l: t:memoryOwners.metric.relations
-                  v:
-                    of: $.status.evidence.edges_count
-                    fmt: num
+                  v: $.status.counts.relations
                 - l: t:memoryOwners.metric.rebuilt
                   v:
                     t: memoryOwners.metricValue.rebuilt
@@ -11175,16 +11208,22 @@ pdl:
                   args:
                     k: mem-health
               blocks:
+                - type: notice
+                  tone: warn
+                  text: t:memoryOwners.health.indexUnavailable
+                  when: $.status.healthUnavailable
+                  action:
+                    type: button
+                    label: t:common.retry
+                    act: refresh
+                    args:
+                      k: mem-health
                 - type: stats
                   from:
                     - l: t:memoryOwners.metric.totalDocs
-                      v:
-                        of: $.status.evidence.docs_count
-                        fmt: num
+                      v: $.status.counts.documents
                     - l: t:memoryOwners.metric.contradictions
-                      v:
-                        of: $.status.maintenance.contradictions
-                        fmt: num
+                      v: $.status.counts.contradictions
                     - l: t:memoryOwners.metric.stale
                       v:
                         of:
@@ -11194,13 +11233,9 @@ pdl:
                         item:
                           of: "@"
                           map:
-                            "0":
-                              of: $.status.maintenance.stale
-                              fmt: num
+                            "0": $.status.counts.stale
                             "1": " / "
-                            "2":
-                              of: $.status.maintenance.unverified
-                              fmt: num
+                            "2": $.status.counts.unverified
                         sep: ""
                 - type: settings
                   from:
@@ -11244,10 +11279,9 @@ pdl:
                             - $.status.collectionCount
                             - $.status.archivedCount
                         hitRate:
-                          t: memoryOwners.health.hitRateWindow
+                          t: memoryOwners.health.hitRate
                           args:
                             - $.status.hitRate
-                            - $.status.windowDays
                         drift:
                           text: $.status.replayDrift
                         warning:
@@ -11258,13 +11292,19 @@ pdl:
                               args:
                                 - $.status.staleAnchors
                         usage:
-                          t: memoryOwners.health.value
-                          args:
-                            - of: $.status.searches
-                              fmt: num
-                            - of: $.status.reflections
-                              fmt: num
-                            - $.status.windowDays
+                          parts:
+                            - text:
+                                t: memoryOwners.health.value
+                                args:
+                                  - $.status.searches
+                                  - $.status.reflections
+                            - when: $.status.windowDays
+                              text:
+                                t: memoryOwners.health.recallWindow
+                                args:
+                                  - $.status.recallCount
+                                  - $.status.windowDays
+                          sep: " · "
             - type: head
               variant: detail
               when: $.sdoc
@@ -13514,9 +13554,8 @@ pdl:
             parts:
               - parts:
                   - $.detail.m.breed
-                  - " · "
                   - $.detail.m.model
-                sep: ""
+                sep: " · "
           actions:
             - type: button
               iconOnly: true
@@ -13864,27 +13903,17 @@ pdl:
                 "true": false
                 _: true
             sub:
-              of: "@degraded"
-              map:
-                "true":
-                  t: workbench.rosterSub.true
+              sep: " · "
+              parts:
+                - text: "@breed"
+                - text: "@model"
+                - t: workbench.rosterSub.true
+                  when: "@degraded"
+                - t: workbench.rosterProfile
+                  when: "!@degraded"
                   args:
-                    - "@breed"
-                    - "@model"
-                    - t: workbench.rosterProfile
-                      args:
-                        - "@hasProfile"
-                        - "@good"
-                "false":
-                  t: workbench.rosterSub.false
-                  args:
-                    - "@breed"
-                    - "@model"
-                    - t: workbench.rosterProfile
-                      args:
-                        - "@hasProfile"
-                        - "@good"
-                _: "@degraded"
+                    - "@hasProfile"
+                    - "@good"
             act: wsSub
             args:
               k: team
@@ -18679,6 +18708,11 @@ pdl:
                 act: refresh
                 args:
                   k: replay
+            - type: button
+              label: t:wsReplay.loadEarlier
+              act: rpOlder
+              disabled: $.olderLoading
+              when: $.canLoadEarlier
             - type: box
               variant: scroll
               follow: true
@@ -20038,7 +20072,7 @@ pdl:
             - type: view
               id: work.prChanges
               data: $.pr.changes
-              when: $.pr
+              when: $.pr.changes
             - type: toolbar
               when: $.coverReference
               items:
@@ -20054,9 +20088,9 @@ pdl:
                   value: $.pr.ref
                   mono: true
                 - label: t:common.state
-                  value: OPEN · Draft
+                  value: $.pr.stateLabel
                 - label: HEAD
-                  value: bf43d4ec55
+                  value: $.pr.headShaShort
                   mono: true
             - type: toolbar
               when: $.pr
@@ -20066,12 +20100,14 @@ pdl:
                   act: workPrChanges
                   args:
                     id: $.id
+                  when: $.pr.target
                 - type: button
                   icon: openExternal
                   label: t:work.openGithub
                   act: openUrl
                   args:
                     url: $.pr.url
+                  when: $.pr.url
             - $frag: FILE_INFO
             - type: notice
               when: $.bin
@@ -22975,7 +23011,16 @@ pdl:
                                       hook: t:settingsUi.mcp.tag.readonly
                                       issue: t:settingsUi.rules.segmentMode.issue
                                       tpl: t:settingsUi.mcp.tag.readonly
+                                      plugin-hook:
+                                        of: "@pluginContribution.enabled"
+                                        map:
+                                          "true": t:settingsUi.rules.pluginHookEnabled
+                                          _: t:settingsUi.rules.pluginHookDisabled
                                       _: "@kind"
+                                - text: " · "
+                                  when: "@failed"
+                                - text: t:settingsUi.rules.pluginHookFailure
+                                  when: "@failed"
                                 - text: " · "
                                   when: "@pending"
                                 - text: t:common.effectSession
@@ -23021,6 +23066,7 @@ pdl:
                                         rule: t:settingsUi.rules.segmentKind.rule
                                         hook: t:settingsUi.rules.segmentKind.hook
                                         issue: t:settingsUi.rules.segmentKind.issue
+                                        plugin-hook: t:settingsUi.contribution.kind.lifecycle-hook
                                         tpl: ""
                                         _: "@kind"
                               - type: text
@@ -23030,6 +23076,7 @@ pdl:
                                       of: "@kind"
                                       map:
                                         rule: cat-cafe-skills/refs/shared-rules.md
+                                        plugin-hook: "@source"
                                         _: cat-config.json
                                     mono: true
                               - type: text
@@ -23052,6 +23099,22 @@ pdl:
                                       t: profiles.segment.purpose
                                       args:
                                         - "@name"
+                              - type: text
+                                text:
+                                  t: settingsUi.rules.pluginHookFailureReason
+                                  args:
+                                    - "@pluginContribution.lastFailure.reason"
+                                when: "@failed"
+                              - type: button
+                                label:
+                                  of: "@pluginContribution.enabled"
+                                  map:
+                                    "true": t:settingsUi.rules.disablePluginHook
+                                    _: t:settingsUi.rules.enablePluginHook
+                                act: togglePromptContribution
+                                args:
+                                  id: "@id"
+                                when: "@pluginContribution.canToggle"
                 - type: empty
                   text: t:rules.noSegments
                   when:
@@ -26665,14 +26728,15 @@ pdl:
       vm: works
       blocks:
         - type: toolbar
+          id: ws-works-toolbar
           items:
             - type: seg
               value: $.scope
               options:
                 - v: thread
-                  label: t:works.scope.label
+                  label: t:works.compactThread
                 - v: global
-                  label: t:works.scope.allThreads
+                  label: t:common.all
               act: wsView
               args:
                 k: works-t
@@ -26687,17 +26751,34 @@ pdl:
               on:
                 enter: worksFind
                 esc: worksFindCancel
-            - type: seg
-              value: $.layout
-              options:
-                - v: list
-                  label: t:common.viewMode.list
-                - v: cards
-                  label: t:common.viewMode.cards
+            - type: button
+              iconOnly: true
+              icon: rows2
+              label: t:common.viewMode.list
+              pressed:
+                of: $.layout
+                map:
+                  list: true
+                  _: false
               act: set
               args:
                 path: ws.wk.view
+                v: list
+            - type: button
+              iconOnly: true
+              icon: grid
+              label: t:common.viewMode.cards
+              pressed:
+                of: $.layout
+                map:
+                  cards: true
+                  _: false
+              act: set
+              args:
+                path: ws.wk.view
+                v: cards
         - type: toolbar
+          id: ws-works-filters
           items:
             - type: seg
               variant: tabs
@@ -26763,21 +26844,41 @@ pdl:
                 map:
                   global: true
                   _: false
+        - type: empty
+          when: $.emptyThread
+          text: t:works.emptyThread
+          action:
+            type: button
+            primary: true
+            label: t:works.showAllThreads
+            act: wsView
+            args:
+              k: works-t
+              v: global
+        - type: empty
+          when: $.filteredEmpty
+          text: t:works.noMatch
+          action:
+            type: button
+            label: t:works.resetFilters
+            act: worksResetFilters
         - type: box
           when:
-            of: $.scope
-            map:
-              global:
-                of: $.groupVal
-                map:
-                  none: true
-                  _:
-                    of: $.items.length
-                    gte: 1
-                    map:
-                      "true": false
-                      _: true
-              _: true
+            - "!$.emptyThread"
+            - "!$.filteredEmpty"
+            - of: $.scope
+              map:
+                global:
+                  of: $.groupVal
+                  map:
+                    none: true
+                    _:
+                      of: $.items.length
+                      gte: 1
+                      map:
+                        "true": false
+                        _: true
+                _: true
           blocks:
             - type: list
               id: works
@@ -29128,6 +29229,13 @@ pdl:
       vm: exec
       empty: t:wsSessions.empty
       blocks:
+        - type: list
+          label: t:wsExec.runningSessions
+          count: $.running.length
+          from: $.running
+          row: live.run
+          optional: true
+          when: $.browse
         - type: view
           id: ws.execDetail
           when: $.task
@@ -29197,10 +29305,12 @@ pdl:
             parts:
               - parts:
                   - $.run.name
-                  - " · "
+                  - text: " · "
+                    when: $.run.seq
                   - t: wsExec.session
                     args:
                       - $.run.seq
+                    when: $.run.seq
                   - of: $.run.sealed
                     map:
                       "true": t:wsTrace.overview.sealed.true
@@ -29778,6 +29888,12 @@ pdl:
             args:
               - $.warn
         - type: list
+          id: exec-recent
+          label: t:wsExec.recentRuns
+          from: $.recent
+          row: exec.run
+          when: $.browse
+        - type: list
           id: exec
           from: $.now
           item:
@@ -29792,6 +29908,11 @@ pdl:
             $frag: EXEC_MEMBER_ITEM
           row: member.row
           optional: true
+        - type: button
+          label: t:wsExec.loadEarlier
+          act: execMore
+          when: $.canLoadMore
+          disabled: $.loadingMore
         - type: list
           id: execQ
           from: $.hits
@@ -29820,11 +29941,51 @@ pdl:
                         k: ext
                     - label: t:pluginPage.page.developerDocs
                       act: openUrl
+            - type: notice
+              when: $.setup.running
+              tone: info
+              text:
+                t: pluginInitialSetup.running
+                args:
+                  - $.setup.completed
+                  - $.setup.total
+            - type: notice
+              when: $.setup.needsRetry
+              tone: warn
+              text: t:pluginInitialSetup.failed
+              action:
+                - type: button
+                  sm: true
+                  label: t:pluginInitialSetup.retry
+                  act: initialPluginSetupRetry
             - type: search
               id: ext-q
-              placeholder: t:ext.searchPlaceholder
+              placeholder: t:pluginTaxonomy.searchPlaceholder
               value: $.q
               input: extQ
+            - type: seg
+              variant: tabs
+              value: $.category
+              act: set
+              args:
+                path: s.extCategory
+              options:
+                - v: all
+                  label: t:pluginTaxonomy.category.all
+                - v: bundled
+                  label: t:pluginTaxonomy.category.bundled
+                - v: core
+                  label: t:pluginTaxonomy.category.core
+                - v: workspace
+                  label: t:pluginTaxonomy.category.workspace
+                - v: connector
+                  label: t:pluginTaxonomy.category.connector
+                - v: agent
+                  label: t:pluginTaxonomy.category.agent
+                - v: media
+                  label: t:pluginTaxonomy.category.media
+                - v: other
+                  label: t:pluginTaxonomy.category.other
             - type: list
               id: ext
               scroll: true
@@ -29840,9 +30001,13 @@ pdl:
                     _: "@kind"
               row: cap.item
               empty:
-                t: capabilities.ext.emptyText
-                args:
-                  - $.q
+                of: $.q
+                map:
+                  "": t:pluginTaxonomy.noMatches
+                  _:
+                    t: capabilities.ext.emptyText
+                    args:
+                      - $.q
           right:
             - type: empty
               icon: puzzle
@@ -29891,6 +30056,10 @@ pdl:
                   title: $.sel.name
                   meta:
                     - chips: "@tags"
+                    - chips: $.sel.taxonomyBadges
+                      each:
+                        chip: "@"
+                      when: $.sel.taxonomyBadges
                     - text: $.sel.version
                       when: $.sel.version
                     - control:
@@ -29920,6 +30089,10 @@ pdl:
                       when:
                         - $.sel.canInstall
                         - "!$.sel.installLabel"
+                    - type: button
+                      label: t:common.install
+                      disabled: true
+                      when: $.sel.platformBlocked
                     - type: button
                       primary: true
                       label: t:ext.needAct.update
@@ -29991,6 +30164,10 @@ pdl:
                       config: t:ext.need.config
                       update: t:ext.need.update
                       _: $.sel.need
+            - type: notice
+              tone: warn
+              text: t:pluginTaxonomy.unsupported
+              when: $.sel.platformUnsupported
             - type: notice
               tone: warn
               text: $.sel.mutationError
@@ -31735,6 +31912,7 @@ pdl:
                   control:
                     type: switch
                     value: $.review
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpReview
@@ -31744,6 +31922,7 @@ pdl:
                   control:
                     type: switch
                     value: $.archive
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpArch
@@ -33774,15 +33953,16 @@ pdl:
       sub:
         parts:
           - parts:
+              - "@source"
+              - of: "@time"
+                fmt: at
               - parts:
-                  - "@src"
-                  - " · "
-                  - "@time"
-                  - " · "
                   - t:wsSignals.tier
                   - " "
                   - "@tier"
                 sep: ""
+                when: "@tier"
+            sep: " · "
           - text: t:wsSignals.list.sub
             when: "@note"
           - text:
@@ -34683,13 +34863,24 @@ pdl:
       layout: two
       key: "@id"
       lead:
-        icon: "@type"
-        size: m
-        tip:
-          t: common.artType
-          args:
-            - "@type"
-        variant: meta
+        - control:
+            type: chip
+            thumb: "@thumbnailSource"
+          when: "@thumbnailSource"
+        - tile: "@micro.label"
+          when:
+            - "@micro"
+            - "!@thumbnailSource"
+        - icon: "@type"
+          size: m
+          tip:
+            t: common.artType
+            args:
+              - "@type"
+          variant: meta
+          when:
+            - "!@micro"
+            - "!@thumbnailSource"
       title: "@name"
       inline:
         - dot: warn
@@ -34700,16 +34891,19 @@ pdl:
               - "@revision.cur"
           when: "@stale"
       sub:
-        text: "@threadTitle"
-        when:
-          - of: "@scope"
-            map:
-              global: true
-              _: false
-          - of: "@group"
-            map:
-              thread: false
-              _: true
+        - text: "@threadTitle"
+          when: "@pastedImage"
+        - text: "@threadTitle"
+          when:
+            - "!@pastedImage"
+            - of: "@scope"
+              map:
+                global: true
+                _: false
+            - of: "@group"
+              map:
+                thread: false
+                _: true
       cols:
         - v:
             who: "@cat"
@@ -35112,6 +35306,8 @@ pdl:
     exec.run:
       layout: line
       key: "@key"
+      attrs:
+        data-invocation-id: "@invocationId"
       lead:
         - who: "@who"
           form: avatar
@@ -35160,6 +35356,9 @@ pdl:
               "true": false
               _: true
           when: "!@preview"
+      meta:
+        - t: common.status.running
+          when: "@running"
       cols:
         - v:
             - icon: wrench
@@ -35460,6 +35659,10 @@ pdl:
           when: "@trustIs.verified"
       sub:
         - text:
+            of: "@marketSummary"
+            fmt: localized
+          when: "@marketSummary"
+        - text:
             of: "@skill"
             map:
               "true":
@@ -35468,12 +35671,19 @@ pdl:
               _:
                 of: "@desc"
                 fmt: localized
-          when: "@desc"
+          when:
+            - "@desc"
+            - "!@marketSummary"
         - text: t:list.noDesc
           when:
             - "@mcp"
             - "!@desc"
       subLines: 2
+      meta:
+        - chips: "@taxonomyBadges"
+          each:
+            chip: "@"
+          when: "@taxonomyBadges"
       tone:
         - when: "@selected"
           value: selected
@@ -35505,6 +35715,11 @@ pdl:
             when:
               - "@plugin"
               - "@canInstall"
+          - control:
+              type: button
+              label: t:common.install
+              disabled: true
+            when: "@platformBlocked"
           - control:
               type: button
               label: t:ext.needAct.update

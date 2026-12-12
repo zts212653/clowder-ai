@@ -114,11 +114,13 @@ describe('TaskRunnerV2 — execution failure notification (#415)', () => {
   it('RUN_FAILED triggers notifyTaskFailed via onItemOutcome', async () => {
     const Database = (await import('better-sqlite3')).default;
     const db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { DynamicTaskStore } = await import('../../dist/infrastructure/scheduler/DynamicTaskStore.js');
     const { TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const ledger = new RunLedger(db);
     const dynamicTaskStore = new DynamicTaskStore(db);
     const lifecycleCalls = [];
@@ -181,11 +183,13 @@ describe('TaskRunnerV2 — execution failure notification (#415)', () => {
   it('RUN_DELIVERED skips lifecycle toast for reminder tasks', async () => {
     const Database = (await import('better-sqlite3')).default;
     const db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { DynamicTaskStore } = await import('../../dist/infrastructure/scheduler/DynamicTaskStore.js');
     const { TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const ledger = new RunLedger(db);
     const dynamicTaskStore = new DynamicTaskStore(db);
     const lifecycleCalls = [];

@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 const tempDirs = [];
 const repoRoot = process.cwd();
-const biomeBin = path.join(repoRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'biome.cmd' : 'biome');
+const biomeBin = createRequire(import.meta.url).resolve('@biomejs/biome/bin/biome');
 
 function makeFixture() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'biome-review-worktrees-'));
   tempDirs.push(dir);
 
-  copyFileSync(path.join(repoRoot, 'biome.json'), path.join(dir, 'biome.json'));
+  const config = readFileSync(path.join(repoRoot, 'biome.json'), 'utf8').replaceAll('\r\n', '\n');
+  writeFileSync(path.join(dir, 'biome.json'), config);
   writeFileSync(path.join(dir, '.gitignore'), '', 'utf8');
   writeFileSync(path.join(dir, 'index.js'), 'const ok = true;\n', 'utf8');
 
@@ -38,7 +40,7 @@ afterEach(() => {
 describe('Biome review worktree ignore guard', () => {
   it('does not inspect nested biome configs under .review-worktrees', () => {
     const fixture = makeFixture();
-    const result = spawnSync(biomeBin, ['check', '.', '--diagnostic-level=error', '--colors=off'], {
+    const result = spawnSync(process.execPath, [biomeBin, 'check', '.', '--diagnostic-level=error', '--colors=off'], {
       cwd: fixture,
       encoding: 'utf8',
       env: process.env,

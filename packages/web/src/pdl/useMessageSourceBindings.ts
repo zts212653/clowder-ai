@@ -273,8 +273,16 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
     );
   }
   const identity = JSON.stringify([sources, data.messages.map((m) => [m.id, m.lifecycle]), inputVersion]);
+  const sourceScope = useRef<AbortController>();
   useEffect(() => {
     if (!needed) return;
+    const controller = new AbortController();
+    sourceScope.current = controller;
+    return () => controller.abort();
+  }, [needed, data.threadId, session.generation]);
+  useEffect(() => {
+    if (!needed || !sourceScope.current) return;
+    const signal = sourceScope.current.signal;
     let active = true;
     const scope = JSON.stringify([session.generation, data.threadId, needed]);
     const messageIds = new Set(data.messages.map((message) => message.id));
@@ -293,96 +301,112 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
     };
     failure.current = null;
     if (clearSources) changed((n) => n + 1);
-    void Promise.all(
-      sources.map(async (source) => {
-        if (source.kind === 'memory_group') {
-          let value: GroupRead;
-          try {
-            value = await readMemoryGroup(source.block!, data.threadId);
-          } catch (error) {
-            value = { rows: [], error: (error as Error).message };
-          }
-          if (active)
-            records.current = {
-              ...records.current,
-              memoryGroups: { ...records.current.memoryGroups, [source.mid + ':' + source.blockId]: value },
-            };
-          return;
+    const readSource = async (source: (typeof sources)[number]) => {
+      if (source.kind === 'memory_group') {
+        let value: GroupRead;
+        try {
+          value = await readMemoryGroup(source.block!, data.threadId);
+        } catch (error) {
+          value = { rows: [], error: (error as Error).message };
         }
-        if (source.kind === 'generation') {
-          const version = generationVersions.get(source.mid)!;
-          let entry = reads.get(source.mid);
-          if (entry?.version !== version) {
-            const result = request<Generation>(
-              '/api/threads/' +
-                encodeURIComponent(data.threadId) +
-                '/messages/' +
-                encodeURIComponent(source.mid) +
-                '/generation-messages',
-            ).catch((error) => {
-              if (reads.get(source.mid)?.result === result) reads.delete(source.mid);
-              throw error;
-            });
-            entry = { version, result };
-            reads.set(source.mid, entry);
-          }
-          // An effect invalidated by unrelated activity and its replacement share the same read.
-          const result = await entry.result;
-          if (active)
-            records.current = {
-              ...records.current,
-              generations: { ...records.current.generations!, [source.mid]: result },
-            };
-          return;
+        if (active)
+          records.current = {
+            ...records.current,
+            memoryGroups: { ...records.current.memoryGroups, [source.mid + ':' + source.blockId]: value },
+          };
+        return;
+      }
+      if (source.kind === 'generation') {
+        const version = generationVersions.get(source.mid)!;
+        let entry = reads.get(source.mid);
+        if (entry?.version !== version) {
+          const result = request<Generation>(
+            '/api/threads/' +
+              encodeURIComponent(data.threadId) +
+              '/messages/' +
+              encodeURIComponent(source.mid) +
+              '/generation-messages',
+            { signal },
+          ).catch((error) => {
+            if (reads.get(source.mid)?.result === result) reads.delete(source.mid);
+            throw error;
+          });
+          entry = { version, result };
+          reads.set(source.mid, entry);
         }
-        if (source.kind === 'evidence') {
-          const result = await request<MessageSearchAnswerView>(
-            '/api/evidence/answer?' + new URLSearchParams(source.query),
-          );
-          if (active && result.status === 'available')
-            records.current = {
-              ...records.current,
-              evidence: {
-                ...records.current.evidence!,
-                [source.mid]: {
-                  blockId: source.blockId,
-                  view: {
-                    ...result,
-                    response: messageSearchResponseSchema.parse(result.response),
-                    publicationRef: messageSearchAnswerRefSchema.parse(result.publicationRef),
-                  },
+        // An effect invalidated by unrelated activity and its replacement share the same read.
+        const result = await entry.result;
+        if (active)
+          records.current = {
+            ...records.current,
+            generations: { ...records.current.generations!, [source.mid]: result },
+          };
+        return;
+      }
+      if (source.kind === 'evidence') {
+        const result = await request<MessageSearchAnswerView>(
+          '/api/evidence/answer?' + new URLSearchParams(source.query),
+          { signal },
+        );
+        if (active && result.status === 'available')
+          records.current = {
+            ...records.current,
+            evidence: {
+              ...records.current.evidence!,
+              [source.mid]: {
+                blockId: source.blockId,
+                view: {
+                  ...result,
+                  response: messageSearchResponseSchema.parse(result.response),
+                  publicationRef: messageSearchAnswerRefSchema.parse(result.publicationRef),
                 },
               },
-            };
-        } else {
-          const reference = source.reference === undefined ? null : workReferenceSchema.parse(source.reference);
-          const query = reference
-            ? { ...source.query, contentRef: reference.contentRef, ownerRevision: String(reference.ownerRevision) }
-            : source.query;
-          const result = await request<{ artifact: ThreadArtifactDTO | null }>(
-            '/api/works/resolve-file?' + new URLSearchParams(query),
-          );
-          if (active && result.artifact)
-            records.current = {
-              ...records.current,
-              works: { ...records.current.works!, [source.mid + ':' + source.blockId]: result.artifact },
-            };
-        }
-      }),
-    ).then(
-      () => {
-        if (active) changed((n) => n + 1);
-      },
-      (error) => {
-        if (active) {
-          records.current = { ...records.current, evidence: {}, works: {} };
-          failure.current = error;
-          changed((n) => n + 1);
-        }
-      },
-    );
+            },
+          };
+      } else {
+        const reference = source.reference === undefined ? null : workReferenceSchema.parse(source.reference);
+        const query = reference
+          ? { ...source.query, contentRef: reference.contentRef, ownerRevision: String(reference.ownerRevision) }
+          : source.query;
+        const result = await request<{ artifact: ThreadArtifactDTO | null }>(
+          '/api/works/resolve-file?' + new URLSearchParams(query),
+          { signal },
+        );
+        if (active && result.artifact)
+          records.current = {
+            ...records.current,
+            works: { ...records.current.works!, [source.mid + ':' + source.blockId]: result.artifact },
+          };
+      }
+    };
+    const pending = sources.values();
+    const readSources = () => {
+      void Promise.all(
+        Array.from({ length: Math.min(4, sources.length) }, async () => {
+          while (active && !signal.aborted) {
+            const next = pending.next();
+            if (next.done) return;
+            await readSource(next.value);
+          }
+        }),
+      ).then(
+        () => {
+          if (active) changed((n) => n + 1);
+        },
+        (error) => {
+          if (active) {
+            records.current = { ...records.current, evidence: {}, works: {} };
+            failure.current = error;
+            changed((n) => n + 1);
+          }
+        },
+      );
+    };
+    const frame = sources.length > 4 ? requestAnimationFrame(readSources) : undefined;
+    if (frame === undefined) readSources();
     return () => {
       active = false;
+      if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [needed, identity, groupRevision, data.threadId, session.generation]);
   useEffect(() => {

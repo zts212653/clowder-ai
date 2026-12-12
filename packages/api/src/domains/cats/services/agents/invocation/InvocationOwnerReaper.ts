@@ -1,13 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import type { CatId, TurnExecutionRecord } from '@cat-cafe/shared';
-import { resolveCliTimeoutMs } from '../../../../../utils/cli-timeout.js';
+import { hasRunningCliExecution } from '../../../../../utils/CliExecutionObservation.js';
 import type { IInvocationRecordStore, InvocationRecord } from '../../stores/ports/InvocationRecordStore.js';
-import type { CodexAppServerLifecycleSnapshot } from '../providers/CodexAppServerLifecycle.js';
-import {
-  classifyIndependentInvocationOwner,
-  type IndependentOwnerVerdict,
-  PROVIDER_TERMINAL_STAGES,
-} from './InvocationOwnerEvidence.js';
+import { classifyIndependentInvocationOwner, type IndependentOwnerVerdict } from './InvocationOwnerEvidence.js';
 import { InvocationOwnerHealthReporter } from './InvocationOwnerHealthReporter.js';
 import {
   collectInvocationOwnerCandidates,
@@ -29,12 +24,6 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   invocationTracker: InvocationOwnerTrackerLike;
   invocationRecordStore: Pick<IInvocationRecordStore, 'get'> &
     Partial<Pick<IInvocationRecordStore, 'observeOwnerRecovery' | 'getOwnerRecoveryFacts'>>;
-  getProviderLifecycle(
-    threadId: string,
-    catId: string,
-    executionId: string,
-    now?: number,
-  ): CodexAppServerLifecycleSnapshot | undefined;
   reconcileZombie(zombie: ZombieRecord, canConvergeQueue: () => boolean): Promise<ReconcileZombieResult>;
   releaseExactOwner(threadId: string, targetCats: readonly string[], executionId: string): void | Promise<void>;
   /** Durable running records cover process-local owner projections that were already lost. */
@@ -46,7 +35,6 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   reapStalePrestartReservations?: (now?: number) => number | Promise<number>;
   windowsJobDataDir?: string;
   ownerLeaseTtlMs?: number;
-  healthSlaMs?: number;
   now?: () => number;
   log: InvocationOwnerReaperLog;
 }
@@ -65,14 +53,13 @@ export interface InvocationOwnerReaperRunResult {
 interface OwnerProbe {
   record: InvocationRecord | null;
   children: TurnExecutionRecord[];
-  providerSnapshots: CodexAppServerLifecycleSnapshot[];
+  processActive: boolean;
   verdict: IndependentOwnerVerdict;
 }
 
 export class InvocationOwnerReaper {
   private readonly now: () => number;
   private readonly ownerLeaseTtlMs: number;
-  private readonly healthSlaMs: number;
   private readonly health: InvocationOwnerHealthReporter;
 
   constructor(private readonly options: InvocationOwnerReaperOptions) {
@@ -81,7 +68,6 @@ export class InvocationOwnerReaper {
     this.ownerLeaseTtlMs = options.ownerLeaseTtlMs ?? DEFAULT_INVOCATION_SLOT_TTL_MS;
     // Match the actual work owner's lease SLA, or the member's configured maximum busy-output allowance.
     // CLI_TIMEOUT_MS=0 disables its timeout; it does not authorize inventing a terminal result here.
-    this.healthSlaMs = options.healthSlaMs ?? Math.max(this.ownerLeaseTtlMs, 2 * resolveCliTimeoutMs(undefined));
   }
 
   async runOnce(): Promise<InvocationOwnerReaperRunResult> {
@@ -162,7 +148,7 @@ export class InvocationOwnerReaper {
       return;
     }
 
-    let probe = await this.probeCandidate(candidate, now);
+    let probe = await this.probeCandidate(candidate);
     if (!probe) {
       result.deferredUnknown += 1;
       result.errors += 1;
@@ -186,13 +172,10 @@ export class InvocationOwnerReaper {
       return;
     }
     if (probe.verdict === 'active') {
-      if (
-        probe.children.some((child) => child.status === 'running') &&
-        !probe.providerSnapshots.some((snapshot) => !PROVIDER_TERMINAL_STAGES.has(snapshot.stage))
-      ) {
+      if (probe.children.some((child) => child.status === 'running') && !probe.processActive) {
         try {
           if (await retireExitedChildExecutions(candidate, this.options, now)) {
-            probe = await this.probeCandidate(candidate, now);
+            probe = await this.probeCandidate(candidate);
             if (!probe) {
               result.deferredUnknown += 1;
               return;
@@ -246,21 +229,19 @@ export class InvocationOwnerReaper {
     await this.reconcileCandidate(candidate, probe, result);
   }
 
-  private async probeCandidate(candidate: OwnerCandidate, now: number): Promise<OwnerProbe | null> {
+  private async probeCandidate(candidate: OwnerCandidate): Promise<OwnerProbe | null> {
     try {
       const [record, children] = await Promise.all([
         this.options.invocationRecordStore.get(candidate.executionId),
         this.options.turnExecutionStore.listByParent(candidate.executionId),
       ]);
       for (const catId of record?.targetCats ?? []) candidate.targetCats.add(catId);
-      const providerSnapshots = [...candidate.targetCats]
-        .map((catId) => this.options.getProviderLifecycle(candidate.threadId, catId, candidate.executionId, now))
-        .filter((snapshot): snapshot is CodexAppServerLifecycleSnapshot => snapshot !== undefined);
+      const processActive = hasRunningCliExecution(candidate);
       return {
         record,
         children,
-        providerSnapshots,
-        verdict: classifyIndependentInvocationOwner(candidate, record, children, providerSnapshots),
+        processActive,
+        verdict: classifyIndependentInvocationOwner(candidate, record, children, processActive),
       };
     } catch (err) {
       await this.warnUnknown({
@@ -280,36 +261,26 @@ export class InvocationOwnerReaper {
     result: InvocationOwnerReaperRunResult,
   ): Promise<void> {
     result.keptActive += 1;
-    const stages = probe.providerSnapshots.map((snapshot) => snapshot.stage).sort();
-    const lastActivity = probe.providerSnapshots.length
-      ? Math.max(...probe.providerSnapshots.map((snapshot) => snapshot.lastActivityAt))
-      : null;
     const signature = JSON.stringify({
       verdict: 'active',
-      stages,
+      processActive: probe.processActive,
       children: probe.children.map((child) => child.status).sort(),
     });
     const observation = await this.health.observe(candidate.executionId, {
       signature,
-      silence: lastActivity !== null && now - lastActivity >= this.healthSlaMs,
+      silence: false,
       failed: false,
     });
     const fields = {
       executionId: candidate.executionId,
       threadId: candidate.threadId,
       leaseAgeMs: now - candidate.startedAt,
-      providerStages: stages,
-      lastProviderActivityAt: lastActivity,
+      processActive: probe.processActive,
     };
     if (observation.changed)
       this.options.log.info(
         { event: 'invocation_owner_reaper_kept_active', ...fields },
         '[F118] stale lease retained because an independent owner is still live',
-      );
-    if (observation.silenceNew)
-      this.options.log.warn(
-        { event: 'invocation_owner_provider_silence', ...fields, healthSlaMs: this.healthSlaMs },
-        '[F118] provider activity exceeded the work SLA; live ownership retained for inspection',
       );
   }
 

@@ -88,7 +88,7 @@ import {
 } from '../utils/request-identity.js';
 import { createRequestStageTracker, trackStage } from '../utils/request-stage-progress.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
-import { readRecentWorksView } from './recent-works-view.js';
+import { invalidateRecentWorksViewCache, readRecentWorksView, recentWorkReadGeneration } from './recent-works-view.js';
 import {
   composeSidebarPresence,
   type SidebarPresence,
@@ -487,11 +487,6 @@ async function acknowledgeAllThreadReads(
   return { advancedCount, handledMentionCount, totalThreads: threads.length };
 }
 
-interface ThreadIndexBuilder {
-  markThreadDirty(threadId: string): void;
-  flushDirtyThreads?(): number | Promise<number>;
-}
-
 export interface ThreadsRoutesOptions {
   /** Presentation metadata for already owner-scoped, formally attached PR works. */
   prTitleReader?: PrTitleReader;
@@ -533,7 +528,7 @@ export interface ThreadsRoutesOptions {
   /** F187: Label store for validating label IDs on thread update */
   labelStore?: ILabelStore;
   /** F102: keep thread evidence search in sync after title-only updates */
-  indexBuilder?: ThreadIndexBuilder;
+  observeThreadIndex?: import('../domains/plugin/host-surface/memory/thread-index-observer.js').ThreadIndexObserver;
   /** F232: active session lookup for pre-seal file artifact visibility. */
   sessionChainStore?: ISessionChainStore;
   /** F232: in-memory transcript buffer reader for pre-seal file artifact visibility. */
@@ -926,6 +921,7 @@ export function recordThreadSoftDelete(
   operationId?: string,
 ) {
   const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
+  invalidateRecentWorksViewCache(ownerUserId ?? undefined);
   if (ownerUserId) {
     opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
       ownerUserId,
@@ -1458,7 +1454,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     if (title !== undefined) {
       await threadStore.updateTitle(id, title);
       try {
-        opts.indexBuilder?.markThreadDirty(id);
+        const owner = resolveStrictUserId(request);
+        if (owner) await opts.observeThreadIndex?.({ threadId: id, userId: owner });
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
       }
@@ -1468,8 +1465,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     if (backlogItemId !== undefined) {
       await threadStore.updateBacklogItem(id, backlogItemId);
       try {
-        opts.indexBuilder?.markThreadDirty(id);
-        await opts.indexBuilder?.flushDirtyThreads?.();
+        const owner = resolveStrictUserId(request);
+        if (owner) await opts.observeThreadIndex?.({ threadId: id, userId: owner, immediate: true });
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after Feature update');
       }
@@ -1794,6 +1791,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     return { threadId, taskProgress: snapshot };
   });
 
+  const worksMessageScans = new Map<
+    string,
+    {
+      expiresAt: number;
+      read: Promise<{ artifacts: ThreadArtifactDTO[]; receipts: AppliedWorkspaceReceiptMessage[] }>;
+    }
+  >();
+
   // F232: GET /api/threads/:threadId/artifacts — aggregate thread products (rich blocks + PR tasks + file ledger)
   app.get<{ Params: { threadId: string } }>('/api/threads/:threadId/artifacts', async (request, reply) => {
     const userId = resolveUserId(request, {});
@@ -1820,19 +1825,52 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     return observeThreadArtifactRead(request.log, async (measure, recordWorkRead) => {
       // Scan complete publication history, retiring raw message pages after both projections.
-      const receipts: AppliedWorkspaceReceiptMessage[] = [];
-      const messageArtifacts = messageStore
-        ? await measure('messages', () =>
-            collectThreadMessageArtifacts(
+      const readLinked = worksView ? workspaceLinkReader(request, userId) : undefined;
+      const readMessages = async () => {
+        const receipts: AppliedWorkspaceReceiptMessage[] = [];
+        const artifacts = messageStore
+          ? await collectThreadMessageArtifacts(
               messageStore,
               threadId,
               userId,
               (page) => receipts.push(...projectAppliedWorkspaceReceipts(page)),
               worksView,
-              worksView ? workspaceLinkReader(request, userId) : undefined,
-            ),
-          )
-        : [];
+              readLinked,
+            )
+          : [];
+        return { artifacts, receipts };
+      };
+      const { artifacts: messageArtifacts, receipts } = await measure('messages', () => {
+        if (!worksView) return readMessages();
+        const key = JSON.stringify([
+          userId,
+          threadId,
+          Boolean(readLinked),
+          thread.lastActiveAt,
+          recentWorkReadGeneration(),
+        ]);
+        const cached = worksMessageScans.get(key);
+        if (cached && cached.expiresAt > Date.now()) return cached.read;
+        const pending = { expiresAt: Infinity, read: readMessages() };
+        worksMessageScans.delete(key);
+        if (worksMessageScans.size >= 64) {
+          const oldest = worksMessageScans.keys().next();
+          if (!oldest.done) worksMessageScans.delete(oldest.value);
+        }
+        worksMessageScans.set(key, pending);
+        void pending.read.then(
+          () => {
+            // The key already carries thread.lastActiveAt and recentWorkReadGeneration(), so a
+            // longer retention cannot serve a stale projection. Three seconds expired part-way
+            // through ordinary workbench switching and re-ran the whole message scan each time.
+            pending.expiresAt = Date.now() + 30_000;
+          },
+          () => {
+            if (worksMessageScans.get(key) === pending) worksMessageScans.delete(key);
+          },
+        );
+        return pending.read;
+      });
       const allTasks = taskStore ? await measure('tasks', () => taskStore.listByThread(threadId)) : [];
       // F232 P1 (cloud review): system thread（createdBy='system'，shared default thread）任何认证用户
       // 都通过上面的 access guard，但 PR tracking task 带注册者 userId（user-specific）。必须按 userId 过滤，
@@ -1978,6 +2016,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         userId,
         limit: parsed.data.limit,
         projectId: parsed.data.projectId,
+        cacheView: true,
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,

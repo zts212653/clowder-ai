@@ -10,6 +10,7 @@ import { AcpClient } from '../src/domains/cats/services/agents/providers/acp/Acp
 import { dshSetupBootstrap, resolveDshSetupLaunch } from '../src/routes/dsh-setup-launch.js';
 import { registerDshSetupRoutes } from '../src/routes/dsh-setup-route.js';
 import { prepareDshSetup, readDshSetup } from '../src/routes/dsh-setup-service.js';
+import { nativeDshDiagnosticFixture } from './helpers/native-dsh-diagnostic.js';
 
 // Opt-in: a real preinstalled DSH package, local fake OpenAI endpoint, no vendor key or external request.
 test(
@@ -109,6 +110,7 @@ test(
     app.decorateRequest('sessionUserId', 'fixture-owner');
     let generation = 'dsh-native-fixture:1';
     registerDshSetupRoutes(app, {
+      runConnection: await nativeDshDiagnosticFixture(),
       readConnectionGeneration: async () => generation,
       resolveLaunch: (id) => {
         assert.equal(id, 'dsh');

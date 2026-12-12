@@ -695,7 +695,7 @@ describe('authorizeWrite: asked synchronously right before every producer write'
   it('refuses a copy that has expired by now', () => {
     const h = harness();
     h.open();
-    const expired = storeItem({ expiresAt: NOW - 1 });
+    const expired = storeItem({ sourceFeatureId: 'F139', expiresAt: NOW - 1 });
     h.setStore([expired]);
     h.latest().result = okRead([approvalRow(expired)]);
     expect(h.sessions.authorize(KEY)).toBe(false);
@@ -904,7 +904,7 @@ describe('authorizeWrite for the next request of a write that is already out (F2
 
   it('stops when the decision has expired in the meantime', () => {
     const h = writeInFlight();
-    const expired = storeItem({ expiresAt: NOW - 1 });
+    const expired = storeItem({ sourceFeatureId: 'F139', expiresAt: NOW - 1 });
     h.setStore([expired]);
     h.latest().result = okRead([approvalRow(expired)]);
     expect(h.sessions.authorize(KEY, CONTINUE)).toBe(false);

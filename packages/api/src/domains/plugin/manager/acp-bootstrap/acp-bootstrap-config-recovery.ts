@@ -1,8 +1,8 @@
 import { win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { PluginManagerConfigureRequest } from '@cat-cafe/shared';
+import { inspectAcpBootstrapDirectory } from '../../../../config/acp-bootstrap/acp-bootstrap-inspect.js';
 import { allowsAcpBootstrapConfigAuditWarning } from '../../../../config/acp-bootstrap-config-audit-policy.js';
-import { inspectAcpBootstrapDirectory } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
 import {
   type AgentProviderDeclaration,
   parseAgentClientProfiles,

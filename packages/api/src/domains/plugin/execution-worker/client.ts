@@ -2,8 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { MessageChannel, Worker } from 'node:worker_threads';
+import { captureWindowsProviderHostContext } from '../../../utils/windows-provider-host.js';
 import { currentPluginCallContext, currentPluginOwnerRequestContext } from '../carrier/plugin-call-context.js';
 import { currentOwnerOperation, currentOwnerOperationRequest } from '../carrier/plugin-owner-operation-context.js';
+import { currentScheduledAction } from '../carrier/plugin-schedule-context.js';
 import { executionProcessPort } from './process-port.js';
 import { MAX_PENDING_EXECUTION_REQUESTS, PluginExecutionWorkerError, RetainedRemoteValue } from './protocol.js';
 import { ExecutionRpcPeer, type RestoreExecutionContext } from './rpc-peer.js';
@@ -120,13 +122,21 @@ export class ModuleExecutionWorker {
   #hostPeerOptions(instanceId: string) {
     return {
       baseContext: this.#baseContext,
-      captureContext: () =>
-        currentPluginCallContext(instanceId) ||
-        currentPluginOwnerRequestContext(instanceId) ||
-        currentOwnerOperation(instanceId) ||
-        currentOwnerOperationRequest()
+      captureContext: () => {
+        const caller = currentPluginCallContext(instanceId);
+        if (caller?.readOnlyOpening) {
+          return () => {
+            throw new PluginExecutionWorkerError('Session opening cannot call the Host');
+          };
+        }
+        return caller ||
+          currentPluginOwnerRequestContext(instanceId) ||
+          currentOwnerOperation(instanceId) ||
+          currentScheduledAction(instanceId) ||
+          currentOwnerOperationRequest()
           ? (AsyncLocalStorage.snapshot() as RestoreExecutionContext)
-          : undefined,
+          : captureWindowsProviderHostContext();
+      },
       reserve: (teardown: boolean) => {
         const lane = teardown ? 'teardown' : 'business';
         if (this.#reserved[lane] >= MAX_PENDING_EXECUTION_REQUESTS)

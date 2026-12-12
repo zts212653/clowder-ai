@@ -218,7 +218,19 @@ const root = document.getElementById('app');
 /* 提示：组件库里唯一的悬停提示。所有组件把提示文字写进 data-tip（不用原生 title）；
    悬停或键盘聚焦 --tip-delay（0.7s）后出现在目标下方（放不下就在上方），离开、按下、滚动、按键立刻消失 */
 const TIP = { el: null, t: 0, at: null };
-function tipHide() { clearTimeout(TIP.t); TIP.at = null; if (TIP.el) { TIP.el.classList.remove('on'); TIP.el.hidePopover(); } if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null); }
+function tipHide() {
+  clearTimeout(TIP.t);
+  TIP.at = null;
+  const tip = TIP.el;
+  if (tip?.classList.contains('on')) {
+    tip.classList.remove('on');
+    /* Leave native top-layer changes until after the browser can paint the input response. */
+    requestAnimationFrame(function () {
+      setTimeout(function () { if (!tip.classList.contains('on')) tip.hidePopover(); }, 0);
+    });
+  }
+  if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null);
+}
 /* 被截断的字（单行省略、多行截断）悬停看全文：哪里都一样，不靠组件逐个标。从指到的元素往上看几层，第一个字被截断的就是它。
    旁边有展开开关（aria-expanded，折叠的正文）的不算：看全文就是点开关 */
 function tipClipped(el) {
@@ -943,7 +955,8 @@ document.addEventListener('click', function (e) {
   if (fn) { e.preventDefault(); e.stopPropagation(); anchorPin(el); ACT_FROM = el; ACT_TRIGGER = actTrigger(el); try { fn(actionArgs(el), el); } finally { ACT_FROM = null; } }
 });
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && !e.isComposing && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
+  if (e.isComposing || e.keyCode === 229 || COMPOSING_FIELDS.has(e.target)) return;
+  if (e.key === 'Escape' && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
   for (let i = 0; i < KEY_FNS.length; i++) if (KEY_FNS[i](e)) return;
   if (S.menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const items = Array.prototype.slice.call(document.querySelectorAll('#menu button')), k = keyStep(e, items.indexOf(document.activeElement), items.length, { wrap: true });

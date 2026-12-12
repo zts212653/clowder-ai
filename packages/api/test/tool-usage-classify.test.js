@@ -52,7 +52,7 @@ describe('classifyTool', () => {
   });
 
   // --- MCP tools: Codex format (mcp:{server}/{tool}) ---
-  // Source: codex-event-transform.ts line 96
+  // Provider tool names arrive from the admitted adapter event.
 
   test('classifies Codex MCP tools (mcp:server/tool)', async () => {
     const { classifyTool } = await load();

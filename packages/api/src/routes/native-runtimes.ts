@@ -14,7 +14,6 @@ import { AGY_NATIVE_KNOWN_MODELS } from '../config/agy-gemini-models.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveDshSetupLaunch } from './dsh-setup-launch.js';
-import { discoverAdditionalRuntimes } from './native-additional-runtimes.js';
 import { discoverDshRuntimes } from './native-dsh-discovery.js';
 import { dshLauncherProfileState } from './native-dsh-profile.js';
 import { nativeRuntimeReadiness } from './native-runtime-readiness.js';
@@ -169,7 +168,7 @@ async function scanNativeRuntimes(
     };
   });
   return {
-    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(commandFor)],
+    runtimes: [...builtins, ...acp, ...dsh, ...agy],
     authenticationStatus: 'not_checked',
   };
 }

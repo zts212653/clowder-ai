@@ -209,7 +209,7 @@ export interface PluginManagerCapability {
 /** Package-owned capability surface shown to people; distinct from Host permission grants. */
 export interface PluginManagerContribution {
   id: string;
-  kind: PluginManagerCapabilityKind;
+  kind: PluginManagerCapabilityKind | 'lifecycle-hook';
   name: string;
   description?: string;
 }
@@ -385,6 +385,14 @@ export interface PluginManagerListItem {
   icon?: PluginIconSpec;
   iconBg?: string;
   publisher?: string;
+  keywords?: readonly string[];
+  category?: 'core' | 'workspace' | 'connector' | 'agent' | 'media' | 'other';
+  setupLevel?: 'zero-config' | 'requires-config' | 'requires-cli';
+  capabilityTags?: readonly string[];
+  platforms?: readonly string[];
+  platformSupported?: boolean;
+  summaryZh?: string;
+  bundled?: boolean;
   source: PluginManagerPackageSource;
   availableVersion: string | null;
   installedVersion: string | null;

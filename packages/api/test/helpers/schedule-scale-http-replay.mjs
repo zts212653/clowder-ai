@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import Fastify from 'fastify';
-import { SCHEMA_V8_DYNAMIC_TASKS } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { scheduleRoutes } from '../../dist/routes/schedule.js';
+import { legacyDynamicTasksSchema } from './scheduler-migration-fixture.js';
 
 export function seedScheduleDefinitions(db, taskIds) {
   // Complete the V44 scheduler tables needed by the actual query/route path.
@@ -19,7 +19,7 @@ export function seedScheduleDefinitions(db, taskIds) {
     'misfire_policy TEXT',
   ])
     db.exec(`ALTER TABLE task_run_ledger ADD COLUMN ${column}`);
-  db.exec(SCHEMA_V8_DYNAMIC_TASKS);
+  db.exec(legacyDynamicTasksSchema);
   db.exec(`ALTER TABLE dynamic_task_defs ADD COLUMN entrusted_work_reevaluation_json TEXT;
     ALTER TABLE dynamic_task_defs ADD COLUMN owner_auth_provenance TEXT;`);
   const store = new DynamicTaskStore(db);

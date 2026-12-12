@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { parse, stringify } from 'yaml';
 import { registerDshSetupRoutes } from '../src/routes/dsh-setup-route.js';
+import { nativeDshDiagnosticFixture } from './helpers/native-dsh-diagnostic.js';
 
 const fixtures = ['stored', 'project', 'home', 'record', 'official', 'missing', 'invalid', 'modalities'] as const;
 fixtures.forEach((authentication) =>
@@ -160,6 +161,7 @@ fixtures.forEach((authentication) =>
       let available = true;
       const auditEvents: string[] = [];
       registerDshSetupRoutes(app, {
+        runConnection: await nativeDshDiagnosticFixture(),
         resolveDesktopLaunch: () => ({ command, cwd, nativeHome: home, nativeCwd: desktop }),
         readConnectionGeneration: async () => (available ? 'dsh-desktop-fixture' : undefined),
         audit: async (target) => {
@@ -246,12 +248,7 @@ fixtures.forEach((authentication) =>
       const { catsRoutes } = await import('../src/routes/cats.js');
       const { getResolvedCats } = await import('../src/config/resolved-cats.js');
       const { getRegisteredAcpConfig, _resetCachedConfig } = await import('../src/config/cat-config-loader.js');
-      const { createAcpServiceForConfig } = await import(
-        '../src/domains/cats/services/agents/providers/acp/AcpServiceFactory.js'
-      );
-      const { captureInvocationL0Input } = await import(
-        '../src/domains/cats/services/agents/providers/l0-input-capture.js'
-      );
+      const { openRegisteredNativeMemberRuntime } = await import('../scripts/helpers/registered-native-member.mjs');
       const members = Fastify();
       const { readAcpModelCatalog } = await import('../src/routes/runtime-catalog-probe.js');
       await members.register(catsRoutes, {
@@ -347,15 +344,14 @@ fixtures.forEach((authentication) =>
         );
         const acpConfig = getRegisteredAcpConfig(saved.id, cwd);
         assert.ok(acpConfig);
-        const service = await createAcpServiceForConfig({
+        const runtime = await openRegisteredNativeMemberRuntime({
           projectRoot: cwd,
-          profileId: saved.id,
-          config,
-          effectiveModel: config.defaultModel,
-          acpConfig,
-          poolRegistry: new Map(),
+          configs: { [saved.id]: config },
+          signal: t.signal,
           log: members.log,
+          resolveInstructions: async () => config.roleDescription,
         });
+        const service = await runtime.tryGetService(saved.id);
         assert.ok(service);
         try {
           for (const prompt of restart === 0
@@ -363,17 +359,26 @@ fixtures.forEach((authentication) =>
             : ['Reply DSH_CONNECTION_OK again.']) {
             const events = [];
             const previousSession = sessionId;
-            const frozenL0Input = service.injectsL0Natively()
-              ? captureInvocationL0Input({ catId: saved.id, catConfig: config, userId: 'fixture-owner' })
-              : undefined;
-            for await (const event of service.invoke(prompt, { sessionId, frozenL0Input })) events.push(event);
+            const invocationId = 'desktop-onboarding-' + restart + '-' + customRequests.length;
+            const options = {
+              invocationId,
+              sessionId,
+              hostSessionId: 'desktop-onboarding',
+              workingDirectory: cwd,
+              executionAccountProjectRoot: cwd,
+              auditContext: { invocationId, userId: 'fixture-owner', threadId: 'desktop-onboarding', catId: saved.id },
+              registeredAcpLaunch: { projectRoot: cwd, config: acpConfig, environment: config.env },
+              executionPreferences: { clientId: 'acp', carrier: 'acp', model: config.defaultModel, effort: '' },
+              signal: t.signal,
+            };
+            for await (const event of service.invoke(prompt, options)) events.push(event);
             assert.equal(
               events.some((event) => event.type === 'error'),
               false,
               JSON.stringify(events),
             );
             assert.ok(JSON.stringify(events).includes('DSH_CONNECTION_OK'));
-            if (frozenL0Input) {
+            {
               const request = customRequests.at(-1);
               assert.ok(request?.system.includes(config.roleDescription), 'L0 reaches the provider as system');
               assert.ok(!request?.user.includes(config.roleDescription), 'L0 is absent from the current user message');
@@ -385,7 +390,7 @@ fixtures.forEach((authentication) =>
             sessionId = initializedSession ?? sessionId;
           }
         } finally {
-          await service.disposeHostService();
+          await runtime.close();
         }
       }
       assert.equal(officialRequests, 0, 'no official /models or inference request');

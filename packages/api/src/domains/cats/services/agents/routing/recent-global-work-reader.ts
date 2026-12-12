@@ -41,12 +41,26 @@ async function projectPage(
   let artifacts: GlobalArtifactDTO[] = [];
   const unprojectedSourceIds: string[] = [];
   const projectedSourceUrls = new Map<string, string[]>();
+  const linkedByMessage = new Map<
+    StoredMessage,
+    ReturnType<WorkspaceLinkArtifactReader> extends Promise<infer R> ? R : never
+  >();
+  if (readLinked) {
+    const eligible = messages.filter((message) => threadTitles.has(message.threadId));
+    for (let index = 0; index < eligible.length; index += 12) {
+      const batch = eligible.slice(index, index + 12);
+      const resolved = await Promise.all(batch.map((message) => readLinked(message)));
+      batch.forEach((message, batchIndex) => {
+        linkedByMessage.set(message, resolved[batchIndex]!);
+      });
+    }
+  }
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
-    const linked = readLinked ? await readLinked(message) : [];
+    const linked = linkedByMessage.get(message) ?? [];
     const published = [...page.artifacts, ...linked];
     // Keep per-message evidence before the global projection can hide sibling works.
     const urls = published.flatMap(({ url }) => (url ? [url] : []));
@@ -227,26 +241,35 @@ export async function collectRecentProjectWorkCandidates(input: {
   readLinked?: WorkspaceLinkArtifactReader;
 }): Promise<RecentGlobalWorkScanResult> {
   const threadIds = [...input.threadTitles.keys()].slice(0, PROJECT_THREAD_LIMIT);
-  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / threadIds.length);
+  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / Math.max(1, threadIds.length));
   const messages: StoredMessage[] = [];
   const cutTimestamps = new Set<number>();
   let scannedMessages = 0;
   let messageComplete = threadIds.length === input.threadTitles.size;
 
-  for (const threadId of threadIds) {
-    const page = await input.store.getByThreadBeforeBounded(
-      threadId,
-      Number.MAX_SAFE_INTEGER,
-      perThreadLimit,
-      undefined,
-      input.userId,
-      perThreadLimit,
-      { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+  // Read only the selected project's indexes; batch independent thread windows without flooding Redis.
+  for (let index = 0; index < threadIds.length; index += 4) {
+    const pages = await Promise.all(
+      threadIds
+        .slice(index, index + 4)
+        .map((threadId) =>
+          input.store.getByThreadBeforeBounded(
+            threadId,
+            Number.MAX_SAFE_INTEGER,
+            perThreadLimit,
+            undefined,
+            input.userId,
+            perThreadLimit,
+            { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+          ),
+        ),
     );
-    messages.push(...page.messages);
-    scannedMessages += page.scannedCount;
-    messageComplete &&= page.exhausted;
-    if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    for (const page of pages) {
+      messages.push(...page.messages);
+      scannedMessages += page.scannedCount;
+      messageComplete &&= page.exhausted;
+      if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    }
   }
 
   // Preserve the owner-global visibility boundary and withhold any timestamp group cut by a thread budget.

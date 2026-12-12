@@ -1,120 +1,89 @@
-/**
- * Reflect Route Tests
- * POST /api/reflect — SQLite-backed reflection service
- * F102 Phase D1: SQLite-only — no Hindsight paths.
- */
-
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
+import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { reflectRoutes } from '../dist/routes/reflect.js';
 
-function createMockReflectionService(overrides = {}) {
-  return {
-    reflect: async () => 'This is a reflection.',
-    ...overrides,
-  };
-}
-
 describe('POST /api/reflect', () => {
-  async function setup(serviceOverrides = {}) {
+  const ownerId = 'reflect-route-owner';
+  const origin = 'http://localhost:3003';
+  const savedOwner = process.env.DEFAULT_OWNER_USER_ID;
+  before(() => {
+    process.env.DEFAULT_OWNER_USER_ID = ownerId;
+  });
+  after(() => {
+    if (savedOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
+    else process.env.DEFAULT_OWNER_USER_ID = savedOwner;
+  });
+
+  async function setup(t, reflectMemory, sessionOwner = ownerId) {
     const app = Fastify();
-    const reflectionService = createMockReflectionService(serviceOverrides);
-    await app.register(reflectRoutes, { reflectionService });
-    await app.ready();
-    return app;
+    t.after(() => app.close());
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: sessionOwner });
+    await app.register(reflectRoutes, { reflectMemory });
+    const session = await app.inject({ url: '/api/session', headers: { origin } });
+    assert.equal(session.statusCode, 200, session.body);
+    const headers = {
+      origin,
+      cookie: session.headers['set-cookie'].split(';')[0],
+      'x-csrf-token': session.json().csrfToken,
+    };
+    return (query, selectedHeaders = headers) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/reflect',
+        headers: selectedHeaders,
+        payload: { query },
+      });
   }
 
-  it('returns reflection from reflection service', async () => {
-    const app = await setup({
-      reflect: async () => 'Phase 4 introduced per-cat budgets to replace the global 32k limit.',
+  it('delegates the trimmed query with the owner from the signed session and returns the Worker DTO', async (t) => {
+    const expected = { reflection: 'Owner reflection', degraded: false, dispositionMode: 'template_only' };
+    const post = await setup(t, async (query, caller) => {
+      assert.equal(query, 'What changed?');
+      assert.deepEqual(caller, { userId: ownerId });
+      return expected;
     });
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: { query: 'Why do we have per-cat budgets?' },
-    });
-
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.degraded, false);
-    assert.ok(body.reflection.includes('per-cat budgets'));
-    assert.equal(body.dispositionMode, 'off');
+    const response = await post('  What changed?  ');
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), expected);
   });
 
-  it('passes query to reflection service', async () => {
-    let capturedQuery;
-    const app = await setup({
-      reflect: async (query) => {
-        capturedQuery = query;
-        return 'ok';
-      },
-    });
-
-    await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: { query: 'What changed in phase 5?' },
-    });
-
-    assert.equal(capturedQuery, 'What changed in phase 5?');
+  it('rejects unsigned and foreign sessions before delegation', async (t) => {
+    const post = await setup(t, () => assert.fail('untrusted reflect reached the provider'), 'foreign-session');
+    const unsigned = await post('test', { origin, 'x-cat-cafe-user': ownerId });
+    assert.equal(unsigned.statusCode, 401);
+    const foreign = await post('test');
+    assert.equal(foreign.statusCode, 403);
   });
 
-  it('degrades when reflection service throws', async () => {
-    const app = await setup({
-      reflect: async () => {
-        throw new Error('reflection failure');
-      },
+  it('passes through Worker degradation and keeps the fallback for a transport failure', async (t) => {
+    const unavailable = {
+      reflection: '',
+      degraded: true,
+      degradeReason: 'reflection_service_error',
+      dispositionMode: 'off',
+    };
+    const post = await setup(t, async () => unavailable);
+    const response = await post('test');
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), unavailable);
+    const failed = await setup(t, async () => {
+      throw new Error('Reflection transport failed');
     });
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: { query: 'test' },
-    });
-
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.degraded, true);
-    assert.equal(body.degradeReason, 'reflection_service_error');
-    assert.equal(body.reflection, '');
-    assert.equal(body.dispositionMode, 'off');
+    const failure = await failed('test');
+    assert.equal(failure.statusCode, 200);
+    assert.deepEqual(failure.json(), unavailable);
   });
 
-  it('returns 400 for missing query', async () => {
-    const app = await setup();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: {},
-    });
-
-    assert.equal(res.statusCode, 400);
-  });
-
-  it('returns 400 for empty query', async () => {
-    const app = await setup();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: { query: '' },
-    });
-
-    assert.equal(res.statusCode, 400);
-  });
-
-  it('returns 400 for whitespace-only query', async () => {
-    const app = await setup();
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/reflect',
-      payload: { query: '   ' },
-    });
-
-    assert.equal(res.statusCode, 400);
+  it('rejects a missing, empty or whitespace-only query', async (t) => {
+    const post = await setup(t, () => assert.fail('invalid query reached the provider'));
+    for (const query of [undefined, '', '   ']) {
+      const response = await post(query);
+      assert.equal(response.statusCode, 400, response.body);
+    }
   });
 });

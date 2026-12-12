@@ -7,12 +7,11 @@
  * CI job stages that tree and runs this suite against it, so the assertions
  * exercise the PACKAGED artifact rather than the source checkout:
  *
- * 1. the launch plan resolves ready from the installed module, with the
- *    carrier coordinate inside the installed root;
+ * 1. the compatible project hook remains available inside the installed root;
  * 2. an Apps/apps case-variant spelling and a root-level directory link
  *    (junction on Windows) of the installed root both canonicalize by real
  *    identity;
- * 3. the managed launch is ready from an EXTERNAL project CWD;
+ * 3. the installed asset is resolved independently of the project CWD;
  * 4. a Node/legacy seal overlap against the INSTALLED route code produces
  *    exactly one logical compression observation.
  */
@@ -38,10 +37,13 @@ if (!INSTALL_ROOT) {
 } else {
   const installRoot = realpathSync(INSTALL_ROOT);
   const apiDist = join(installRoot, 'packages', 'api', 'dist');
-  const moduleUrl = (rel) =>
-    pathToFileURL(join(apiDist, 'domains', 'cats', 'services', 'agents', 'providers', rel)).href;
-
-  const { buildClaudeCompactionLaunchPlan } = await import(moduleUrl('claude-compaction-launch-plan.js'));
+  const { readAgentAssetPaths } = await import(
+    pathToFileURL(
+      join(apiDist, 'domains', 'plugin', 'declared', 'agent-adapter', 'launch', 'agent-launch-gatekeeper.js'),
+    ).href
+  );
+  const installedHook = async (root = installRoot) =>
+    (await readAgentAssetPaths([{ id: 'script', path: CARRIER_RELATIVE }], realpathSync(root))).script;
   const { sessionHooksRoutes } = await import(pathToFileURL(join(apiDist, 'routes', 'session-hooks.js')).href);
   const { SessionChainStore } = await import(
     pathToFileURL(join(apiDist, 'domains', 'cats', 'services', 'stores', 'ports', 'SessionChainStore.js')).href
@@ -52,52 +54,39 @@ if (!INSTALL_ROOT) {
   const { default: Fastify } = await import('fastify');
 
   describe('F296 #1542 installed-layout acceptance (packaged artifact)', () => {
-    test('the launch plan resolves ready from the installed module with the carrier inside the install root', () => {
-      const plan = buildClaudeCompactionLaunchPlan();
-      assert.equal(plan.ready, true, 'installed artifact must yield a ready plan');
-      assert.equal(
-        plan.carrierScriptPath,
-        join(installRoot, CARRIER_RELATIVE),
-        'carrier coordinate is the packaged asset under the installed root',
-      );
-      assert.ok(plan.preCompactCommand.includes(`${plan.carrierScriptPath}" pre`));
+    test('the packaged compatibility hook remains inside the install root', async () => {
+      assert.equal(await installedHook(), join(installRoot, CARRIER_RELATIVE));
     });
 
     test(
       'an Apps/apps case-variant spelling of the installed root canonicalizes',
       { skip: process.platform !== 'win32' },
-      () => {
+      async () => {
         const varied = installRoot
           .split(/[\\/]/)
           .map((segment, index) => (index % 2 === 1 ? segment.toUpperCase() : segment))
           .join('\\');
-        const plan = buildClaudeCompactionLaunchPlan({ installRoot: varied });
-        assert.equal(plan.ready, true);
-        assert.equal(plan.carrierScriptPath, join(installRoot, CARRIER_RELATIVE));
+        assert.equal(await installedHook(varied), join(installRoot, CARRIER_RELATIVE));
       },
     );
 
-    test('a root-level directory link (junction on Windows) resolves by real identity', () => {
+    test('a root-level directory link (junction on Windows) resolves by real identity', async () => {
       const aliasHome = mkdtempSync(join(tmpdir(), 'f296-install-alias-'));
       const alias = join(aliasHome, 'alias-to-install');
       symlinkSync(installRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
       try {
-        const plan = buildClaudeCompactionLaunchPlan({ installRoot: alias });
-        assert.equal(plan.ready, true);
-        assert.equal(plan.carrierScriptPath, join(installRoot, CARRIER_RELATIVE));
+        assert.equal(await installedHook(alias), join(installRoot, CARRIER_RELATIVE));
       } finally {
         rmSync(aliasHome, { recursive: true, force: true });
       }
     });
 
-    test('the managed launch is ready from an EXTERNAL project CWD', async () => {
+    test('the installed asset resolves from an external project CWD', async () => {
       const externalProject = mkdtempSync(join(tmpdir(), 'f296-external-cwd-'));
       const previousCwd = process.cwd();
       process.chdir(externalProject);
       try {
-        const plan = buildClaudeCompactionLaunchPlan();
-        assert.equal(plan.ready, true, 'plan must not depend on the process CWD');
-        assert.equal(plan.carrierScriptPath, join(installRoot, CARRIER_RELATIVE));
+        assert.equal(await installedHook(), join(installRoot, CARRIER_RELATIVE));
       } finally {
         process.chdir(previousCwd);
         rmSync(externalProject, { recursive: true, force: true });

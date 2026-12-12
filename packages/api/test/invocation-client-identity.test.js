@@ -7,12 +7,12 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { InvocationServiceScope } from '../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpSessionProvider } from '../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { bundledAgentRegistry } from './helpers/bundled-agent-registry.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 
 for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
   test(`formal admission validates construction client identity for ${kind}`, async (t) => {
@@ -51,7 +51,7 @@ for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
         pluginInstanceId: 'client-identity-fixture',
         lifetime: t.signal,
         invoke: forbidden,
-        grant: forbidden,
+        shipped: true,
       });
       assert.ok(registry.has(ref));
       concrete = new RegisteredSessionAgentService({
@@ -61,15 +61,15 @@ for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
         metadata: { provider: 'openai', model: 'fixture-model' },
       }).forInvocation();
     } else {
-      concrete = new AcpAgentService({
-        catId,
+      concrete = configuredAcpMemberForAdmission(t, {
         projectRoot: root,
-        pool: {},
-        poolKey: { projectPath: root, providerProfile: catId },
-        mcpSupport: false,
-        providerName: 'codex / icode / codeagent (display only)',
-        clientId: kind === 'label-control' ? 'kimi' : 'openai',
-      });
+        config: {
+          ...catRegistry.getAllConfigs()[catId],
+          clientId: kind === 'label-control' ? 'kimi' : 'openai',
+          provider: 'codex / icode / codeagent (display only)',
+        },
+        model: '',
+      }).service;
     }
     const capture = concrete.captureInvocationOptions.bind(concrete);
     concrete.captureInvocationOptions = async (input) => {

@@ -3,14 +3,14 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
   watcherPanelTurnPort,
   watcherTurnPort,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-port.js';
+} from '../dist/domains/concierge/watcher/agent/watcher-adapter-ports.js';
+import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 test('App Server consumes the same implicit role binding and rejects null or different carriers', () => {
@@ -57,42 +57,43 @@ test(
       ],
     ]) {
       const transport = select(candidate, adapter, () => assert.fail('denied action reached the Worker'));
-      assert.deepEqual(transport?.codexWatcherModesFor?.(catId), expected);
-      assert.equal(transport?.codexWatcherModesFor?.('missing-member'), undefined);
+      assert.deepEqual(transport?.watcherModesFor?.(catId), expected);
+      assert.equal(transport?.watcherModesFor?.('missing-member'), undefined);
       assert.equal(transport?.watcherPanelFor?.(catId), candidate === admission ? true : undefined);
       assert.equal(transport?.watcherPanelFor?.('missing-member'), undefined);
       if (!transport) continue;
       for (const watcher of [{ mode: 'watcher_panel' }, { mode: 'watcher' }])
         await assert.rejects(
-          transport('openSession', {}, AbortSignal.timeout(1000), { nativeLaunch: { watcher } }),
-          /Host grant/,
+          async () => transport('openSession', {}, AbortSignal.timeout(1000), { nativeLaunch: { watcher } }),
+          /invocation mismatch/,
         );
     }
   },
 );
 
-test('opening a watcher waits for native account authorization and keeps the Host budget and tool surface', async () => {
+test('opening a watcher waits for native account authorization and projects the selected provider', async () => {
   let authorized = false;
   let configurations = 0;
   const frozen = { config: {}, account: { type: 'chatgpt' }, transportEnv: {} };
+  const provider = {
+    model_provider: 'openai',
+    model_providers: { openai: { base_url: 'http://127.0.0.1:41624/fixture', supports_websockets: false } },
+  };
   const owner = {
     instructions: 'Observe this selected thread',
     tools: [],
     outputSchema: {},
-    config: { model_context_window: 30000, mcp_servers: {}, features: { hooks: false } },
     async configureProvider(input) {
       configurations++;
-      assert.equal(input, frozen);
-      return { features: { enable_request_compression: false } };
+      assert.deepEqual(input, frozen);
+      return provider;
     },
   };
-  const port = watcherOpenPort(owner, frozen, () => authorized);
+  const port = watcherOpenPort(owner, frozen.transportEnv, () => authorized);
   await assert.rejects(port.prepare(), /unavailable/);
   authorized = true;
-  const actual = await port.prepare();
-  assert.equal(actual.config.model_context_window, 30000);
-  assert.deepEqual(actual.config.features, { hooks: false, enable_request_compression: false });
-  assert.deepEqual(actual.config.mcp_servers, {});
+  const actual = await port.prepare({ config: frozen.config, account: frozen.account });
+  assert.deepEqual(actual.config, { ...provider, mcp_servers: {} });
   await assert.rejects(port.prepare(), /unavailable/);
   assert.equal(configurations, 1);
 });
@@ -193,16 +194,15 @@ test('opening a watcher preserves disabled ambient native MCP servers in thread 
       instructions: 'Observe this selected thread',
       tools: [],
       outputSchema: {},
-      config: { model_context_window: 30000, mcp_servers: {}, features: { hooks: false } },
       async configureProvider() {
-        return { features: { enable_request_compression: false } };
+        return {};
       },
     },
-    { config: {}, account: { type: 'chatgpt' }, transportEnv: {} },
+    {},
     () => true,
     { 'magpie-memory': { enabled: false }, node_repl: { enabled: false } },
   );
-  const actual = await port.prepare();
+  const actual = await port.prepare({ config: {}, account: { type: 'chatgpt' } });
   assert.deepEqual(actual.config.mcp_servers, {
     'magpie-memory': { enabled: false },
     node_repl: { enabled: false },
@@ -224,7 +224,7 @@ test('the panel port binds tools and completion to its admitted native turn', as
   const plan = await prepare.prepare();
   assert.equal(plan.mode, 'panel');
   assert.equal(plan.tools, tools);
-  assert.deepEqual(plan.config, { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } });
+  assert.deepEqual(plan.config, { mcp_servers: { ambient: { enabled: false } } });
   await assert.rejects(prepare.prepare(), /unavailable/);
   const checks = [];
   const port = watcherPanelTurnPort(
@@ -238,17 +238,17 @@ test('the panel port binds tools and completion to its admitted native turn', as
   );
   const identity = { threadId: 'native-one', turnId: 'turn-one' };
   const request = { ...identity, tool: tools[0].name, callId: 'call-one', arguments: {} };
-  await assert.rejects(port.callTool(request), /outside the authorized turn/);
+  await assert.rejects(port.callTool(request), /no longer active/);
   assert.equal(
     await port.beforeTurn({ threadId: 'native-one', history: { read: assert.fail, revert: assert.fail } }),
     true,
   );
   await port.accepted(identity);
   await assert.rejects(port.callTool({ ...request, tool: 'cat_cafe_post_message' }), /outside the authorized turn/);
-  await assert.rejects(port.callTool({ ...request, turnId: 'another' }), /outside the authorized turn/);
+  await assert.rejects(port.callTool({ ...request, turnId: 'another' }), /another turn/);
   assert.deepEqual(await port.callTool(request), { success: true });
   assert.deepEqual(calls, [[request.tool, {}, request.callId, signal]]);
   assert.deepEqual(checks, ['admitted']);
   await port.completed(identity);
-  await assert.rejects(port.callTool(request), /native thread is unavailable/);
+  await assert.rejects(port.callTool(request), /no longer active/);
 });

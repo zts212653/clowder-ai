@@ -2,6 +2,7 @@ import '../globals.css';
 import { SessionBootstrap } from '@/components/SessionBootstrap';
 import { WorkspaceOfficeSurface } from '@/components/workbench/content-editor/WorkspaceOfficeSurface';
 import { WorkspacePluginFilePreview } from '@/components/workbench/WorkspacePluginFilePreview';
+import { WorkspaceDocumentThemeSync } from './WorkspaceDocumentThemeSync';
 
 export default async function WorkspaceDocumentPage({
   searchParams,
@@ -13,8 +14,9 @@ export default async function WorkspaceDocumentPage({
   const target = { worktreeId, path };
   return (
     <>
+      <WorkspaceDocumentThemeSync />
       <SessionBootstrap />
-      <main className="flex h-screen min-h-0 flex-col">
+      <main className="flex h-screen min-h-0 flex-col bg-cafe-surface text-cafe">
         {mode === 'edit' && /\.docx$/i.test(path) ? (
           <WorkspaceOfficeSurface worktreeId={worktreeId} path={path} />
         ) : (

@@ -82,19 +82,24 @@ function bindRules() {
                     caption: name,
                     count: selected.length,
                     items: selected.map(function (s) {
+                      const contribution = s.pluginContribution;
                       return {
                         id: s.id,
                         name: s.name,
                         sub: s.userExplanation,
                         source: s.source,
                         // The theme's kinds: editable / read-only template / hook; other sources keep their own name.
-                        kind: s.allowLocalOverride
-                          ? 'edit'
-                          : s.sourceType === 'template'
-                            ? 'tpl'
-                            : /hook$/.test(s.sourceType)
-                              ? 'hook'
-                              : s.sourceType,
+                        kind: contribution
+                          ? 'plugin-hook'
+                          : s.allowLocalOverride
+                            ? 'edit'
+                            : s.sourceType === 'template'
+                              ? 'tpl'
+                              : /hook$/.test(s.sourceType)
+                                ? 'hook'
+                                : s.sourceType,
+                        pluginContribution: contribution,
+                        failed: !!contribution?.lastFailure,
                         viewable:
                           s.sourceType === 'template' ||
                           ((s.sourceType === 'hook' || s.sourceType === 'shell-hook') &&
@@ -138,6 +143,26 @@ function bindRules() {
   CHANGES.previewCat = function (e) {
     previewCat = e.target.value;
     render(true);
+  };
+  A.togglePromptContribution = async function (d) {
+    const contribution = manifest.find(function (segment) {
+      return segment.id === d.id;
+    })?.pluginContribution;
+    if (!contribution?.canToggle) return;
+    try {
+      await api.post(
+        '/api/prompt-injection/manifest/contribution',
+        {},
+        {
+          pluginId: contribution.pluginId,
+          contributionId: contribution.contributionId,
+          enabled: !contribution.enabled,
+        },
+      );
+      await read();
+    } catch (error) {
+      toast(error.message, null, 'danger');
+    }
   };
   A.segOpen = async function (d) {
     const s = await api.get('/api/prompt-injection/segment/' + encodeURIComponent(d.id) + '/content');

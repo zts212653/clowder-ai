@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import {
   classifyTimerHoldRecovery,
   persistTimerHoldDisposition,
@@ -224,7 +224,7 @@ describe('classifyTimerHoldRecovery — expired boundary', () => {
 describe('persistTimerHoldDisposition', () => {
   const makeStore = () => {
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     return { db, store: new DynamicTaskStore(db) };
   };
 

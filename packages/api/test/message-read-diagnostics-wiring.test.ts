@@ -61,3 +61,71 @@ test('the full message reader observes await and decode without changing parsed 
   assert.ok(steps.includes(`extraHydration:${fields.extra.length}`));
   assert.ok(steps.includes('end:1:ok'));
 });
+
+test('message page decoding yields between expensive rows and preserves legacy sender and tool detail', async (t) => {
+  let decodeClock = 0;
+  t.mock.method(performance, 'now', () => decodeClock);
+  const fields = {
+    threadId: 'synthetic-thread',
+    userId: 'owner',
+    catId: 'sonnet',
+    timestamp: '123',
+    content: 'retained message',
+    lifecycle: JSON.stringify({ from: { kind: 'system', service: 'fixture' } }),
+    toolEvents: JSON.stringify([{ type: 'tool_result', detail: 'retained detail' }]),
+    extra: JSON.stringify({ stream: { invocationId: 'retained extra' } }),
+  };
+  const ids = ['newer', 'older'];
+  const redis = {
+    options: {},
+    async zrevrange() {
+      return ids;
+    },
+    multi() {
+      return {
+        hgetall() {
+          return this;
+        },
+        async exec() {
+          return ids.map((id) => [null, { id, ...fields }]);
+        },
+      };
+    },
+  } as unknown as RedisClient;
+  let toolParses = 0;
+  let anotherTaskRan = false;
+  let taskRanBeforeSecondToolParse = false;
+  const store = new RedisMessageStore(redis, {
+    ttlSeconds: 0,
+    readDiagnostics: {
+      beginBatch() {
+        return {
+          decodeStarted() {},
+          parserStarted(group: string) {
+            if (group === 'toolEvents' && ++toolParses === 1) {
+              setImmediate(() => {
+                anotherTaskRan = true;
+              });
+            } else if (group === 'toolEvents') {
+              taskRanBeforeSecondToolParse = anotherTaskRan;
+            }
+            return 0;
+          },
+          parserFinished() {
+            decodeClock = 9;
+          },
+          end() {},
+        };
+      },
+    },
+  });
+  const messages = await store.getByThread('synthetic-thread', 2, 'owner');
+  assert.ok(taskRanBeforeSecondToolParse);
+  assert.deepEqual(
+    messages.map(({ id }) => id),
+    ['older', 'newer'],
+  );
+  assert.deepEqual(messages[0]?.from, { kind: 'system', service: 'fixture' });
+  assert.equal(messages[0]?.toolEvents?.[0]?.detail, 'retained detail');
+  assert.equal(messages[0]?.extra?.stream?.invocationId, 'retained extra');
+});

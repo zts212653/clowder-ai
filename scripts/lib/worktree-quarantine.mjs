@@ -1,8 +1,7 @@
 /**
  * Quarantine for the worktree reaper: the automatic action moves a directory aside instead of
  * deleting it, so anything no probe could see (hidden index state, custom refs, ignored files…)
- * stays restorable for `quarantineDays`. `purge` is the only code path that deletes, and it refuses
- * anything outside the quarantine root.
+ * stays restorable for `quarantineDays`. Only purge discards the quarantined contents, within the quarantine root.
  *
  * Layout: <parent>/.reaper-quarantine/<YYYYMMDDTHHMMSSmmmZ>-<txn8>/<name>, plus a write-ahead ledger.jsonl
  * with a restore command for every move; purge trusts only a destination's latest, transaction-matched
@@ -10,7 +9,19 @@
  * they stay in `git worktree list` and can be moved back; standalone clones move with rename (same volume).
  */
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, sep, toNamespacedPath } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { verifyOriginalsState } from './worktree-original-state.mjs';
@@ -191,7 +202,7 @@ export function moveToQuarantine({ repo, root, entry, clock = Date.now }) {
   return dest;
 }
 
-/** Permanently delete one quarantined entry. The only deleting path; confined to the quarantine root. */
+/** Permanently discard one quarantined entry within the quarantine root. */
 export function purgeQuarantined({ repo, root, entry }) {
   const rel = relative(root, entry.path);
   if (rel === '' || isAbsolute(rel) || rel.startsWith('..') || rel.split(sep).length < 2) {
@@ -301,6 +312,75 @@ export function reconcileOwnerQuarantineAction(root, record, observe) {
   }
 }
 
+function restoreRegisteredWorktree(repo, root, record, gitDir) {
+  const { from: destination, to: source, notice } = record;
+  if (lstatSync(destination, { throwIfNoEntry: false })) return false;
+  if (process.platform !== 'win32' || statSync(source).dev === statSync(dirname(destination)).dev) {
+    return git(repo, ['worktree', 'move', source, destination]).ok;
+  }
+  // The ledger path is inside the selected quarantine, and the recorded destination must be absent.
+  const inside = relative(root, source);
+  if (
+    !inside ||
+    isAbsolute(inside) ||
+    inside.startsWith('..') ||
+    pathUsesDirectoryLink(source) ||
+    pathUsesDirectoryLink(dirname(destination)) ||
+    existsSync(join(gitDir, 'locked')) ||
+    existsSync(join(gitDir, 'modules'))
+  )
+    return false;
+
+  const staging = mkdtempSync(join(dirname(destination), '.clowder-restore-'));
+  const copy = join(staging, 'worktree');
+  let published = false;
+  let repairAttempted = false;
+  try {
+    cpSync(source, copy, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+      verbatimSymlinks: true,
+      preserveTimestamps: true,
+    });
+    if (lstatSync(destination, { throwIfNoEntry: false })) return false;
+    // Publish the verified staging path with a same-volume rename.
+    renameSync(copy, destination);
+    published = true;
+    const head = git(destination, ['rev-parse', 'HEAD']);
+    if (!head.ok || head.out.trim() !== notice.head)
+      throw new Error('restore HEAD does not match the quarantine receipt');
+    repairAttempted = true;
+    if (!git(repo, ['worktree', 'repair', destination]).ok) throw new Error('git worktree repair refused');
+    const list = git(repo, ['worktree', 'list', '--porcelain', '-z']);
+    const physicalDestination = safeRealpath(destination);
+    const registered =
+      list.ok &&
+      list.out
+        .split('\0')
+        .some(
+          (line) =>
+            line.startsWith('worktree ') && safeRealpath(line.slice('worktree '.length)) === physicalDestination,
+        );
+    const status = git(destination, ['status', '--porcelain=v1', '--untracked-files=all']);
+    if (!registered || registeredGitDirectory(destination) !== gitDir || !status.ok || status.out !== '') {
+      throw new Error('restored worktree registration or state does not match HEAD');
+    }
+  } catch {
+    if (repairAttempted) {
+      // Keep the source present throughout validation so Git can restore its original registration.
+      git(repo, ['worktree', 'repair', source]);
+    }
+    if (published) renameSync(destination, copy);
+    return false;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  // Source cleanup occurs after the copied worktree is valid and Git owns its new path.
+  rmSync(source, { recursive: true });
+  return true;
+}
+
 /** A completed account-owned move grants one reversible or individually confirmed registered action. */
 export async function actOnRegisteredQuarantine({ repo, root, record, userId, action, validate }) {
   const lock = tryOwnerActionLock(root);
@@ -324,8 +404,6 @@ export async function actOnRegisteredQuarantine({ repo, root, record, userId, ac
       gitDir,
     };
     appendLedger(root, { ...audit, state: 'pending' }, Date.now());
-    const args =
-      action === 'restore' ? ['worktree', 'move', record.to, record.from] : ['worktree', 'remove', record.to];
     if (action === 'purge') {
       let reason;
       try {
@@ -339,9 +417,17 @@ export async function actOnRegisteredQuarantine({ repo, root, record, userId, ac
         return { reason };
       }
     }
-    const result = git(repo, args);
-    appendLedger(root, { ...audit, state: result.ok ? 'done' : 'aborted' }, Date.now());
-    return result.ok ? { state: action === 'restore' ? 'restored' : 'purged' } : { reason: 'git-refused' };
+    let succeeded = false;
+    try {
+      succeeded =
+        action === 'restore'
+          ? restoreRegisteredWorktree(repo, root, current, gitDir)
+          : git(repo, ['worktree', 'remove', record.to]).ok;
+    } catch {
+      // A filesystem or Git failure must not create a completed restore receipt.
+    }
+    appendLedger(root, { ...audit, state: succeeded ? 'done' : 'aborted' }, Date.now());
+    return succeeded ? { state: action === 'restore' ? 'restored' : 'purged' } : { reason: 'git-refused' };
   } finally {
     lock.close();
   }

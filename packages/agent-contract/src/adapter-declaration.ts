@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const AGENT_ADAPTER_DECLARATION_FILE = 'agent-adapter.json';
+export const AGENT_ADAPTER_V1_DECLARATION_FILE = 'agent-adapter.json';
 
 const requiredOperations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
 export const AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS = [
@@ -42,9 +42,9 @@ const declarationSchema = z.strictObject({
     }, 'Required operations must be present and unique'),
 });
 
-export type AgentAdapterDeclaration = z.infer<typeof declarationSchema>;
+export type AgentAdapterV1Declaration = z.infer<typeof declarationSchema>;
 
-export function parseAgentAdapterDeclaration(input: unknown) {
+export function parseAgentAdapterV1Declaration(input: unknown) {
   return declarationSchema.safeParse(input);
 }
 
