@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
+import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -11,11 +12,13 @@ import { apiFetch } from '@/utils/api-client';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { MemoryMessageOwnerBinding } from '../memory-message-proposals';
 import { request } from '../owner-api';
 import { ProposalRecordBinding } from '../PdlAppHost';
 import {
   type ProposalBinding,
   type ProposalTarget,
+  proposalTarget,
   proposalView,
   readProposal,
   recheckProposal,
@@ -414,4 +417,71 @@ it('reconciles a durable read receipt after a newer request or a thread switch',
   observeApiSessionOwner('another owner');
   await act(() => wrongOwner.resolve(committed()));
   expect(invalidate).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['F221', 'initial'],
+  ['F231', 'initial'],
+  ['F221', 'superseded'],
+  ['F231', 'superseded'],
+] as const)('enables the actual %s original-card binding after a %s read', async (feature, mode) => {
+  const block = {
+    kind: 'card' as const,
+    v: 1 as const,
+    id: `${feature === 'F221' ? 'taste-proposal' : 'profile-update'}-flat`,
+    title: 'Original proposal',
+    meta: { approval: { producerId: feature, canonicalProposalId: 'flat' } },
+  };
+  const item = storeItem({
+    proposalId: 'flat',
+    sourceFeatureId: feature,
+    ownerUserId: 'owner',
+    expiresAt: Date.now() - 1,
+    detail: { decisionDigest: 'original-digest' },
+    navigation: {
+      state: 'anchored',
+      originRef: { kind: 'message', threadId: 'thread', messageId: 'origin' },
+      approvalCardRef: { threadId: 'thread', messageId: 'message' },
+    },
+  });
+  const row = {
+    ...approvalRow(item),
+    originalApprovalCard: { cardRef: { threadId: 'thread', messageId: 'message', blockId: block.id }, block },
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/session') return Response.json({ userId: 'owner' });
+    if (String(path).includes('/approval-hub/pending')) return Response.json({ items: [item], count: 1 });
+    if (String(path).includes('/concierge/work/decisions')) {
+      const state = okRead([row], { identity: { ownerUserId: 'owner' } });
+      return Response.json(state.kind === 'ok' ? state.read : null);
+    }
+    if (mode === 'superseded') throw new DOMException('Stale approval read', 'AbortError');
+    return Response.json({ proposalId: 'flat', status: 'pending' });
+  });
+  let binding: { current: boolean } | undefined;
+  const changed = (value: { current: boolean }) => {
+    binding = value;
+  };
+  renderHook(
+    () => null,
+    () =>
+      feature === 'F221' ? (
+        <MemoryMessageOwnerBinding
+          target={{ feature, id: 'flat', threadId: 'thread', mid: 'message', block }}
+          generation={1}
+          changed={changed}
+        />
+      ) : (
+        <ProposalRecordBinding target={proposalTarget(block, 'thread', 'message')!} generation={1} changed={changed} />
+      ),
+  );
+  if (mode === 'superseded') {
+    const key = { owner: 'owner', producer: feature, proposalId: 'flat' };
+    await waitFor(() => expect(approvalResultRead.snapshot(key, 'message-native').failed).toBe(true));
+    await act(() => approvalResultRead.seed(key, 'native', { proposalId: 'flat', status: 'pending' }));
+  }
+  await waitFor(() => expect(binding?.current).toBe(true));
+  expect(
+    approvalResultRead.snapshot({ owner: 'owner', producer: feature, proposalId: 'flat' }, 'native').value,
+  ).toEqual({ proposalId: 'flat', status: 'pending' });
 });
