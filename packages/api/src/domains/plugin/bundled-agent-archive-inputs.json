@@ -1925,15 +1925,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.17",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.17.tgz",
-      "sha256": "03b53c0e9ee3ee7bd33c82bb45aa5b13f97d01c7adfc07498f0b2bacc9f2e47e",
-      "sri": "sha512-T6fO8GenG6C1G3BEublnF7bbZKI3gEDShgWJL+8Kl5idKhfwyRboX9E9gDs6lAQx48aDdgcaDol7OuLpolwudg==",
-      "contentSri": "sha512-OHVKTZU96EFF+En4IBNG5lxYIAarIurMm+zzoXXP2bT3R9Fnlx7yLVn5CXH1uaeJNqe3g74RkavfSQ5xmkizWQ==",
-      "size": 223568,
+      "version": "0.2.0-alpha.18",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.18.tgz",
+      "sha256": "e528a986a8537a3c42b91c852fbd91f3623537ee4f4444a792e0a74024b9d215",
+      "sri": "sha512-AHgUui8WpJ7QOPVB602GQpGTHyEOENlf92v3jSfBI7Qn7/RdNvbRW7Mn2CKu9clq5WfBNLiDnHl+qc1zyNQdug==",
+      "contentSri": "sha512-RCcO8dPPErNVkolbTxM/SAfPF9Xv9/E3bCSctvNYAw2BqQnomiSWUwmpA2E6YsVm9EsOFfofPC4dFvY/5HaLQQ==",
+      "size": 223576,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.17",
+        "version": "0.2.0-alpha.18",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
