@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
-import { openRegisteredNativeMemberRuntime } from '../../scripts/helpers/registered-native-member.mjs';
+import {
+  openBundledAgentRuntime,
+  openRegisteredNativeMemberRuntime,
+} from '../../scripts/helpers/registered-native-member.mjs';
 
 test('the F333 smoke admits shipped official Workers through Manager without a legacy carrier fallback', async (t) => {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
@@ -77,4 +80,24 @@ test('the F333 smoke admits shipped official Workers through Manager without a l
   const { plugin } = await host.manager.get('official.agent-agy');
   await host.manager.setEnabled('official.agent-agy', { enabled: false, expectedRevision: plugin.lifecycleRevision });
   assert.equal(await host.tryGetService('smoke-agy'), undefined);
+});
+
+test('the sole bundled CodeAgent registers both carriers after reopening the same project', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
+  const parent = resolve(tmpdir());
+  const projectRoot = await mkdtemp(join(parent, 'registered-restart-'));
+  const pluginId = 'official.agent-codeagent';
+  const options = { projectRoot, pluginIds: [pluginId] };
+  let host;
+  t.after(async () => {
+    await host?.close();
+    assert.equal(dirname(projectRoot), parent);
+    await rm(projectRoot, { recursive: true, force: true, maxRetries: 3 });
+  });
+  host = await openBundledAgentRuntime(options);
+  await host.close();
+  host = await openBundledAgentRuntime(options);
+  for (const contributionId of ['codeagent', 'codeagent-cli']) {
+    assert.ok(host.registry.has({ pluginId, contributionId }), contributionId);
+  }
 });
