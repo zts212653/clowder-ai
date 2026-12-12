@@ -214,7 +214,7 @@ function undoable(fn) { return function (d, el) { const r = fn(d, el); if (r && 
 function undoDrop() { UNDO.cur = null; clearTimeout(undoTimer); }
 
 /* ───────────── Render ───────────── */
-const root = document.getElementById('app');
+let root = document.getElementById('app');
 /* 提示：组件库里唯一的悬停提示。所有组件把提示文字写进 data-tip（不用原生 title）；
    悬停或键盘聚焦 --tip-delay（0.7s）后出现在目标下方（放不下就在上方），离开、按下、滚动、按键立刻消失 */
 const TIP = { el: null, t: 0, at: null };

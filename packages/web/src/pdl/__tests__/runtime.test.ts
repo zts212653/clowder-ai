@@ -514,6 +514,19 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
+it('binds to the current chat root when the engine loads before the host mounts', async () => {
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (_, win) => {
+    const mount = win.document.createElement('div');
+    mount.id = 'app';
+    win.document.getElementById('app')?.replaceWith(mount);
+  });
+  try {
+    expect(w.document.getElementById('app').childElementCount).toBeGreaterThan(0);
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each(['sys:1', 'pkg:test-overlay'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
   const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
     const get = fixture.get;

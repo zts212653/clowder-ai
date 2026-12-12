@@ -746,6 +746,9 @@ window.clowderChat = {
     });
   },
   start: async function (port, projections, readDefaultTheme) {
+    // The preloaded engine can run before React commits the chat host.
+    root = document.getElementById('app');
+    if (!root) throw new Error('Chat host is not mounted');
     projectChat = projections;
     chatPort = port;
     THEME_PACKS.readDefault = readDefaultTheme;
