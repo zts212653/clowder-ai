@@ -407,7 +407,10 @@ async function prepareWithBundledDefaults(
         enabled: true,
         done: false,
       });
-    } else if (pending && !pending.done && !pending.instanceId && pending.packageDigest !== entry.packageDigest) {
+    } else if (!pending) {
+      // An existing owner install or uninstall takes precedence over the bundled default.
+      options.progress?.completed(entry.pluginId);
+    } else if (!pending.done && !pending.instanceId && pending.packageDigest !== entry.packageDigest) {
       // No install receipt exists. The previous packaged bytes are no longer available for first install.
       pending.catalogId = entry.catalogId;
       pending.version = entry.version;
@@ -421,7 +424,6 @@ async function prepareWithBundledDefaults(
     records: journal.plugins.filter((p) => entryIds.has(p.pluginId)),
     catalogSnapshot: { entries, status: 'fresh', checkedAt: null },
   };
-  options.progress?.planned(bundled.records.filter((record) => !record.done).map(({ pluginId }) => pluginId));
   if (activateAsPrepared) {
     let failed = migrationFailed;
     await forEachWithConcurrency(
@@ -454,6 +456,10 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
       },
     };
   }
+  // Owner reads can start as soon as the priority adapters settle, before the other
+  // archives have been inspected. Register their individual waits before that handoff.
+  const completed = new Set(journal.plugins.filter(({ done }) => done).map(({ pluginId }) => pluginId));
+  options.progress?.planned([...bundledIds].filter((pluginId) => !completed.has(pluginId)));
   const prioritySet = options.priorityBundledIds?.size ? options.priorityBundledIds : undefined;
   const priorityEntries = prioritySet ? entries.filter((entry) => prioritySet.has(entry.pluginId)) : entries;
   const deferredEntries = prioritySet ? entries.filter((entry) => !prioritySet.has(entry.pluginId)) : [];

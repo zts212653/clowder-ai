@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { PluginRuntimeCarrierRouter } from '../../../src/domains/plugin/carrier/runtime-carrier.ts';
+import { createInitialPluginSetup } from '../../../src/domains/plugin/manager/initial-plugin-setup.ts';
 import {
   pluginWebhookForwardingRoutes,
   type PluginWebhookForwardingPort,
@@ -14,6 +15,85 @@ async function forwarding(port: PluginWebhookForwardingPort) {
 }
 
 const unavailableWebhook = () => undefined;
+
+test('a session revoked during activation cannot dispatch an owner webhook, but anonymous reads still work', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  let expired = false;
+  const calls: string[] = [];
+  app.addHook('onRequest', async (request) => {
+    expired = false;
+    request.sessionUserId = process.env.DEFAULT_OWNER_USER_ID ?? 'owner';
+    request.sessionIsLocalOwner = true;
+    request.assertSessionCurrent = () => {
+      if (expired) throw new Error('Session revoked');
+    };
+  });
+  await app.register(pluginWebhookForwardingRoutes, {
+    async waitForPlugin() {
+      expired = true;
+    },
+    webhooks: {
+      resolvePluginWebhook: (_id, path) => ({
+        contributionId: path,
+        path,
+        methods: ['GET'],
+        anonymous: path === 'public',
+        requestBodyLimitBytes: 1024,
+      }),
+      async callPluginWebhook(_id, contributionId) {
+        calls.push(contributionId);
+        return { status: 200, body: { live: true } };
+      },
+    },
+  });
+  const headers = { host: 'localhost:3004', origin: 'http://localhost:5173' };
+  assert.equal((await app.inject({ url: '/api/plugins/test.plugin/private', headers })).statusCode, 401);
+  assert.equal((await app.inject({ url: '/api/plugins/test.plugin/public', headers })).statusCode, 200);
+  assert.deepEqual(calls, ['public']);
+});
+
+test('a console read waits for its own bundled webhook, independently of other startup work', async (t) => {
+  const app = Fastify();
+  const controller = new AbortController();
+  let ready = false;
+  const setup = createInitialPluginSetup({
+    signal: controller.signal,
+    async run(progress) {
+      progress.planned(['test.plugin', 'other.plugin']);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      ready = true;
+      progress.completed('test.plugin');
+      await new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve()));
+    },
+    onFailure: (error) => assert.fail(String(error)),
+  });
+  t.after(async () => {
+    controller.abort();
+    await app.close();
+  });
+  await app.register(pluginWebhookForwardingRoutes, {
+    waitForPlugin: setup.waitForPlugin,
+    webhooks: {
+      resolvePluginWebhook: (_id, path) =>
+        ready
+          ? { contributionId: 'status', path, methods: ['GET'], anonymous: true, requestBodyLimitBytes: 1024 }
+          : undefined,
+      async pluginWebhookState() {
+        return 'starting';
+      },
+      async callPluginWebhook() {
+        return { status: 200, body: { live: true } };
+      },
+    },
+  });
+  await app.ready();
+  setup.retry();
+  const response = await app.inject({ method: 'GET', url: '/api/plugins/test.plugin/scan?view=status' });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json(), { live: true });
+  assert.equal(setup.snapshot().pending, 1);
+});
 
 test(
   'an enabled plugin whose admission is starting answers its console webhook with 503 PLUGIN_STARTING',

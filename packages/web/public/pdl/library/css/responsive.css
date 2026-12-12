@@ -4,6 +4,7 @@
 @media (max-width: 960px) {
   .app { grid-template-columns: var(--app-cols-n, var(--rail-w) minmax(0, 1fr)); }   /* 侧栏收成抽屉（脱离排版）：同一个网格去掉侧栏那一列，不然主区会被排进侧栏的窄列 */
   .nav { position: fixed; left: var(--rail-w); top: 0; bottom: 0; width: min(calc(70 * var(--unit)), calc(100vw - calc(18 * var(--unit)))); z-index: var(--z-drawer); transform: translateX(calc(-100% - 80px)); transition: transform var(--dur-med); box-shadow: var(--shadow-raised); padding-top: env(safe-area-inset-top, 0); }
+  .nav:not(.nav-open .nav) { visibility: hidden; }
   .nav-open .nav { transform: none; }
   .btn.nav-toggle { display: inline-flex; }
   .split.has-panel { grid-template-columns: minmax(0, 1fr); }

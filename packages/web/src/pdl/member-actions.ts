@@ -222,7 +222,7 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     accounts: accounts.providers,
     l0,
     templates: templates.templates,
-    blank: initialState(),
+    blank: { ...initialState(), agyTrustedWorkspaces: accounts.projectPath },
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
@@ -353,7 +353,7 @@ export async function readQuickStartRoleModels(body: string) {
   return (
     await resolveQuickStartRoleModels({
       ...input,
-      slot: { ...result.selection.slot, selected: true },
+      slot: { ...result.selection.slot, selected: input.slot.selected || input.slot.initialModelIndex !== undefined },
       model: result.initialModel,
     })
   ).selection;
@@ -409,18 +409,19 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
   const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
   let initialModel: string | undefined;
-  if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+  const recommendation = initialModelIndex ?? (!sameRuntime && requiresModel ? 0 : undefined);
+  if (recommendation !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
     const reportedModel = managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel;
     if (requiresModel) {
       initialModel =
-        initialModelIndex === 0 && reportedModel && modelValues.includes(reportedModel)
+        recommendation === 0 && reportedModel && modelValues.includes(reportedModel)
           ? reportedModel
-          : modelValues[initialModelIndex % modelValues.length];
-    } else if (initialModelIndex > 0 && modelValues.length > 1) {
+          : modelValues[recommendation % modelValues.length];
+    } else if (recommendation > 0 && modelValues.length > 1) {
       const defaultModel = reportedModel || modelValues[0];
       const alternatives = modelValues.filter((value) => value !== defaultModel);
       if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
-      initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
+      initialModel = alternatives[(recommendation - 1) % alternatives.length];
     }
   }
   const selected = catalog?.models.find(
@@ -468,6 +469,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),
       ],
+      defaultModel: catalog?.defaultModel || (!managed ? runtime.configuredModel : undefined),
       defaultModelLabel: catalog?.defaultModelLabel || (!managed ? runtime.configuredModel : undefined),
       defaultModelStatus:
         catalog?.defaultModelStatus ??
@@ -588,6 +590,17 @@ export async function saveMember(
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };
+  // An isolated profile requires the native model ID even when the picker follows the tool default.
+  if (
+    !baseline &&
+    value.configurationSource === 'native_tool' &&
+    value.acpAgentProvider === agyAdapterRef &&
+    value.agyAcpEnabled &&
+    !value.defaultModel
+  ) {
+    const catalog = await readMemberRuntimeModels(JSON.stringify({ ref: value.acpAgentProvider, refresh: false }));
+    value.defaultModel = catalog.defaultModel ?? '';
+  }
   const prefix = `member-draft:v1:${API_URL}:${apiSessionIdentity.getSnapshot().ownerUserId}:${accounts.projectPath}:`;
   const sourceKey = baseline?.id ?? 'new';
   let key = prefix + sourceKey;

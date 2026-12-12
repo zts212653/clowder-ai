@@ -1048,6 +1048,17 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it('distinguishes the member voice section from global Voice settings in navigation', async () => {
+    const { dom, w } = await memberEditor();
+    try {
+      const section = w.document.querySelector('nav.mtoc [data-act="anchorScroll"][data-id="ms-voice"]');
+      expect(section?.textContent.trim()).toBe('成员声线');
+      expect(w.eval("tc('voice.title')")).toBe('语音');
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it.each([
     'sys:1',
     'pkg:test-overlay',
@@ -2168,6 +2179,21 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('isolates standalone document URLs from the host and omits the referrer', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval("PDL_BLOCKS.frame({title: 'Preview', src:'/grant/read', standalone:true}, {}, {})");
+      const frame = host.querySelector('iframe');
+      expect(frame?.getAttribute('src')).toBe('/grant/read');
+      expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(frame?.hasAttribute('srcdoc')).toBe(false);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
     action.mockImplementation(async (name) =>
@@ -2204,6 +2230,11 @@ describe('r136 setting owners through copied views', () => {
       w.eval("A.open({ref:'guide'})");
       await w.__settled();
       expect(w.document.querySelector('[data-pop="guide"]')).not.toBeNull();
+      const preview = w.document.querySelector('[data-pop="guide"] iframe[data-frame-message]');
+      expect(preview?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(preview?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(preview?.getAttribute('src')).toBe('data:text/html;charset=utf-8,' + encodeURIComponent(replay.guideHtml));
+      expect(preview?.hasAttribute('srcdoc')).toBe(false);
       expect(action.mock.calls.some((c) => c[0] === 'guideOpen')).toBe(true);
       await w.eval('A.guideReplay()');
       expect(action).toHaveBeenLastCalledWith('guideOpen', { language: 'zh' }, undefined);

@@ -3,6 +3,104 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { projectsBootstrapRoutes } from '../src/routes/projects-bootstrap.js';
+
+test('owner reads issued during memory activation reach the active provider on the first request', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  let revokeDuringWait = false;
+  let expired = false;
+  app.addHook('onRequest', async (request) => {
+    expired = false;
+    request.sessionUserId = 'owner';
+    request.sessionIsLocalOwner = true;
+    request.assertSessionCurrent = () => {
+      if (expired) throw new Error('Session revoked');
+    };
+  });
+  let ready = false;
+  const waitForMemory = async () => {
+    await Promise.resolve();
+    ready = true;
+    expired = revokeDuringWait;
+  };
+  await app.register(memoryPageReadRoutes, {
+    ownerUserId: 'owner',
+    waitForMemory,
+    readLibrary: libraryReadProvider(
+      {
+        async attempt() {
+          assert.equal(ready, true);
+          assert.equal(expired, false);
+          return { status: 'returned', value: { collections: [], defaultTargetCollectionId: null } };
+        },
+      },
+      'owner',
+    ),
+    recallProvider: {
+      async attempt() {
+        assert.equal(ready, true);
+        assert.equal(expired, false);
+        return {
+          status: 'returned',
+          value: {
+            days: 0,
+            from: 0,
+            to: Date.now(),
+            readStatus: 'ready',
+            records: [],
+            replies: [],
+            replyCursors: {},
+            next: null,
+          },
+        };
+      },
+    },
+  });
+  await app.register(projectsBootstrapRoutes, {
+    waitForMemory,
+    stateManager: {
+      async getState(projectPath) {
+        assert.equal(ready, true);
+        assert.equal(expired, false);
+        return {
+          id: '',
+          project_path: projectPath,
+          status: 'missing',
+          fingerprint: '',
+          last_scan_at: null,
+          snoozed_until: null,
+          docs_indexed: 0,
+          docs_total: 0,
+          error_message: null,
+          summary_json: null,
+          created_at: '',
+          updated_at: '',
+        };
+      },
+      async snoozeForOwner() {
+        assert.fail('a read must not snooze the project');
+      },
+    },
+    bootstrapService: { bootstrap: async () => assert.fail('a read must not start bootstrap') },
+    socketManager: { emitToUser: () => {} },
+  });
+  for (const url of [
+    '/api/memory/status?wait=initial',
+    '/api/memory/catalog',
+    '/api/memory/recall?days=0&threadId=cold&limit=100',
+    '/api/projects/index-state?projectPath=' + encodeURIComponent(process.cwd()),
+  ]) {
+    ready = false;
+    revokeDuringWait = false;
+    const response = await app.inject({ url });
+    assert.equal(response.statusCode, 200, url + ' ' + response.body);
+    assert.equal(ready, true);
+    revokeDuringWait = true;
+    const revoked = await app.inject({ url });
+    assert.equal(revoked.statusCode, 401, url + ' ' + revoked.body);
+  }
+});
 
 async function setup() {
   const app = Fastify();

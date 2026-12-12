@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/utils/api-client';
+import { waitForInitialMemory } from '@/utils/memory-startup';
 import { memoryDate, memoryTime } from './memory-time';
 
 export interface MemoryRead<T> {
@@ -32,9 +33,10 @@ export function useMemoryRead<T>(
     }));
     const read = () => {
       if (document.hidden) return;
-      const pending = request.attempt
-        ? apiFetch(request.path, undefined, { afterCurrentGet: true })
-        : apiFetch(request.path);
+      const load = () =>
+        request.attempt ? apiFetch(request.path, undefined, { afterCurrentGet: true }) : apiFetch(request.path);
+      const startup = waitForInitialMemory(request.path);
+      const pending = startup ? startup.then(load) : load();
       void pending
         .then(async (response) => {
           if (!response.ok) throw new Error('Read unavailable');

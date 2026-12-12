@@ -54,6 +54,7 @@ export interface PluginWebhookForwardingPort {
 
 export interface PluginWebhookForwardingRoutesOptions {
   readonly webhooks: PluginWebhookForwardingPort;
+  readonly waitForPlugin?: (pluginId: string) => Promise<void>;
   readonly timeoutMs?: number;
 }
 
@@ -125,6 +126,8 @@ async function forwardPluginWebhook(
   reply: FastifyReply,
   options: PluginWebhookForwardingRoutesOptions,
 ): Promise<unknown> {
+  // A bundled panel can mount while its first activation is still publishing routes.
+  if (request.method === 'GET') await options.waitForPlugin?.(request.params.pluginId);
   const target = resolveTarget(request, options.webhooks);
   if (!target.ok) {
     // An enabled plugin whose admission is still starting has not registered its webhook yet.
@@ -142,6 +145,13 @@ async function forwardPluginWebhook(
   const principal = authorizeRequest(request, reply, target.declared, target.method);
   // Await the response already started by authorization, including async onSend hooks.
   if (principal === false) return reply;
+  if (principal && target.method === 'GET') {
+    try {
+      request.assertSessionCurrent?.();
+    } catch {
+      return reply.code(401).send({ error: 'Plugin read endpoint requires an authenticated owner session' });
+    }
+  }
 
   const requestIdentity = captureOwnerHttpRequest(request, target);
   const lifetime = requestLifetime(request, reply);

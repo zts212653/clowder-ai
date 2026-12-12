@@ -84,6 +84,33 @@ it('keeps the shared native body intact and projects the proposal binding from t
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 
+it('shares one activation check across initial memory reads and leaves later reads on the fast path', async () => {
+  observeApiSessionOwner('memory-owner');
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/memory/status?wait=initial') await ready;
+    return Response.json({ state: 'ready' });
+  });
+  const reads = [request('/api/memory/recall?days=0'), request('/api/projects/index-state?projectPath=work')];
+  const abort = new AbortController();
+  const cancelled = request('/api/memory/catalog', { signal: abort.signal });
+  abort.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual(['/api/memory/status?wait=initial']);
+  release();
+  await Promise.all(reads);
+  await request('/api/memory/catalog');
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([
+    '/api/memory/status?wait=initial',
+    '/api/memory/recall?days=0',
+    '/api/projects/index-state?projectPath=work',
+    '/api/memory/catalog',
+  ]);
+});
+
 it('pulls recall once on entry and uses message increments without re-reading when history or a final reply arrives', async () => {
   vi.mocked(apiFetch).mockImplementation(async () =>
     Response.json({
@@ -110,7 +137,8 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   needed = 1;
   await act(hook.rerender);
   await waitFor(() => expect(hook.result.current.data.load).toBe(''));
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(apiFetch).mock.calls[0]?.[0]).toBe('/api/memory/status?wait=initial');
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/memory/recall?days=0&threadId=pdl-test&limit=100',
     expect.anything(),
@@ -118,7 +146,7 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   );
   data = { ...data, messages: fixtureData().messages };
   await act(hook.rerender);
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
   const streaming = {
     ...data.messages[1],
     id: 'streaming',
@@ -165,17 +193,17 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   };
   await act(hook.rerender);
   expect(hook.result.current.data.events.find((event) => event.id === 'live-search')).toMatchObject({ resultCount: 2 });
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
   needed = false;
   await act(hook.rerender);
   needed = 1;
   await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
+  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4));
   needed = 2;
   await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(5));
 });
 
 function readReceiptHarness() {

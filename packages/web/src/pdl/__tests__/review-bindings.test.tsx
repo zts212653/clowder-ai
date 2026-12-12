@@ -936,7 +936,7 @@ it('prepares a sandboxed workspace HTML work from Render and restores its source
     if (path.startsWith('/api/workspace/file?')) return response({ path: source.path, content, mime: 'text/html' });
     if (path === '/api/workspace/html-preview') {
       expect(init?.method).toBe('POST');
-      expect(JSON.parse(String(init?.body))).toEqual(source);
+      expect(JSON.parse(String(init?.body))).toEqual({ ...source, document: true });
       if (previewUnavailable) return response({ error: 'html_preview_unavailable' }, 403);
       return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/' });
     }
@@ -954,9 +954,7 @@ it('prepares a sandboxed workspace HTML work from Render and restores its source
   await waitFor(() => {
     const work = hook.result.current.project().work;
     expect(work?.text).toMatchObject({ md: content, mode: 'render' });
-    expect(work?.htmlPreview?.document).toContain('/api/workspace/html-preview/grant/');
-    expect(work?.htmlPreview?.document).toContain("connect-src 'none'");
-    expect(work?.htmlPreview?.document).toContain(content);
+    expect(work?.htmlPreview?.document).toBe('/api/workspace/html-preview/grant/');
   });
 
   await act(() => hook.result.current.action('workTextMode', { v: 'src' }));

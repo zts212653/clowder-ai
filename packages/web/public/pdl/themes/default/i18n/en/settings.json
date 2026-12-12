@@ -347,6 +347,7 @@
     "modelAccess": "Model & connection",
     "handle": "@ Names",
     "identity": "Identity",
+    "voiceSection": "Member voice",
     "voiceHelp": "Install and enable the voice service in Voice settings before configuring a member's voice.",
     "context": "Context",
     "advanced": "Advanced",

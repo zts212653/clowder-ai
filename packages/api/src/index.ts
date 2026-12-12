@@ -2283,7 +2283,9 @@ async function initializeApi(
     catalogLog: app.log,
     async reconcileCats() {
       app.log.info('[api] F136: Cat catalog changed, syncing agent registry...');
-      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()));
+      // Reconcile routes before acknowledging the save. Prompt compilation is lazy at admission,
+      // so each new member need not recompile the entire roster during team creation.
+      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()), false);
     },
     cats: catRegistry,
     ingestService: new CloudAssistantReturnIngestService({
@@ -5015,7 +5017,10 @@ async function initializeApi(
     mediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
   });
   const { pluginWebhookForwardingRoutes } = await import('./routes/plugin/plugin-webhook-forwarding-routes.js');
-  await app.register(pluginWebhookForwardingRoutes, { webhooks: pluginRuntime.supervisor });
+  await app.register(pluginWebhookForwardingRoutes, {
+    webhooks: pluginRuntime.supervisor,
+    waitForPlugin: initialPluginSetup.waitForPlugin,
+  });
 
   // F246: Approval Hub — unified operator approval center.
   const approvalProducerRegistry = new ApprovalProducerRegistry({
@@ -5965,10 +5970,13 @@ async function initializeApi(
     memoryBootstrapService: expeditionBootstrapService,
     socketManager: socketManager ?? undefined,
   });
+  // The browser may join activation once before its first read. Each leg stays below the 30s GET budget.
+  const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
     bootstrapService: expeditionBootstrapService,
     isMemoryReady,
+    waitForMemory,
     socketManager: socketManager!,
     getFingerprint,
   });
@@ -6525,6 +6533,7 @@ async function initializeApi(
     ownerUserId: privateUserId,
     readLibrary,
     memoryStatus: () => memoryProvider.state(),
+    waitForMemory,
     searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
     recallProvider: memoryProvider,
     recallSources: { threadStore },

@@ -30,6 +30,7 @@ test('an authenticated HTML opening grants only its registered directory assets 
     await writeFile(join(root, 'report/.env'), 'private-fixture');
     await writeFile(join(root, 'outside.js'), 'outside-fixture');
     await symlink(join(root, 'outside.js'), join(root, 'report/escape.js'));
+    await symlink(join(root, 'report/app.js'), join(root, 'report/alias.html'));
     await app.register(workspaceRoutes);
     const payload = { worktreeId: 'linked_html_page', path: 'report/index.html' };
     const prepare = '/api/workspace/html-preview';
@@ -44,6 +45,38 @@ test('an authenticated HTML opening grants only its registered directory assets 
       assert.equal((await app.inject({ method: 'POST', url: prepare, payload, ...request })).statusCode, 401);
     const { id, assetPath } = opened.json();
     assert.equal(assetPath, `/api/workspace/html-preview/${id}/`);
+    const iframe = { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' };
+    const alias = await app.inject({
+      method: 'POST',
+      url: prepare,
+      headers,
+      payload: { ...payload, path: 'report/alias.html', document: true },
+    });
+    assert.equal(alias.statusCode, 403);
+    assert.equal((await app.inject({ url: assetPath, headers: iframe })).statusCode, 403);
+    const preview = await app.inject({
+      method: 'POST',
+      url: prepare,
+      headers: { ...headers, host: 'localhost:3203' },
+      payload: { ...payload, document: true },
+    });
+    assert.equal(preview.statusCode, 200);
+    const framePath = preview.json().assetPath;
+    const document = await app.inject({ url: framePath, headers: iframe });
+    assert.equal(document.statusCode, 200);
+    assert.equal(document.body, '<h1>Evidence</h1>');
+    assert.match(document.headers['content-type'], /^text\/html/);
+    const csp = String(document.headers['content-security-policy']);
+    assert.ok(csp.includes("sandbox allow-scripts; default-src 'none'"));
+    assert.ok(csp.includes(`script-src http://localhost:3203${framePath} 'unsafe-inline'`), csp);
+    assert.ok(csp.includes("connect-src 'none'"));
+    assert.ok(!csp.includes('allow-same-origin'));
+    assert.equal((await app.inject(framePath)).statusCode, 403);
+    const foreign = await app.inject({ url: framePath, headers: { ...iframe, 'sec-fetch-site': 'cross-site' } });
+    assert.equal(foreign.statusCode, 403);
+    assert.equal((await app.inject({ url: framePath + 'index.html', headers: iframe })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'DELETE', url: framePath.slice(0, -1), headers })).statusCode, 204);
+    assert.equal((await app.inject({ url: framePath, headers: iframe })).statusCode, 404);
     for (const [path, mime] of [
       ['style.css', 'text/css'],
       ['app.js', 'javascript'],

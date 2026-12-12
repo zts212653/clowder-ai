@@ -700,6 +700,14 @@ it('recommends the usable native carrier and retains explicit authenticated choi
     runtime: { ...runtime, requiresExplicitModel: true, configuredModel: 'ready', models: ['other', 'ready'] },
   }));
   expect(native.slot).toMatchObject({ form: { carrier: 'cli', defaultModel: 'ready' }, selectable: true });
+  const changed = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: { ...native.slot, selected: false },
+      runtime: { ...runtime, id: 'second', requiresExplicitModel: true, configuredModel: 'next', models: ['old', 'next'] },
+    }),
+  );
+  expect(changed.slot).toMatchObject({ selected: false, form: { defaultModel: 'next' }, selectable: true });
+  expect((await readBinding({ slot: changed.slot, runtime: changed.slot.runtime, model: '' })).slot.selectable).toBe(false);
 });
 
 it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {
@@ -787,6 +795,38 @@ it('prefers runtime.defaultCarrier and exposes the catalog default service tier 
   expect(result.capabilities.defaultServiceTierLabel).toBe('极速');
   const catalogCall = vi.mocked(apiFetch).mock.calls.find(([path]) => path === '/api/agent-providers/models');
   expect(JSON.parse(String(catalogCall?.[1]?.body))).toMatchObject({ ref });
+});
+
+it('resolves the reported native model and current workspace for an ordinary new AGY member', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers/models') {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ ref });
+      return Response.json({ defaultModel: 'gemini-native-high', models: [{ value: 'gemini-native-high' }] });
+    }
+    return read(path, init);
+  });
+  const { blank } = await readMemberSettings();
+  await saveMember(
+    {
+      ...blank,
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: ref,
+      agyAcpEnabled: true,
+      name: 'Project helper',
+      roleDescription: 'notes',
+      mentionPatterns: '@helper',
+    },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    agentProvider: ref,
+    mentionPatterns: ['@helper'],
+    agyProfile: { carrier: 'acp', model: 'gemini-native-high', autoApprove: false, trustedWorkspaces: ['/test/project'] },
+  });
 });
 
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {

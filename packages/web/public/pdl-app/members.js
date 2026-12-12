@@ -231,6 +231,35 @@ function bindMembers() {
       }
     },
   };
+  // A reload can interrupt the hand-off after the API has already saved the first members.
+  // Reopen the welcome flow from the committed roster without replaying any member writes.
+  let enteringWelcome = false;
+  A.nativeWelcome = async function () {
+    if (enteringWelcome) return;
+    const members = cats().filter((cat) => !cat.roster || cat.roster.available);
+    if (!members.length) return;
+    enteringWelcome = true;
+    render(true);
+    try {
+      await A.qsEnter({
+        firstRun: true,
+        from: 'members',
+        cats: members.map((cat) => ({
+          id: cat.id,
+          name: cat.nickname || cat.displayName || cat.name,
+          handle: cat.mentionPatterns?.[0],
+          model: readableMemberModelLabel(cat.defaultModel),
+          effort: cat.cli?.effort,
+          speed: cat.cli?.serviceTier,
+          carrier: cat.carrier,
+          roleLabel: cat.roleDescription,
+        })),
+      });
+    } finally {
+      enteringWelcome = false;
+      render(true);
+    }
+  };
   VM.members = function () {
     if (projectionNeeded) projectionNeeded.add('members:list');
     const source = model();
@@ -251,6 +280,8 @@ function bindMembers() {
         return p.lifecycle === 'active';
       });
     return {
+      showWelcome: !!on.length && !projectChatData().threads.some((thread) => thread.id !== 'default'),
+      enteringWelcome,
       onOpts: on.map(function (c) {
         return c.id;
       }),
@@ -473,7 +504,7 @@ function bindMembers() {
   // A stored DSH route is an opaque ACP [provider, model] tuple. The page reads `模型 · provider` — the order the
   // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
   // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
-  function dshRouteLabel(value) {
+  function dshRouteLabel(value, showPath = false) {
     if (value == null || value === '') return '';
     let route = value;
     if (typeof value === 'string') {
@@ -488,8 +519,20 @@ function bindMembers() {
     return Array.isArray(route) &&
       route.length === 2 &&
       route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
-      ? route[1] + ' · ' + route[0]
+      ? (showPath ? route.join('/') : route[1] + ' · ' + route[0])
       : tc('memberForm.runtime.savedModel');
+  }
+  // A catalog can group several native IDs under one display family. Show the actual local
+  // variant in the caption and keep the selector's stored value unchanged.
+  function nativeDefaultLabel(catalog) {
+    const id = catalog.defaultModel || '';
+    const label = dshRouteLabel(catalog.defaultModelLabel || id);
+    const effort = catalog.defaultEffortLabel;
+    if (id.startsWith('[')) return label + ' · ' + dshRouteLabel(id, true);
+    if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
+      return label + ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+    }
+    return label;
   }
   // One display formatter for every member surface: `品种 · 名字 · 模型 思考强度`. A native_tool
   // member that stores no model still shows the resolved local default (or "follows local" when the
@@ -792,7 +835,7 @@ function bindMembers() {
         ? selected.label
         : f.defaultModel
           ? dshRouteLabel(f.defaultModel)
-          : catalog.defaultModelLabel || dshRouteLabel(catalog.defaultModel),
+          : nativeDefaultLabel(catalog),
       effortLabel: effortOption
         ? effortOption.label
         : f.cliEffort ||
@@ -2161,7 +2204,7 @@ function bindMembers() {
     // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
     // model/effort) must always revalidate, so its request and revision semantics stay unchanged.
     // Only the capability catalog is cached, never the slot: row identity (catId/name/...) stays local.
-    const cacheable = !force && (!changes || Object.keys(changes).length === 0);
+    const cacheable = !force && row.slot.initialModelIndex === undefined && !Object.keys(changes).length;
     const key = cacheable ? nativeModelCacheKey(runtime, row.slot.form, changes) : '';
     const cached = key ? nativeModelCache.get(key) : null;
     row.error = '';
@@ -2173,6 +2216,7 @@ function bindMembers() {
       return;
     }
     row.loading = true;
+    row.pendingRuntime = runtime;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
@@ -2186,6 +2230,7 @@ function bindMembers() {
       row.error = error.message;
     } finally {
       row.loading = false;
+      row.pendingRuntime = undefined;
     }
   }
 
@@ -2201,12 +2246,13 @@ function bindMembers() {
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
       firstRun: previous?.firstRun ?? nativeFirstRun(),
-      detectedRuntimes: [],
-      readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
-      partialFailures: [],
+      detectedRuntimes: previous?.detectedRuntimes || [],
+      readiness: previous?.readiness || null,
+      partialFailures: previous?.partialFailures || [],
+      occupiedAliases: previous?.occupiedAliases,
+      singleClientReuseMode: previous?.singleClientReuseMode,
       detecting: true,
       creating: false,
-      creatingRowId: '',
       createdProgress: { done: 0, total: 0 },
       submitError: '',
       failedPartner: null,
@@ -2299,11 +2345,12 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
-          setup.rows = refreshed.concat(
+          // Background paints must not expose clickable rows while detection still rejects edits.
+          const rows = refreshed.concat(
             setup.rows.filter((row) => row.created && !refreshedIds.has(row.slot.id)),
           );
           await Promise.all(
-            setup.rows
+            rows
               .filter(
                 (row) =>
                   row.runtime &&
@@ -2312,6 +2359,7 @@ function bindMembers() {
               )
               .map((row) => nativeRuntimePreferences(row, row.runtime)),
           );
+          setup.rows = rows;
         })
         .catch(function (error) {
           if (S.nativeSetup === setup) setup.submitError = error.message;
@@ -2359,7 +2407,7 @@ function bindMembers() {
     const readyRuntimes = g.detectedRuntimes.filter((runtime) => runtime.selectable);
     // Three orthogonal async states: detecting (nativeDetect), creating (nativeCreate), and each row's
     // own model catalog load. `anyBusy` is only the re-entry lock; it never drives copy or progress.
-    const anyBusy = !!(g.detecting || g.creating);
+    const anyBusy = !!(g.detecting || g.creating || g.rows.some((row) => row.loading));
     // Where "configure this client" can actually go, from generic contract fields only (never a named
     // plugin/vendor). `inline` means there is no page to send the user to: the row itself carries the
     // model picker / login command, so we show guidance instead of a dead-end button.
@@ -2444,8 +2492,8 @@ function bindMembers() {
       const selectable = p.selectable && !existingId && !p.identityConflict;
       // A row is locked only while its own POST is in flight, or after that POST returned 200.
       // A failed request (any 4xx/5xx) leaves no snapshot lock: the row is editable and retryable.
-      const creating = !!(g.creating && g.creatingRowId === p.id);
-      const locked = creating || !!existingId;
+      const creating = !!row.creating;
+      const locked = !!(g.detecting || row.loading || creating || existingId);
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2467,7 +2515,7 @@ function bindMembers() {
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
       const followModel = caps?.defaultModelLabel
-        ? tc('nativeSetup.followNativeModel', caps.defaultModelLabel)
+        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps))
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
@@ -2476,6 +2524,11 @@ function bindMembers() {
         : follow;
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      const effortOptions = options(
+        caps?.effortOptions,
+        !caps ? unavailable : caps.defaultEffortLabel || caps.effortOptions?.length ? followEffort : tc('nativeSetup.managedEffort'),
+      );
+      if (!effortOptions.some(({ v }) => v === '')) effortOptions.unshift({ v: '', label: followEffort });
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
@@ -2507,16 +2560,7 @@ function bindMembers() {
         modelValue: row.modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
-        effortOptions: options(
-          caps?.effortOptions,
-          caps?.effortOptions?.length
-            ? followEffort
-            : caps
-              ? caps.defaultEffortLabel
-                ? followEffort
-                : tc('nativeSetup.managedEffort')
-              : unavailable,
-        ),
+        effortOptions,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
@@ -2534,7 +2578,7 @@ function bindMembers() {
           caps?.defaultEffortLabel
         ),
         carrier: form.carrier,
-        carrierDisabled: locked || row.loading || !p.runtime?.selectable,
+        carrierDisabled: locked || !p.runtime?.selectable,
         carrierOptions: caps?.carrierOptions?.length ? options(caps.carrierOptions) : null,
         identityConflict: p.identityConflict,
         aliasConflict: !existingId && conflicts.has(p.id),
@@ -2546,7 +2590,7 @@ function bindMembers() {
           rows: key === 'personality' ? 3 : 0,
           disabled,
         })),
-        runtime: p.runtime,
+        runtime: row.pendingRuntime || p.runtime,
         selected: p.selected,
         existingId,
         selectable,
@@ -2571,7 +2615,8 @@ function bindMembers() {
       setupPluginId: setupNotice?.pluginId || '',
       setupLabel: setupNotice?.setupLabel || tc('nativeSetup.openSettings'),
       setupHint: setupNotice?.setupHint || '',
-      showDetectionSummary: !g.detecting && (!g.readiness || g.readiness.state === 'ready'),
+      showDetectionSummary: (!g.detecting || !!rows.length) && (!g.readiness || g.readiness.state === 'ready'),
+      initialScan: g.detecting && !rows.length,
       noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
@@ -2592,7 +2637,6 @@ function bindMembers() {
       anyBusy,
       detecting: !!g.detecting,
       creating: !!g.creating,
-      creatingRowId: g.creatingRowId || '',
       retrying: !!nativeRetryTimer,
       detectLabel: g.detecting ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
       guide,
@@ -2617,10 +2661,9 @@ function bindMembers() {
   A.nativeSelect = async function (data) {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
-    const rowCreating = setup.creatingRowId === row.slot.id;
     if (
       setup.detecting ||
-      rowCreating ||
+      row.creating ||
       row.loading ||
       row.created ||
       (!row.slot.selected && !row.slot.selectable)
@@ -2644,7 +2687,7 @@ function bindMembers() {
   INPUTS.nativeIdentity = function (e) {
     const { id, k } = e.target.dataset;
     const row = S.nativeSetup.rows.find((item) => item.slot.id === id);
-    if (S.nativeSetup.detecting || S.nativeSetup.creatingRowId === id || row.loading || row.created) return;
+    if (S.nativeSetup.detecting || row.creating || row.loading || row.created) return;
     row.slot.form[k] = e.target.value;
     if (k === 'nickname') row.slot.form.displayName = e.target.value;
   };
@@ -2664,7 +2707,7 @@ function bindMembers() {
     const value = picked ?? e.target.value;
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === id);
-    if (setup.detecting || setup.creatingRowId === id || row.loading || row.created) return;
+    if (setup.detecting || row.creating || row.loading || row.created) return;
     if (k === 'effort') {
       row.slot.form.cliEffort = value;
     } else if (k === 'speed') {
@@ -2695,32 +2738,41 @@ function bindMembers() {
         slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
     );
     setup.createdProgress = { done: 0, total: targets.length };
-    setup.creatingRowId = '';
+    targets.forEach((row) => {
+      row.creating = true;
+    });
     render(true);
-    let active;
     try {
-      for (const row of targets) {
-        active = row.slot;
-        setup.creatingRowId = active.id;
-        render(true);
-        const input = JSON.stringify(active);
-        if (row.prepared?.input !== input) {
-          const form = await act('nativePrepare', { value: input });
-          row.prepared = { input, value: JSON.stringify({ ...active, form }) };
-        }
-        row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: row.prepared.value });
-        setup.createdProgress.done += 1;
-        setup.creatingRowId = '';
-        render(true);
+      // The API serializes catalog writes. Submit each idempotent role without waiting on a
+      // previous HTTP response and keep every successful receipt when a sibling needs retry.
+      const results = await Promise.allSettled(
+        targets.map(async (row) => {
+          const input = JSON.stringify(row.slot);
+          if (row.prepared?.input !== input) {
+            const form = await act('nativePrepare', { value: input });
+            row.prepared = { input, value: JSON.stringify({ ...row.slot, form }) };
+          }
+          row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: row.prepared.value });
+          setup.createdProgress.done += 1;
+          row.creating = false;
+          render(true);
+        }),
+      );
+      const failed = results.findIndex((result) => result.status === 'rejected');
+      if (failed !== -1) {
+        const active = targets[failed].slot;
+        setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
+        setup.submitError = results[failed].reason.message;
+        return;
       }
       await finishNativeSetup(setup);
     } catch (error) {
       setup.submitError = error.message;
-      setup.creatingRowId = '';
-      if (active) setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
     } finally {
       setup.creating = false;
-      setup.creatingRowId = '';
+      targets.forEach((row) => {
+        row.creating = false;
+      });
       render(true);
     }
   };

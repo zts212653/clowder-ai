@@ -1,5 +1,6 @@
 import { PluginArchiveReplacementOfferSchema } from '@cat-cafe/shared';
 import { apiFetch } from '@/utils/api-client';
+import { waitForInitialMemory } from '@/utils/memory-startup';
 
 /** Mark a failed owner read; presentation stays at ProjectDataBinding's model boundary. */
 export function failRead(error: unknown): never {
@@ -18,6 +19,8 @@ export async function request<T = Record<string, unknown>>(
   options?: Parameters<typeof apiFetch>[2],
 ): Promise<T> {
   try {
+    const startup = (init?.method ?? 'GET') === 'GET' && waitForInitialMemory(path, init?.signal);
+    if (startup) await startup;
     const response = await apiFetch(path, init, options);
     if (response.status === 204 && response.ok) return undefined as T;
     // A plugin route may answer with its own page (text/html); everything else is JSON.

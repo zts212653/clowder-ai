@@ -107,9 +107,9 @@ export function createInitialPluginSetup(options: {
     async waitForActive() {
       await active;
     },
-    async waitForPlugin(pluginId: string) {
+    async waitForPlugin(pluginId: string, timeoutMs = 15_000) {
       const settlement = pluginSettlements.get(pluginId);
-      if (settlement) await Promise.race([settlement.promise, delay(15_000, undefined, { ref: false })]);
+      if (settlement) await Promise.race([settlement.promise, delay(timeoutMs, undefined, { ref: false })]);
     },
   };
 }

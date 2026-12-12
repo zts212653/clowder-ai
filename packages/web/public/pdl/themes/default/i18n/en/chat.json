@@ -2,6 +2,7 @@
   "quickStart": {
     "showcase": {
       "threadTitle": "Cat team showcase",
+      "welcome": "Welcome group chat",
       "title": "Make your first HTML project together",
       "subtitle": "Pick a task or edit the prompt. The cats hand off work in this conversation and the workbench opens the finished page.",
       "joined": "Joined this conversation",

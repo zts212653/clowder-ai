@@ -452,7 +452,15 @@ function patchEl(live, next) {
   if (next.hasAttribute('data-kept') && live.getAttribute('data-view') === next.getAttribute('data-view')) return true;   /* 这次没重画的子视图（ctLeaf 交回上一次的结果）：整棵留着，不往里比 */
   /* 输入框的值以渲染为准（和整页重画一样）：输入时值已经写进状态、渲染又画回来，所以不同就是应用改了它（发送后清空、换了对话的草稿）；值一样就不碰（光标不动） */
   if (live.tagName === 'TEXTAREA') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; const v = next.defaultValue; if (live.defaultValue !== v) live.defaultValue = v; if (live.value !== v) live.value = v; return true; }
-  if (live.tagName === 'INPUT') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); } else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || ''; return true; }
+  if (live.tagName === 'INPUT') {
+    /* 展开的添加框直到确认才把值写回状态。后台重画时保留本地草稿，取消或确认由 fieldAddSet 清空。 */
+    const draft = live.id && live.id === next.id && !next.dataset.input && next.closest('.field-add[data-open="true"]');
+    syncAttrs(live, next);
+    if (draft || COMPOSING_FIELDS.has(live)) return true;
+    if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); }
+    else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || '';
+    return true;
+  }
   /* 下拉：孩子按顺序就地改完以后，选中项不会跟着新声明的 selected 回到位——已挂载的 select 插新 option 时
      会顺延到最后一项（先缩成占位一项再恢复时尤其明显），于是界面停在末项而模型还是原来的值。这里显式把
      live 的选中项对回 next 里带 selected 的那一项（没有就退回 next.value），全站下拉重画都以渲染为准。 */

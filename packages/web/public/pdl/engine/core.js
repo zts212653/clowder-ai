@@ -1109,7 +1109,9 @@ function fieldErr(id, msg) { FIELD_ERR[id] = msg; ENGINE_PARTS.fieldErr(); const
 function fieldOf(el) { return el && el.closest ? el.closest('.ifield') : null; }
 function fieldVals(f) { return Array.prototype.map.call(f.querySelectorAll('input.input'), function (x) { return x.value.trim(); }); }
 Object.assign(A, {
-  fieldGo: function (d, el) { const f = fieldOf(el), fn = f && actFn(f.dataset.go); if (!fn) return false; const vals = fieldVals(f), i = f.querySelector('input.input[id]'); if (i && !String(vals[0] || '').trim()) return fieldErr(i.id, tc('common.required'));   /* 空着提交：必填写在框下面，不是点了没反应 */
+  fieldGo: function (d, el, e) { const f = fieldOf(el), fn = f && actFn(f.dataset.go); if (!fn) return false;
+    if (e && e.key === 'Enter') e.preventDefault();   /* 字段校验不通过也不能提交外层表单 */
+    const vals = fieldVals(f), i = f.querySelector('input.input[id]'); if (i && !String(vals[0] || '').trim()) return fieldErr(i.id, tc('common.required'));   /* 空着提交：必填写在框下面，不是点了没反应 */
     return fn(Object.assign(actionArgs(f), { v: vals[0], vals: vals }), el); },
   fieldEsc: function (d, el) { const f = fieldOf(el); if (!f) return false; if (f.dataset.cancel && actFn(f.dataset.cancel)) return actFn(f.dataset.cancel)(actionArgs(f), el); f.querySelectorAll('input.input').forEach(function (x) { x.value = ''; }); },
   /* 失焦：焦点还在同一个框里（点了框里的提交图标、换到框里另一个输入）不算离开 */

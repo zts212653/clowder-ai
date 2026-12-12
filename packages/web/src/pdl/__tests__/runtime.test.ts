@@ -10909,6 +10909,8 @@ describe('Agent Access detection readiness', () => {
         second,
       ]);
       expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      const summary = w.document.querySelector('[data-note="native-probe"] .toolbar .val');
+      expect(summary?.textContent).toContain('3');
       expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
@@ -13053,6 +13055,18 @@ describe('declared plugin ACP runtime picker', () => {
       await w.__settled();
       expect(w.eval('VM.memberNew().form.fromPlugin')).toBe('plugin:acme/agent');
       const handleInput = w.document.querySelector('#mc-aliases-in') as HTMLInputElement;
+      (w.document.querySelector('[data-act="fieldAddToggle"][data-field="mc-aliases-in"]') as HTMLButtonElement).click();
+      handleInput.value = 'first-alias';
+      handleInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+      w.eval('render(true)');
+      await w.__settled();
+      expect(handleInput.value).toBe('first-alias');
+      expect(w.document.activeElement).toBe(handleInput);
+      const enter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      handleInput.dispatchEvent(enter);
+      await w.__settled();
+      expect(enter.defaultPrevented).toBe(true);
+      expect(w.eval('VM.memberNew().form.d.aliases')).toContain('@first-alias');
       handleInput.value = 'declared-agent';
       const addHandle = w.document.querySelector('[data-for="mc-aliases"] [data-act="fieldGo"]') as HTMLButtonElement;
       addHandle.click();

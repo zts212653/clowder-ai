@@ -112,6 +112,7 @@ pdl:
                   right:
                     - type: frame
                       html: $.preview.html
+                      standalone: true
                       message: $.preview.message
                       title: t:guide.preview
                       tall: true
@@ -180,7 +181,7 @@ pdl:
                         - type: text
                           id: native-probe-live
                           variant: meta
-                          when: $.detecting
+                          when: $.initialScan
                           text: t:nativeSetup.detectingDetail
                       right:
                         - type: button
@@ -435,6 +436,9 @@ pdl:
                       label: t:runtime.model
                       value: $.modelInput
                       placeholder: $.modelPlaceholder
+                      input: nativeModelInput
+                      args:
+                        id: $.id
                       disabled: true
                       when: $.modelDisabled
                     - type: box
@@ -6879,7 +6883,7 @@ pdl:
       voice:
         type: section
         id: ms-voice
-        title: t:voice.title
+        title: t:memberForm.voiceSection
         keep: true
         blocks:
           - type: settings
@@ -19926,7 +19930,8 @@ pdl:
                     _: true
             - type: frame
               title: $.title
-              html: $.htmlPreview.document
+              src: $.htmlPreview.document
+              standalone: true
               tall: true
               when: $.htmlPreview.document
             - type: notice
@@ -22218,6 +22223,11 @@ pdl:
           actions:
             - type: slot
               slot: members.actions
+            - type: button
+              label: t:quickStart.showcase.welcome
+              act: nativeWelcome
+              when: $.showWelcome
+              disabled: $.enteringWelcome
         - type: section
           title: t:members.defaults
           note: "3"
