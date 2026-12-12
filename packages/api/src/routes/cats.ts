@@ -49,6 +49,7 @@ import {
   hasBuiltinGptProCanonicalMention,
   isBuiltinGptProIdentity,
   isDshLauncher,
+  MEMBER_CLIENT_IDS,
   normalizeCliEffortForProvider,
   projectBuiltinCloudIdentityProtection,
   type RosterEntry,
@@ -158,17 +159,7 @@ const cliSchema = z.object({
 });
 const catCarrierSchema = z.enum(CAT_CARRIERS);
 
-const clientSchema = z.enum([
-  'anthropic',
-  'openai',
-  'google',
-  'kimi',
-  'antigravity',
-  'opencode',
-  'catagent',
-  'a2a',
-  'acp',
-]);
+const clientSchema = z.enum(MEMBER_CLIENT_IDS);
 
 /** F161: ACP transport config schema — matches AcpVariantConfig from cat-config-loader. */
 const acpConfigSchema = z

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
+import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterEntry,
   type AgentAdapterOperation,
@@ -13,6 +14,8 @@ import {
   agentAdapterOptions,
   parseAgentAdapterQuota,
 } from '@clowder-ai/agent-contract';
+import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
+import { resolveMemberEnvironment } from '../../../../config/member-environment.js';
 import { uncachedCatalogGenerationPrefix } from '../../../../routes/runtime-catalog-probe.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
@@ -20,6 +23,7 @@ import type { PluginInstanceRecord, PluginPackageProvenance, PluginPackageRecord
 import type { AdapterCatalogIdentity, AgentAdapterAccountScope } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog } from '../agent-adapter-official-clients.js';
 import type { CallOptions, Ref, SelectedTransport } from './agent-adapter-access.js';
+import { readAgentDirectoryEnvironment } from './agent-file-resources.js';
 import { type AccountSlot, agentAdapterAccountContext } from './portable-agent-adapter-scope.js';
 import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
@@ -199,7 +203,7 @@ export function createAgentAdapterV2Discovery({
     },
     async catalog(
       ref: Ref,
-      target: { cwd: string; command?: string; model?: string; generation?: string },
+      target: { cwd: string; command?: string; model?: string; generation?: string; catId?: string },
       signal?: AbortSignal,
     ) {
       const current = await active(ref);
@@ -212,8 +216,31 @@ export function createAgentAdapterV2Discovery({
       if (!selection) return;
       const command = target.command ?? selection.catalogCommand;
       if (!command && !selection.catalogFromConfig && !selection.catalogSelfContained) return;
+      const params: Record<string, unknown> = target.model === undefined ? {} : { model: target.model };
+      if (target.catId && selection.catalogSelfContained && 'launchPlan' in current.entry) {
+        const member = catRegistry.tryGet(target.catId)?.config;
+        const acp =
+          member?.carrier === 'acp'
+            ? getRegisteredAcpConfig(target.catId, target.cwd, { persistMigrations: false })
+            : undefined;
+        // Only a verified, bound adapter can read its declared home. The browser supplies no path or args.
+        if (member && acp && (member.agentProvider ?? acp.agentProvider) === sessionImplementationKey(ref)) {
+          for (const { executable } of current.entry.launchPlan ?? []) {
+            if (executable.source !== 'packageNode') continue;
+            const key = executable.nativeInput?.registeredAcp?.homeEnvironment;
+            if (!key) continue;
+            const override = member.env?.[key];
+            const raw = override && resolveMemberEnvironment({ [key]: override })[key];
+            const home = raw && (await readAgentDirectoryEnvironment([key], () => raw, true))[key];
+            if (override && !home)
+              return { status: 'unavailable' as const, models: [], message: 'model_catalog_not_configured' };
+            params.registeredAcp = { ...(home && { home }), args: acp.startupArgs ?? [] };
+            break;
+          }
+        }
+      }
       return agentAdapterCatalog.parse(
-        await invoke(ref, 'catalog', target.model === undefined ? {} : { model: target.model }, {
+        await invoke(ref, 'catalog', params, {
           signal,
           lifetime: current.lifetime,
           transportFor: () => selection,

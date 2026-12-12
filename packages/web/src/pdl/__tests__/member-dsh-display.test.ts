@@ -621,6 +621,20 @@ it('list row names a plugin-hosted DSH member route instead of the raw tuple', a
   expect(plugin?.savedModel).toBe(DSH_STORED);
 });
 
+it('explains an empty profile without reporting a missing credential or clearing the saved model', async () => {
+  const { settle, view } = boot({
+    catalog: { status: 'unavailable', models: [], message: 'model_catalog_not_configured' },
+    route: 'member',
+    param: PLUGIN_DSH_ID,
+    runtimes: [NATIVE_DSH_RUNTIME, adapterRuntime(true)],
+  });
+  await settle();
+  await settle();
+  const detail = view() as { form: { dshSetupError: string; d: { model: string } } };
+  expect(detail.form.dshSetupError).toBe('composerPop.memberModel.notConfigured');
+  expect(detail.form.d.model).toBe(DSH_STORED);
+});
+
 it('detail page reads a plugin-hosted DSH member through its bound adapter', async () => {
   const { context, settle, requested } = boot({
     catalog: LIVE_DSH_CATALOG,
@@ -634,7 +648,7 @@ it('detail page reads a plugin-hosted DSH member through its bound adapter', asy
   expect(
     requested.some((body) => {
       const request = JSON.parse(body);
-      return request.ref === 'plugin:official.agent-dsh/dsh' && request.dshDesktop === undefined;
+      return request.ref === 'plugin:official.agent-dsh/dsh' && request.catId === PLUGIN_DSH_ID && request.dshDesktop === undefined;
     }),
   ).toBe(true);
   expect(requested.some((body) => JSON.parse(body).runtimeId === 'dsh')).toBe(false);

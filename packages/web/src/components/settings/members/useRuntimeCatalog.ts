@@ -64,7 +64,7 @@ export function useRuntimeCatalog(
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(plugin ? { ref: runtimeId } : { runtimeId, catId }),
+          ...(plugin ? { ref: runtimeId, catId: catId || undefined } : { runtimeId, catId }),
           accountRef: accountRef || undefined,
           model: requestedModel || undefined,
           customStartup,

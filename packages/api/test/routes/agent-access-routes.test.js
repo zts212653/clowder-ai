@@ -153,6 +153,7 @@ test('the bundled client directory reads without the legacy Worker and keeps the
       'a2a',
       'acp',
       'anthropic',
+      'codeagent',
       'google',
       'kimi',
       'openai',
@@ -443,6 +444,7 @@ function statefulAdapters(entries) {
           id: entry.contributionId,
           clientId: entry.clientId,
           carriers: [entry.carrier ?? 'cli'],
+          launchPlan: entry.launchPlan,
           operations: [],
         },
       ],
@@ -497,9 +499,22 @@ test('expected adapter states stay candidates while timeouts and probe errors de
       state: { status: 'ready', version: '1.2.3' },
     },
     {
+      pluginId: 'fixture.unreachable',
+      contributionId: 'unreachable',
+      clientId: 'anthropic',
+      launchPlan: [{ action: 'detect', executable: { source: 'path', command: 'example-agent' }, args: ['--version'] }],
+      state: { status: 'unavailable' },
+    },
+    {
       pluginId: 'fixture.missing',
       contributionId: 'missing',
       clientId: 'kimi',
+      launchPlan: [
+        {
+          action: 'detect',
+          executable: { source: 'packageNode', command: 'dist/helper.mjs', nativeInput: { command: 'fixture-cli' } },
+        },
+      ],
       state: { status: 'not-installed' },
     },
     {
@@ -524,11 +539,18 @@ test('expected adapter states stay candidates while timeouts and probe errors de
     expected.candidates.map(({ id, installed, readiness }) => [id, installed, readiness?.status]),
     [
       ['plugin:fixture.installed/installed', true, undefined],
-      ['plugin:fixture.missing/missing', false, undefined],
+      ['plugin:fixture.unreachable/unreachable', false, 'unknown'],
+      ['plugin:fixture.missing/missing', false, 'not_installed'],
       ['plugin:fixture.login/login', true, 'login_required'],
       ['plugin:fixture.setup/setup', true, undefined],
     ],
   );
+  const failed = expected.candidates.find(({ id }) => id === 'plugin:fixture.unreachable/unreachable');
+  assert.equal(failed.setupHint, 'example-agent --version');
+  assert.equal(failed.setupTarget, 'inline');
+  const missing = expected.candidates.find(({ id }) => id === 'plugin:fixture.missing/missing');
+  assert.equal(missing.setupHint, 'fixture-cli');
+  assert.equal(missing.setupTarget, 'inline');
   assert.equal(expected.candidates.find(({ id }) => id === 'plugin:fixture.setup/setup')?.requiresSetup, true);
 
   const degraded = statefulAdapters([
@@ -888,10 +910,13 @@ test('active bundled adapters bypass unrelated initial plugin startup', async (t
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'ready' });
   // A Desktop adapter that the Host cannot project stays a skip, not a false candidate.
-  assert.equal(
-    body.candidates.length,
-    bundled.bindings.filter(({ ref }) => ref !== dshDesktopAdapterRef).length,
-  );
+  assert.equal(body.candidates.length, bundled.authorities.size - 1);
+  const codeAgent = body.candidates.filter(({ clientId }) => clientId === 'codeagent');
+  assert.equal(codeAgent.length, 1);
+  assert.deepEqual(codeAgent[0].carrierRefs, {
+    app_server: 'plugin:official.agent-codeagent/codeagent',
+    cli: 'plugin:official.agent-codeagent/codeagent-cli',
+  });
   assert.ok(startingCalls > 0);
 });
 
@@ -1029,23 +1054,25 @@ test('probes run concurrently and one hung probe is reported as a bounded timeou
     ],
   };
   const started = performance.now();
-  const f = await fixture(t, {
-    list: async () => [fastBinding, slowBinding],
-    declaration: () => declaration,
-    describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
-    async detectWithBinding(target, { signal }) {
-      if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
-      // A hung adapter probe: only the per-probe deadline releases it.
-      await new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
-      return { status: 'ready', binding: slowBinding };
+  const f = await fixture(
+    t,
+    {
+      list: async () => [fastBinding, slowBinding],
+      declaration: () => declaration,
+      describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
+      async detectWithBinding(target, { signal }) {
+        if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
+        // A hung adapter probe: only the per-probe deadline releases it.
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        return { status: 'ready', binding: slowBinding };
+      },
     },
-  },
-  undefined,
-  undefined,
-  undefined,
-  { probeTimeoutMs: 200 },
+    undefined,
+    undefined,
+    undefined,
+    { probeTimeoutMs: 200 },
   );
   f.setSplitAuthority(fast.pluginId, { instance: fastInstance });
   f.setSplitAuthority(slow.pluginId, { instance: slowInstance });
@@ -1097,12 +1124,15 @@ test('an unavailable declared adapter is a truthful candidate, never a partial f
   });
   f.setSplitAuthority(target.pluginId, { instance });
   const result = (await f.request()).json();
+  assert.equal(result.candidates[0].readiness.status, 'unknown');
+  assert.ok(result.candidates[0].readiness.checkedAt > 0);
   assert.deepEqual(result.candidates, [
     {
       id: ref,
       label: 'Codex App Server',
       clientId: 'openai',
       memberCarriers: ['app_server'],
+      readiness: result.candidates[0].readiness,
       installed: false,
       models: [],
       defaultCarrier: 'app_server',

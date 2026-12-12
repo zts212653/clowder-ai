@@ -15,6 +15,8 @@ interface BundledAgentArchiveInput {
   readonly packageName: string;
   readonly version: string;
   readonly sha256: string;
+  readonly size: number;
+  readonly sri: string;
   readonly manifest: unknown;
   readonly adapterDeclaration: {
     readonly protocolVersion: number;
@@ -52,7 +54,7 @@ export const BUNDLED_AGENT_DEFINITIONS = agentInputs.map((input) => {
   return {
     catalogId: input.pluginId,
     manifest: result.manifest,
-    prebuilt: { sha256: input.sha256 },
+    prebuilt: { sha256: input.sha256, size: input.size, sri: input.sri },
     producer: input,
   };
 });

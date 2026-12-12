@@ -646,11 +646,11 @@ function sidebarThreadRouteChanged(event) {
 window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
 /* The engine scripts may already be in the document (server-rendered tags), so React can publish
-   data during its first render, before start() has read the theme document. Until boot completes
-   the engine has no layout tree; keep that publish for after start(), which reads the port itself. */
+   data before start() registers the port. Once registered, keep incoming data (including the
+   plugin inventory) current during boot, but wait for the layout tree before navigating or rendering. */
 let CHAT_STARTED = false;
 function chatUpdate(port) {
-  if (!CHAT_STARTED) return;
+  if (!chatPort) return;
   let streamOnly = false;
   if (port) {
     chatPort = port;
@@ -668,6 +668,7 @@ function chatUpdate(port) {
     if (sidebarChanged) navStale();
     streamOnly = !sidebarChanged && changed.length === 1 && changed[0] === 'chat' && streamTextAppend(previousMessages);
   }
+  if (!CHAT_STARTED) return;
   const changed = S.thread !== chatPort.threadId;
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();

@@ -60,12 +60,12 @@ it('opens the candidates when the input text (not just the arrow) is clicked', (
     disabled: false,
     readOnly: false,
     closest: (selector: string) =>
-      selector === '.combo > input' ? input : selector === '.combo' ? combo : null,
+      selector === '.combo > :is(input, textarea)' ? input : selector === '.combo' ? combo : null,
   };
   store['f-model'] = input;
   const target = {
     closest: (selector: string) =>
-      selector === '.combo > input' ? input : selector === '.combo' ? combo : null,
+      selector === '.combo > :is(input, textarea)' ? input : selector === '.combo' ? combo : null,
   };
   runInContext("COMBO['f-model'] = [{v:'m', label:'Model'}]", context);
   listeners.click({ target });

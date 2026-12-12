@@ -3,7 +3,7 @@ import childProcess from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { discoverDshRuntimes } from '../src/routes/native-dsh-discovery.js';
 import { discoverNativeRuntimes } from '../src/routes/native-runtimes.js';
@@ -95,7 +95,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       throw Error('discovery must not block the API event loop');
     });
     t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-      if (file === 'reg.exe') {
+      if (basename(file) === 'reg.exe') {
         const output = registryResponse([desktop], args);
         setImmediate(() => callback(null, output, ''));
         return;
@@ -162,7 +162,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     useWin32Platform(t);
     let running = true;
     t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-      if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
+      if (basename(file) === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
       callback(
         null,
         JSON.stringify({
@@ -200,7 +200,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     await t.test(`optional Desktop disambiguation failure preserves discovery: ${String(failure)}`, async (t) => {
       useWin32Platform(t);
       t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-        if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
+        if (basename(file) === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
         if (failure instanceof Error) return callback(failure, '', '');
         callback(null, failure, '');
       });

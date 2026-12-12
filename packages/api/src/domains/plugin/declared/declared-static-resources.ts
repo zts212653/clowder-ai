@@ -15,8 +15,8 @@ import { packageDirectoryName } from '../external-runtime/filesystem-package-loc
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { BuiltinPluginPackageMaterializer } from '../manager/package-assets/builtin-package-materializer.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
+import { resolveDeclaredPackage } from '../package-resolution/declared-package-resolution.js';
 import { activateDeclaredMcp, removeDeclaredMcp } from './declared-mcp-resources.js';
-import { resolveDeclaredPackage } from './declared-package-resolution.js';
 import { pluginResourceRoot } from './declared-resource-paths.js';
 import type { DeclaredMcpLaunch } from './native-mcp-launches.js';
 

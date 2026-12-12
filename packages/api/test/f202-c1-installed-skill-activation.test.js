@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -16,8 +16,10 @@ import {
 } from '../dist/domains/plugin/index.js';
 
 const roots = [];
+const runtimes = [];
 
 afterEach(async () => {
+  await Promise.all(runtimes.splice(0).map((runtime) => runtime.shutdown()));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -62,6 +64,7 @@ test('enabling a locally installed package registers its declared skill capabili
     messageStore: new MessageStore(),
     contract: { manifestContractRange: '0.1.0', validateManifest },
   });
+  runtimes.push(runtime);
   const composition = createPluginManagerRuntimeComposition({
     runtime,
     catalogProvider: { snapshot: async () => ({ entries: [], status: 'fresh', checkedAt: 1 }) },
@@ -114,6 +117,8 @@ test('enabling a locally installed package registers its declared skill capabili
     ],
   });
 
+  const mountedSkill = join(projectRoot, '.claude/skills/local-skill');
+  await lstat(mountedSkill);
   const beforeDisable = (await composition.manager.get(installed.pluginId)).plugin;
   await composition.manager.setEnabled(installed.pluginId, {
     enabled: false,
@@ -127,11 +132,12 @@ test('enabling a locally installed package registers its declared skill capabili
     false,
     'disabling the package must remove every persisted skill capability owned by the plugin',
   );
-  await assert.rejects(
-    access(activeSkillSource),
-    /ENOENT/,
-    'disabling the package must remove its copied skill source',
-  );
+  await assert.rejects(lstat(mountedSkill), { code: 'ENOENT' });
+  // Disable revokes publication but keeps the verified tree available for re-enable.
+  await access(join(activeSkillSource, 'local-skill/SKILL.md'));
+  const beforeUninstall = (await composition.manager.get(installed.pluginId)).plugin;
+  await composition.manager.uninstall(installed.pluginId, { expectedRevision: beforeUninstall.lifecycleRevision });
+  await assert.rejects(access(activeSkillSource), { code: 'ENOENT' });
 });
 
 test('a skill activation failure leaves no capability registered by the package', async () => {
@@ -176,6 +182,7 @@ test('a skill activation failure leaves no capability registered by the package'
     messageStore: new MessageStore(),
     contract: { manifestContractRange: '0.1.0', validateManifest },
   });
+  runtimes.push(runtime);
   const composition = createPluginManagerRuntimeComposition({
     runtime,
     catalogProvider: { snapshot: async () => ({ entries: [], status: 'fresh', checkedAt: 1 }) },

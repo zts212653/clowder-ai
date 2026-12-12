@@ -74,6 +74,11 @@ describe('F167 successor runtime wiring', () => {
     assert.match(queueWiring, /runOnce: async[\s\S]*await runRecoveryCycle\(\)/);
   });
 
+  it('stops periodic recovery before the Redis shutdown save can block new ticks', () => {
+    const beforeSave = block('shuttingDown = true;', 'await redisClient.bgsave()');
+    assert.ok(beforeSave.includes('taskRunnerV2.stop()'));
+  });
+
   it('keeps approved speech published and proves durable Queue custody before reporting delivery', () => {
     const deliveryWiring = block(
       'const deliverApprovedActionCarrier = async (',

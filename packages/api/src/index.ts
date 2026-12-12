@@ -7293,6 +7293,9 @@ async function initializeApi(
         // Audit log write failed, but continue with shutdown
       }
 
+      // Stop periodic recovery before a Windows snapshot can block new Redis requests.
+      taskRunnerV2.stop();
+
       // Trigger Redis BGSAVE to persist in-memory data before exit
       if (redisClient) {
         try {
@@ -7305,8 +7308,6 @@ async function initializeApi(
           app.log.error(`[api] Redis BGSAVE failed: ${String(err)}`);
         }
       }
-
-      taskRunnerV2.stop();
 
       // Stop event bus subscribers
       cloudConversations.stop();

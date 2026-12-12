@@ -156,7 +156,7 @@ import {
   selectedItems,
   wholeSelection,
 } from './message-selection';
-import { request, write } from './owner-api';
+import { recoverPluginIcon, request, write } from './owner-api';
 import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
@@ -2678,6 +2678,10 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
+    const onImageError = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) void recoverPluginIcon(event.target);
+    };
+    document.addEventListener('error', onImageError, true);
     void mountChat(port.current)
       .then(() => {
         if (!active) return;
@@ -2695,6 +2699,7 @@ function ChatBinding({
       });
     return () => {
       active = false;
+      document.removeEventListener('error', onImageError, true);
     };
   }, [onStartup]);
   const projectChanged = useCallback(

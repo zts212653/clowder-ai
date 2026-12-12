@@ -55,7 +55,9 @@ const API_ACCOUNT_ENV = [
 ];
 type CodexAccountEnvironment = Record<string, string | null> & { CODEX_HOME: string; CODEX_SQLITE_HOME: string };
 function conflict(key: string): never {
-  throw new Error(`codex_oauth_configuration_conflict:${key}`);
+  throw new Error(
+    `本机 Codex 配置与内置登录冲突。请在成员设置中选择独立 API 账号，或恢复官方登录配置后重新检测。codex_oauth_configuration_conflict:${key}`,
+  );
 }
 
 const API_OWNED_PROVIDER_FIELDS = new Set([

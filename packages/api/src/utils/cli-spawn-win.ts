@@ -174,7 +174,7 @@ export function extractBareName(command: string): string {
 }
 
 /**
- * Try to extract an entry script from a .cmd shim file by parsing its content.
+ * Extract the static target of a Windows command shim without invoking the wrapper.
  * Handles both relative (%~dp0, %dp0, %dp0%) and absolute (%APPDATA%, etc.) paths.
  * Prefers .js matches, falls back to extensionless entrypoints, then native .exe entrypoints.
  */
@@ -182,11 +182,20 @@ export function parseShimFile(cmdPath: string): string | null {
   if (!existsSync(cmdPath)) return null;
   const shimContent = readFileSync(cmdPath, 'utf-8');
   const shimDir = dirname(cmdPath);
+  if (/\.ps1$/i.test(cmdPath)) {
+    // npm emits a literal invocation relative to $basedir. Never evaluate arbitrary PowerShell.
+    const entry = shimContent.match(
+      /^\s*&\s+(?:"(?:\$basedir[\\/])?node(?:\$exe|\.exe)?"\s+)?"\$basedir[\\/](node_modules[\\/][^"$\r\n]+\.(?:[cm]?js|exe))"\s+\$args\s*$/im,
+    )?.[1];
+    if (!entry || entry.split(/[\\/]/).includes('..')) return null;
+    const target = join(shimDir, entry);
+    return existsSync(target) ? target : null;
+  }
 
   const candidates: string[] = [];
 
   // Relative paths: %~dp0\..., %dp0\..., %dp0%\...
-  for (const match of shimContent.matchAll(/%~?dp0%?\\([^"\r\n]+)/gi)) {
+  for (const match of shimContent.matchAll(/(?:%~dp0[\\/]?|%dp0%?[\\/])([^"\r\n]+)/gi)) {
     const raw = match[1].replace(/\\/g, '/').replace(/\s+%\*.*$/, '');
     candidates.push(join(shimDir, raw));
   }

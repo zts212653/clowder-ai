@@ -7,6 +7,7 @@ import {
   type CatVariant,
   type CliConfig,
   type ClientId,
+  MEMBER_CLIENT_IDS,
   type VoiceConfig,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
@@ -166,7 +167,7 @@ export const agentAccessReadinessSchema = z.discriminatedUnion('state', [
 
 export type AgentAccessReadiness = z.infer<typeof agentAccessReadinessSchema>;
 
-const clientIdSchema = z.enum(['anthropic', 'openai', 'google', 'kimi', 'antigravity', 'opencode', 'catagent', 'acp']);
+const clientIdSchema = z.enum(MEMBER_CLIENT_IDS);
 
 /** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiLaunchRequestSchema = z.object({
@@ -502,7 +503,7 @@ export const agentAccessNativeEventRequestSchema = z.discriminatedUnion('client'
 export type AgentAccessNativeEventRequest = z.infer<typeof agentAccessNativeEventRequestSchema>;
 
 export const agentAccessClientDirectorySchema = z.object({
-  clients: z.array(z.object({ id: clientIdSchema.or(z.literal('a2a')), label: z.string() })),
+  clients: z.array(z.object({ id: clientIdSchema, label: z.string() })),
   windowsPluginOnlyRouting: z.boolean().optional(),
 });
 export type AgentAccessClientDirectory = z.infer<typeof agentAccessClientDirectorySchema>;
@@ -545,8 +546,9 @@ export const agentAccessDetectionSchema = z.object({
     z.object({
       id: z.string(),
       label: z.string(),
-      clientId: clientIdSchema.or(z.literal('a2a')),
+      clientId: clientIdSchema,
       memberCarriers: z.array(z.enum(CAT_CARRIERS)).nonempty().optional(),
+      carrierRefs: z.record(z.enum(CAT_CARRIERS), z.string()).optional(),
       installed: z.boolean(),
       models: z.array(z.string()),
       command: z.string().optional(),

@@ -66,6 +66,7 @@ export async function openBundledAgentRuntime({
       },
     });
     await runtime.recoverAfterRestart();
+    await runtime.lifecycle.drainRestartRecovery();
     await prepared.activate();
     const { manager } = managerRuntime;
     const installed = await Promise.all(pluginIds.map((id) => manager.get(id)));

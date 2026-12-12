@@ -66,6 +66,8 @@ export function selectWindowsPathEntry(lines: readonly string[]): string | null 
   return (
     firstDirHits.find((line) => /\.cmd$/i.test(line)) ||
     firstDirHits.find((line) => /\.exe$/i.test(line)) ||
+    firstDirHits.find((line) => /\.bat$/i.test(line)) ||
+    firstDirHits.find((line) => /\.ps1$/i.test(line)) ||
     firstDirHits[0]
   );
 }
@@ -199,13 +201,13 @@ function isExecutableFile(path: string): boolean {
 }
 
 /** Match PATH directory precedence without starting a shell or which/where. */
-export function resolveCliPathEntry(command: string, { absoluteOnly = false } = {}): string | null {
+export function resolveCliPathEntry(command: string, { absoluteOnly = false, npmShim = false } = {}): string | null {
   const hasPath = isAbsolute(command) || /[\\/]/.test(command);
   const searchPath = process.env.PATH ?? process.env.Path ?? (IS_WINDOWS ? '' : '/usr/bin:/bin');
   const directories = hasPath ? [''] : searchPath.split(delimiter);
   const extensions =
     IS_WINDOWS && !/\.[^\\/]+$/.test(command)
-      ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
+      ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';'), ...(npmShim ? ['.ps1'] : [])]
       : [''];
   for (const directory of directories) {
     const path = directory.replace(/^"|"$/g, '');

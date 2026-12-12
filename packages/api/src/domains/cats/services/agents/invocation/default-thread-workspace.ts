@@ -36,7 +36,11 @@ export async function resolveDefaultThreadWorkspace(
   if (runtime) {
     try {
       if (isPathUnderRoots(workspace.path, [await realpath(runtime)])) {
-        return { ok: false, error: 'Default workspace must be outside the disposable runtime directory.' };
+        return {
+          ok: false,
+          error:
+            'Default workspace must be outside the disposable runtime directory. Set CAT_CAFE_WORKSPACE_ROOT to an existing folder outside CAT_CAFE_RUNTIME_ROOT.',
+        };
       }
     } catch {
       return { ok: false, error: 'Unable to validate the runtime boundary for the default workspace.' };

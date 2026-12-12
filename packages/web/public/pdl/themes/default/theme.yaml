@@ -291,13 +291,6 @@ pdl:
                   tone: warn
                   text: t:nativeSetup.noClients
                   when: $.noClients
-                  action:
-                    - type: button
-                      label: t:nativeSetup.openSettings
-                      act: nativeReadinessAction
-                      args:
-                        target: $.setupTarget
-                        pluginId: $.setupPluginId
                 - type: box
                   note: native-role-list
                   blocks:
@@ -421,6 +414,8 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
                       curValue: $.modelValue
                       placeholder: $.modelPlaceholder
@@ -434,6 +429,8 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
                       placeholder: $.modelPlaceholder
                       input: nativeModelInput
@@ -441,14 +438,6 @@ pdl:
                         id: $.id
                       disabled: true
                       when: $.modelDisabled
-                    - type: box
-                      variant: inline
-                      note: native-probe-live
-                      when: $.loading
-                      blocks:
-                        - type: text
-                          variant: meta
-                          text: t:nativeSetup.loadingModels
                     - type: select
                       id: $.fieldIds.effort
                       label: t:nativeSetup.effort
@@ -456,15 +445,28 @@ pdl:
                       from: $.effortOptions
                       change: nativePreference
                       disabled: $.effortDisabled
+                      when: "!$.effortManaged"
                       args:
                         k: effort
                         id: $.id
+                    - type: text
+                      variant: meta
+                      text: $.effortDisplay
+                      when: $.effortManaged
                     - type: button
                       label: t:nativeSetup.personality
                       act: nativeAdjust
                       args:
                         id: $.id
                       pressed: $.adjusting
+                - type: box
+                  variant: inline
+                  note: native-probe-live
+                  when: $.loading
+                  blocks:
+                    - type: text
+                      variant: meta
+                      text: t:nativeSetup.loadingModels
                 - type: box
                   variant: inline
                   note: native-role-extras
@@ -528,6 +530,10 @@ pdl:
                         args:
                           - $.capabilities.defaultEffortLabel
                       when: $.capabilities.defaultEffortLabel
+                    - type: text
+                      variant: meta
+                      text: $.effortHint
+                      when: $.effortHint
                 - type: box
                   variant: expand
                   note: native-role-personality
@@ -29904,9 +29910,13 @@ pdl:
                   - $.setup.completed
                   - $.setup.total
             - type: notice
+              when: $.setup.notice
+              tone: info
+              text: $.setup.notice
+            - type: notice
               when: $.setup.needsRetry
               tone: warn
-              text: t:pluginInitialSetup.failed
+              text: $.setup.failureText
               action:
                 - type: button
                   sm: true

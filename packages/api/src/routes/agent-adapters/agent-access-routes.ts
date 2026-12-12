@@ -219,8 +219,12 @@ function aggregateCandidateGroups(
     const preferred = [...rows].sort((left, right) => candidateRank(left) - candidateRank(right))[0];
     const carriers = [...new Set(rows.flatMap((row) => row.memberCarriers ?? []))];
     const supported = [...new Set(rows.flatMap((row) => row.supportedCarriers ?? []))];
+    const carrierRefs = Object.fromEntries(
+      rows.flatMap((row) => (row.memberCarriers ?? []).map((carrier) => [carrier, row.id])),
+    );
     return {
       ...preferred,
+      carrierRefs,
       ...(carriers.length === 0 ? {} : { memberCarriers: carriers as NonNullable<CandidateRow['memberCarriers']> }),
       ...(supported.length === 0
         ? {}
@@ -397,13 +401,26 @@ export function registerAgentAccessRoutes(
     const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
     const carriers = 'carriers' in entry ? entry.carriers : undefined;
     const hasAcp = !carriers || carriers.includes('acp');
+    const plan = 'launchPlan' in entry ? entry.launchPlan?.find(({ action }) => action === 'detect') : undefined;
+    const detection = plan?.executable;
+    const command = detection?.source === 'path'
+      ? detection.command
+      : detection?.source === 'packageNode' ? detection.nativeInput?.command : undefined;
+    // Display only public command names and a literal version check, never helper paths or arbitrary arguments.
+    const versionCheck = detection?.source === 'path' && plan?.args?.length === 1 && plan.args[0] === '--version';
+    const probeCommand = command && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(command)
+      ? command + (versionCheck ? ' --version' : '')
+      : undefined;
+    const readinessStatus = status === 'not-installed' && probeCommand ? 'not_installed'
+      : status === 'unavailable' ? 'unknown'
+      : status === 'login-required' ? 'login_required'
+      : undefined;
     const row: CandidateRow = {
       id: listed.ref,
       label: probe.row.label,
       clientId: client.success ? client.data : ('acp' as const),
       ...(carriers ? { memberCarriers: carriers } : {}),
-      // 'unavailable'/'not-installed' are observations, not probe failures: keep the
-      // candidate so the UI can say "not installed" rather than "detection failed".
+      // Only an explicit not-installed result is evidence that a client is absent.
       installed: status === 'ready' || status === 'login-required',
       models: [],
       ...metadata,
@@ -412,9 +429,10 @@ export function registerAgentAccessRoutes(
       ...(metadata.defaultCarrier === undefined && carriers?.[0] ? { defaultCarrier: carriers[0] } : {}),
       ...(metadata.supportedCarriers === undefined && carriers ? { supportedCarriers: carriers } : {}),
       ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-      ...(status === 'login-required'
-        ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
+      ...(probeCommand && (status === 'not-installed' || status === 'unavailable')
+        ? { setupTarget: 'inline' as const, setupHint: probeCommand }
         : {}),
+      ...(readinessStatus ? { readiness: { status: readinessStatus, checkedAt: Date.now() } } : {}),
     };
     return {
       kind: 'candidate',

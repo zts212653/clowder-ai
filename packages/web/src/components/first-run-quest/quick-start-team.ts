@@ -8,6 +8,8 @@ export type QuickStartServiceTier = 'standard' | 'fast';
 
 export interface QuickStartRuntime extends RuntimeChoice {
   requiresSetup?: boolean;
+  setupTarget?: 'inline' | 'accounts' | 'plugin';
+  setupHint?: string;
   requiresExplicitModel?: boolean;
   configurationMode?: 'native' | 'custom';
   /** Adapter-declared carrier, preferred over the order of any carrier array. */
@@ -103,11 +105,14 @@ export function buildQuickStartTeam(
   const detectedRuntimes = candidates
     .filter((runtime) => runtime.onboardingEligible !== false)
     .map((runtime): QuickStartRuntime => {
+      // A local login cannot satisfy a request to configure a separate account.
+      const needsAccount = runtime.requiresSetup && runtime.setupTarget === 'accounts';
       const accounts = providers
         .filter(
           (profile) =>
             profile.clientId === runtime.clientId &&
             !profile.syntheticNative &&
+            (!needsAccount || (!profile.builtin && !profile.nativeLogin)) &&
             (profile.authType !== 'api_key' || profile.hasApiKey),
         )
         .map((profile) => ({
@@ -130,7 +135,11 @@ export function buildQuickStartTeam(
         ...runtime,
         accounts,
         nativeReady,
-        selectable: nativeReady || (runtime.installed && !runtime.requiresSetup && accounts.length > 0),
+        selectable:
+          nativeReady ||
+          (runtime.installed &&
+            (!runtime.requiresSetup || runtime.setupTarget === 'accounts') &&
+            accounts.length > 0),
       };
     });
   // Re-detection can return the same usable clients in a different order. Role slots take their
@@ -284,6 +293,6 @@ export function buildQuickStartTeam(
     roleSlots: plans.map(({ slot }) => slot),
     detectedRuntimes,
     occupiedAliases,
-    singleClientReuseMode: ready.length > 0 && ready.length < 3,
+    singleClientReuseMode: ready.length === 1,
   };
 }

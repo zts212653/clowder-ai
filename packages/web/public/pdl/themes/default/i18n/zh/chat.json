@@ -1156,6 +1156,7 @@
   },
   "composerPop": {
     "memberModel": {
+      "notConfigured": "当前配置没有可用模型。请检查成员使用的配置文件及提供方的模型列表，再刷新。",
       "loading": "正在读取模型",
       "unreported": "模型由工具选择 · 暂未报告",
       "unavailable": "模型目录读取失败"

@@ -1,4 +1,4 @@
-import { cp, lstat, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, readdir, readFile, readlink, realpath, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DEFAULT_MOUNT_RULES, type MountRules, STANDARD_MOUNT_POINT_IDS } from '@cat-cafe/shared';
 import { pathsEqual } from './project-path.js';
@@ -48,12 +48,30 @@ export async function isManagedSkillCopy(path: string, expectedTarget: string): 
   return pathsEqual(realSource, realExpected);
 }
 
+// Windows can expose a junction as a directory to lstat and reject readlink with EINVAL.
+// Its parent still reports a link. Never treat that entry as a recursive copy.
+async function isWindowsJunction(path: string): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  const entries = await readdir(dirname(path), { withFileTypes: true });
+  return entries.some((entry) => entry.isSymbolicLink() && pathsEqual(entry.name, basename(path)));
+}
+
+export async function isManagedSkillDirectory(path: string, expectedTarget: string): Promise<boolean> {
+  if (!(await isWindowsJunction(path))) return isManagedSkillCopy(path, expectedTarget);
+  const [target, expected] = await Promise.all([
+    realpath(path).catch(() => undefined),
+    realpath(expectedTarget).catch(() => undefined),
+  ]);
+  return !!target && !!expected && pathsEqual(target, expected);
+}
+
 /** Remove a managed mount whether it is a link or our copied directory. */
 export async function removeManagedSkillMount(path: string): Promise<void> {
   const info = await lstat(path).catch(() => undefined);
   if (!info) return;
-  if (info.isDirectory() && !info.isSymbolicLink()) await rm(path, { recursive: true, force: true });
-  else await rm(path);
+  if (!info.isDirectory() || info.isSymbolicLink()) return rm(path);
+  if (await isWindowsJunction(path)) return rmdir(path);
+  await rm(path, { recursive: true, force: true });
 }
 
 export function buildMountPointDirCandidates(
@@ -225,11 +243,7 @@ export function symlinkTargetFor(linkPath: string, sourcePath: string): string {
  * `ERR_ACCESS_DENIED`/`EPERM`. Neither denial may strand a declared skill: a recursive copy is
  * published instead, carrying a marker so reconciliation and removal still treat it as managed.
  */
-export async function createSkillSymlink(
-  target: string,
-  path: string,
-  link: typeof symlink = symlink,
-): Promise<void> {
+export async function createSkillSymlink(target: string, path: string, link: typeof symlink = symlink): Promise<void> {
   try {
     await link(target, path);
     return;
@@ -252,11 +266,11 @@ export async function createSkillSymlink(
   const source = isAbsolute(target) ? target : resolve(dirname(path), target);
   const realSource = await realpath(source).catch(() => source);
   await cp(realSource, path, { recursive: true, force: true });
-  await writeFile(
-    join(path, MANAGED_SKILL_COPY_MARKER),
-    `${JSON.stringify({ version: 1, source: realSource })}\n`,
-    { encoding: 'utf8', flag: 'wx', mode: 0o600 },
-  );
+  await writeFile(join(path, MANAGED_SKILL_COPY_MARKER), `${JSON.stringify({ version: 1, source: realSource })}\n`, {
+    encoding: 'utf8',
+    flag: 'wx',
+    mode: 0o600,
+  });
 }
 
 /**
@@ -278,7 +292,7 @@ export async function ensureSharedSkillRefsMount(
   try {
     const status = await lstat(aliasPath);
     if (!status.isSymbolicLink()) {
-      return status.isDirectory() && (await isManagedSkillCopy(aliasPath, sharedRefsSource))
+      return status.isDirectory() && (await isManagedSkillDirectory(aliasPath, sharedRefsSource))
         ? 'existing'
         : 'conflict';
     }
@@ -307,7 +321,7 @@ export async function removeSharedSkillRefsMount(skillsDir: string, skillsSource
     const expectedTarget = join(skillsSource, 'refs');
     const aliasStatus = await lstat(aliasPath);
     if (!aliasStatus.isSymbolicLink()) {
-      if (!aliasStatus.isDirectory() || !(await isManagedSkillCopy(aliasPath, expectedTarget))) return false;
+      if (!aliasStatus.isDirectory() || !(await isManagedSkillDirectory(aliasPath, expectedTarget))) return false;
       await removeManagedSkillMount(aliasPath);
       return true;
     }
@@ -387,8 +401,7 @@ export async function inspectSkillSymlink(
     const info = await lstat(linkPath);
     isLink = info.isSymbolicLink();
     if (!isLink) {
-      // A permission-denied link publication is a managed copy; treat it as a live mount.
-      if (info.isDirectory() && (await isManagedSkillCopy(linkPath, expectedTarget))) return { state: 'correct' };
+      if (info.isDirectory() && (await isManagedSkillDirectory(linkPath, expectedTarget))) return { state: 'correct' };
       return { state: 'incorrect' };
     }
     dest = await readlink(linkPath);

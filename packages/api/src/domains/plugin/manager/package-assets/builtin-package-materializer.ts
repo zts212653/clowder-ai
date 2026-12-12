@@ -5,11 +5,8 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { packageDirectoryName } from '../../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../../external-runtime/package-staging.js';
 import { stageVerifiedPackageArchive } from '../../external-runtime/package-staging.js';
-import {
-  packageArchiveIdentity,
-  RetainedPackageStageCache,
-} from '../../external-runtime/retained-package-stage.js';
 import type { PluginDependencyClosure, PluginPackageProvenance } from '../../host-inventory/types.js';
+import { packageArchiveIdentity, RetainedPackageStageCache } from '../../package-resolution/retained-package-stage.js';
 import { resolveNpmInvocation } from '../npm-invocation.js';
 
 import type {
@@ -350,9 +347,7 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
     readonly retain?: boolean;
   }): Promise<MaterializedBuiltinPluginPackage> {
     if (!input.retain) return this.#materialize(input);
-    const archiveIdentity = await packageArchiveIdentity(this.packagesRoot, input.packageDigest).catch(
-      () => undefined,
-    );
+    const archiveIdentity = await packageArchiveIdentity(this.packagesRoot, input.packageDigest).catch(() => undefined);
     // Missing/replaced archive: let the normal materialization path produce its canonical error.
     if (archiveIdentity === undefined) return this.#materialize(input);
     const key = JSON.stringify([

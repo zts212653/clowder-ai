@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
+import type { DeclaredStaticResourceHost } from '../declared/declared-static-resources.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from '../external-runtime/types.js';
-import type { DeclaredStaticResourceHost } from './declared-static-resources.js';
 
 export interface ResolvedDeclaredPackage extends VerifiedPluginPackage {
   readonly dependencyRoot?: string;
@@ -30,9 +30,7 @@ export async function resolveDeclaredPackage(
           packageDigest: admission.packageRecord.packageDigest,
           packageName,
           sourceKind: provenance.kind,
-          ...(provenance.dependencyClosure === undefined
-            ? {}
-            : { dependencyClosure: provenance.dependencyClosure }),
+          ...(provenance.dependencyClosure === undefined ? {} : { dependencyClosure: provenance.dependencyClosure }),
           retain: true,
         })
       : await host.packages.resolveInstalledPackage(

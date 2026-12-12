@@ -484,6 +484,34 @@ test('native profiles normalize the data root and reject linked profile director
   await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
 });
 
+test('Windows adapter discovery resolves static npm and batch targets without running a shell', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const bin = await realpath(await mkdtemp(join(tmpdir(), 'adapter shims ')));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const previous = process.env.PATH;
+  process.env.PATH = [bin, dirname(process.execPath), previous].join(delimiter);
+  t.after(() => { process.env.PATH = previous; });
+  const script = join(bin, 'node_modules', 'example', 'cli.mjs');
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(script, '');
+  const npmShim = '& "$basedir/node$exe" "$basedir/node_modules/example/cli.mjs" $args';
+  await writeFile(join(bin, 'fixture-batch.bat'), '@node "%~dp0node_modules\\example\\cli.mjs" %*');
+  await writeFile(join(bin, 'fixture-ps'), '#!/bin/sh');
+  await writeFile(join(bin, 'fixture-ps.ps1'), npmShim);
+  await writeFile(join(bin, 'fixture-pair.ps1'), npmShim);
+  await writeFile(join(bin, 'fixture-pair.cmd'), '@node "%dp0%\\node_modules\\example\\cli.mjs" %*');
+  for (const command of ['fixture-batch', 'fixture-ps', 'fixture-pair']) {
+    const selected = await verifyPlanExecutable({ source: 'path', command });
+    assert.equal(selected?.script?.path, script, command);
+    assert.equal(selected?.executable.path, await realpath(process.execPath));
+    if (command === 'fixture-pair') assert.match(selected.declared.path, /\.cmd$/i);
+  }
+  const unknown = join(bin, 'other.ps1');
+  await writeFile(unknown, 'Write-Output "not a launcher"');
+  await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown));
+});
+
 test('external PATH executables pin through an administrator symlink while package scripts stay symlink-strict', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-symlink-executable-')));
   t.after(() => rm(root, { recursive: true, force: true }));

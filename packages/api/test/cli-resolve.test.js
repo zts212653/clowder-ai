@@ -21,7 +21,7 @@ test('formatCliNotFoundError returns install hint for known CLI', () => {
 });
 
 test('formatCliNotFoundError returns native installer hint for agy', () => {
-  const msg = formatCliNotFoundError('agy');
+  const msg = formatCliNotFoundError('agy', 'linux');
   assert.match(msg, /agy CLI 未找到/);
   assert.match(msg, /https:\/\/antigravity\.google\/cli\/install\.sh/);
 });
@@ -102,7 +102,7 @@ test(
       invalidateCliCommand(cmdName);
 
       const result = resolveCliCommand(cmdName);
-      assert.equal(result, exePath, 'Windows resolver must prefer the native .exe over extensionless PATH hits');
+      assert.equal(result?.toLowerCase(), exePath.toLowerCase(), 'Windows resolver must prefer the native .exe over extensionless PATH hits');
     } finally {
       invalidateCliCommand(cmdName);
       if (originalPath === undefined) delete process.env.PATH;
@@ -193,7 +193,7 @@ test(
       process.env.APPDATA = join(tempRoot, 'roaming');
       process.env.LOCALAPPDATA = join(tempRoot, 'local');
       invalidateCliCommand('agy');
-      const result = resolveCliCommand('agy');
+      const result = resolveCliCommand('agy', { skipPathProbe: true });
       assert.equal(result, fakeAgy, 'should find official Windows AGY native binary path');
     } finally {
       invalidateCliCommand('agy');

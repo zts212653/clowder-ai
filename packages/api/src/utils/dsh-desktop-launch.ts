@@ -214,27 +214,12 @@ const DESKTOP_UNINSTALL_KEYS = [
 function queryRegistry(args: readonly string[], timeout = 3_000) {
   return new Promise<string>((resolve) => {
     execFile(
-      'reg.exe',
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'),
       [...args],
       { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 256 * 1024 },
       (_error, stdout) => resolve(typeof stdout === 'string' ? stdout : ''),
     );
   });
-}
-
-function exactDisplayNameKeys(stdout: string) {
-  const keys = new Set<string>();
-  let current: string | undefined;
-  for (const line of stdout.split(/\r?\n/)) {
-    if (/^HKEY_[^\r\n]+$/i.test(line)) {
-      current = line.trim();
-      continue;
-    }
-    if (!current) continue;
-    const match = /^\s+DisplayName\s+REG_\w+\s+(.+?)\s*$/i.exec(line);
-    if (match?.[1] === 'DeepSeek Harness') keys.add(current);
-  }
-  return [...keys];
 }
 
 /**
@@ -246,9 +231,9 @@ function exactDisplayNameKeys(stdout: string) {
  */
 async function readDesktopUninstallRoots(): Promise<string[]> {
   const searches = await Promise.all(
-    DESKTOP_UNINSTALL_KEYS.map((key) => queryRegistry(['query', key, '/s', '/f', 'DeepSeek Harness', '/d'])),
+    DESKTOP_UNINSTALL_KEYS.map((key) => queryRegistry(['query', key, '/s', '/f', 'DeepSeek Harness', '/d', '/e'])),
   );
-  const keys = [...new Set(searches.flatMap(exactDisplayNameKeys))];
+  const keys = [...new Set(searches.flatMap(parseDshDesktopRegistryKeys))];
   const roots = await Promise.all(keys.map((key) => readRegistryInstallLocation(key)));
   return [...new Set(roots.filter((root): root is string => typeof root === 'string' && root.trim() !== ''))];
 }

@@ -50,6 +50,7 @@ const adapterRef = z
 const modelRequest = z
   .object({
     ref: adapterRef,
+    catId: z.string().min(1).max(160).optional(),
     model: z.string().max(512).optional(),
     accountRef: z.string().max(160).optional(),
     customStartup: z.boolean().optional(),
@@ -75,7 +76,7 @@ export function registerAgentClientLibraryRoutes(
     if ('error' in access) return pluginAccessError(reply, access);
     const parsed = modelRequest.safeParse(request.body);
     if (!parsed.success || !parsed.data.ref) return reply.code(400).send({ error: '插件模型查询参数无效' });
-    const { ref, model, accountRef, refresh } = parsed.data;
+    const { ref, model, accountRef, refresh, catId } = parsed.data;
     const snapshot = await input.inventory.snapshot();
     const instance = snapshot.instances.find(
       (item) => item.pluginId === ref.pluginId && item.lifecycleState === 'installed',
@@ -137,7 +138,7 @@ export function registerAgentClientLibraryRoutes(
             // the already-usable options result.
             if (!accountRef && value.models.length <= 1 && adapter.operations.includes('catalog')) {
               try {
-                const catalog = await adapters.catalog(ref, { cwd: root, model });
+                const catalog = await adapters.catalog(ref, { cwd: root, model, ...(catId && { catId }) });
                 if (catalog && catalog.status !== 'unavailable' && catalog.models.length > value.models.length) {
                   const sameDefault = !catalog.defaultModel || catalog.defaultModel === configuredModel;
                   return {
@@ -171,7 +172,7 @@ export function registerAgentClientLibraryRoutes(
           }
         }
         if (!accountRef && adapter.operations.includes('catalog')) {
-          const catalog = await adapters.catalog(ref, { cwd: root, model });
+          const catalog = await adapters.catalog(ref, { cwd: root, model, ...(catId && { catId }) });
           if (catalog) return catalog;
         }
         return { status: 'unavailable', models: [], message: 'options_unavailable' };

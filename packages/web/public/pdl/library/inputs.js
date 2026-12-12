@@ -69,7 +69,7 @@ A.comboOpen = function (d, el) {
 };
 /* 点输入框文本区也弹出候选（不用先找准框尾的小箭头）；输入、筛选、自定义值照旧走原来的事件 */
 document.addEventListener('click', function (e) {
-  const input = e.target.closest && e.target.closest('.combo > input');
+  const input = e.target.closest && e.target.closest('.combo > :is(input, textarea)');
   if (!input || !COMBO[input.id] || input.disabled || input.readOnly) return;
   if (S.menu && S.menu.sel === input.id) return;
   A.comboOpen({ for: input.id }, input);

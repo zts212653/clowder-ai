@@ -33,6 +33,7 @@ function bindMembers() {
       const state = ref
         ? catalogReadState({
             ref,
+            catId: cat.id,
             accountRef: form.accountRef || undefined,
             model: form.defaultModel || undefined,
             customStartup: !!form.cliConfigArgs.length,
@@ -48,7 +49,7 @@ function bindMembers() {
           : 'unreported';
       const label = modelCaption(
         preferences.model,
-        preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + modelStatus),
+        preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + (preferences.catalog?.message === 'model_catalog_not_configured' ? 'notConfigured' : modelStatus)),
         preferences.effortLabel || preferences.effort,
       );
       if (pop.kind === 'mention') return { ...member, meta: [breed, label] };
@@ -768,11 +769,17 @@ function bindMembers() {
       desktop && (desktop.acp?.agentProvider || (desktop.id.startsWith('plugin:') ? desktop.id : ''));
     const request = desktop
       ? desktopRef
-        ? { ref: desktopRef, accountRef: f.accountRef || undefined, model: catalogModels.get(f) || undefined, refresh: false }
+        ? {
+            ref: desktopRef,
+            catId: id || undefined,
+            accountRef: f.accountRef || undefined,
+            model: catalogModels.get(f) || undefined,
+            refresh: false,
+          }
         : { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
           f.acpAgentProvider
-            ? { ref: f.acpAgentProvider }
+            ? { ref: f.acpAgentProvider, catId: id || undefined }
             : { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
           {
             accountRef: f.accountRef || undefined,
@@ -876,11 +883,12 @@ function bindMembers() {
         effortLabel: f.cliEffort || undefined,
         effortSource: f.cliEffort ? 'member' : undefined,
       };
-    const selected = catalog.models.find(function (m) {
-      return m.value === f.defaultModel;
-    });
-    const selectedEffort = catalog.selectedEffort !== undefined && catalog.selectedModel === f.defaultModel;
-    const efforts = catalog.effortOptions || (selected && selected.efforts);
+    const model = f.defaultModel || catalog.defaultModel;
+    const selected = catalog.models.find((m) => m.value === model);
+    const selectedEffort = catalog.selectedEffort !== undefined && catalog.selectedModel === model;
+    const catalogModel = catalog.selectedModel || catalog.defaultModel;
+    const choices = selected?.efforts ?? (!catalogModel || catalogModel === model ? catalog.effortOptions : undefined);
+    const efforts = choices?.length ? choices : undefined;
     const effortOption =
       efforts &&
       efforts.find(function (e) {
@@ -1289,9 +1297,11 @@ function bindMembers() {
       // `d.model` stays the exact value a save writes; this is what the control shows the person.
       modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
       dshSetupError:
-        catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
-          ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
-          : '',
+        catalogState?.value?.message === 'model_catalog_not_configured'
+          ? tc('composerPop.memberModel.notConfigured')
+          : catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
+            ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
+            : '',
       identityProtection: cat && cat.identityProtection,
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',
@@ -2259,8 +2269,10 @@ function bindMembers() {
         capability && typeof capability === 'object' ? capability[runtime.defaultCarrier] : capability;
       return runtime.readyForQuickStart === false || defaultSupport === false ? 'needsConfig' : 'ready';
     }
-    if (runtime.readiness?.status === 'login_required') return 'loginRequired';
-    if (runtime.readiness?.status === 'error') return 'partialFailure';
+    if (runtime.readiness?.status === 'not_installed') return 'unavailable';
+    if (runtime.readiness?.status === 'login_required' && runtime.installed !== false) return 'loginRequired';
+    if (runtime.readiness?.status === 'error' || (runtime.readiness?.status === 'unknown' && !runtime.installed))
+      return 'partialFailure';
     if (runtime.discoveryStatus === 'adapter_missing') return 'unsupported';
     if (runtime.installed === false) return 'unavailable';
     return 'needsConfig';
@@ -2273,7 +2285,7 @@ function bindMembers() {
   function nativeModelCacheKey(runtime, form, changes) {
     const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
     const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
-    return [runtime?.id || '', carrier || '', account || ''].join('\u0001');
+    return [runtime?.id || '', carrier || '', account || '', form.defaultModel || ''].join('\u0001');
   }
   async function nativeRuntimePreferences(row, runtime, changes = {}, force = false) {
     // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
@@ -2315,9 +2327,10 @@ function bindMembers() {
     if (data.refresh !== false) nativeModelCache.clear();
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
+    const retrying = data.startupRetry && previous;
     const setup = (S.nativeSetup = {
       route: S.route,
-      retryCount: data.startupRetry ? previous.retryCount + 1 : 0,
+      retryCount: retrying ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
       firstRun: previous?.firstRun ?? nativeFirstRun(),
@@ -2368,7 +2381,7 @@ function bindMembers() {
           }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
-            if (old?.created) return old;
+            if (old?.created || old?.slot.creationForm) return old;
             // A re-detect must never wash an already-chosen local client into the host's fallback
             // (often a remote, unconfigured adapter): keep the row's runtime while it still exists in
             // the snapshot, and never pick a non-selectable runtime when a usable client is available.
@@ -2432,7 +2445,7 @@ function bindMembers() {
             setup.rows.filter(
               (row) =>
                 !refreshedIds.has(row.slot.id) &&
-                (row.created ||
+                (row.created || row.slot.creationForm ||
                   (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
             ),
           );
@@ -2467,6 +2480,7 @@ function bindMembers() {
           // keep the usable rows when only individual probes timed out.
           const waitingForBundled = setup.readiness?.state === 'starting' && (setup.firstRun || !partialFailures.length);
           const retryableProbe =
+            waitingForBundled ||
             setup.readiness?.action === 'retry' ||
             (!!setup.readiness && setup.readiness.state !== 'ready') ||
             incompleteProbe;
@@ -2500,35 +2514,43 @@ function bindMembers() {
     // Where "configure this client" can actually go, from generic contract fields only (never a named
     // plugin/vendor). `inline` means there is no page to send the user to: the row itself carries the
     // model picker / login command, so we show guidance instead of a dead-end button.
-    function nativeSetupDestination(runtime) {
+    function nativeSetupDestination(runtime, state) {
       const pluginId =
         runtime.pluginId ||
         (typeof runtime.id === 'string' && runtime.id.startsWith('plugin:')
           ? runtime.id.slice('plugin:'.length).split('/')[0]
           : '');
-      const loginCommand = runtime.readiness?.loginCommand || '';
-      const detail = pluginId && placementData && placementData().pluginDetails?.[pluginId];
-      const pluginHasForm = !!detail && Array.isArray(detail.configFields) && detail.configFields.length > 0;
-      const accountBound =
-        !!runtime.clientId && !!meta?.accounts?.some((account) => account.clientId === runtime.clientId);
-      if (loginCommand) return { target: 'inline', pluginId };
-      if (pluginHasForm) return { target: 'plugin', pluginId };
-      if (accountBound) return { target: 'accounts', pluginId };
-      // A plugin whose detail is already loaded and declares no form must not send the user to an
-      // empty page; otherwise offer the precise plugin (or the plugin list when we have no ref).
-      if (pluginId && detail) return { target: 'inline', pluginId };
-      return { target: pluginId ? 'plugin' : 'pluginList', pluginId };
+      if (state === 'ready' || state === 'unavailable' || state === 'partialFailure' || runtime.readiness?.loginCommand)
+        return { target: 'inline', pluginId };
+      if (runtime.setupTarget === 'accounts' || runtime.setupTarget === 'inline')
+        return { target: runtime.setupTarget, pluginId };
+      const detail = pluginId && placementData().pluginDetails?.[pluginId];
+      if (runtime.setupTarget === 'plugin' || detail?.configFields?.length)
+        return { target: pluginId ? 'plugin' : 'pluginList', pluginId };
+      if (runtime.clientId && meta?.accounts?.some((account) => account.clientId === runtime.clientId))
+        return { target: 'accounts', pluginId };
+      return { target: 'inline', pluginId };
     }
     const detectedRuntimes = g.detectedRuntimes.map(function (runtime) {
       const state = nativeRuntimeState(runtime);
-      const destination = nativeSetupDestination(runtime);
+      const destination = nativeSetupDestination(runtime, state);
+      const loginCommand = state === 'loginRequired' ? runtime.readiness?.loginCommand : undefined;
+      let setupHint = state === 'ready' ? '' : runtime.setupHint;
+      if (state === 'unavailable') {
+        const command = runtime.readiness?.status === 'not_installed' && runtime.setupHint;
+        setupHint = tc('nativeSetup.missingCommand', command || runtime.label);
+      } else if (state === 'partialFailure') {
+        setupHint = tc('nativeSetup.probeFailed', runtime.setupHint || runtime.label);
+      } else if (state === 'needsConfig' && !setupHint && destination.target === 'inline') {
+        setupHint = tc('nativeSetup.inlineSetupHint');
+      }
       return {
         id: runtime.id,
         label: runtime.label,
         state,
         selectable: runtime.selectable,
         statusLabel: tc('nativeSetup.' + state),
-        loginCommand: runtime.readiness?.loginCommand,
+        loginCommand,
         setupTarget: destination.target,
         pluginId: destination.pluginId,
         setupLabel:
@@ -2537,14 +2559,9 @@ function bindMembers() {
             : destination.target === 'plugin' || destination.target === 'pluginList'
               ? tc('nativeSetup.openSettings')
               : '',
-        setupHint:
-          runtime.setupHint ||
-          (destination.target === 'inline' && !runtime.readiness?.loginCommand && state !== 'ready'
-            ? tc('nativeSetup.inlineSetupHint')
-            : ''),
+        setupHint,
       };
     });
-    const setupNotice = detectedRuntimes.find((runtime) => runtime.setupTarget !== 'inline');
     const runtimeOptions = [
       { v: '', label: tc('nativeSetup.chooseClient'), why: tc('nativeSetup.chooseClient') },
     ].concat(
@@ -2608,16 +2625,18 @@ function bindMembers() {
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
+      // An empty value means inheritance, never a selectable reasoning level by itself.
+      const levels = caps?.effortOptions?.filter(({ value }) => value.trim()) || [];
+      const effortManaged = !levels.length;
       const followEffort = caps?.defaultEffortLabel
         ? tc('nativeSetup.followNativeEffort', caps.defaultEffortLabel)
-        : follow;
+        : effortManaged ? tc('nativeSetup.managedEffort') : follow;
+      const effortHint =
+        !row.loading && caps && effortManaged
+          ? tc(caps.defaultModelStatus === 'unavailable' ? 'nativeSetup.effortUnavailable' : 'nativeSetup.effortNotReported')
+          : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
-      const effortOptions = options(
-        caps?.effortOptions,
-        !caps ? unavailable : caps.defaultEffortLabel || caps.effortOptions?.length ? followEffort : tc('nativeSetup.managedEffort'),
-      );
-      if (!effortOptions.some(({ v }) => v === '')) effortOptions.unshift({ v: '', label: followEffort });
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
@@ -2649,13 +2668,15 @@ function bindMembers() {
         modelValue: row.modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
-        effortOptions,
+        effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],
+        effortManaged,
+        effortDisplay: caps ? followEffort : unavailable,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
         selectionDisabled: locked || (!p.selected && !selectable),
         modelDisabled: locked || !p.runtime?.selectable || !caps,
-        effortDisabled: disabled || !caps?.effortOptions?.length,
+        effortDisabled: locked || row.loading || !p.runtime?.selectable,
         speedOptions,
         serviceTier: p.serviceTier || '',
         hasExtras: !!(
@@ -2663,6 +2684,7 @@ function bindMembers() {
           caps?.carrierOptions?.length ||
           accountOptions ||
           caps?.modelRequired ||
+          effortHint ||
           caps?.defaultModelLabel ||
           caps?.defaultEffortLabel
         ),
@@ -2687,7 +2709,7 @@ function bindMembers() {
         loading: row.loading,
         creating,
         capabilities: caps,
-        effortManaged: !!caps && caps.effortOptions === null,
+        effortHint,
         adjusting: !!row.adjusting,
         error: row.error,
         fieldIds,
@@ -2700,10 +2722,6 @@ function bindMembers() {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
-      setupTarget: setupNotice?.setupTarget || 'inline',
-      setupPluginId: setupNotice?.pluginId || '',
-      setupLabel: setupNotice?.setupLabel || tc('nativeSetup.openSettings'),
-      setupHint: setupNotice?.setupHint || '',
       showDetectionSummary: (!g.detecting || !!rows.length) && (!g.readiness || g.readiness.state === 'ready'),
       initialScan: g.detecting && !rows.length,
       noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
@@ -2787,6 +2805,8 @@ function bindMembers() {
 
   INPUTS.nativeModelInput = function (e) {
     const row = S.nativeSetup.rows.find((item) => item.slot.id === e.target.dataset.id);
+    // The model field can wrap visually, but the model identifier is still a single line.
+    if (e.target.value.includes('\n')) e.target.value = e.target.value.replaceAll('\n', '');
     row.modelInput = e.target.value;
   };
 
