@@ -482,10 +482,6 @@ foreach ($stamp in @('api/dist/.build-commit', 'web/.next/.build-commit')) {
 $archiveDir = Join-Path $bundledDir "archives"
 if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
 New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
-# Compression-only knob: identical file set, smaller archive, slower build.
-# Same scoping rule as the prune knobs: an explicit caller level wins.
-. (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
-Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
 
 $archiveTargets = @(
     @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
@@ -560,7 +556,6 @@ foreach ($t in $archiveTargets) {
 }
 & node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
 if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
-}
 Write-Ok "Archives ready under bundled/archives/"
 
 # Step 7: Compile Inno Setup installer
