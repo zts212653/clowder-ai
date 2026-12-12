@@ -3,6 +3,7 @@ import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import { agentAccessDetectionSchema, agentAdapterDetection } from '@clowder-ai/agent-contract';
 import Fastify from 'fastify';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../src/domains/plugin/bundled-plugin-definitions.ts';
 import { registerAgentAccessRoutes } from '../../src/routes/agent-adapters/agent-access-routes.ts';
 
 function collectLogs(lines: Record<string, unknown>[]) {
@@ -197,6 +198,37 @@ test('an empty scan whose only probes timed out is retryable, not ready', async 
   const body = response.json();
   assert.deepEqual(body.candidates, []);
   assert.deepEqual(body.partialFailures, [{ id: binding.ref, reason: 'timeout' }]);
+  assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
+});
+
+test('seven active bundled adapters that all time out leave detection retryable', async (t) => {
+  const targets = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
+    producer.adapterDeclaration.adapters.map(({ id }) => ({ pluginId: manifest.pluginId, contributionId: id })),
+  );
+  assert.equal(targets.length, 7);
+  const instances = targets.map(({ pluginId, contributionId }) => instanceFor(pluginId, contributionId));
+  const bindings = targets.map((target, index) => bindingFor(target, instances[index]));
+  const response = await fixture(
+    t,
+    {
+      list: async () => bindings,
+      detectWithBinding: (_target, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      describe: async () => ({ title: 'Slow' }),
+      declaration: () => ({ adapters: [] }),
+    },
+    new Map(targets.map(({ pluginId }, index) => [pluginId, { instance: instances[index] }])),
+    50,
+  );
+  assert.equal(response.statusCode, 200, response.body);
+  const body = response.json();
+  assert.deepEqual(body.candidates, []);
+  assert.deepEqual(
+    body.partialFailures,
+    bindings.map(({ ref }) => ({ id: ref, reason: 'timeout' })),
+  );
   assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
 });
 

@@ -320,10 +320,10 @@ function registerMultiMentionCompletionHook(input: {
         );
         return;
       }
-      const finalResponse = responseText || (status === 'failed' ? '[dispatch error]' : '');
-      const newStatus = orch.recordResponse(input.requestId, input.catId, finalResponse);
+      const outcome = status === 'failed' ? 'failed' : 'received';
+      const newStatus = orch.recordResponse(input.requestId, input.catId, responseText, outcome);
       input.log.info(
-        { requestId: input.requestId, catId: input.catId, newStatus, responseLength: finalResponse.length },
+        { requestId: input.requestId, catId: input.catId, newStatus, outcome },
         '[F122B B6] multi-mention queue response recorded',
       );
       settleGroupIfComplete(input.deps, input.requestId, input.threadId, input.userId, input.log);
@@ -514,7 +514,7 @@ async function dispatchViaQueue(
   const orch = getMultiMentionOrchestrator();
   const rejected = targetCatIds.filter((catId) => !admitted.includes(catId));
   for (const catId of rejected) {
-    orch.recordResponse(requestId, catId, '[dispatch unavailable: target was not admitted to the queue]');
+    orch.recordResponse(requestId, catId, '', 'failed');
   }
   if (rejected.length > 0) settleGroupIfComplete(deps, requestId, threadId, userId, log);
   return result.routingAdmission;
@@ -546,7 +546,8 @@ function settleGroupIfComplete(
   log: FastifyBaseLogger,
 ): void {
   const orch = getMultiMentionOrchestrator();
-  if (orch.getStatus(requestId) !== 'done') return;
+  const status = orch.getStatus(requestId);
+  if (status !== 'done' && status !== 'failed') return;
   cancelTimeout(requestId);
   void flushResult(deps, requestId, threadId, userId, log).catch((err) => {
     // A summary write failure must not take the process down, and must not be silent either:

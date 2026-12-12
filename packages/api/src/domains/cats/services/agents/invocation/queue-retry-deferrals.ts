@@ -1,3 +1,9 @@
+import {
+  AgentServiceUnavailableError,
+  ExecutionAdmissionConflict,
+  isRetryableAgentRegistration,
+} from '../registry/AgentServiceUnavailableError.js';
+
 /**
  * F117 soak: a transient backend/admission failure can leave its entry in the Queue.
  * Retrying immediately would loop on the same failure, so the bounded backoff doubles
@@ -31,9 +37,7 @@ const PREFLIGHT_MAX_DELAY_MS = 60_000;
 export type QueueRetryReason = 'backend_failure' | 'preflight_timeout' | 'permanent_failure';
 
 /**
- * Deterministic environment/configuration failures cannot heal by waiting. Keep this
- * list message-based because these errors reach the Queue as plain `Error`s; every
- * pattern describes a condition a retry cannot change without an operator action.
+ * Fallback for older errors that report deterministic configuration failures without a code.
  */
 const PERMANENT_FAILURE_PATTERNS: readonly RegExp[] = [
   /persistent capabilities source is missing or unreadable/i,
@@ -53,10 +57,24 @@ export function isPermanentQueueFailure(error: unknown): boolean {
   return PERMANENT_FAILURE_PATTERNS.some((pattern) => pattern.test(message));
 }
 
-export function queueRetryReason(error: unknown): QueueRetryReason {
+export function queueRetryReason(error: unknown, errorCode?: unknown): QueueRetryReason {
+  // A conflict may block admission in this invocation while leaving the queued input available for bounded retry.
+  if (error instanceof ExecutionAdmissionConflict) return 'backend_failure';
+  if (error instanceof AgentServiceUnavailableError) {
+    return isRetryableAgentRegistration(error.reason) ? 'backend_failure' : 'permanent_failure';
+  }
+  const reportedCode = errorCode ?? (error && typeof error === 'object' && 'code' in error ? error.code : undefined);
+  const code = typeof reportedCode === 'string' ? reportedCode : undefined;
+  if (code === 'preflight_timeout') return 'preflight_timeout';
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'ENOTDIR' || code === 'permanent_failure') {
+    return 'permanent_failure';
+  }
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  // Older adapters retain a machine prefix inside generic execution-binding diagnostics.
+  if (code && code !== 'execution_binding_unavailable' && code !== 'execution_binding_conflict')
+    return 'backend_failure';
   if (message.startsWith('preflight_timeout:')) return 'preflight_timeout';
-  return isPermanentQueueFailure(error) ? 'permanent_failure' : 'backend_failure';
+  return !code && isPermanentQueueFailure(error) ? 'permanent_failure' : 'backend_failure';
 }
 
 interface RetryDeferral {

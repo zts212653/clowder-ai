@@ -3501,8 +3501,8 @@ export class QueueProcessor {
   /**
    * Retry only entries left queued by an actual failed handoff, with the
    * existing bounded backend backoff. F293 policy holds wait for an explicit owner attempt.
-   * A deterministic failure or an exhausted retry budget retires the row terminally
-   * instead of scheduling another wait.
+   * Deterministic failures retire their own targets. Remaining attempted targets
+   * keep the existing retry policy.
    */
   private async deferFailedAttempt(
     threadId: string,
@@ -3526,15 +3526,22 @@ export class QueueProcessor {
         this.retryDeferrals.forget(entryId);
         continue;
       }
-      const remainingAttemptedTargets = entry.targets.filter((target) => retryReasonsByTarget?.has(target));
-      if (retryReasonsByTarget && entry.targets.length > 0 && remainingAttemptedTargets.length === 0) {
-        // A batch sibling may retain only recipients this attempt did not select.
-        this.retryDeferrals.forget(entryId);
-        continue;
+      const reasonForTarget = (target: string) => retryReasonsByTarget?.get(target) ?? fallbackRetryReason;
+      const attemptedTargets = entry.targets.filter(
+        (target) =>
+          (retryReasonsByTarget?.has(target) ?? target === catId) &&
+          !entry.delivery.routingHeldTargetIds?.includes(target),
+      );
+      const permanentTargets = attemptedTargets.filter((target) => reasonForTarget(target) === 'permanent_failure');
+      if (permanentTargets.length > 0) {
+        await this.retireTerminalAttempt(threadId, catId, status, entryId, 'permanent_failure', permanentTargets);
       }
+      const retryTargets = attemptedTargets.filter((target) => !permanentTargets.includes(target));
+      // An unattempted sibling keeps its pending work and any existing wait.
+      if (entry.targets.length > 0 && retryTargets.length === 0) continue;
       const remainingReasons =
         entry.targets.length > 0
-          ? remainingAttemptedTargets.map((target) => retryReasonsByTarget?.get(target))
+          ? retryTargets.map(reasonForTarget)
           : [...(retryReasonsByTarget?.values() ?? [])];
       const retryReason: QueueRetryReason = remainingReasons.includes('permanent_failure')
         ? 'permanent_failure'
@@ -3544,12 +3551,12 @@ export class QueueProcessor {
             : 'backend_failure'
           : fallbackRetryReason;
       if (retryReason === 'permanent_failure') {
-        await this.retireTerminalAttempt(threadId, catId, status, entryId, retryReason);
+        await this.retireTerminalAttempt(threadId, catId, status, entryId, retryReason, []);
         continue;
       }
       const retryAt = this.retryDeferrals.defer(threadId, entryId, undefined, retryReason);
       if (retryAt === undefined) {
-        await this.retireTerminalAttempt(threadId, catId, status, entryId, 'retry_exhausted');
+        await this.retireTerminalAttempt(threadId, catId, status, entryId, 'retry_exhausted', retryTargets);
         continue;
       }
       this.deps.log.warn(
@@ -3570,8 +3577,8 @@ export class QueueProcessor {
   }
 
   /**
-   * A permanent environment/config failure (or an exhausted transient budget) cannot
-   * heal by replaying the same Queue row. Terminalize it once; no timer is left behind.
+   * Remove failed recipients through the queue's durable target reconciliation.
+   * Terminalize the row only when it has no other pending recipients.
    */
   private async retireTerminalAttempt(
     threadId: string,
@@ -3579,13 +3586,34 @@ export class QueueProcessor {
     status: string,
     entryId: string,
     retryReason: QueueRetryReason | 'retry_exhausted',
+    failedTargets: readonly string[],
   ): Promise<void> {
     const retryAttempts = this.retryDeferrals.attempts(entryId);
-    this.retryDeferrals.forget(entryId);
     const entry = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entryId);
     if (!entry) return;
     const userId = queueEntryOwnerId(entry);
     try {
+      if (entry.targets.some((target) => !failedTargets.includes(target))) {
+        if (failedTargets.length === 0) return;
+        const result = await this.deps.queue.reconcileQueuedMessageTargetsDurable(
+          threadId,
+          userId,
+          entryId,
+          [],
+          failedTargets,
+          {},
+        );
+        if (result.outcome === 'updated') {
+          if (retryReason === 'retry_exhausted' || !result.entry) this.retryDeferrals.forget(entryId);
+          this.deps.log.warn(
+            { threadId, entryId, failedTargetIds: failedTargets, retryReason, retryAttempts },
+            '[QueueProcessor] retired failed targets while preserving pending siblings',
+          );
+          await emitQueueUpdated(this.deps.socketManager, userId, threadId, this.deps.queue.list(threadId, userId), 'failed');
+        }
+        return;
+      }
+      this.retryDeferrals.forget(entryId);
       const removed = await this.deps.queue.terminalizeEntryDurable(
         threadId,
         userId,
@@ -7152,7 +7180,7 @@ export class QueueProcessor {
           }
         }
         if (msg.type === 'error' && msg.catId && targetCats.includes(msg.catId)) {
-          observedRetryReasonsByTarget.set(msg.catId, queueRetryReason(msg.error));
+          observedRetryReasonsByTarget.set(msg.catId, queueRetryReason(msg.error, msg.errorCode));
         }
         const continuationCapsule = extractContinuityCapsuleFromAgentMessage(msg);
         if (continuationCapsule) {

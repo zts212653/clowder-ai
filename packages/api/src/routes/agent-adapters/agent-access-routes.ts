@@ -455,7 +455,7 @@ export function registerAgentAccessRoutes(
           candidate.requiresSetup !== true &&
           candidate.readiness?.status !== 'login_required',
       );
-      const ready = allBundledAdaptersActive(active) || (state === 'ready' && (hasUsableCandidate || !timedOut));
+      const ready = (state === 'ready' || allBundledAdaptersActive(active)) && (hasUsableCandidate || !timedOut);
       return {
         readiness: ready
           ? { state: 'ready' }

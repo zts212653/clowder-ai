@@ -5,6 +5,7 @@ import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/me
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
 const { QueueProcessor } = await import('../dist/domains/cats/services/agents/invocation/QueueProcessor.js');
+const { queueRetryReason } = await import('../dist/domains/cats/services/agents/invocation/queue-retry-deferrals.js');
 const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
@@ -2529,6 +2530,64 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
     assert.equal(attempts[2].content, 'fails before handoff');
     assert.ok(attempts[2].at - attempts[0].at >= 140, 'retried only after its wait');
     await waitFor(() => queuedIds(harness).length === 0);
+  });
+
+  it('removes a permanent failure and delivers its timed-out sibling on retry', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_790_000_000_000 });
+    const attempts = [];
+    const harness = createHarness({
+      processorOptions: { retryDeferral: { baseDelayMs: 100 } },
+      routeExecution: async function* (...args) {
+        const targets = args[4];
+        attempts.push([...targets]);
+        if (attempts.length === 1) {
+          yield { type: 'error', catId: 'opus', errorCode: 'EACCES', error: '配置不可读', timestamp: Date.now() };
+          yield {
+            type: 'error',
+            catId: 'codex',
+            errorCode: 'preflight_timeout',
+            error: 'Permission denied',
+            timestamp: Date.now(),
+          };
+          return;
+        }
+        await startLifecycle(args, 'recovered-codex');
+        yield { type: 'done', catId: targets[0], isFinal: true, timestamp: Date.now() };
+      },
+    });
+    const source = await admitMessage(harness, { targetCats: ['opus', 'codex'] });
+    const diagnostics = () => harness.log.warn.mock.calls.map(({ arguments: [details] }) => details);
+
+    await harness.processor.requestDrain('thread-1');
+    for (let turn = 0; turn < 300 && !diagnostics().some(({ retryAt }) => retryAt); turn++)
+      await new Promise(setImmediate);
+
+    assert.deepEqual(attempts, [['opus', 'codex']]);
+    assert.deepEqual((await harness.queue.getDurableEntry('thread-1', source.entry.id)).targets, ['codex']);
+    assert.deepEqual(diagnostics().find(({ failedTargetIds }) => failedTargetIds)?.failedTargetIds, ['opus']);
+    const retry = diagnostics().find(({ retryAt }) => retryAt);
+    assert.equal(retry?.retryReason, 'preflight_timeout');
+    assert.equal(retry.retryDelayMs, 100);
+    t.mock.timers.tick(retry.retryDelayMs);
+    for (let turn = 0; turn < 300 && harness.queue.getEntrySnapshotAcrossUsers('thread-1', source.entry.id); turn++)
+      await new Promise(setImmediate);
+
+    assert.deepEqual(attempts, [['opus', 'codex'], ['codex']]);
+    assert.equal(await harness.queue.getDurableEntry('thread-1', source.entry.id), null);
+    assert.deepEqual(
+      harness.messageStore.getById(source.message.id).lifecycle.dispatchRefs.map(({ targetId }) => targetId),
+      ['codex'],
+    );
+  });
+
+  it('keeps retry classification stable when structured errors change their display text', () => {
+    for (const message of ['Permission denied', '显示文案已更新']) {
+      assert.equal(queueRetryReason(message, 'preflight_timeout'), 'preflight_timeout');
+      assert.equal(queueRetryReason(message, 'EACCES'), 'permanent_failure');
+      assert.equal(queueRetryReason(message, 'backend_failure'), 'backend_failure');
+      assert.equal(queueRetryReason(new ExecutionAdmissionConflict(message, true)), 'backend_failure');
+      assert.equal(queueRetryReason(new ExecutionAdmissionConflict(message)), 'backend_failure');
+    }
   });
 
   it('retries eight preflight timeouts within a minute each and reports retry waits separately from busy slots', async (t) => {
