@@ -3676,7 +3676,9 @@ describe('unmodified runtime and project chat bindings', () => {
   it('keeps New conversation usable when an overlay names an unavailable action (#2418)', async () => {
     const nav = defaultThemePdl().slots['nav.cafe'];
     for (const entry of nav.kids) {
-      if (entry.id === 'home' || entry.id === 'memory') entry.open = { action: 'futureThemeAction' };
+      if (entry.id === 'home' || entry.id === 'memory') {
+        entry.open = { action: 'futureThemeAction', args: { source: 'theme', mode: 'default' } };
+      }
     }
     const { dom, w } = await boot(undefined, undefined, undefined, {}, (fixture) => {
       const get = fixture.get;
@@ -3694,18 +3696,22 @@ describe('unmodified runtime and project chat bindings', () => {
     w.addEventListener('error', error);
     try {
       await vi.waitFor(() => expect(w.eval("pdlOpenOf('home').action")).toBe('futureThemeAction'));
-      const click = (id: string) => w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)!.click();
-      click('memory');
+      const button = (id: string) => w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)!;
+      button('memory').click();
       expect(publish).not.toHaveBeenCalled();
-      click('home');
+      button('home').click();
       expect(error).not.toHaveBeenCalled();
       expect(publish).toHaveBeenCalledExactlyOnceWith('default');
 
       // An action registered later must win over recovery, without reloading the theme.
       const custom = vi.fn();
       w.eval('A').futureThemeAction = custom;
-      click('home');
-      expect(custom).toHaveBeenCalledTimes(1);
+      button('home').dataset.mode = 'caller';
+      button('home').click();
+      expect(custom).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ source: 'theme', mode: 'caller' }),
+        null,
+      );
       expect(publish).toHaveBeenCalledTimes(1);
     } finally {
       w.removeEventListener('error', error);
