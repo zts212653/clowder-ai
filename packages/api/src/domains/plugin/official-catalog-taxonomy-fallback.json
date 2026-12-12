@@ -56,7 +56,7 @@
       "setupLevel": "requires-cli",
       "capabilityTags": ["agent-tools"],
       "platforms": ["win32", "darwin", "linux"],
-      "summaryZh": "接入 CodeAgent serve 与 CLI 原生会话"
+      "summaryZh": "接入 CodeAgent 服务与命令行会话"
     },
     "official.agent-codex": {
       "category": "agent",
@@ -210,7 +210,7 @@
       "setupLevel": "requires-config",
       "capabilityTags": ["panel", "agent-tools"],
       "platforms": ["win32", "darwin", "linux"],
-      "summaryZh": "在工作台访问 RSI Lab 并连接站点提供的 MCP 工具"
+      "summaryZh": "访问 RSI Lab 与站点的 MCP 工具"
     },
     "official.storage-governance": {
       "category": "core",
