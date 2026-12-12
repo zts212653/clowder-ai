@@ -31,9 +31,9 @@ function originalCard(producerId: 'F225' | 'F231', proposalId: string): RichCard
   return buildApprovalCardBlock({ producerId, canonicalProposalId: proposalId }, featureCard) as RichCardBlock;
 }
 
-for (const feature of ['F231', 'F221'] as const) {
+for (const feature of ['F231', 'F221', 'F260'] as const) {
   test(`${feature} verifies the anchored Memory publication without treating its plugin sender as a cat`, async (t) => {
-    const fixture = feature === 'F221' ? await informationalOriginalFixture(feature) : null;
+    const fixture = feature === 'F231' ? null : await informationalOriginalFixture(feature);
     if (fixture) t.after(fixture.close);
     const item = fixture
       ? (await fixture.registry.listPending(ownerUserId))[0]

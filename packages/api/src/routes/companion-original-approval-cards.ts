@@ -105,7 +105,7 @@ async function readOneOriginalApprovalCard(
     // original send for this proposal can replace the legacy cat-sender check.
     const { instanceId } = message.from;
     if (
-      (item.sourceFeatureId !== 'F221' && item.sourceFeatureId !== 'F231') ||
+      (item.sourceFeatureId !== 'F221' && item.sourceFeatureId !== 'F231' && item.sourceFeatureId !== 'F260') ||
       !item.requesterCatId ||
       message.catId !== null ||
       !isMemoryPublisher?.(instanceId) ||
