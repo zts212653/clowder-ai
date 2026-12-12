@@ -167,6 +167,24 @@ async function sidebarModalOpen(d) {
 }
 function bindSidebar() {
   const groupPrefs = store.get('sidebar-groups', {});
+  // #DEF-003: project sections kept their open state only in the in-memory CS object, so a hard
+  // reload expanded them again. Persist the same map the custom-group preferences already use.
+  const projectOpenPrefs = store.get('sidebar-project-open', {});
+  let savedGroupPrefs = JSON.stringify(groupPrefs);
+  let savedProjectOpen = JSON.stringify(projectOpenPrefs);
+  onRender(function () {
+    const groups = JSON.stringify(groupPrefs);
+    if (groups !== savedGroupPrefs) {
+      store.set('sidebar-groups', groupPrefs);
+      savedGroupPrefs = groups;
+    }
+    if (!CS.projOpen) return;
+    const projects = JSON.stringify(CS.projOpen);
+    if (projects !== savedProjectOpen) {
+      store.set('sidebar-project-open', CS.projOpen);
+      savedProjectOpen = projects;
+    }
+  });
   const owner = sidebarOwner;
   const groupKeys = ['recent', 'pinned', 'project', 'favorites', 'system'];
   const savedGroup = store.get('sidebar-group-mode', null);
@@ -265,7 +283,7 @@ function bindSidebar() {
         },
       },
       listed = tests[CS.group] ? visible.filter(tests[CS.group]) : visible,
-      none = { empty: !listed.length };
+      none = { empty: !!CS.tag && !listed.length };
     if (CS.group !== 'project')
       return {
         ...none,
@@ -282,7 +300,11 @@ function bindSidebar() {
     const projects = new Map(),
       pins = new Set(data.projectPins),
       names = new Map(data.projectNames),
-      open = CS.projOpen || (CS.projOpen = {});
+      open = CS.projOpen || (CS.projOpen = Object.assign({}, projectOpenPrefs));
+    // Restore a stored collapse for projects this boot has not seen yet; the live value wins.
+    Object.keys(projectOpenPrefs).forEach(function (path) {
+      if (open[path] === undefined) open[path] = projectOpenPrefs[path];
+    });
     listed.forEach(function (t) {
       if (!projects.has(t.projectPath)) projects.set(t.projectPath, []);
       projects.get(t.projectPath).push(t);

@@ -93,6 +93,8 @@ interface TransportInvoke
     | 'usesSessionInstructions'
     | 'supportsToolExecutionPolicy'
   > {
+  /** Restrict a retained transport to one carrier of a multi-carrier contribution. */
+  readonly memberCarrier?: AgentAdapterLaunchPlan['carrier'];
   readonly watcherModesFor?: (catId: string) => HostSessionImplementation['watcherModes'];
   readonly watcherPanelFor?: (catId: string) => true | undefined;
   readonly negotiatesInitialReadReceipt?: true;
@@ -135,9 +137,31 @@ export type SelectedTransport = {
   transport: TransportInvoke;
   signal?: AbortSignal;
   catalogFromConfig?: true;
+  /** The declaration owns its catalog result; no probe command or config projection is needed. */
+  catalogSelfContained?: true;
+  /** A catalog probe command declared by the contribution's own launch plans. */
+  catalogCommand?: string;
   withAccount?(account: AgentAdapterAccountScope): TransportInvoke;
   withHistoryProcessFor?: TransportInvoke['withHistoryProcessFor'];
 };
+
+/**
+ * Resolve the native CLI a declared catalog probe runs, without naming any plugin or vendor.
+ * A detect plan is the most specific declaration; otherwise the first path executable or the
+ * package helper's own `nativeInput.command` describes the same CLI the adapter launches.
+ */
+function declaredCatalogCommand(entry: AgentAdapterEntry): string | undefined {
+  const plans = 'launchPlan' in entry ? entry.launchPlan : undefined;
+  if (!plans?.length) return;
+  const detect = plans.find(({ action }) => action === 'detect');
+  if (detect && detect.executable.source === 'path') return detect.executable.command;
+  const direct = plans.find(({ executable }) => executable.source === 'path');
+  if (direct && direct.executable.source === 'path') return direct.executable.command;
+  for (const plan of plans) {
+    if (plan.executable.source === 'packageNode' && plan.executable.nativeInput?.command)
+      return plan.executable.nativeInput.command;
+  }
+}
 export type CallOptions = {
   lifetime?: AbortSignal;
   signal?: AbortSignal;
@@ -414,7 +438,7 @@ export function createAgentAdapterV2Access(
           entry,
           ref,
           key,
-          nativeTransport,
+          nativeTransport: resolvedNativeTransport,
           invokeModule,
           declaredPlans,
           launchPlans,
@@ -423,8 +447,8 @@ export function createAgentAdapterV2Access(
         } = registration;
         if (
           (declaredPlans && !launchPlans) ||
-          (!profileScope && requiresBoundNativeProfile(instance.pluginId, entry) && !nativeTransport) ||
-          (nativeIdentity && !nativeTransport && !launchPlans)
+          (!profileScope && requiresBoundNativeProfile(instance.pluginId, entry) && !resolvedNativeTransport) ||
+          (nativeIdentity && !resolvedNativeTransport && !launchPlans)
         )
           return [];
         const verifiedCatalog = entry.operations.includes('catalog') && isVerifiedAgentArchive(admission, entry);
@@ -433,12 +457,25 @@ export function createAgentAdapterV2Access(
           shipped && verifiedCatalog && 'catalogConfigInputs' in entry
             ? entry.catalogConfigInputs?.find(({ projection }) => projection)
             : undefined;
+        // A signed probe needs the CLI its own launch plans declare. A contribution with neither a
+        // probe, a config projection, nor a catalog launch plan executes its declared catalog module
+        // itself (for example a local settings reader or a `models` subcommand helper).
+        const catalogCommand = catalogProbe ? declaredCatalogCommand(entry) : undefined;
+        const catalogSelfContained =
+          verifiedCatalog &&
+          !catalogConfig &&
+          !catalogProbe &&
+          !declaredPlans?.some(({ action }) => action === 'catalog');
         const fallbackTransport: TransportInvoke =
-          nativeTransport ??
+          resolvedNativeTransport ??
           ((action, params, signal) => {
+            // A declared detect plan describes exactly what detection runs. Fixtures and older
+            // agents that reuse another action for presence still inspect all of their plans.
+            const detectPlans = launchPlans?.filter(({ action: planAction }) => planAction === 'detect');
+            const inspectPlans = detectPlans?.length ? detectPlans : launchPlans;
             const inspect =
-              action === 'detect' && launchPlans
-                ? { inspect: createAgentLaunchInspection(launchPlans, packageRoot) }
+              action === 'detect' && inspectPlans
+                ? { inspect: createAgentLaunchInspection(inspectPlans, packageRoot) }
                 : undefined;
             return invokeModule(action, params, signal, inspect);
           });
@@ -491,19 +528,6 @@ export function createAgentAdapterV2Access(
           return fallbackTransport(action, params, signal, context);
         };
         Object.assign(transport, fallbackTransport);
-        const {
-          contextIdentity,
-          sessionLifetime,
-          windowsProviderHosts,
-          usesSessionInstructions,
-          supportsToolExecutionPolicy,
-          watcherModesFor,
-          watcherPanelFor,
-          liveCompanionFor,
-          memoryCurationFor,
-          captureInvocationOptionsFor,
-        } = transport;
-
         const providers = new Map<string, { scope: string | undefined; provider: HostSessionImplementation }>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
         const client =
@@ -528,6 +552,22 @@ export function createAgentAdapterV2Access(
           ref,
           ({ catId }) => {
             const role = catRegistry.tryGet(catId)?.config;
+            const nativeTransport =
+              !resolvedNativeTransport?.memberCarrier || resolvedNativeTransport.memberCarrier === role?.carrier
+                ? resolvedNativeTransport
+                : undefined;
+            const {
+              contextIdentity,
+              sessionLifetime,
+              windowsProviderHosts,
+              usesSessionInstructions,
+              supportsToolExecutionPolicy,
+              watcherModesFor,
+              watcherPanelFor,
+              liveCompanionFor,
+              memoryCurationFor,
+              captureInvocationOptionsFor,
+            } = nativeTransport ?? {};
             const scope = launchPlans && JSON.stringify([role?.configurationSource, role?.carrier]);
             const registered = providers.get(catId);
             if (registered && registered.scope === scope) return registered.provider;
@@ -734,7 +774,11 @@ export function createAgentAdapterV2Access(
                 executable.source === 'packageNode' && executable.nativeInput?.profileLease !== undefined,
             );
             const artifactCarrier =
-              shipped && 'contextCarrier' in entry && entry.contextCarrier && capabilities?.nativeContextFromArtifact
+              !nativeTransport?.memberCarrier &&
+              shipped &&
+              'contextCarrier' in entry &&
+              entry.contextCarrier &&
+              capabilities?.nativeContextFromArtifact
                 ? { provider: entry.clientId, carrier: entry.contextCarrier }
                 : undefined;
             const preparedCarrier = managed?.frozenAccount ? artifactCarrier : undefined;
@@ -793,7 +837,7 @@ export function createAgentAdapterV2Access(
               ),
               get contextIdentity() {
                 if (lifetime.aborted) return undefined;
-                return declaredContext ?? contextIdentity;
+                return nativeTransport?.memberCarrier ? contextIdentity : (declaredContext ?? contextIdentity);
               },
               ...(memberPlans?.some(
                 ({ action, executable }) =>
@@ -972,7 +1016,7 @@ export function createAgentAdapterV2Access(
                     })
                   : undefined) ??
                   provider.nativeControl ??
-                  transport.nativeControlFor?.(catId),
+                  nativeTransport?.nativeControlFor?.(catId),
               ),
               ...(entry.operations.includes('listLocalSessions')
                 ? {
@@ -1036,6 +1080,8 @@ export function createAgentAdapterV2Access(
           transport,
           signal: discoveryLifetime.signal,
           ...(catalogConfig && { catalogFromConfig: true }),
+          ...(catalogSelfContained && { catalogSelfContained: true }),
+          ...(catalogCommand && { catalogCommand }),
           ...(shipped && entry.operations.includes('quota')
             ? {
                 withAccount: (account) => (action, params, signal) => {

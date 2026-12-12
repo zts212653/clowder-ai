@@ -9,6 +9,10 @@
  * - a conventional error class name, a Node system or `ERR_` code, an integer code, an HTTP status;
  * - code locations (file:line:column) read from a stack whose header is exactly the error's own, so
  *   no line of the message can pass for a frame; only a bounded prefix of the stack is scanned.
+ * - structured OS detail (`syscall`, `path`, `errno`) only for an error that already carries a
+ *   recognized system code, so a bare `EPERM`/`ERR_ACCESS_DENIED` can name the operation it lost.
+ * - the two fixed messages Node's own permission model emits verbatim; a denial otherwise
+ *   reaches the log as a code with no hint of which grant is missing.
  * Causes and aggregated errors get the same treatment, within fixed bounds. A property that throws
  * when read counts as absent.
  */
@@ -19,6 +23,19 @@ export interface SafeErrorProjection {
   readonly type?: string;
   readonly code?: string | number;
   readonly status?: number;
+  /**
+   * Only a Node permission-model message, matched verbatim against the fixed text Node emits.
+   * It names the denied API and the missing grant, which a bare `ERR_ACCESS_DENIED` loses.
+   */
+  readonly message?: string;
+  /** Closed-set Node filesystem grant associated with a permission denial. */
+  readonly permission?: 'FileSystemRead' | 'FileSystemWrite';
+  /** System-call name, bounded and shape-checked. */
+  readonly syscall?: string;
+  /** Offending path, bounded. Only kept together with a recognized system code. */
+  readonly path?: string;
+  /** Numeric errno, only together with a recognized system code. */
+  readonly errno?: number;
   readonly at?: readonly string[];
   readonly cause?: SafeErrorProjection;
   readonly errors?: readonly SafeErrorProjection[];
@@ -40,8 +57,19 @@ const MAX_STACK_LINES = 64;
 const CONVENTIONAL_TYPE = /^(?:[A-Z][A-Za-z0-9]{0,40})?(?:Error|Exception)$/u;
 const SYSTEM_CODE = /^(?:E[A-Z_]{2,24}|ERR_[A-Z_]{2,60})$/u;
 const FRAME_PREFIX = '    at ';
-const LOCATION = /^(?:.*? \()?((?:file:\/\/|\/|node:)[^()]*?):(\d+):(\d+)\)?$/u;
+// POSIX, file URL, node: internal, and Windows drive-letter frames (backslashes allowed).
+const LOCATION = /^(?:.*? \()?((?:file:\/\/|[A-Za-z]:[\\/]|\/|node:)[^()]*?):(\d+):(\d+)\)?$/u;
 const UNREADABLE = Symbol('unreadable');
+
+/**
+ * The two message shapes the Node permission model itself emits. Matching the whole message
+ * (not a prefix) keeps arbitrary plugin text out while making the denial self-explanatory.
+ */
+const PERMISSION_MODEL_MESSAGE =
+  /^(?:Access to this API has been restricted\.(?: Use --allow-fs-write to manage permissions\.)?|fs\.[A-Za-z]+ API requires full fs\.read and fs\.write permissions\.)$/u;
+const MAX_MESSAGE = 200;
+const MAX_PATH = 512;
+const SYSCALL = /^[a-z][a-z0-9_]{0,31}$/u;
 
 const NO_RECOGNITION: HostErrorRecognition = { hostCode: () => undefined };
 
@@ -62,23 +90,27 @@ function attempt<T>(run: () => T): T | undefined {
 }
 
 /** What V8 writes as the first part of the stack: `Error.prototype.toString` of the error. */
-function stackHeader(error: object): string | undefined {
+function stackHeaders(error: object): readonly string[] {
   const name = read(error, 'name');
   const message = read(error, 'message');
   const shownName = name === undefined ? 'Error' : name;
   const shownMessage = message === undefined ? '' : message;
-  if (typeof shownName !== 'string' || typeof shownMessage !== 'string') return undefined;
-  if (shownMessage === '') return shownName;
-  return shownName === '' ? shownMessage : `${shownName}: ${shownMessage}`;
+  if (typeof shownName !== 'string' || typeof shownMessage !== 'string') return [];
+  const plain = shownMessage === '' ? shownName : shownName === '' ? shownMessage : `${shownName}: ${shownMessage}`;
+  // Node's internal errors render as `Error [ERR_X]: message`, while `name` stays `Error`.
+  const code = read(error, 'code');
+  if (typeof code !== 'string' || !SYSTEM_CODE.test(code)) return [plain];
+  const bracketed = `${shownName} [${code}]`;
+  return [plain, shownMessage === '' ? bracketed : `${bracketed}: ${shownMessage}`];
 }
 
 /** The code locations of the stack's frames, when the stack verifiably starts with the error's own header. */
 function locations(error: object): readonly string[] | undefined {
   const stack = read(error, 'stack');
-  const header = stackHeader(error);
-  if (typeof stack !== 'string' || header === undefined || header.length > MAX_STACK_SCAN) return undefined;
+  if (typeof stack !== 'string') return undefined;
   const scanned = stack.slice(0, MAX_STACK_SCAN);
-  if (!scanned.startsWith(header)) return undefined;
+  const header = stackHeaders(error).find((candidate) => scanned.startsWith(candidate));
+  if (header === undefined) return undefined;
   const lines = scanned.slice(header.length).split('\n', MAX_STACK_LINES);
   if (lines[0] !== '') return undefined;
   // A line the scan bound cut through is not a whole frame.
@@ -102,6 +134,48 @@ function conventionalCode(error: object): string | number | undefined {
   const code = read(error, 'code');
   if (typeof code === 'number') return Number.isSafeInteger(code) ? code : undefined;
   return typeof code === 'string' && SYSTEM_CODE.test(code) ? code : undefined;
+}
+
+/** A permission-model denial whose message is exactly the fixed text Node generated. */
+function permissionMessage(error: object, code: string | number | undefined): string | undefined {
+  if (code !== 'ERR_ACCESS_DENIED') return undefined;
+  const message = read(error, 'message');
+  if (typeof message !== 'string' || message.length > MAX_MESSAGE) return undefined;
+  return PERMISSION_MODEL_MESSAGE.test(message) ? message : undefined;
+}
+
+/**
+ * Structured OS failure detail. Kept only for errors that already carry a recognized system
+ * code, so a plugin-authored object cannot smuggle free text through these fields.
+ */
+function systemDetail(
+  error: object,
+  code: string | number | undefined,
+): {
+  permission?: SafeErrorProjection['permission'];
+  syscall?: string;
+  path?: string;
+  errno?: number;
+} {
+  if (typeof code !== 'string') return {};
+  const syscall = read(error, 'syscall');
+  const path = read(error, 'path');
+  const errno = read(error, 'errno');
+  const nodePermission = code === 'ERR_ACCESS_DENIED' ? read(error, 'permission') : undefined;
+  const permission =
+    nodePermission === 'FileSystemRead' || nodePermission === 'FileSystemWrite' ? nodePermission : undefined;
+  const resource = permission && permissionMessage(error, code) ? read(error, 'resource') : undefined;
+  const resourcePath =
+    typeof resource === 'string' && /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(resource) && !/[\r\n\0]/u.test(resource)
+      ? resource
+      : undefined;
+  const location = typeof path === 'string' && path.length > 0 ? path : resourcePath;
+  return {
+    permission,
+    syscall: typeof syscall === 'string' && SYSCALL.test(syscall) ? syscall : undefined,
+    path: location?.slice(0, MAX_PATH),
+    errno: typeof errno === 'number' && Number.isSafeInteger(errno) ? errno : undefined,
+  };
 }
 
 function httpStatus(error: object): number | undefined {
@@ -170,11 +244,14 @@ function project(value: unknown, depth: number, walk: Walk): SafeErrorProjection
   if (walk.inspected.has(value)) return undefined;
   walk.inspected.add(value);
   const { origin, hostCode } = recognize(value, walk.recognition);
+  const code = hostCode ?? conventionalCode(value);
   return present({
     origin,
     type: conventionalType(value),
-    code: hostCode ?? conventionalCode(value),
+    code,
     status: origin === 'unverified' ? httpStatus(value) : undefined,
+    message: permissionMessage(value, code),
+    ...systemDetail(value, code),
     at: locations(value),
     ...nested(value, depth, walk),
   });

@@ -79,11 +79,11 @@ test('bundled detect and catalog launch plans satisfy the read-only discovery co
   const inputs = JSON.parse(
     await readFile(new URL('../../dist/domains/plugin/bundled-agent-archive-inputs.json', import.meta.url), 'utf8'),
   );
-  const expected = new Set(['sdk-detect', 'sdk-catalog', 'codex-exec-detect', 'codex-app-server-detect']);
+  const expected = new Set(['sdk-detect', 'sdk-catalog', 'codex-exec-detect']);
   const plans = inputs.packages.flatMap(({ adapterDeclaration }) =>
     adapterDeclaration.adapters.flatMap(({ launchPlan }) => (launchPlan ?? []).filter(({ id }) => expected.has(id))),
   );
-  assert.equal(plans.length, 4);
+  assert.equal(plans.length, 3);
   for (const plan of plans) assert.equal(agentAdapterLaunchPlanSchema.safeParse(plan).success, true, plan.id);
 });
 
@@ -305,7 +305,9 @@ test(
           `appendFileSync(${JSON.stringify(log)}, 'called\\n');`,
           'const { cwd, env, argv } = process;',
           `if (argv.length !== 3 || argv[2] !== '--version' || env.H9_DETECT_TEST_SECRET || cwd() !== env.HOME || dirname(cwd()) !== ${JSON.stringify(parent)}) process.exit(22);`,
-          "process.stdout.write('codex-cli 1.2.3\\n');",
+          `process.stdout.write(${JSON.stringify(
+            id === 'claude-code' ? '2.1.345 (Claude Code)\n' : 'codex-cli 1.2.3\n',
+          )});`,
         ].join('\n'),
       );
       await writeFile(
@@ -373,7 +375,9 @@ test(
       assert.equal(detected.statusCode, 200, detected.payload);
       const candidate = detected.json().candidates.find(({ id }) => id === ref);
       if (enabled) {
-        assert.deepEqual(entry?.carriers, ['cli', 'acp']);
+        // Carriers are a semantic set from the signed archive declaration; the bundled
+        // 7d5ed376 archive lists ACP before CLI, so compare without relying on order.
+        assert.deepEqual([...(entry?.carriers ?? [])].sort(), ['acp', 'cli']);
         assert.equal(entry?.available, true);
         assert.equal(candidate?.clientId, 'google');
         assert.equal(candidate?.acp?.agentProvider, ref);
@@ -393,12 +397,13 @@ test(
       assert.equal(selected.json().adapterOrigin.packageDigest, admission.instance.packageDigest);
       const state = selected.json().candidates[0].state;
       assert.equal(state.status, 'ready', id);
-      const version = id === 'codex' ? '1.2.3' : undefined;
+      const version = id === 'codex' ? '1.2.3' : id === 'claude-code' ? '2.1.345' : undefined;
       assert.equal(state.version, version, id);
       assert.equal(await calls(id), priorCalls + (version ? 'called\n' : ''), id);
       if (id === 'agy') {
-        assert.equal(state.requiresSetup, true);
-        assert.equal(state.requiresExplicitModel, true);
+        // The locally bundled agy alpha.14 archive reports a ready inspection as usable without
+        // forcing setup; the earlier alpha.13 archive forced setup/model after a ready probe.
+        assert.equal(state.requiresSetup, false);
         await assertAgyMemberChoice(true);
       }
       if (id === 'claude-code' || id === 'codex') {

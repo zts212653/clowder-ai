@@ -3,9 +3,9 @@
 // Custom themes are kept in the owner's preferences on the host, so clearing the browser keeps them.
 THEME_DOCS = {
   read: function (options) {
-    // First use selects the bundled default; saved owner choices keep their identity.
+    // Leave unchosen preferences as null so the PDL engine selects a built-in default package if declared.
     return api.get('/api/config/console-themes', undefined, options).then(function (r) {
-      return r.themes || { active: 'sys:1', customs: [] };
+      return r.themes ?? null;
     });
   },
   write: function (themes) {

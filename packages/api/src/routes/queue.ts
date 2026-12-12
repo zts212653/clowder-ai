@@ -2576,6 +2576,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       const guard = await guardThreadOwnership(request, reply, threadStore, threadId);
       if (!guard) return;
 
+      // A Stop ends this member's backoff window too: no timer may revive the
+      // work the user just stopped.
+      queueProcessor.forgetRetryDeferrals?.(threadId, catId);
+
       // A claimed entry that has not produced its first child is "preparing": it may own a
       // tracker slot but no provider turn yet. Stopping it through the ordinary cancel path
       // alone leaves its preparation running, so a preparation arriving after the Stop would
@@ -2846,6 +2850,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       reply.status(409);
       return { error: '启动中的队列状态已变化，请重试', code: 'PRESTART_STATE_CHANGED' };
     }
+    // Force-reset means stop, not "retry in ten seconds": clear every backoff
+    // timer this thread still holds so no drain revives canceled work.
+    queueProcessor.forgetRetryDeferrals?.(threadId);
     await retirePending();
     if (prestartRetirement.retiredCatIds.length > 0) {
       await emitQueueUpdated(

@@ -8,11 +8,14 @@
       "skip": "Skip to chat",
       "busy": "Starting the showcase",
       "start": "Start the showcase",
-      "connect": "Choose and connect a workspace",
+      "workspace": "Save to",
+      "connected": "Workspace connected",
+      "useWorkspace": "Use this workspace",
+      "browse": "Choose another location",
       "prompt": "Collaboration task",
       "relay": "Team handoff",
-      "preview": "Workbench preview",
-      "handoff": "Hand off the work in the order given below. Each member checks the previous contribution and reports the handoff in the conversation. Save the finished work as a single self-contained HTML file with inline CSS and JavaScript, using the exact filename given below. Reply with a Markdown link to that workspace-relative path.",
+      "deliverable": "Save the result as one self-contained HTML file named {0}, with inline CSS and JavaScript. Reply with a Markdown link to the workspace-relative path.",
+      "handoff": "After saving and checking the file, put {0} on a line by itself at the end of your reply. Ask that teammate to open and review the same file and report the result in this conversation.",
       "preset": {
         "cafe": {
           "label": "Cat Café · Today's specials",
@@ -28,7 +31,10 @@
         }
       },
       "error": {
-        "workspace": "Choose a folder to connect as this conversation’s workspace for saving and previewing HTML.",
+        "workspace": "This location is not ready for saving your work. Use the recommended location or choose another authorized folder.",
+        "workspaceRead": "The workspace could not be read. Try again or choose another location.",
+        "connect": "This folder could not be connected. Check that it is accessible or choose another location.",
+        "browse": "This folder could not be opened. Enter another path in the directory browser.",
         "send": "The showcase message could not be sent. Try again.",
         "thread": "The team conversation could not be created or opened. Try again."
       }
@@ -407,11 +413,13 @@
       "librarySummary": "{0} collections, {1} archived",
       "searchQuality": "Search quality",
       "hitRate": "Hit rate {0}",
+      "hitRateWindow": "Hit rate {0} · {1} days",
       "replayDrift": "Replay similarity",
       "label": "Broken links",
-      "value": "{0} searches · {1} reflections",
-      "recallWindow": "{0} recalls / {1} day",
+      "value": "{0} searches · {1} reflections / {2} days",
       "indexUnavailable": "Memory indexing is temporarily unavailable.",
+      "driftSimilarity": "{0} samples · {1}% similarity",
+      "driftSamples": "{0} samples",
       "knowledgeDistribution": "Knowledge distribution"
     },
     "forgetDialog": {
@@ -812,6 +820,11 @@
     "voiceMode": "Voice mode"
   },
   "composerPop": {
+    "memberModel": {
+      "loading": "Resolving model",
+      "unreported": "Tool-selected model · not reported yet",
+      "unavailable": "Could not read model catalog"
+    },
     "folderCreation": {
       "text": "Create under {0}."
     },
@@ -832,9 +845,12 @@
     "sessionFrom": "Session source",
     "assignTo": "Which cat takes over",
     "noMembersForTool": "No member uses this tool yet",
+    "noMembers": "No members available yet. Build your cat team or add a member first.",
+    "createTeam": "Build your cat team",
     "addCat": "Add a cat",
     "recentSessions": "Recent sessions",
     "refreshList": "Refresh list",
+    "sessionsLoading": "Loading recent sessions…",
     "sessionsError": "Recent sessions temporarily unavailable.",
     "sessionsEmpty": "No recent sessions found",
     "verify": "Check session",
@@ -978,7 +994,7 @@
   "home": {
     "reconnect": "Reconnect",
     "importSession": "Attach an existing Claude Code or Codex session",
-    "guide": "Collaboration guide",
+    "guide": "Multi-agent collaboration demo",
     "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
   },
   "newLibrary": {
@@ -991,6 +1007,8 @@
   },
   "guide": {
     "replay": "Watch again",
+    "pause": "Pause",
+    "resume": "Resume",
     "preview": "Work preview",
     "next": "Next step",
     "demoStep": "Collaboration demo",

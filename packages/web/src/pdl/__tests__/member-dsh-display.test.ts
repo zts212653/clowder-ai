@@ -633,7 +633,7 @@ it('detail page reads a plugin-hosted DSH member through its bound adapter', asy
   expect(
     requested.some((body) => {
       const request = JSON.parse(body);
-      return request.dshDesktop === true && request.runtimeId === 'plugin:official.agent-dsh/dsh';
+      return request.ref === 'plugin:official.agent-dsh/dsh' && request.dshDesktop === undefined;
     }),
   ).toBe(true);
   expect(requested.some((body) => JSON.parse(body).runtimeId === 'dsh')).toBe(false);

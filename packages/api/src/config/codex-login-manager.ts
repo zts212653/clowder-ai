@@ -13,29 +13,63 @@ import { describeCodexManagedLayout, prepareCodexManagedLayout } from './codex-m
 import { assertCodexSharedStateRoots } from './codex-shared-state.js';
 
 const ACTIVE = new Set(['preparing', 'queued', 'waiting']);
-function processBirth(pid: number): string {
+/**
+ * `processBirth` shells out synchronously and used to spend the full 5s spawn timeout on the
+ * event loop for a pid that no longer exists. A dead pid is knowable with a cheap `kill(0)`
+ * probe, and a live pid's birth time never changes, so both are memoized here. This keeps the
+ * account listing / login reconciliation path from stalling every request that touches it.
+ */
+const PROCESS_BIRTH: Map<number, string> = new Map();
+const PROCESS_BIRTH_LIMIT = 256;
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    if (process.platform === 'win32')
-      return execFileSync(
-        join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-        [
-          '-NoLogo',
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks`,
-        ],
-        { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
-      ).trim();
-    return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], {
-      encoding: 'utf8',
-      timeout: 1000,
-      env: { LC_ALL: 'C', TZ: 'UTC', PATH: '/usr/bin:/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+function processBirth(pid: number): string {
+  const cached = PROCESS_BIRTH.get(pid);
+  if (cached !== undefined) return cached;
+  if (!processAlive(pid)) {
+    rememberProcessBirth(pid, '');
     return '';
   }
+  let birth = '';
+  try {
+    birth =
+      process.platform === 'win32'
+        ? execFileSync(
+            join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+            [
+              '-NoLogo',
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks`,
+            ],
+            { encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+          ).trim()
+        : execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], {
+            encoding: 'utf8',
+            timeout: 1000,
+            env: { LC_ALL: 'C', TZ: 'UTC', PATH: '/usr/bin:/bin', NODE_ENV: process.env.NODE_ENV ?? 'production' },
+            stdio: ['ignore', 'pipe', 'ignore'],
+          }).trim();
+  } catch {
+    birth = '';
+  }
+  rememberProcessBirth(pid, birth);
+  return birth;
+}
+function rememberProcessBirth(pid: number, birth: string): void {
+  if (PROCESS_BIRTH.size >= PROCESS_BIRTH_LIMIT) {
+    const oldest = PROCESS_BIRTH.keys().next();
+    if (!oldest.done) PROCESS_BIRTH.delete(oldest.value);
+  }
+  PROCESS_BIRTH.set(pid, birth);
 }
 export function codexLoginOwnerAlive(attempt: CodexLoginAttempt): boolean {
   const current = processBirth(attempt.ownerPid);

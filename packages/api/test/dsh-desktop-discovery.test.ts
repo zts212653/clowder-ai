@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { discoverDshRuntimes } from '../src/routes/native-dsh-discovery.js';
 import { discoverNativeRuntimes } from '../src/routes/native-runtimes.js';
-import { resolveDshDesktopHome } from '../src/utils/dsh-desktop-launch.js';
+import { clearDshDesktopDiscoveryCache, resolveDshDesktopHome } from '../src/utils/dsh-desktop-launch.js';
 
 function useWin32Platform(t: test.TestContext) {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -15,6 +15,33 @@ function useWin32Platform(t: test.TestContext) {
   t.after(() => {
     if (descriptor) Object.defineProperty(process, 'platform', descriptor);
   });
+}
+
+const registryEntries = (roots: readonly string[]) =>
+  roots.map((root, index) => ({
+    key: `HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\fixture-${index}`,
+    root,
+  }));
+
+/** `reg.exe query <hive> /s /f "DeepSeek Harness" /d` output for the fixture install roots. */
+function registrySearch(roots: readonly string[]) {
+  return registryEntries(roots)
+    .map(
+      ({ key, root }) =>
+        `\r\n${key}\r\n    DisplayName    REG_SZ    DeepSeek Harness\r\n    InstallLocation    REG_SZ    ${root}\r\n`,
+    )
+    .join('');
+}
+
+function registryInstallLocation(roots: readonly string[], key: string | undefined) {
+  const entry = registryEntries(roots).find((candidate) => candidate.key === key);
+  return entry ? `\r\n${entry.key}\r\n    InstallLocation    REG_SZ    ${entry.root}\r\n` : '';
+}
+
+function registryResponse(roots: readonly string[], args: readonly string[]) {
+  if (args.includes('/s')) return registrySearch(roots);
+  if (args.includes('/v') && args.includes('InstallLocation')) return registryInstallLocation(roots, args[1]);
+  return '';
 }
 
 test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP patch', async (t) => {
@@ -62,14 +89,20 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     t.mock.method(childProcess, 'execFileSync', () => {
       throw Error('discovery must not block the API event loop');
     });
-    t.mock.method(childProcess, 'execFile', (_file, _args, _options, callback) => {
-      setImmediate(() => callback(null, JSON.stringify([desktop]), ''));
+    t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
+      if (file === 'reg.exe') {
+        const output = registryResponse([desktop], args);
+        setImmediate(() => callback(null, output, ''));
+        return;
+      }
+      callback(null, JSON.stringify([desktop]), '');
     });
     syncBuiltinESMExports();
     t.after(() => {
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
+    clearDshDesktopDiscoveryCache();
     assert.equal((await discoverDshRuntimes())[0]?.command, command);
   });
   await t.test('the official Desktop remains a candidate despite PATH and a broken native ACP patch', async () => {
@@ -120,9 +153,8 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
   await t.test('multiple installations match the running official Host or offer explicit locations', async (t) => {
     useWin32Platform(t);
     let running = true;
-    t.mock.method(childProcess, 'execFile', (_file, args, _options, callback) => {
-      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-      if (script.includes('Get-ItemProperty')) return callback(null, JSON.stringify([desktop, other]), '');
+    t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
+      if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
       callback(
         null,
         JSON.stringify({
@@ -145,10 +177,12 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
+    clearDshDesktopDiscoveryCache();
     const active = await discoverDshRuntimes();
     assert.equal(active.length, 1);
     assert.equal(active[0]?.command, join(other, 'resources/runtime/cli/bin/dsh.cmd'));
     running = false;
+    clearDshDesktopDiscoveryCache();
     const choices = await discoverDshRuntimes();
     assert.equal(choices.length, 2);
     assert.notEqual(choices[0]?.id, choices[1]?.id);
@@ -157,9 +191,8 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
   for (const failure of [new Error('Desktop process query timed out'), 'not JSON', '{"processes":[]}']) {
     await t.test(`optional Desktop disambiguation failure preserves discovery: ${String(failure)}`, async (t) => {
       useWin32Platform(t);
-      t.mock.method(childProcess, 'execFile', (_file, args, _options, callback) => {
-        const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-        if (script.includes('Get-ItemProperty')) return callback(null, JSON.stringify([desktop, other]), '');
+      t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
+        if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
         if (failure instanceof Error) return callback(failure, '', '');
         callback(null, failure, '');
       });
@@ -168,6 +201,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
         t.mock.restoreAll();
         syncBuiltinESMExports();
       });
+      clearDshDesktopDiscoveryCache();
       const { runtimes } = await discoverNativeRuntimes(root, () => null);
       assert.deepEqual(
         runtimes.filter((runtime) => runtime.id === 'codex' || runtime.id === 'claude').map((runtime) => runtime.id),

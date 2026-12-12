@@ -21,9 +21,10 @@ import { once } from 'node:events';
 import { realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { childProcessEnvironment, sanitizeChildExecArgv } from './child-node-environment.js';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } from './windows-job-execution-links.js';
-import { HELPER_TIMEOUT } from './windows-job-native.js';
+import { HELPER_TIMEOUT, isInteropUnavailableReason } from './windows-job-native.js';
 import {
   adoptWindowsApiJob,
   clearWindowsJobOwner,
@@ -161,8 +162,14 @@ export interface WindowsProviderLaunch {
 }
 
 export interface WindowsProviderHost {
-  /** The job that owns this host and, after launch, the whole provider tree. */
-  readonly job: WindowsJobOwnerEntry;
+  /**
+   * The job that owns this host and, after launch, the whole provider tree. Absent only when the
+   * Job Object interop itself is unavailable: the host then runs the provider degraded instead of
+   * failing the turn before it starts.
+   */
+  readonly job?: WindowsJobOwnerEntry;
+  /** Why this host could not own a job; present exactly when `job` is absent. */
+  readonly degradedReason?: string;
   /** Exact execution coordinates recorded in this host's Job link, when scoped. */
   readonly linkedExecution?: Readonly<CliExecutionOwnerRef>;
   /** Data root holding the job's owner record; its execution links belong there too. */
@@ -189,6 +196,14 @@ function readyJob(message: unknown, hostPid: number | undefined): WindowsJobOwne
   return record && record.apiPid === hostPid ? { ...record, path: message.path } : null;
 }
 
+/** A host that could not load the Job interop still reports ready so its provider can run. */
+function degradedHost(message: unknown): string | null {
+  if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'degraded') return null;
+  return 'reason' in message && typeof message.reason === 'string'
+    ? message.reason
+    : 'windows_provider_job_interop_unavailable';
+}
+
 /**
  * Start a provider host and wait until its job owns it. Throws a recoverable error when the host
  * cannot be owned in time; nothing has been launched then, and the host is already ended.
@@ -197,9 +212,15 @@ export async function prepareWindowsProviderHost(
   options: { dataDir?: string; spawnHost?: typeof spawn } = {},
 ): Promise<WindowsProviderHost> {
   const dataDir = resolveCatCafeDataRoot(options.dataDir);
-  const nodeArgs = HOST_SCRIPT.endsWith('.ts') ? [...process.execArgv, HOST_SCRIPT] : [HOST_SCRIPT];
+  // This surrogate host only holds the job and forwards stdio. It is not the provider, so it must
+  // not re-enter the Host's Node permission fence (its startup SecurityWarnings would otherwise
+  // share the provider's stderr and mask the provider's real failure).
+  const nodeArgs = HOST_SCRIPT.endsWith('.ts')
+    ? [...sanitizeChildExecArgv(process.execArgv), HOST_SCRIPT]
+    : [HOST_SCRIPT];
   const prepareAttempt = async () => {
     const host = (options.spawnHost ?? spawn)(process.execPath, [...nodeArgs, dataDir], {
+      env: childProcessEnvironment(),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
@@ -207,9 +228,10 @@ export async function prepareWindowsProviderHost(
     host.stdin?.on('error', () => {});
     const exited = new Promise<void>((resolve) => host.once('exit', () => resolve()));
     type NotReady = { failure: string; helperTimedOut?: boolean };
-    const ready = await new Promise<WindowsJobOwnerEntry | NotReady>((resolve) => {
+    type Degraded = { degraded: string };
+    const ready = await new Promise<WindowsJobOwnerEntry | Degraded | NotReady>((resolve) => {
       const timer = setTimeout(() => resolve({ failure: 'host_ready_timeout' }), READY_TIMEOUT_MS);
-      const finish = (value: WindowsJobOwnerEntry | NotReady): void => {
+      const finish = (value: WindowsJobOwnerEntry | Degraded | NotReady): void => {
         clearTimeout(timer);
         resolve(value);
       };
@@ -217,6 +239,11 @@ export async function prepareWindowsProviderHost(
         const job = readyJob(message, host.pid);
         if (job) {
           finish(job);
+          return;
+        }
+        const degraded = degradedHost(message);
+        if (degraded) {
+          finish({ degraded });
           return;
         }
         const helperTimedOut =
@@ -249,11 +276,18 @@ export async function prepareWindowsProviderHost(
   }
   const { host, ready, exited } = attempt;
   if ('failure' in ready) throw new Error(`windows_provider_host_unavailable:${ready.failure}`);
+  const job = 'degraded' in ready ? undefined : ready;
+  const degradedReason = 'degraded' in ready ? ready.degraded : undefined;
+  if (degradedReason)
+    console.warn(
+      `[windows-provider-host] Windows Job Object interop unavailable; launching this provider without kernel job ownership so the turn can run: ${degradedReason}`,
+    );
 
   let launched = false;
   let directoryState: 'unchecked' | 'checking' | 'held' = 'unchecked';
   return {
-    job: ready,
+    ...(job ? { job } : {}),
+    ...(degradedReason ? { degradedReason } : {}),
     dataDir,
     async holdWorkingDirectory(expected, signal) {
       signal.throwIfAborted();
@@ -291,10 +325,18 @@ export async function prepareWindowsProviderHost(
     async close() {
       if (host.exitCode === null && host.signalCode === null) host.kill();
       await exited;
-      let evidence = await queryWindowsJobStopEvidence(ready);
+      // Degraded hosts have no kernel proof to read. The host exit is still observed, so the turn
+      // can settle; the caller gets an explicit reason instead of a fabricated job verdict.
+      if (!job)
+        return {
+          verdict: 'absent',
+          activeProcesses: 0,
+          reason: `windows_provider_job_unavailable:${degradedReason ?? 'unknown'}`,
+        };
+      let evidence = await queryWindowsJobStopEvidence(job);
       for (let attempt = 1; evidence.verdict === 'present' && attempt < CLOSE_QUERY_ATTEMPTS; attempt += 1) {
         await delay(CLOSE_QUERY_INTERVAL_MS);
-        evidence = await queryWindowsJobStopEvidence(ready);
+        evidence = await queryWindowsJobStopEvidence(job);
       }
       // The owner record stays: until the caller records the stop, it is how a restart finds this job.
       return evidence;
@@ -331,11 +373,18 @@ export async function createWindowsProviderHostScope(options: {
   const linkPaths: string[] = [];
   const prepareLinked = async (): Promise<WindowsProviderHost> => {
     const host = await prepareWindowsProviderHost({ dataDir: options.dataDir });
+    // A degraded host owns no job, so there is no owner record or link to add. Its provider still
+    // runs and its close() reports the observed host exit.
+    const job = host.job;
+    if (!job) {
+      hosts.push(host);
+      return host;
+    }
     // A host whose link cannot be written must not run unaccounted: end it within this owner.
     try {
       const link = recordWindowsJobExecutionLink({
         dataDir: host.dataDir,
-        jobName: host.job.jobName,
+        jobName: job.jobName,
         execution: options.execution,
       });
       linkPaths.push(link.path);
@@ -344,7 +393,7 @@ export async function createWindowsProviderHostScope(options: {
       return linkedHost;
     } catch (error) {
       // No link names this job, so nothing depends on its record once it is verifiably closed.
-      if ((await host.close()).verdict === 'absent') clearWindowsJobOwner(host.job.path);
+      if ((await host.close()).verdict === 'absent') clearWindowsJobOwner(job.path);
       throw error;
     }
   };
@@ -377,7 +426,7 @@ export async function createWindowsProviderHostScope(options: {
     },
     clearEvidence() {
       for (const path of linkPaths) clearWindowsJobExecutionLink(path);
-      for (const host of hosts) clearWindowsJobOwner(host.job.path);
+      for (const host of hosts) if (host.job) clearWindowsJobOwner(host.job.path);
     },
   };
 }
@@ -436,15 +485,31 @@ function isLaunch(message: unknown): message is { type: 'launch'; plan: WindowsP
 /** The host process: own the job first, start the provider only on `launch`, mirror its stdio and exit. */
 async function runHost(dataDir: string): Promise<void> {
   // An API that dies before launch leaves nothing to start; during the run this ends the tree.
-  const onDisconnect = (): void => process.exit(0);
+  let heldPath: string | undefined;
+  let provider: ChildProcess | undefined;
+  let degraded = false;
+  const onDisconnect = (): void => {
+    // A degraded host owns no kernel job, so KILL_ON_JOB_CLOSE cannot reap the provider for it.
+    // Best effort on the direct child; the caller still observes this host's exit.
+    if (degraded && provider && provider.exitCode === null && provider.signalCode === null) provider.kill();
+    process.exit(0);
+  };
   process.once('disconnect', onDisconnect);
   // The API that started this host waits for it, so it is still this process's parent here.
   const adoption = await adoptWindowsApiJob({ dataDir, controllerPid: process.ppid });
-  if (!adoption.adopted) {
+  // #DEF-002: an environment that cannot compile or load the Job interop must not fail every turn
+  // before its provider starts. Any other adoption failure keeps the original hard failure.
+  degraded = !adoption.adopted && isInteropUnavailableReason(adoption.reason);
+  if (!adoption.adopted && !degraded) {
     process.send?.({ type: 'failed', reason: adoption.reason }, () => process.exit(1));
     return;
   }
-  let heldPath: string | undefined;
+  const holdWorkingDirectory = adoption.adopted ? adoption.holdWorkingDirectory : undefined;
+  const settleDirectory = (directory: ReturnType<typeof windowsWorkingDirectory>): void => {
+    heldPath = directory.path;
+    process.once('message', launch);
+    process.send?.({ type: 'held-cwd', ...directory });
+  };
   const launch = (message: unknown) => {
     if (!isLaunch(message)) return process.exit(65);
     const { plan } = message;
@@ -458,6 +523,7 @@ async function runHost(dataDir: string): Promise<void> {
       stdio: [stdin, 'pipe', 'pipe'],
       windowsHide: true,
     });
+    provider = child;
     if (child.stdin) {
       child.stdin.on('error', () => {});
       process.stdin.pipe(child.stdin);
@@ -491,22 +557,25 @@ async function runHost(dataDir: string): Promise<void> {
     if (message && typeof message === 'object' && 'type' in message && message.type === 'hold-cwd') {
       if (!('path' in message) || typeof message.path !== 'string') return process.exit(65);
       const path = message.path;
-      if (!adoption.holdWorkingDirectory) return process.exit(65);
-      void adoption
-        .holdWorkingDirectory(path)
+      if (!holdWorkingDirectory) {
+        // Degraded: no helper holds the tree, but the host can still verify and enter the cwd.
+        process.chdir(path);
+        settleDirectory(windowsWorkingDirectory('.'));
+        return;
+      }
+      void holdWorkingDirectory(path)
         .then(() => {
           process.chdir(path);
-          const directory = windowsWorkingDirectory('.');
-          heldPath = directory.path;
-          process.once('message', launch);
-          process.send?.({ type: 'held-cwd', ...directory });
+          settleDirectory(windowsWorkingDirectory('.'));
         })
         .catch(() => process.exit(65));
     } else {
       launch(message);
     }
   });
-  process.send?.({ type: 'ready', record: adoption.job.record, path: adoption.job.record.path });
+  if (adoption.adopted)
+    process.send?.({ type: 'ready', record: adoption.job.record, path: adoption.job.record.path });
+  else process.send?.({ type: 'degraded', reason: adoption.reason });
 }
 
 if (process.argv[1] === HOST_SCRIPT) {

@@ -39,8 +39,18 @@ import { useNewConversationImport } from './useNewConversationImport';
 const DRAFT_THREAD_ID = 'default';
 const EMPTY_DRAFT: ChatInputDraftSnapshot = { text: '', files: [], contextAttachments: [] };
 
-function definitivePreCreateRejection(status: number): boolean {
-  return status === 400 || status === 403 || status === 422;
+export function definitivePreCreateRejection(status: number): boolean {
+  // 409 is a definitive refusal too (owner admission / journey ownership).
+  // Retrying with the same intent cannot turn it into a thread, and keeping
+  // creationStarted would leave the composer locked after a reload.
+  return status === 400 || status === 403 || status === 409 || status === 422;
+}
+
+export function optionsLockedForPhase(phase: FirstMessageAdmissionPhase): boolean {
+  // Only a live request may lock project/cat choices. Persisted
+  // `creationStarted` is request history, not an in-flight signal: after a
+  // rejection or a reload it must not keep the options disabled.
+  return phase === 'creating' || phase === 'sending';
 }
 
 function restoreAttachments(files: File[], contextAttachments: ContextAttachment[]): void {
@@ -273,13 +283,13 @@ export function useNewConversationAdmission(
   const updateIntent = useCallback(
     (patch: Partial<Pick<PendingNewConversationIntent, 'projectPath' | 'preferredCats' | 'title' | 'pinned'>>) => {
       const current = intentRef.current;
-      if (!current || current.creationStarted) return;
+      if (!current || optionsLockedForPhase(phase)) return;
       const next = { ...current, ...patch };
       intentRef.current = next;
       setIntent(next);
       void save(next).catch(() => undefined);
     },
-    [save],
+    [phase, save],
   );
   const updateProject = useCallback((projectPath: string | undefined) => updateIntent({ projectPath }), [updateIntent]);
 
@@ -306,7 +316,7 @@ export function useNewConversationAdmission(
     phase,
     uploadStatus,
     uploadError,
-    optionsLocked: Boolean(intent?.creationStarted || phase === 'creating' || phase === 'sending'),
+    optionsLocked: optionsLockedForPhase(phase),
     updateTitle: (title) => updateIntent({ title }),
     updatePinned: (pinned) => updateIntent({ pinned }),
     updateProject,

@@ -50,7 +50,7 @@ pdl:
               as: float
       popups:
         guide:
-          at: fill
+          at: center
           exit:
             - x
             - esc
@@ -71,9 +71,22 @@ pdl:
             - type: dialog
               pop: guide
               title: t:home.guide
-              layout: fill
-              span: full
               actions:
+                - type: button
+                  icon:
+                    of: $.player.playing
+                    map:
+                      "true": pause
+                      "false": play
+                  label:
+                    of: $.player.playing
+                    map:
+                      "true": t:guide.pause
+                      "false": t:guide.resume
+                  act: rpPlay
+                  when:
+                    - $.player
+                    - "!$.player.ended"
                 - type: button
                   icon: refresh
                   label: t:guide.replay
@@ -136,18 +149,19 @@ pdl:
                 - type: button
                   label: t:nativeSetup.skip
                   act: nativeSetupSkip
-                  disabled: $.busy
+                  disabled: $.anyBusy
                 - type: button
                   primary: true
                   label: $.createLabel
                   act: nativeCreate
                   disabled: $.createDisabled
+                  busy: $.creating
                   when: "!$.canEnter"
                 - type: button
                   primary: true
                   label: t:nativeSetup.enter
                   act: nativeSetupDone
-                  disabled: $.busy
+                  disabled: $.anyBusy
                   when: $.canEnter
               blocks:
                 - type: box
@@ -163,6 +177,11 @@ pdl:
                             args:
                               - $.readyCount
                               - $.totalCount
+                        - type: text
+                          id: native-probe-live
+                          variant: meta
+                          when: $.detecting
+                          text: t:nativeSetup.detectingDetail
                       right:
                         - type: button
                           label: t:home.guide
@@ -170,12 +189,17 @@ pdl:
                           args:
                             ref: guide
                           when: $.guide
-                          disabled: $.busy
+                          disabled: $.anyBusy
                         - type: button
                           icon: refresh
-                          label: t:nativeSetup.detect
+                          label: $.detectLabel
                           act: nativeDetect
-                          disabled: $.busy
+                          disabled: $.anyBusy
+                          busy: $.detecting
+                    - type: notice
+                      tone: warn
+                      text: t:nativeSetup.retryingDetail
+                      when: $.retrying
                     - type: box
                       variant: inline
                       note: native-probe-status
@@ -186,12 +210,6 @@ pdl:
                             - type: box
                               variant: inline
                               note: native-client
-                              when:
-                                of: "@state"
-                                map:
-                                  ready: true
-                                  loginRequired: true
-                                  _: false
                               blocks:
                                 - type: text
                                   variant: value
@@ -213,15 +231,27 @@ pdl:
                                   when: "@loginCommand"
                                 - type: button
                                   size: xs
-                                  label: t:nativeSetup.openSettings
+                                  label: "@setupLabel"
                                   act: nativeReadinessAction
-                                  disabled: $.busy
+                                  disabled: $.anyBusy
+                                  args:
+                                    id: "@id"
+                                    target: "@setupTarget"
+                                    pluginId: "@pluginId"
                                   when:
                                     - "!@loginCommand"
                                     - of: "@state"
                                       map:
                                         ready: false
                                         _: true
+                                    - of: "@setupTarget"
+                                      map:
+                                        inline: false
+                                        _: true
+                                - type: text
+                                  variant: meta
+                                  text: "@setupHint"
+                                  when: "@setupHint"
                 - type: notice
                   tone: warn
                   text:
@@ -244,7 +274,7 @@ pdl:
                       act: nativeReadinessAction
                       args:
                         action: $.readiness.action
-                      disabled: $.busy
+                      disabled: $.anyBusy
                 - type: notice
                   tone: warn
                   text:
@@ -264,6 +294,9 @@ pdl:
                     - type: button
                       label: t:nativeSetup.openSettings
                       act: nativeReadinessAction
+                      args:
+                        target: $.setupTarget
+                        pluginId: $.setupPluginId
                 - type: box
                   note: native-role-list
                   blocks:
@@ -367,6 +400,10 @@ pdl:
                               tone: ok
                               text: t:nativeSetup.created
                               when: $.existingId
+                            - type: status
+                              tone: info
+                              text: t:nativeSetup.creatingRow
+                              when: $.creating
                         - type: text
                           variant: meta
                           text: $.form.roleDescription
@@ -384,6 +421,7 @@ pdl:
                       id: $.fieldIds.model
                       label: t:runtime.model
                       value: $.modelInput
+                      curValue: $.modelValue
                       placeholder: $.modelPlaceholder
                       listFrom: $.modelOptions
                       input: nativeModelInput
@@ -399,6 +437,14 @@ pdl:
                       placeholder: $.modelPlaceholder
                       disabled: true
                       when: $.modelDisabled
+                    - type: box
+                      variant: inline
+                      note: native-probe-live
+                      when: $.loading
+                      blocks:
+                        - type: text
+                          variant: meta
+                          text: t:nativeSetup.loadingModels
                     - type: select
                       id: $.fieldIds.effort
                       label: t:nativeSetup.effort
@@ -421,17 +467,17 @@ pdl:
                   when: $.hasExtras
                   blocks:
                     - type: select
-                      id: $.fieldIds.account
-                      label: t:memberForm.fields.account
-                      prefix: t:memberForm.fields.account
-                      value: $.form.accountRef
-                      from: $.accountOptions
+                      id: $.fieldIds.carrier
+                      label: t:nativeSetup.carrier
+                      prefix: t:nativeSetup.carrier
+                      value: $.carrier
+                      from: $.carrierOptions
                       change: nativePreference
-                      disabled: $.accountDisabled
+                      disabled: $.carrierDisabled
                       args:
-                        k: accountRef
+                        k: carrier
                         id: $.id
-                      when: $.accountOptions
+                      when: $.carrierOptions
                     - type: select
                       id: $.fieldIds.speed
                       label: t:nativeSetup.speed
@@ -444,22 +490,22 @@ pdl:
                         k: speed
                         id: $.id
                       when: $.speedOptions
+                    - type: select
+                      id: $.fieldIds.account
+                      label: t:memberForm.fields.account
+                      prefix: t:memberForm.fields.account
+                      value: $.form.accountRef
+                      from: $.accountOptions
+                      change: nativePreference
+                      disabled: $.accountDisabled
+                      args:
+                        k: accountRef
+                        id: $.id
+                      when: $.accountOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.fastUnavailable
                       when: $.capabilities.speed.fastDisabledReason
-                    - type: select
-                      id: $.fieldIds.carrier
-                      label: t:nativeSetup.carrier
-                      prefix: t:nativeSetup.carrier
-                      value: $.carrier
-                      from: $.carrierOptions
-                      change: nativePreference
-                      disabled: $.carrierDisabled
-                      args:
-                        k: carrier
-                        id: $.id
-                      when: $.carrierOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.modelRequired
@@ -11275,9 +11321,14 @@ pdl:
                             - $.status.collectionCount
                             - $.status.archivedCount
                         hitRate:
-                          t: memoryOwners.health.hitRate
-                          args:
-                            - $.status.hitRate
+                          of: $.status.readyRate
+                          map:
+                            "true":
+                              t: memoryOwners.health.hitRateWindow
+                              args:
+                                - $.status.hitRate
+                                - $.status.windowDays
+                            _: "—"
                         drift:
                           text: $.status.replayDrift
                         warning:
@@ -11288,19 +11339,17 @@ pdl:
                               args:
                                 - $.status.staleAnchors
                         usage:
-                          parts:
-                            - text:
-                                t: memoryOwners.health.value
-                                args:
-                                  - $.status.searches
-                                  - $.status.reflections
-                            - when: $.status.windowDays
-                              text:
-                                t: memoryOwners.health.recallWindow
-                                args:
-                                  - $.status.recallCount
-                                  - $.status.windowDays
-                          sep: " · "
+                          of: $.status.readyUsage
+                          map:
+                            "true":
+                              t: memoryOwners.health.value
+                              args:
+                                - of: $.status.searches
+                                  fmt: num
+                                - of: $.status.reflections
+                                  fmt: num
+                                - $.status.windowDays
+                            _: "—"
             - type: head
               variant: detail
               when: $.sdoc
@@ -15933,6 +15982,10 @@ pdl:
                               succeeded: t:common.status.completed
                               running: t:memoryOwners.stateNote.approving
                               failed: t:chat.deliveryState.failed
+                              response_failed: t:delivery.response_failed
+                              response_stopped: t:delivery.response_stopped
+                              response_replied: t:delivery.response_replied
+                              response_empty: t:delivery.response_empty
                               unavailable: t:delivery.recovery.unavailable
                               unknown: t:wsTrace.event.result.
                               _: "@state"
@@ -15944,6 +15997,8 @@ pdl:
                                 of: "@state"
                                 map:
                                   failed: danger
+                                  response_failed: danger
+                                  response_replied: ok
                                   succeeded: ok
                                   read: ok
                                   unavailable: warn
@@ -16609,9 +16664,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16631,9 +16685,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16887,9 +16940,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: set
                             args:
@@ -16909,7 +16961,7 @@ pdl:
                             title:
                               of: "@kind"
                               map:
-                                member: "@name"
+                                member: "@full"
                                 thread: "@name"
                                 all: "@name"
                                 breed:
@@ -17220,11 +17272,7 @@ pdl:
               items:
                 - type: button
                   primary: true
-                  label:
-                    of: $.browse.linking
-                    map:
-                      "true": t:wsFiles.addFolder
-                      _: t:composerPop.useFolder
+                  label: $.browse.useLabel
                   act: cafeUseFolder
                   disabled: $.browse.noPick
                   tip:
@@ -18175,12 +18223,44 @@ pdl:
                 - type: each
                   from: $.relay
                   blocks:
-                    - type: text
-                      variant: value
-                      text: "@label"
+                    - type: box
+                      variant: inline
+                      note: quick-start-relay-member
+                      blocks:
+                        - type: avatar
+                          lead: "@id"
+                          size: s
+                        - type: text
+                          variant: value
+                          text: "@name"
+            - type: box
+              variant: inline
+              note: quick-start-workspace
+              blocks:
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.workspace
                 - type: text
                   variant: value
-                  text: t:quickStart.showcase.preview
+                  text: $.workspacePath
+                  when: $.workspacePath
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.connected
+                  when: $.workspaceConnected
+                - type: button
+                  label: t:quickStart.showcase.useWorkspace
+                  act: qsSelectWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
+                  when: $.workspaceNeedsConnection
+                - type: button
+                  label: t:quickStart.showcase.browse
+                  act: qsBrowseWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
             - type: notice
               tone: warn
               text: $.error
@@ -19444,7 +19524,23 @@ pdl:
       wide: true
       submitLabel: t:importSession.notifications.foot
       blocks:
+        - type: notice
+          tone: info
+          when: "!$.tools"
+          text: t:importSession.noMembers
+          action:
+            - type: button
+              label: t:importSession.createTeam
+              act: open
+              args:
+                ref: members.detect
+            - type: button
+              label: t:importSession.addCat
+              act: open
+              args:
+                page: memberNew
         - type: settings
+          when: $.tools
           rows:
             - kind: field
               label: t:importSession.sessionFrom
@@ -19480,6 +19576,7 @@ pdl:
                     page: memberNew
         - type: list
           id: im-sess
+          when: $.cats
           label: t:importSession.recentSessions
           searchable: true
           actions:
@@ -19489,6 +19586,7 @@ pdl:
               label: t:importSession.refreshList
               act: cafeImRefresh
           load: $.sessLoad
+          loading: t:importSession.sessionsLoading
           error: t:importSession.sessionsError
           retry:
             act: cafeImRefresh
@@ -19505,7 +19603,7 @@ pdl:
             act: cafeImVerify
             args:
               v: "@q"
-            when: "@q"
+            disabled: "@emptyQuery"
           row:
             layout: two
             title: "@first"
@@ -22236,10 +22334,10 @@ pdl:
                         - "@cloud"
                 sub:
                   lit:
-                    - text: "@model"
-                      when: "@model"
-                    - text: t:members.page.model
-                      when: "!@model"
+                    - text: "@modelLine"
+                      when: "@modelLine"
+                    - text: t:nativeSetup.followNative
+                      when: "!@modelLine"
                 ctl:
                   lit:
                     - type: switch
@@ -24661,10 +24759,9 @@ pdl:
           label: $.handle
           meta:
             parts:
-              - text: $.breed
+              - text: $.full
               - text: $.id
                 mono: true
-              - text: $.modelLabel
               - control:
                   type: status
                   tone: warn

@@ -296,3 +296,30 @@ test('live member audit counts the captured runtime prompt and notices roster gr
     },
   );
 });
+
+test('a clean-empty project without a runtime catalog reports an empty budget, not 503', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'l0-budget-clean-empty-'));
+  const envKeys = ['CAT_TEMPLATE_PATH', 'CAT_CAFE_CONFIG_ROOT', 'CAT_CAFE_DATA_DIR', 'CAT_CAFE_WORKSPACE_ROOT'];
+  const original = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const previousCwd = process.cwd();
+  t.after(() => {
+    process.chdir(previousCwd);
+    for (const key of envKeys) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    catRegistry.reset();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const key of envKeys) delete process.env[key];
+  process.env.CAT_CAFE_CONFIG_ROOT = dir;
+  process.env.CAT_CAFE_DATA_DIR = dir;
+  process.env.CAT_CAFE_WORKSPACE_ROOT = dir;
+  process.chdir(dir);
+  catRegistry.reset();
+  const { auditL0Budget } = await import('../dist/domains/cats/services/context/l0-budget-audit.js');
+  const budget = await auditL0Budget({ projectRoot: dir, userId: 'fixture-owner' });
+  assert.deepEqual(budget.members, []);
+  assert.equal(budget.profile, 'current-user');
+  assert.equal(budget.referenceTokens, 6000);
+});

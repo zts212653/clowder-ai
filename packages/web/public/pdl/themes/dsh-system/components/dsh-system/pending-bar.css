@@ -1,0 +1,61 @@
+/* @layer: visual
+ * @host-contract: PDL chatpage, composer, projectChatData, inbox locators and msgJump
+ * @shim-until: Host exposes a pre-composer slot and complete per-thread decision anchors. */
+.chat[data-ocontainer="main.chat"]:has(> .dsh-pending-bar) > .composer-wrap [data-act="streamLatest"] {
+  display: none;
+}
+
+.dsh-pending-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  box-sizing: border-box;
+  inline-size: min(calc(100% - 2 * var(--dsh-reading-gutter)), calc(var(--dsh-reading-width) + 2 * var(--dsh-composer-overhang)));
+  margin-inline: auto;
+  padding-block: 2px;
+  border-block-start: 1px solid var(--line);
+}
+
+.dsh-pending-steps {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.dsh-pending-bar [hidden],
+.dsh-pending-bar[hidden] { display: none; }
+
+.dsh-pending-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  min-inline-size: 28px;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  padding-inline: 4px;
+  font: inherit;
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dsh-pending-bar button .ic { flex: none; }
+.dsh-pending-bar button:hover { background: var(--bg-hover); }
+.dsh-pending-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+#dsh-pending-jump { min-inline-size: 0; color: var(--fg-strong); }
+#dsh-pending-jump::before {
+  content: '';
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+#dsh-pending-jump > span { overflow: hidden; text-overflow: ellipsis; }
+#dsh-pending-latest { flex: none; margin-inline-start: auto; }

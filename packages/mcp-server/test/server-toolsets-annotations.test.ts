@@ -40,11 +40,33 @@ describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
       try {
         const { tools } = await client.listTools();
         assert.ok(tools.some((tool) => tool.name === 'cat_cafe_post_message'));
-        for (const tool of tools) assert.equal(tool._meta?.['anthropic/alwaysLoad'], undefined, tool.name);
+        let markedAlwaysLoad = 0;
+        for (const tool of tools) {
+          const definition = CANONICAL_TOOL_REGISTRY.find((candidate) => candidate.name === tool.name);
+          assert.ok(definition, `${tool.name} must come from the canonical registry`);
+          const alwaysVisible = definition.policy.schemaDelivery.policy === 'always-visible';
+          if (alwaysVisible) markedAlwaysLoad += 1;
+          assert.equal(
+            tool._meta?.['anthropic/alwaysLoad'],
+            alwaysVisible ? true : undefined,
+            `${tool.name}: only an always-visible canonical tool may opt out of native deferred discovery`,
+          );
+        }
+        assert.ok(markedAlwaysLoad > 0, 'at least one always-visible tool must be marked always-load');
       } finally {
         await client.close();
         await server.close();
       }
+    }
+  });
+
+  it('projects the declared-tool bridge into the host-core (clean session) surface', () => {
+    for (const name of ['plugin_list_tools', 'plugin_call']) {
+      assert.equal(
+        ALWAYS_VISIBLE_TOOL_NAMES.includes(name),
+        true,
+        `${name} must be projected by the always-visible core surface`,
+      );
     }
   });
 

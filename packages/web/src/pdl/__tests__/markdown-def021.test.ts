@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+
+const PDL_DIR = path.resolve(process.cwd(), 'public/pdl');
+
+function bootPdlLibrary() {
+  const loadOrder = JSON.parse(readFileSync(path.join(PDL_DIR, 'load-order.json'), 'utf8')) as {
+    scripts: string[];
+  };
+  const sandbox: Record<string, unknown> = {
+    window,
+    document,
+    NodeFilter: window.NodeFilter,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    Node: window.Node,
+    URL,
+    localStorage,
+    console,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0),
+    cancelAnimationFrame: clearTimeout,
+    ResizeObserver: window.ResizeObserver,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  const ctx = vm.createContext(sandbox);
+  for (const script of loadOrder.scripts) {
+    const full = path.join(PDL_DIR, script);
+    vm.runInContext(readFileSync(full, 'utf8'), ctx, { filename: full });
+  }
+  return ctx;
+}
+
+describe('chat Markdown defects (DEF-021)', () => {
+  it('renders GFM strikethrough but keeps single and numeric ranges literal', () => {
+    const ctx = bootPdlLibrary();
+    const host = document.createElement('div');
+    host.innerHTML = vm.runInContext(
+      `mdLite('删除线 ~~strike~~ 与区间 10~20、600~900，单个 ~ 不动。')`,
+      ctx,
+    ) as string;
+    const del = Array.from(host.querySelectorAll('del'));
+    expect(del.map((node) => node.textContent)).toEqual(['strike']);
+    const text = host.textContent ?? '';
+    expect(text).toContain('10~20');
+    expect(text).toContain('600~900');
+    expect(text).toContain('单个 ~ 不动');
+  });
+
+  it('puts an accessible copy button on a code block and copies the raw code text', () => {
+    const ctx = bootPdlLibrary();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      host.innerHTML = vm.runInContext(
+        "mdLite('```js\\nconst UAT_OK = 1;\\nconsole.log(\"markdown block\");\\n```')",
+        ctx,
+      ) as string;
+      const code = host.querySelector('.md > pre code');
+      const button = host.querySelector<HTMLButtonElement>('.md > pre button[data-act="copyCode"]');
+      expect(code?.textContent).toBe('const UAT_OK = 1;\nconsole.log("markdown block");');
+      expect(button).not.toBeNull();
+      expect(host.querySelector('.md > pre button[data-act="copyCode"]')).toBe(button);
+      expect(button?.getAttribute('aria-label')).toBeTruthy();
+
+      vm.runInContext("PLATFORM.clipboard = function (text) { window.__def021Copied = text; };", ctx);
+      button!.click();
+      expect((window as Window & { __def021Copied?: string }).__def021Copied).toBe(code?.textContent);
+      expect(button!.hasAttribute('data-copied')).toBe(true);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('normalizes Windows file:// links and carries their line fragment into the path', () => {
+    const ctx = bootPdlLibrary();
+    const host = document.createElement('div');
+    host.innerHTML = vm.runInContext(
+      `mdLite('[readme](file:///G:/AIwork/clowder-ai/docs/README.md#L12-L14) [encoded](file:///G:/AIwork/My%20File.md#L3) [plain](file:///G:/AIwork/clowder-ai/docs/README.md)')`,
+      ctx,
+    ) as string;
+    const links = Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-act="fileOpen"]'));
+    expect(links.map((link) => link.dataset.v)).toEqual([
+      '/G:/AIwork/clowder-ai/docs/README.md:12-14',
+      '/G:/AIwork/My File.md:3',
+      '/G:/AIwork/clowder-ai/docs/README.md',
+    ]);
+  });
+});

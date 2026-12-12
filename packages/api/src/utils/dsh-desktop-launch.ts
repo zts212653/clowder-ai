@@ -83,10 +83,6 @@ export function dshDesktopL0Compatibility(command: string, args: readonly string
   }
 }
 
-const desktopUninstallHives = [
-  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-] as const;
 const desktopRegistryValue = /^\s+(DisplayName|InstallLocation)\s+(REG_SZ|REG_EXPAND_SZ)\s+(.*)$/i;
 
 function registrySections(stdout: string) {
@@ -122,26 +118,12 @@ export function parseDshDesktopInstallLocation(stdout: string) {
   }
 }
 
-function runRegistryQuery(args: readonly string[]) {
-  return new Promise<string>((resolve, reject) => {
-    execFile(
-      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/reg.exe'),
-      [...args],
-      { encoding: 'utf8', timeout: 2_000, windowsHide: true },
-      (error, stdout) => {
-        if (!error) {
-          resolve(stdout);
-          return;
-        }
-        const status = (error as NodeJS.ErrnoException & { status?: number }).status;
-        if (status === 1 || error.code === 1 || error.code === '1') {
-          resolve(stdout ?? '');
-          return;
-        }
-        reject(error);
-      },
-    );
-  });
+const DESKTOP_COMMANDS_CACHE_TTL_MS = 30_000;
+let desktopCommandsCache: { at: number; commands: string[] } | undefined;
+
+/** @internal — drop the short registry discovery cache (tests and explicit Host refresh). */
+export function clearDshDesktopDiscoveryCache(): void {
+  desktopCommandsCache = undefined;
 }
 
 /** Decode InstallLocation from a UTF-16LE `reg.exe export` file (preserves Unicode paths). */
@@ -167,7 +149,7 @@ async function readRegistryInstallLocation(key: string): Promise<string | undefi
   const dir = await mkdtemp(join(tmpdir(), 'dsh-reg-'));
   const exportFile = join(dir, 'key.reg');
   try {
-    await runRegistryQuery(['export', key, exportFile, '/y']);
+    await queryRegistry(['export', key, exportFile, '/y']);
     const content = await readFile(exportFile, 'utf16le');
     return parseDshDesktopRegExport(content);
   } catch {
@@ -177,25 +159,34 @@ async function readRegistryInstallLocation(key: string): Promise<string | undefi
   }
 }
 
-async function findDshDesktopRegistryRoots() {
-  const listings = await Promise.all(
-    desktopUninstallHives.map((hive) => runRegistryQuery(['query', hive, '/s', '/f', 'DeepSeek Harness', '/d', '/e'])),
-  );
-  const keys = [...new Set(listings.flatMap(parseDshDesktopRegistryKeys))];
-  const locations = await Promise.all(keys.map((key) => readRegistryInstallLocation(key)));
-  return [...new Set(locations.filter((location): location is string => Boolean(location)))];
+/**
+ * Read Desktop installation metadata; no Harness process or package manager is started.
+ *
+ * The no-roots path reads the three uninstall hives directly with `reg.exe`. A filtered native
+ * query costs tens of milliseconds, while the previous cold PowerShell process cost ~2s and was
+ * the dominant part of the cold `POST /detect` budget. A short cache keeps the hot path stable
+ * while an explicit refresh still bypasses it.
+ */
+export async function findDshDesktopCommands(
+  installRoots?: string[],
+  options: { refresh?: boolean } = {},
+): Promise<string[]> {
+  if (installRoots) return readDshDesktopCommands(installRoots);
+  if (!options.refresh) {
+    const cached = desktopCommandsCache;
+    if (cached && Date.now() - cached.at < DESKTOP_COMMANDS_CACHE_TTL_MS) return cached.commands;
+  }
+  const commands = await readDshDesktopCommands();
+  desktopCommandsCache = { at: Date.now(), commands };
+  return commands;
 }
 
-/** Read Desktop installation metadata; no Harness process or package manager is started. */
-export async function findDshDesktopCommands(installRoots?: string[]) {
+async function readDshDesktopCommands(installRoots?: string[]): Promise<string[]> {
   let roots = installRoots;
   if (!roots) {
     if (process.platform !== 'win32') return [];
-    try {
-      roots = await findDshDesktopRegistryRoots();
-    } catch {
-      return [];
-    }
+    roots = await readDesktopUninstallRoots();
+    if (roots.length === 0) return [];
   }
   const commands = [
     ...new Set(
@@ -211,6 +202,40 @@ export async function findDshDesktopCommands(installRoots?: string[]) {
     (command) => runningProfiles(resolveDshDesktopLaunch(command, [])!.command, processes).length,
   );
   return running.length === 1 ? running : commands;
+}
+
+const DESKTOP_UNINSTALL_KEYS = [
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+] as const;
+
+/** Native registry read; `reg.exe` exits 1 when a filtered search finds nothing. */
+function queryRegistry(args: readonly string[], timeout = 3_000) {
+  return new Promise<string>((resolve) => {
+    execFile(
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'),
+      [...args],
+      { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 256 * 1024 },
+      (_error, stdout) => resolve(typeof stdout === 'string' ? stdout : ''),
+    );
+  });
+}
+
+/**
+ * Locate `DeepSeek Harness` install roots without starting PowerShell.
+ *
+ * A localised `reg.exe` message is irrelevant: only ASCII key/value names and the product's own
+ * DisplayName are parsed. The filtered `/s /f ... /d` search visits the hive in ~30–90ms instead
+ * of serialising every uninstall value through a cold Windows PowerShell process (~2s).
+ */
+async function readDesktopUninstallRoots(): Promise<string[]> {
+  const searches = await Promise.all(
+    DESKTOP_UNINSTALL_KEYS.map((key) => queryRegistry(['query', key, '/s', '/f', 'DeepSeek Harness', '/d', '/e'])),
+  );
+  const keys = [...new Set(searches.flatMap(parseDshDesktopRegistryKeys))];
+  const roots = await Promise.all(keys.map((key) => readRegistryInstallLocation(key)));
+  return [...new Set(roots.filter((root): root is string => typeof root === 'string' && root.trim() !== ''))];
 }
 
 function runDesktopQuery(script: string, timeout: number) {
@@ -266,15 +291,29 @@ export async function resolveDshDesktopHome(command: string) {
   return { nativeHome, nativeCwd: join(nativeHome, 'profiles/desktop') };
 }
 
-export async function findDshAdapterDesktop() {
-  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } as const };
-  const commands = await findDshDesktopCommands();
+interface DshAdapterDesktop {
+  readonly command?: string;
+  readonly startupArgs?: string[];
+  readonly state:
+    | { readonly status: 'ready'; readonly version: string }
+    | { readonly status: 'unavailable'; readonly reason: string }
+    | { readonly status: 'not-installed' };
+}
+
+/**
+ * Project the cached Desktop command discovery into the adapter contract. Detection calls this for
+ * every `detect` request, so it must not start a new PowerShell query each time; an explicit
+ * refresh reaches the registry again.
+ */
+export async function findDshAdapterDesktop(options: { refresh?: boolean } = {}): Promise<DshAdapterDesktop> {
+  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } };
+  const commands = await findDshDesktopCommands(undefined, { refresh: options.refresh });
   const [command] = commands;
-  if (!command) return { state: { status: 'not-installed' } as const };
-  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } as const };
+  if (!command) return { state: { status: 'not-installed' } };
+  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } };
   const startupArgs = ['--profile', 'acp'];
   const compatibility = dshDesktopL0Compatibility(command, startupArgs);
-  if (!compatibility?.supported)
-    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } as const };
-  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } as const };
+  if (!compatibility?.supported || !compatibility.desktopVersion)
+    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } };
+  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } };
 }

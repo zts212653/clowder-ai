@@ -25,7 +25,12 @@ import { inspectPluginMcpSchema } from '../declared/mcp-schema-admission.js';
 import { NativeMcpLaunches, type NativeMcpServer } from '../declared/native-mcp-launches.js';
 import { NativePluginActions } from '../declared/native-plugin-actions.js';
 import type { SharedMcpFactory } from '../declared/shared-mcp-factory.js';
-import { type PluginRuntimeLifecyclePort, removesPluginOwnedResources } from '../external-plugin-lifecycle-types.js';
+import { safeErrorProjection } from '../diagnostics/safe-error-projection.js';
+import {
+  PLUGIN_OWNER_DISABLED_REASON,
+  type PluginRuntimeLifecyclePort,
+  removesPluginOwnedResources,
+} from '../external-plugin-lifecycle-types.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import { assertExecutablePackage } from '../host-inventory/stored-manifest.js';
@@ -39,6 +44,20 @@ import {
   settlePluginInvocation,
 } from './host-invocation.js';
 import type { PluginCallContext } from './plugin-call-context.js';
+
+/** Optional shared-MCP projection budget; a stuck factory probe must not hold plugin activation. */
+const SHARED_MCP_PROBE_BUDGET_MS = 4_000;
+const SHARED_MCP_SCHEMA_BUDGET_MS = 3_000;
+
+function boundedProbe<T>(promise: Promise<T> | undefined, ms: number): Promise<T> {
+  if (!promise) return Promise.resolve(undefined as T);
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('shared MCP factory probe timed out')), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
 
 /**
  * F202 Train C1 — the Host's single runtime-carrier boundary.
@@ -157,6 +176,14 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
             nativeActionEnvironment: (contributionId) =>
               this.nativeActions.environment(pluginInstanceId, contributionId),
             nativeActionEnvironmentReferences: (id) => this.nativeActions.environmentReferences(pluginInstanceId, id),
+            onSkillPublicationFailure: (pluginId, error) => {
+              // A skill mount is a consumer-facing projection. Keep the runtime alive and log
+              // the real denial (Node permission-model messages, syscall and path are kept).
+              createModuleLogger('plugin/static-resources').warn(
+                { pluginId, pluginInstanceId, error: safeErrorProjection(error) },
+                'declared plugin skill publication failed; runtime stays active',
+              );
+            },
           },
         );
         await this.#runtimeContributions.activate(
@@ -208,7 +235,10 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     if (pkg?.manifest === null) {
       await this.beforeStop?.(pluginInstanceId, reason);
       await this.#runtimeContributions.deactivate(pluginInstanceId);
-      if (removesPluginOwnedResources(reason)) await removeDeclaredStaticResources(pkg.pluginId, this.resources);
+      if (removesPluginOwnedResources(reason))
+        await removeDeclaredStaticResources(pkg.pluginId, this.resources, {
+          retainMaterialization: reason === PLUGIN_OWNER_DISABLED_REASON,
+        });
       return;
     }
     const admission = await this.#admission(pluginInstanceId);
@@ -219,7 +249,9 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     await carrier.stop(pluginInstanceId, reason);
     await this.#memoryProvider?.finishStop(pluginInstanceId);
     if (removesPluginOwnedResources(reason)) {
-      await removeDeclaredStaticResources(admission.packageRecord.pluginId, this.resources);
+      await removeDeclaredStaticResources(admission.packageRecord.pluginId, this.resources, {
+        retainMaterialization: reason === PLUGIN_OWNER_DISABLED_REASON,
+      });
     }
   }
 
@@ -293,12 +325,23 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
   async #sharedFactories(admission: PluginRuntimeAdmission, carrier: PluginRuntimeCarrier) {
     const factories = new Map<string, SharedMcpFactory>();
     const unavailable = new Map<string, string>();
+    // Shared MCP is an optional in-process projection; the stdio launch stays usable when a
+    // factory/schema probe cannot settle. Bound the whole probe so activation stays <5s.
+    const deadlineAt = Date.now() + SHARED_MCP_PROBE_BUDGET_MS;
     for (const contribution of admission.packageRecord.manifest.contributions ?? []) {
       if (contribution.type !== 'mcp' || !contribution.sharedFactory) continue;
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) {
+        unavailable.set(contribution.id, 'shared_factory_probe_timeout');
+        continue;
+      }
       try {
-        const factory = await carrier.resolveMcpFactory?.(admission.instance.pluginInstanceId, contribution.id);
+        const factory = await boundedProbe(
+          carrier.resolveMcpFactory?.(admission.instance.pluginInstanceId, contribution.id),
+          remaining,
+        );
         if (factory) {
-          const issue = await inspectPluginMcpSchema(factory);
+          const issue = await inspectPluginMcpSchema(factory, Math.min(SHARED_MCP_SCHEMA_BUDGET_MS, remaining));
           if (issue === 'tool_schema_invalid') unavailable.set(contribution.id, issue);
           else factories.set(contribution.id, factory);
         } else unavailable.set(contribution.id, 'shared_factory_carrier_unavailable');
@@ -459,6 +502,25 @@ export class PluginRuntimeCarrierRouter implements PluginRuntimeLifecyclePort {
     request: Readonly<Record<string, unknown>>,
   ): Promise<unknown> {
     return this.#runtimeContributions.callPluginWebhook(pluginId, contributionId, request);
+  }
+
+  /** Distinguish "webhook not ready yet" from "no such webhook" for the forwarding route. */
+  async pluginWebhookState(pluginId: string): Promise<'ready' | 'starting' | 'unavailable'> {
+    if (this.#runtimeContributions.isPluginWebhookActive(pluginId)) return 'ready';
+    const snapshot = await this.inventory.snapshot({ pluginId });
+    const instance = snapshot.instances.find(
+      (candidate) => candidate.pluginId === pluginId && candidate.lifecycleState === 'installed',
+    );
+    if (!instance) return 'unavailable';
+    // Activation intent is already enabled/enabling but admission has not published `#active`.
+    if (instance.activationState === 'enabling') return 'starting';
+    if (
+      instance.activationState === 'enabled' &&
+      (instance.runtimeState === 'starting' || instance.runtimeState === 'handshaking')
+    ) {
+      return 'starting';
+    }
+    return 'unavailable';
   }
 
   async #select(pluginInstanceId: string): Promise<PluginRuntimeCarrier> {

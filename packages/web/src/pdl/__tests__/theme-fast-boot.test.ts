@@ -15,7 +15,7 @@ interface ThemeReadScope {
 }
 
 function bootTheme(
-  themes = selected,
+  themes: { active: string; customs: { id: string; theme: string }[] } | null = selected,
   list: (options: { signal: AbortSignal }) => Promise<unknown[]> = waitingCatalog,
   read = vi.fn(async () => pack(dsh)),
   readScope?: ThemeReadScope,
@@ -144,4 +144,47 @@ it('aborts the background catalog when the owner changes after the selected pack
 
   expect(theme.catalog()).not.toContain('stale-catalog');
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it('selects a built-in defaultSelected package when the owner has no saved preference', async () => {
+  const builtinDefault = { ...pack(dsh), builtin: true, defaultSelected: true };
+  const theme = bootTheme(
+    null,
+    async () => [pack('default'), builtinDefault],
+    vi.fn(async () => builtinDefault),
+  );
+  await theme.boot();
+
+  expect(theme.read).toHaveBeenCalledWith(dsh, expect.objectContaining({ notifyFailure: false }));
+  expect(theme.loaded()).toBe(dsh);
+  expect(theme.active()).toBe(`pkg:${dsh}`);
+  expect(theme.write).not.toHaveBeenCalled();
+});
+
+it('ignores defaultSelected on non-builtin packages when the owner has no saved preference', async () => {
+  const customPack = { ...pack('custom-try'), builtin: false, defaultSelected: true };
+  const read = vi.fn(async () => customPack);
+  const theme = bootTheme(null, async () => [pack('default'), customPack], read);
+  await theme.boot();
+
+  expect(read).not.toHaveBeenCalled();
+  expect(theme.loaded()).toBeNull();
+  expect(theme.active()).toBe('sys:1');
+  expect(theme.write).not.toHaveBeenCalled();
+});
+
+it('keeps explicit sys:1 choice even when a built-in defaultSelected package exists', async () => {
+  const builtinDefault = { ...pack(dsh), builtin: true, defaultSelected: true };
+  const read = vi.fn(async () => builtinDefault);
+  const theme = bootTheme(
+    { active: 'sys:1', customs: [] },
+    async () => [pack('default'), builtinDefault],
+    read,
+  );
+  await theme.boot();
+
+  expect(read).not.toHaveBeenCalled();
+  expect(theme.loaded()).toBeNull();
+  expect(theme.active()).toBe('sys:1');
+  expect(theme.write).not.toHaveBeenCalled();
 });

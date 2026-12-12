@@ -88,6 +88,47 @@ describe('chat contract projections', () => {
     expect(empty).toMatchObject({ preferredIds: [], attachments: [], members: expect.any(Array) });
   });
 
+  it('unlocks the home composer once a refused first send settles, including after a reload', () => {
+    const data = fixtureData(),
+      ui = fixtureUi();
+    data.threadId = 'default';
+    data.messages = [];
+    data.input = 'UAT_FIRST_REJECT_1';
+    data.readonly = false;
+    data.preparingImages = false;
+    data.uploadStatus = '';
+    ui.draft = { 'chat-input': data.input };
+    const admission = (homeState: { busy: boolean; state: string }) => ({
+      ready: true,
+      optionsLocked: true,
+      preferredCats: [],
+      homeState,
+    });
+    // A 409 leaves the persisted intent with creationStarted: optionsLocked stays true, but the phase is settled.
+    const refused = chatModels(data, ui, { admission: admission({ busy: false, state: 'send_failed' }) }).chatComposer;
+    expect(refused).toMatchObject({
+      locked: false,
+      input: { locked: false },
+      send: { disabled: false, reason: 'send' },
+    });
+    // A reload re-hydrates the same intent and resets the phase: the draft must not reopen locked.
+    const reloaded = chatModels(data, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer;
+    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false } });
+    // An admission that is genuinely creating or sending still locks the composer.
+    for (const state of ['creating', 'sending'])
+      expect(
+        chatModels(data, ui, { admission: admission({ busy: true, state }) }).chatComposer.locked,
+      ).toBe(true);
+    // Older hosts that only send optionsLocked keep the established contract.
+    expect(chatModels(data, ui, { admission: { ready: true, optionsLocked: true } }).chatComposer.locked).toBe(true);
+    // Other lock reasons are untouched.
+    expect(
+      chatModels({ ...data, readonly: true }, ui, { admission: admission({ busy: false, state: 'idle' }) })
+        .chatComposer.locked,
+    ).toBe(true);
+    expect(chatModels({ ...data, sending: true }, ui).chatComposer.locked).toBe(true);
+  });
+
   it('derives execution rows once per unchanged message and keeps paired output when another source changes', () => {
     const data = fixtureData(),
       ui = fixtureUi();
@@ -406,6 +447,54 @@ describe('chat contract projections', () => {
       queued: true,
       orderable: true,
     });
+  });
+
+  it('turns the send arrow into stop while a retry-backoff queue entry waits', () => {
+    const data = fixtureData();
+    data.input = '';
+    data.executions = [];
+    data.queue.push({
+      id: 'retry-1',
+      threadId: data.threadId,
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+      recoveryActions: [
+        {
+          id: 'retry-action',
+          entryId: 'retry-1',
+          kind: 'retry_target',
+          targetCatId: 'codex',
+          request: { method: 'POST', path: '/retry' },
+        },
+      ],
+    } as QueueEntry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    expect(vm.chatComposer.queue?.items[0]).toMatchObject({ key: 'retry-1', retryWaiting: true });
+  });
+
+  it('never duplicates a queue row whose message already reached the chat stream', () => {
+    const data = fixtureData();
+    data.messages.push({
+      id: 'sent-1',
+      type: 'user',
+      content: '@all hi',
+      timestamp: 1793664002000,
+    } as (typeof data.messages)[number]);
+    data.queue.push({
+      id: 'queue-sent',
+      threadId: data.threadId,
+      messageId: 'sent-1',
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+    } as QueueEntry);
+    expect(chatModels(data, fixtureUi()).chatComposer.queue).toBeNull();
   });
 
   it('uses exact message ids for streamed replacements and reply references', () => {

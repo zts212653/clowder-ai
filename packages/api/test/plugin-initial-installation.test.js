@@ -580,3 +580,111 @@ test('an old journal receipt outside the current selection never reactivates', a
   assert.equal(record.instanceId, previous.pluginInstanceId);
   assert.deepEqual(await f.inventory.read.instances.get(previous.pluginInstanceId), previous);
 });
+
+
+test('settles priority bundled plugins before deferred bundled plugins and remote selection', async () => {
+  const f = await fixture();
+  const events = [];
+  const priorityEntry = {
+    catalogId: 'priority-agent',
+    pluginId: 'test.priority-agent',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 31).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  const deferredEntry = {
+    catalogId: 'deferred-feature',
+    pluginId: 'test.deferred-feature',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 32).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  f.options.bundledDefaults = [priorityEntry, deferredEntry];
+  f.options.priorityBundledIds = new Set([priorityEntry.pluginId]);
+  const install = async (id, release) => {
+    const e = [priorityEntry, deferredEntry].find((item) => item.catalogId === id);
+    events.push(`install:${e.pluginId}`);
+    return f.control.installPackage({
+      manifest: manifest({ pluginId: e.pluginId, signals: undefined }),
+      computedPackageDigest: release.packageDigest,
+      expectedPackageDigest: release.packageDigest,
+      packagePluginId: e.pluginId,
+    });
+  };
+  f.options.installer = {
+    install,
+    installFromSnapshot: async (_snapshot, id, release) => install(id, release),
+  };
+  f.options.activate = async (pluginId) => {
+    events.push(`activate:${pluginId}`);
+  };
+  f.options.loadSelection = async () => {
+    events.push('loadSelection');
+    throw new Error('offline GitHub');
+  };
+  let settledDuringActivate = null;
+  f.options.onPriorityBundledSettled = (outcome) => {
+    settledDuringActivate = outcome;
+    events.push(`settled:${outcome}`);
+    // Deferred bundled feature plugins and remote selection must not have run yet.
+    assert.deepEqual(events, [
+      'install:test.priority-agent',
+      'activate:test.priority-agent',
+      'settled:ready',
+    ]);
+  };
+
+  const prepared = await prepareInitialPluginInstallation(f.options);
+  assert.equal(settledDuringActivate, null);
+  await assert.rejects(() => prepared.activate(), { message: 'offline GitHub' });
+  assert.equal(settledDuringActivate, 'ready');
+  assert.deepEqual(events, [
+    'install:test.priority-agent',
+    'activate:test.priority-agent',
+    'settled:ready',
+    'install:test.deferred-feature',
+    'activate:test.deferred-feature',
+    'loadSelection',
+  ]);
+});
+
+test('reports failed priority settlement only when a priority bundled plugin fails', async () => {
+  const f = await fixture();
+  const priorityEntry = {
+    catalogId: 'priority-agent',
+    pluginId: 'test.priority-agent',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 41).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  const deferredEntry = {
+    catalogId: 'deferred-feature',
+    pluginId: 'test.deferred-feature',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 42).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  f.options.bundledDefaults = [priorityEntry, deferredEntry];
+  f.options.priorityBundledIds = new Set([priorityEntry.pluginId]);
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+  f.options.installer = {
+    install: async () => {
+      throw new Error('priority failure');
+    },
+    installFromSnapshot: async (_snapshot, catalogId, release) => {
+      if (catalogId === priorityEntry.catalogId) throw new Error('priority failure');
+      return f.control.installPackage({
+        manifest: manifest({ pluginId: deferredEntry.pluginId, signals: undefined }),
+        computedPackageDigest: release.packageDigest,
+        expectedPackageDigest: release.packageDigest,
+        packagePluginId: deferredEntry.pluginId,
+      });
+    },
+  };
+  const outcomes = [];
+  f.options.onPriorityBundledSettled = (outcome) => outcomes.push(outcome);
+
+  const prepared = await prepareInitialPluginInstallation(f.options);
+  await prepared.activate();
+  assert.deepEqual(outcomes, ['failed']);
+});

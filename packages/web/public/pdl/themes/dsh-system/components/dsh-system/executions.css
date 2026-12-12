@@ -1,0 +1,10 @@
+/* @layer: visual
+ * @host-contract: pvRow live.run and execution card slots
+ * @shim-until: n/a; retain until the Host presents the same execution actions in these slots. */
+
+.dsh-home-live { width: 100%; min-width: 0; }
+.dsh-home-live .lr-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dsh-home-live .lr-ctls { flex-wrap: wrap; }

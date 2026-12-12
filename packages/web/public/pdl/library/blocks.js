@@ -624,7 +624,8 @@ function pvListBody(b, sc, root) {
     return b.inline ? (rows ? '<div class="lr-inline"' + lrCols(items.map(function (it) { return pvRow(b.row, it, root, null); })) + '>' + rows + '</div>' : emptyState({ text: pvText(b.empty, sc, root) || tc('list.empty') })) : '<div class="group lr-list"' + lrCols(items.map(function (it) { return pvRow(b.row, it, root, null); })) + '>' + (rows || emptyState({ html: pvText(b.empty, sc, root) || h(tc('list.empty')) })) + '</div>' + more;
   }
   if (b.inline) { const rs = items.map(function (it) { return pvRow(b.row, it, root, null); }); return rs.length ? '<div class="lr-inline"' + lrCols(rs) + '>' + rs.map(lrow).join('') + '</div>' : emptyState({ text: pvText(b.empty, sc, root) || tc('list.empty') }); }   /* 嵌在别处的紧凑列表：小行、不带框；各行的数据列和操作照样上下对齐（列轨，data-cols）；没有项也是空状态 */
-  const esc = b.searchable ? Object.assign({}, sc, { q: LIST_Q[id] || '' }) : sc;   /* 空列表的说明和操作读得到筛选词（@q）：筛不到时按它做下一步 */
+  const q = LIST_Q[id] || '';
+  const esc = b.searchable ? Object.assign({}, sc, { q: q, emptyQuery: !q }) : sc;   /* 空列表的说明和操作读得到筛选词（@q）：筛不到时按它做下一步 */
   return lrList(id, items.map(function (it) { return pvRow(b.row, it, root, id); }), { empty: pvText(b.empty, esc, root), emptyActs: b.emptyAction ? pvControl(b.emptyAction, esc, root) : '', rows: b.rows || 0, many: b.expand === 'many', order: b.order ? pv(b.order, sc, root) : null, cls: (b.scroll ? 'vw-scroll scroll' : '') }) + more;   /* rows：最多显示几行，更多在列表里滚动；order：拖动排序交给哪个动作 */
 }
 function pvMarkdown(b, sc, root) {
@@ -695,7 +696,7 @@ Object.assign(PDL_BLOCKS, {
   list: function (b, sc, root) {
     const n = b.groups ? pvList(b.groups, sc, root).filter(function (g) { return g.items.length || g.keep; }).length : pvList(b.from, sc, root).length;
     if (b.optional && !n) return '';
-    const pt = pv(b.partial, sc, root), q = b.searchable && n ? listQField(pv(b.id, sc, root)) : '';
+    const pt = pv(b.partial, sc, root), q = b.searchable ? listQField(pv(b.id, sc, root)) : '';   /* 可搜索的列表：没有行时也保留筛选 / 按 ID 核对的入口 */
     const acts = b.actions ? pvControls(b.actions, sc, root) : '';
     const lab = b.label ? lrSection(pvText(b.label, sc, root), q + acts, { count: b.count != null ? pv(b.count, sc, root) : null }) : q || acts ? '<div class="lr-section-label">' + q + acts + '</div>' : '';   /* 筛选框和列表的操作在列表自己的头里：有组标签时在它的行尾，没有时单独一行头 */
     return lab + (pt ? '<div class="lr-partial" data-tone="warn" role="status">' + icon('alert', 14) + h(pt) + '</div>' : '') + pvListBody(b, sc, root) + listNextHtml(b.next, sc, root);
@@ -931,6 +932,17 @@ Object.assign(PDL_BLOCKS, {
 /* 一个节点（视图或块）在某个读取状态下的样子：文字是节点声明的；只有节点自己声明了 retry 才有重试（没有默认的原位重试：出错的说明里写着重新打开或刷新） */
 const LOAD_SHAPE = { cards: 'card', component: 'card' };
 function pvLoad(b, st, sc, root) {
+  // A list that is empty, loading or failed still needs its own header
+  // (refresh + filter / id field) and its empty-vs-no-match text. Rendering the
+  // generic state here would hide the only way to verify a session by id.
+  if (b.type === 'list' && PDL_BLOCKS.list) {
+    const state = st === 'empty' ? '' : pvText(b[st] || (st === 'error' ? b.error : b.empty), sc, root);
+    return PDL_BLOCKS.list(
+      Object.assign({}, b, { load: '' }, state ? { from: [], empty: state } : {}),
+      sc,
+      root,
+    );
+  }
   const r = b.retry ? { act: pv(b.retry.act, sc, root), data: pvArgs(b.retry.args, sc, root) } : null;
   return viewState(st, { text: pvText(b[st] || (st === 'empty' ? b.empty : ''), sc, root), retry: r, shape: LOAD_SHAPE[b.type] });
 }

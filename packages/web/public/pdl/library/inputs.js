@@ -28,7 +28,7 @@ function sel(id, opts, val, o) {
   return '<div class="select-wrap' + (o.cls ? ' ' + o.cls : '') + '"' + (o.span ? ' data-span="' + o.span + '" style="--u-span:var(--span-' + o.span + ')"' : '') + '>' +
     '<select class="sr" tabindex="-1" aria-hidden="true" id="' + h(id) + '"' + (o.change ? ' data-change="' + o.change + '"' : '') + (o.data || '') + '>' +
     ps.map(function (p) { const why = typeof p[2] === 'string' ? p[2] : ''; return '<option value="' + h(p[0]) + '"' + (p[0] === val ? ' selected' : '') + (why ? ' disabled data-tip="' + h(why) + '"' : '') + (p[3] ? ' data-rm="' + h(JSON.stringify(p[3])) + '"' : '') + (p[5] ? ' data-sub="' + h(p[5]) + '"' : '') + '>' + h(p[1]) + '</option>'; }).join('') + '</select>' +   /* 第三项是“为什么现在不能选”：选项停用，悬停看原因 */
-    '<button type="button" class="select' + (o.mono ? ' mono' : '') + '" data-act="selOpen" data-for="' + h(id) + '" aria-haspopup="menu"' + (o.invalid ? ' aria-invalid="true"' : '') + (o.label ? ' aria-label="' + h(o.label) + '"' : '') + (o.disabled ? ' disabled' : '') + (o.tip ? ' data-tip="' + h(o.tip) + '"' : '') + '>' +   /* 整个改不了（disabled）：停用，悬停看原因（tip） */
+    '<button type="button" class="select' + (o.mono ? ' mono' : '') + '" data-act="selOpen" data-for="' + h(id) + '" aria-haspopup="menu" aria-expanded="' + (S.menu?.selectId === id) + '"' + (o.invalid ? ' aria-invalid="true"' : '') + (o.label ? ' aria-label="' + h(o.label) + '"' : '') + (o.disabled ? ' disabled' : '') + (o.tip ? ' data-tip="' + h(o.tip) + '"' : '') + '>' +   /* 整个改不了（disabled）：停用，悬停看原因（tip） */
     (o.prefix ? '<span class="select-p">' + h(o.prefix) + '</span>' : '') + '<span class="select-vs"><span class="select-v">' + lead(cur[0]) + '<span class="select-t">' + h(cur[1]) + '</span></span>' + ps.map(function (p) { return '<span class="select-sz" aria-hidden="true">' + lead(p[0]) + '<span class="select-t">' + h(p[1]) + '</span></span>'; }).join('') + '</span>' + icon('updown', 13) + '</button></div>';   /* 宽度 = 最宽的选项（和原生下拉一样）：换一个值，同一行后面的东西不挪 */
 }
 /* 下拉（sel）点开：组件库的菜单，选项来自隐藏的原生 select（文字、停用原因、末尾的删除），每项带和按钮上一样的前导；选中后改它的值并发出 change，原来的处理照旧 */
@@ -36,18 +36,19 @@ function selMulti(id, ps, val, o) {
   const on = [].concat(val || []).filter(function (v) { return ps.some(function (p) { return p[0] === v; }); }), lead = function (v) { return o.lead ? o.lead(v) || '' : ''; };
   SEL[id] = { lead: o.lead || null, multi: { ps: ps, on: on, act: o.act, args: o.args || {}, key: o.key || 'v' } };
   const txt = on.map(function (v) { const p = ps.find(function (x) { return x[0] === v; }); return p[4] || p[1]; }).join('、') || o.none || '';
-  return '<div class="select-wrap' + (o.cls ? ' ' + o.cls : '') + '"><button type="button" class="select" id="' + h(id) + '" data-act="selOpen" data-for="' + h(id) + '" aria-haspopup="menu"' + (o.label ? ' aria-label="' + h(o.label) + '"' : '') + '>' +
+  return '<div class="select-wrap' + (o.cls ? ' ' + o.cls : '') + '"><button type="button" class="select" id="' + h(id) + '" data-act="selOpen" data-for="' + h(id) + '" aria-haspopup="menu" aria-expanded="' + (S.menu?.selectId === id) + '"' + (o.label ? ' aria-label="' + h(o.label) + '"' : '') + '>' +
     (o.lead ? '<span class="stack">' + on.map(lead).join('') + '</span>' : '') + '<span class="select-v"><span class="select-t">' + h(txt) + '</span></span>' + icon('updown', 13) + '</button></div>';
 }
 A.selOpen = function (d, el) {
+  if (S.menu?.selectId === d.for) { popClose('menu', true); return; }
   const m = SEL[d.for] && SEL[d.for].multi;
   if (m) {   /* 多选：每次画菜单都按当前的值（就地开关后打勾跟着变） */
-    S.menu = { sel: d.for, get items() { const x = (SEL[d.for] && SEL[d.for].multi) || m, lead = SEL[d.for] && SEL[d.for].lead; return x.ps.map(function (p) { return { lead: lead ? lead(p[0]) || '' : '', label: p[1], act: 'selToggle', data: { for: d.for, v: p[0] }, cur: x.on.indexOf(p[0]) >= 0, stay: true }; }); } }; menuAnchor(el);
+    S.menu = { sel: d.for, selectId: d.for, get items() { const x = (SEL[d.for] && SEL[d.for].multi) || m, lead = SEL[d.for] && SEL[d.for].lead; return x.ps.map(function (p) { return { lead: lead ? lead(p[0]) || '' : '', label: p[1], act: 'selToggle', data: { for: d.for, v: p[0] }, cur: x.on.indexOf(p[0]) >= 0, stay: true }; }); } }; menuAnchor(el);
     render(true); return;
   }
   const s = document.getElementById(d.for); if (!s) return;
   const lead = SEL[d.for] && SEL[d.for].lead;
-  S.menu = { span: SEL[d.for] && SEL[d.for].span, items: Array.prototype.map.call(s.options, function (o) { return { label: o.textContent, sub: o.dataset.sub || '', lead: lead ? lead(o.value) || '' : '', act: 'selPick', data: { for: d.for, v: o.value }, cur: o.selected, why: o.disabled ? o.dataset.tip || ' ' : '', x: o.dataset.rm ? JSON.parse(o.dataset.rm) : null }; }), sel: d.for, q: '' }; menuAnchor(el);
+  S.menu = { span: SEL[d.for] && SEL[d.for].span, items: Array.prototype.map.call(s.options, function (o) { return { label: o.textContent, sub: o.dataset.sub || '', lead: lead ? lead(o.value) || '' : '', act: 'selPick', data: { for: d.for, v: o.value }, cur: o.selected, why: o.disabled ? o.dataset.tip || ' ' : '', x: o.dataset.rm ? JSON.parse(o.dataset.rm) : null }; }), sel: d.for, selectId: d.for, q: '' }; menuAnchor(el);
   render(true);
 };
 /* 多选的一项：先在组件自己记着的值上翻过来（菜单这一次重画就打上勾，不等视图模型下一轮），再执行声明的动作（参数 args + key = 这一项的值） */
@@ -62,9 +63,17 @@ const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
   const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
+  /* 菜单属于整只组合框（输入框 + 框尾按钮），不是那颗窄图标按钮：锚在 .combo 上，展开的菜单才和输入框左对齐。 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor((el && el.closest && el.closest('.combo')) || input || el);
   render(true);
 };
+/* 点输入框文本区也弹出候选（不用先找准框尾的小箭头）；输入、筛选、自定义值照旧走原来的事件 */
+document.addEventListener('click', function (e) {
+  const input = e.target.closest && e.target.closest('.combo > input');
+  if (!input || !COMBO[input.id] || input.disabled || input.readOnly) return;
+  if (S.menu && S.menu.sel === input.id) return;
+  A.comboOpen({ for: input.id }, input);
+});
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
   /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
@@ -85,10 +94,11 @@ A.selPick = function (d) {
    多选是同一个按钮（选中的头像叠在一起），点开同一种菜单，每项是一个就地的开关（stay），动作由声明给，参数里带成员 id。
    o = { id, pool: [id], value: id | [id], none（不选时那一项的文字）, multi, act, args（参数属性串）, change, data, label } */
 function memberLead(id) { return id ? whoAva(id, { size: 's', tip: false }) : ''; }   /* 空值是“不选”那一项：没有前导 */
-function memberLabel(id) { const m = WHO_DATA.member(id); return m.name + ' ' + m.handle; }
+function memberLabel(id) { const m = WHO_DATA.member(id); const line = [m.modelLabel || m.model, m.effortLabel || m.effort].filter(Boolean).join(' '); return [m.breed, m.name, line].filter(Boolean).join(' · ') || m.handle || id; }
 function memberPick(o) {
   const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
-  return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none });   /* 单选、多选都是下拉本身（multi 模式），前导是头像 */
+  const current = !o.multi && o.value ? memberLabel(o.value) : '';
+  return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none, tip: current || undefined });   /* 单选、多选都是下拉本身（multi 模式），前导是头像；悬停看完整全称 */
 }
 /* 取色（组件库唯一一个，不用系统取色器）：值的载体是隐藏的原生颜色输入（input 事件、未保存检测照旧）；看得见的是一个色块按钮，
    点开组件库的浮层：色轮（一圈是色相，圆心到边是饱和度）+ 明度滑块 + 预览 + 主题里已有的颜色 + 十六进制输入。和下拉 sel() 同一个模式。

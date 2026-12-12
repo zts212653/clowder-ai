@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
+import { createWin32PrivateDirectoryAsync } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { readAgentResourceFile } from './agent-file-resources.js';
-import { isPrivateDirectorySecure } from './launch/agent-adapter-platform-process.js';
+import { isPrivateDirectorySecureAsync } from './launch/agent-adapter-platform-process.js';
 
 /** A durable native binding can include one opaque account owner, in the same record. */
 export function createAgentSessionBindings(directory: string, matchesNativeId: (sessionId: string) => boolean) {
@@ -15,12 +15,12 @@ export function createAgentSessionBindings(directory: string, matchesNativeId: (
     const entry = await lstat(root).catch(async (error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
       if (!create) return;
-      if (process.platform === 'win32') createWin32PrivateDirectory(root);
+      if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(root);
       else await mkdir(root, { recursive: true, mode: 0o700 });
       return lstat(root);
     });
     if (!entry) return;
-    if (!entry.isDirectory() || !pathsEqual(await realpath(root), root) || !isPrivateDirectorySecure([root]))
+    if (!entry.isDirectory() || !pathsEqual(await realpath(root), root) || !(await isPrivateDirectorySecureAsync([root])))
       throw new Error('Agent session binding directory is unsafe');
     const keyFor = (owner: string) =>
       createHash('sha256')

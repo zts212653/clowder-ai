@@ -135,6 +135,39 @@ it('exposes only current admitted installed fragments through the authenticated 
   }
 });
 
+it('reuses an unchanged installed console fragment and invalidates it on a lifecycle revision change', async () => {
+  const inventory = new MemoryPluginInventoryStore();
+  const control = new HostInventoryControlPlane(inventory);
+  const digest = `sha512-${createHash('sha512').update('pdl-fragment-cache').digest('base64')}`;
+  await control.installPackage({
+    manifest,
+    packagePluginId: manifest.pluginId,
+    computedPackageDigest: digest,
+    expectedPackageDigest: digest,
+  });
+  let snapshot = await inventory.snapshot();
+  let reads = 0;
+  const manager = new PluginManagerService({
+    inventory: { snapshot: async () => snapshot },
+    catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 1 }) },
+    consoleFiles: async (pluginId) => {
+      reads++;
+      return pluginId === manifest.pluginId ? { pdl } : {};
+    },
+  });
+
+  assert.ok((await manager.pdlIndex(manifest.pluginId)).fragment);
+  assert.ok((await manager.pdlIndex(manifest.pluginId)).fragment);
+  assert.equal(reads, 1, 'a repeated index read must reuse the installed console fragment');
+
+  snapshot = {
+    ...snapshot,
+    instances: snapshot.instances.map((instance) => ({ ...instance, lifecycleRevision: instance.lifecycleRevision + 1 })),
+  };
+  assert.ok((await manager.pdlIndex(manifest.pluginId)).fragment);
+  assert.equal(reads, 2, 'a changed lifecycle revision must invalidate the cached fragment');
+});
+
 it('serves an installed plugin console: the package console files (pdl.yaml, i18n, components)', async () => {
   const inventory = new MemoryPluginInventoryStore();
   const control = new HostInventoryControlPlane(inventory);

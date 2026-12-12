@@ -3180,20 +3180,58 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         'Resolved OpenCode runtime inputs',
       );
     }
+    // F203 Phase I: compile L0 for OpenCode BEFORE the runtime config condition.
+    // OpenCodeAgentService.injectsL0Natively() = true, so the route layer omits
+    // the static identity prepend. We MUST ensure every OpenCode invocation path gets compiled L0
+    // in the runtime config's instructions array — otherwise the cat loses its
+    // identity/governance/roster post-compaction (砚砚 P1 guard).
+    //
+    // The L0 file is written into the per-invocation config dir (P2: no separate
+    // dir leak — cleaned up together with the runtime config in finally).
     let openCodeL0Instructions: string | undefined;
+    let openCodeL0InstructionPaths: string[] | undefined;
+    let refreshOpenCodeL0: ((snapshot?: FrozenL0Input) => Promise<void>) | undefined;
     if (provider === 'opencode') {
-      const compiler = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
-      const instructions = await compiler({
-        catId: catId as string,
-        userId,
-        frozenInput: frozenExecutionBinding.frozenL0Input,
-        requireFrozenInput: true,
-      }).catch((error: unknown) => {
-        throw new Error('F203 fail-closed: cannot compile L0 for OpenCode cat ' + catId + ': ' + String(error), {
-          cause: error,
-        });
-      });
-      if (usesOpenCodeRunJson) openCodeL0Instructions = instructions;
+      try {
+        // Use service's injectable l0CompilerFn if available (test seam, like Claude/Codex),
+        // otherwise fall back to the subprocess compiler (production path).
+        // l0CompilerFn via typed guard (no `any` — L0InjectableAgentService in types.ts).
+        // hasL0CompilerSeam guarantees l0CompilerFn is a function (type guard checks typeof),
+        // but TS narrows to `L0CompilerFn | undefined`. Use `?? compileL0ViaSubprocess` as
+        // the undefined branch is unreachable post-guard — avoids biome noNonNullAssertion.
+        const compilerFn = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
+
+        const safeCatId = (catId as string).replace(/[^a-zA-Z0-9._-]+/g, '-');
+        const safeInvocationId = invocationId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+        const configDir = join(projectRoot, '.cat-cafe', `oc-config-${safeCatId}-${safeInvocationId}`);
+        const l0Path = join(configDir, 'system-prompt-l0.md');
+        const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
+        openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
+        let compiledDigest: string | undefined;
+        refreshOpenCodeL0 = async (snapshot) => {
+          if (snapshot && snapshot.inputDigest === compiledDigest) return;
+          const l0Content = await compilerFn({ catId, userId, frozenInput: snapshot, requireFrozenInput: true });
+          openCodeL0Instructions = l0Content;
+          mkdirSync(configDir, { recursive: true });
+          writeFileSync(l0Path, l0Content, 'utf8');
+          compiledDigest = snapshot?.inputDigest;
+          log.debug(
+            { catId, invocationId, l0Path, l0Bytes: l0Content.length },
+            'Compiled L0 for OpenCode (F203 Phase I)',
+          );
+        };
+        await refreshOpenCodeL0(projectNativeOpening().snapshot);
+      } catch (err) {
+        // Fail-closed: L0 compilation failure = cat invocation without identity is dangerous.
+        // Log and throw — do not proceed with a naked invocation.
+        log.error(
+          { catId, invocationId, err: err instanceof Error ? err.message : String(err) },
+          'F203 Phase I: L0 compilation failed for OpenCode — fail-closed, aborting invocation',
+        );
+        throw new Error(
+          `F203 fail-closed: cannot compile L0 for OpenCode cat ${catId as string}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
 
     let capacityBecameActionableAfterNativeBinding = false;
@@ -5555,6 +5593,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         deferredSessionInit = undefined;
         yield* streamProcessedOutputs(message);
       };
+      if (refreshOpenCodeL0) await refreshOpenCodeL0(frozenL0Input);
       if (openingWithdrawn()) {
         attempt -= 1;
         continue;

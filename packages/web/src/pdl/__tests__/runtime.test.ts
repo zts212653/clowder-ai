@@ -4989,8 +4989,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(host.style.getPropertyValue('--u-anchor')).not.toBe('');
       expect(popup.style.getPropertyValue('--u-w')).toBe('var(--span-5)');
       expect(popup.textContent).toContain('召唤猫猫');
-      expect(popup.textContent).toContain('Codex @codex');
-      expect(popup.textContent).toContain('缅因猫 · GPT');
+      expect(popup.textContent).toContain('缅因猫 · Codex · GPT @codex');
+      expect(popup.textContent).toContain('Codex · GPT');
       expect(popup.textContent).toContain('@全体缅因猫');
       expect(popup.textContent).toContain('3 只缅因猫');
       expect(popup.querySelectorAll('[data-act="cafeTypedPick"]')).toHaveLength(7);
@@ -5708,21 +5708,22 @@ describe('unmodified runtime and project chat bindings', () => {
       const conversationHash = w.location.hash;
       const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
       const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
-      expect(memoryEntry).not.toBeNull();
-      memoryEntry.click();
-      await w.__settled();
-      expect(w.location.hash).toBe(conversationHash);
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
       if (state !== 'enabled') {
+        expect(memoryEntry).not.toBeNull();
+        memoryEntry.click();
+        await w.__settled();
+        expect(w.location.hash).toBe(conversationHash);
+        expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
         expect(pluginEntry).toBeNull();
         expect(workbenchLoads).toBe(0);
         expect(w.location.hash).toBe(conversationHash);
         expect(errors).not.toHaveBeenCalled();
         return;
       }
+      expect(memoryEntry).toBeNull();
       expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
@@ -6655,7 +6656,7 @@ describe('unmodified runtime and project chat bindings', () => {
   it('groups real thread project paths through the existing sidebar declaration and preserves literal collapse keys', async () => {
     const alpha = '/project/alpha.owner';
     const beta = '/project/beta';
-    const { dom, w, ui, errors } = await boot(undefined, (data, state) => {
+    const prepare = (data: ReturnType<typeof fixtureData>, state: ReturnType<typeof fixtureUi>) => {
       state.group = 'project';
       data.threads[0].projectPath = alpha;
       data.threads[0].labels = ['selected'];
@@ -6665,8 +6666,11 @@ describe('unmodified runtime and project chat bindings', () => {
         { ...data.threads[0], id: 'deleted', deletedAt: 1, title: 'Deleted owner' },
         { ...data.threads[0], id: 'system', systemKind: 'memory_ops', title: 'System owner' },
       );
-    });
+    };
+    const first = await boot(undefined, prepare);
+    let savedProjectOpen: Record<string, boolean> | undefined;
     try {
+      const { w, ui, errors } = first;
       const sections = () => w.eval('VM.navThreads().sections');
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(true);
       expect(sections().map((s: { head: { id: string; n: number } }) => [s.head.id, s.head.n])).toEqual([
@@ -6684,12 +6688,18 @@ describe('unmodified runtime and project chat bindings', () => {
         );
       expect(drawn()).toEqual([true, false]);
       expect(Object.keys(ui.projOpen!)).toEqual([alpha, beta]);
+      // #DEF-003: the collapse is durable before the next reload, not only in the CS object.
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
+      expect(savedProjectOpen?.[alpha]).toBe(false);
       w.document.querySelector('[data-path="cs.projAll"][data-v="1"]').click();
       await w.__settled();
       expect(drawn()).toEqual([false, false]);
       w.document.querySelector('[data-path="cs.projAll"][data-v="0"]').click();
       await w.__settled();
       expect(drawn()).toEqual([true, true]);
+      expect(
+        JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!),
+      ).toMatchObject({ [alpha]: false, [beta]: false });
       w.eval("A.set({path:'cs.tag',v:'selected'})");
       await w.__settled();
       expect(sections()).toHaveLength(1);
@@ -6699,8 +6709,27 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(false);
       expect(ui.projOpen?.[alpha]).toBe(false);
       expect(errors).not.toHaveBeenCalled();
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
     } finally {
-      dom.window.close();
+      first.dom.window.close();
+    }
+
+    // A fresh runtime boot is the hard reload: the stored project collapse must be rehydrated.
+    const next = await boot(undefined, prepare, undefined, {}, undefined, {
+      'sidebar-group-mode': 'project',
+      'sidebar-project-open': savedProjectOpen,
+    });
+    try {
+      expect(next.ui.group).toBe('project');
+      expect(next.w.eval('VM.cafeNavShell().byProject')).toBe(true);
+      expect(
+        [...next.w.document.querySelectorAll('section.gsec[data-sec^="proj:"]')].map((s) =>
+          s.hasAttribute('data-collapsed'),
+        ),
+      ).toEqual([true, true]);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
     }
   });
   it('reads project pins and display names from the real preference snapshot and dispatches their existing writers', async () => {
@@ -8951,6 +8980,8 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
         if (name === 'membersRead') return meta;
         if (name === 'nativeDetect')
           return { roleSlots: [structuredClone(partner)], detectedRuntimes: [partner.runtime] };
+        if (name === 'nativePrepare')
+          return { ...JSON.parse(args.value).form, acpStartupArgs: savedArgs.join(' '), env: savedEnv };
         if (name === 'nativeCreate') return { id: 'new-dsh' };
         if (name === 'memberRuntimeModels' || name === 'qsRuntimeModels') {
           const quick = name === 'qsRuntimeModels' ? JSON.parse(args.value || '{}') : undefined;
@@ -9033,7 +9064,12 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
     create.click();
     await w.__settled();
     const creation = calls.mock.calls.find(([name]) => name === 'nativeCreate')?.[1];
-    expect(JSON.parse(creation?.value ?? '{}').creationForm).toMatchObject({ clientId: 'acp', acpCommand: command });
+    expect(JSON.parse(creation?.value ?? '{}').form).toMatchObject({
+      clientId: 'acp',
+      acpCommand: command,
+      acpStartupArgs: savedArgs.join(' '),
+      env: savedEnv,
+    });
   } finally {
     dom.window.close();
   }
@@ -9124,6 +9160,17 @@ it.each([
         : Response.json({ readiness: { state: 'ready' }, candidates: adapterReady ? [adapterCandidate] : [native] });
     }
     if (path === '/api/cats/native-runtimes') return Response.json({ runtimes: [native] });
+    // The model catalog never opens the privileged Desktop inspector: plugin-backed clients use
+    // the plugin contract, a legacy native Desktop uses the runtime catalog route.
+    if (path === '/api/agent-providers/models' || path === '/api/cats/runtime-models') {
+      return Response.json({
+        status: 'configured',
+        models: [
+          { value: JSON.stringify([fleetDefault.provider, fleetDefault.model]), label: 'Flash · deepseek-official' },
+          { value: route, label: 'Alternate · other-provider' },
+        ],
+      });
+    }
     if (path === '/api/cats/dsh-setup/inspect') {
       const { runtimeId } = JSON.parse(String(init?.body));
       inspectionTargets.push(runtimeId);
@@ -9441,7 +9488,9 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { cats: [
       { name: '<Architect & Co>', model: 'gpt-5.4', effort: 'high', speed: 'Fast' },
       { name: 'Reviewer', effort: 'medium' },
-    ] })`);
+    ], relay: [{ id: 'codex', name: '<Architect & Co>' }, { id: 'opus', name: 'Reviewer' }],
+      workspacePath: 'G:/isolated', workspaceConnected: true,
+    })`);
     const receipt = content.content.querySelector('[data-note="quick-start-team"]');
     expect(Array.from(receipt?.querySelectorAll('.vw-strong') ?? [], (name) => name.textContent)).toEqual([
       '<Architect & Co>',
@@ -9449,6 +9498,17 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     ]);
     expect(receipt?.textContent).toContain('<Architect & Co> · gpt-5.4 · high · Fast');
     expect(receipt?.textContent).toContain(`Reviewer · ${w.eval("tc('memberForm.runtime.follow')")} · medium`);
+    const relay = content.content.querySelector('[data-note="quick-start-relay"]');
+    expect(relay?.querySelectorAll('.avatar')).toHaveLength(2);
+    expect(
+      Array.from(
+        relay?.querySelectorAll('[data-note="quick-start-relay-member"] .lr-text') ?? [],
+        (name) => name.textContent,
+      ),
+    ).toEqual(['<Architect & Co>', 'Reviewer']);
+    const workspace = content.content.querySelector('[data-note="quick-start-workspace"]');
+    expect(workspace?.textContent).toContain('G:/isolated');
+    expect(workspace?.querySelector('[data-act="qsBrowseWorkspace"]')).toBeTruthy();
   } finally {
     dom.window.close();
   }
@@ -9468,7 +9528,7 @@ it('uses the first-show launch readiness boolean to enable or disable its button
   }
 });
 
-it('keeps first-run local defaults as hints and submits custom models and account switches', async () => {
+it('renders an inherited model as an active value and persists carrier, account and model selections', async () => {
   const runtime = { id: 'cli', label: 'Local CLI', installed: true, selectable: true };
   const slot = {
     id: 'architect',
@@ -9499,6 +9559,7 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
           customModel: request.model === undefined ? previous.customModel : request.customModel,
           form: {
             ...previous.form,
+            carrier: request.carrier ?? previous.form.carrier,
             defaultModel,
             accountRef: request.accountRef ?? previous.form.accountRef,
           },
@@ -9521,6 +9582,10 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
               ],
           defaultModelLabel: 'detected-model',
           defaultEffortLabel: 'medium',
+          carrierOptions: [
+            { value: 'cli', label: 'CLI' },
+            { value: 'sdk', label: 'SDK' },
+          ],
         },
       };
     };
@@ -9535,14 +9600,29 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     const account = () => w.document.getElementById('native-architect-account') as HTMLSelectElement;
     const role = w.document.querySelector('[data-note="native-role"]');
     expect(model().tagName).toBe('INPUT');
-    expect(model().value).toBe('');
-    expect(model().placeholder).toBe('跟随本机默认');
+    expect(model().value).toBe('detected-model（跟随本机）');
+    expect(model().dataset.cur).toBe('');
     expect(effort.value).toBe('');
-    expect(effort.selectedOptions[0].textContent).toBe('跟随本机默认');
+    expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+    const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
+    for (const expanded of [true, false, true]) {
+      carrier().click();
+      expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
+      expect(w.document.querySelectorAll('#menu').length).toBe(Number(expanded));
+    }
+    const sdk = w.document.querySelector('#menu button[data-v="sdk"]');
+    sdk.focus();
+    sdk.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    expect(w.document.activeElement).toBe(carrier());
+    carrier().click();
+    w.document.querySelector('#menu button[data-v="sdk"]').click();
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ carrier: 'sdk' });
+    expect(carrier().getAttribute('aria-expanded')).toBe('false');
     w.eval('A.selPick({for:"native-architect-account",v:"work"})');
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ accountRef: 'work' });
@@ -9576,7 +9656,56 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: '' });
     expect(preferences.at(-1)).not.toHaveProperty('customModel');
-    expect(model().value).toBe('');
+    expect(model().value).toBe('detected-model（跟随本机）');
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('shows the saved breed, client, resolved model and effort in the recipient picker', async () => {
+  const ref = 'plugin:test.agent/local';
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        name: '缅因猫',
+        nickname: '砚砚',
+        displayName: '砚砚',
+        breedDisplayName: '砚砚',
+        clientId: 'native',
+        carrier: 'app_server',
+        agentProvider: ref,
+        configurationSource: 'native_tool',
+        defaultModel: '',
+        cli: { effort: 'xhigh' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const act = port.action,
+        read = port.get;
+      port.get = (path, params) =>
+        path === '/api/agent-providers'
+          ? Promise.resolve({ libraries: [{ clients: [{ name: 'Local Agent', ref }] }] })
+          : read(path, params);
+      port.action = (name, args, element) =>
+        name === 'memberRuntimeModels'
+          ? Promise.resolve({
+              status: 'live',
+              models: [{ value: 'native-model', label: 'Native model' }],
+              defaultModel: 'native-model',
+              defaultModelLabel: 'Native model',
+            })
+          : act(name, args, element);
+    },
+  );
+  try {
+    w.eval('CS.pop={kind:"target"}; render(true)');
+    await w.__settled();
+    expect(w.document.querySelector('[data-pop="chat.pop"]').textContent).toContain(
+      '缅因猫 · 砚砚 · Local Agent / app_server · Native model · xhigh',
+    );
   } finally {
     dom.window.close();
   }
@@ -9596,6 +9725,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
+  const preparations: string[] = [];
   const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
     const previous = port.action;
     port.action = (name, args, element) => {
@@ -9620,6 +9750,11 @@ it('creates only pending selected native partners and retains adjusted preferenc
         const partner = JSON.parse(args.value);
         if (partner.id === 'second' && reject) return Promise.reject(new Error('native owner rejected'));
         return { id: partner.id };
+      }
+      if (name === 'nativePrepare') {
+        const { id, form } = JSON.parse(args.value);
+        preparations.push(id);
+        return form;
       }
       return previous(name, args, element);
     };
@@ -9646,6 +9781,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     reject = false;
     await w.eval('A.nativeCreate()');
     expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'second', 'third']);
+    expect(preparations).toEqual(['first', 'second', 'third']);
     expect(creates[2]).toEqual(creates[1]);
     expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
     expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');
@@ -10707,7 +10843,7 @@ describe('Agent Access detection readiness', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -12350,7 +12486,7 @@ describe('member detect entry', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -13083,11 +13219,52 @@ it.each([
     dom.window.close();
   }
 }, 60_000);
+it('selects the built-in DSH package on first boot and keeps sidebar home entry stable across plugin entry loads', async () => {
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = (url, params) => {
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: null });
+      return get(url, params);
+    };
+  });
+  try {
+    expect(w.eval('PDL_THEME.id')).toBe('dsh-system');
+    expect(w.eval('pdlThemes().active')).toBe('pkg:dsh-system');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    const nav = w.document.querySelector('aside.nav');
+    const scroll = w.document.getElementById('cafe-nav-scroll');
+    const homeBtn = scroll?.querySelector('.dsh-shortcuts [data-entry="home"]');
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(homeBtn).not.toBeNull();
+    expect(scroll?.textContent).not.toContain('这个标签下没有对话。');
+
+    // Simulate plugin entry loading banner toggling via renderLocal / render without shifting #cafe-nav-scroll or dropping data-c/data-layer.
+    const initialLayer = nav?.getAttribute('data-layer');
+    w.eval("window.__testEntryLoad = 'loading'; VM.pluginEntriesLoad = function () { return window.__testEntryLoad; }; render(true);");
+    await w.__settled();
+    const statusEl = nav?.querySelector('.nav-plugin-status');
+    expect(statusEl).not.toBeNull();
+    expect(scroll).not.toBeNull();
+    expect((scroll!.compareDocumentPosition(statusEl!) & w.Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+
+    w.eval("window.__testEntryLoad = ''; render(true);");
+    await w.__settled();
+    expect(nav?.querySelector('.nav-plugin-status')).toBeNull();
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
 it.each([
-  null,
   { active: 'sys:1', customs: [] },
   { active: 'pkg:v2', customs: [] },
-])('opens the bundled release for a new or retired-default choice %j', async (themes) => {
+])('opens the bundled release for an explicit base or retired-default choice %j', async (themes) => {
   const saved = {
     ...themes,
     customs: [{ id: 'owner-copy', name: 'Owner copy', full: {}, base: { v: 4, views: {}, slots: {} } }],
@@ -13095,7 +13272,7 @@ it.each([
   const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
     const get = port.get;
     port.get = (url, params) => {
-      if (url === '/api/config/console-themes') return Promise.resolve({ themes: themes ? saved : null });
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: saved });
       if (url === '/api/console-themes/packages/v2')
         return Promise.reject(Object.assign(new Error('Theme package not found'), { status: 404 }));
       return get(url, params);
@@ -13106,7 +13283,7 @@ it.each([
     expect(w.eval('PDL_THEME.version')).toBe('release-0.0.1');
     expect(w.eval('pdlThemes().active')).toBe('sys:1');
     expect(w.document.getElementById('chat-input')).not.toBeNull();
-    if (themes) expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
+    expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
@@ -13310,4 +13487,287 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
   } finally {
     dom.window.close();
   }
+});
+
+describe('first-run detection and local session import feedback', () => {
+  it('renders the detection busy state synchronously before the request settles', async () => {
+    let detections = 0;
+    let release: ((value: unknown) => void) | undefined;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          if (detections === 1) {
+            return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] };
+          }
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const idle = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(idle.disabled).toBe(false);
+      idle.click();
+      const busy = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      expect(busy.getAttribute('aria-busy')).toBe('true');
+      expect(busy.textContent).toContain('检测中…');
+      expect(w.document.body.textContent).toContain('正在检测本地客户端…');
+      release?.({ roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] });
+      await w.__settled();
+      const settled = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(settled.disabled).toBe(false);
+      expect(settled.textContent).toContain('重新检测');
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('retries an empty detection even when readiness still says ready', async () => {
+    let detections = 0;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [],
+            detectedRuntimes: [],
+            readiness: { state: 'ready' },
+            partialFailures: [{ id: 'candidate-' + detections }],
+          };
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.detecting')).toBe(false);
+      expect(w.eval('S.popOn.nativeSetup')).toBe(true);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
+      expect(w.eval('S.nativeSetup.partialFailures')).toEqual([{ id: 'candidate-1' }]);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      expect(w.document.body.textContent).toContain('正在自动恢复检测');
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(1);
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('keeps ready rows and stops retrying when partial probe timeouts leave usable clients', async () => {
+    let detections = 0;
+    const runtimes = Array.from({ length: 7 }, (_, index) => ({
+      id: `ready-${index}`,
+      label: `Ready ${index}`,
+      clientId: 'openai',
+      installed: true,
+      selectable: true,
+      models: [],
+      readiness: { status: 'configured', checkedAt: 1 },
+    }));
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime: runtimes[0],
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [structuredClone(slot)],
+            detectedRuntimes: runtimes,
+            readiness: { state: 'starting', action: 'retry' },
+            partialFailures: [{ id: 'slow-0' }, { id: 'slow-1' }, { id: 'slow-2' }],
+          };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.length')).toBe(7);
+      expect(w.eval('S.nativeSetup.partialFailures.length')).toBe(3);
+      expect(w.eval('S.nativeSetup.rows.length')).toBeGreaterThan(0);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
+      expect(w.eval('VM.nativeSetup().readyRuntimes.length')).toBe(7);
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(0);
+      expect(w.document.querySelector('[data-act="nativeCreate"]')).not.toBeNull();
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('shows a usable empty state instead of a blank tool select when there are no members', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      expect(w.document.getElementById('im-tool')).toBeNull();
+      expect(w.document.body.textContent).toContain('暂无可用成员');
+      expect(w.document.body.textContent).toContain('去组建猫猫小队');
+      expect(w.document.body.textContent).toContain('加一只猫');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the session-id verifier available when a member has zero recent sessions', async () => {
+    const verified: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/abc') {
+            verified.push('abc');
+            return {
+              session: {
+                sessionId: 'abc',
+                firstPrompt: 'Verified by id',
+                projectPath: '/project',
+                lastActivityAt: 1793664000000,
+              },
+            };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      const tool = w.document.getElementById('im-tool') as HTMLSelectElement | null;
+      expect(tool).not.toBeNull();
+      expect(tool?.options).toHaveLength(1);
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+      expect(verify?.disabled).toBe(true);
+
+      filter!.value = 'abc';
+      filter!.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('最近会话里没有匹配的，可以按 ID 核对');
+      const enabled = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement;
+      expect(enabled.disabled).toBe(false);
+      enabled.click();
+      await w.__settled();
+      expect(verified).toEqual(['abc']);
+      expect(w.document.body.textContent).toContain('Verified by id');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the session-id verifier mounted while zero-session members are still loading', async () => {
+    let releaseSessions!: () => void;
+    const pendingSessions = new Promise<void>((resolve) => {
+      releaseSessions = resolve;
+    });
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') {
+            await pendingSessions;
+            return { sessions: [] };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      // Wait only for the member list, deliberately before the recent-session request settles.
+      for (let attempt = 0; attempt < 50 && !w.document.getElementById('im-tool'); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      expect(w.document.body.textContent).toContain('正在读取最近会话');
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+
+      releaseSessions();
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      expect(w.document.getElementById('lq-im-sess')).not.toBeNull();
+      expect(w.document.querySelector('[data-act="cafeImVerify"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
 });

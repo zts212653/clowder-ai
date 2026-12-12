@@ -20,10 +20,31 @@ test('an unaudited client can discover a candidate only under the full strict ve
     },
     undefined,
     true,
-    { volumeRoots: () => [candidate] },
+    { userTempRoots: () => [], volumeRoots: () => [candidate] },
   );
   assert.equal(result, candidate);
   assert.deepEqual(calls, [primary, candidate]);
+});
+
+test('an untrusted system temp chain may fall back to a privately verified per-user temp root', () => {
+  const primary = resolve('missing-temp');
+  const privateTemp = resolve('local-app-data/Temp/cat-cafe-acp-bootstrap-user');
+  const volume = resolve('trusted-volume');
+  const calls: string[] = [];
+  const result = ensureWindowsAcpBootstrapRoot(
+    primary,
+    'client',
+    (root, cwd) => {
+      calls.push(root);
+      assert.equal(cwd, join(root, 'client'));
+      if (root === primary) throw new WindowsAcpBootstrapError('PARENT_REPLACEMENT', 'unsafe ancestor');
+    },
+    undefined,
+    true,
+    { userTempRoots: () => [privateTemp], volumeRoots: () => [volume] },
+  );
+  assert.equal(result, privateTemp);
+  assert.deepEqual(calls, [primary, privateTemp], 'the broad volume root is never reached');
 });
 
 test('strict discovery never upgrades permissions and an explicit root never relocates', () => {
@@ -36,6 +57,7 @@ test('strict discovery never upgrades permissions and an explicit root never rel
   assert.throws(
     () =>
       ensureWindowsAcpBootstrapRoot(resolve('temp'), 'client', ensure, undefined, true, {
+        userTempRoots: () => [],
         volumeRoots: () => [resolve('data')],
       }),
     /No trusted/,

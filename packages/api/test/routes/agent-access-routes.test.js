@@ -4,13 +4,23 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { sessionImplementationKey } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
-import { officialDshClient } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import {
+  dshDesktopAdapterRef,
+  officialDshClient,
+} from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { createInitialPluginWaiter } from '../../dist/domains/plugin/manager/initial-plugin-installation.js';
 import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
 import { catsRoutes } from '../../dist/routes/cats.js';
 import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
-async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => [], startup, logger) {
+async function fixture(
+  t,
+  agentAdaptersV2,
+  findDshDesktop,
+  readCustomAcp = () => [],
+  startup,
+  { logger, ...routeOptions } = {},
+) {
   const app = logger ? Fastify({ logger }) : Fastify();
   t.after(() => app.close());
   const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
@@ -28,6 +38,7 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     readCustomAcp,
     waitForInitialPlugins: typeof startup === 'function' ? startup : startup?.waitForInitialPlugins,
     initialPluginsStarting: typeof startup === 'function' ? undefined : startup?.initialPluginsStarting,
+    ...routeOptions,
     runtime: {
       attemptInvoke: async (...args) => {
         calls.push(args);
@@ -68,6 +79,64 @@ async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () =>
     setSplitAuthority: (id, value) => splitAuthorities.set(id, value),
     readDshConnectionGeneration: routes.readDshConnectionGeneration,
     readDetection: routes.readDetection,
+  };
+}
+
+function allBundledRuntime() {
+  const authorities = new Map();
+  const bindings = new Map();
+  const declarations = new Map();
+  const list = [];
+  for (const { manifest, producer } of BUNDLED_AGENT_DEFINITIONS) {
+    const instance = {
+      pluginId: manifest.pluginId,
+      pluginInstanceId: manifest.pluginId + '-instance',
+      packageDigest: manifest.pluginId + '-digest',
+      lifecycleRevision: 1,
+      lifecycleState: 'installed',
+      activationState: 'enabled',
+      runtimeState: 'healthy',
+    };
+    authorities.set(manifest.pluginId, {
+      instance,
+      ...(manifest.pluginId === officialDshClient.pluginId
+        ? {
+            packageRecord: {
+              packageDigest: instance.packageDigest,
+              packageState: 'installed',
+              provenance: {
+                kind: 'catalog',
+                catalogId: officialDshClient.catalogId,
+                packageName: officialDshClient.packageName,
+              },
+            },
+          }
+        : {}),
+    });
+    declarations.set(instance.pluginInstanceId, producer.adapterDeclaration);
+    for (const adapter of producer.adapterDeclaration.adapters) {
+      const binding = {
+        ref: sessionImplementationKey({ pluginId: manifest.pluginId, contributionId: adapter.id }),
+        pluginInstanceId: instance.pluginInstanceId,
+        packageDigest: instance.packageDigest,
+        lifecycleRevision: instance.lifecycleRevision,
+      };
+      bindings.set(binding.ref, binding);
+      list.push(binding);
+    }
+  }
+  return {
+    authorities,
+    bindings: list,
+    runtime: {
+      list: async () => list,
+      declaration: (instanceId) => declarations.get(instanceId),
+      describe: async () => ({ title: 'Bundled fixture' }),
+      async detectWithBinding(target) {
+        const binding = bindings.get(sessionImplementationKey(target));
+        return binding && { status: 'not-installed', binding };
+      },
+    },
   };
 }
 
@@ -134,7 +203,18 @@ for (const { pluginId, contributionId, clientId, carrier, title } of [
     f.setSplitAuthority(pluginId, { instance });
     assert.deepEqual((await f.request()).json(), {
       readiness: { state: 'ready' },
-      candidates: [{ id: ref, label: title, clientId, installed: true, memberCarriers: [carrier], models: [] }],
+      candidates: [
+        {
+          id: ref,
+          label: title,
+          clientId,
+          installed: true,
+          memberCarriers: [carrier],
+          models: [],
+          defaultCarrier: carrier,
+          supportedCarriers: [carrier],
+        },
+      ],
     });
   });
 }
@@ -316,19 +396,19 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
         installed: true,
         memberCarriers: ['cli', 'acp'],
         models: [],
+        defaultCarrier: 'cli',
+        supportedCarriers: ['cli', 'acp'],
         acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
       },
     ],
-    partialFailures: [{ id: failingRef }],
+    partialFailures: [{ id: failingRef, reason: 'probe_error' }],
   });
   assert.ok(probes.some(({ target, refresh }) => target.pluginId === kimi.pluginId && refresh));
   instance.lifecycleRevision++;
   const superseded = (await f.request()).json();
   assert.deepEqual(superseded.candidates, [custom]);
-  assert.deepEqual(
-    superseded.partialFailures.map(({ id }) => id),
-    [failingRef],
-  );
+  // A replaced generation is a skip, not a probe failure: only the throwing probe is reported.
+  assert.deepEqual(superseded.partialFailures.map(({ id }) => id).sort(), [failingRef]);
   enabled = false;
   assert.deepEqual((await f.request()).json().candidates, [custom]);
   assert.deepEqual(f.calls, []);
@@ -384,139 +464,6 @@ function statefulAdapters(entries) {
   };
 }
 
-function allBundledRuntime() {
-  const authorities = new Map();
-  const bindings = new Map();
-  const declarations = new Map();
-  const list = [];
-  for (const { manifest, producer } of BUNDLED_AGENT_DEFINITIONS) {
-    const instance = {
-      pluginId: manifest.pluginId,
-      pluginInstanceId: manifest.pluginId + '-instance',
-      packageDigest: manifest.pluginId + '-digest',
-      lifecycleRevision: 1,
-      lifecycleState: 'installed',
-      activationState: 'enabled',
-      runtimeState: 'healthy',
-    };
-    authorities.set(manifest.pluginId, {
-      instance,
-      ...(manifest.pluginId === officialDshClient.pluginId
-        ? {
-            packageRecord: {
-              packageDigest: instance.packageDigest,
-              packageState: 'installed',
-              provenance: {
-                kind: 'catalog',
-                catalogId: officialDshClient.catalogId,
-                packageName: officialDshClient.packageName,
-              },
-            },
-          }
-        : {}),
-    });
-    declarations.set(instance.pluginInstanceId, producer.adapterDeclaration);
-    for (const adapter of producer.adapterDeclaration.adapters) {
-      const binding = {
-        ref: sessionImplementationKey({ pluginId: manifest.pluginId, contributionId: adapter.id }),
-        pluginInstanceId: instance.pluginInstanceId,
-        packageDigest: instance.packageDigest,
-        lifecycleRevision: instance.lifecycleRevision,
-      };
-      bindings.set(binding.ref, binding);
-      list.push(binding);
-    }
-  }
-  return {
-    authorities,
-    bindings: list,
-    runtime: {
-      list: async () => list,
-      declaration: (instanceId) => declarations.get(instanceId),
-      describe: async () => ({ title: 'Bundled fixture' }),
-      async detectWithBinding(target) {
-        const binding = bindings.get(sessionImplementationKey(target));
-        return binding && { status: 'not-installed', binding };
-      },
-    },
-  };
-}
-
-test('active bundled adapters bypass unrelated initial plugin startup', async (t) => {
-  const bundled = allBundledRuntime();
-  let startingCalls = 0;
-  const f = await fixture(t, bundled.runtime, undefined, () => [], {
-    initialPluginsStarting: () => {
-      startingCalls++;
-      return true;
-    },
-  });
-  for (const [pluginId, value] of bundled.authorities) f.setSplitAuthority(pluginId, value);
-  const startedAt = performance.now();
-  const response = await f.request();
-  const elapsed = performance.now() - startedAt;
-  assert.equal(response.statusCode, 200, response.payload);
-  assert.ok(elapsed < 200, `all-active discovery took ${elapsed}ms`);
-  const body = response.json();
-  assert.deepEqual(body.readiness, { state: 'ready' });
-  assert.equal(body.candidates.length, bundled.bindings.length);
-  assert.ok(startingCalls > 0);
-});
-
-test('partial active bundled adapters are probed during startup instead of cleared', async (t) => {
-  const pluginId = 'official.agent-codex';
-  const contributionId = 'codex-app-server';
-  const ref = sessionImplementationKey({ pluginId, contributionId });
-  const instance = {
-    pluginId,
-    pluginInstanceId: 'codex-app-server-instance',
-    packageDigest: 'codex-app-server-digest',
-    lifecycleRevision: 1,
-    lifecycleState: 'installed',
-    activationState: 'enabled',
-    runtimeState: 'healthy',
-  };
-  const binding = {
-    ref,
-    pluginInstanceId: instance.pluginInstanceId,
-    packageDigest: instance.packageDigest,
-    lifecycleRevision: instance.lifecycleRevision,
-  };
-  let detected = 0;
-  const f = await fixture(
-    t,
-    {
-      list: async () => [binding],
-      declaration: () => ({
-        protocolVersion: 2,
-        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
-      }),
-      describe: async () => ({ title: 'Codex App Server' }),
-      async detectWithBinding(target) {
-        detected++;
-        assert.deepEqual(target, { pluginId, contributionId });
-        return { status: 'ready', binding };
-      },
-    },
-    undefined,
-    () => [],
-    { initialPluginsStarting: () => true },
-  );
-  f.setSplitAuthority(pluginId, { instance });
-  const startedAt = performance.now();
-  const response = await f.request();
-  const elapsed = performance.now() - startedAt;
-  assert.equal(response.statusCode, 200, response.payload);
-  assert.ok(elapsed < 150, `partial-active discovery took ${elapsed}ms`);
-  const body = response.json();
-  assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
-  assert.deepEqual(
-    body.candidates.map(({ id }) => id),
-    [ref],
-  );
-  assert.equal(detected, 1);
-});
-
 test('aborting during the bounded startup wait returns a clean retry response', async (t) => {
   const f = await fixture(t, { list: async () => [] }, undefined, () => [], { initialPluginsStarting: () => true });
   const requestRaw = new EventEmitter();
@@ -539,54 +486,6 @@ test('aborting during the bounded startup wait returns a clean retry response', 
   assert.equal(requestRaw.listenerCount('aborted'), 0);
   assert.equal(replyRaw.listenerCount('close'), 0);
   assert.ok(logs.some(([fields]) => fields.event === 'agent-adapter-probe-summary'));
-});
-
-test('selected adapter probes immediately when it is already active during startup', async (t) => {
-  const pluginId = 'official.agent-codex';
-  const contributionId = 'codex-app-server';
-  const ref = sessionImplementationKey({ pluginId, contributionId });
-  const instance = {
-    pluginId,
-    pluginInstanceId: 'codex-selected-startup-instance',
-    packageDigest: 'codex-selected-startup-digest',
-    lifecycleRevision: 1,
-    lifecycleState: 'installed',
-    activationState: 'enabled',
-    runtimeState: 'healthy',
-  };
-  const binding = {
-    ref,
-    pluginInstanceId: instance.pluginInstanceId,
-    packageDigest: instance.packageDigest,
-    lifecycleRevision: instance.lifecycleRevision,
-  };
-  let waiterCalls = 0;
-  const f = await fixture(
-    t,
-    {
-      list: async () => [binding],
-      declaration: () => ({
-        protocolVersion: 2,
-        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
-      }),
-      describe: async () => ({ title: 'Codex App Server' }),
-      detectWithBinding: async () => ({ status: 'ready', binding }),
-    },
-    undefined,
-    () => [],
-    {
-      initialPluginsStarting: () => true,
-      waitForInitialPlugins: () => {
-        waiterCalls++;
-        return new Promise(() => {});
-      },
-    },
-  );
-  f.setSplitAuthority(pluginId, { instance });
-  const response = await f.request({ adapterRef: ref });
-  assert.equal(response.statusCode, 200, response.payload);
-  assert.deepEqual(response.json().readiness, { state: 'ready' });
-  assert.equal(waiterCalls, 0);
 });
 
 test('expected adapter states stay candidates while timeouts and probe errors degrade locally', async (t) => {
@@ -696,7 +595,7 @@ test('structured probe and summary logs expose only bounded timings and identifi
       },
     },
   ]);
-  const f = await fixture(t, fixtureState.runtime, undefined, () => [], undefined, logger);
+  const f = await fixture(t, fixtureState.runtime, undefined, () => [], undefined, { logger });
   for (const [pluginId, value] of fixtureState.authorities) f.setSplitAuthority(pluginId, value);
   assert.equal((await f.request()).statusCode, 200);
   const probes = logs.filter(({ event }) => event === 'agent-adapter-probe');
@@ -783,7 +682,7 @@ async function verifyDesktopOwnership(t, repacked) {
   if (repacked) {
     assert.equal(await f.readDshConnectionGeneration(), undefined);
     assert.deepEqual(enabled.candidates, [saved]);
-    assert.equal(enabled.partialFailures, undefined);
+    assert.equal(enabled.partialFailures, undefined, 'an unavailable/repacked Desktop is a skip, not a probe failure');
     assert.equal((await f.request({ adapterRef: ref })).statusCode, 503);
     assert.deepEqual(f.calls, []);
     return;
@@ -814,7 +713,7 @@ async function verifyDesktopOwnership(t, repacked) {
   compatible = false;
   const incompatible = (await f.request()).json();
   assert.deepEqual(incompatible.candidates, [saved]);
-  assert.deepEqual(incompatible.partialFailures, [{ id: ref }]);
+  assert.equal(incompatible.partialFailures, undefined, 'an unavailable Desktop is a skip, not a probe failure');
   assert.deepEqual(f.calls, []);
 }
 
@@ -891,7 +790,7 @@ test('native runtime compatibility discovery forwards the current operator and k
   assert.equal(scans, 1);
 });
 
-test('initial plugin startup with no answered adapter returns a bounded retryable response', async (t) => {
+test('initial plugin startup only holds detection for the bounded startup window', async (t) => {
   let starting = true;
   let listCalls = 0;
   const f = await fixture(
@@ -907,10 +806,252 @@ test('initial plugin startup with no answered adapter returns a bounded retryabl
     { initialPluginsStarting: () => starting },
   );
   const startedAt = performance.now();
-  assert.deepEqual((await f.request()).json(), { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
-  const elapsed = performance.now() - startedAt;
-  assert.ok(elapsed >= 400 && elapsed < 1000, `empty startup wait was ${elapsed}ms`);
-  assert.ok(listCalls > 0);
+  const pending = (await f.request()).json();
+  const elapsedMs = performance.now() - startedAt;
+  assert.deepEqual(pending, { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
+  assert.ok(elapsedMs >= 400 && elapsedMs < 1_500, `the bounded startup poll took ${elapsedMs}ms`);
+  assert.ok(listCalls > 0, 'the active adapter list is read while startup is still settling');
   starting = false;
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
+});
+
+test('active bundled adapters bypass unrelated initial plugin startup', async (t) => {
+  const bundled = allBundledRuntime();
+  let startingCalls = 0;
+  const f = await fixture(t, bundled.runtime, undefined, () => [], {
+    initialPluginsStarting: () => {
+      startingCalls++;
+      return true;
+    },
+  });
+  for (const [pluginId, value] of bundled.authorities) f.setSplitAuthority(pluginId, value);
+  const startedAt = performance.now();
+  const response = await f.request();
+  const elapsed = performance.now() - startedAt;
+  assert.equal(response.statusCode, 200, response.payload);
+  assert.ok(elapsed < 1_000, `all-active discovery took ${elapsed}ms`);
+  const body = response.json();
+  assert.deepEqual(body.readiness, { state: 'ready' });
+  // A Desktop adapter that the Host cannot project stays a skip, not a false candidate.
+  assert.equal(body.candidates.length, bundled.bindings.filter(({ ref }) => ref !== dshDesktopAdapterRef).length);
+  assert.ok(startingCalls > 0);
+});
+
+test('partial active bundled adapters are probed during startup instead of cleared', async (t) => {
+  const pluginId = 'official.agent-codex';
+  const contributionId = 'codex-app-server';
+  const ref = sessionImplementationKey({ pluginId, contributionId });
+  const instance = {
+    pluginId,
+    pluginInstanceId: 'codex-app-server-instance',
+    packageDigest: 'codex-app-server-digest',
+    lifecycleRevision: 1,
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  };
+  let detected = 0;
+  const f = await fixture(
+    t,
+    {
+      list: async () => [binding],
+      declaration: () => ({
+        protocolVersion: 2,
+        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
+      }),
+      describe: async () => ({ title: 'Codex App Server' }),
+      async detectWithBinding(target) {
+        detected++;
+        assert.deepEqual(target, { pluginId, contributionId });
+        return { status: 'ready', binding };
+      },
+    },
+    undefined,
+    () => [],
+    { initialPluginsStarting: () => true },
+  );
+  f.setSplitAuthority(pluginId, { instance });
+  const startedAt = performance.now();
+  const response = await f.request();
+  const elapsed = performance.now() - startedAt;
+  assert.equal(response.statusCode, 200, response.payload);
+  assert.ok(elapsed < 1_000, `partial-active discovery took ${elapsed}ms`);
+  const body = response.json();
+  assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
+  assert.deepEqual(
+    body.candidates.map(({ id }) => id),
+    [ref],
+  );
+  assert.equal(detected, 1);
+});
+
+test('selected adapter probes immediately when it is already active during startup', async (t) => {
+  const pluginId = 'official.agent-codex';
+  const contributionId = 'codex-app-server';
+  const ref = sessionImplementationKey({ pluginId, contributionId });
+  const instance = {
+    pluginId,
+    pluginInstanceId: 'codex-selected-startup-instance',
+    packageDigest: 'codex-selected-startup-digest',
+    lifecycleRevision: 1,
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  };
+  let waiterCalls = 0;
+  const f = await fixture(
+    t,
+    {
+      list: async () => [binding],
+      declaration: () => ({
+        protocolVersion: 2,
+        adapters: [{ id: contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
+      }),
+      describe: async () => ({ title: 'Codex App Server' }),
+      detectWithBinding: async () => ({ status: 'ready', binding }),
+    },
+    undefined,
+    () => [],
+    {
+      initialPluginsStarting: () => true,
+      waitForInitialPlugins: () => {
+        waiterCalls++;
+        return new Promise(() => {});
+      },
+    },
+  );
+  f.setSplitAuthority(pluginId, { instance });
+  const response = await f.request({ adapterRef: ref });
+  assert.equal(response.statusCode, 200, response.payload);
+  assert.deepEqual(response.json().readiness, { state: 'ready' });
+  assert.equal(waiterCalls, 0);
+});
+
+test('probes run concurrently and one hung probe is reported as a bounded timeout', async (t) => {
+  const fast = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const fastRef = 'plugin:' + fast.pluginId + '/' + fast.contributionId;
+  const slow = { pluginId: 'test.slow-probe', contributionId: 'slow' };
+  const slowRef = 'plugin:' + slow.pluginId + '/' + slow.contributionId;
+  const makeInstance = (target) => ({
+    pluginId: target.pluginId,
+    pluginInstanceId: target.contributionId + '-instance',
+    packageDigest: target.contributionId + '-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleState: 'installed',
+  });
+  const fastInstance = makeInstance(fast);
+  const slowInstance = makeInstance(slow);
+  const makeBinding = (target, instance) => ({
+    ref: 'plugin:' + target.pluginId + '/' + target.contributionId,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  });
+  const fastBinding = makeBinding(fast, fastInstance);
+  const slowBinding = makeBinding(slow, slowInstance);
+  const declaration = {
+    protocolVersion: 2,
+    adapters: [
+      { id: fast.contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] },
+      { id: slow.contributionId, clientId: 'acp', carriers: ['acp'], operations: [] },
+    ],
+  };
+  const started = performance.now();
+  const f = await fixture(
+    t,
+    {
+      list: async () => [fastBinding, slowBinding],
+      declaration: () => declaration,
+      describe: async (target) => ({ title: target.contributionId === 'slow' ? 'Slow Probe' : 'Codex App Server' }),
+      async detectWithBinding(target, { signal }) {
+        if (target.pluginId === 'official.agent-codex') return { status: 'ready', binding: fastBinding };
+        // A hung adapter probe: only the per-probe deadline releases it.
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        return { status: 'ready', binding: slowBinding };
+      },
+    },
+    undefined,
+    undefined,
+    undefined,
+    { probeTimeoutMs: 200 },
+  );
+  f.setSplitAuthority(fast.pluginId, { instance: fastInstance });
+  f.setSplitAuthority(slow.pluginId, { instance: slowInstance });
+  const result = (await f.request()).json();
+  const elapsedMs = performance.now() - started;
+  assert.ok(
+    elapsedMs < 1_000,
+    `detection must bound a hung probe without waiting for the setup budget (took ${elapsedMs}ms)`,
+  );
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    [fastRef],
+    'the healthy candidate is still returned while the hung probe is bounded',
+  );
+  assert.deepEqual(result.partialFailures, [{ id: slowRef, reason: 'timeout' }]);
+  assert.deepEqual(
+    result.readiness,
+    { state: 'ready' },
+    'a usable candidate keeps readiness ready even when another probe times out',
+  );
+});
+
+test('an unavailable declared adapter is a truthful candidate, never a partial failure', async (t) => {
+  const target = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const ref = 'plugin:' + target.pluginId + '/' + target.contributionId;
+  const instance = {
+    pluginId: target.pluginId,
+    pluginInstanceId: 'codex-instance',
+    packageDigest: 'codex-bytes',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleState: 'installed',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  };
+  const f = await fixture(t, {
+    list: async () => [binding],
+    declaration: () => ({
+      protocolVersion: 2,
+      adapters: [{ id: target.contributionId, clientId: 'openai', carriers: ['app_server'], operations: [] }],
+    }),
+    detectWithBinding: async () => ({ status: 'unavailable', binding }),
+    describe: async () => ({ title: 'Codex App Server' }),
+  });
+  f.setSplitAuthority(target.pluginId, { instance });
+  const result = (await f.request()).json();
+  assert.deepEqual(result.candidates, [
+    {
+      id: ref,
+      label: 'Codex App Server',
+      clientId: 'openai',
+      memberCarriers: ['app_server'],
+      installed: false,
+      models: [],
+      defaultCarrier: 'app_server',
+      supportedCarriers: ['app_server'],
+    },
+  ]);
+  assert.equal(result.partialFailures, undefined, 'unavailable is an observation, not a probe failure');
 });

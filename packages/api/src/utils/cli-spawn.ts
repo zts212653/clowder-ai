@@ -50,6 +50,7 @@ import { ProcessLivenessProbe } from './ProcessLivenessProbe.js';
 import { RUNTIME_ONLY_LIFECYCLE_ENV_KEYS } from './runtime-only-env.js';
 import { sanitizeCliStderr } from './sanitize-cli-stderr.js';
 import { createStderrTail } from './stderr-tail.js';
+import { sanitizeChildNodeOptions } from './child-node-environment.js';
 import { type WindowsProviderHost, windowsProviderHostScopeFor } from './windows-provider-host.js';
 
 const log = createModuleLogger('cli-spawn');
@@ -290,6 +291,12 @@ export interface CliPlainTextResult {
   command: string;
 }
 
+export {
+  childProcessEnvironment,
+  sanitizeChildExecArgv,
+  sanitizeChildNodeOptions,
+} from './child-node-environment.js';
+
 function terminationStageForSignal(signal: NodeJS.Signals | undefined): CliTimeoutTerminalContext['finalStage'] {
   if (signal === 'SIGINT') return 'interrupt';
   if (signal === 'SIGTERM') return 'terminate';
@@ -338,6 +345,11 @@ export function buildChildEnv(
   if (options.inheritParentEnv !== false) {
     for (const [key, value] of Object.entries(process.env)) {
       if (ENV_VARS_TO_STRIP.has(key)) continue;
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized !== undefined) merged[key] = sanitized;
+        continue;
+      }
       merged[key] = value;
     }
   }
@@ -352,6 +364,12 @@ export function buildChildEnv(
       }
       if (value === null) {
         delete merged[key];
+        continue;
+      }
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized === undefined) delete merged[key];
+        else merged[key] = sanitized;
         continue;
       }
       merged[key] = value;

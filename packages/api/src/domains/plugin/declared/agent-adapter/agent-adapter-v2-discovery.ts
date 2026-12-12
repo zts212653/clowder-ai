@@ -209,13 +209,15 @@ export function createAgentAdapterV2Discovery({
       )
         return;
       const selection = discoveryTransport(ref, current.lifetime);
-      if (!selection || (!target.command && !selection.catalogFromConfig)) return;
+      if (!selection) return;
+      const command = target.command ?? selection.catalogCommand;
+      if (!command && !selection.catalogFromConfig && !selection.catalogSelfContained) return;
       return agentAdapterCatalog.parse(
         await invoke(ref, 'catalog', target.model === undefined ? {} : { model: target.model }, {
           signal,
           lifetime: current.lifetime,
           transportFor: () => selection,
-          hostContext: { action: 'catalog', cwd: target.cwd, command: target.command },
+          hostContext: { action: 'catalog', cwd: target.cwd, command },
         }),
       );
     },

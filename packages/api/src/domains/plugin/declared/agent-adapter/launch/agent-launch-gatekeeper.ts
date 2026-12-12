@@ -7,7 +7,10 @@ import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
-import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import {
+  createWin32PrivateChildDirectoryAsync,
+  createWin32PrivateDirectoryAsync,
+} from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
@@ -29,7 +32,8 @@ import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
-  isPrivateDirectorySecure,
+  createWindowsDiscoveryHost,
+  isPrivateDirectorySecureAsync,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
 
@@ -109,6 +113,12 @@ type LaunchScope = {
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
+  /**
+   * A read-only discovery probe (`detect`). On Windows it skips the surrogate provider host and
+   * its PowerShell Job ownership handshake, which cost seconds per probe; the verified executable
+   * still runs in the private home with the constrained environment and is reaped on terminate.
+   */
+  discovery?: boolean;
 };
 
 function refuse(reason: string): never {
@@ -116,11 +126,37 @@ function refuse(reason: string): never {
 }
 export { refuse as refuseAgentLaunch };
 
-export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
-  const root = await realpath(base);
+const privateLaunchBases = new Map<string, Promise<string>>();
+
+function privateLaunchBase(root: string) {
+  const cached = privateLaunchBases.get(root);
+  if (cached) return cached;
+  const base = (async () => {
+    const directory = resolve(root, `cat-cafe-agent-launch-${randomUUID()}`);
+    await createWin32PrivateDirectoryAsync(directory);
+    return directory;
+  })().catch((error) => {
+    privateLaunchBases.delete(root);
+    throw error;
+  });
+  privateLaunchBases.set(root, base);
+  return base;
+}
+
+export async function createAgentLaunchHome(base?: string): Promise<string> {
+  const root = await realpath(base ?? tmpdir());
   if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
+  if (base === undefined) {
+    // Cold detection creates several private homes at once. One process-lifetime private parent
+    // inherits its DACL to each child, so each launch pays a directory mkdir instead of a second
+    // `whoami` + two `icacls` round-trips while the first probe is already waiting on the clock.
+    const privateBase = await privateLaunchBase(root);
+    const home = resolve(privateBase, `agent-launch-${randomUUID()}`);
+    await createWin32PrivateChildDirectoryAsync(privateBase, home);
+    return home;
+  }
   const home = resolve(root, `agent-launch-${randomUUID()}`);
-  createWin32PrivateDirectory(home);
+  await createWin32PrivateDirectoryAsync(home);
   return home;
 }
 
@@ -164,7 +200,7 @@ export async function requirePrivateLaunchDirectory(
     !isAbsolute(path) ||
     !(stat ?? (await lstat(path))).isDirectory() ||
     !pathsEqual(path, await realpath(path)) ||
-    !isPrivateDirectorySecure([path])
+    !(await isPrivateDirectorySecureAsync([path]))
   )
     refuse(reason);
   return path;
@@ -189,7 +225,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
       if (error.code !== 'ENOENT') throw error;
     });
     if (!existing) {
-      if (process.platform === 'win32') createWin32PrivateDirectory(directory);
+      if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(directory);
       else
         await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
@@ -201,7 +237,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
     directories.push(directory);
     parent = directory;
   }
-  if (!isPrivateDirectorySecure(directories)) refuse('Agent profile directory is not private');
+  if (!(await isPrivateDirectorySecureAsync(directories))) refuse('Agent profile directory is not private');
   return parent;
 }
 
@@ -303,6 +339,50 @@ export function readAgentHostScript(id: string, path: string) {
   return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
+type ResolvedPlanCandidate = { at: number; value: string | null };
+const RESOLVED_PLAN_CANDIDATE_TTL_MS = 2_000;
+const resolvedPlanCandidates = new Map<string, ResolvedPlanCandidate>();
+
+type VerifiedExecutable = { readonly path: string; readonly stamp: string };
+type PlanExecutableVerification = {
+  readonly declared: VerifiedExecutable;
+  readonly executable: VerifiedExecutable;
+  readonly script?: VerifiedExecutable;
+};
+const VERIFIED_EXECUTABLE_TTL_MS = 2_000;
+const verifiedExecutables = new Map<string, { at: number; value: PlanExecutableVerification | undefined }>();
+
+async function resolvePlanCandidate(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
+  const cacheKey = JSON.stringify([selection, packageRoot]);
+  const cached = resolvedPlanCandidates.get(cacheKey);
+  if (cached && Date.now() - cached.at < RESOLVED_PLAN_CANDIDATE_TTL_MS) return cached.value ?? undefined;
+  const value = await resolvePlanExecutable(selection, packageRoot);
+  resolvedPlanCandidates.set(cacheKey, { at: Date.now(), value: value ?? null });
+  return value;
+}
+
+/** Re-read the current file identity behind an already admitted path without re-walking PATH. */
+async function restampVerifiedExecutable(entry: VerifiedExecutable) {
+  try {
+    const info = await lstat(entry.path, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    return { path: entry.path, stamp: [info.dev, info.ino, info.size, info.mtimeNs].join(':') };
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshVerifiedExecutable(value: PlanExecutableVerification | undefined) {
+  if (!value) return value;
+  const declared = await restampVerifiedExecutable(value.declared);
+  if (!declared) return undefined;
+  const executable = await restampVerifiedExecutable(value.executable);
+  if (!executable) return undefined;
+  const script = value.script ? await restampVerifiedExecutable(value.script) : undefined;
+  if (value.script && !script) return undefined;
+  return { declared, executable, ...(script ? { script } : {}) };
+}
+
 export async function verifyPlanExecutable(
   selection: AgentAdapterLaunchPlan['executable'],
   packageRoot?: string,
@@ -310,7 +390,28 @@ export async function verifyPlanExecutable(
 ) {
   if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
     refuse('Agent discovery command is outside its admitted executable path');
-  const candidate = selectedPath ?? (await resolvePlanExecutable(selection, packageRoot));
+  // Several adapters from one package probe the same native command in a burst. Re-resolving the
+  // whole PATH and physical package tree for each of them costs more than the probe itself, so a
+  // just-verified identity is reused briefly. A cache hit still re-stats every admitted path so
+  // the caller's fingerprint sees a replacement instead of a stale stamp.
+  const cacheKey = JSON.stringify([selection, packageRoot, selectedPath]);
+  const cached = verifiedExecutables.get(cacheKey);
+  if (cached && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
+    const refreshed = await refreshVerifiedExecutable(cached.value);
+    if (refreshed !== undefined) return refreshed;
+    verifiedExecutables.delete(cacheKey);
+  }
+  const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath);
+  verifiedExecutables.set(cacheKey, { at: Date.now(), value });
+  return value;
+}
+
+async function verifyPlanExecutableUncached(
+  selection: AgentAdapterLaunchPlan['executable'],
+  packageRoot?: string,
+  selectedPath?: string,
+): Promise<PlanExecutableVerification | undefined> {
+  const candidate = selectedPath ?? (await resolvePlanCandidate(selection, packageRoot));
   if (!candidate) return;
   // Package-sourced files stay symlink-strict; externally installed PATH executables pin to their realpath.
   const declared =
@@ -552,7 +653,8 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         await preparedHelper?.dispose?.();
         if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
-        if (windows && plan.diagnosticOnly && host && !host.linkedExecution) clearWindowsJobOwner(host.job.path);
+        if (windows && plan.diagnosticOnly && host?.job && !host.linkedExecution)
+          clearWindowsJobOwner(host.job.path);
         cliSpan?.end();
         scope.onRetired?.();
       })().catch((error) => {
@@ -627,9 +729,11 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       host = hostScope
         ? await hostScope.take()
         : windows
-          ? await prepareWindowsProviderHost()
+          ? scope.discovery
+            ? createWindowsDiscoveryHost()
+            : await prepareWindowsProviderHost()
           : createUnixProviderHost();
-      if (windows) preparedHelper?.bindWindowsJob?.(host.job);
+      if (windows && host.job) preparedHelper?.bindWindowsJob?.(host.job);
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)
         refuse('Agent launch input changed during preparation');

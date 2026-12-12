@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
-import { createWin32PrivateDirectory } from '../config/win32-fs-security.js';
+import { createWin32PrivateDirectoryAsync } from '../config/win32-fs-security.js';
 import { buildChildEnv } from '../utils/cli-spawn.js';
 import { resolveDshDesktopLaunch } from '../utils/dsh-desktop-launch.js';
 import { pathsEqual } from '../utils/project-path.js';
@@ -163,7 +163,7 @@ export async function prepareDshDesktopSetup(
       !pathsEqual(home, realpathSync(home))
     )
       throw Error('dsh_setup_storage_invalid');
-  } else if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  } else if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(home);
   else mkdirSync(home, { mode: 0o700 });
   const path = join(home, `member-${id}.patch.yml`);
   const patch = stringify([

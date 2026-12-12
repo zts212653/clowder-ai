@@ -236,12 +236,21 @@ function popCascade() {
 }
 onRender(popCascade);
 function popTopFocus() { for (let i = S.popOrder.length - 1; i >= 0; i--) if ((PDL_POPUPS[S.popOrder[i]] || {}).focus) return i; return -1; }
+/* A closed dialog can keep its data-focus node while hidden. Hidden focus is not a live spotlight:
+   counting it kept #scrim.on (opaque, pointer-events:auto) after the first-run dialog closed. */
+function focusLive(n) {
+  if (n.closest('[aria-hidden="true"], [inert], [hidden]')) return false;
+  if (typeof n.checkVisibility === 'function') {
+    try { return n.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }); } catch { /* older engines */ }
+  }
+  return n.getClientRects().length > 0;
+}
 let SPOT_LAYERS = [];
 function scrimSync() {
   document.documentElement.toggleAttribute('data-pops', S.popOrder.length > 0);   /* 有弹层开着：根上一个标记，样式按它选（比 :has() 便宜，重画时不连带整页重新算样式） */
   let el = document.getElementById('scrim');
   if (!el) { el = document.createElement('div'); el.id = 'scrim'; el.setAttribute('aria-hidden', 'true'); document.body.appendChild(el); }
-  const i = popTopFocus(), occFocus = !!document.querySelector('.app.occ-focus'), spot = i < 0 && !occFocus && Array.prototype.some.call(document.querySelectorAll('[data-focus]'), function (n) { return !n.closest('.layer-covered'); });   /* 被盖住的层还没重画，里面过期的聚光灯不算 */
+  const i = popTopFocus(), occFocus = !!document.querySelector('.app.occ-focus'), spot = i < 0 && !occFocus && Array.prototype.some.call(document.querySelectorAll('[data-focus]'), function (n) { return focusLive(n) && !n.closest('.layer-covered'); });   /* 被盖住的层还没重画，里面过期的聚光灯不算 */
   if (i >= 0) el.style.setProperty('--u-sz', i);
   el.classList.toggle('occ', i < 0 && occFocus);
   el.classList.toggle('spot', spot);
@@ -251,7 +260,7 @@ function scrimSync() {
     while (target && !target.getClientRects().length && ctParent(c)) { c = navEffective(ctParent(c)); target = document.querySelector('[data-c="' + CSS.escape(c) + '"]'); } host.style.setProperty('--u-within', anchorOf(target)); });
   /* 聚焦的是整棵子树：沿用原生顶层 + CSS 锚点，尺寸容器不再裁切其越界内容。
      原节点留在原来的 DOM 里，占位只保留原有布局；普通弹窗仍按现有栈排列。 */
-  const focused = Array.from(document.querySelectorAll('[data-focus]')).filter(function (n) { return !n.closest(POP_SEL) && !n.closest('.layer-covered'); });
+  const focused = Array.from(document.querySelectorAll('[data-focus]')).filter(function (n) { return focusLive(n) && !n.closest(POP_SEL) && !n.closest('.layer-covered'); });
   focused.forEach(function (n) { n.parentElement.style.setProperty('--u-focus-h', n.getBoundingClientRect().height + 'px'); });
   const pops = S.popOrder.map(function (k) { return document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]'); }).filter(Boolean);
   const elevated = pops.filter(function (n) { return PDL_POPUPS[n.dataset.pop]?.topLayer; });
@@ -309,7 +318,13 @@ function leaveForms(els, then) {
 /* 关一个弹窗：离开检查之后执行它声明的 close；force = 不问（连带关闭、确认过放弃） */
 function popClose(k, force) {
   const host = document.querySelector('.pop-host[data-pop="' + k + '"]');
-  const shut = function () { delete POP_SNAP[k]; const act = (PDL_POPUPS[k] || {}).close; if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true); };
+  const shut = function () {
+    const returnTo = k === 'menu' && S.menu?.selectId && host?.contains(document.activeElement) ? POP_TRIG[k] : null;
+    delete POP_SNAP[k];
+    const act = (PDL_POPUPS[k] || {}).close;
+    if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true);
+    if (returnTo) anchorEl(returnTo)?.focus({ preventScroll: true });
+  };
   if (force) shut(); else leave(host, shut);
 }
 /* Esc：只关最上面一个弹窗，而且它要声明了 esc */
@@ -438,6 +453,26 @@ function patchEl(live, next) {
   /* 输入框的值以渲染为准（和整页重画一样）：输入时值已经写进状态、渲染又画回来，所以不同就是应用改了它（发送后清空、换了对话的草稿）；值一样就不碰（光标不动） */
   if (live.tagName === 'TEXTAREA') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; const v = next.defaultValue; if (live.defaultValue !== v) live.defaultValue = v; if (live.value !== v) live.value = v; return true; }
   if (live.tagName === 'INPUT') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); } else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || ''; return true; }
+  /* 下拉：孩子按顺序就地改完以后，选中项不会跟着新声明的 selected 回到位——已挂载的 select 插新 option 时
+     会顺延到最后一项（先缩成占位一项再恢复时尤其明显），于是界面停在末项而模型还是原来的值。这里显式把
+     live 的选中项对回 next 里带 selected 的那一项（没有就退回 next.value），全站下拉重画都以渲染为准。 */
+  if (live.tagName === 'SELECT') {
+    syncAttrs(live, next);
+    /* patchKids moves the option nodes out of next, so read the declared selection first. */
+    const marks = Array.prototype.filter.call(next.options || [], function (o) { return o.hasAttribute('selected'); });
+    const chosen = marks[marks.length - 1] || null;
+    const value = chosen ? chosen.value : next.value;
+    const wanted = chosen ? chosen.index : -1;
+    patchKids(live, next);
+    if (!live.multiple) {
+      const opts = live.options || [];
+      let index = wanted;
+      if (index < 0 || index >= opts.length || opts[index].value !== value)
+        index = Array.prototype.findIndex.call(opts, function (o) { return o.value === value; });
+      if (index >= 0 && live.selectedIndex !== index) live.selectedIndex = index;
+    }
+    return true;
+  }
   syncAttrs(live, next);
   patchKids(live, next);
   return true;
@@ -451,6 +486,8 @@ function kidKey(n) {
   if (n.hasAttribute('data-view')) return 'view:' + n.getAttribute('data-view');
   const cell = n.getAttribute('data-ckey');
   if (cell) return 'cell:' + cell;
+  const entry = n.getAttribute('data-entry');
+  if (entry) return 'entry:' + entry;
   const id = nodeId(n); return id ? 'id:' + id : null;
 }
 function kidPatch(o, n) {
@@ -909,7 +946,13 @@ function renderLocal(keep, changed) {
     if (/^<\w+ data-kept="/.test(t.x)) return;   /* ctLeaf 交回整个留用的壳：节点不碰 */
     if (CT_PIECE[t.k]) CT_PIECE[t.k].reads.forEach(function (r) { SHELL_READS.add(r); });
     t.p.up.forEach(function (u) { if (CT_PIECE[u]) CT_PIECE[u].sig = null; });
-    const n = t.tpl.content.firstElementChild; if (!n || !patchEl(t.el, n)) t.el.replaceWith(t.tpl.content);
+    const n = t.tpl.content.firstElementChild;
+    if (n && t.el) {
+      ['data-c', 'data-layer', 'data-lc', 'data-bg-owner'].forEach(function (attr) {
+        if (t.el.hasAttribute(attr) && !n.hasAttribute(attr)) n.setAttribute(attr, t.el.getAttribute(attr));
+      });
+    }
+    if (!n || !patchEl(t.el, n)) t.el.replaceWith(t.tpl.content);
   });
   RENDERING = false;
   pops.forEach(function (k) { popRead(k, function () { popRefresh(k); }); });   /* 打开、更新、关掉都由 popRefresh 管 */
@@ -1027,7 +1070,7 @@ function navCapture() {
     const lc = el.dataset.lc, tab = lc && navTabOf(lc);
     if (hidden && !el._covered) {
       el._sc = layerScroll(el);
-      if (lc && !tab && navKeeps(lc)) el._v = layerVer(el);
+      if (lc && navKeeps(lc)) el._v = layerVer(el);
       el._covered = true;
     }
     ids.forEach(function (id) {

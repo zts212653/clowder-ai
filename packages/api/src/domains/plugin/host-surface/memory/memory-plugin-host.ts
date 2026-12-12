@@ -114,6 +114,14 @@ import { compareOfficialPluginVersions } from '../../manager/official-catalog-pr
 
 export const MEMORY_PLUGIN_ID = 'official.memory';
 export const MEMORY_PACKAGE_NAME = '@clowder-ai/memory-plugin';
+export type MemoryProviderState = 'ready' | 'starting' | 'unavailable';
+
+/** One honest 503 projection: retryable only while an admitted plugin is still activating. */
+export function memoryProviderUnavailableBody(state: MemoryProviderState) {
+  return state === 'starting'
+    ? { error: 'Memory plugin is starting', code: 'memory_plugin_starting', retryable: true }
+    : { error: 'Memory plugin is unavailable', code: 'memory_plugin_unavailable', retryable: false };
+}
 const FIRST_ANONYMOUS_MATTER_PROJECTION = '0.1.0-candidate.43';
 export const MEMORY_HOST_REQUIRED_OPERATIONS = [
   ...MEMORY_REQUIRED_OPERATIONS,
@@ -463,6 +471,15 @@ export class MemoryPluginHost {
 
   isReady() {
     return this.#binding?.ready === true;
+  }
+
+  /**
+   * Truthful route-surface state. `starting` is a live admission that has not finished
+   * activating; it is the only state a client may safely retry.
+   */
+  state(): 'ready' | 'starting' | 'unavailable' {
+    if (!this.#binding) return 'unavailable';
+    return this.#binding.ready ? 'ready' : 'starting';
   }
 
   hasProjectIndexWriter() {

@@ -5,8 +5,45 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { EventAuditLog } from '../src/domains/cats/services/orchestration/EventAuditLog.js';
+import { registerWorkspaceFileSourceRoutes } from '../src/routes/workspace-file-source-routes.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
 import { asLocalOwner } from './helpers/workspace-owner.js';
+
+test('a configured workspace is listed and opens through the same canonical file source when API cwd is elsewhere', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'first-show-workspace-'));
+  const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+  process.env.CAT_CAFE_WORKSPACE_ROOT = root;
+  const app = asLocalOwner(Fastify());
+  const headers = { 'x-cat-cafe-user': 'operator' };
+  try {
+    registerWorkspaceFileSourceRoutes(app, () => 'operator');
+    const output = 'clowder-first-show-deadbeef.html';
+    await writeFile(join(root, output), '<!doctype html><title>Showcase</title>');
+    const canonical = await realpath(root);
+    const inventory = await app.inject({ method: 'GET', url: '/api/workspace/file-locations', headers });
+    assert.equal(inventory.statusCode, 200, inventory.body);
+    assert.ok(
+      inventory.json().locations.some(
+        ({ root, connection }: { root: string; connection: string }) =>
+          root === canonical && connection === 'connected',
+      ),
+    );
+    const file = await app.inject({
+      method: 'POST',
+      url: '/api/workspace/resolve-file-source',
+      headers,
+      payload: { selectedRoot: canonical, path: output },
+    });
+    assert.equal(file.statusCode, 200, file.body);
+    assert.equal(file.json().kind, 'file');
+    assert.equal(file.json().path, output);
+  } finally {
+    if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+    else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('file source resolution uses the exact registered absolute path for code and Office without content mutation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'f309-file-source-'));

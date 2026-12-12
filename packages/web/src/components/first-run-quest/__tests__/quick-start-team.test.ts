@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import templateConfig from '../../../../../../cat-template.json';
 import { buildQuickStartTeam } from '../quick-start-team';
 
 const templates = ['Script supervisor', 'Access reviewer', 'Concept designer', 'Recorder'].map((name, index) => ({
@@ -40,7 +41,22 @@ it('never preselects an adapter requiring setup even when it is installed', () =
   expect(plan.roleSlots.every((slot) => !slot.selected)).toBe(true);
 });
 
-it('does not offer version-only adapters as default team roles', () => {
+it('recommends an available native carrier when the declared preference is unavailable', () => {
+  const runtime = {
+    ...client,
+    defaultCarrier: 'sdk' as const,
+    supportedCarriers: ['sdk', 'cli'] as const,
+    supportsNativeTool: { sdk: false, cli: true },
+  };
+  const plan = buildQuickStartTeam([runtime], templates, [], [], 'journey');
+  expect(plan.roleSlots[0]?.form.carrier).toBe('cli');
+  expect(plan.roleSlots[0]?.selected).toBe(true);
+  expect(plan.detectedRuntimes[0]?.supportedCarriers).toEqual(['sdk', 'cli']);
+});
+
+it('treats every installed adapter without an explicit setup/login signal as native-ready', () => {
+  // Standard adapters (OpenCode, OpenCode Run JSON, HTTP A2A, ...) report `installed: true` and no
+  // `requiresSetup`; they must not need extra positive markers to appear in the first-run team.
   const candidates = [
     {
       id: 'plugin:official.agent-kimi/kimi',
@@ -50,18 +66,48 @@ it('does not offer version-only adapters as default team roles', () => {
       models: [],
     },
     { id: 'plugin:official.agent-a2a/a2a', clientId: 'a2a' as const, installed: true, label: 'A2A', models: [] },
+    {
+      id: 'plugin:official.agent-opencode/opencode',
+      clientId: 'opencode' as const,
+      installed: true,
+      label: 'OpenCode',
+      models: [],
+    },
   ];
-  const empty = buildQuickStartTeam(candidates, templates, [], [], 'journey');
-  expect(empty.detectedRuntimes.map(({ selectable }) => selectable)).toEqual([false, false]);
-  expect(empty.roleSlots.every(({ selected, runtime }) => !selected && !runtime)).toBe(true);
+  const plan = buildQuickStartTeam(candidates, templates, [], [], 'journey');
+  expect(plan.detectedRuntimes.map(({ nativeReady, selectable }) => [nativeReady, selectable])).toEqual([
+    [true, true],
+    [true, true],
+    [true, true],
+  ]);
+  expect(plan.roleSlots.slice(0, 3).every(({ runtime }) => runtime !== undefined)).toBe(true);
+  // No second role borrows a client once three distinct clients exist: the fourth role is optional.
+  expect(plan.roleSlots[3]).toMatchObject({ supplemental: true, selected: false, runtime: undefined });
 
   const configured = { ...client, configurationMode: 'custom' as const };
   const mixed = buildQuickStartTeam([...candidates, configured], templates, [], [], 'journey');
-  expect(mixed.singleClientReuseMode).toBe(true);
-  expect(mixed.roleSlots.every(({ runtime }) => runtime?.id === configured.id)).toBe(true);
+  expect(mixed.singleClientReuseMode).toBe(false);
+  expect(mixed.roleSlots.every(({ runtime }) => runtime !== undefined)).toBe(true);
 });
 
-it('requires positive evidence without overriding an explicit login failure', () => {
+it('keeps an installed carrier that explicitly requires setup distinct from ready or missing carriers', () => {
+  const setupRequired = { ...client, requiresSetup: true };
+  const plan = buildQuickStartTeam([setupRequired], templates, [], [], 'journey');
+  expect(plan.detectedRuntimes[0]).toMatchObject({ installed: true, nativeReady: false, selectable: false });
+  expect(plan.roleSlots.every(({ selected }) => !selected)).toBe(true);
+
+  for (const unavailable of [
+    { ...client, readiness: { status: 'login_required' as const, checkedAt: 1 } },
+    { ...client, readiness: { status: 'not_installed' as const, checkedAt: 1 } },
+    { ...client, discoveryStatus: 'not_installed' as const },
+    { ...client, discoveryStatus: 'adapter_missing' as const },
+  ]) {
+    const blocked = buildQuickStartTeam([unavailable], templates, [], [], 'journey');
+    expect(blocked.detectedRuntimes[0]?.nativeReady).toBe(false);
+  }
+});
+
+it('keeps explicit login and unavailable states ahead of installed legacy markers', () => {
   const candidates = [
     { ...client, id: 'setup-confirmed', requiresSetup: false },
     { ...client, id: 'legacy-readiness', readiness: { status: 'configured' as const, checkedAt: 1 } },
@@ -78,7 +124,13 @@ it('requires positive evidence without overriding an explicit login failure', ()
   expect(plan.detectedRuntimes.map(({ nativeReady }) => nativeReady)).toEqual([true, true, true, false, false]);
 });
 
-it('keeps configurable roles unchecked when the declared adapter or chosen account needs a model', () => {
+it('keeps roles unchecked when the declared adapter explicitly needs a model selection', () => {
+  const explicitModel = buildQuickStartTeam([{ ...client, requiresExplicitModel: true }], templates, [], [], 'journey');
+  expect(explicitModel.detectedRuntimes[0]).toMatchObject({ nativeReady: true, selectable: true });
+  expect(explicitModel.roleSlots.every(({ selected }) => !selected)).toBe(true);
+});
+
+it('still preselects an installed native adapter that has managed accounts', () => {
   const apiKey = {
     id: 'gateway',
     name: 'Gateway',
@@ -93,25 +145,86 @@ it('keeps configurable roles unchecked when the declared adapter or chosen accou
     updatedAt: '',
   };
   const installed = { ...client, requiresSetup: undefined };
-  const explicitModel = buildQuickStartTeam([{ ...client, requiresExplicitModel: true }], templates, [], [], 'journey');
-  expect(explicitModel.roleSlots.every(({ selected }) => !selected)).toBe(true);
   const managed = buildQuickStartTeam([installed], templates, [], [apiKey], 'journey');
-  expect(managed.detectedRuntimes[0]).toMatchObject({ nativeReady: false, selectable: true });
+  expect(managed.detectedRuntimes[0]).toMatchObject({ nativeReady: true, selectable: true });
   expect(
-    managed.roleSlots.every(
-      ({ selected, form, runtime }) => !selected && !form.defaultModel && runtime?.id === installed.id,
-    ),
+    managed.roleSlots
+      .filter(({ supplemental }) => !supplemental)
+      .every(({ selected, runtime }) => selected && runtime?.id === installed.id),
   ).toBe(true);
+});
 
-  const oauth = {
-    ...apiKey,
-    id: 'existing-login',
-    authType: 'oauth' as const,
-    kind: 'oauth' as const,
-    mode: 'subscription' as const,
-  };
-  const existing = buildQuickStartTeam([installed], templates, [], [oauth], 'journey');
-  expect(existing.roleSlots[0]).toMatchObject({ selected: true, runtime: { nativeReady: false, selectable: true } });
+it('keeps role-to-client assignment stable when re-detection changes candidate order', () => {
+  const a = { ...client, id: 'plugin:z/one', label: 'One' };
+  const b = { ...client, id: 'plugin:a/two', label: 'Two' };
+  const c = { ...client, id: 'plugin:m/three', label: 'Three' };
+  const first = buildQuickStartTeam([a, b, c], templates, [], [], 'journey');
+  const second = buildQuickStartTeam([c, a, b], templates, [], [], 'journey');
+  const ids = (plan: ReturnType<typeof buildQuickStartTeam>) => plan.roleSlots.map((slot) => slot.runtime?.id);
+  expect(ids(first)).toEqual(ids(second));
+  expect(ids(first).slice(0, 3)).toEqual([b.id, c.id, a.id]);
+});
+
+it('binds the six default roles to their template preferences one-to-one and leaves optional roles unselected', () => {
+  const runtimes = [
+    { id: 'claude-runtime', label: 'Claude Code', clientId: 'anthropic' as const, installed: true, models: [] },
+    { id: 'codex-runtime', label: 'Codex', clientId: 'openai' as const, installed: true, models: [] },
+    { id: 'antigravity', label: 'Antigravity', clientId: 'antigravity' as const, installed: true, models: [] },
+    { id: 'kimi-runtime', label: 'Kimi Code', clientId: 'kimi' as const, installed: true, models: [] },
+    { id: 'dsh-runtime', label: 'DSH', clientId: 'acp' as const, installed: true, models: [] },
+    { id: 'opencode-runtime', label: 'OpenCode', clientId: 'opencode' as const, installed: true, models: [] },
+  ];
+  const plan = buildQuickStartTeam(runtimes, templateConfig.roleTemplates, [], [], 'journey');
+  const byId = Object.fromEntries(plan.roleSlots.map((slot) => [slot.id, slot]));
+  expect(byId.ragdoll.runtime?.id).toBe('claude-runtime');
+  expect(byId['maine-coon'].runtime?.id).toBe('codex-runtime');
+  expect(byId.siamese.runtime?.id).toBe('antigravity');
+  expect(byId['turkish-van'].runtime?.id).toBe('kimi-runtime');
+  expect(byId.dsh.runtime?.id).toBe('dsh-runtime');
+  expect(byId['golden-chinchilla'].runtime?.id).toBe('opencode-runtime');
+  expect(plan.roleSlots.filter(({ selected }) => selected)).toHaveLength(6);
+  expect(new Set(plan.roleSlots.filter(({ selected }) => selected).map(({ runtime }) => runtime?.id)).size).toBe(6);
+  expect(byId.bengal).toMatchObject({ selected: false, supplemental: true });
+  expect(byId['dragon-li']).toMatchObject({ selected: false, supplemental: true });
+});
+
+it('only round-robins clients when fewer than three are ready', () => {
+  const ready = [
+    { id: 'client-a', label: 'A', clientId: 'anthropic' as const, installed: true, models: [] },
+    { id: 'client-z', label: 'Z', clientId: 'openai' as const, installed: true, models: [] },
+  ];
+  const plan = buildQuickStartTeam(ready, templates.slice(0, 3), [], [], 'journey');
+  const selected = plan.roleSlots.filter(({ selected }) => selected);
+  expect(plan.singleClientReuseMode).toBe(true);
+  expect(selected).toHaveLength(3);
+  expect(selected.map(({ runtime }) => runtime?.id)).toEqual(['client-a', 'client-z', 'client-a']);
+
+  const distinct = [
+    ...ready,
+    { id: 'client-m', label: 'M', clientId: 'google' as const, installed: true, models: [] },
+  ];
+  const noReuse = buildQuickStartTeam(distinct, templates.slice(0, 4), [], [], 'journey');
+  const picked = noReuse.roleSlots.filter(({ selected }) => selected).map(({ runtime }) => runtime?.id);
+  expect(noReuse.singleClientReuseMode).toBe(false);
+  expect(picked).toEqual(['client-a', 'client-m', 'client-z']);
+  expect(new Set(picked).size).toBe(picked.length);
+});
+
+it('uses runtime.defaultCarrier before the first carrier in an array', () => {
+  const plan = buildQuickStartTeam(
+    [
+      {
+        ...client,
+        memberCarriers: ['cli', 'acp'] as const,
+        defaultCarrier: 'acp' as const,
+      },
+    ],
+    templates.slice(0, 1),
+    [],
+    [],
+    'journey',
+  );
+  expect(plan.roleSlots.filter(({ selected }) => selected).every(({ form }) => form.carrier === 'acp')).toBe(true);
 });
 
 it('fills three selected roles when the only template is already represented on the roster', () => {

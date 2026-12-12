@@ -321,6 +321,11 @@ export class DeclaredRuntimeContributions {
     return resolveDeclaredWebhook(this.#activeForPlugin(pluginId)?.webhooks ?? [], path, method);
   }
 
+  /** True once admission registered this plugin's runtime webhook surface. */
+  isPluginWebhookActive(pluginId: string): boolean {
+    return this.#activeForPlugin(pluginId) !== undefined;
+  }
+
   async callPluginWebhook(
     pluginId: string,
     contributionId: string,
@@ -379,7 +384,13 @@ export class DeclaredRuntimeContributions {
     registered: string[],
     invoke: InvokePluginAction,
   ): Promise<void> {
-    const located = await this.host.packages.resolveInstalledPackage(admission.packageRecord.packageDigest);
+    const located = await this.host.packages.resolveInstalledPackage(
+      admission.packageRecord.packageDigest,
+      undefined,
+      undefined,
+      undefined,
+      { retain: true },
+    );
     try {
       if (!isDeepStrictEqual(located.manifest, admission.packageRecord.manifest)) {
         throw new ExternalPluginRuntimeError(

@@ -32,6 +32,40 @@ function buildShimCacheKey(command: string): string {
  */
 let cachedSystemNodePath: string | undefined | null;
 
+const WINDOWS_PATH_EXTENSIONS = (): string[] =>
+  (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+
+function windowsPathEntries(): string[] {
+  return (process.env.PATH ?? '')
+    .split(';')
+    .map((entry) => entry.trim().replace(/^"+|"+$/g, ''))
+    .filter((entry) => entry.length > 0);
+}
+
+/**
+ * Case-insensitive PATH lookup without spawning a `where.exe` child. Windows cold-start and
+ * detect paths call this synchronously; a child process here would block the API event loop.
+ */
+function resolveOnWindowsPath(command: string, extensions = WINDOWS_PATH_EXTENSIONS()): string | null {
+  const entries = windowsPathEntries();
+  const hasExtension = /\.\w+$/.test(command);
+  for (const directory of entries) {
+    if (hasExtension) {
+      const candidate = join(directory, command);
+      if (existsSync(candidate)) return candidate;
+      continue;
+    }
+    for (const extension of extensions) {
+      const candidate = join(directory, `${command}${extension}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 /**
  * Find the system Node.js executable (cross-platform).
  *
@@ -51,6 +85,15 @@ let cachedSystemNodePath: string | undefined | null;
  */
 export function findSystemNode(): string | null {
   if (cachedSystemNodePath !== undefined) return cachedSystemNodePath ?? null;
+  // Windows: read PATH directly. `where.exe` is a child process and this helper runs on
+  // synchronous launch/detect paths, so spawning it would starve the API event loop.
+  if (process.platform === 'win32') {
+    const onPath = resolveOnWindowsPath('node.exe', ['.exe']);
+    if (onPath) {
+      cachedSystemNodePath = onPath;
+      return onPath;
+    }
+  }
   // Try both Windows and Unix commands. Each command uses an explicit shell
   // to avoid Node.js selecting cmd.exe when process.platform is patched to
   // 'win32' in tests — on macOS/Linux cmd.exe doesn't exist (ENOENT).
@@ -224,7 +267,18 @@ export function resolveCmdShimScript(command: string): string | null {
     // to avoid resolving to a different CLI version on PATH.
   }
 
-  // Strategy 1b: bare command name — locate via `where`
+  // Strategy 1b: bare command name — on Windows read PATH directly to avoid `where.exe`.
+  if (!isFullPath && process.platform === 'win32') {
+    const onPath = resolveOnWindowsPath(command);
+    if (onPath) {
+      const result = parseShimFile(onPath);
+      if (result) {
+        resolvedShimCache.set(cacheKey, result);
+        return result;
+      }
+    }
+  }
+  // Strategy 1c: bare command name — locate via `where` (Unix and compatibility paths)
   if (!isFullPath) {
     try {
       const whereOutput = execSync(`where "${command}.cmd"`, {
@@ -441,6 +495,17 @@ export function findGitBashPath(): string | undefined {
   if (existsSync(standardPath)) {
     cachedGitBashPath = standardPath;
     return standardPath;
+  }
+
+  // Windows: resolve `bash.exe` from PATH without spawning `where.exe` on the launch path.
+  for (const directory of windowsPathEntries()) {
+    for (const name of ['bash.exe', 'bash']) {
+      const candidate = join(directory, name);
+      if (!isWindowsSystemBash(candidate) && existsSync(candidate)) {
+        cachedGitBashPath = candidate;
+        return candidate;
+      }
+    }
   }
 
   try {

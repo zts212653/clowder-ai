@@ -1,26 +1,32 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
-import type { CapabilityEntry } from '@cat-cafe/shared';
+import type { CapabilityEntry, MountRules } from '@cat-cafe/shared';
 import type { McpConfigIO } from '../../../config/capabilities/capability-mcp-service.js';
 import {
   readCapabilitiesConfig,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../../../config/capabilities/capability-orchestrator.js';
+import { isSameCapabilityRoot } from '../../../config/capabilities/invoke-capability-root.js';
 import { readMountRules } from '../../../config/mount/mount-rules-store.js';
-import { addSkill, removeSkill } from '../../../skills/skill-manage.js';
+import { addSkill, mountSkillSymlinks, removeSkill, unmountSkillSymlinks } from '../../../skills/skill-manage.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { BuiltinPluginPackageMaterializer } from '../manager/package-assets/builtin-package-materializer.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
 import { activateDeclaredMcp, removeDeclaredMcp } from './declared-mcp-resources.js';
+import { resolveDeclaredPackage } from './declared-package-resolution.js';
 import { pluginResourceRoot } from './declared-resource-paths.js';
 import type { DeclaredMcpLaunch } from './native-mcp-launches.js';
 
 export interface DeclaredStaticResourceHost {
   readonly projectRoot: string;
+  /** Invocation workspace for project-local skill discovery, separate from the capability owner. */
+  readonly skillWorkspace?: {
+    readonly root: string;
+    readonly mounted: Map<string, MaterializedSkills & { readonly mountRules: MountRules }>;
+  };
   /** Read-only deployments keep local resources/launches without publishing to shared clients. */
   readonly persistCapabilities?: boolean;
   readonly packages: VerifiedPluginPackageLocator;
@@ -30,6 +36,13 @@ export interface DeclaredStaticResourceHost {
   readonly mcpConfigIO?: McpConfigIO;
   readonly nativeActionEnvironmentReferences?: (contributionId: string) => Readonly<Record<string, string>>;
   readonly nativeActionEnvironment?: (contributionId: string) => Readonly<Record<string, string>>;
+  /**
+   * Skill publication is a consumer-facing projection, not part of the runtime contract. The
+   * Host may legitimately be unable to create provider symlinks (no symlink privilege on
+   * Windows, or a restricted fs-write fence), so the caller receives the real error instead of
+   * an otherwise-startable plugin being stranded.
+   */
+  readonly onSkillPublicationFailure?: (pluginId: string, error: unknown) => void;
 }
 
 interface MaterializedSkills {
@@ -87,6 +100,7 @@ export async function activateDeclaredStaticResources(
 export async function removeDeclaredStaticResources(
   pluginId: string,
   host: DeclaredStaticResourceHost | undefined,
+  options: { readonly retainMaterialization?: boolean } = {},
 ): Promise<void> {
   if (!host) return;
   const results = await Promise.allSettled([removeDeclaredSkills(pluginId, host), removeDeclaredMcp(pluginId, host)]);
@@ -94,7 +108,12 @@ export async function removeDeclaredStaticResources(
     .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     .map((result) => result.reason);
   if (failures.length > 0) throw new AggregateError(failures, `Failed to remove static resources for ${pluginId}`);
-  await rm(pluginResourceRoot(host, pluginId), { recursive: true, force: true });
+  // Disable only revokes publication (skill mounts + capability entries). The bytes are
+  // content-addressed and marker-validated, so keeping them makes re-enable reuse the verified
+  // tree instead of copying a multi-thousand-file package again; uninstall removes them.
+  if (options.retainMaterialization !== true) {
+    await rm(pluginResourceRoot(host, pluginId), { recursive: true, force: true });
+  }
 }
 
 export async function activateDeclaredSkills(
@@ -109,46 +128,96 @@ export async function activateDeclaredSkills(
     throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Host static-resource activation is unavailable');
   }
 
-  const located = await host.packages.resolveInstalledPackage(admission.packageRecord.packageDigest);
+  const located = await resolveDeclaredPackage(admission, host, {
+    preferMaterializer: admission.packageRecord.manifest.runtime?.transport === 'builtin',
+  });
   let materialized: MaterializedSkills;
   try {
-    if (!isDeepStrictEqual(located.manifest, admission.packageRecord.manifest)) {
-      throw new ExternalPluginRuntimeError(
-        'PACKAGE_AUTHORITY_MISMATCH',
-        'located package manifest differs from the admitted package record',
-      );
-    }
-    await located.verifyIntegrity();
     materialized = await materializeSkills(host, admission, located.rootDir, skills);
   } finally {
     await located.release();
   }
 
-  if (host.persistCapabilities === false) return;
-  const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
-  await withCapabilityLock(host.projectRoot, async () => {
-    for (const skillName of materialized.names) {
-      const result = await addSkill(host.projectRoot, skillName, materialized.source, {
-        mountRules,
-        pluginId: admission.packageRecord.pluginId,
-        capabilityId: skillName,
-        skillsSource: relative(host.projectRoot, materialized.source),
-      });
-      if (result.mounted.length === 0 && result.conflicts.length > 0) {
-        throw new Error(
-          `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
-            .map((conflict) => conflict.path)
-            .join(', ')}`,
-        );
+  const workspace =
+    host.skillWorkspace && !isSameCapabilityRoot(host.skillWorkspace.root, host.projectRoot)
+      ? host.skillWorkspace
+      : undefined;
+  if (host.persistCapabilities === false && !workspace) return;
+  const pluginId = admission.packageRecord.pluginId;
+  try {
+    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
+    await withCapabilityLock(host.projectRoot, async () => {
+      if (host.persistCapabilities !== false) {
+        for (const skillName of materialized.names) {
+          const result = await addSkill(host.projectRoot, skillName, materialized.source, {
+            mountRules,
+            pluginId,
+            capabilityId: skillName,
+            skillsSource: relative(host.projectRoot, materialized.source),
+          });
+          if (result.mounted.length === 0 && result.conflicts.length > 0) {
+            throw new Error(
+              `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
+                .map((conflict) => conflict.path)
+                .join(', ')}`,
+            );
+          }
+        }
       }
-    }
-  });
+      if (!workspace) return;
+      const old = workspace.mounted.get(pluginId);
+      if (old && old.source !== materialized.source) {
+        for (const name of old.names) await unmountSkillSymlinks(workspace.root, name, old.source, old.mountRules);
+      }
+      workspace.mounted.set(pluginId, { ...materialized, mountRules });
+      const config = await readCapabilitiesConfig(host.projectRoot);
+      for (const name of materialized.names) {
+        const policy = config?.capabilities.find((cap) => cap.type === 'skill' && cap.id === name);
+        if (policy && (policy.pluginId !== pluginId || !policy.enabled)) {
+          await unmountSkillSymlinks(workspace.root, name, materialized.source, mountRules);
+          continue;
+        }
+        const result = await mountSkillSymlinks(
+          workspace.root,
+          name,
+          materialized.source,
+          mountRules,
+          policy?.mountPaths,
+          resolve(workspace.root, 'cat-cafe-skills'),
+        );
+        if (result.conflicts.length > 0) {
+          host.onSkillPublicationFailure?.(
+            pluginId,
+            new Error(`Workspace skill mount conflicts: ${result.conflicts.map(({ path }) => path).join(', ')}`),
+          );
+        }
+      }
+    });
+  } catch (error) {
+    // The filesystem mount handles denied symlinks via a junction or managed copy.
+    // A destination that also denies writes still needs a visible publication diagnostic.
+    if (!isLinkPublicationUnavailable(error)) throw error;
+    host.onSkillPublicationFailure?.(pluginId, error);
+  }
+}
+
+/** Provider mounts are links: only an unavailable link capability may degrade to a warning. */
+function isLinkPublicationUnavailable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ERR_ACCESS_DENIED' || code === 'EPERM' || code === 'EACCES' || code === 'EROFS';
 }
 
 export async function removeDeclaredSkills(pluginId: string, host: DeclaredStaticResourceHost | undefined) {
-  if (!host || host.persistCapabilities === false) return;
-  const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
+  if (!host) return;
   await withCapabilityLock(host.projectRoot, async () => {
+    const workspace = host.skillWorkspace;
+    const mount = workspace?.mounted.get(pluginId);
+    if (workspace && mount) {
+      for (const name of mount.names) await unmountSkillSymlinks(workspace.root, name, mount.source, mount.mountRules);
+      workspace.mounted.delete(pluginId);
+    }
+    if (host.persistCapabilities === false) return;
+    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
     const config = await readCapabilitiesConfig(host.projectRoot);
     const owned =
       config?.capabilities.filter((capability) => capability.type === 'skill' && capability.pluginId === pluginId) ??

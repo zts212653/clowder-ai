@@ -237,7 +237,15 @@ export async function readRecentWorksView(
     if (inFlight?.source === input.messageStore && inFlight.generation === startedAtGeneration) return inFlight.work;
     const work =
       input.projectId === undefined
-        ? collectRecentGlobalWorkCandidates({ ...scanInput, store: input.messageStore, limit: input.limit })
+        ? collectRecentGlobalWorkCandidates({
+            ...scanInput,
+            store: input.messageStore,
+            limit: input.limit,
+            // One page window plus family-collapse headroom; the scan stops at a complete
+            // timeline boundary once the newest window already yields enough families, instead
+            // of always reading the full 512-message budget for a 3-card view.
+            artifactLimit: Math.min(SCAN_ARTIFACT_LIMIT, Math.max(input.limit * 4, 12)),
+          })
         : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore });
     const pending = { source: input.messageStore, generation: startedAtGeneration, work };
     if (input.cacheView && (inFlight || inFlightScans.size < RECENT_WORKS_VIEW_LIMIT)) inFlightScans.set(key, pending);

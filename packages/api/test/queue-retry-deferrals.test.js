@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { QueueRetryDeferrals } = await import(
+const { QueueRetryDeferrals, queueRetryReason } = await import(
   '../dist/domains/cats/services/agents/invocation/queue-retry-deferrals.js'
 );
 
@@ -18,7 +18,29 @@ function waitFor(predicate, timeoutMs = 2_000) {
 }
 
 describe('QueueRetryDeferrals', () => {
-  it('keeps repeated preflight timeouts within a minute without shortening backend backoff', () => {
+  it('classifies deterministic environment failures as permanent and transient errors as backend work', () => {
+    assert.equal(
+      queueRetryReason(new Error('Persistent capabilities source is missing or unreadable')),
+      'permanent_failure',
+    );
+    assert.equal(queueRetryReason(new Error("EACCES: permission denied, open 'capabilities.json'")), 'permanent_failure');
+    assert.equal(queueRetryReason(new Error('Unknown cat ID: retired-member')), 'permanent_failure');
+    assert.equal(queueRetryReason(new Error('preflight_timeout: provider admission')), 'preflight_timeout');
+    assert.equal(queueRetryReason(new Error('ECONNRESET while streaming')), 'backend_failure');
+  });
+
+  it('never schedules a wait for a permanent failure', () => {
+    const deferrals = new QueueRetryDeferrals(() => {});
+    try {
+      assert.equal(deferrals.defer('thread-1', 'permanent', undefined, 'permanent_failure'), undefined);
+      assert.equal(deferrals.isDeferred('permanent'), false);
+      assert.equal(deferrals.retryAt('permanent'), undefined);
+    } finally {
+      deferrals.forget('permanent');
+    }
+  });
+
+  it('keeps preflight timeouts within a minute and stops after the bounded attempts', () => {
     const now = 1_000;
     const deferrals = new QueueRetryDeferrals(
       () => {},
@@ -26,15 +48,34 @@ describe('QueueRetryDeferrals', () => {
       () => now,
     );
     try {
-      const preflight = Array.from(
-        { length: 8 },
-        () => deferrals.defer('thread-1', 'preflight', undefined, 'preflight_timeout') - now,
-      );
-      const backend = Array.from({ length: 8 }, () => deferrals.defer('thread-1', 'backend') - now);
-      assert.deepEqual(preflight, [10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000]);
-      assert.equal(backend.at(-1), 1_280_000, 'provider/backend failures retain their existing backoff');
+      // The retry budget is two automatic waits by default.
+      const scheduled = [0, 1, 2, 3].map(() => {
+        const until = deferrals.defer('thread-1', 'bounded-preflight', undefined, 'preflight_timeout');
+        return until === undefined ? undefined : until - now;
+      });
+      assert.deepEqual(scheduled, [10_000, 20_000, undefined, undefined]);
+      assert.equal(deferrals.isDeferred('bounded-preflight'), false);
     } finally {
       deferrals.forget('preflight');
+      deferrals.forget('bounded-preflight');
+    }
+  });
+
+  it('bounds a transient backend failure instead of doubling to an hourly replay', () => {
+    const now = 1_000;
+    const deferrals = new QueueRetryDeferrals(
+      () => {},
+      { maxRetryAttempts: 3 },
+      () => now,
+    );
+    try {
+      const scheduled = [0, 1, 2, 3, 4].map(() => {
+        const until = deferrals.defer('thread-1', 'backend');
+        return until === undefined ? undefined : until - now;
+      });
+      assert.deepEqual(scheduled, [10_000, 20_000, 40_000, undefined, undefined]);
+      assert.equal(deferrals.attempts('backend'), 3, 'an exhausted entry does not restart its budget');
+    } finally {
       deferrals.forget('backend');
     }
   });
@@ -43,7 +84,7 @@ describe('QueueRetryDeferrals', () => {
     const clock = { now: 1_000 };
     const deferrals = new QueueRetryDeferrals(
       () => {},
-      { baseDelayMs: 100, maxDelayMs: 350 },
+      { baseDelayMs: 100, maxDelayMs: 350, maxRetryAttempts: 4 },
       () => clock.now,
     );
 
@@ -76,7 +117,7 @@ describe('QueueRetryDeferrals', () => {
     const drained = [];
     const deferrals = new QueueRetryDeferrals((threadId) => drained.push(threadId), { baseDelayMs: 30 });
 
-    deferrals.defer('thread-1', 'entry-1');
+    assert.notEqual(deferrals.defer('thread-1', 'entry-1'), undefined);
     assert.equal(deferrals.isDeferred('entry-1'), true);
     assert.equal(deferrals.isDeferred('entry-2'), false);
 

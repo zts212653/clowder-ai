@@ -339,6 +339,8 @@ export const agentAccessModelCatalogSchema = z.object({
   defaultEffortLabel: z.string().optional(),
   defaultModelSource: agentAccessCatalogSource.optional(),
   defaultEffortSource: agentAccessCatalogSource.optional(),
+  defaultServiceTier: z.enum(['standard', 'fast']).optional(),
+  defaultServiceTierLabel: z.string().max(120).optional(),
   selectedModel: z.string().optional(),
   selectedModelLabel: z.string().optional(),
   selectedEffort: z.string().optional(),
@@ -564,7 +566,6 @@ export const agentAccessDetectionSchema = z.object({
         .optional(),
       dshSetupSupported: z.boolean().optional(),
       dshDesktop: z.boolean().optional(),
-      onboardingEligible: z.boolean().optional(),
       env: z.object({ DSH_HOME: z.string().optional() }).optional(),
       ...agentAdapterDiscoveryMetadataSchema.shape,
       modelSource: z.enum(['tool_config', 'tool_recent']).optional(),
@@ -590,7 +591,15 @@ export const agentAccessDetectionSchema = z.object({
         .optional(),
     }),
   ),
-  partialFailures: z.array(z.object({ id: z.string() })).optional(),
+  // Only an actual probe error appears here; a skipped/unavailable adapter is not a failure.
+  partialFailures: z
+    .array(
+      z.object({
+        id: z.string(),
+        reason: z.enum(['timeout', 'probe_error']).optional(),
+      }),
+    )
+    .optional(),
 });
 
 export type AgentAccessDetection = z.infer<typeof agentAccessDetectionSchema>;

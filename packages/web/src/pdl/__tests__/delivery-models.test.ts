@@ -132,11 +132,13 @@ describe('precise lifecycle evidence in engine message components', () => {
     expect(deliveryView(messages[1], messages, [], 'thread')[0]).toMatchObject({
       who: 'codex',
       state: 'delivered',
+      responseState: 'response_replied',
       mid: 'reply',
     });
     expect(supplementView(messages[2], messages, (id) => id, '用户')?.items[0].state).not.toBe('read');
     if (messages[2].lifecycle?.kind === 'response')
       messages[2] = { ...messages[2], lifecycle: { ...messages[2].lifecycle, status: 'failed' } };
+    expect(deliveryView(messages[1], messages, [], 'thread')[0].responseState).toBe('response_failed');
     expect(supplementView(messages[2], messages, (id) => id, '用户')?.items[0].state).not.toBe('read');
   });
   it('uses the exact dispatch reading receipt on both sender and supplementary source', () => {

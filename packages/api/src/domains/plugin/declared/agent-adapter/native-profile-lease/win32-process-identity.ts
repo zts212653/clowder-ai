@@ -1,15 +1,11 @@
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
 import type { UnixProcessIdentity } from '../../../../../utils/cli-process-ownership.js';
-import {
-  readWindowsJobNamesLinkedTo,
-  readWindowsJobNamesLinkedToSync,
-} from '../../../../../utils/windows-job-execution-links.js';
-import { jobQueryScript, powershellArgs } from '../../../../../utils/windows-job-native.js';
+import { readWindowsJobNamesLinkedTo } from '../../../../../utils/windows-job-execution-links.js';
+import { powershellArgs } from '../../../../../utils/windows-job-native.js';
 import {
   queryWindowsJobStopEvidence,
   readWindowsJobOwnerRecords,
-  readWindowsJobOwnerRecordsSync,
   type WindowsJobOwnerRecord,
   type WindowsJobQueryExecute,
   type WindowsJobStopEvidence,
@@ -179,43 +175,6 @@ function win32TurnMarkers(owner: ProfileTurnOwner, home: string, layout: NativeP
   return [...new Set([marker, marker.replaceAll('\\', '/')])];
 }
 
-function queryWindowsJobStopEvidenceSync(
-  record: Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>,
-): WindowsJobStopEvidence {
-  const unknown = (reason: string): WindowsJobStopEvidence => ({ verdict: 'unknown', activeProcesses: 0, reason });
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(jobQueryScript([record.jobName])), {
-    encoding: 'utf8',
-    timeout: POWERSHELL_TIMEOUT_MS,
-    windowsHide: true,
-    maxBuffer: 1024 * 1024,
-    env: windowsPowerShellEnv(),
-  });
-  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') {
-    return unknown(`job_query_failed:${String(result.error ?? result.status)}`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(result.stdout.trim().split('\n').pop() ?? '');
-  } catch {
-    return unknown('job_query_unparseable');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unknown('job_query_unparseable');
-  const observed = parsed as Record<string, unknown>;
-  if (observed.sessionId !== record.sessionId) {
-    return unknown(`job_query_other_session:${String(observed.sessionId)}!=${record.sessionId}`);
-  }
-  if (observed.state === 'absent') {
-    return observed.nativeError === 2
-      ? { verdict: 'absent', activeProcesses: 0, reason: 'job_closed_owner_gone' }
-      : unknown(`absent_without_error_file_not_found:${String(observed.nativeError)}`);
-  }
-  if (observed.state === 'present') {
-    const active = isNonNegativeSafeInt(observed.activeProcesses) ? observed.activeProcesses : 0;
-    return { verdict: 'present', activeProcesses: active, reason: 'job_still_owns_members' };
-  }
-  return unknown(`job_query_error:${String(observed.nativeError ?? 'unknown')}`);
-}
-
 function collectOwnerJobTargets(
   owner: ProfileTurnOwner,
   linkedNames: readonly string[] | null,
@@ -254,21 +213,6 @@ async function resolveOwnerJobEvidenceAsync(owner: ProfileTurnOwner): Promise<Wi
   if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
   for (const target of collected.targets) {
     const evidence = await queryWindowsJobStopEvidence(target, { execute: executeWindowsJobQueryAsync });
-    if (evidence.verdict !== 'absent') {
-      return { status: 'unverified', reason: `job_${evidence.verdict}:${evidence.reason}` };
-    }
-  }
-  return { status: 'verified_absent', jobCount: collected.targets.length };
-}
-
-function resolveOwnerJobEvidenceSync(owner: ProfileTurnOwner): Win32JobRetirementEvidence {
-  const linkedNames = owner.invocationId ? readWindowsJobNamesLinkedToSync(owner.invocationId, owner.dataRoot) : [];
-  const ownerRecords = linkedNames?.length ? readWindowsJobOwnerRecordsSync(owner.dataRoot) : undefined;
-  const collected = collectOwnerJobTargets(owner, linkedNames, ownerRecords);
-  if (!collected.ok) return { status: 'unverified', reason: collected.reason };
-  if (collected.targets.length === 0 && owner.windowsCarrierJobs === undefined) return { status: 'none' };
-  for (const target of collected.targets) {
-    const evidence = queryWindowsJobStopEvidenceSync(target);
     if (evidence.verdict !== 'absent') {
       return { status: 'unverified', reason: `job_${evidence.verdict}:${evidence.reason}` };
     }
@@ -353,18 +297,6 @@ export function evaluateWin32NativeTurnRetirement(
   return { retired: true, reason: 'retired_verified' };
 }
 
-function readWin32ProcessSnapshotSync() {
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(processSnapshotScript()), {
-    encoding: 'utf8',
-    timeout: POWERSHELL_TIMEOUT_MS,
-    windowsHide: true,
-    maxBuffer: 8 * 1024 * 1024,
-    env: windowsPowerShellEnv(),
-  });
-  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
-  return parseWin32ProcessSnapshot(result.stdout);
-}
-
 function readWin32ProcessSnapshot(): Promise<ReturnType<typeof parseWin32ProcessSnapshot>> {
   return new Promise((resolveSnapshot) => {
     execFile(
@@ -386,20 +318,6 @@ function readWin32ProcessSnapshot(): Promise<ReturnType<typeof parseWin32Process
       },
     );
   });
-}
-
-/** Windows birth-identity probe for native profile turn leases. Fail-closed on error. */
-export function readWin32ProcessIdentitySync(pid: number): UnixProcessIdentity | null {
-  if (!isPositiveSafeInt(pid)) return null;
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(processBirthScript(pid)), {
-    encoding: 'utf8',
-    timeout: POWERSHELL_TIMEOUT_MS,
-    windowsHide: true,
-    maxBuffer: 64 * 1024,
-    env: windowsPowerShellEnv(),
-  });
-  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
-  return parseWin32ProcessIdentity(result.stdout);
 }
 
 /** Async Windows birth-identity probe so request paths do not block the event loop. */
@@ -425,18 +343,6 @@ export function readWin32ProcessIdentity(pid: number): Promise<UnixProcessIdenti
       },
     );
   });
-}
-
-/** Fail-closed retirement proof on Windows: requires full process-tree + job verification. */
-export function isWin32NativeTurnRetiredSync(
-  owner: ProfileTurnOwner,
-  home: string,
-  layout: NativeProfileLeaseLayout,
-): boolean {
-  const snapshot = readWin32ProcessSnapshotSync();
-  const jobEvidence = resolveOwnerJobEvidenceSync(owner);
-  return evaluateWin32NativeTurnRetirement(owner, home, snapshot?.rows ?? null, jobEvidence, snapshot?.bootedAt, layout)
-    .retired;
 }
 
 /** Async fail-closed retirement proof on Windows. */

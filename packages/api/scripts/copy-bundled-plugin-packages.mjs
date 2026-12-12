@@ -4,8 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import { generateBundledPluginArtifacts } from './bundled-plugin-artifacts.mjs';
 
-// Keep the existing native-build entry point. The build now owns these outputs;
-// no checked-in archive, generated JSON or export-time repacking is required.
+// The build generates bundled outputs from tracked source files and locked prebuilt archives.
 assert.ok(
   process.argv.slice(2).every((arg) => ['--check', '--source'].includes(arg)),
   'usage: copy-bundled-plugin-packages.mjs [--check] [--source]',

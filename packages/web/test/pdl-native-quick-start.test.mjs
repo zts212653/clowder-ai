@@ -22,10 +22,21 @@ function setup() {
     noModel: false,
     requireInitialModel: false,
     rejectSecond: false,
+    rejectArchitect: false,
     followOnly: false,
+    defaultModelStatus: undefined,
+    defaultServiceTier: undefined,
+    defaultServiceTierLabel: undefined,
+    fallbackRuntime: false,
+    existingCats: 0,
     extraRuntimes: [],
   };
+  A.qsEnter = async function (data) {
+    calls.push({ action: 'qsEnter', args: data });
+    return true;
+  };
   const runtime = { id: 'one', label: 'One CLI', selectable: true, installed: true };
+  const remote = { id: 'remote', label: 'Remote A2A', selectable: true, installed: true };
   const blocked = {
     id: 'no-auth',
     label: 'Sign-in CLI',
@@ -54,7 +65,7 @@ function setup() {
     A,
     VM,
     setTimeout(callback, ms) {
-      assert.ok(ms > 0);
+      assert.ok(ms >= 1500 && ms <= 2000, 'startup retry stays within the bounded 1.5s–2s backoff');
       timers.set(++timerId, { callback, ms });
       return timerId;
     },
@@ -77,13 +88,21 @@ function setup() {
     on() {},
     api: { on() {} },
     document: { addEventListener() {} },
-    chatRead: () => ({ cats: [] }),
+    chatRead: () => ({ cats: Array.from({ length: scenario.existingCats }, (_, i) => ({ id: 'cat-' + i })) }),
     pdlClone: (value) => JSON.parse(JSON.stringify(value)),
     render() {},
     chatDataRender() {},
     settleHold: (promise) => promise,
-    tc: (key) => key,
+    tc: (key, ...args) =>
+      key === 'nativeSetup.followNativeModel' ||
+      key === 'nativeSetup.followNativeEffort' ||
+      key === 'nativeSetup.followNativeSpeed'
+        ? args[0] + '（跟随本机）'
+        : key,
     tcOr: (key) => key,
+    go(page) {
+      calls.push({ action: 'go', page });
+    },
     chatPort: {
       async action(action, args) {
         calls.push({ action, args });
@@ -98,6 +117,12 @@ function setup() {
               partialFailures: [{ id: 'slow-client' }],
             };
           if (scenario.detectEmpty) return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'failed' } };
+          if (scenario.fallbackRuntime)
+            return {
+              roleSlots: roleSlots.map((slot) => ({ ...slot, runtime: remote })),
+              detectedRuntimes: [runtime, remote, blocked, ...scenario.extraRuntimes],
+              singleClientReuseMode: false,
+            };
           return {
             roleSlots: scenario.requireInitialModel
               ? roleSlots.map((slot) => ({ ...slot, selected: false, form: { ...slot.form, defaultModel: '' } }))
@@ -106,17 +131,20 @@ function setup() {
             singleClientReuseMode: !scenario.extraRuntimes.length,
           };
         }
+        if (action === 'nativePrepare') return JSON.parse(args.value).form;
         if (action === 'nativeCreate') {
           const { id } = JSON.parse(args.value);
+          if (scenario.rejectArchitect && id === 'architect') throw new Error('bad request (400)');
           if (scenario.rejectSecond && id === 'reviewer') throw new Error('owner rejected');
           return { id: 'saved-' + id };
         }
         if (action === 'membersRead') return {};
         if (action === 'qsRuntimeModels') {
-          const { slot, runtime, model } = JSON.parse(args.value);
+          const { slot, runtime, model, carrier } = JSON.parse(args.value);
           const form = {
             ...slot.form,
             ...(slot.runtime?.id !== runtime.id && runtime.form),
+            ...(carrier === undefined ? {} : { carrier }),
             ...(model === undefined ? {} : { defaultModel: model }),
           };
           return {
@@ -127,6 +155,21 @@ function setup() {
               form,
             },
             capabilities: {
+              defaultModelLabel: scenario.defaultModelStatus ? undefined : runtime.label + ' default',
+              defaultModelStatus: scenario.defaultModelStatus,
+              defaultEffortLabel: 'auto',
+              defaultServiceTier: scenario.defaultServiceTier,
+              defaultServiceTierLabel: scenario.defaultServiceTierLabel,
+              serviceTiers: scenario.defaultServiceTier ? ['standard', 'fast'] : undefined,
+              speed: scenario.defaultServiceTier
+                ? {
+                    options: [
+                      { value: '', label: '' },
+                      { value: 'standard', label: 'standard' },
+                      { value: 'fast', label: 'fast' },
+                    ],
+                  }
+                : undefined,
               modelOptions: scenario.followOnly
                 ? [{ value: '', label: 'Default' }]
                 : [
@@ -181,9 +224,21 @@ test('allows typing a model when the only reported option is to follow the local
   scenario.followOnly = true;
   await A.nativeDetect({ refresh: false });
   const view = VM.nativeSetup();
-  assert.equal(view.items[0].modelOptions[0].label, 'nativeSetup.followNative');
+  assert.equal(view.items[0].modelOptions[0].label, 'One CLI default（跟随本机）');
   assert.equal(view.items[0].modelDisabled, false);
   assert.equal(view.createDisabled, false);
+});
+
+test('labels a tool-selected default separately from an unavailable catalog', async () => {
+  for (const status of ['unreported', 'unavailable']) {
+    const { A, VM, scenario } = setup();
+    scenario.defaultModelStatus = status;
+    await A.nativeDetect({ refresh: false });
+    const row = VM.nativeSetup().items[0];
+    assert.equal(row.modelPlaceholder, 'composerPop.memberModel.' + status);
+    assert.equal(row.modelOptions[0].v, '');
+    assert.equal(row.modelDisabled, false);
+  }
 });
 
 test('personality changes survive capability refresh when switching models', async () => {
@@ -229,8 +284,26 @@ test('redetection revalidates the chosen client and keeps its complete creation 
     .filter(({ action }) => action === 'nativeCreate')
     .map(({ args }) => JSON.parse(args.value))
     .find(({ id }) => id === 'reviewer');
-  assert.deepEqual(created.creationForm, before.form);
+  assert.deepEqual(created.form, before.form);
   assert.equal(created.runtime.label, 'Refreshed CLI');
+});
+
+test('redetection keeps a chosen local client instead of washing it into the host fallback', async () => {
+  const { A, VM, CHANGES, scenario } = setup();
+  await A.nativeDetect({ refresh: false });
+  scenario.fallbackRuntime = true;
+  await A.nativeDetect({ refresh: true });
+  const rows = VM.nativeSetup().items;
+  assert.ok(rows.length >= 3);
+  for (const row of rows) {
+    assert.equal(row.runtime.id, 'one');
+    assert.equal(row.runtime.label, 'One CLI');
+    assert.equal(row.capabilities.defaultModelLabel, 'One CLI default');
+  }
+  // The dropdown value and the subtitle hint must describe the same runtime.
+  const row = rows.find(({ id }) => id === 'architect');
+  assert.equal(row.runtimeOptions.some(({ v }) => v === 'one'), true);
+  assert.equal(row.runtime.id, 'one');
 });
 
 test('blocks duplicate edited handles within the selected team', async () => {
@@ -260,6 +333,39 @@ test('allows another client or manual model input when a required model is missi
   assert.equal(VM.nativeSetup().createDisabled, true);
 });
 
+test('a failed POST unlocks the row so the owner can change the client/carrier/model and retry', async () => {
+  const { A, VM, CHANGES, calls, scenario } = setup();
+  await A.nativeDetect({ refresh: false });
+  const read = () => VM.nativeSetup().items.find(({ id }) => id === 'architect');
+  scenario.rejectArchitect = true;
+  await A.nativeCreate();
+  const failed = read();
+  assert.equal(failed.existingId, undefined);
+  assert.equal(failed.creating, false);
+  for (const flag of ['selectionDisabled', 'runtimeDisabled', 'modelDisabled', 'carrierDisabled']) {
+    assert.equal(failed[flag], false, flag + ' must unlock after a failed POST');
+  }
+
+  // Cancelling, re-selecting and changing the carrier/model all stay available on the failed row.
+  await A.nativeSelect({ id: 'architect' });
+  assert.equal(read().selected, false);
+  await A.nativeSelect({ id: 'architect' });
+  await CHANGES.nativePreference({ target: { value: 'acp', dataset: { id: 'architect', k: 'carrier' } } });
+  await CHANGES.nativePreference({ target: { value: 'other', dataset: { id: 'architect', k: 'model' } } });
+  assert.equal(read().form.carrier, 'acp');
+  assert.equal(read().form.defaultModel, 'other');
+
+  scenario.rejectArchitect = false;
+  await A.nativeCreate();
+  const retried = calls
+    .filter(({ action }) => action === 'nativeCreate')
+    .map(({ args }) => JSON.parse(args.value))
+    .findLast(({ id }) => id === 'architect');
+  assert.equal(retried.form.carrier, 'acp');
+  assert.equal(retried.form.defaultModel, 'other');
+  assert.equal(retried.creationForm, undefined);
+});
+
 test('a failed redetection retains saved roles and the exact pending request', async () => {
   const { A, VM, scenario, calls, S } = setup();
   S.nativeSetupFrom = 'members';
@@ -272,7 +378,7 @@ test('a failed redetection retains saved roles and the exact pending request', a
   const vm = VM.nativeSetup();
   assert.deepEqual(
     Array.from(vm.items, (role) => role.id),
-    ['architect', 'reviewer'],
+    ['architect', 'reviewer', 'creative'],
   );
   assert.equal(vm.items[0].existingId, 'saved-architect');
   assert.equal(vm.createDisabled, false);
@@ -323,7 +429,7 @@ test('waits for startup and automatically detects the ready team without showing
   assert.equal(VM.nativeSetup().showDetectionSummary, false);
   assert.equal(timers.size, 1);
   scenario.starting = false;
-  assert.equal(await advanceRetry(), 500);
+  assert.equal(await advanceRetry(), 1500);
   assert.equal(VM.nativeSetup().readyCount, 1);
   assert.equal(VM.nativeSetup().items.length, 3);
   assert.equal(calls.filter(({ action, args }) => action === 'nativeDetect' && args.refresh === 'false').length, 2);
@@ -335,10 +441,11 @@ test('bounds startup retries and cancels them when leaving the popup', async () 
   pending.scenario.starting = true;
   await pending.A.nativeDetect({ refresh: false });
   const delays = [];
-  for (let i = 0; i < 3; i++) delays.push(await pending.advanceRetry());
-  assert.deepEqual(delays, [500, 1500, 4500]);
+  for (let i = 0; i < 6; i++) delays.push(await pending.advanceRetry());
+  assert.deepEqual(delays, [1500, 1625, 1750, 1875, 2000, 2000]);
   assert.equal(pending.timers.size, 0);
-  assert.equal(pending.VM.nativeSetup().readiness.state, 'starting');
+  // The bounded retry budget settles instead of looping forever.
+  assert.ok(pending.VM.nativeSetup().readiness.state === 'starting');
 
   const closed = setup();
   closed.scenario.starting = true;
@@ -348,6 +455,131 @@ test('bounds startup retries and cancels them when leaving the popup', async () 
   assert.equal(closed.timers.size, 0);
 });
 
+test('shows the resolved default model and effort in the control value itself', async () => {
+  const { A, VM } = setup();
+  await A.nativeDetect({ refresh: false });
+  const row = VM.nativeSetup().items[0];
+  assert.equal(row.modelOptions[0].v, '');
+  assert.equal(row.modelOptions[0].label, 'One CLI default（跟随本机）');
+  assert.equal(row.effortOptions[0].label, 'auto（跟随本机）');
+});
+
+test('the speed default option names the catalog tier instead of a vague follow-local label', async () => {
+  const { A, VM, scenario } = setup();
+  scenario.defaultServiceTier = 'fast';
+  scenario.defaultServiceTierLabel = '极速';
+  await A.nativeDetect({ refresh: false });
+  const row = VM.nativeSetup().items[0];
+  assert.equal(row.speedOptions[0].v, '');
+  assert.equal(row.speedOptions[0].label, '极速（跟随本机）');
+  assert.ok(row.speedOptions.some(({ v, label }) => v === 'fast' && label === 'nativeSetup.fast'));
+});
+
+test('detecting and creating are separate states with separate copy', async () => {
+  const { A, VM, S, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const creation = A.nativeCreate();
+  const during = VM.nativeSetup();
+  assert.equal(during.creating, true);
+  assert.equal(during.detecting, false);
+  assert.equal(during.detectLabel, 'nativeSetup.detect');
+  assert.equal(during.createLabel, 'nativeSetup.creating');
+  assert.equal(during.showDetectionSummary, true);
+  assert.equal(during.items.find(({ id }) => id === 'architect').creating, true);
+  await creation;
+  assert.equal(S.nativeSetup, null);
+  assert.equal(
+    calls.filter(({ action, args }) => action === 'qsEnter' && args.firstRun === true).length,
+    1,
+  );
+});
+
+test('reuses the short model cache on re-detect and re-reads after an explicit refresh', async () => {
+  const { A, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const reads = () => calls.filter(({ action }) => action === 'qsRuntimeModels').length;
+  const initial = reads();
+  assert.ok(initial > 0);
+  await A.nativeDetect({ refresh: false });
+  assert.equal(reads(), initial);
+  await A.nativeDetect({ refresh: true });
+  assert.ok(reads() > initial);
+});
+
+test('a first-run team reached through Settings → Members still enters the welcome chat', async () => {
+  const { A, S, calls, scenario } = setup();
+  S.nativeSetupFrom = 'members';
+  scenario.existingCats = 0;
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  const welcome = calls.find(({ action }) => action === 'qsEnter');
+  assert.ok(welcome);
+  assert.equal(welcome.args.firstRun, true);
+  assert.equal(welcome.args.cats.length, 3);
+});
+
+test('adding cats to an existing roster stays on the members page', async () => {
+  const { A, S, calls, scenario } = setup();
+  S.nativeSetupFrom = 'members';
+  scenario.existingCats = 2;
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  assert.equal(calls.some(({ action }) => action === 'qsEnter'), false);
+  assert.ok(calls.some(({ action }) => action === 'membersRead'));
+});
+
+test('readiness actions route to accounts/plugin or keep an inline guide open', async () => {
+  const inline = setup();
+  await inline.A.nativeDetect({ refresh: false });
+  inline.A.nativeReadinessAction({ target: 'inline', id: 'one' });
+  assert.equal(inline.S.nativeSetup === null, false);
+  assert.equal(inline.calls.some(({ action }) => action === 'go'), false);
+  inline.A.nativeReadinessAction({ target: 'inline' });
+  assert.equal(inline.calls.find(({ action }) => action === 'go').page, 'ext');
+
+  const accounts = setup();
+  await accounts.A.nativeDetect({ refresh: false });
+  accounts.A.nativeReadinessAction({ target: 'accounts' });
+  assert.equal(accounts.S.nativeSetup, null);
+  assert.equal(accounts.calls.find(({ action }) => action === 'go').page, 'accounts');
+  assert.equal(accounts.S.nativeSetupResume.route, 'chat');
+
+  const plugin = setup();
+  await plugin.A.nativeDetect({ refresh: false });
+  plugin.A.nativeReadinessAction({ target: 'plugin', pluginId: 'official.sample/agent' });
+  assert.equal(plugin.calls.find(({ action }) => action === 'go').page, 'extItem-official.sample/agent');
+});
+
+test('a login-required client with a command gets inline guidance instead of a dead-end button', async () => {
+  const { A, VM } = setup();
+  await A.nativeDetect({ refresh: false });
+  const blocked = VM.nativeSetup().detectedRuntimes.find(({ id }) => id === 'no-auth');
+  assert.equal(blocked.setupTarget, 'inline');
+  assert.equal(blocked.setupLabel, '');
+});
+
+test('a client with an unready default carrier shows its setup hint and offers alternatives', async () => {
+  const { A, VM, scenario } = setup();
+  scenario.extraRuntimes = [
+    {
+      id: 'mixed-carriers',
+      label: 'Example',
+      selectable: true,
+      installed: true,
+      defaultCarrier: 'sdk',
+      supportsNativeTool: { sdk: false, cli: true },
+      setupHint: 'Select an account or use the local CLI.',
+    },
+  ];
+  await A.nativeDetect({ refresh: false });
+  const view = VM.nativeSetup();
+  const runtime = view.detectedRuntimes.find(({ id }) => id === 'mixed-carriers');
+  assert.equal(runtime.state, 'needsConfig');
+  assert.equal(runtime.selectable, true);
+  assert.equal(runtime.setupHint, 'Select an account or use the local CLI.');
+  assert.equal(view.readyCount, 1);
+});
+
 test('bounds partial-failure retries when no candidate is ready', async () => {
   const { A, VM, scenario, timers, advanceRetry } = setup();
   scenario.partialEmpty = true;
@@ -355,8 +587,8 @@ test('bounds partial-failure retries when no candidate is ready', async () => {
   assert.equal(VM.nativeSetup().showDetectionSummary, true);
   assert.equal(VM.nativeSetup().partialFailureCount, 1);
   const delays = [];
-  for (let i = 0; i < 3; i++) delays.push(await advanceRetry());
-  assert.deepEqual(delays, [500, 1500, 4500]);
+  for (let i = 0; i < 6; i++) delays.push(await advanceRetry());
+  assert.deepEqual(delays, [1500, 1625, 1750, 1875, 2000, 2000]);
   assert.equal(timers.size, 0);
 });
 
@@ -365,7 +597,7 @@ test('an auto retry keeps already answered candidates instead of truncating them
   await A.nativeDetect({ refresh: false });
   assert.equal(VM.nativeSetup().items.length, 3);
   scenario.starting = true;
-  await A.nativeDetect({ refresh: false, retry: true });
+  await A.nativeDetect({ refresh: false, startupRetry: true });
   assert.equal(VM.nativeSetup().items.length, 3);
   assert.equal(VM.nativeSetup().noClients, false);
   scenario.starting = false;

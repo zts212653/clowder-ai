@@ -40,11 +40,14 @@ export class InvocationServiceScope {
     if (!(first.reason instanceof ExecutionAdmissionConflict)) throw first.reason;
     signal?.throwIfAborted();
     let next = resolve();
-    if (
-      first.reason instanceof StaleServiceSourceConflict &&
-      refresh &&
-      agentServiceGeneration(next) === agentServiceGeneration(view)
-    ) {
+    if (first.reason instanceof StaleServiceSourceConflict) {
+      if (refresh && agentServiceGeneration(next) === agentServiceGeneration(view)) {
+        await refresh();
+        next = resolve();
+      }
+    } else if (first.reason.retryable && refresh) {
+      // A declared Agent plugin may still be activating; refresh the registry once
+      // before the single fresh-pin retry instead of terminalizing the member.
       await refresh();
       next = resolve();
     }

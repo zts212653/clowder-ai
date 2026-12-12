@@ -64,6 +64,7 @@
   },
   "queue": {
     "preparing": "Preparing to send",
+    "retryWaiting": "Waiting to retry",
     "handoff": {
       "waiting": "Checking for the previous execution to exit · {0} still owns the task",
       "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
@@ -85,6 +86,11 @@
   },
   "delivery": {
     "delivered": "Delivered",
+    "members": "Delivery and reply status by member",
+    "response_failed": "Execution failed",
+    "response_stopped": "Reply stopped",
+    "response_replied": "Replied",
+    "response_empty": "Completed without a reply",
     "unknown": "Delivery result unknown",
     "received": "Received",
     "read": "Read",

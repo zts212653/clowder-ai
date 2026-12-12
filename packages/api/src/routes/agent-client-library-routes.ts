@@ -105,14 +105,70 @@ export function registerAgentClientLibraryRoutes(
               account: { operator: access.operator, ref: accountRef, dataRoot: resolveCatCafeDataRoot() },
             }),
           });
-          if (value) return { status: 'live', ...value };
+          if (value) {
+            const configuredModel = value.configuredModel;
+            const result = {
+              status: 'live' as const,
+              ...value,
+              // Keep the first-run catalog shape identical across catalog-only and
+              // options-only adapters: a reported default model is always present
+              // when the adapter knows one.
+              ...(configuredModel
+                ? {
+                    defaultModel: configuredModel,
+                    defaultModelLabel: configuredModel,
+                    defaultModelStatus: 'reported' as const,
+                    defaultModelSource: 'tool_config' as const,
+                  }
+                : {}),
+            };
+            // An options declaration may know only the configured entry while the same
+            // contribution declares a catalog that can enumerate every available model.
+            // Upgrade only when the catalog actually adds choices; any probe failure keeps
+            // the already-usable options result.
+            if (!accountRef && value.models.length <= 1 && adapter.operations.includes('catalog')) {
+              try {
+                const catalog = await adapters.catalog(ref, { cwd: root, model });
+                if (catalog && catalog.status !== 'unavailable' && catalog.models.length > value.models.length) {
+                  return {
+                    ...catalog,
+                    ...(value.defaultServiceTier && !catalog.defaultServiceTier
+                      ? { defaultServiceTier: value.defaultServiceTier }
+                      : {}),
+                    ...(value.defaultServiceTierLabel && !catalog.defaultServiceTierLabel
+                      ? { defaultServiceTierLabel: value.defaultServiceTierLabel }
+                      : {}),
+                    ...(value.serviceTiers && { serviceTiers: value.serviceTiers }),
+                    ...(value.effortOptions && !catalog.effortOptions
+                      ? { effortOptions: value.effortOptions }
+                      : {}),
+                    ...(configuredModel && !catalog.defaultModel
+                      ? {
+                          defaultModel: configuredModel,
+                          defaultModelLabel: configuredModel,
+                          defaultModelStatus: 'reported' as const,
+                          defaultModelSource: 'tool_config' as const,
+                        }
+                      : {}),
+                  };
+                }
+              } catch {
+                // The options result remains the truthful fallback.
+              }
+            }
+            return result;
+          }
         }
         if (!accountRef && adapter.operations.includes('catalog')) {
           const catalog = await adapters.catalog(ref, { cwd: root, model });
           if (catalog) return catalog;
         }
         return { status: 'unavailable', models: [], message: 'options_unavailable' };
-      } catch {
+      } catch (err) {
+        request.log.warn(
+          { err, pluginId: ref.pluginId, contributionId: ref.contributionId },
+          'agent_provider_models_unavailable',
+        );
         return reply.code(409).send({ error: '插件模型选项暂不可用' });
       }
     }

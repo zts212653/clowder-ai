@@ -33,11 +33,13 @@ import {
   type BuiltinCloudIdentityProtectedField,
   backgroundImageUrlSchema,
   CAT_CARRIERS,
+  type CatAdapterNativeToolCapability,
   type CatCarrier,
   type CatConfig,
   type CatId,
   type CliConfig,
   type ClientId,
+  catAdapterReadyForNativeTool,
   catClientSupportsCarrier,
   catClientSupportsNativeTool,
   catRegistry,
@@ -122,8 +124,6 @@ import { sessionImplementationKey } from '../domains/cats/services/agents/sessio
 import { resolveSavedAgentProvider } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   agyAdapterRef,
-  claudeAdapterRef,
-  codexAdapterRef,
   dshDesktopAdapterRef,
   officialFirstPartyPluginMetadata,
   resolveCanonicalFirstPartyPluginRef,
@@ -203,14 +203,6 @@ const acpConfigSchema = z
     }
   });
 type AcpRouteConfig = z.infer<typeof acpConfigSchema>;
-
-function resolveGenericAcpMcpSupport(
-  explicitMcpSupport: boolean | undefined,
-  acpConfig: AcpRouteConfig | null | undefined,
-): boolean | undefined {
-  if (explicitMcpSupport !== undefined) return explicitMcpSupport;
-  return acpConfig ? true : undefined;
-}
 
 function resolveGenericAcpMcpSupportForPatch(
   explicitMcpSupport: boolean | undefined,
@@ -752,7 +744,13 @@ async function validateAccountBindingOrThrow(
   accountRef?: string | null,
   defaultModel?: string | null,
   providerName?: string | null,
-  options?: { legacyCompat?: boolean; nativeTool?: boolean; agentProvider?: string | null; carrier?: CatCarrier },
+  options?: {
+    legacyCompat?: boolean;
+    nativeTool?: boolean;
+    agentProvider?: string | null;
+    carrier?: CatCarrier;
+    nativeToolCapability?: CatAdapterNativeToolCapability;
+  },
 ): Promise<void> {
   const remote =
     options?.carrier &&
@@ -765,22 +763,21 @@ async function validateAccountBindingOrThrow(
     if (accountRef?.trim()) throw new Error('远程 Agent 使用宿主提供的连接配置，无需选择模型账号。');
     return;
   }
-  const agyAdapter = client === 'acp' && options?.agentProvider === agyAdapterRef;
-  if (agyAdapter) {
-    client = 'google';
-    if (!accountRef?.trim()) throw new Error('请为 AGY 插件成员选择受管 AGY OAuth 账号。');
-  }
-  const codexAdapter = client === 'acp' && options?.agentProvider === codexAdapterRef;
-  const claudeAdapter = client === 'acp' && options?.agentProvider === claudeAdapterRef;
-  if (claudeAdapter) client = 'anthropic';
-  if (codexAdapter) {
-    client = 'openai';
-    if (!accountRef?.trim()) throw new Error('请为 Codex 插件成员选择 Codex 账号。');
-  }
+  // An adapter may declare its own client identity while the Host stores the
+  // generic ACP transport. Use that declaration for account compatibility
+  // instead of branching on individual plugin references.
+  const declaredClient = options?.nativeToolCapability?.clientId;
+  if (client === 'acp' && declaredClient) client = declaredClient as ClientId;
   if (options?.nativeTool) {
-    if (!catClientSupportsNativeTool(client))
-      throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
     if (providerName === 'openai-chatgpt-pro') throw new Error('云端成员不能使用本机工具模式');
+    const capability = options.nativeToolCapability;
+    const hasDeclaration = capability?.supportsNativeTool !== undefined;
+    if (hasDeclaration) {
+      if (!options.carrier || !catAdapterReadyForNativeTool(capability, options.carrier))
+        throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
+    } else if (!catClientSupportsNativeTool(client, capability, options.carrier)) {
+      throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
+    }
     if (!accountRef?.trim()) return;
   }
   const trimmedAccountRef = accountRef?.trim();
@@ -1061,11 +1058,24 @@ interface CatsRoutesOptions {
   readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
   dshDesktopOnboardingOwned?: (command?: string) => Promise<boolean>;
   isAgentProviderRegistered?: (ref: string) => boolean;
+  /** Same detect result the discovery surface exposes; never a per-plugin allowlist. */
+  readAgentAdapterCapability?: (ref: string) => Promise<CatAdapterNativeToolCapability | undefined>;
   runtimeCatalog?: Parameters<typeof registerRuntimeCatalogRoute>[1];
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
 }
 
 export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opts) => {
+  async function adapterNativeToolCapability(
+    provider: string | null | undefined,
+  ): Promise<CatAdapterNativeToolCapability | undefined> {
+    if (!provider || !opts.readAgentAdapterCapability) return undefined;
+    try {
+      return await opts.readAgentAdapterCapability(provider);
+    } catch {
+      return undefined;
+    }
+  }
+
   app.get('/api/cats/l0-budget', async (request, reply) => {
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.code(401).send({ error: 'Identity required' });
@@ -1127,6 +1137,9 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           roleDescription: string;
           personality: string;
           teamStrengths?: string;
+          /** Neutral onboarding hints; returned verbatim so callers can rank providers. */
+          preferredProviders?: string[];
+          defaultSelected?: boolean;
         }[];
         clientDefaults?: Record<string, { defaultModel: string; models: string[] }>;
       };
@@ -1344,6 +1357,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           (body.clientId === 'opencode' && body.defaultModel && !body.defaultModel.includes('/')
             ? inferOpenCodeProviderFromModelName(body.defaultModel)
             : undefined);
+        const nativeToolCapability = await adapterNativeToolCapability(body.agentProvider);
         await validateAccountBindingOrThrow(
           projectRoot,
           body.clientId,
@@ -1354,6 +1368,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             nativeTool: body.configurationSource === 'native_tool',
             agentProvider: body.agentProvider,
             carrier: requestedCarrier,
+            nativeToolCapability,
           },
         );
         validateServiceTierMutationOrThrow(
@@ -1425,7 +1440,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             clientId: 'acp',
             carrier: 'acp',
             defaultModel: body.defaultModel,
-            mcpSupport: resolveGenericAcpMcpSupport(body.mcpSupport, body.acp) ?? false,
+            mcpSupport: body.mcpSupport ?? true,
             cli:
               body.configurationSource === 'native_tool' || agyAcp
                 ? buildResolvedCliConfig(
@@ -1807,6 +1822,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             !isBindingChange &&
             !isClientSwitch &&
             isExistingOpencode;
+          const nativeToolCapability = await adapterNativeToolCapability(effectiveAgentProvider);
           await validateAccountBindingOrThrow(
             projectRoot,
             effectiveClient,
@@ -1818,6 +1834,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
               nativeTool,
               agentProvider: effectiveAgentProvider,
               carrier: effectiveCarrier,
+              nativeToolCapability,
             },
           );
         } catch (err) {

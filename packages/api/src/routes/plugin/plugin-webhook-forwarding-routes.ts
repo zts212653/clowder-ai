@@ -49,6 +49,7 @@ export interface PluginWebhookForwardingPort {
     contributionId: string,
     request: Readonly<Record<string, unknown>>,
   ): Promise<unknown>;
+  pluginWebhookState?(pluginId: string): Promise<'ready' | 'starting' | 'unavailable'>;
 }
 
 export interface PluginWebhookForwardingRoutesOptions {
@@ -126,6 +127,15 @@ async function forwardPluginWebhook(
 ): Promise<unknown> {
   const target = resolveTarget(request, options.webhooks);
   if (!target.ok) {
+    // An enabled plugin whose admission is still starting has not registered its webhook yet.
+    // A retryable 503 is truthful; a 404 would make the console report a permanent read failure.
+    if (target.status === 404 && options.webhooks.pluginWebhookState) {
+      const state = await options.webhooks.pluginWebhookState(request.params.pluginId).catch(() => 'unavailable');
+      if (state === 'starting') {
+        reply.header('retry-after', '1');
+        return reply.status(503).send({ error: 'PLUGIN_STARTING', code: 'PLUGIN_STARTING', retryable: true });
+      }
+    }
     if (target.allow) reply.header('allow', target.allow);
     return reply.status(target.status).send({ error: target.error });
   }

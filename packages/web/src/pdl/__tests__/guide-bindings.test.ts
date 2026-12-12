@@ -11,10 +11,23 @@ vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/story-player/thread-replay-fetcher', () => ({ fetchThreadReplayEvents: vi.fn() }));
 afterEach(async () => {
   await cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 it('plays the retained bundled collaboration script with the existing replay owner and does not write onboarding receipts', async () => {
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  const frame = async (at: number) => {
+    const [id, callback] = frames.entries().next().value!;
+    frames.delete(id);
+    await act(() => callback(at));
+  };
   const data = fixtureData(),
     ui = fixtureUi();
   const { result } = renderHook(() => useOwnerProjection('replay', useReplayBindings(undefined, true), { data, ui }));
@@ -25,6 +38,14 @@ it('plays the retained bundled collaboration script with the existing replay own
     name: getDemoTeam('en').architect.name,
     avatarPath: '/avatars/opus.png',
   });
+  await frame(0);
+  await frame(getDemoEvents('en')[0].duration);
+  expect(result.current.project().replayState.at).toBe(1);
+  await act(() => result.current.action('rpPlay', {}));
+  expect(result.current.project().replayState.on).toBe(false);
+  expect(frames.size).toBe(0);
+  await act(() => result.current.action('rpPlay', {}));
+  expect(result.current.project().replayState.on).toBe(true);
   await act(() => result.current.action('rpSeek', { v: '3' }));
   expect(result.current.project().guide).toMatchObject({
     preview: { message: { type: 'clowder-onboarding-stage', version: 1, stage: 'design', language: 'en' } },
@@ -34,8 +55,12 @@ it('plays the retained bundled collaboration script with the existing replay own
   expect(result.current.project().guide).toMatchObject({ preview: { message: { stage: 'final' } } });
   await act(() => result.current.action('guideOpen', { language: 'zh' }));
   expect(result.current.project().replayState).toMatchObject({ at: 0, on: true });
+  await frame(0);
+  await frame(getDemoEvents('zh')[0].duration);
+  expect(result.current.project().replayState.at).toBe(1);
   await act(() => result.current.action('replayClose', {}));
   expect(result.current.project().replayState.on).toBe(false);
+  expect(frames.size).toBe(0);
   expect(fetchThreadReplayEvents).not.toHaveBeenCalled();
   expect(apiFetch).not.toHaveBeenCalled();
 });

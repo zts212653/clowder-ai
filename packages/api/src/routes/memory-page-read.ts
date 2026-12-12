@@ -5,7 +5,12 @@ import { cueRecallPageResponseSchema } from '@clowder-ai/plugin-memory-contract/
 import { eventBrakeSourceResultSchema } from '@clowder-ai/plugin-memory-contract/event';
 import { memoryMaintenanceResultSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
-import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import {
+  callMemoryOwner,
+  type MemoryPluginHost,
+  type MemoryProviderState,
+  memoryProviderUnavailableBody,
+} from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import { recallPageCursors, recallPageQuery } from './memory-recall-query.js';
 import { type RecallStatsReader, readMemoryRecallStats } from './memory-recall-stats.js';
@@ -18,12 +23,20 @@ export interface MemoryPageReadOptions {
   ownerUserId: string;
   provider?: Pick<MemoryPluginHost, 'attempt'>;
   recallProvider?: Pick<MemoryPluginHost, 'attempt'>;
+  /** Never guessed: routes report a retryable 503 only while a live plugin is activating. */
+  memoryStatus?: () => MemoryProviderState;
   recallSources?: { threadStore: Parameters<typeof readMemoryRecallStats>[1] };
   readRecallStats?: RecallStatsReader;
   searchSources?: MemorySearchSources;
 }
 
 export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = async (app, opts) => {
+  const unavailable = () => memoryProviderUnavailableBody(opts.memoryStatus?.() ?? 'unavailable');
+  const unavailableReply = (reply: FastifyReply) => {
+    const body = unavailable();
+    if ('retryable' in body && body.retryable) reply.header('Retry-After', '2');
+    return reply.code(503).send(body);
+  };
   app.addHook('preHandler', async (request, reply) => {
     const user = resolveSessionUserId(request);
     if (!user) return reply.code(401).send({ error: 'Session required' });
@@ -45,6 +58,12 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     ...opts.searchSources,
   });
 
+  app.get('/api/memory/status', (_request, reply) => {
+    const state = opts.memoryStatus?.() ?? 'unavailable';
+    reply.header('Cache-Control', 'no-store');
+    return { state, retryable: state === 'starting' };
+  });
+
   const cursors = recallPageCursors();
   const recallProvider = opts.recallProvider;
   app.get('/api/memory/recall', async (request, reply) => {
@@ -53,7 +72,7 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     const cursor = cursors.decode(opts.ownerUserId, parsed.data);
     if (cursor === 'invalid') return reply.code(400).send({ error: 'Invalid recall cursor' });
     try {
-      if (!recallProvider) return reply.code(503).send({ error: 'Recall reader unavailable' });
+      if (!recallProvider) return unavailableReply(reply);
       const { cursor: _encoded, ...filters } = parsed.data;
       const privateOwnerAccess =
         resolveDirectLocalAuthorizationUserId(request, { requireOwnerSession: true }) === opts.ownerUserId;
@@ -78,15 +97,14 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
       const { next, ...page } = result;
       return { ...page, nextCursor: next ? cursors.encode(next, opts.ownerUserId, parsed.data) : null };
     } catch {
-      return reply.code(503).send({ error: 'Recall reader unavailable' });
+      return unavailableReply(reply);
     }
   });
 
   app.get('/api/memory/recall/stats', async (request, reply) => {
     const parsed = recallPageQuery.pick({ days: true }).safeParse(request.query);
     if (!parsed.success || parsed.data.days === '0') return reply.code(400).send({ error: 'Invalid recall window' });
-    if (!opts.recallSources?.threadStore || !opts.readRecallStats)
-      return reply.code(503).send({ error: 'Recall reader unavailable' });
+    if (!opts.recallSources?.threadStore || !opts.readRecallStats) return unavailableReply(reply);
     try {
       return await readMemoryRecallStats(
         opts.ownerUserId,
@@ -95,22 +113,20 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
         opts.readRecallStats,
       );
     } catch {
-      return reply.code(503).send({ error: 'Recall reader unavailable' });
+      return unavailableReply(reply);
     }
   });
 
   app.get(
     '/api/memory/catalog',
     (request, reply) =>
-      opts.readLibrary?.({ operation: 'library.page_overview', input: {} }, request, reply) ??
-      reply.code(503).send({ error: 'Library reader unavailable' }),
+      opts.readLibrary?.({ operation: 'library.page_overview', input: {} }, request, reply) ?? unavailableReply(reply),
   );
 
   app.get(
     '/api/memory/library-feed',
     (request, reply) =>
-      opts.readLibrary?.({ operation: 'library.feed', input: {} }, request, reply) ??
-      reply.code(503).send({ error: 'Library reader unavailable' }),
+      opts.readLibrary?.({ operation: 'library.feed', input: {} }, request, reply) ?? unavailableReply(reply),
   );
 
   app.get<{ Params: { eventId: string } }>('/api/memory/brakes/:eventId/source', async (request, reply) => {
@@ -119,7 +135,7 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
       ownerScope(request, reply),
     );
     const result = outcome?.status === 'returned' && eventBrakeSourceResultSchema.safeParse(outcome.value);
-    return result && result.success ? result.data : reply.code(503).send({ error: 'Source reader unavailable' });
+    return result && result.success ? result.data : unavailableReply(reply);
   });
 
   app.get('/api/memory/maintenance', async (request, reply) => {

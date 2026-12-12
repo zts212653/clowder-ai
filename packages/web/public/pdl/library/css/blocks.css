@@ -160,7 +160,17 @@
   padding-top: 9px;
 }
 [data-pop="nativeSetup"] [data-note="native-role-extras"] {
-  align-items: center;
+  align-items: flex-end;
+  gap: 6px 10px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .select-wrap {
+  flex: 0 1 168px;
+  min-width: 120px;
+}
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .vw-meta,
+[data-pop="nativeSetup"] [data-note="native-role-extras"] > .field-foot {
+  flex: 1 1 100%;
+  margin: 0;
 }
 [data-pop="nativeSetup"] [data-note="native-role-personality"] {
   display: grid;
@@ -226,12 +236,15 @@
   resize: vertical;
 }
 [data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] {
-  align-items: baseline;
+  align-items: center;
 }
-[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay"] > .sys-v + .sys-v::before {
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-relay-member"] + [data-note="quick-start-relay-member"]::before {
   content: "→";
-  padding-inline-end: 6px;
   color: var(--fg-muted);
+}
+[data-view="chat.quickStartShowcase"] [data-note="quick-start-workspace"] {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 [data-view="chat.quickStartShowcase"] [data-note="quick-start-actions"] {
   justify-content: flex-end;

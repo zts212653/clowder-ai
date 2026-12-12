@@ -825,9 +825,34 @@ describe('B6: multi_mention queue dispatch', () => {
     const [entryId] = hooks.keys();
     mockQueueProcessor.simulateComplete(entryId, 'failed', '');
 
-    assert.equal(orch.getStatus(requestId), 'done');
+    assert.equal(orch.getStatus(requestId), 'failed');
     const result = orch.getResult(requestId);
-    assert.ok(result.responses[0].content.includes('[dispatch error]'));
+    assert.equal(result.responses[0].status, 'failed');
+    assert.equal(result.responses[0].content, '');
+  });
+
+  test('dispatch failure stays separate from a successful sibling answer', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/callbacks/multi-mention',
+      headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+      payload: { targets: ['codex', 'gemini'], question: 'Both members?', callbackTo: 'opus' },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    const { requestId } = res.json();
+    const orch = getMultiMentionOrchestrator();
+    const [failed, succeeded] = mockQueueProcessor.getHooks().keys();
+    mockQueueProcessor.simulateComplete(failed, 'failed', 'Provider diagnostic');
+    assert.equal(orch.getStatus(requestId), 'running');
+    mockQueueProcessor.simulateComplete(succeeded, 'succeeded', 'A real answer');
+    assert.equal(orch.getStatus(requestId), 'done');
+    assert.deepEqual(
+      orch.getResult(requestId).responses.map(({ content, status }) => ({ content, status })),
+      [
+        { content: '', status: 'failed' },
+        { content: 'A real answer', status: 'received' },
+      ],
+    );
   });
 
   test('enqueued entries have canonical agent From and autoExecute=true', async () => {

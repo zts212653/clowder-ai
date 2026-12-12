@@ -157,6 +157,7 @@ import {
   wholeSelection,
 } from './message-selection';
 import { request, write } from './owner-api';
+import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
 import { callPluginOperation, readPluginIndex, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
@@ -370,19 +371,7 @@ export function PdlAppHost() {
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
       <div id="app" hidden={startup === 'failed'} />
-      {startup === 'loading' && (
-        <div className="fixed inset-0 z-50 grid place-content-center gap-3 bg-cafe-surface p-6 text-cafe-text-primary">
-          <h1 className="text-2xl">正在打开工作区</h1>
-          <p role="status">正在加载会话界面…</p>
-          <button
-            type="button"
-            className="justify-self-start rounded border border-current px-3 py-2"
-            onClick={() => window.location.reload()}
-          >
-            重新加载界面
-          </button>
-        </div>
-      )}
+      {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
         <ChatBinding
           key={browserPath.includes('#export-') ? browserPath : 'console'}
@@ -497,7 +486,7 @@ function ChatBinding({
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
   const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
-  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 30;
   const clipped = exportMids === undefined && history.messages.length > windowSize;
   const viewportMessages = useMemo(
     () => (clipped ? history.messages.slice(-windowSize) : history.messages),
@@ -505,7 +494,7 @@ function ChatBinding({
   );
   const loadEarlier = useCallback(() => {
     if (!clipped) return history.loadEarlier();
-    setMessageWindow({ id: threadId, count: windowSize + 20 });
+    setMessageWindow({ id: threadId, count: windowSize + 30 });
     return Promise.resolve(true);
   }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
@@ -1398,7 +1387,9 @@ function ChatBinding({
         admissionRef.current!.updatePinned(args.pinned === 'true');
         return admissionRef.current!.importSession(JSON.parse(args.value));
       case 'membersRead': {
-        const meta = await readMemberSettings();
+        const meta = await readMemberSettings({
+          includeRuntimeDetection: args.includeRuntimeDetection !== 'false',
+        });
         return {
           ...meta,
           dshMembers: current.current.cats.filter((cat) => isDshMember(cat, meta.runtimes)).map((cat) => cat.id),
@@ -1635,8 +1626,13 @@ function ChatBinding({
         ui.current.pop = null;
         pushThreadRouteWithHistory(args.id, window);
         return;
+      case 'qsSend':
       case 'send': {
         if (!session.ownerUserId || apiSessionIdentity.getSnapshot() !== session) return false;
+        const showcase = name === 'qsSend';
+        if (showcase && (!args.target || args.threadId !== threadId || current.current.threadId !== threadId))
+          return false;
+        const target = showcase ? args.target : ui.current.target;
         const input = ui.current.draft!['chat-input'];
         if (runtimeAnswerContext.current) {
           const id = runtimeAnswerContext.current,
@@ -1682,7 +1678,7 @@ function ChatBinding({
             images.map((file) => [file.name, file.size, file.lastModified]),
             contexts,
             state.replyToMessage?.id ?? null,
-            ui.current.target,
+            target,
             ui.current.whisper ? ui.current.whisperTo : null,
           ]),
           keyed: sentThread !== 'default',
@@ -1692,7 +1688,7 @@ function ChatBinding({
                   content: input.trim(),
                   images,
                   contextAttachments: contexts,
-                  ...(ui.current.target ? { explicitTargetCats: [ui.current.target] } : {}),
+                  ...(target ? { explicitTargetCats: [target] } : {}),
                   ...(ui.current.whisper
                     ? { whisper: { visibility: 'whisper', whisperTo: ui.current.whisperTo } }
                     : {}),
@@ -1706,7 +1702,7 @@ function ChatBinding({
                     ui.current.whisper ? { visibility: 'whisper', whisperTo: ui.current.whisperTo } : undefined,
                     state.replyToMessage?.id,
                     contexts.length ? contexts : undefined,
-                    ui.current.target ? [ui.current.target] : undefined,
+                    target ? [target] : undefined,
                     {
                       idempotencyKey: attemptKey,
                       composerDraftRevision,
@@ -1742,6 +1738,24 @@ function ChatBinding({
             e.cancelability.state === 'cancelable',
         );
         await Promise.all(runs.map((run) => cancelProjectedExecution(run)));
+        // A retry-backoff entry has no live execution to cancel: stop must also withdraw the queue
+        // retries it is waiting on, otherwise the error loop keeps replaying after the click.
+        const retrying = current.current.queue.filter(
+          (entry) =>
+            entry.threadId === threadId &&
+            !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'),
+        );
+        if (retrying.length) {
+          await Promise.all(
+            retrying.map((entry) =>
+              request(
+                `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`,
+                { method: 'DELETE' },
+              ).catch(() => undefined),
+            ),
+          );
+          await reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop');
+        }
         return;
       }
       case 'rename':
@@ -2696,7 +2710,7 @@ function ChatBinding({
   const firstMessageChanged = useCallback(
     (admission: NewConversationAdmission, preview: RoutingPreviewState) => {
       admissionRef.current = admission;
-      if (admission.intent && !admission.intent.creationStarted) {
+      if (admission.intent && !admission.optionsLocked) {
         if (homeDirtyRef.current.title && (admission.intent.title ?? '') !== (ui.current.homeTitle ?? '')) {
           admission.updateTitle(ui.current.homeTitle ?? '');
         } else if (!homeDirtyRef.current.title) {
@@ -2723,26 +2737,7 @@ function ChatBinding({
     },
     [publishData],
   );
-  if (startupFailureId) {
-    return (
-      <main className="fixed inset-0 z-50 grid place-items-center overflow-auto bg-cafe-surface p-6 text-cafe-black">
-        <section role="alert" aria-labelledby="pdl-startup-heading" className="w-full max-w-sm space-y-4">
-          <h1 id="pdl-startup-heading" className="text-xl font-semibold">
-            会话界面加载失败
-          </h1>
-          <p className="text-sm text-cafe-secondary">重新加载后将回到当前页面。</p>
-          <button
-            type="button"
-            className="rounded-lg bg-cafe-accent px-4 py-2 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cafe-accent"
-            onClick={() => window.location.reload()}
-          >
-            重新加载界面
-          </button>
-          <p className="break-all font-mono text-xs text-cafe-muted">错误编号 {startupFailureId}</p>
-        </section>
-      </main>
-    );
-  }
+  if (startupFailureId) return <PdlStartupFailure errorId={startupFailureId} />;
 
   return (
     <>

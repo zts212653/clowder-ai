@@ -101,6 +101,121 @@ test(
   },
 );
 
+test('native passive discoveries remain disabled and never enter the Host gateway or legacy consent flow', async (t) => {
+  const { catRegistry } = await import('@cat-cafe/shared');
+  const { mkdir } = await import('node:fs/promises');
+  const { resolveMemberMcp } = await import('../src/config/capabilities/agent-mcp/resolved-member-mcp.js');
+  const { captureCodexOrdinaryNativeProfile } = await import(
+    '../src/config/native-accounts/codex-ordinary-native-profile.js'
+  );
+  const { planOrdinaryCodexProcess } = await import('../src/config/native-accounts/codex-ordinary-launch.js');
+  const root = await mkdtemp(join(tmpdir(), 'codex-passive-node-repl-'));
+  const home = join(root, '.codex');
+  const capabilityDirectory = join(root, '.cat-cafe');
+  const packageRoot = join(root, 'adapter');
+  const helperDirectory = join(packageRoot, 'src', 'app-server');
+  const previous = process.env.CAT_CAFE_CONFIG_ROOT;
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(home), mkdir(capabilityDirectory), mkdir(helperDirectory, { recursive: true })]);
+  await writeFile(join(helperDirectory, 'node-repl-helper.mjs'), '');
+  t.mock.method(catRegistry, 'tryGet', () => ({ config: { clientId: 'openai' } }));
+
+  const command =
+    'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_repl.exe';
+  const otherServer = { command: 'fixture-mcp', args: ['mcp', 'memory'] };
+  await writeFile(
+    join(home, 'config.toml'),
+    [
+      '[mcp_servers.node_repl]',
+      'args = []',
+      "command = '" + command + "'",
+      '[mcp_servers.magpie-memory]',
+      'command = ' + JSON.stringify(otherServer.command),
+      'args = ' + JSON.stringify(otherServer.args),
+    ].join('\n'),
+  );
+  const inherited = { HOME: root, CODEX_HOME: home, ProgramData: root };
+  const mcpServer = { command, args: [] };
+  const capture = async (variant = mcpServer, hasOverride = false) => {
+    await writeFile(
+      join(capabilityDirectory, 'capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [
+          {
+            id: 'node_repl',
+            type: 'mcp',
+            source: 'external',
+            enabled: true,
+            mcpServer,
+            discoveredFrom: 'codex',
+            sourceVariants: [{ discoveredFrom: 'codex', enabled: true, mcpServer: variant }],
+          },
+          {
+            id: 'magpie-memory',
+            type: 'mcp',
+            source: 'external',
+            enabled: true,
+            mcpServer: otherServer,
+            discoveredFrom: 'codex',
+            discoveredFromAliases: ['kimi'],
+            sourceVariants: [
+              { discoveredFrom: 'codex', enabled: true, mcpServer: otherServer },
+              { discoveredFrom: 'kimi', enabled: true, mcpServer: { ...otherServer, command: 'kimi-discovery' } },
+            ],
+            ...(hasOverride && { mcpServerOverride: otherServer }),
+          },
+        ],
+      }),
+    );
+    const { resolved, allowedWorkspaceDirs, servers } = await resolveMemberMcp({
+      binaryRoot: root,
+      catId: 'fresh-codex',
+      workingDirectory: root,
+    });
+    assert.equal(resolved, true);
+    assert.equal(servers.find(({ name }) => name === 'node_repl')?.enabled, true);
+    assert.equal(servers.find(({ name }) => name === 'magpie-memory')?.enabled, true);
+    return planOrdinaryCodexProcess(
+      {
+        key: 'fixture-scope',
+        cwd: root,
+        projectRoot: root,
+        inherited,
+        profile: captureCodexOrdinaryNativeProfile(root, inherited),
+        role: { mcpSupport: true },
+        execution: {
+          invocationId: 'fixture-turn',
+          catId: 'fresh-codex',
+          userId: 'fixture',
+          threadId: 'fixture-thread',
+        },
+        ordinary: {
+          policy: { sandboxMode: 'read-only', approvalPolicy: 'never' },
+          callbackEnv: { CAT_CAFE_MCP_TRANSPORT: 'shared', CAT_CAFE_API_URL: 'http://127.0.0.1:3204/' },
+          mcp: { available: true, resolved, allowedWorkspaceDirs, servers },
+        },
+      },
+      t.signal,
+      packageRoot,
+    );
+  };
+  const launch = await capture();
+  assert.equal(launch.nativeMcp?.legacy, false);
+  assert.deepEqual(launch.mcpPolicy, []);
+  assert.ok(!Object.hasOwn(launch.recipe.memberMcp?.servers ?? {}, 'node_repl'));
+  assert.ok(!Object.hasOwn(launch.recipe.memberMcp?.servers ?? {}, 'magpie-memory'));
+  assert.equal(launch.recipe.memberMcp?.legacy, undefined);
+  assert.equal(launch.secretEnvironment, undefined);
+  await assert.rejects(capture({ ...mcpServer, args: ['unexpected'] }), /outside its exact grant/);
+  await assert.rejects(capture(mcpServer, true), /outside the admitted Host gateway/);
+});
+
 async function ordinaryPluginFixture(t, fault = '') {
   const { randomUUID } = await import('node:crypto');
   const { mkdir } = await import('node:fs/promises');

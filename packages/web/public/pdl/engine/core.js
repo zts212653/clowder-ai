@@ -665,6 +665,9 @@ function pagesOpen(route, a, t, o) {
   if (tc0.lc && navIsPage(route) && !ENGINE_PARTS.mainPage?.(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
   navSwitchC(ctPages(), route, a, after, !t && !o.ask, sp ? function () { S.space = sp; } : null);   /* 程序里的跳转不问；动作（导航）总要过离开检查 */
 }
+/* 弹窗外壳的选择器。core.js 先于 frame.js 执行（见 pdl/load-order.json），这里不能读 frame.js 里的 POP_SEL 常量；
+   两边同名的全局常量会重复声明。返回同一个选择器，调用点只在用到时取值 */
+function popHostSel() { return '.pop-host[data-pop]'; }
 const ROUTE_ANCHOR = {};
 /* 时长 token（毫秒）：组件和交互里用到的等待都从 CSS 的时长 token 读，不在脚本里写数字 */
 const MS_CACHE = {};
@@ -675,7 +678,7 @@ let toastTimer = null;
 function copyText(text, el) {
   PLATFORM.clipboard(String(text == null ? '' : text));   /* 平台口（engine/platform.js）：剪贴板不可用时静默 */
   el = el && el.nodeType ? el : ACT_FROM;
-  const host = el && el.closest && el.closest(POP_SEL), closes = host && popExits(host.dataset.pop, 'pick') && !el.closest('[data-stay]');   /* 只有选了就关的弹窗才闪它的触发元素 */
+  const host = el && el.closest && el.closest(popHostSel()), closes = host && popExits(host.dataset.pop, 'pick') && !el.closest('[data-stay]');   /* 只有选了就关的弹窗才闪它的触发元素 */
   const trig = closes && POP_TRIG[host.dataset.pop] ? anchorEl(POP_TRIG[host.dataset.pop]) : null;
   ENGINE_PARTS.copied(trig || el);
 }
@@ -736,10 +739,10 @@ EDGE_DRAG.push({ find: function (t) { return popFrameOf(t); }, start: function (
 /* 把偏移交给框架（组件库按弹窗的身决定怎么挪：一般用 translate；page 层的身用相对定位，因为带变换时按视口铺的底图会失效） */
 function dragOffset(el, p) { el.setAttribute('data-dragged', ''); el.style.setProperty('--drag-x', p.x + 'px'); el.style.setProperty('--drag-y', p.y + 'px'); }
 /* 鼠标下面的弹窗框架：[data-pop] 的第一个子元素；没声明 drag 的不拖 */
-function popFrameOf(t) { const host = t && t.closest && t.closest(POP_SEL), pp = host && PDL_POPUPS[host.dataset.pop]; if (!pp || !pp.drag) return null; const f = host.firstElementChild; return f && f.contains(t) ? f : null; }
+function popFrameOf(t) { const host = t && t.closest && t.closest(popHostSel()), pp = host && PDL_POPUPS[host.dataset.pop]; if (!pp || !pp.drag) return null; const f = host.firstElementChild; return f && f.contains(t) ? f : null; }
 function restoreDragPos() {
   const seen = {};
-  document.querySelectorAll(':is(' + POP_SEL + ') > :first-child').forEach(function (el) { const k = el.parentElement.dataset.pop, q = S.dragPos[k]; seen[k] = 1; if (q && !el.hasAttribute('data-dragged')) dragOffset(el, q); });
+  document.querySelectorAll(':is(' + popHostSel() + ') > :first-child').forEach(function (el) { const k = el.parentElement.dataset.pop, q = S.dragPos[k]; seen[k] = 1; if (q && !el.hasAttribute('data-dragged')) dragOffset(el, q); });
   Object.keys(S.dragPos).forEach(function (k) { if (!seen[k]) delete S.dragPos[k]; });
 }
 onRender(restoreDragPos);

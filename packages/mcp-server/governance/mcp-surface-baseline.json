@@ -19474,9 +19474,8 @@
         "full"
       ],
       "schemaDelivery": {
-        "candidate": "discoverable",
         "evidenceRef": "file:packages/mcp-server/src/tools/plugin-management-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginCall",
       "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
@@ -19814,9 +19813,8 @@
         "readonly"
       ],
       "schemaDelivery": {
-        "candidate": "discoverable",
         "evidenceRef": "file:packages/mcp-server/src/tools/plugin-management-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginListTools",
       "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
