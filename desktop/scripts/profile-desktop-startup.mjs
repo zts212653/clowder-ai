@@ -61,12 +61,25 @@ function collectManifest(frozenRoot, profileRoot) {
   };
 }
 
-/** Build-time only: no client credentials, model calls, Redis or UI are started. */
-export async function profileDesktopStartup(sourceRoot, frozenRoot, { profileRoot, timeoutMs = 90000 } = {}) {
+/**
+ * Build-time only: no client credentials, model calls, Redis or UI are started.
+ * A managed scratch tree is removed as soon as its trace has been captured, so
+ * repeated builds cannot accumulate temporary profiles under the system temp
+ * directory. Callers that must inspect the tree (tests, evidence collection)
+ * either pass `profileRoot` or opt in with `retainProfileRoot`.
+ */
+export async function profileDesktopStartup(
+  sourceRoot,
+  frozenRoot,
+  { profileRoot, timeoutMs = 90000, retainProfileRoot = false } = {},
+) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 90000)
     throw new Error('Invalid profile deadline');
   sourceRoot = fs.realpathSync(sourceRoot);
   frozenRoot = fs.realpathSync(frozenRoot);
+  // Only the path this call invents is ours to remove; a caller-supplied root is
+  // evidence that outlives the build, and tests assert on its contents.
+  const managedProfileRoot = profileRoot === undefined && !retainProfileRoot;
   // A fresh installed project must not inherit the surrounding source Git repo.
   profileRoot ??= path.join(os.tmpdir(), `clowder-startup-profile-${randomUUID()}`);
   profileRoot = path.resolve(profileRoot);
@@ -114,17 +127,25 @@ export async function profileDesktopStartup(sourceRoot, frozenRoot, { profileRoo
     fs.closeSync(log);
   }
   const manifest = path.join(frozenRoot, 'api/dist/.startup-read-ahead.json');
-  const contents = collectManifest(frozenRoot, profileRoot);
-  fs.writeFileSync(manifest, JSON.stringify(contents));
-  // Profile data/logs remain outside the shipped output; retain evidence rather
-  // than deleting a directory that may contain generated persistent databases.
-  return {
-    manifest,
-    profileRoot,
-    apiPort,
-    files: contents.files.length,
-    bytes: contents.files.reduce((sum, file) => sum + file.bytes, 0),
-  };
+  let succeeded = false;
+  try {
+    const contents = collectManifest(frozenRoot, profileRoot);
+    fs.writeFileSync(manifest, JSON.stringify(contents));
+    succeeded = true;
+    // The manifest is the shipped artifact. A managed scratch tree carries a full
+    // copy of the API plus generated databases, so it must not outlive a
+    // successful build; failures keep it because the thrown error names
+    // build.log and that tree is the only copy of the failing trace.
+    return {
+      manifest,
+      profileRoot: managedProfileRoot ? null : profileRoot,
+      apiPort,
+      files: contents.files.length,
+      bytes: contents.files.reduce((sum, file) => sum + file.bytes, 0),
+    };
+  } finally {
+    if (managedProfileRoot && succeeded) fs.rmSync(profileRoot, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]))
