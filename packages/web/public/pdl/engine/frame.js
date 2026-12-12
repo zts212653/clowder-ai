@@ -748,14 +748,14 @@ function renderAll(keep) {
 function renderPage(keep) {
   SETTLE.n++;
   const ae = document.activeElement, fid = ae && ae !== document.body && ae.id ? ae.id : null, fsel = fid && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;   /* 有 id 的元素重画后把焦点还给它（输入框连选区一起） */
-  const sc = {}, anchors = {};
+  const scrollNodes = {}, anchors = {};
   /* 重画前后保持每个滚动区（组件库的 .scroll）的位置：按 所在视图 + 类名 + id + 同类里的第几个 记（被盖住的层不算，它们自己记，见 navCapture）。
      视图里的滚动区：重画后这个视图还在（比如分栏左边的列表，选了一项换了详情），位置就留着；换成别的视图才从头开始 */
   const scKeys = function (sel) { const n = {}; return Array.prototype.filter.call(document.querySelectorAll(sel || '.scroll'), function (el) { return !el.closest('.layer-covered'); }).map(function (el) { const v = el.closest('[data-view]'), b = (v ? v.dataset.view + '|' : '') + el.className.split(' ')[0] + (el.id || ''); n[b] = (n[b] || 0) + 1; return [el, b + ':' + n[b]]; }); };
   const scrolls = scKeys();
   scrolls.forEach(function (x) {
     const el = x[0]; if (!keep && !el.closest(POP_SEL + ', [data-view]')) return;
-    sc[x[1]] = el.scrollTop;
+    scrollNodes[x[1]] = el;
     anchors[x[1]] = anchorTake(el);   /* 窗口的锚点：重画前取，重画后同一个滚动区按它还原 */
   });   /* 弹窗里的滚动位置任何重画都留住。 */
   const sxSel = function (el) { const c = el.querySelector(':scope > [aria-selected="true"]'); return c ? c.textContent : null; };
@@ -801,7 +801,14 @@ function renderPage(keep) {
   ANCHOR_CAPTURE_BATCH = pendingCaptures;
   try { treeFlush(); } finally { ANCHOR_CAPTURE_BATCH = previousCaptures; }
   const short = [];   /* 还原时内容还不够高（被截短）的滚动区：画完后的钩子补齐内容（读数、测量）后再还原一次 */
-  scKeys().forEach(function (x) { const el = x[0], k = x[1]; if (sc[k] != null) { el.scrollTop = sc[k]; if (el.scrollTop < sc[k] - 1) short.push([el, sc[k]]); } });   /* 新画出来的 stick-end 本来就在底部 */
+  scKeys().forEach(function (x) {
+    const el = x[0], k = x[1], a = anchors[k];
+    if (!a) return;
+    /* .scroll 关闭了浏览器滚动锚定。原节点停在自然边缘时，只有点击锚点或弹窗聚焦可能移动它。 */
+    if (a.st === 0 && scrollNodes[k] === el && !ANCHOR.get(el)?.refs && !popFocused && !pf) return;
+    el.scrollTop = a.st;
+    if (el.scrollTop < a.st - 1) short.push([el, a.st]);
+  });
   scKeys('.scroll-x').forEach(function (x) { const o = sx[x[1]]; if (!o || sxSel(x[0]) !== o.sel) return; x[0].scrollLeft = o.l; });
   back();   /* 新的层从头开始；重新露出来的层回到被盖住时的位置 */
   S.justAdded = null;

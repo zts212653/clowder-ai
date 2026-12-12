@@ -1094,9 +1094,9 @@ function clearFullFloatStack(el) {
   el.style.removeProperty('--float-stack-y');
   el.style.removeProperty('--float-max-h');
 }
-function stackFullFloats() {
+function stackFullFloats(pages) {
   const pad = fullFloatPad();
-  document.querySelectorAll('.vw-page-full.page').forEach(function (vw) {
+  pages.forEach(function (vw) {
     const vr = vw.getBoundingClientRect(), W = vr.width, H = vr.height;
     const pageGap = parseFloat(getComputedStyle(vw).getPropertyValue('--page-gap')) || 16;
     const compact = H > 0 && H < 200;
@@ -1245,7 +1245,9 @@ function restoreFullFloat(el) {
   if (p) dragOffset(el, clampFullFloat(el, p));
 }
 function restoreFullFloatPos() {
-  stackFullFloats();
+  const pages = document.querySelectorAll('.vw-page-full.page');
+  if (!pages.length) return;
+  stackFullFloats(pages);
   document.querySelectorAll(FULL_FLOAT_SEL).forEach(restoreFullFloat);
 }
 onRender(restoreFullFloatPos);

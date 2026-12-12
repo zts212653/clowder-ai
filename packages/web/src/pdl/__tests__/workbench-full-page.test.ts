@@ -120,6 +120,38 @@ async function bootTheme() {
 }
 
 describe('generic page: full layout contract across all PDL containers', () => {
+  it('skips floating toolbar layout reads on ordinary chat renders without a full page', async () => {
+    const { w, evalIn } = await bootTheme();
+    expect(w.document.querySelector('.vw-page-full.page')).toBeNull();
+    const styles = vi.spyOn(w, 'getComputedStyle');
+    evalIn('restoreFullFloatPos()');
+    expect(styles).not.toHaveBeenCalled();
+    w.close();
+  });
+
+  it('keeps the natural edge of a reused scroll pane without forcing layout and restores off-edge positions', async () => {
+    const { w, evalIn } = await bootTheme();
+    const scroll = w.document.querySelector('#cafe-nav-scroll.scroll');
+    expect(scroll).toBeTruthy();
+    let top = 0;
+    const read = vi.fn(() => top);
+    const write = vi.fn((value: number) => {
+      top = value;
+    });
+    Object.defineProperty(scroll, 'scrollTop', { configurable: true, get: read, set: write });
+    evalIn('anchorKeep(document.getElementById("cafe-nav-scroll"), new Set())');
+    expect(read).not.toHaveBeenCalled();
+    evalIn('STATE_SNAP = null; render(true)');
+    expect(w.document.querySelector('#cafe-nav-scroll')).toBe(scroll);
+    expect(write).not.toHaveBeenCalled();
+    evalIn('anchorPin(document.querySelector("#cafe-nav-scroll [data-id]")); STATE_SNAP = null; render(true)');
+    expect(write).toHaveBeenCalledWith(0);
+    top = 32;
+    evalIn('STATE_SNAP = null; render(true)');
+    expect(write).toHaveBeenCalledWith(32);
+    w.close();
+  });
+
   it('declares universal edge-to-edge flex fill for .vw-page-full while preserving #2170 v2 dialog sizing', () => {
     const pub = path.join(process.cwd(), 'public', 'pdl');
     const workbenchCss = readFileSync(path.join(pub, 'library/css/workbench.css'), 'utf8');

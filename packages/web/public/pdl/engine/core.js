@@ -453,7 +453,7 @@ const ANCHOR_SELF = new WeakMap();
 function anchorKeep(sc, pendingCaptures) {
   if (!sc || !sc.isConnected) return;
   const a = ANCHOR.get(sc);
-  if (a && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
+  if (a?.refs && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
   if (pendingCaptures) pendingCaptures.add(sc);
   else ANCHOR.set(sc, anchorTake(sc));
 }
