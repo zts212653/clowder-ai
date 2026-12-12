@@ -445,8 +445,11 @@ export function createAgentLaunchInspection(
           ? [executable, { source: 'path', command: executable.nativeInput.command }]
           : [executable],
       );
+      // Parallel plans otherwise repeat the same PATH walk before the first verification populates the cache.
+      // This inspection has one package root. Keep every distinct executable declaration under that root.
+      const unique = new Map(executables.map((executable) => [JSON.stringify(executable), executable]));
       const resolved = await Promise.all(
-        executables.map((executable) => verifyPlanExecutable(executable, packageRoot)),
+        Array.from(unique.values(), (executable) => verifyPlanExecutable(executable, packageRoot)),
       );
       signal.throwIfAborted();
       return { status: resolved.every(Boolean) ? 'ready' : 'not-installed' };
