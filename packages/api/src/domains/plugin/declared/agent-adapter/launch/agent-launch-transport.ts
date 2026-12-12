@@ -740,10 +740,9 @@ export function createAgentLaunchTransport({
                 : undefined;
             const acpMcpServers =
               selectedAcpMcpServers && (await materializeSessionMcpServers(selectedAcpMcpServers, fileBackedCallback));
-            const collabSources =
-              managedProfile?.implementation === 'plugin:official.agent-agy/agy' && fileBackedCallback
-                ? selectedAcpMcpServers?.filter(({ name }) => name === 'cat-cafe-collab')
-                : undefined;
+            const collabSources = fileBackedCallback
+              ? selectedAcpMcpServers?.filter(({ name }) => name === 'cat-cafe-collab')
+              : undefined;
             const collab = collabSources?.length === 1 ? collabSources[0] : undefined;
             const hostManagedCollab =
               collab &&
