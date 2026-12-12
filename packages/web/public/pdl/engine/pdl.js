@@ -292,7 +292,7 @@ function pdlUnregister(pk) {
 const PDL_INS_LISTS = ['kids', 'blocks', 'items', 'rows', 'ctls', 'body', 'side', 'lanes'];
 /* 树的索引：每个节点 { node, list（它所在的数组；经对象属性挂着的为 null）, up（它的容器）, rid（登记表里的根：它的登记 id） }。
    共用的模板对象在每个用到它的地方各算一次；一条祖先链上同一个对象只走一次 */
-function pdlTreeIndex() {
+function pdlTreeIndex(branch) {
   const all = [], roots = new Set();
   const walk = function (x, up, path) {
     Object.keys(x).forEach(function (k) {
@@ -302,6 +302,7 @@ function pdlTreeIndex() {
     });
   };
   const root = function (n, rid) { if (!n || typeof n !== 'object' || roots.has(n)) return; roots.add(n); const e = { node: n, list: null, up: null, rid: rid }; all.push(e); walk(n, e, new Set([n])); };
+  if (branch) { root(branch, null); return all; }
   root(pdlTree(), null);
   [PDL_SLOTS, PDL_VIEWS, PDL_NODES, PDL_ROWS].forEach(function (reg) { Object.keys(reg).forEach(function (id) { if (!reg[id].cardinality) root(reg[id], id); }); });   /* 带基数的是模板登记（按类型取模板），不是树上的容器 */
   return all;
@@ -343,13 +344,25 @@ function pdlInsertsApply() {
   const all = PDL_PLUGINS.slice().sort().reduce(function (a, pk) {
     return a.concat((PDL_PLUGIN_FRAGS[pk].inserts || []).map(function (x) { return { pk: pk, ins: x }; }));
   }, []).sort(function (a, b) { return (a.ins.priority || 100) - (b.ins.priority || 100); });
+  /* 独立入口共用树索引（list 仍指向原数组）。新增节点可能成为后续锚点、条件或用户引用时才重建。 */
+  const anchors = new Set();
+  all.forEach(function ({ ins }) {
+    [ins, ins.fallback].filter(Boolean).forEach(function (spec) {
+      anchors.add(spec.anchor);
+      (spec.with || []).forEach(function (c) { [].concat(c.anchors || []).forEach(function (name) { anchors.add(name); }); });
+    });
+  });
+  let tree;
   all.forEach(function (x) {
     const pk = x.pk, ins = x.ins, ref = 'plugin:' + pk + '/' + ins.id;
     const node = Object.assign({}, ins.node, { ins: ref, key: ref, id: ref, plugin: pk });
-    const tree = pdlTreeIndex(), mine = tree.filter(function (e) { return e.node.ref === ref && e.list; });
-    if (mine.length) { mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; e.list.splice(e.list.indexOf(e.node), 1, Object.assign(pdlClone(node), own)); }); return; }   /* 用户放过它：放在用户放的地方，用户改的属性（隐藏、格子、名字、开到哪）照旧 */
-    if (pdlInsertOne(tree, ins, node)) return;
-    if (ins.fallback && pdlInsertOne(tree, Object.assign({ id: ins.id }, ins.fallback), node)) return;
+    if (!tree) tree = pdlTreeIndex();
+    const mine = tree.filter(function (e) { return e.node.ref === ref && e.list; });
+    if (mine.length) { tree = null; mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; e.list.splice(e.list.indexOf(e.node), 1, Object.assign(pdlClone(node), own)); }); return; }   /* 用户放过它：放在用户放的地方，用户改的属性（隐藏、格子、名字、开到哪）照旧 */
+    if (pdlInsertOne(tree, ins, node) || (ins.fallback && pdlInsertOne(tree, Object.assign({ id: ins.id }, ins.fallback), node))) {
+      if (pdlTreeIndex(node).some(function (e) { return e.node.ref || pdlLeafName(e.node).some(function (name) { return anchors.has(name); }); })) tree = null;
+      return;
+    }
     if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return;   /* 锚点可能在它还没取回的子树里：取回后重算，在那之前不算找不到 */
     (PDL_INSERT_SKIPS[pk] = PDL_INSERT_SKIPS[pk] || []).push({ id: ins.id, anchor: ins.anchor, reason: 'missing' });
   });

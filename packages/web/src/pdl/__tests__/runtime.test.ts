@@ -5638,6 +5638,13 @@ describe('unmodified runtime and project chat bindings', () => {
       id: 'pdl-insert',
       inserts: [
         { id: 'beside-send', anchor: 'bar.send', at: 'before', node: button },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: 'action-' + i, anchor: 'bar.send', at: 'after', node: button })),
+        {
+          id: 'dependent',
+          anchor: 'missing',
+          fallback: { anchor: 'plugin:dev.pdl-insert/beside-send', at: 'before' },
+          node: button,
+        },
         { id: 'nowhere', anchor: 'no.such.leaf', at: 'after', node: button },
       ],
     };
@@ -5656,6 +5663,22 @@ describe('unmodified runtime and project chat bindings', () => {
           "(function () { var e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0], i = e.list.indexOf(e.node); return e.list[i - 1].ins; })()",
         ),
       ).toBe('plugin:dev.pdl-insert/beside-send');
+      // Independent actions can reuse the same theme traversal. A later action can still target an inserted node.
+      expect(
+        w.eval(`(() => {
+          const index = pdlTreeIndex;
+          let scans = 0;
+          pdlTreeIndex = (...args) => { if (!args.length) scans++; return index(...args); };
+          try { pdlInsertsApply(); } finally { pdlTreeIndex = index; }
+          return scans;
+        })()`),
+      ).toBeLessThanOrEqual(3);
+      expect(
+        w.eval(`(() => {
+          const e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0];
+          return e.list[e.list.indexOf(e.node) - 2].ins;
+        })()`),
+      ).toBe('plugin:dev.pdl-insert/dependent');
       expect(w.eval('JSON.stringify(PDL_INSERT_SKIPS["dev.pdl-insert"])')).toBe(
         JSON.stringify([{ id: 'nowhere', anchor: 'no.such.leaf', reason: 'missing' }]),
       );
