@@ -938,9 +938,9 @@ it('prepares a sandboxed workspace HTML work from Render and restores its source
       expect(init?.method).toBe('POST');
       expect(JSON.parse(String(init?.body))).toEqual({ ...source, document: true });
       if (previewUnavailable) return response({ error: 'html_preview_unavailable' }, 403);
-      return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/' });
+      return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/document.html' });
     }
-    if (path === '/api/workspace/html-preview/grant/')
+    if (path === '/api/workspace/html-preview/grant/document.html')
       throw new Error('Expected capability revocation, not asset read');
     if (path === '/api/workspace/html-preview/grant') return new Response(null, { status: 204 });
     throw new Error('Unexpected API call: ' + path);
@@ -954,7 +954,7 @@ it('prepares a sandboxed workspace HTML work from Render and restores its source
   await waitFor(() => {
     const work = hook.result.current.project().work;
     expect(work?.text).toMatchObject({ md: content, mode: 'render' });
-    expect(work?.htmlPreview?.document).toBe('/api/workspace/html-preview/grant/');
+    expect(work?.htmlPreview?.document).toBe('/api/workspace/html-preview/grant/document.html');
   });
 
   await act(() => hook.result.current.action('workTextMode', { v: 'src' }));

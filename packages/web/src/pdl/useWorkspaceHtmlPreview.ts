@@ -1,5 +1,5 @@
 import type { WorkspaceContentLocator } from '@cat-cafe/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/utils/api-client';
 import { write } from './owner-api';
 
@@ -21,10 +21,13 @@ export function useWorkspaceHtmlPreview(target: WorkspaceContentLocator | null, 
     };
     void write<{ id: string; assetPath: string }>('/api/workspace/html-preview', { worktreeId, path, document: true })
       .then(({ id, assetPath }) => {
-        if (typeof id !== 'string' || assetPath !== `/api/workspace/html-preview/${encodeURIComponent(id)}/`) {
+        if (
+          typeof id !== 'string' ||
+          assetPath !== `/api/workspace/html-preview/${encodeURIComponent(id)}/document.html`
+        ) {
           throw new Error('Invalid HTML preview grant');
         }
-        grantUrl = assetPath.slice(0, -1);
+        grantUrl = assetPath.slice(0, assetPath.lastIndexOf('/'));
         if (closed) {
           revoke();
           return;
@@ -41,7 +44,9 @@ export function useWorkspaceHtmlPreview(target: WorkspaceContentLocator | null, 
     };
   }, [worktreeId, path, key, content]);
 
-  if (!target || content === null) return null;
-  if (!loaded || loaded.key !== key || loaded.content !== content) return { load: 'loading', document: null };
-  return { load: loaded.document === null ? 'error' : '', document: loaded.document };
+  return useMemo(() => {
+    if (!worktreeId || !path || content === null) return null;
+    if (!loaded || loaded.key !== key || loaded.content !== content) return { load: 'loading', document: null };
+    return { load: loaded.document === null ? 'error' : '', document: loaded.document };
+  }, [worktreeId, path, key, content, loaded]);
 }

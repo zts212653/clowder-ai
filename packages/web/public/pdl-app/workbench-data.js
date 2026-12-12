@@ -335,13 +335,14 @@ function workbenchModels() {
             markdown,
             textPreview: markdown || html,
             htmlPreview: html && rendered,
+            htmlLoad: html && rendered ? source.htmlPreview?.load ?? 'error' : null,
             mode: rendered ? 'render' : 'src',
             binary: file.binary,
             documentEditor,
             documentFrame:
               fileParams &&
               (html && rendered
-                ? '/workspace-html?' + fileParams
+                ? source.htmlPreview?.document ?? null
                 : documentEditor || pluginPreview
                   ? '/workspace-document?' + fileParams
                   : null),

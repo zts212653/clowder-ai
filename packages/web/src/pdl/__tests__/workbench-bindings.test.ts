@@ -120,6 +120,9 @@ beforeEach(() => {
         connectionProof: 'fixture-proof',
       });
     if (url.pathname === '/api/workspace/file') return response(file);
+    if (url.pathname === '/api/workspace/html-preview')
+      return response({ id: 'frame', assetPath: '/api/workspace/html-preview/frame/document.html' });
+    if (url.pathname === '/api/workspace/html-preview/frame' && method === 'DELETE') return response({});
     if (url.pathname.endsWith('/file-info'))
       return response({ ...fileAccess, path: '/project/note.md', filename: 'note.md' });
     if (url.pathname === '/api/workspace/file/actions/open') return response({ ok: true });
@@ -502,6 +505,26 @@ it.each([
   expect(page?.filePath).toBe(result === 'switch' ? 'other.md' : 'note.md');
   expect(page?.actions.busy).toBe(false);
   expect(page?.actions.error).toEqual(result === 'fail' ? { t: 'workbench.file.actionFailed' } : undefined);
+});
+
+it('renders the exact HTML document grant in the workbench and revokes it on file change', async () => {
+  file = { ...file, path: 'design/My File.html', mime: 'text/html', content: '<h1>Real document</h1>' };
+  const hook = await ready();
+  await act(() => hook.result.current.action('fileOpen', { p: file.path, w: 'wt' }));
+  await waitFor(() =>
+    expect(hook.result.current.project().filePage).toMatchObject({
+      documentFrame: '/api/workspace/html-preview/frame/document.html',
+      htmlPreview: true,
+      mode: 'render',
+    }),
+  );
+  expect(writes.filter((entry) => entry.path === '/api/workspace/html-preview')).toEqual([
+    { path: '/api/workspace/html-preview', body: { worktreeId: 'wt', path: file.path, document: true } },
+  ]);
+  file = { ...file, path: 'note.md', mime: 'text/markdown', content: '# next file' };
+  await act(() => hook.result.current.action('fileOpen', { p: file.path, w: 'wt' }));
+  await waitFor(() => expect(hook.result.current.project().filePage?.documentFrame).toBeNull());
+  expect(apiFetch).toHaveBeenCalledWith('/api/workspace/html-preview/frame', { method: 'DELETE' });
 });
 
 it('keeps the requested workspace alias or durable ID in the returned file model', async () => {

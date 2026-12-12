@@ -26327,8 +26327,34 @@ pdl:
               title: $.name
               key: $.documentFrame
               src: $.documentFrame
+              standalone: true
               tall: true
-              when: $.documentFrame
+              when:
+                - $.htmlPreview
+                - $.documentFrame
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  loading: true
+                  _: false
+              text: t:common.loading
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  error: true
+                  _: false
+              tone: warn
+              text: t:work.htmlPreviewFailed
+            - type: frame
+              title: $.name
+              key: $.documentFrame
+              src: $.documentFrame
+              tall: true
+              when:
+                - "!$.htmlPreview"
+                - $.documentFrame
             - type: component
               use: workspaceXlsxPreview
               props:

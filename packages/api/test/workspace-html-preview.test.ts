@@ -62,20 +62,23 @@ test('an authenticated HTML opening grants only its registered directory assets 
     });
     assert.equal(preview.statusCode, 200);
     const framePath = preview.json().assetPath;
+    const assetBase = `/api/workspace/html-preview/${preview.json().id}/`;
+    // The Web proxy redirects trailing slashes, so use a named document within the grant.
+    assert.equal(framePath, assetBase + 'document.html');
     const document = await app.inject({ url: framePath, headers: iframe });
     assert.equal(document.statusCode, 200);
     assert.equal(document.body, '<h1>Evidence</h1>');
     assert.match(document.headers['content-type'], /^text\/html/);
     const csp = String(document.headers['content-security-policy']);
     assert.ok(csp.includes("sandbox allow-scripts; default-src 'none'"));
-    assert.ok(csp.includes(`script-src http://localhost:3203${framePath} 'unsafe-inline'`), csp);
+    assert.ok(csp.includes(`script-src http://localhost:3203${assetBase} 'unsafe-inline'`), csp);
     assert.ok(csp.includes("connect-src 'none'"));
     assert.ok(!csp.includes('allow-same-origin'));
     assert.equal((await app.inject(framePath)).statusCode, 403);
     const foreign = await app.inject({ url: framePath, headers: { ...iframe, 'sec-fetch-site': 'cross-site' } });
     assert.equal(foreign.statusCode, 403);
-    assert.equal((await app.inject({ url: framePath + 'index.html', headers: iframe })).statusCode, 403);
-    assert.equal((await app.inject({ method: 'DELETE', url: framePath.slice(0, -1), headers })).statusCode, 204);
+    assert.equal((await app.inject({ url: assetBase + 'index.html', headers: iframe })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'DELETE', url: assetBase.slice(0, -1), headers })).statusCode, 204);
     assert.equal((await app.inject({ url: framePath, headers: iframe })).statusCode, 404);
     for (const [path, mime] of [
       ['style.css', 'text/css'],

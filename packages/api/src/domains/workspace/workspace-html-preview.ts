@@ -77,7 +77,8 @@ export class WorkspaceHtmlPreviews {
       expiresAt: this.now() + IDLE_MS,
       assertSessionCurrent,
     });
-    return { id, assetPath };
+    // Keep the directory for relative assets. A named document survives the Web proxy's slash redirect.
+    return { id, assetPath: documentOrigin ? assetPath + 'document.html' : assetPath };
   }
 
   revoke(userId: string, id: string): boolean {
@@ -105,8 +106,8 @@ export class WorkspaceHtmlPreviews {
       this.grants.delete(id);
       throw new WorkspaceSecurityError('Preview is no longer open', 'NOT_FOUND');
     }
-    const document = frame && path === '' ? grant.document : undefined;
-    if ((!path && !document) || path.length > 4096 || isAbsolute(path) || /[\\\0]/.test(path))
+    const document = path === 'document.html' ? grant.document : undefined;
+    if ((document && !frame) || !path || path.length > 4096 || isAbsolute(path) || /[\\\0]/.test(path))
       throw new WorkspaceSecurityError('Invalid asset path', 'DENIED');
     const current = await resolveWorkspaceContentRoot(grant.worktreeId);
     if ((await realpath(current.root)) !== grant.root)
