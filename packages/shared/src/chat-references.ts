@@ -92,7 +92,8 @@ export function isChatPathCandidate(value: string): boolean {
     !value.startsWith('#') &&
     (/^[\p{L}\p{N}_@-]+$/u.test(value) ||
       /^(?:\/|~\/|\.\.?\/)/.test(value) ||
-      /^(?:[^\s<>*?"|:]+\/)+[^<>*?"|]*$/.test(value) ||
+      // Linear-time equivalent of `(?:[^\s<>*?"|:]+\/)+[^<>*?"|]*$` without nested quantifiers (#1999).
+      /^[^\s<>*?"|:/]+\/[^<>*?"|]*$/.test(value) ||
       /^[^\s<>*?"|/]+\.[a-z0-9]{1,12}(?::[1-9]\d*(?::[1-9]\d*)?)?$/i.test(value))
   );
 }
