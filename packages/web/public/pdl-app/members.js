@@ -2402,7 +2402,9 @@ function bindMembers() {
             return runtime.selectable;
           });
           const incompleteProbe = !hasSelectableRuntime && partialFailures.length > 0;
-          const waitingForBundled = setup.readiness?.state === 'starting';
+          // A fresh team needs the full recommendation. Editing an existing team can
+          // keep the usable rows when only individual probes timed out.
+          const waitingForBundled = setup.readiness?.state === 'starting' && (setup.firstRun || !partialFailures.length);
           const retryableProbe =
             setup.readiness?.action === 'retry' ||
             (!!setup.readiness && setup.readiness.state !== 'ready') ||
