@@ -2119,7 +2119,7 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     t.after(() => app.close());
     t.after(() => teardown.resolve());
     await app.register(queueRoutes, {
-      threadStore: { get: async () => ({ createdBy: 'user-1', participants: ['opus'] }) },
+      threadStore: { get: async () => ({ createdBy: 'user-1', participants: ['opus', 'codex'] }) },
       invocationQueue: h.queue,
       queueProcessor: h.processor,
       invocationTracker: h.invocationTracker,
@@ -2130,7 +2130,10 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     await h.processor.requestDrain('thread-1');
     await waitFor(() => started.length === 1);
     const next = await admitMessage(h, { content: 'next' });
-    const edited = await admitMessage(h, { content: 'edited' });
+    if (action === 'targetless') {
+      h.router.resolveConversationTargetsAtAdmission.mock.mockImplementation(async () => ['codex']);
+    }
+    const edited = await admitMessage(h, { content: 'edited', targetCats: action === 'targetless' ? [] : ['opus'] });
     const parent = h.invocationTracker.getExecutionId('thread-1', 'opus');
     const response = await app.inject({
       method: 'POST',
@@ -2140,7 +2143,16 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().reason, 'prior_turn_stopping');
-    assert.equal((await h.queue.getDurableEntry('thread-1', edited.entry.id)).status, 'queued');
+    assert.deepEqual(
+      h.router.routeExecution.mock.calls.map((call) => call.arguments[4]),
+      [['opus']],
+      'no fallback member may take the selected message while its recipient tears down',
+    );
+    const waiting = await h.queue.getDurableEntry('thread-1', edited.entry.id);
+    assert.equal(waiting?.status, 'queued');
+    assert.deepEqual(waiting.targets, ['opus']);
+    assert.equal(waiting.claimedFromTargetless, undefined);
+    assert.equal(waiting.delivery.steerRequestedAt, undefined);
     if (action === 'withdraw') {
       const removed = await app.inject({
         method: 'DELETE',
@@ -2168,11 +2180,17 @@ describe('QueueProcessor over the source-row pending Queue', () => {
         : [hold.message.id, edited.message.id, next.message.id];
     await waitFor(() => started.length === expected.length);
     assert.deepEqual(started, expected);
+    if (action === 'targetless') {
+      assert.deepEqual(h.router.routeExecution.mock.calls[1].arguments[4], ['opus']);
+      assert.equal(h.router.resolveConversationTargetsAtAdmission.mock.callCount(), 0);
+    }
     assert.deepEqual(h.queue.list('thread-1', 'user-1'), []);
   }
 
   it('hands a deferred Steer to the selected row before older queued work after provider teardown', (t) =>
     exerciseDeferredSteer(t, 'insert'));
+  it('keeps the selected recipient of a targetless deferred Steer instead of rerouting during teardown', (t) =>
+    exerciseDeferredSteer(t, 'targetless'));
   it('does not replay a deferred Steer withdrawn while the old producer was stopping', (t) =>
     exerciseDeferredSteer(t, 'withdraw'));
   it('respects a stop fence raised during a deferred Steer', (t) => exerciseDeferredSteer(t, 'stop'));

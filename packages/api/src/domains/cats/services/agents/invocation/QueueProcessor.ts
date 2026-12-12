@@ -4223,7 +4223,7 @@ export class QueueProcessor {
     const key = QueueProcessor.slotKey(threadId, targetCatId);
     const producer = this.processingSlots.get(key);
     if (producer?.invocationId !== executionId || producer.userId !== userId || producer.deferredSteer) return false;
-    const restored = this.deps.queue.restoreClaimedEntries(threadId, [entryId]);
+    const restored = this.deps.queue.requeueDeferredSteer(threadId, userId, entryId, targetCatId);
     const resume = async () => {
       // Observe a later Stop before the old completion consumes its execution fence.
       if (this.isAutoResumeSuppressed(threadId, targetCatId)) return;
