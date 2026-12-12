@@ -145,7 +145,26 @@ it('still preselects an installed native adapter that has managed accounts', () 
     updatedAt: '',
   };
   const custom = { ...client, setupTarget: 'accounts' as const, requiresSetup: true };
-  const configured = buildQuickStartTeam([custom], templates, [], [apiKey], 'journey');
+  const localDefault = {
+    ...apiKey,
+    id: 'local-default',
+    authType: 'oauth' as const,
+    mode: 'subscription' as const,
+    kind: 'builtin' as const,
+    builtin: true,
+    hasApiKey: false,
+  };
+  const localAlias = {
+    ...localDefault,
+    id: 'alias',
+    builtin: false,
+    kind: 'oauth' as const,
+    nativeLogin: { home: 'local', officialDefault: true },
+  };
+  const localOnly = buildQuickStartTeam([custom], templates, [], [localDefault, localAlias], 'journey');
+  expect(localOnly.detectedRuntimes[0]).toMatchObject({ nativeReady: false, selectable: false, accounts: [] });
+  const configured = buildQuickStartTeam([custom], templates, [], [localDefault, apiKey], 'journey');
+  expect(configured.detectedRuntimes[0]?.accounts.map(({ id }) => id)).toEqual(['gateway']);
   expect(configured.detectedRuntimes[0]).toMatchObject({ nativeReady: false, selectable: true });
   expect(configured.roleSlots.every(({ selected }) => !selected)).toBe(true);
   const unconfigured = buildQuickStartTeam([custom], templates, [], [{ ...apiKey, hasApiKey: false }], 'journey');

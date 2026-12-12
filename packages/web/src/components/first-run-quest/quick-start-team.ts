@@ -105,11 +105,14 @@ export function buildQuickStartTeam(
   const detectedRuntimes = candidates
     .filter((runtime) => runtime.onboardingEligible !== false)
     .map((runtime): QuickStartRuntime => {
+      // A local login cannot satisfy a request to configure a separate account.
+      const needsAccount = runtime.requiresSetup && runtime.setupTarget === 'accounts';
       const accounts = providers
         .filter(
           (profile) =>
             profile.clientId === runtime.clientId &&
             !profile.syntheticNative &&
+            (!needsAccount || (!profile.builtin && !profile.nativeLogin)) &&
             (profile.authType !== 'api_key' || profile.hasApiKey),
         )
         .map((profile) => ({

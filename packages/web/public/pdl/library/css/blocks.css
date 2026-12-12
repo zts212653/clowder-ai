@@ -146,6 +146,15 @@
   width: 100%;
   min-width: 0;
 }
+[data-pop="nativeSetup"] [data-note="native-role-grid"] textarea[data-grow] {
+  box-sizing: border-box;
+  min-height: var(--field-h);
+  max-height: none;
+  line-height: 1.4;
+  padding-block: max(2px, (var(--field-h) - 1lh - 2px) / 2);
+  overflow-wrap: anywhere;
+  resize: none;
+}
 [data-pop="nativeSetup"] [data-note="native-role-check"] .cafe-check {
   margin: 0;
 }

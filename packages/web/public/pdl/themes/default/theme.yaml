@@ -413,6 +413,8 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
                       curValue: $.modelValue
                       placeholder: $.modelPlaceholder
@@ -426,6 +428,8 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
                       placeholder: $.modelPlaceholder
                       disabled: true

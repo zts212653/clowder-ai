@@ -9631,13 +9631,16 @@ it('renders an inherited model as an active value and persists carrier, account 
     await w.__settled();
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
-    const model = () => w.document.getElementById('native-architect-model') as HTMLInputElement;
+    const model = () => w.document.getElementById('native-architect-model') as HTMLTextAreaElement;
     const effort = w.document.getElementById('native-architect-effort') as HTMLSelectElement;
     const account = () => w.document.getElementById('native-architect-account') as HTMLSelectElement;
     const role = w.document.querySelector('[data-note="native-role"]');
-    expect(model().tagName).toBe('INPUT');
+    expect(model().matches('.combo > textarea[data-grow]')).toBe(true);
     expect(model().value).toBe('detected-model（跟随本机）');
     expect(model().dataset.cur).toBe('');
+    model().click();
+    expect(w.eval('S.menu.sel')).toBe('native-architect-model');
+    w.eval('S.menu = null; render(true)');
     expect(effort.value).toBe('');
     expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(false);
     expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
@@ -9669,7 +9672,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(preferences.at(-1)).toMatchObject({ model: 'listed-model' });
     expect(preferences.at(-1)).not.toHaveProperty('customModel');
 
-    model().value = '  my/custom-model  ';
+    model().value = '  my/custom-\nmodel  ';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     w.eval('render(true)');
     expect(model().value).toBe('  my/custom-model  ');

@@ -2691,6 +2691,8 @@ function bindMembers() {
 
   INPUTS.nativeModelInput = function (e) {
     const row = S.nativeSetup.rows.find((item) => item.slot.id === e.target.dataset.id);
+    // The model field can wrap visually, but the model identifier is still a single line.
+    if (e.target.value.includes('\n')) e.target.value = e.target.value.replaceAll('\n', '');
     row.modelInput = e.target.value;
   };
 
