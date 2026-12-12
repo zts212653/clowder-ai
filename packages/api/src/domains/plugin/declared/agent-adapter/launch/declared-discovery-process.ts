@@ -25,8 +25,11 @@ export async function declaredDiscoveryProcess(input: {
   if (!plan) throw new HostProviderLaunchRejected('Agent discovery plan is unavailable');
   let resolvedLaunch: DeclaredReadonlyLaunch | undefined;
   if (input.action === 'detect') {
-    resolvedLaunch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot).catch(() => undefined);
-    if (!resolvedLaunch) return { status: 'not-installed' };
+    const launch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot).catch(() => null);
+    input.signal.throwIfAborted();
+    if (launch === null) return { status: 'unavailable' };
+    if (!launch) return { status: 'not-installed' };
+    resolvedLaunch = launch;
   }
   const requestId = randomUUID();
   const openProcess = createDeclaredReadonlyProcess({

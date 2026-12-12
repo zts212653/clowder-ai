@@ -137,6 +137,7 @@ button.avatar { border: 0; padding: 0; cursor: pointer; }
 .menu button:hover { background: var(--bg-hover); color: var(--fg-strong); }
 .menu button { display: flex; width: 100%; height: var(--ctl-m); align-items: center; gap: var(--sp-s); padding: 0 var(--sp-s); border: 0; background: none; border-radius: var(--r-s); cursor: pointer; text-align: left; }
 .menu button.danger:not(.btn-icon) { color: var(--danger); }
+.menu button[data-act="comboPick"] { height: auto; min-height: var(--ctl-m); padding-block: var(--sp-xs); white-space: normal; overflow-wrap: anywhere; }
 .menu button:has(.menu-sub) { height: auto; min-height: var(--ctl-m); padding-block: var(--sp-xs); }   /* 带第二行说明的项（下拉选项的 sub）：两行，说明是次要文字 */
 .menu-t { display: flex; flex-direction: column; min-width: 0; }
 .list-next { display: flex; justify-content: center; }

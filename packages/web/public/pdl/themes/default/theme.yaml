@@ -290,13 +290,6 @@ pdl:
                   tone: warn
                   text: t:nativeSetup.noClients
                   when: $.noClients
-                  action:
-                    - type: button
-                      label: t:nativeSetup.openSettings
-                      act: nativeReadinessAction
-                      args:
-                        target: $.setupTarget
-                        pluginId: $.setupPluginId
                 - type: box
                   note: native-role-list
                   blocks:
@@ -524,6 +517,10 @@ pdl:
                         args:
                           - $.capabilities.defaultEffortLabel
                       when: $.capabilities.defaultEffortLabel
+                    - type: text
+                      variant: meta
+                      text: $.effortHint
+                      when: $.effortHint
                 - type: box
                   variant: expand
                   note: native-role-personality
@@ -29869,9 +29866,13 @@ pdl:
                   - $.setup.completed
                   - $.setup.total
             - type: notice
+              when: $.setup.notice
+              tone: info
+              text: $.setup.notice
+            - type: notice
               when: $.setup.needsRetry
               tone: warn
-              text: t:pluginInitialSetup.failed
+              text: $.setup.failureText
               action:
                 - type: button
                   sm: true

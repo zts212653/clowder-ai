@@ -216,6 +216,72 @@ describe('plugin marketplace', () => {
   });
 
   it.each([
+    [404, '当前服务不提供插件准备接口'],
+    [403, '没有权限读取或重试插件准备'],
+    [408, '插件准备请求超时'],
+  ])('shows a setup read failure (%i) without an invalid retry', async (status, message) => {
+    const { dom, w, port } = await boot((owner) => {
+      const originalRead = owner.get;
+      owner.get = (url, params) => url === '/api/plugin-manager/initial-setup'
+        ? Promise.reject(Object.assign(new Error('private details'), { status }))
+        : originalRead(url, params);
+    });
+    try {
+      w.eval("S.lang='zh';go('ext')");
+      const text = () => w.document.querySelector('[data-view="page.ext"]')?.textContent;
+      await vi.waitFor(() => expect(text()).toContain(message));
+      expect(text()).not.toContain('private details');
+      expect(w.document.querySelector('[data-act="initialPluginSetupRetry"]')).toBeNull();
+      expect(port.post).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  }, 20_000);
+
+  it('renders the failed item and keeps a rejected retry visible without a stale button', async () => {
+    const { dom, w, port } = await boot((owner) => {
+      const originalRead = owner.get;
+      owner.get = (url, params) => url === '/api/plugin-manager/initial-setup'
+        ? Promise.resolve({ status: 'partial', failed: [{ pluginId: 'example.demo', reason: 'activation-failed' }] })
+        : originalRead(url, params);
+      vi.mocked(owner.post).mockRejectedValue(Object.assign(new Error('private details'), { status: 404 }));
+    });
+    try {
+      w.eval("S.lang='zh';go('ext')");
+      const text = () => w.document.querySelector('[data-view="page.ext"]')?.textContent;
+      await vi.waitFor(() => expect(text()).toContain('example.demo'));
+      expect(text()).toContain('启动失败');
+      expect(text()).toContain('activation-failed');
+      expect(text()).not.toContain('检查网络');
+      w.document.querySelector('[data-act="initialPluginSetupRetry"]')?.click();
+      await vi.waitFor(() => expect(text()).toContain('当前服务不提供插件准备接口'));
+      expect(text()).not.toContain('private details');
+      expect(w.document.querySelector('[data-act="initialPluginSetupRetry"]')).toBeNull();
+      expect(port.post).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.window.close();
+    }
+  }, 20_000);
+
+  it('shows the bundled catalog as non-blocking when remote discovery is offline', async () => {
+    const { dom, w } = await boot((owner) => {
+      const originalRead = owner.get;
+      owner.get = (url, params) => url === '/api/plugin-manager/initial-setup'
+        ? Promise.resolve({ status: 'complete', usingBundledCatalog: true })
+        : originalRead(url, params);
+    });
+    try {
+      w.eval("S.lang='zh';go('ext')");
+      const text = () => w.document.querySelector('[data-view="page.ext"]')?.textContent;
+      await vi.waitFor(() => expect(text()).toContain('当前使用内置目录'));
+      expect(text()).not.toContain('还未准备好');
+      expect(w.document.querySelector('[data-act="initialPluginSetupRetry"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  }, 20_000);
+
+  it.each([
     ['zh', '正在准备基础插件（已完成 1/3）', '部分基础插件还未准备好', '一键重试'],
     ['en', 'Preparing essential plugins (1/3 completed)', 'Some essential plugins are still missing', 'Retry setup'],
   ])(

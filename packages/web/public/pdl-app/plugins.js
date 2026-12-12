@@ -25,7 +25,14 @@ function bindPluginSpaces() {
   };
   const mutationErrors = {};
   const initialSetupPath = '/api/plugin-manager/initial-setup';
-  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry;
+  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry, initialSetupError;
+
+  function setupRequestError(error) {
+    if (error?.status === 404) return 'unsupported';
+    if (error?.status === 401 || error?.status === 403) return 'denied';
+    if (error?.status === 408 || error?.status === 504 || error?.name === 'TimeoutError') return 'timeout';
+    return 'disconnected';
+  }
 
   async function refreshInitialSetup() {
     if (initialSetupRead) return initialSetupRead;
@@ -33,17 +40,21 @@ function bindPluginSpaces() {
     initialSetupRead = api
       .get(initialSetupPath)
       .then(function (next) {
+        if (!next) return;
         const refreshList = initialSetup && next.completed > initialSetup.completed;
         initialSetup = next;
+        initialSetupError = '';
         if (refreshList) settleHold(read());
         render(true);
       })
-      .catch(function () {
-        // A disconnected or older Host has no setup status to display.
+      .catch(function (error) {
+        initialSetupError = setupRequestError(error);
+        initialSetup = undefined;
+        render(true);
       })
       .finally(function () {
         initialSetupRead = undefined;
-        if (watchingInitialSetup && initialSetup && initialSetup.status !== 'complete') {
+        if (watchingInitialSetup && initialSetup && initialSetup.status !== 'complete' && !initialSetupError && !initialSetupRetry) {
           initialSetupTimer = setTimeout(refreshInitialSetup, 2_000);
         }
       });
@@ -64,20 +75,22 @@ function bindPluginSpaces() {
   A.initialPluginSetupRetry = function () {
     if (initialSetupRetry) return initialSetupRetry;
     clearTimeout(initialSetupTimer);
+    initialSetupError = '';
     initialSetupRetry = api
       .post(initialSetupPath + '/retry', {}, {})
       .then(function (next) {
         initialSetup = next;
-        render(true);
         settleHold(read());
       })
-      .catch(function () {
-        // Keep the warning and retry button available if the request failed.
+      .catch(function (error) {
+        initialSetupError = setupRequestError(error);
       })
       .finally(function () {
         initialSetupRetry = undefined;
-        return refreshInitialSetup();
+        render(true);
+        if (!initialSetupError) return refreshInitialSetup();
       });
+    render(true);
     return initialSetupRetry;
   };
   // Install / update / uninstall in flight, per plugin: the button itself shows it until the request settles.
@@ -569,10 +582,21 @@ function bindPluginSpaces() {
   VM.ext = function () {
     if (navArg('pluginId')) S.extSel = ownerPluginId(navArg('pluginId'));
     const category = S.extCategory || 'all';
-    const setup = initialSetup && {
+    const failed = initialSetup?.status === 'partial' || initialSetup?.status === 'failed';
+    const failures = (initialSetup?.failed || []).map(function ({ pluginId, reason }) {
+      const plugin = pluginRows().find((row) => row.pluginId === pluginId);
+      return (plugin?.displayName || pluginId) + ' · ' + tc('pluginInitialSetup.reasons.' + reason) + ' (' + reason + ')';
+    });
+    const setup = {
       ...initialSetup,
-      running: initialSetup.status === 'running',
-      needsRetry: initialSetup.status === 'partial' || initialSetup.status === 'failed',
+      running: !!initialSetupRetry || initialSetup?.status === 'running',
+      needsRetry: failed && !initialSetupRetry && !['unsupported', 'denied'].includes(initialSetupError),
+      failureText: [tc('pluginInitialSetup.failed'), ...failures].join(' '),
+      notice: initialSetupError
+        ? tc('pluginInitialSetup.' + initialSetupError)
+        : initialSetup?.usingBundledCatalog && initialSetup.status === 'complete'
+          ? tc('pluginInitialSetup.bundled')
+          : '',
     };
     if (!loaded)
       return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', category, browserGroups: [], setup };

@@ -301,7 +301,8 @@ async function resolvePhysicalExecutable(path: string) {
 }
 
 async function resolvePlanExecutable({ source, command }: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
-  if (source === 'path') return resolveCliPathEntry(command, { absoluteOnly: true });
+  // Only the gatekeeper extracts verified targets from npm PowerShell shims, without a shell.
+  if (source === 'path') return resolveCliPathEntry(command, { absoluteOnly: true, npmShim: true });
   return resolveAgentPackageFile(command, packageRoot);
 }
 
@@ -422,7 +423,7 @@ async function verifyPlanExecutableUncached(
   }
   const windows = process.platform === 'win32';
   const shimPath =
-    windows && selection.source === 'path' && /\.cmd$/i.test(declared.path) ? parseShimFile(declared.path) : null;
+    windows && selection.source === 'path' && /\.(?:cmd|bat|ps1)$/i.test(declared.path) ? parseShimFile(declared.path) : null;
   const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;

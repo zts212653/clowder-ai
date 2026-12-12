@@ -423,10 +423,11 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
       initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
     }
   }
-  const selected = catalog?.models.find(
-    ({ value }) => value === (form.defaultModel || catalog.defaultModel || runtime.configuredModel),
-  );
-  const effortOptions = selected?.efforts ?? catalog?.effortOptions ?? runtime.capabilities?.effortOptions ?? null;
+  const modelId = form.defaultModel || catalog?.defaultModel || runtime.configuredModel;
+  const selected = catalog?.models.find(({ value }) => value === modelId);
+  const catalogModel = catalog?.selectedModel || catalog?.defaultModel;
+  const catalogEfforts = !catalogModel || catalogModel === modelId ? catalog?.effortOptions : undefined;
+  const effortOptions = selected?.efforts ?? catalogEfforts ?? runtime.capabilities?.effortOptions ?? null;
   if (form.cliEffort && !effortOptions?.some(({ value }) => value === form.cliEffort)) form.cliEffort = '';
   const activeTiers = managed
     ? undefined

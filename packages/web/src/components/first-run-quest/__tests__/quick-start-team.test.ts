@@ -144,6 +144,12 @@ it('still preselects an installed native adapter that has managed accounts', () 
     createdAt: '',
     updatedAt: '',
   };
+  const custom = { ...client, setupTarget: 'accounts' as const, requiresSetup: true };
+  const configured = buildQuickStartTeam([custom], templates, [], [apiKey], 'journey');
+  expect(configured.detectedRuntimes[0]).toMatchObject({ nativeReady: false, selectable: true });
+  expect(configured.roleSlots.every(({ selected }) => !selected)).toBe(true);
+  const unconfigured = buildQuickStartTeam([custom], templates, [], [{ ...apiKey, hasApiKey: false }], 'journey');
+  expect(unconfigured.detectedRuntimes[0]?.selectable).toBe(false);
   const installed = { ...client, requiresSetup: undefined };
   const managed = buildQuickStartTeam([installed], templates, [], [apiKey], 'journey');
   expect(managed.detectedRuntimes[0]).toMatchObject({ nativeReady: true, selectable: true });
@@ -195,7 +201,7 @@ it('only round-robins clients when fewer than three are ready', () => {
   ];
   const plan = buildQuickStartTeam(ready, templates.slice(0, 3), [], [], 'journey');
   const selected = plan.roleSlots.filter(({ selected }) => selected);
-  expect(plan.singleClientReuseMode).toBe(true);
+  expect(plan.singleClientReuseMode).toBe(false);
   expect(selected).toHaveLength(3);
   expect(selected.map(({ runtime }) => runtime?.id)).toEqual(['client-a', 'client-z', 'client-a']);
 

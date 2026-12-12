@@ -7,6 +7,7 @@ export interface InitialPluginSetupSnapshot {
   readonly completed: number;
   readonly pending: number;
   readonly failed: readonly { pluginId: string; reason: InitialPluginFailure }[];
+  readonly usingBundledCatalog?: boolean;
   readonly lastAttemptAt: number | null;
 }
 
@@ -22,6 +23,7 @@ export function createInitialPluginSetup(options: {
   const pluginSettlements = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   const failures = new Map<string, InitialPluginFailure>();
   let status: InitialPluginSetupSnapshot['status'] = 'idle';
+  let usingBundledCatalog = false;
   let lastAttemptAt: number | null = null;
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> | undefined;
@@ -32,6 +34,7 @@ export function createInitialPluginSetup(options: {
     completed: completed.size,
     pending: pending.size,
     failed: Array.from(failures, ([pluginId, reason]) => ({ pluginId, reason })),
+    ...(usingBundledCatalog ? { usingBundledCatalog } : {}),
     lastAttemptAt,
   });
 
@@ -52,8 +55,14 @@ export function createInitialPluginSetup(options: {
     status = 'running';
     lastAttemptAt = Date.now();
     pending.clear();
+    const retryIds = [...failures.keys()];
     failures.clear();
+    usingBundledCatalog = false;
     const progress: InitialPluginProgress = {
+      retryIds,
+      useBundledCatalog() {
+        usingBundledCatalog = true;
+      },
       planned(pluginIds) {
         for (const pluginId of pluginIds) {
           if (completed.has(pluginId) || pending.has(pluginId)) continue;
@@ -73,6 +82,7 @@ export function createInitialPluginSetup(options: {
       },
       failed(pluginId, reason) {
         pending.delete(pluginId);
+        completed.delete(pluginId);
         failures.set(pluginId, reason);
         settlePlugin(pluginId);
       },

@@ -444,6 +444,7 @@ function statefulAdapters(entries) {
           id: entry.contributionId,
           clientId: entry.clientId,
           carriers: [entry.carrier ?? 'cli'],
+          launchPlan: entry.launchPlan,
           operations: [],
         },
       ],
@@ -498,9 +499,21 @@ test('expected adapter states stay candidates while timeouts and probe errors de
       state: { status: 'ready', version: '1.2.3' },
     },
     {
+      pluginId: 'fixture.unreachable',
+      contributionId: 'unreachable',
+      clientId: 'anthropic',
+      state: { status: 'unavailable' },
+    },
+    {
       pluginId: 'fixture.missing',
       contributionId: 'missing',
       clientId: 'kimi',
+      launchPlan: [
+        {
+          action: 'detect',
+          executable: { source: 'packageNode', command: 'dist/helper.mjs', nativeInput: { command: 'fixture-cli' } },
+        },
+      ],
       state: { status: 'not-installed' },
     },
     {
@@ -525,11 +538,15 @@ test('expected adapter states stay candidates while timeouts and probe errors de
     expected.candidates.map(({ id, installed, readiness }) => [id, installed, readiness?.status]),
     [
       ['plugin:fixture.installed/installed', true, undefined],
-      ['plugin:fixture.missing/missing', false, undefined],
+      ['plugin:fixture.unreachable/unreachable', false, 'unknown'],
+      ['plugin:fixture.missing/missing', false, 'not_installed'],
       ['plugin:fixture.login/login', true, 'login_required'],
       ['plugin:fixture.setup/setup', true, undefined],
     ],
   );
+  const missing = expected.candidates.find(({ id }) => id === 'plugin:fixture.missing/missing');
+  assert.equal(missing.setupHint, 'fixture-cli');
+  assert.equal(missing.setupTarget, 'inline');
   assert.equal(expected.candidates.find(({ id }) => id === 'plugin:fixture.setup/setup')?.requiresSetup, true);
 
   const degraded = statefulAdapters([
@@ -1094,12 +1111,15 @@ test('an unavailable declared adapter is a truthful candidate, never a partial f
   });
   f.setSplitAuthority(target.pluginId, { instance });
   const result = (await f.request()).json();
+  assert.equal(result.candidates[0].readiness.status, 'unknown');
+  assert.ok(result.candidates[0].readiness.checkedAt > 0);
   assert.deepEqual(result.candidates, [
     {
       id: ref,
       label: 'Codex App Server',
       clientId: 'openai',
       memberCarriers: ['app_server'],
+      readiness: result.candidates[0].readiness,
       installed: false,
       models: [],
       defaultCarrier: 'app_server',

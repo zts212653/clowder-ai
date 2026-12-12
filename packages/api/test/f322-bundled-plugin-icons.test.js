@@ -68,7 +68,14 @@ test('eight bundled Agent archives and the platform feature archives are registe
   assert.deepEqual(OFFICIAL_BUNDLED_CATALOG_ENTRIES.map(({ pluginId }) => pluginId).sort(), expected);
 });
 
-for (const pluginId of ['official.agent-kimi']) {
+for (const pluginId of [
+  'official.agent-agy',
+  'official.agent-claude-code',
+  'official.agent-codeagent',
+  'official.agent-codex',
+  'official.agent-dsh',
+  'official.agent-kimi',
+]) {
   test(`${pluginId}: offline candidate and installed icon use the same verified archive`, async () => {
     const manifest = OFFICIAL_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === pluginId);
     const entry = OFFICIAL_PLUGIN_CATALOG.find((candidate) => candidate.pluginId === pluginId);
@@ -97,8 +104,13 @@ for (const pluginId of ['official.agent-kimi']) {
     });
     const before = await store.snapshot();
     const candidate = await assets.readIcon(pluginId);
-    assert.equal(candidate.contentType, 'image/png');
-    assert.equal(candidate.bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    if (manifest.icon.type === 'svg') {
+      assert.equal(candidate.contentType, 'image/svg+xml');
+      assert.match(candidate.bytes.toString('utf8'), /<svg\b/);
+    } else {
+      assert.equal(candidate.contentType, 'image/png');
+      assert.equal(candidate.bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    }
     assert.deepEqual(await store.snapshot(), before, 'discovery does not install or change inventory');
     assert.deepEqual(await readdir(root), [], 'discovery releases staging and never publishes an installed cache');
     const installer = new OfficialPluginPackageInstaller({ inventory, packagesRoot: root, catalogProvider: provider });

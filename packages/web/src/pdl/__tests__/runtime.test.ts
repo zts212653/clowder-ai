@@ -9605,7 +9605,7 @@ it('renders an inherited model as an active value and persists carrier, account 
             { value: '', label: 'Default' },
             { value: 'listed-model', label: 'Listed model' },
           ],
-          effortOptions: [
+          effortOptions: request.customModel ? null : [
             { value: '', label: 'Default' },
             { value: 'high', label: 'High' },
           ],
@@ -9675,6 +9675,8 @@ it('renders an inherited model as an active value and persists carrier, account 
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: 'my/custom-model', customModel: true });
+    expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(true);
+    expect(w.document.querySelector('[data-note="native-role"]').textContent).toContain('当前模型未提供可选的思考强度');
 
     w.eval('A.selPick({for:"native-architect-account",v:"saved"})');
     await w.__settled();
@@ -10879,7 +10881,7 @@ describe('Agent Access detection readiness', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true, setupTarget: 'plugin' }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -11136,6 +11138,82 @@ describe('Agent Access detection readiness', () => {
     }
   });
 
+  it('keeps missing commands and failed probes separate from configuration actions', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'plugin:example.client/main',
+          label: 'Local Agent',
+          installed: false,
+          selectable: false,
+          setupTarget: 'inline',
+          setupHint: 'sample-cli',
+          readiness: { status: 'not_installed', loginCommand: 'stale login' },
+        },
+        {
+          id: 'plugin:example.unknown/probe',
+          label: 'Unknown',
+          installed: false,
+          selectable: false,
+          readiness: { status: 'unknown' },
+        },
+      ],
+      partialFailures: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const probe = w.document.querySelector('[data-note="native-probe"]');
+      expect(probe?.textContent).toContain('sample-cli');
+      expect(probe?.textContent).toContain('PATH');
+      expect(probe?.textContent).toContain('探测失败');
+      expect(probe?.textContent).not.toContain('复制登录命令');
+      expect(probe?.textContent).not.toContain('选择模型');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.document.querySelector('[data-act="nativeCopyLogin"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('respects a custom provider account setup target before team creation', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'plugin:example.client/custom',
+          label: 'Custom provider',
+          installed: true,
+          selectable: false,
+          setupTarget: 'accounts',
+          setupHint: 'Choose an independent account',
+          readiness: { status: 'login_required' },
+        },
+      ],
+      partialFailures: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const probe = w.document.querySelector('[data-note="native-probe"]');
+      expect(probe?.textContent).toContain('Choose an independent account');
+      const action = probe?.querySelector('[data-act="nativeReadinessAction"]');
+      expect(action?.textContent).toContain('打开账户设置');
+      action?.click();
+      await w.__settled();
+      expect(w.eval('S.route')).toBe('accounts');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
@@ -11152,6 +11230,7 @@ describe('Agent Access detection readiness', () => {
         {
           id: 'needs-settings',
           label: 'Needs settings',
+          setupTarget: 'plugin',
           installed: true,
           selectable: false,
           readiness: { status: 'login_required' },
@@ -12522,7 +12601,7 @@ describe('member detect entry', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true }] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true, setupTarget: 'plugin' }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });

@@ -60,6 +60,8 @@ export type InitialPluginFailure =
   | 'activation-failed';
 
 export interface InitialPluginProgress {
+  readonly retryIds?: readonly string[];
+  useBundledCatalog?(): void;
   planned(pluginIds: readonly string[]): void;
   completed(pluginId: string): void;
   failed(pluginId: string, reason: InitialPluginFailure): void;
@@ -197,7 +199,15 @@ async function prepareRemote(
   journal: Journal,
   bundledIds: ReadonlySet<string>,
 ): Promise<InitialPluginPlan | undefined> {
-  const selection = parseInitialPluginSelection(await initialRead(options.loadSelection, options.signal));
+  // Only the remote discovery reads are optional. Never mask invalid local receipts,
+  // installation failures, owner changes or a shutdown.
+  const selection = await initialRead(options.loadSelection, options.signal).then(parseInitialPluginSelection, (error: unknown) => {
+    options.signal?.throwIfAborted();
+    if (!bundledIds.size) throw error;
+    options.progress?.useBundledCatalog?.();
+    return undefined;
+  });
+  if (!selection) return;
   const platform = options.platform ?? process.platform;
   const candidates: { row: InitialPluginSelection['plugins'][number]; record: InitialPluginRecord | undefined }[] = [];
   for (const row of selection.plugins) {
@@ -207,7 +217,6 @@ async function prepareRemote(
     candidates.push({ row, record });
   }
   if (!candidates.length) return;
-  options.progress?.planned(candidates.map(({ row }) => row.pluginId));
   const catalog = await initialRead(() => options.catalog.snapshot(), options.signal)
     .then((snapshot) => {
       if (snapshot.status !== 'fresh') throw new Error('Initial installation requires a current catalog');
@@ -215,10 +224,16 @@ async function prepareRemote(
     })
     .catch((error: unknown) => {
       options.signal?.throwIfAborted();
+      if (bundledIds.size) {
+        options.progress?.useBundledCatalog?.();
+        return undefined;
+      }
       for (const { row } of candidates) options.progress?.failed(row.pluginId, 'catalog-unavailable');
       throw error;
     });
 
+  if (!catalog) return;
+  options.progress?.planned(candidates.map(({ row }) => row.pluginId));
   const records = [];
   for (const { row, record } of candidates) {
     const entry = catalog.entries.find((candidate) => candidate.pluginId === row.pluginId);
@@ -393,6 +408,7 @@ async function prepareWithBundledDefaults(
         await options.replaceBundledLocalArchive(entry, inventory).catch((error: unknown) => {
           options.signal?.throwIfAborted();
           migrationFailed = true;
+          options.progress?.failed(entry.pluginId, 'install-failed');
           options.onFailure(entry.pluginId, error);
         });
       }
@@ -463,8 +479,13 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
   return {
     async activate() {
       const activationFailed = priority ? await activateInstalled(options, priority.plan) : false;
-      options.onPriorityBundledSettled?.((priority?.failed ?? false) || activationFailed ? 'failed' : 'ready');
-      if (deferredEntries.length) await prepareWithBundledDefaults(options, journal, deferredEntries, true);
+      const priorityFailed = priority?.failed || activationFailed;
+      options.onPriorityBundledSettled?.(priorityFailed ? 'failed' : 'ready');
+      const deferred = deferredEntries.length
+        ? await prepareWithBundledDefaults(options, journal, deferredEntries, true)
+        : undefined;
+      // A local repair reuses the journal and must not depend on the optional remote catalog.
+      if (priorityFailed || deferred?.failed || options.progress?.retryIds?.some((id) => bundledIds.has(id))) return;
       const remote = await prepareRemote(options, journal, bundledIds);
       if (remote) await activateInstalled(options, remote);
     },

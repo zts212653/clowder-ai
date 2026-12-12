@@ -724,6 +724,7 @@ it('uses declared transport, model and effort options and disables Fast when tha
       return Response.json({
         status: 'live',
         defaultModel: 'ready',
+        effortOptions: [{ value: 'high', label: 'High' }],
         models: [
           {
             value: 'ready',
@@ -745,6 +746,7 @@ it('uses declared transport, model and effort options and disables Fast when tha
   const current = await readQuickStartRoleModels(JSON.stringify({ slot: roleSlots[0], runtime, carrier: 'cli' }));
   expect(current.slot.form).toMatchObject({ carrier: 'cli', defaultModel: '', cliEffort: '' });
   expect(current.capabilities.defaultModelLabel).toBe('ready');
+  expect(current.capabilities.effortOptions).toEqual([{ value: 'high', label: 'High' }]);
   expect(current.capabilities.speed?.options.map(({ value }) => value)).toContain('fast');
   const switched = await readQuickStartRoleModels(
     JSON.stringify({

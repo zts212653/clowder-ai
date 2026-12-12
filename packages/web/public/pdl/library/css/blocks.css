@@ -90,7 +90,12 @@
   background: var(--bg-group);
 }
 [data-pop="nativeSetup"] [data-note="native-probe"] {
+  flex: none;
   padding: 4px 10px;
+  pointer-events: none;
+}
+[data-pop="nativeSetup"] [data-note="native-probe"] :is(button, a, input, select, [data-act]) {
+  pointer-events: auto;
 }
 [data-pop="nativeSetup"] [data-note="native-probe-status"] {
   gap: 4px;
@@ -104,6 +109,7 @@
   background: var(--bg-raised);
 }
 [data-pop="nativeSetup"] [data-note="native-role-list"] {
+  flex: none;
   display: grid;
   gap: 8px;
 }

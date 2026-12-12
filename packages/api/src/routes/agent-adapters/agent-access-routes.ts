@@ -429,13 +429,17 @@ export function registerAgentAccessRoutes(
     const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
     const carriers = 'carriers' in entry ? entry.carriers : undefined;
     const hasAcp = !carriers || carriers.includes('acp');
+    const detection = 'launchPlan' in entry ? entry.launchPlan?.find(({ action }) => action === 'detect')?.executable : undefined;
+    const command = detection?.source === 'path'
+      ? detection.command
+      : detection?.source === 'packageNode' ? detection.nativeInput?.command : undefined;
+    const missingCommand = status === 'not-installed' && command && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(command) ? command : undefined;
     const row: CandidateRow = {
       id: listed.ref,
       label: probe.row.label,
       clientId: client.success ? client.data : ('acp' as const),
       ...(carriers ? { memberCarriers: carriers } : {}),
-      // 'unavailable'/'not-installed' are observations, not probe failures: keep the
-      // candidate so the UI can say "not installed" rather than "detection failed".
+      // Only an explicit not-installed result is evidence that a client is absent.
       installed: status === 'ready' || status === 'login-required',
       models: [],
       ...metadata,
@@ -444,9 +448,15 @@ export function registerAgentAccessRoutes(
       ...(metadata.defaultCarrier === undefined && carriers?.[0] ? { defaultCarrier: carriers[0] } : {}),
       ...(metadata.supportedCarriers === undefined && carriers ? { supportedCarriers: carriers } : {}),
       ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
-      ...(status === 'login-required'
-        ? { readiness: { status: 'login_required' as const, checkedAt: Date.now() } }
-        : {}),
+      ...(missingCommand
+        ? {
+            setupTarget: 'inline' as const,
+            setupHint: missingCommand,
+            readiness: { status: 'not_installed' as const, checkedAt: Date.now() },
+          }
+        : status === 'login-required' || status === 'unavailable'
+          ? { readiness: { status: status === 'login-required' ? ('login_required' as const) : ('unknown' as const), checkedAt: Date.now() } }
+          : {}),
     };
     return {
       kind: 'candidate',

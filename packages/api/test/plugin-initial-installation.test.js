@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { HostInventoryControlPlane, MemoryPluginInventoryStore } from '../dist/domains/plugin/index.js';
 import { prepareInitialPluginInstallation } from '../dist/domains/plugin/manager/initial-plugin-installation.js';
+import { createInitialPluginSetup } from '../dist/domains/plugin/manager/initial-plugin-setup.js';
 import { manifest } from './plugin-official-package-installer.fixture.js';
 
 async function fixture() {
@@ -414,6 +415,95 @@ for (const legacyJournal of [false, true]) {
   });
 }
 
+async function runSetup(f) {
+  const setup = createInitialPluginSetup({
+    signal: new AbortController().signal,
+    retryDelays: [],
+    run: async (progress) => (await prepareInitialPluginInstallation({ ...f.options, progress })).activate(),
+    onFailure: (error) => f.errors.push(['setup', String(error)]),
+  });
+  setup.retry();
+  await setup.waitForActive();
+  return setup;
+}
+
+for (const [label, failure] of [
+  ['offline', new Error('offline')],
+  ['proxy 407', Object.assign(new TypeError('proxy authentication required'), { status: 407 })],
+  ['TLS certificate', new TypeError('fetch failed', { cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } })],
+  ['timeout', new DOMException('timed out', 'TimeoutError')],
+  ['stale catalog', null],
+]) {
+  test(`bundled startup completes with local catalog on ${label} and does not queue a retry`, async () => {
+    const f = await fixture();
+    f.options.bundledDefaults = [{ ...f.entries[0], distribution: 'bundled' }];
+    if (failure) f.options.loadSelection = async () => { throw failure; };
+    else f.options.catalog.snapshot = async () => ({ status: 'stale', entries: [], checkedAt: null });
+    const setup = await runSetup(f);
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(f.activated.map(([id]) => id), ['test.first']);
+    const state = setup.snapshot();
+    assert.equal(state.status, 'complete');
+    assert.equal(state.usingBundledCatalog, true);
+    assert.equal(state.pending, 0);
+    assert.deepEqual(state.failed, []);
+    assert.equal(setup.retry().status, 'complete');
+    // A subsequent offline start with receipts already on disk is also ready.
+    assert.equal((await runSetup(f)).snapshot().status, 'complete');
+    assert.deepEqual(f.installed, ['first']);
+  });
+}
+
+for (const stage of ['install', 'activation']) {
+  test(`retry runs only the failed bundled ${stage} without a catalog request`, async () => {
+    const f = await fixture();
+    f.options.bundledDefaults = f.entries.map((entry) => ({ ...entry, distribution: 'bundled' }));
+    f.options.priorityBundledIds = new Set(['test.first']);
+    let remoteReads = 0;
+    f.options.loadSelection = async () => {
+      remoteReads++;
+      throw new Error('offline');
+    };
+    const install = f.options.installer.installFromSnapshot;
+    const activate = f.options.activate;
+    let failing = true;
+    let failures = 0;
+    f.options.installer.installFromSnapshot = async (snapshot, id, release) => {
+      if (stage === 'install' && id === 'second' && failing) {
+        failures++;
+        throw new Error('unreadable archive');
+      }
+      return install(snapshot, id, release);
+    };
+    f.options.activate = async (id, instance) => {
+      if (stage === 'activation' && id === 'test.second' && failing) {
+        failures++;
+        throw new Error('startup failed');
+      }
+      return activate(id, instance);
+    };
+    const setup = await runSetup(f);
+    assert.equal(setup.snapshot().status, 'partial');
+    assert.deepEqual(setup.snapshot().failed, [{ pluginId: 'test.second', reason: stage + '-failed' }]);
+    assert.equal(failures, 1);
+    failing = false;
+    assert.equal(setup.retry().status, 'running');
+    await setup.waitForActive();
+    assert.equal(setup.snapshot().status, 'complete');
+    assert.equal(setup.snapshot().completed, 2);
+    assert.deepEqual(setup.snapshot().failed, []);
+    assert.equal(remoteReads, 0);
+    assert.deepEqual(f.installed, ['first', 'second']);
+    assert.deepEqual(f.activated.map(([id]) => id), ['test.first', 'test.second']);
+  });
+}
+
+test('a failed selection still blocks a remote-only setup', async () => {
+  const f = await fixture();
+  f.options.loadSelection = async () => { throw new Error('offline'); };
+  assert.equal((await runSetup(f)).snapshot().status, 'failed');
+});
+
 test('distribution defaults activate offline and an offline startup leaves remote selection retryable', async () => {
   const f = await fixture();
   const online = await f.options.catalog.snapshot();
@@ -423,7 +513,7 @@ test('distribution defaults activate offline and an offline startup leaves remot
     throw new Error('offline');
   };
   const ready = await prepareInitialPluginInstallation(f.options);
-  await assert.rejects(ready.activate(), /offline/);
+  await ready.activate();
   assert.deepEqual(f.installed, ['first']);
   assert.deepEqual(
     f.activated.map(([id]) => id),
@@ -631,7 +721,7 @@ test('settles priority bundled plugins before deferred bundled plugins and remot
 
   const prepared = await prepareInitialPluginInstallation(f.options);
   assert.equal(settledDuringActivate, null);
-  await assert.rejects(() => prepared.activate(), { message: 'offline GitHub' });
+  await prepared.activate();
   assert.equal(settledDuringActivate, 'ready');
   assert.deepEqual(events, [
     'install:test.priority-agent',
