@@ -5970,7 +5970,7 @@ async function initializeApi(
     memoryBootstrapService: expeditionBootstrapService,
     socketManager: socketManager ?? undefined,
   });
-  // The browser may join activation once before its first read. Each leg stays below the 30s GET budget.
+  // A cold install can span several status reads. Each wait stays below the 30s GET budget.
   const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
@@ -6533,6 +6533,7 @@ async function initializeApi(
     ownerUserId: privateUserId,
     readLibrary,
     memoryStatus: () => memoryProvider.state(),
+    initialMemoryPending: () => initialPluginSetup.isPluginPending(MEMORY_PLUGIN_ID),
     waitForMemory,
     searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
     recallProvider: memoryProvider,

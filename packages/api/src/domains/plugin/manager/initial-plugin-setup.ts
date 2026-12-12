@@ -107,6 +107,9 @@ export function createInitialPluginSetup(options: {
     async waitForActive() {
       await active;
     },
+    isPluginPending(pluginId: string) {
+      return pluginSettlements.has(pluginId);
+    },
     async waitForPlugin(pluginId: string, timeoutMs = 15_000) {
       const settlement = pluginSettlements.get(pluginId);
       if (settlement) await Promise.race([settlement.promise, delay(timeoutMs, undefined, { ref: false })]);

@@ -114,6 +114,40 @@ it('shares one activation check across initial memory reads and leaves later rea
   ]);
 });
 
+it('does not release owner reads after HTTP 200 while a cold memory install is still starting', async () => {
+  observeApiSessionOwner('slow-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  const paths = ['/api/memory/catalog', '/api/memory/recall?days=0', '/api/projects/index-state?projectPath=work'];
+  let checks = 0;
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === status && ++checks < 3) return Response.json({ state: 'starting', retryable: true });
+    return Response.json({ state: 'ready', retryable: false });
+  });
+  await Promise.all(paths.map((path) => request(path)));
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status, ...paths]);
+});
+
+it('leaves a disabled memory provider unavailable without retrying its status', async () => {
+  observeApiSessionOwner('disabled-memory-owner');
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(Response.json({ state: 'unavailable', retryable: false }))
+    .mockResolvedValueOnce(Response.json({ error: 'memory_unavailable' }, { status: 503 }));
+  await expect(request('/api/memory/catalog')).rejects.toMatchObject({ status: 503 });
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+});
+
+it('bounds a stalled activation and lets the next owner read check again', async () => {
+  observeApiSessionOwner('stalled-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  vi.mocked(apiFetch).mockImplementation(async () => Response.json({ state: 'starting', retryable: true }));
+  await expect(request('/api/memory/catalog')).rejects.toThrow('still starting');
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status]);
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ state: 'ready', retryable: false }));
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ collections: [] }));
+  await expect(request('/api/memory/catalog')).resolves.toEqual({ collections: [] });
+  expect(vi.mocked(apiFetch).mock.calls.slice(3).map(([path]) => path)).toEqual([status, '/api/memory/catalog']);
+});
+
 it('pulls recall once on entry and uses message increments without re-reading when history or a final reply arrives', async () => {
   vi.mocked(apiFetch).mockImplementation(async () =>
     Response.json({

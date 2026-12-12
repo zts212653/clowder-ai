@@ -1,9 +1,46 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { createInitialPluginSetup } from '../src/domains/plugin/manager/initial-plugin-setup.js';
 import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
 import { projectsBootstrapRoutes } from '../src/routes/projects-bootstrap.js';
+
+test('the initial status wait expiring before admission is retryable only while that install is pending', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const finish = Promise.withResolvers<void>();
+  const setup = createInitialPluginSetup({
+    signal: new AbortController().signal,
+    retryDelays: [],
+    async run(progress) {
+      progress.planned(['memory', 'other']);
+      await finish.promise;
+      progress.failed('memory', 'activation-failed');
+      progress.completed('other');
+    },
+    onFailure: (error) => assert.fail(String(error)),
+  });
+  app.addHook('onRequest', async (request) => {
+    request.sessionUserId = 'owner';
+  });
+  let state: 'ready' | 'unavailable' = 'unavailable';
+  await app.register(memoryPageReadRoutes, {
+    ownerUserId: 'owner',
+    memoryStatus: () => state,
+    waitForMemory: () => setup.waitForPlugin('memory', 1),
+    initialMemoryPending: () => setup.isPluginPending('memory'),
+  });
+  setup.retry();
+  const url = '/api/memory/status?wait=initial';
+  assert.deepEqual((await app.inject({ url })).json(), { state: 'starting', retryable: true });
+  state = 'ready';
+  assert.deepEqual((await app.inject({ url })).json(), { state: 'ready', retryable: false });
+  state = 'unavailable';
+  finish.resolve();
+  await setup.waitForActive();
+  assert.deepEqual((await app.inject({ url })).json(), { state: 'unavailable', retryable: false });
+});
 
 test('owner reads issued during memory activation reach the active provider on the first request', async (t) => {
   const app = Fastify();

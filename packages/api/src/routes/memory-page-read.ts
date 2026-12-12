@@ -25,6 +25,7 @@ export interface MemoryPageReadOptions {
   recallProvider?: Pick<MemoryPluginHost, 'attempt'>;
   /** Never guessed: routes report a retryable 503 only while a live plugin is activating. */
   memoryStatus?: () => MemoryProviderState;
+  initialMemoryPending?: () => boolean;
   waitForMemory?: () => Promise<void>;
   recallSources?: { threadStore: Parameters<typeof readMemoryRecallStats>[1] };
   readRecallStats?: RecallStatsReader;
@@ -74,6 +75,11 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     }
     const state = opts.memoryStatus?.() ?? 'unavailable';
     reply.header('Cache-Control', 'no-store');
+    // Before admission the provider has no binding. Only the installer's live plan
+    // can distinguish that window from a disabled, missing or failed plugin.
+    if (request.query.wait === 'initial' && state === 'unavailable' && opts.initialMemoryPending?.()) {
+      return { state: 'starting', retryable: true };
+    }
     return { state, retryable: state === 'starting' };
   });
 
