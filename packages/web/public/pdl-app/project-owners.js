@@ -27,7 +27,6 @@ function projectRecordId(value, path) {
   if ('domainId' in value) return value.domainId;
   if ('bundleKey' in value) return value.bundleKey;
   if ('disposition' in value) return value.disposition.signalId;
-  if ('daemonShortId' in value) return value.daemonShortId;
   if ('revisionId' in value) return value.revisionId;
   for (const key of [
     'navigationId',

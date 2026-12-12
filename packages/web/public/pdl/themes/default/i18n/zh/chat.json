@@ -1153,8 +1153,6 @@
       "groupChat": "群聊",
       "sub": "看所有消息",
       "items": "读取记录暂不可用",
-      "backgroundRunning": "后台会话 {0} 运行中",
-      "viewOperations": "在工作台 › 运维里查看",
       "allThreads": "全部对话",
       "sec": "{0} 处",
       "noSearchMatch": "没有找到“{0}”。换个说法，或切到“全部对话”。",

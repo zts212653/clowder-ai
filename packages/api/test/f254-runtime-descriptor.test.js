@@ -16,19 +16,6 @@ import { describe, it } from 'node:test';
 
 describe('RuntimeCapabilityDescriptor (AC-C1)', () => {
   describe('descriptorFromDriver', () => {
-    it('returns full capabilities for interactive_pty + anthropic', async () => {
-      const { descriptorFromDriver } = await import(
-        '../dist/domains/cats/services/freshness/RuntimeCapabilityDescriptor.js'
-      );
-      const d = descriptorFromDriver('anthropic', 'interactive_pty');
-      assert.equal(d.carrier, 'interactive');
-      assert.equal(d.driver, 'anthropic');
-      assert.equal(d.canReceiveHeldResponse, true);
-      assert.equal(d.canReceiveContentFreeNotice, true);
-      assert.equal(d.canAskHumanSync, true);
-      assert.equal(d.backgroundBashReliable, true);
-    });
-
     it('returns full capabilities for print_sdk + anthropic (headless -p)', async () => {
       const { descriptorFromDriver } = await import(
         '../dist/domains/cats/services/freshness/RuntimeCapabilityDescriptor.js'
@@ -39,17 +26,6 @@ describe('RuntimeCapabilityDescriptor (AC-C1)', () => {
       assert.equal(d.canReceiveHeldResponse, true);
       assert.equal(d.canReceiveContentFreeNotice, true);
       // headless -p has no human to ask
-      assert.equal(d.canAskHumanSync, false);
-    });
-
-    it('returns restricted capabilities for bg_daemon', async () => {
-      const { descriptorFromDriver } = await import(
-        '../dist/domains/cats/services/freshness/RuntimeCapabilityDescriptor.js'
-      );
-      const d = descriptorFromDriver('anthropic', 'bg_daemon');
-      assert.equal(d.carrier, 'bg-cron');
-      assert.equal(d.canReceiveHeldResponse, false);
-      assert.equal(d.canReceiveContentFreeNotice, false);
       assert.equal(d.canAskHumanSync, false);
     });
 
@@ -114,9 +90,7 @@ describe('RuntimeCapabilityDescriptor (AC-C1)', () => {
       const { carrierTierToCarrierName } = await import(
         '../dist/domains/cats/services/freshness/RuntimeCapabilityDescriptor.js'
       );
-      assert.equal(carrierTierToCarrierName('interactive_pty'), 'interactive');
       assert.equal(carrierTierToCarrierName('print_sdk'), 'headless-p');
-      assert.equal(carrierTierToCarrierName('bg_daemon'), 'bg-cron');
       assert.equal(carrierTierToCarrierName('api_key'), 'cloud');
     });
   });
@@ -225,11 +199,11 @@ describe('FreshnessInvocationStateStore carrierTier (AC-C2)', () => {
     await stateStore.incrementToolCallCount('inv-1');
 
     // Set carrier tier
-    await stateStore.setCarrierTier('inv-1', 'interactive_pty');
+    await stateStore.setCarrierTier('inv-1', 'print_sdk');
 
     // Read it back
     const after = await stateStore.get('inv-1');
-    assert.equal(after.carrierTier, 'interactive_pty');
+    assert.equal(after.carrierTier, 'print_sdk');
     assert.equal(after.toolCallCount, 1);
   });
 
@@ -266,12 +240,12 @@ describe('FreshnessInvocationStateStore carrierTier (AC-C2)', () => {
     await stateStore.incrementToolCallCount('inv-2');
 
     // First set
-    await stateStore.setCarrierTier('inv-2', 'bg_daemon');
+    await stateStore.setCarrierTier('inv-2', 'print_sdk');
     // Second set (should not overwrite)
-    await stateStore.setCarrierTier('inv-2', 'interactive_pty');
+    await stateStore.setCarrierTier('inv-2', 'api_key');
 
     const state = await stateStore.get('inv-2');
-    assert.equal(state.carrierTier, 'bg_daemon'); // First value preserved
+    assert.equal(state.carrierTier, 'print_sdk'); // First value preserved
   });
 
   it('get() returns undefined carrierTier when not set', async () => {

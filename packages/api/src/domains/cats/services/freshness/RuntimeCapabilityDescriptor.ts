@@ -1,7 +1,7 @@
 /**
  * F254 Phase C — RuntimeCapabilityDescriptor (AC-C1)
  *
- * Structures runtime modes (headless-p / interactive / bg-cron / cloud / connector)
+ * Structures runtime modes (headless-p / cloud / connector)
  * so Phase A/B gate behavior is parameterized by descriptor, not hardcoded.
  *
  * Descriptor is derived from (provider, carrierTier) — P4 single source of truth.
@@ -18,7 +18,7 @@
  */
 export interface RuntimeCapabilityDescriptor {
   /** Carrier mode: mapped from CarrierTier */
-  carrier: string; // 'headless-p' | 'interactive' | 'bg-cron' | 'cloud' | 'connector'
+  carrier: string; // 'headless-p' | 'cloud' | 'connector'
   /** Provider/driver: from cat-config.json */
   driver: string; // 'anthropic' | 'openai' | 'google' | etc.
 
@@ -50,20 +50,16 @@ export interface FreshnessDescriptorProviderConfig {
 
 /**
  * Map CarrierTier → spec carrier name.
- * Unknown values default to 'headless-p' (same as resolveTargetTier default in carrier factory).
+ * Unknown values default to 'headless-p'.
  */
 export function carrierTierToCarrierName(tier: string): string {
   switch (tier) {
-    case 'interactive_pty':
-      return 'interactive';
     case 'print_sdk':
       return 'headless-p';
-    case 'bg_daemon':
-      return 'bg-cron';
     case 'api_key':
       return 'cloud';
     default:
-      return 'headless-p'; // Same default as claude-carrier-factory.ts
+      return 'headless-p';
   }
 }
 
@@ -75,12 +71,6 @@ const ASYNC_CLOUD_PROVIDERS = new Set(['openai', 'openai-chatgpt-pro']);
 /** Providers whose name alone is enough to prove cloud-only transport. */
 const PROVIDER_ONLY_CLOUD_PROVIDERS = new Set(['openai-chatgpt-pro']);
 
-/**
- * Carriers that cannot meaningfully act on held responses or notices.
- * bg-cron jobs are fire-and-forget — holding their message doesn't help.
- */
-const RESTRICTED_CARRIERS = new Set(['bg-cron']);
-
 // --- Derivation function ---
 
 /**
@@ -91,30 +81,27 @@ const RESTRICTED_CARRIERS = new Set(['bg-cron']);
  * provider determines interaction model. Their intersection yields the descriptor.
  *
  * @param provider - Cat's provider from cat-config.json (e.g. 'anthropic', 'openai', 'google')
- * @param carrierTier - Active carrier tier (e.g. 'print_sdk', 'interactive_pty')
+ * @param carrierTier - Active carrier tier (e.g. 'print_sdk', 'api_key')
  */
 export function descriptorFromDriver(provider: string, carrierTier: string): RuntimeCapabilityDescriptor {
   const carrier = carrierTierToCarrierName(carrierTier);
 
-  // Carrier-level restrictions: bg-cron and certain cloud combos
-  const carrierRestricted = RESTRICTED_CARRIERS.has(carrier);
-
   // Provider-level restrictions: async cloud providers can't use interactive freshness
   const isAsyncCloud = carrier === 'cloud' && ASYNC_CLOUD_PROVIDERS.has(provider);
 
-  // Freshness capabilities: both carrier AND provider must support it
-  const canReceiveHeldResponse = !carrierRestricted && !isAsyncCloud;
-  const canReceiveContentFreeNotice = !carrierRestricted && !isAsyncCloud;
+  // Freshness capabilities: provider must support it on the active carrier
+  const canReceiveHeldResponse = !isAsyncCloud;
+  const canReceiveContentFreeNotice = !isAsyncCloud;
 
   return {
     carrier,
     driver: provider,
     canReceiveHeldResponse,
     canReceiveContentFreeNotice,
-    busyDeliveryMode: carrier === 'headless-p' ? 'gated' : carrier === 'interactive' ? 'gated' : 'direct',
-    canAskHumanSync: carrier === 'interactive',
+    busyDeliveryMode: carrier === 'headless-p' ? 'gated' : 'direct',
+    canAskHumanSync: false,
     backgroundBashReliable: carrier !== 'headless-p', // Known -p limitation
-    permissionMode: carrier === 'interactive' ? 'default' : 'none',
+    permissionMode: 'none',
   };
 }
 

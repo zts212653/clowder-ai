@@ -914,7 +914,7 @@ export async function* routeSerial(
       // (needsMcpInjection). F203 Phase C: the non-pack identity/家规/MCP docs
       // travel via the compression-immune native system role
       // (--system-prompt-file / -c) ONLY for providers that inject L0 natively
-      // (ClaudeAgentService -p, ClaudeBgCarrierService, CodexAgent). Other
+      // (Claude -p / SDK, Codex). Other
       // providers (Gemini, Antigravity, CatAgent, A2A, OpenCode, Kimi…)
       // have no native L0 channel, so they MUST still receive the full static
       // identity via the user-message systemPrompt prepend — otherwise they

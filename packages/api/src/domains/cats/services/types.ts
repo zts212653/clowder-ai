@@ -554,7 +554,7 @@ export interface AgentContextCapability {
 export type ProviderCarrier =
   | {
       readonly provider: 'claude';
-      readonly carrier: 'print_sdk' | 'agent_sdk' | 'bg_daemon' | 'interactive_pty' | 'api_key';
+      readonly carrier: 'print_sdk' | 'agent_sdk' | 'api_key';
     }
   | { readonly provider: 'codex'; readonly carrier: 'exec_json' | 'app_server' }
   | { readonly provider: 'gemini'; readonly carrier: 'gemini_cli' | 'antigravity_adapter' | 'agy_stream_json' }
@@ -1567,9 +1567,8 @@ export interface AgentService {
    * through it — bypassing the cliSessionId-based seal+create path that would
    * otherwise inflate one conversation into N sealed records.
    *
-   * Optional — defaults to false. Only ClaudeBgCarrierService returns true;
-   * every other provider (incl. `-p` ClaudeAgentService) keeps the stable
-   * cliSessionId path unchanged.
+   * Optional — defaults to false. Carriers with stable per-conversation
+   * cliSessionId keep the default path unchanged.
    */
   usesChainKeyResume?(): boolean;
 }

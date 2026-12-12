@@ -54,9 +54,6 @@
       "fails": "{0} failures",
       "pseudonymizationHelp": "Pseudonymizes telemetry IDs; required in production"
     },
-    "daemon": {
-      "sub": " · Created Oct 19 00:12 · Updated 01:50"
-    },
     "govern": {
       "skipped": "Skipped",
       "existingClaudeFile": "CLAUDE.md (already exists)",

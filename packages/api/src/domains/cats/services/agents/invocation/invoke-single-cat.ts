@@ -4469,17 +4469,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         let sessionRuntimeBindingAccepted = !deps.sessionChainStore;
         let acceptedBindingRecordId: string | undefined;
 
-        // F198 Phase C P1-1: register bg carrier daemon session for Hub observability.
-        // Only fires when the provider is claude-bg; msg.sessionId is the daemon shortId.
-        if (deps.agentPaneRegistry && msg.metadata?.provider === 'claude-bg') {
-          deps.agentPaneRegistry.registerBgCarrier({
-            invocationId,
-            catId,
-            daemonShortId: msg.sessionId,
-            threadId,
-          });
-        }
-
         // F24 + F198 Bug #3: ensure a SessionRecord exists for this session.
         if (isBgCarrier && bgChainKey && deps.sessionChainStore) {
           // bg: look up the conversation by its stable chainKey. ACTIVE record →
@@ -7110,8 +7099,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         deps.agentPaneRegistry.markDone(invocationId, 0);
       }
     }
-    // F198 Phase C P1-1: mark bg carrier done (always, on any terminal state)
-    deps.agentPaneRegistry?.markBgCarrierDone(invocationId);
 
     // F152: End invocation span + emit completion/error log through OTel
     // Three paths: (1) catch already handled, (2) yielded-error, (3) abort, (4) ok

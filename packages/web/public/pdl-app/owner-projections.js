@@ -580,7 +580,7 @@
       };
     return { raw: JSON.stringify(page.events, null, 2), rows: [] };
   }
-  var sections = ['quota', 'obs', 'daemon', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
+  var sections = ['quota', 'obs', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
 
   // pure:packages/web/src/components/shell/shell-copy.ts
   function deepFreeze(value) {
@@ -1376,21 +1376,6 @@
       const c = data.cats.find((c) => c.id === id);
       return { id, name: c ? c.nickname || c.displayName : id, handle: c ? c.mentionPatterns[0] : '' };
     };
-    if (source.daemon)
-      return {
-        cafeWsOps: {
-          ...common,
-          daemon: {
-            has: !!source.daemon.length,
-            rows: source.daemon.map((s) => ({
-              ...s,
-              id: s.daemonShortId,
-              attachCmd: 'claude attach ' + s.daemonShortId,
-            })),
-            diag: source.daemon.map((s) => ({ id: s.daemonShortId, detail: s.detail, state: s.state })),
-          },
-        },
-      };
     if (opsView === 'cmd')
       return {
         cafeWsOps: {

@@ -518,8 +518,8 @@ async function* routeParallelPrepared(
         conciergeSearchContextString && 'conciergeConfig' in catConciergeContext ? conciergeSearchContextString : '';
       // F203 Phase C: non-pack identity/家规/MCP docs travel via the
       // compression-immune native system role (--system-prompt-file / -c)
-      // ONLY for providers with native L0 injection (ClaudeAgentService -p,
-      // ClaudeBgCarrierService, CodexAgent). Non-native providers (Gemini,
+      // ONLY for providers with native L0 injection (Claude -p / SDK,
+      // Codex). Non-native providers (Gemini,
       // Antigravity, CatAgent, A2A, OpenCode, Kimi…) still need full
       // identity via user-message systemPrompt prepend, else they
       // lose identity/家规 entirely (云端 Codex P1-cloud-1, 2026-05-16).

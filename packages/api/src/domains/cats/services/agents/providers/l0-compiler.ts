@@ -5,8 +5,8 @@
  * The child receives private JSON on stdin and renders it without bootstrapping
  * registry or reloading profile/rules. Diagnostic CLI callers retain live mode.
  *
- * Single source of truth for that boundary — both ClaudeBgCarrierService
- * (`--system-prompt-file`) and CodexAgentService (`-c developer_instructions`)
+ * Single source of truth for that boundary — native-L0 carriers
+ * (e.g. Claude `--system-prompt-file` and Codex `-c developer_instructions`)
  * consume it.
  *
  * fail-closed by design: any failure throws. In the terminal Phase C state the

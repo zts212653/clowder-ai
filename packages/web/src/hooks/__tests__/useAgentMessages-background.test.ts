@@ -1213,7 +1213,7 @@ describe('background thread socket handling', () => {
         messageId: 'resp-1',
         origin: 'stream',
         content: 'Thinking...',
-        // deliberately NO metadata — mimics PTY transcriptEntriesToAgentMessages output
+        // deliberately NO metadata — simulates text events that omit metadata until invocation_usage arrives
         timestamp: now,
       });
 
@@ -1228,16 +1228,16 @@ describe('background thread socket handling', () => {
           catId: 'sonnet',
           usage: { inputTokens: 0, outputTokens: 1042, cacheReadTokens: 55932 },
           model: 'claude-sonnet-4-6',
-          provider: 'claude_interactive_pty',
+          provider: 'claude',
         }),
         timestamp: now + 10000,
       });
 
       const ts = useChatStore.getState().getThreadState('thread-bg');
       expect(ts.messages).toHaveLength(1);
-      // F230 footer-parity: model and provider must be present on the bubble
+      // Footer-parity: model and provider must be present on the bubble
       expect(ts.messages[0]?.metadata?.model).toBe('claude-sonnet-4-6');
-      expect(ts.messages[0]?.metadata?.provider).toBe('claude_interactive_pty');
+      expect(ts.messages[0]?.metadata?.provider).toBe('claude');
       // usage should also be present
       expect(ts.messages[0]?.metadata?.usage).toMatchObject({
         outputTokens: 1042,

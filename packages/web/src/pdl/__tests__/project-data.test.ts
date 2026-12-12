@@ -47,7 +47,7 @@ it('routes an unpresented API error envelope through the held boundary and never
 it('keeps the existing error/retry state for a real owner read and adds no duplicate toast', async () => {
   vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify({ error: 'owner unavailable' })));
   const ui = {
-    opsView: 'daemon',
+    opsView: 'brake',
     obsV: 'overview',
     toolCat: '',
     toolType: '',

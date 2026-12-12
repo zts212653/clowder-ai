@@ -22,7 +22,6 @@ export type AuthoritativeCompactionSupport =
       readonly status: 'unsupported';
       readonly reason:
         | 'typed_event_unroutable'
-        | 'carrier_event_delivery_unproven'
         | 'hook_authentication_unavailable'
         | 'hook_carrier_unavailable'
         | 'hook_invocation_attestation_unavailable';
@@ -103,13 +102,6 @@ export function resolveAuthoritativeCompactionSupport(input: {
     return capability.provider === 'openai' && capability.carrier === 'app_server'
       ? { status: 'supported', eventSource }
       : { status: 'unsupported', reason: 'typed_event_unroutable' };
-  }
-  if (
-    eventSource === 'claude_precompact_hook' &&
-    capability.provider === 'anthropic' &&
-    (capability.carrier === 'bg' || capability.carrier === 'interactive_pty')
-  ) {
-    return { status: 'unsupported', reason: 'carrier_event_delivery_unproven' };
   }
   return { status: 'unsupported', reason: 'typed_event_unroutable' };
 }

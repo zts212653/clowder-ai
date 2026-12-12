@@ -4,8 +4,8 @@
  * API build artefact cannot in-process import scripts/compile-system-prompt-l0.mjs
  * (the .mjs hardcodes `import('../packages/api/dist/...')`). The boundary is a
  * subprocess to the Phase B CLI. This helper is the single source for that
- * boundary; both ClaudeBgCarrierService (--system-prompt-file) and
- * CodexAgentService (-c developer_instructions) consume it.
+ * boundary; native-L0 carriers (Claude --system-prompt-file and
+ * Codex -c developer_instructions) consume it.
  */
 
 import assert from 'node:assert/strict';

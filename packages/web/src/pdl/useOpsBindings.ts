@@ -8,7 +8,6 @@ import type {
   GovernanceSelection,
 } from '@cat-cafe/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentSessionSnapshot } from '@/components/agent-session-types';
 import type { HandoffSummary, RawEvent } from '@/components/audit/session-event-types';
 import { discoverUnsynced, postGovernanceOperation } from '@/components/governance-operations';
 import type { AccountsResponse, ProfileItem } from '@/components/hub-accounts.types';
@@ -109,7 +108,6 @@ interface StepSummary {
   agent_loop_partial: boolean;
 }
 interface OpsRead {
-  daemon?: AgentSessionSnapshot[];
   quota?: QuotaResponse;
   profiles?: ProfileItem[];
   thread?: Thread;
@@ -209,8 +207,7 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
           if (generation !== epoch.current) return;
           if (page.nextCursor) cursors.current.pages[rtPage] = page.nextCursor.eventNo;
           value.runtime = { session, page };
-        } else if (opsView === 'daemon') value.daemon = await request<AgentSessionSnapshot[]>('/api/agent-sessions');
-        else if (opsView === 'rt')
+        } else if (opsView === 'rt')
           value.sessions = (
             await request<ExternalRuntimeSessionsListResponse>(
               '/api/external-runtime-sessions?runtime=antigravity-desktop&limit=100',
@@ -398,20 +395,9 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
     }
     if (
       name === 'refresh' &&
-      [
-        'ops',
-        'quota',
-        'usage',
-        'toolLog',
-        'obs',
-        'health',
-        'auth',
-        'daemon',
-        'runtime',
-        'gov',
-        'brake',
-        'rescue',
-      ].includes(args.k)
+      ['ops', 'quota', 'usage', 'toolLog', 'obs', 'health', 'auth', 'runtime', 'gov', 'brake', 'rescue'].includes(
+        args.k,
+      )
     ) {
       if (args.k === 'quota') {
         const warnings = await refreshAccountQuotaPools(

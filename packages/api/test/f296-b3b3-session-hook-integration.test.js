@@ -202,11 +202,11 @@ describe('F296 B3b-3: authenticated PreCompact → epoch → post-compact packet
     await app.close();
   });
 
-  test('an authenticated hook on an unproven Claude carrier is explicit unsupported', async () => {
+  test('an authenticated hook on an unsupported Claude carrier is explicit unsupported', async () => {
     const sessionChainStore = new SessionChainStore();
     const record = sessionChainStore.create({
       ...SCOPE,
-      cliSessionId: 'claude-bg-runtime',
+      cliSessionId: 'claude-api-key-runtime',
       compressionCount: 0,
     });
     sessionChainStore.applyPolicySnapshot(record.id, {
@@ -217,7 +217,7 @@ describe('F296 B3b-3: authenticated PreCompact → epoch → post-compact packet
         safetyMargin: 4_000,
       },
       source: 'runtime_override',
-      revision: 'policy:bg',
+      revision: 'policy:api_key',
       changedAt: 0,
       execution: { status: 'active', missingCapabilities: [] },
     });
@@ -227,7 +227,7 @@ describe('F296 B3b-3: authenticated PreCompact → epoch → post-compact packet
       sessionSealer: new SessionSealer(sessionChainStore),
       transcriptReader: { readDigest: async () => null, readEvents: async () => ({ events: [], hasMore: false }) },
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
-      resolveContextCapability: () => ({ ...printCapability(), carrier: 'bg' }),
+      resolveContextCapability: () => ({ ...printCapability(), carrier: 'api_key' }),
       callbackRegistry: callbackRegistry(),
     });
     await app.ready();
@@ -236,12 +236,12 @@ describe('F296 B3b-3: authenticated PreCompact → epoch → post-compact packet
       method: 'POST',
       url: '/api/sessions/seal',
       headers: authHeaders(),
-      payload: { cliSessionId: 'claude-bg-runtime', reason: 'claude-code-compact-auto' },
+      payload: { cliSessionId: 'claude-api-key-runtime', reason: 'claude-code-compact-auto' },
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json().contextEpoch, {
       status: 'unsupported',
-      reason: 'carrier_event_delivery_unproven',
+      reason: 'typed_event_unroutable',
     });
     await app.close();
   });

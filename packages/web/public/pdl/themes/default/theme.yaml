@@ -12882,74 +12882,6 @@ pdl:
               optional: true
         - type: head
           variant: detail
-          when: $.daemon
-          actions:
-            - type: button
-              iconOnly: true
-              icon: refresh
-              label: t:common.refresh
-              act: refresh
-              args:
-                k: daemon
-        - type: list
-          when: $.daemon.has
-          from: $.daemon.rows
-          row: ops.daemon
-        - type: toolbar
-          when: $.daemon.has
-          items:
-            - type: copy
-              value: $.daemon.attachCmd
-              label: t:wsOps.copyAttach
-              mono: true
-        - type: disclosure
-          when: $.daemon.has
-          key: daemon-diag
-          title: t:wsOps.diagnose
-          blocks:
-            - type: kv
-              from: $.daemon.diag
-              item:
-                k:
-                  of: "@field"
-                  map:
-                    pid: t:workbench.daemonField.pid
-                    heartbeat: t:workbench.daemonField.heartbeat
-                    log: t:log.level.log
-                    _: "@field"
-                v:
-                  - text:
-                      t: workbench.pid
-                      args:
-                        - "@pid"
-                    mono: true
-                    when:
-                      of: "@field"
-                      map:
-                        pid: true
-                        _: false
-                  - text:
-                      of: "@at"
-                      fmt: ago
-                    when:
-                      of: "@field"
-                      map:
-                        heartbeat: true
-                        _: false
-                  - text: "@path"
-                    mono: true
-                    when:
-                      of: "@field"
-                      map:
-                        log: true
-                        _: false
-        - type: empty
-          when:
-            - $.daemon
-            - "!$.daemon.has"
-          text: t:workbench.daemon.emptyText
-        - type: head
-          variant: detail
           when: $.rt.d
           title:
             parts:
@@ -16489,30 +16421,6 @@ pdl:
                               v: "@id"
                             when:
                               of: $.kind
-                              map:
-                                people: true
-                                _: false
-                        - sep: 1
-                          when:
-                            - $.daemon
-                            - of: $.kind
-                              map:
-                                people: true
-                                _: false
-                        - lead:
-                            icon: pulse
-                          title:
-                            t: composerPop.options.backgroundRunning
-                            args:
-                              - $.daemon
-                          sub: t:composerPop.options.viewOperations
-                          act: wsTool
-                          args:
-                            k: ops
-                            view: daemon
-                          when:
-                            - $.daemon
-                            - of: $.kind
                               map:
                                 people: true
                                 _: false
@@ -33160,25 +33068,6 @@ pdl:
                 mono: true
                 when: "!@tone"
             sep: ""
-        - control: []
-    ops.daemon:
-      layout: two
-      title:
-        - text: "@id"
-          mono: true
-      sub:
-        parts:
-          - "cwd "
-          - text: "@cwd"
-            mono: true
-          - t:workbench.daemon.sub
-        sep: ""
-      cols:
-        - w: auto
-          control:
-            type: status
-            tone: info
-            text: t:common.status.running
         - control: []
     ops.runtimeEvent:
       layout: two
