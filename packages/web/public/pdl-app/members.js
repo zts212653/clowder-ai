@@ -2771,16 +2771,23 @@ function bindMembers() {
     });
     render(true);
     try {
-      // The API serializes catalog writes. Submit each idempotent role without waiting on a
-      // previous HTTP response and keep every successful receipt when a sibling needs retry.
-      const results = await Promise.allSettled(
+      // Complete slow client preparation before any successful write can prompt a reload.
+      const prepared = await Promise.allSettled(
         targets.map(async (row) => {
           const input = JSON.stringify(row.slot);
           if (row.prepared?.input !== input) {
             const form = await act('nativePrepare', { value: input });
             row.prepared = { input, value: JSON.stringify({ ...row.slot, form }) };
           }
-          row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: row.prepared.value });
+          return row.prepared.value;
+        }),
+      );
+      // Submit all prepared roles together and keep successful receipts independent of sibling failures.
+      const results = await Promise.allSettled(
+        prepared.map(async (result, index) => {
+          if (result.status === 'rejected') throw result.reason;
+          const row = targets[index];
+          row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: result.value });
           setup.createdProgress.done += 1;
           row.creating = false;
           render(true);

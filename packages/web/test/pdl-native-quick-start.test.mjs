@@ -131,7 +131,11 @@ function setup() {
             singleClientReuseMode: !scenario.extraRuntimes.length,
           };
         }
-        if (action === 'nativePrepare') return JSON.parse(args.value).form;
+        if (action === 'nativePrepare') {
+          const { id, form } = JSON.parse(args.value);
+          if (id === 'architect' && scenario.slowPreparation) await scenario.slowPreparation;
+          return form;
+        }
         if (action === 'nativeCreate') {
           const { id } = JSON.parse(args.value);
           if (scenario.firstResponse && id === 'architect') await scenario.firstResponse;
@@ -379,6 +383,40 @@ test('allows another client or manual model input when a required model is missi
   assert.equal(row.runtimeDisabled, false);
   assert.equal(row.modelDisabled, false);
   assert.equal(VM.nativeSetup().createDisabled, true);
+});
+
+test('a slow DSH preparation finishes before the first create receipt can be interrupted by reload', async () => {
+  const { A, VM, scenario, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const slow = Promise.withResolvers();
+  scenario.slowPreparation = slow.promise;
+  const creating = A.nativeCreate();
+  await new Promise(setImmediate);
+  assert.equal(calls.filter(({ action }) => action === 'nativePrepare').length, 3);
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 0);
+  assert.equal(VM.nativeSetup().creating, true);
+  slow.resolve();
+  await creating;
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 3);
+  assert.equal(calls.filter(({ action }) => action === 'qsEnter').length, 1);
+});
+
+test('a failed preparation leaves other members saved and only prepares and creates the failed row on retry', async () => {
+  const { A, VM, scenario, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const slow = Promise.withResolvers();
+  scenario.slowPreparation = slow.promise;
+  const creating = A.nativeCreate();
+  slow.reject(new Error('DSH setup failed'));
+  await creating;
+  const ids = (action) => calls.filter((call) => call.action === action).map((call) => JSON.parse(call.args.value).id);
+  assert.deepEqual(ids('nativeCreate'), ['reviewer', 'creative']);
+  assert.equal(VM.nativeSetup().submitError, 'DSH setup failed');
+  assert.equal(VM.nativeSetup().createDisabled, false);
+  scenario.slowPreparation = null;
+  await A.nativeCreate();
+  assert.deepEqual(ids('nativePrepare'), ['architect', 'reviewer', 'creative', 'architect']);
+  assert.deepEqual(ids('nativeCreate'), ['reviewer', 'creative', 'architect']);
 });
 
 test('a delayed first response does not block the other selected member writes', async () => {

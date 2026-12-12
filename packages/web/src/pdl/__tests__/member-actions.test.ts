@@ -445,6 +445,36 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(refreshCatsNow).toHaveBeenCalledOnce();
 });
 
+it('shares only the in-flight adapter directory within one team submission and rechecks on retry', async () => {
+  const create = (role: string, journeyId: string) =>
+    createNativeMember(
+      {
+        creationRequestKey: role,
+        form: {
+          ...initialState(),
+          name: role,
+          displayName: role,
+          mentionPatterns: '@' + role,
+          clientId: 'acp',
+          carrier: 'acp',
+          acpCommand: 'plugin-agent',
+          acpAgentProvider: 'plugin:fixture.runner/' + role,
+        },
+      },
+      journeyId,
+    );
+  const directories = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/agent-providers');
+  await Promise.all([create('one', 'team'), create('two', 'team'), create('other', 'another-team')]);
+  expect(directories()).toHaveLength(2);
+  expect(writes.map(({ body }) => body.agentProvider).sort()).toEqual([
+    'plugin:fixture.runner/one',
+    'plugin:fixture.runner/other',
+    'plugin:fixture.runner/two',
+  ]);
+  await create('one', 'team');
+  expect(directories()).toHaveLength(3);
+});
+
 it('renders ready candidates and role slots when three other probes time out', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const runtimes = Array.from({ length: 7 }, (_, index) => ({

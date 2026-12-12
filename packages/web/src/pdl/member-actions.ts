@@ -490,9 +490,19 @@ export function prepareNativePartner(partner: NativePartner) {
   return prepareNativeMember(partner.form, undefined, partner.runtime);
 }
 
-async function readMemberAdapter(ref?: string | null) {
+const pendingTeamDirectories = new Map<string, Promise<AgentClientDirectory>>();
+
+async function readMemberAdapter(ref?: string | null, journeyId?: string) {
   if (!ref) return undefined;
-  const { libraries } = await request<AgentClientDirectory>('/api/agent-providers');
+  let directory = journeyId ? pendingTeamDirectories.get(journeyId) : undefined;
+  if (!directory) {
+    directory = request<AgentClientDirectory>('/api/agent-providers');
+    if (journeyId) {
+      directory = directory.finally(() => pendingTeamDirectories.delete(journeyId));
+      pendingTeamDirectories.set(journeyId, directory);
+    }
+  }
+  const { libraries } = await directory;
   return libraries.flatMap((library) => library.clients).find((client) => client.ref === ref && client.available);
 }
 
@@ -501,7 +511,7 @@ export async function createNativeMember(
   journeyId: string,
 ) {
   const form = partner.form;
-  const adapter = await readMemberAdapter(form.acpAgentProvider);
+  const adapter = await readMemberAdapter(form.acpAgentProvider, journeyId);
   const payload = buildNativeCreationPayload(form, { adapter });
   if (partner.serviceTier) payload.cli = { ...(payload.cli as object | undefined), serviceTier: partner.serviceTier };
   const receipt = await request<{ cat: CatData }>(

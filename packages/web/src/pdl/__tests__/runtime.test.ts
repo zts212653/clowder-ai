@@ -9639,6 +9639,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(effort.value).toBe('');
     expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
+    expect(account().disabled).toBe(false);
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
@@ -9685,6 +9686,8 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(model().value).toBe('my/custom-model');
     expect(account().value).toBe('saved');
     expect(w.document.querySelector('button[data-for="native-architect-account"]').disabled).toBe(true);
+    expect(account().disabled).toBe(true);
+    expect(w.eval('val("native-architect-account")')).toBe('saved');
 
     w.eval('A.comboPick({for:"native-architect-model",v:""})');
     await w.__settled();
