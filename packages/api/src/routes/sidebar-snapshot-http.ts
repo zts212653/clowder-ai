@@ -66,6 +66,7 @@ function traceSidebarSnapshotStage(
     responseStatus?: 200 | 304;
     responseBytes?: number;
     serializedBytes?: number;
+    reused?: 'cache' | 'coalesced';
     phases?: ReturnType<typeof createSidebarCompositionTimer>['phases'];
     // Wall-time children of phases.unreadReadMs.
     unreadReadStages?: Partial<Record<UnreadReadStage, number>>;
@@ -83,12 +84,92 @@ function traceSidebarSnapshotStage(
   );
 }
 
+export interface PreparedSidebarSnapshot {
+  readonly serialized: string;
+  readonly serializedBytes: number;
+  readonly etag: string;
+  readonly compositionDurationMs: number;
+  readonly serializeDurationMs: number;
+  readonly phases?: ReturnType<typeof createSidebarCompositionTimer>['phases'];
+  readonly unreadReadStages?: Partial<Record<UnreadReadStage, number>>;
+}
+
+/**
+ * Serialize a canonical sidebar payload once and compute its opaque validator.
+ */
+export function serializeCanonicalSidebarSnapshot(
+  payload: unknown,
+  compositionStartedAt: number,
+  timing?: ReturnType<typeof createSidebarCompositionTimer>,
+): PreparedSidebarSnapshot {
+  const compositionElapsedMs = performance.now() - compositionStartedAt;
+  const compositionDurationMs = Math.round(compositionElapsedMs * 1_000) / 1_000;
+  const serializeStartedAt = performance.now();
+  const serialized = JSON.stringify(payload);
+  const serializeDurationMs = elapsedMs(serializeStartedAt);
+  const serializedBytes = Buffer.byteLength(serialized);
+  const etag = opaqueEtag(serialized);
+  return {
+    serialized,
+    serializedBytes,
+    etag,
+    compositionDurationMs,
+    serializeDurationMs,
+    ...(timing && { phases: timing.phases }),
+    unreadReadStages: compositionElapsedMs >= SLOW_SIDEBAR_COMPOSITION_MS ? timing?.unreadReadStages : undefined,
+  };
+}
+
+/**
+ * Send an already-serialized canonical sidebar snapshot without re-running
+ * JSON serialization or ETag hashing on cache hits or coalesced followers.
+ */
+export function sendPreparedSidebarSnapshot(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  prepared: PreparedSidebarSnapshot,
+  requestStartedAt?: number,
+  options?: { reused?: 'cache' | 'coalesced' },
+): FastifyReply {
+  const reused = options?.reused;
+  const compositionDurationMs =
+    reused && requestStartedAt !== undefined ? elapsedMs(requestStartedAt) : prepared.compositionDurationMs;
+  const serializeDurationMs = reused ? 0 : prepared.serializeDurationMs;
+
+  traceSidebarSnapshotStage(request, 'composition', {
+    durationMs: compositionDurationMs,
+    ...(reused ? { reused } : {}),
+    ...(!reused && prepared.phases ? { phases: prepared.phases } : {}),
+    unreadReadStages: reused ? undefined : prepared.unreadReadStages,
+  });
+  traceSidebarSnapshotStage(request, 'serialize', {
+    durationMs: serializeDurationMs,
+    serializedBytes: prepared.serializedBytes,
+    ...(reused ? { reused } : {}),
+  });
+
+  const notModified = ifNoneMatchIncludes(request.headers['if-none-match'], prepared.etag);
+  const responseStatus = notModified ? 304 : 200;
+  traceSidebarSnapshotStage(request, 'response', {
+    responseStatus,
+    responseBytes: notModified ? 0 : prepared.serializedBytes,
+    serializedBytes: prepared.serializedBytes,
+    ...(reused ? { reused } : {}),
+  });
+
+  reply.header('etag', prepared.etag);
+  reply.header('cache-control', 'private, no-cache');
+  reply.header(
+    'server-timing',
+    `sidebar-compose;dur=${compositionDurationMs}, sidebar-serialize;dur=${serializeDurationMs}`,
+  );
+  if (notModified) return reply.code(304).send();
+  return reply.type('application/json; charset=utf-8').send(prepared.serialized);
+}
+
 /**
  * Serialize the complete canonical representation once, then use those exact
  * bytes for both the response body and its conditional validator.
- *
- * This deliberately does not cache composition: a 304 saves transfer and
- * client churn while every request still observes current owner truth.
  */
 export function sendCanonicalSidebarSnapshot(
   request: FastifyRequest,
@@ -97,35 +178,6 @@ export function sendCanonicalSidebarSnapshot(
   compositionStartedAt: number,
   timing?: ReturnType<typeof createSidebarCompositionTimer>,
 ): FastifyReply {
-  const compositionElapsedMs = performance.now() - compositionStartedAt;
-  const compositionDurationMs = Math.round(compositionElapsedMs * 1_000) / 1_000;
-  traceSidebarSnapshotStage(request, 'composition', {
-    durationMs: compositionDurationMs,
-    ...(timing && { phases: timing.phases }),
-    unreadReadStages: compositionElapsedMs >= SLOW_SIDEBAR_COMPOSITION_MS ? timing?.unreadReadStages : undefined,
-  });
-
-  const serializeStartedAt = performance.now();
-  const serialized = JSON.stringify(payload);
-  const serializeDurationMs = elapsedMs(serializeStartedAt);
-  const serializedBytes = Buffer.byteLength(serialized);
-  const etag = opaqueEtag(serialized);
-  traceSidebarSnapshotStage(request, 'serialize', { durationMs: serializeDurationMs, serializedBytes });
-
-  const notModified = ifNoneMatchIncludes(request.headers['if-none-match'], etag);
-  const responseStatus = notModified ? 304 : 200;
-  traceSidebarSnapshotStage(request, 'response', {
-    responseStatus,
-    responseBytes: notModified ? 0 : serializedBytes,
-    serializedBytes,
-  });
-
-  reply.header('etag', etag);
-  reply.header('cache-control', 'private, no-cache');
-  reply.header(
-    'server-timing',
-    `sidebar-compose;dur=${compositionDurationMs}, sidebar-serialize;dur=${serializeDurationMs}`,
-  );
-  if (notModified) return reply.code(304).send();
-  return reply.type('application/json; charset=utf-8').send(serialized);
+  const prepared = serializeCanonicalSidebarSnapshot(payload, compositionStartedAt, timing);
+  return sendPreparedSidebarSnapshot(request, reply, prepared, compositionStartedAt);
 }

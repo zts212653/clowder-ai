@@ -470,6 +470,10 @@ import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
+import {
+  createSidebarSnapshotGenerationTracker,
+  hasUnmonitoredSidebarExecutions,
+} from './routes/sidebar/sidebar-snapshot-cache.js';
 import { terminalRoutes } from './routes/terminal.js';
 import { threadExportRoutes } from './routes/thread-export.js';
 import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
@@ -702,8 +706,10 @@ async function initializeApi(
   app.get('/ready', readyHandler);
   app.get('/api/ready', readyHandler);
 
+  const sidebarGeneration = createSidebarSnapshotGenerationTracker();
+
   // Create invocation tracker for cancellation support
-  const invocationTracker = new InvocationTracker();
+  const invocationTracker = sidebarGeneration.observePresence(new InvocationTracker());
   let router!: AgentRouter;
   let watcherSupervisor: import('./domains/concierge/watcher/WatcherSupervisor.js').WatcherSupervisor | undefined;
   let watcherReceipts:
@@ -891,7 +897,7 @@ async function initializeApi(
   if (!Number.isSafeInteger(configuredTombstoneGcTtlMs) || configuredTombstoneGcTtlMs <= 0) {
     throw new Error('CAT_CAFE_AUTH_TOMBSTONE_GC_TTL_MS must be a positive safe integer');
   }
-  const canonicalTurnExecutionStore = createTurnExecutionStore(redis);
+  const canonicalTurnExecutionStore = sidebarGeneration.observePresence(createTurnExecutionStore(redis));
   const onCallbackAuthLifecycleSignal = (signal: CallbackAuthLifecycleSignal): void => {
     app.log.warn({ callbackAuthLifecycle: signal }, '[api] Callback auth lifecycle divergence detected');
   };
@@ -984,30 +990,32 @@ async function initializeApi(
       );
     },
   });
-  const rawMessageStore = createMessageStore(redis, {
-    readDiagnostics: messageReadDiagnostics,
-    onAppend: (msg) => {
-      appendListener?.(msg);
-      const worksChanged = hasRecentWorkPublication(msg);
-      if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
-        if (worksChanged) invalidateWorkspaceLinkArtifactCache();
-        invalidateRecentWorksViewCache(msg.userId);
-      }
-      if (
-        rawMessageStore instanceof RedisMessageStore &&
-        (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
-      )
-        rawMessageStore.rememberRecentWorkCandidate(msg);
-      if (userMentionEvent(msg) || worksChanged)
-        socketManager?.emitToUser(msg.userId, 'entrusted_work_projection_invalidated', {
-          ownerUserId: msg.userId,
-          ...(worksChanged ? { reason: 'works_changed' } : {}),
-        });
-      // PR-3a: a standalone message may otherwise reach its owner only through the thread room.
-      void ownerRoom.messageAppended(msg);
-      custodyOpportunityObservation?.notifySourceChanged(msg);
-    },
-  });
+  const rawMessageStore = sidebarGeneration.observeUnread(
+    createMessageStore(redis, {
+      readDiagnostics: messageReadDiagnostics,
+      onAppend: (msg) => {
+        appendListener?.(msg);
+        const worksChanged = hasRecentWorkPublication(msg);
+        if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
+          if (worksChanged) invalidateWorkspaceLinkArtifactCache();
+          invalidateRecentWorksViewCache(msg.userId);
+        }
+        if (
+          rawMessageStore instanceof RedisMessageStore &&
+          (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
+        )
+          rawMessageStore.rememberRecentWorkCandidate(msg);
+        if (userMentionEvent(msg) || worksChanged)
+          socketManager?.emitToUser(msg.userId, 'entrusted_work_projection_invalidated', {
+            ownerUserId: msg.userId,
+            ...(worksChanged ? { reason: 'works_changed' } : {}),
+          });
+        // PR-3a: a standalone message may otherwise reach its owner only through the thread room.
+        void ownerRoom.messageAppended(msg);
+        custodyOpportunityObservation?.notifySourceChanged(msg);
+      },
+    }),
+  );
   const messagingStores = createMessagingStores(redis);
   const subscriptionDrainScheduler = new SubscriptionDrainScheduler((error, threadId) => {
     app.log.error({ error, threadId }, '[messaging] subscriber delivery drain failed');
@@ -1109,14 +1117,14 @@ async function initializeApi(
     },
   });
   await invocationQueue.hydrateFromLedger(messageStore);
-  const invocationRecordStore = createInvocationRecordStore(redis);
+  const invocationRecordStore = sidebarGeneration.observePresence(createInvocationRecordStore(redis));
   const sessionStore = redis ? new SessionStore(redis) : undefined;
   // #1200 P2-3: wire cursor canonicalizer for v1→v2 async resolution
   const cursorCanonicalizer = messageStore.canonicalizeCursor
     ? (msgId: string, threadId: string) => Promise.resolve(messageStore.canonicalizeCursor!(msgId, threadId))
     : undefined;
   const deliveryCursorStore = new DeliveryCursorStore(sessionStore, cursorCanonicalizer);
-  const threadStore = createThreadStore(redis);
+  const threadStore = sidebarGeneration.observeThreads(createThreadStore(redis));
   ownerRoomThreads = threadStore;
   const proposalStore = createProposalStore(redis);
   const handoffProposalStore = createSessionHandoffProposalStore(redis);
@@ -1302,7 +1310,8 @@ async function initializeApi(
   const summaryStore = createSummaryStore(redis);
   const taskProgressStore = createTaskProgressStore(redis);
   const draftStore = createDraftStore(redis);
-  const readStateStore = createReadStateStore(redis);
+  const rawReadStateStore = createReadStateStore(redis);
+  const readStateStore = rawReadStateStore ? sidebarGeneration.observeUnread(rawReadStateStore) : undefined;
   const { ExecutionDigestStore } = await import('./domains/projects/execution-digest-store.js');
   const executionDigestStore = new ExecutionDigestStore();
 
@@ -1749,7 +1758,7 @@ async function initializeApi(
   // ── F139 Phase 3A: Dynamic task store + template registry ──
   const { DynamicTaskStore } = await import('./infrastructure/scheduler/DynamicTaskStore.js');
   const { templateRegistry } = await import('./infrastructure/scheduler/templates/registry.js');
-  const dynamicTaskStore = new DynamicTaskStore(schedulerDb);
+  const dynamicTaskStore = sidebarGeneration.observePresence(new DynamicTaskStore(schedulerDb));
   const { ScheduleMutationProposalStore } = await import('./infrastructure/scheduler/ScheduleMutationProposalStore.js');
   const scheduleMutationProposalStore = new ScheduleMutationProposalStore(schedulerDb);
   const approvalIngress = new ApprovalIngress({ messageStore, socketManager });
@@ -3316,11 +3325,14 @@ async function initializeApi(
   // Shared service lets threadsRoutes resolve the owner's canonical concierge carrier.
   // (threadStore.list cannot return concierge threads — they use createdBy='concierge-system').
   const { ConciergeThreadService } = await import('./domains/concierge/ConciergeThreadService.js');
-  const conciergeThreadServiceShared = new ConciergeThreadService({
-    threadStore,
-    redis: redis ?? undefined,
-    companionSettings,
-  });
+  const conciergeThreadServiceShared = sidebarGeneration.observeThreads(
+    new ConciergeThreadService({
+      threadStore,
+      redis: redis ?? undefined,
+      companionSettings,
+    }),
+    { extraMutators: new Set(['getOrCreate']) },
+  );
   // F229 PR-A3b: relay + confirmation stores
   const { RedisConciergeRelayStore, MemoryConciergeRelayStore } = await import(
     './domains/concierge/ConciergeRelayStore.js'
@@ -4016,12 +4028,18 @@ async function initializeApi(
     },
   });
 
+  const sidebarArchiveAvailable = async (userId: string) =>
+    userId === privateUserId &&
+    Boolean(threadStorageLifecycle) &&
+    (await storageGovernanceEnabled('conversation-lifecycle'));
+
   await app.register(threadsRoutes, {
     threadStore,
-    archiveAvailable: async (userId) =>
-      userId === privateUserId &&
-      Boolean(threadStorageLifecycle) &&
-      (await storageGovernanceEnabled('conversation-lifecycle')),
+    archiveAvailable: sidebarArchiveAvailable,
+    sidebarSnapshotGeneration: sidebarGeneration.createSource({
+      archiveAvailable: sidebarArchiveAvailable,
+      hasUnmonitoredActiveExecutions: () => hasUnmonitoredSidebarExecutions(),
+    }),
     ...(threadStorageLifecycle ? { threadStorageLifecycle, threadStorageLifecycleOwner: privateUserId } : {}),
     presenceSource: sidebarPresenceSource,
     messageStore,

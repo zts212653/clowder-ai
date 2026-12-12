@@ -89,12 +89,18 @@ import {
 import { createRequestStageTracker, trackStage } from '../utils/request-stage-progress.js';
 import { getMultiMentionOrchestrator } from './callback-multi-mention-routes.js';
 import { invalidateRecentWorksViewCache, readRecentWorksView, recentWorkReadGeneration } from './recent-works-view.js';
+import { SidebarSnapshotCoordinator, type SidebarSnapshotGenerationSource } from './sidebar/sidebar-snapshot-cache.js';
 import {
   composeSidebarPresence,
   type SidebarPresence,
   type SidebarPresenceSource,
 } from './sidebar-presence-projection.js';
-import { createSidebarCompositionTimer, sendCanonicalSidebarSnapshot } from './sidebar-snapshot-http.js';
+import {
+  createSidebarCompositionTimer,
+  sendCanonicalSidebarSnapshot,
+  sendPreparedSidebarSnapshot,
+  serializeCanonicalSidebarSnapshot,
+} from './sidebar-snapshot-http.js';
 import { createThreadProjectPathResolver, mapThreadList } from './thread-list-project-migration.js';
 
 import { workspaceDirectHuman } from './workspace-direct-human.js';
@@ -543,6 +549,12 @@ export interface ThreadsRoutesOptions {
    * threadKind='concierge' filter keeps only the owner's canonical carrier in the default list.
    */
   conciergeThreadService?: import('../domains/concierge/ConciergeThreadService.js').ConciergeThreadService;
+  /**
+   * Optional authoritative source-generation validator for canonical sidebar
+   * snapshots. When provided, matching owner/scope reads at the same generation
+   * coalesce in-flight builds and reuse pre-serialized bytes/ETag before 304.
+   */
+  sidebarSnapshotGeneration?: SidebarSnapshotGenerationSource;
 }
 
 async function projectGlobalArtifactWorkLineage(
@@ -947,6 +959,7 @@ export function recordThreadSoftDelete(
 
 export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (app, opts) => {
   const { threadStore, messageStore, taskProgressStore, taskStore } = opts;
+  const sidebarSnapshotCoordinator = new SidebarSnapshotCoordinator();
 
   // POST /api/threads - 创建对话
   app.post('/api/threads', async (request, reply) => {
@@ -1119,15 +1132,187 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         if (!reply.raw.writableEnded) sidebarRead.abort();
       });
     }
-    const sidebarReadOptions = sidebarSignal ? { signal: sidebarSignal } : undefined;
-    const readUntilDisconnect = async <T>(stage: string, read: () => T | Promise<T>) => {
+    const readUntilAbort = async <T>(
+      stage: string,
+      read: () => T | Promise<T>,
+      signal: AbortSignal | undefined,
+      stages = sidebarStages,
+    ) => {
       try {
-        return await trackStage(sidebarStages, stage, read);
+        return await trackStage(stages, stage, read);
       } catch (error) {
-        if (sidebarSignal?.aborted && error === sidebarSignal.reason) return undefined;
+        if (signal?.aborted && error === signal.reason) return undefined;
         throw error;
       }
     };
+    const buildCanonicalSidebarPayload = async (
+      buildSignal: AbortSignal | undefined,
+      buildTiming: ReturnType<typeof createSidebarCompositionTimer> | undefined,
+      buildStages: ReturnType<typeof createRequestStageTracker> | undefined,
+    ) => {
+      const buildReadOptions = buildSignal ? { signal: buildSignal } : undefined;
+      const resolveBuildProjectPath = createThreadProjectPathResolver();
+      buildTiming?.mark('setupMs');
+      const canonicalConciergeId = await readUntilAbort(
+        'sidebar_concierge',
+        () => opts.conciergeThreadService?.findThreadId(userId, buildReadOptions),
+        buildSignal,
+        buildStages,
+      );
+      buildTiming?.mark('conciergeMs');
+      if (buildSignal?.aborted) return undefined;
+      let threads = await readUntilAbort(
+        'sidebar_thread_list',
+        () => threadStore.list(userId, buildReadOptions),
+        buildSignal,
+        buildStages,
+      );
+      buildTiming?.mark('listMs');
+      if (!threads || buildSignal?.aborted) return undefined;
+      if (canonicalConciergeId && !threads.some((thread) => thread.id === canonicalConciergeId)) {
+        const canonical = await readUntilAbort(
+          'sidebar_concierge_attach',
+          () => threadStore.get(canonicalConciergeId, buildReadOptions),
+          buildSignal,
+          buildStages,
+        );
+        if (buildSignal?.aborted) return undefined;
+        if (canonical && !canonical.deletedAt) threads.push(canonical);
+      }
+      buildTiming?.mark('conciergeAttachMs');
+      if (
+        threads.some((thread) => thread.threadMetadata?.storageArchive?.at) &&
+        (await opts.archiveAvailable?.(userId))
+      ) {
+        threads = threads.filter((thread) => !thread.threadMetadata?.storageArchive?.at);
+      }
+      const isVisible = (thread: Thread) => !isConciergeThread(thread) || thread.id === canonicalConciergeId;
+      let startupCounts: { hasOlderThreads: boolean; olderThreadCount: number; totalThreadCount: number } | undefined;
+      if (startup) {
+        // Keep every persisted pin and the linked conversation. Only the selected rows need migration and unread reads.
+        const visible = threads.filter(isVisible);
+        let recent = 32;
+        threads = visible.filter(
+          (thread) =>
+            thread.pinned ||
+            thread.favorited ||
+            thread.systemKind != null ||
+            thread.id === 'default' ||
+            thread.id === activeThreadId ||
+            thread.id === canonicalConciergeId ||
+            recent-- > 0,
+        );
+        const olderThreadCount = Math.max(0, visible.length - threads.length);
+        startupCounts = { hasOlderThreads: olderThreadCount > 0, olderThreadCount, totalThreadCount: visible.length };
+      }
+      const threadsToMigrate = threads;
+      threads = await trackStage(buildStages, 'sidebar_path_migration', () =>
+        mapThreadList(threadsToMigrate, async (thread) => {
+          if (buildSignal?.aborted) return thread;
+          return sanitizeThreadForResponse(
+            await migrateRuntimeProjectPath(thread, threadStore, resolveBuildProjectPath),
+            userId,
+          );
+        }),
+      );
+      buildTiming?.mark('pathMigrationMs');
+      if (buildSignal?.aborted) return undefined;
+      if (!startup) threads = threads.filter(isVisible);
+      buildTiming?.mark('filterMs');
+      if (startup && details === 'deferred') {
+        const directory = threads.map(({ threadMemory: _memory, ...summary }) => summary);
+        return { threads: directory, ...startupCounts, detailsDeferred: true };
+      }
+      const readStateStore = opts.readStateStore;
+      if (readStateStore && messageStore && threads.length > 0) {
+        const threadIds = threads.map((t) => t.id);
+        const summaries = await readUntilAbort(
+          'sidebar_unread_read',
+          () =>
+            readStateStore.getUnreadSummaries(
+              userId,
+              threadIds,
+              messageStore,
+              buildTiming?.measureUnread,
+              buildReadOptions,
+            ),
+          buildSignal,
+          buildStages,
+        );
+        if (!summaries || buildSignal?.aborted) return undefined;
+        buildTiming?.mark('unreadReadMs');
+        const summaryMap = new Map(summaries.map((s) => [s.threadId, s]));
+        threads = threads.map((t) => {
+          const s = summaryMap.get(t.id);
+          return { ...t, unreadCount: s?.unreadCount ?? 0, hasUserMention: s?.hasUserMention ?? false };
+        });
+        buildTiming?.mark('unreadProjectMs');
+      }
+      const presenceByThread =
+        threads.length > 0
+          ? await trackStage(buildStages, 'sidebar_presence', () =>
+              composeSidebarPresence(threads, userId, opts.presenceSource),
+            )
+          : undefined;
+      buildTiming?.mark('presenceMs');
+      if (buildSignal?.aborted) return undefined;
+      const response = {
+        threads: threads.map((thread) => projectThreadForListView(thread, 'sidebar', presenceByThread?.get(thread.id))),
+        ...startupCounts,
+      };
+      buildTiming?.mark('dtoProjectMs');
+      return response;
+    };
+
+    if (isCanonicalSidebarSnapshot && sidebarCompositionStartedAt !== null && sidebarSignal) {
+      const detailsDeferred = startup && details === 'deferred';
+      const generationContext = {
+        scope: startup ? ('startup' as const) : ('full' as const),
+        details: detailsDeferred ? ('deferred' as const) : ('full' as const),
+      };
+      const generation = opts.sidebarSnapshotGeneration
+        ? await readUntilAbort(
+            'sidebar_generation',
+            () =>
+              opts.sidebarSnapshotGeneration!.readGeneration(userId, { ...generationContext, signal: sidebarSignal }),
+            sidebarSignal,
+          )
+        : null;
+      if (sidebarSignal.aborted) return reply.hijack();
+      if (generation != null) {
+        const cacheKey = SidebarSnapshotCoordinator.keyOf({
+          userId,
+          startup,
+          detailsDeferred,
+          activeThreadId,
+        });
+        const resolved = await sidebarSnapshotCoordinator.resolve({
+          key: cacheKey,
+          generation,
+          signal: sidebarSignal,
+          readGenerationAfter: (buildSignal) =>
+            opts.sidebarSnapshotGeneration!.readGeneration(userId, { ...generationContext, signal: buildSignal }),
+          build: async (buildSignal) => {
+            const buildStartedAt = performance.now();
+            const buildTiming = createSidebarCompositionTimer();
+            const payload = await buildCanonicalSidebarPayload(buildSignal, buildTiming, sidebarStages);
+            if (!payload || buildSignal.aborted) return undefined;
+            return serializeCanonicalSidebarSnapshot(payload, buildStartedAt, buildTiming);
+          },
+        });
+        if (!resolved || sidebarSignal.aborted) return reply.hijack();
+        return sendPreparedSidebarSnapshot(request, reply, resolved.snapshot, sidebarCompositionStartedAt, {
+          reused: resolved.reused,
+        });
+      }
+      const payload = await buildCanonicalSidebarPayload(sidebarSignal, sidebarTiming, sidebarStages);
+      if (!payload || sidebarSignal.aborted) return reply.hijack();
+      return sendCanonicalSidebarSnapshot(request, reply, payload, sidebarCompositionStartedAt, sidebarTiming);
+    }
+
+    const sidebarReadOptions = sidebarSignal ? { signal: sidebarSignal } : undefined;
+    const readUntilDisconnect = async <T>(stage: string, read: () => T | Promise<T>) =>
+      readUntilAbort(stage, read, sidebarSignal);
     const resolveListProjectPath = createThreadProjectPathResolver();
 
     // F095 Phase D: Return soft-deleted threads when deleted=true
