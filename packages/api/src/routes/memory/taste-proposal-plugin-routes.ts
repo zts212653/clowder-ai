@@ -18,6 +18,7 @@ import { authorizeOwnerBrowserAction } from '../owner-memory-browser-auth.js';
 
 interface TasteProposalRoutesOptions {
   provider: Pick<MemoryPluginHost, 'attempt'>;
+  waitForMemory?: () => Promise<void>;
   registry: Pick<InvocationRegistry, 'verify' | 'isLatest'>;
   notifyDecision?(userId: string, result: { proposalId: string; status: 'approved' | 'rejected' }): void;
 }
@@ -35,6 +36,7 @@ export const tasteProposalPluginRoutes: FastifyPluginAsync<TasteProposalRoutesOp
       const command = tasteProposalCaptureDispatchSchema.safeParse({ operation: 'taste.propose', input: request.body });
       if (!command.success)
         return reply.code(400).send({ error: 'Invalid request body', details: command.error.issues });
+      await options.waitForMemory?.();
       if (!(await options.registry.isLatest(caller.invocationId))) return { status: 'stale_ignored' };
       const { userId, catId, threadId, invocationId, callbackToken, ownerAuthProvenance } = caller;
       const outcome = await options.provider.attempt(command.data, {

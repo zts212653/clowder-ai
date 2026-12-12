@@ -3837,6 +3837,7 @@ async function initializeApi(
     app.log.info('[api] F167: hold quota store using SQLite :memory: (MEMORY_STORE=1 degraded)');
   }
 
+  const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   const callbackOpts = {
     ordinaryTaskHandoffs,
     taskRecovery: taskRecoveryReadModel,
@@ -3895,6 +3896,7 @@ async function initializeApi(
     proposalStore,
     handoffProposalStore,
     profileProposalProvider: memoryProvider,
+    waitForMemory,
 
     namedCatContentHolder,
     memoryCueProvider: memoryProvider,
@@ -5684,6 +5686,7 @@ async function initializeApi(
   });
   await app.register(tasteProposalPluginRoutes, {
     provider: memoryProvider,
+    waitForMemory,
     registry,
     notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
   });
@@ -5974,7 +5977,6 @@ async function initializeApi(
     socketManager: socketManager ?? undefined,
   });
   // A cold install can span several status reads. Each wait stays below the 30s GET budget.
-  const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
     bootstrapService: expeditionBootstrapService,

@@ -881,6 +881,7 @@ export interface CallbackRoutesOptions {
   proposalStore?: import('../domains/cats/services/stores/ports/ProposalStore.js').IProposalStore;
   /** F225: cat-initiated session handoff proposals (propose endpoint) */
   handoffProposalStore?: import('../domains/cats/services/stores/ports/SessionHandoffProposalStore.js').ISessionHandoffProposalStore;
+  waitForMemory?: () => Promise<void>;
   /** F231 Phase C: cat-side profile-update proposals (propose endpoint) */
   profileProposalProvider?: Pick<
     import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost,
@@ -6107,9 +6108,13 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
   // F231 Phase C: Cat-side profile-update proposal callback
   if (opts.profileProposalProvider) {
     const { registerProfileProposalPluginCapture } = await import('./memory/profile-proposal-plugin-routes.js');
-    registerProfileProposalPluginCapture(app, opts.profileProposalProvider, registry, (userId, proposal) => {
-      socketManager.emitToUser(userId, 'proposal_created', proposal);
-    });
+    registerProfileProposalPluginCapture(
+      app,
+      opts.profileProposalProvider,
+      registry,
+      (userId, proposal) => socketManager.emitToUser(userId, 'proposal_created', proposal),
+      opts.waitForMemory,
+    );
   }
 
   if (opts.peopleProposalProvider) {
