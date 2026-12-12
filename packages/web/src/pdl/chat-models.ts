@@ -1146,6 +1146,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
   const notices = () => [
+    ...(data.threadId === 'default' && input?.admission?.homeState?.state === 'send_failed'
+      ? [{ id: 'first-send', text: '发送未成功，草稿已保留。请手动重试。' }]
+      : []),
     ...(data.legacyDraft &&
     !locked() &&
     !data.input.trim() &&

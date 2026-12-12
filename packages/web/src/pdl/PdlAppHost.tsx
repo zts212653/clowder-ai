@@ -2771,6 +2771,7 @@ function ChatBinding({
         changed={routingPreviewChanged}
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
         firstMessageChanged={firstMessageChanged}
+        restoreFirstFiles={setImages}
       />
       {exportMids === undefined && <WorkspaceXlsxPreviews ref={xlsxPreviews} />}
       {exportMids === undefined ? (
@@ -2865,6 +2866,7 @@ export function ComposerInputBinding({
   changed,
   firstMessage,
   firstMessageChanged,
+  restoreFirstFiles,
 }: {
   threadId: string;
   enabled: boolean;
@@ -2882,6 +2884,7 @@ export function ComposerInputBinding({
   changed: (preview: RoutingPreviewState) => void;
   firstMessage: boolean;
   firstMessageChanged: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFirstFiles?: (files: File[]) => void;
 }) {
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -2926,7 +2929,9 @@ export function ComposerInputBinding({
   useLayoutEffect(() => {
     if (threadId !== 'default') changed(preview);
   }, [threadId, changed, preview]);
-  return firstMessage ? <FirstMessageBinding content={input} onChange={firstMessageChanged} /> : null;
+  return firstMessage ? (
+    <FirstMessageBinding content={input} onChange={firstMessageChanged} restoreFiles={restoreFirstFiles} />
+  ) : null;
 }
 
 function CloudRecoveryOwnerBinding({
@@ -2972,9 +2977,11 @@ const openCreatedThread = (id: string) => pushThreadRouteWithHistory(id, window)
 export const FirstMessageBinding = memo(function FirstMessageBinding({
   content,
   onChange,
+  restoreFiles,
 }: {
   content: string;
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFiles?: (files: File[]) => void;
 }) {
   const admission = useNewConversationAdmission(openCreatedThread, confirmRouting);
   const session = useSyncExternalStore(
@@ -2982,8 +2989,15 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     apiSessionIdentity.getSnapshot,
     apiSessionIdentity.getSnapshot,
   );
+  const ready = admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId;
+  // The owner-scoped file cache is hydrated from IndexedDB after the composer has mounted.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const files = threadImageDrafts.get('default');
+    if (files?.length) restoreFiles?.(files);
+  }, [ready, restoreFiles]);
   const preview = useRoutingPreview({
-    enabled: admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId,
+    enabled: ready,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
     refreshKey: admission.intent?.projectPath,

@@ -110,10 +110,15 @@ describe('chat contract projections', () => {
       locked: false,
       input: { locked: false },
       send: { disabled: false, reason: 'send' },
+      notices: [expect.objectContaining({ text: expect.stringMatching(/发送未成功.*草稿已保留.*重试/) })],
     });
+    expect(
+      chatModels({ ...data, threadId: 'another' }, ui, { admission: admission({ busy: false, state: 'send_failed' }) })
+        .chatComposer.notices,
+    ).toEqual([]);
     // A reload re-hydrates the same intent and resets the phase: the draft must not reopen locked.
     const reloaded = chatModels(data, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer;
-    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false } });
+    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false }, notices: [] });
     // An admission that is genuinely creating or sending still locks the composer.
     for (const state of ['creating', 'sending'])
       expect(
