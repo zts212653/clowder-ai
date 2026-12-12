@@ -3,7 +3,7 @@
  *
  * `Add-Type -TypeDefinition` compiles through CodeDom and creates a fresh temp directory with an
  * explicit ACE. Under a restricted token (the UAT/sandbox case) that step fails with
- * "客户端没有所需的特权" before any provider can start. Compiling the same source with csc.exe at
+ * a missing-privilege error before any provider can start. Compiling the same source with csc.exe at
  * build time lets the runtime load the assembly bytes directly, which does not touch the compiler
  * or that temp ACL path at all (and also works from a mapped/network drive).
  *
@@ -40,9 +40,7 @@ async function main() {
     console.warn('[windows-job-interop] skipped: dist/utils/windows-job-native.js is missing');
     return;
   }
-  const { WINDOWS_JOB_INTEROP_DLL, WINDOWS_JOB_INTEROP_SOURCE } = await import(
-    pathToFileURL(nativeModule).href
-  );
+  const { WINDOWS_JOB_INTEROP_DLL, WINDOWS_JOB_INTEROP_SOURCE } = await import(pathToFileURL(nativeModule).href);
   const compiler = findCompiler();
   if (!compiler) {
     console.warn('[windows-job-interop] skipped: csc.exe was not found; runtime will fall back to Add-Type');

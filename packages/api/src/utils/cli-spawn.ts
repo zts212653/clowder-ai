@@ -44,13 +44,13 @@ import { registerProcessActivity } from './process-activity-registry.js';
 
 export { resolveCliSupervisorNodeArgs } from './cli-supervised-process.js';
 
+import { sanitizeChildNodeOptions } from './child-env/child-node-environment.js';
 import type { ChildProcessLike, CliSpawnOptions, SpawnFn } from './cli-types.js';
 import { isParseError, parseNDJSON } from './ndjson-parser.js';
 import { ProcessLivenessProbe } from './ProcessLivenessProbe.js';
 import { RUNTIME_ONLY_LIFECYCLE_ENV_KEYS } from './runtime-only-env.js';
 import { sanitizeCliStderr } from './sanitize-cli-stderr.js';
 import { createStderrTail } from './stderr-tail.js';
-import { sanitizeChildNodeOptions } from './child-node-environment.js';
 import { type WindowsProviderHost, windowsProviderHostScopeFor } from './windows-provider-host.js';
 
 const log = createModuleLogger('cli-spawn');
@@ -295,7 +295,7 @@ export {
   childProcessEnvironment,
   sanitizeChildExecArgv,
   sanitizeChildNodeOptions,
-} from './child-node-environment.js';
+} from './child-env/child-node-environment.js';
 
 function terminationStageForSignal(signal: NodeJS.Signals | undefined): CliTimeoutTerminalContext['finalStage'] {
   if (signal === 'SIGINT') return 'interrupt';

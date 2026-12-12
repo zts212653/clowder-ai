@@ -10,12 +10,12 @@
  */
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { EventEmitter } from 'node:events';
 
 const NATIVE_MODULE = new URL('../../dist/utils/windows-job-native.js', import.meta.url);
 const PROVIDER_HOST_MODULE = new URL('../../dist/utils/windows-provider-host.js', import.meta.url);

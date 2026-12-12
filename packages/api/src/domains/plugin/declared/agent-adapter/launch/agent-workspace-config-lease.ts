@@ -311,10 +311,5 @@ export async function stageDeclaredWorkspaceMcp(
     ]),
   );
   const masked = await maskUnapprovedWorkspaceMcp(deferred, plan?.layers ?? [], signal);
-  return lendAgentWorkspaceConfig(
-    workspace,
-    file,
-    JSON.stringify({ mcpServers: masked }, null, 2) + '\n',
-    signal,
-  );
+  return lendAgentWorkspaceConfig(workspace, file, JSON.stringify({ mcpServers: masked }, null, 2) + '\n', signal);
 }
