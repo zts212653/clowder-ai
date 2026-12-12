@@ -3324,6 +3324,10 @@ it('projects E/F appearance preferences and environment paths from their held ow
     expect(w.eval('VM.theme()')).toMatchObject({ language: 'zh', processTalk: { mode: 'whole', load: '' } });
     expect(w.eval('VM.themeThemes().activeId')).toBe(w.eval('pdlThemes().active'));
     expect(w.eval('VM.themeThemes().mode')).toBe(w.eval('S.tweaks.theme'));
+    // A package that ships with the code reads like the system themes; an imported one keeps its own version.
+    const source = (id: string) => w.eval(`VM.themeThemes().items.find((x)=>x.id==='${id}').source`);
+    expect(source('pkg:graphite')).toBe(w.eval("tc('pdlDoc.sysSub')"));
+    expect(source('pkg:test-overlay')).toBe('1');
     w.eval("go('env')");
     await w.__settled();
     expect(w.eval('VM.env().paths.projectRoot')).toBe('/fixture/project');
