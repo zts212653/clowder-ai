@@ -1705,15 +1705,15 @@
     {
       "packageName": "@clowder-ai/agent-codex",
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.17",
-      "filename": "clowder-ai-agent-codex-0.2.0-alpha.17.tgz",
-      "sha256": "abcbf3dd973e0ac17fa0d2777b02c523dc1cf0f5b4b001c38928fde50d3bab58",
-      "sri": "sha512-CNjUo48awrP4WmgMhhQ4Mv45o4ZM1+YWuVmQdfSWGibxD1hd49O8vCENz3bry+8S7+7it5n5tHVBJDk+3MSajQ==",
-      "contentSri": "sha512-Bk+mpnsRm0zBY2rbjcLe34DPKFBNUTipw0Kj39DgzEKMPojCaMcb7F69vJAY5ncnK3sbRkeqoODSvh4ZVLVqQw==",
-      "size": 137454,
+      "version": "0.2.0-alpha.18",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.18.tgz",
+      "sha256": "90ee96edb1cb0c6d01540348bab75a42b2c3bbda81fe11eb4414336be12fd0ce",
+      "sri": "sha512-Ad2P3jiZCVP4DvbvZckh9BMhWV5FBrRDb9n0XhjYnUygvAg1rXl1QhiEnRo74YBmnhvCUndf6oSwQNGaZ4/Tlg==",
+      "contentSri": "sha512-KgJsC5xIkThu9eR332T8ozjcYNS7kU7NsmmysS0pRlZaj8UEVnAU40JnNKv4tb9r1aXIxybPpuMgdEsyIa/SeQ==",
+      "size": 137463,
       "manifest": {
         "pluginId": "official.agent-codex",
-        "version": "0.2.0-alpha.17",
+        "version": "0.2.0-alpha.18",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Codex",
         "icon": {
