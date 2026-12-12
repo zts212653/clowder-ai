@@ -319,8 +319,8 @@ test('every adapter probe emits one structured timing log with its outcome', asy
   assert.equal(probeLogs.length, 3, `expected one log per adapter, got ${JSON.stringify(probeLogs)}`);
   assert.ok(probeLogs.every(({ msg }) => msg === 'agent-adapter probe completed'));
   for (const [ref, outcome] of [
-    [fastBinding.ref, 'ok'],
-    [skippedBinding.ref, 'skipped'],
+    [fastBinding.ref, 'ready'],
+    [skippedBinding.ref, 'excluded'],
     [slowBinding.ref, 'timeout'],
   ] as const) {
     const record = probeLogs.find(({ adapterRef }) => adapterRef === ref);

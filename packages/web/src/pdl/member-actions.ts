@@ -303,9 +303,9 @@ export async function readMemberRuntimeModels(body: string): Promise<MemberCatal
 export async function detectNativeMembers(journeyId: string, refresh: boolean) {
   const detected = await readAgentAccessDetection(refresh);
   const partialFailures = (detected.partialFailures ?? []).map((failure) => failure.id);
-  // Partial probe timeouts must not blank the team builder: any answered candidate can be
-  // rendered immediately, and readiness/partialFailures still travel to the caller unchanged.
-  if (detected.readiness.state !== 'ready' && detected.candidates.length === 0)
+  // A retryable startup state or a partial failure must never discard candidates
+  // the Host already answered. Only a truly empty probe keeps the slot list empty.
+  if (!detected.candidates.length)
     return {
       readiness: detected.readiness,
       partialFailures,

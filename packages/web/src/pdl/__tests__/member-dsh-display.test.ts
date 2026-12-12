@@ -284,6 +284,7 @@ function boot({
     pcfModel: (key: string) => key,
     pcfRaw: () => '',
     pdlView: () => ({}),
+    projectChatData: () => ({ threads: [] }),
     projectTeam: () => settings,
     projectMemberAvailability: () => 'available',
     placementData: () => ({ hooks: null, hooksError: '', connections: {}, runtimes: settings.runtimes }),

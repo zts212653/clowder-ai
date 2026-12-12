@@ -2264,10 +2264,17 @@ function bindMembers() {
       act('nativeDetect', { journeyId: setup.journeyId, refresh: String(data.refresh !== false) })
         .then(async function (result) {
           if (S.nativeSetup !== setup) return;
-          setup.detectedRuntimes = result.detectedRuntimes;
+          const starting = result.readiness?.state === 'starting';
+          const answered = result.detectedRuntimes || [];
+          setup.detectedRuntimes =
+            starting && previous?.detectedRuntimes?.length
+              ? answered.concat(
+                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                )
+              : answered;
           setup.readiness = result.readiness;
-          setup.occupiedAliases = result.occupiedAliases || [];
-          setup.partialFailures = result.partialFailures;
+          setup.occupiedAliases = result.occupiedAliases || (starting && previous?.occupiedAliases) || [];
+          setup.partialFailures = result.partialFailures || [];
           setup.singleClientReuseMode = result.singleClientReuseMode;
           // On the first scan, keep provisional clients visible without turning their
           // temporary assignments into durable choices for the completed recommendation.
@@ -2347,7 +2354,12 @@ function bindMembers() {
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
           // Background paints must not expose clickable rows while detection still rejects edits.
           const rows = refreshed.concat(
-            setup.rows.filter((row) => row.created && !refreshedIds.has(row.slot.id)),
+            setup.rows.filter(
+              (row) =>
+                !refreshedIds.has(row.slot.id) &&
+                (row.created ||
+                  (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
+            ),
           );
           await Promise.all(
             rows
@@ -2375,8 +2387,8 @@ function bindMembers() {
           const hasSelectableRuntime = detectedRuntimes.some(function (runtime) {
             return runtime.selectable;
           });
-          const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
-          const waitingForBundled = setup.firstRun && setup.readiness?.state === 'starting';
+          const incompleteProbe = !hasSelectableRuntime && partialFailures.length > 0;
+          const waitingForBundled = setup.readiness?.state === 'starting';
           const retryableProbe =
             setup.readiness?.action === 'retry' ||
             (!!setup.readiness && setup.readiness.state !== 'ready') ||

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  MachineOfficialPluginCatalog,
   type MachineCatalogValidationResult,
+  MachineOfficialPluginCatalog,
 } from '../../../dist/domains/plugin/manager/machine-catalog-provider.js';
 
 const bundled = [
@@ -60,9 +60,12 @@ test('a taxonomy transport failure still accepts the catalog and keeps the bundl
 });
 
 test('an unexpected refresh failure is converted to a degraded snapshot', async () => {
-  const provider = catalog(async () => ({ plugins: [] }), async () => {
-    throw new Error('unexpected taxonomy failure');
-  });
+  const provider = catalog(
+    async () => ({ plugins: [] }),
+    async () => {
+      throw new Error('unexpected taxonomy failure');
+    },
+  );
   // Replace the validator with one that throws to exercise the catch-all guard.
   const failing = new MachineOfficialPluginCatalog({
     loadCatalog: async () => ({}),
