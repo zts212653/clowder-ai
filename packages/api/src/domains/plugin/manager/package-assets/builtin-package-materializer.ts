@@ -271,10 +271,39 @@ function hostEnvironment(): Record<string, string> {
   );
 }
 
-function installEnvironment(root: string, registryOnly: boolean): Record<string, string> {
+/**
+ * Child-process bootstrap and outbound proxy settings that `npm ci` needs even under the
+ * registry-only boundary. Windows resolves `npm.cmd` through `cmd.exe`, which requires
+ * `SystemRoot`/`ComSpec`; corporate proxies arrive through the proxy variables. Everything
+ * else from the host environment (tokens, credentials, arbitrary npm config) stays out.
+ */
+const REGISTRY_ONLY_HOST_ENV_ALLOWLIST = new Set([
+  'systemroot',
+  'systemdrive',
+  'windir',
+  'comspec',
+  'pathext',
+  'temp',
+  'tmp',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'all_proxy',
+]);
+
+function registryOnlyHostEnvironment(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && REGISTRY_ONLY_HOST_ENV_ALLOWLIST.has(entry[0].toLowerCase()),
+    ),
+  );
+}
+
+export function installEnvironment(root: string, registryOnly: boolean): Record<string, string> {
   const home = resolve(root, '.npm-home');
   return {
-    ...(registryOnly ? {} : hostEnvironment()),
+    ...(registryOnly ? registryOnlyHostEnvironment() : hostEnvironment()),
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     ...(registryOnly ? { HOME: home } : {}),
     npm_config_cache: resolve(home, 'cache'),

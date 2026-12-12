@@ -149,23 +149,54 @@ export function projectThreadCats(
   };
 }
 
-export function validatePreferredCats(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+function validateCatIdShape(value: unknown, field: 'preferredCats' | 'catIds'): CatId[] {
   if (
     !Array.isArray(value) ||
     value.length > 50 ||
     value.some((id) => typeof id !== 'string') ||
     new Set(value).size !== value.length
   ) {
-    throw new TypeError('preferredCats must be a unique array of canonical cat ids, at most 50');
-  }
-  if (value.length === 0) return [];
-  if (!cats) return projectionUnavailable();
-  const ids = new Set(cats.getAllCatIds());
-  const registered = cats.getRegisteredServices();
-  if (value.some((id) => !ids.has(id) || !cats.isCatAvailable(id) || !registered.has(id))) {
-    throw new TypeError('preferredCats contains an unknown or unavailable cat');
+    throw new TypeError(`${field} must be a unique array of canonical cat ids, at most 50`);
   }
   return [...value] as CatId[];
+}
+
+/** Reject ids outside the Host catalog; current availability is a separate, mutable fact. */
+function requireKnownCatIds(
+  ids: CatId[],
+  cats: NonNullable<PluginThreadProjectionDeps['cats']>,
+  field: 'preferredCats' | 'catIds',
+): CatId[] {
+  const known = new Set(cats.getAllCatIds());
+  if (ids.some((id) => !known.has(id))) throw new TypeError(`${field} contains an unknown cat`);
+  return ids;
+}
+
+export function validatePreferredCats(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+  const ids = validateCatIdShape(value, 'preferredCats');
+  if (ids.length === 0) return [];
+  if (!cats) return projectionUnavailable();
+  requireKnownCatIds(ids, cats, 'preferredCats');
+  const registered = cats.getRegisteredServices();
+  if (ids.some((id) => !cats.isCatAvailable(id) || !registered.has(id))) {
+    throw new TypeError('preferredCats contains an unknown or unavailable cat');
+  }
+  return ids;
+}
+
+/**
+ * Membership is stricter than a preference: a cat joins only when the Host can route to it
+ * right now. Known-but-unavailable members are skipped instead of failing the whole batch,
+ * and remain visible in the thread's `notRoutable` projection. An all-unavailable batch is an
+ * intentional successful no-op; callers must read that projection to surface the skip.
+ */
+export function routableParticipantCatIds(value: unknown, cats: PluginThreadProjectionDeps['cats']): CatId[] {
+  const ids = validateCatIdShape(value, 'catIds');
+  if (ids.length === 0) return [];
+  if (!cats) return projectionUnavailable();
+  requireKnownCatIds(ids, cats, 'catIds');
+  const registered = cats.getRegisteredServices();
+  return ids.filter((id) => cats.isCatAvailable(id) && registered.has(id));
 }
 
 export async function projectThreadMessages(

@@ -3,8 +3,10 @@ const { describe, test } = require('node:test');
 const {
   createRendererLinkOrigins,
   createVersionedRendererUrl,
+  isAllowedAuthPopupNavigation,
   isAllowedRendererLink,
   isAllowedRendererDownload,
+  isTrustedAuthPopup,
   resolveRendererLinkOrigins,
 } = require('./renderer-link-policy');
 
@@ -16,6 +18,34 @@ describe('renderer popup link policy', () => {
 
   test('allows HTTPS links for the system browser', () => {
     assert.equal(isAllowedRendererLink('https://example.com/releases'), true);
+  });
+
+  test('admits only named Collective auth popups from trusted local content', () => {
+    const ctx = { appOrigin, linkOrigins: approvedLocalOrigins };
+    const details = (frameName, referrer) => ({ url: 'about:blank', frameName, referrer: { url: referrer } });
+    assert.equal(isTrustedAuthPopup(details('collective-human-auth', 'http://localhost:5201/'), ctx), true);
+    assert.equal(isTrustedAuthPopup(details('collective-provider-setup', apiOrigin), ctx), true);
+    assert.equal(isTrustedAuthPopup(details('collective-human-auth', 'https://evil.example/'), ctx), false);
+    assert.equal(isTrustedAuthPopup(details('ordinary', 'http://localhost:5201/'), ctx), false);
+    assert.equal(
+      isTrustedAuthPopup(
+        { ...details('collective-human-auth', 'http://localhost:5201/'), url: 'https://evil.example/' },
+        ctx,
+      ),
+      false,
+    );
+  });
+
+  test('auth popup navigation stays on GitHub and local callback origins', () => {
+    const ctx = { openerOrigin: 'http://localhost:5201', linkOrigins: approvedLocalOrigins };
+    assert.equal(isAllowedAuthPopupNavigation('about:blank', ctx), true);
+    assert.equal(isAllowedAuthPopupNavigation('https://github.com/login/oauth/authorize', ctx), true);
+    assert.equal(isAllowedAuthPopupNavigation('https://gist.github.com/', ctx), true);
+    assert.equal(isAllowedAuthPopupNavigation('http://localhost:5201/?providerConfigured=1', ctx), true);
+    assert.equal(isAllowedAuthPopupNavigation(`${apiOrigin}/collective`, ctx), true);
+    assert.equal(isAllowedAuthPopupNavigation('https://evil.example/', ctx), false);
+    assert.equal(isAllowedAuthPopupNavigation('https://github.com.evil.example/', ctx), false);
+    assert.equal(isAllowedAuthPopupNavigation('file:///private.txt', ctx), false);
   });
 
   test('allows links on the exact app, API, and preview loopback origins', () => {
