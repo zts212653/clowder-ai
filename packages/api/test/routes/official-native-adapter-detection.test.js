@@ -79,11 +79,19 @@ test('bundled detect and catalog launch plans satisfy the read-only discovery co
   const inputs = JSON.parse(
     await readFile(new URL('../../dist/domains/plugin/bundled-agent-archive-inputs.json', import.meta.url), 'utf8'),
   );
-  const expected = new Set(['sdk-detect', 'sdk-catalog', 'codex-exec-detect']);
+  const expected = new Set([
+    'sdk-detect',
+    'sdk-catalog',
+    'codex-exec-detect',
+    'serve-detect',
+    'serve-catalog',
+    'cli-detect',
+    'cli-catalog',
+  ]);
   const plans = inputs.packages.flatMap(({ adapterDeclaration }) =>
     adapterDeclaration.adapters.flatMap(({ launchPlan }) => (launchPlan ?? []).filter(({ id }) => expected.has(id))),
   );
-  assert.equal(plans.length, 3);
+  assert.deepEqual(new Set(plans.map(({ id }) => id)), expected);
   for (const plan of plans) assert.equal(agentAdapterLaunchPlanSchema.safeParse(plan).success, true, plan.id);
 });
 
