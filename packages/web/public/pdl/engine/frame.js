@@ -281,12 +281,16 @@ treeMatch('[data-focus]', scrimSync, true);
    - 有草稿的表单（成员、MCP、插件配置）：登记在 DIRTY（core.js，formDraft），草稿 vs 原值；离开时丢掉草稿；
    - 其余弹窗里的表单：打开时记下各字段的值（POP_SNAP），离开时比较；提交（submit）后重新记。搜索框里是查询，不算改动。 */
 const POP_SNAP = {};
-function popVals(host) { return Array.prototype.filter.call(host.querySelectorAll('form input, form textarea, form select'), function (el) { return !el.closest('.search'); }).map(function (el) { return el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value; }).join('\u0001'); }
+function popVals(host) { return Array.prototype.filter.call(host.querySelectorAll('form input, form textarea, form select, form .switch, form .lr-head[aria-current="true"]'), function (el) { return !el.closest('.search'); }).map(function (el) { return el.classList.contains('switch') ? el.getAttribute('aria-checked') || 'false' : el.classList.contains('lr-head') ? el.dataset.v || el.textContent || 'true' : el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value; }).join('\u0001'); }
 function popSnap() {
   const live = {}; let focused = false;
   document.querySelectorAll(POP_SEL).forEach(function (host) { const k = host.dataset.pop; live[k] = 1; if (!(k in POP_SNAP)) { POP_SNAP[k] = popVals(host); focused = popFocus(host) || focused; } });
   Object.keys(POP_SNAP).forEach(function (k) { if (!live[k]) delete POP_SNAP[k]; });
   return focused;
+}
+function popSnapReset(k) {
+  const host = document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]');
+  if (host && k in POP_SNAP) POP_SNAP[k] = popVals(host);
 }
 /* 刚打开的弹窗的默认焦点：有可输入的字段就落在第一个字段；没有就落在声明的按钮上（默认“取消”，focus: 'confirm' 时是确认），回车就按它 */
 function popFocus(host) {

@@ -49,13 +49,17 @@ function bindSetup() {
       if (CS.modal !== m) return;
       m.catIds = catIds;
       if (!m.cat || !catIds.includes(m.cat)) {
+        const host = document.querySelector('.pop-host[data-pop="chat.modal"]');
+        const wasDirty = !!(host && leaveDirty(host));
         const first = cats(m)[0];
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
         m.sel = null;
         m.verify = null;
         m.sessions = [];
-        await A.cafeImRefresh();
+        const refresh = A.cafeImRefresh();
+        if (!wasDirty) popSnapReset('chat.modal');
+        await refresh;
       }
     } catch (error) {
       if (CS.modal !== m) return;
