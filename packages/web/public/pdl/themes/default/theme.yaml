@@ -15393,7 +15393,7 @@ pdl:
                   placeholder: t:threadRow.name
                   value: $.input.title
                   input: cafeHomeTitle
-                  disabled: $.input.locked
+                  disabled: $.locked
             - type: toolbar
               items:
                 - type: input

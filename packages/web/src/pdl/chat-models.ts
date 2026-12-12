@@ -1102,7 +1102,18 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     return parts.ids.map((_, i) => parts.item(i));
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
+  const admissionPending = data.threadId === 'default' && !!input?.admission && !input.admission.ready;
+  const admissionOptionsLocked = data.threadId === 'default' && !!input?.admission && !!input.admission.optionsLocked;
+  const admissionLocked = admissionPending || admissionOptionsLocked;
   const notices = () => [
+    ...(admissionPending
+      ? [
+          {
+            id: 'home-admission',
+            text: '草稿里的 @ 暂时无法解析，可直接修改或清空后重发',
+          },
+        ]
+      : []),
     ...(data.legacyDraft &&
     !locked() &&
     !data.input.trim() &&
@@ -1139,8 +1150,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
-    data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    data.uploadStatus === 'uploading';
   const reply = () =>
     data.reply
       ? {
@@ -1472,7 +1482,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         homePin: !!(input?.admission?.pinned ?? ui.homePin),
         multi: ui.multi,
         picked: chosen().length,
-        locked: locked(),
+        locked: locked() || admissionLocked,
         top: true,
         notices: notices(),
         runners: memberRunners(activeExecutionRows(data, ui).filter((x) => x.actions.thread === data.threadId)),
@@ -1543,7 +1553,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           whisper: ui.whisper,
           history: data.historyEntries,
           value: data.input,
-          locked: locked(),
+          locked: locked() || admissionOptionsLocked,
           draft: {
             any: !!(draftReply || ctx().length || attachments().length || ui.whisper),
             reply: draftReply,
@@ -1593,7 +1603,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             stop,
             stopping: false,
             // A message needs words or a context attachment; attachments alone are not one (the server refuses them).
-            disabled: locked() || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
+            disabled: locked() || admissionLocked || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
             reason: data.readonly
               ? 'readonly'
               : data.preparingImages || data.uploadStatus === 'uploading'
