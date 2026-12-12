@@ -13918,17 +13918,17 @@ describe('first-run detection and local session import feedback', () => {
       },
     );
     try {
-      const escape = () => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const pressEscape = () => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await w.eval('A.importOpen()');
       expect(w.document.getElementById('im-tool')).not.toBeNull();
-      escape();
+      pressEscape();
       expect(ui.modal).toBeNull();
       const loading = w.eval('A.importOpen()');
       const title = w.document.getElementById('im-title') as HTMLInputElement;
       title.value = 'Keep this name';
       title.dispatchEvent(new w.Event('input', { bubbles: true }));
       await loading;
-      escape();
+      pressEscape();
       expect(ui.modal).not.toBeNull();
       expect(w.document.querySelector('[data-pop="confirm"]')).not.toBeNull();
     } finally {
@@ -13988,6 +13988,72 @@ describe('first-run detection and local session import feedback', () => {
       await w.__settled();
       expect(verified).toEqual(['abc']);
       expect(w.document.body.textContent).toContain('Verified by id');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('imports only the latest verified session for the selected member after an unavailable project', async () => {
+    const denied = Promise.withResolvers<unknown>();
+    const previousId = Promise.withResolvers<unknown>();
+    const previousMember = Promise.withResolvers<unknown>();
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'openai', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }] };
+          if (path === '/api/local-sessions/other') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/denied') return denied.promise;
+          if (path === '/api/local-sessions/codex/slow') return previousId.promise;
+          if (path === '/api/local-sessions/codex/switch') return previousMember.promise;
+          if (path === '/api/local-sessions/other/new') return { session: { sessionId: 'new', projectPath: '/work' } };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      w.eval("CS.modal.sel='recent'");
+      const disabled = () => w.eval('VM.chatModal().submission.disabled');
+      expect(disabled()).toBe(false);
+      const check = w.eval("A.cafeImVerify({v:'denied'})");
+      expect(disabled()).toBe(true);
+      denied.reject(new Error('Project not authorized'));
+      await check;
+      expect(w.document.body.textContent).toContain('Project not authorized');
+      expect(disabled()).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      const slow = w.eval("A.cafeImVerify({v:'slow'})");
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement;
+      filter.value = 'switch';
+      filter.dispatchEvent(new w.Event('input', { bubbles: true }));
+      previousId.resolve({ session: { sessionId: 'slow' } });
+      await slow;
+      expect(disabled()).toBe(true);
+      const switching = w.eval("A.cafeImVerify({v:'switch'})");
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      await w.eval("A.cafeImVerify({v:'new'})");
+      previousMember.reject(new Error('Old member'));
+      await switching;
+      expect(disabled()).toBe(false);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported.map((value) => JSON.parse(value))).toEqual([
+        { catId: 'other', sessionId: 'new', projectPath: '/work' },
+      ]);
     } finally {
       dom.window.close();
     }

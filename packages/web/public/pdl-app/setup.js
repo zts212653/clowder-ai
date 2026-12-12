@@ -14,7 +14,19 @@ function bindSetup() {
   };
   const form = FORMS.cafeModal,
     select = CHANGES.cafeSel,
+    listQuery = INPUTS.listQ,
     pop = VM.chatPop;
+  let verification = 0;
+  function resetImportSelection(m) {
+    m.sel = null;
+    m.verify = null;
+    m.error = '';
+    return ++verification;
+  }
+  INPUTS.listQ = function (e) {
+    if (CS.modal?.kind === 'import' && e.target.id === 'lq-im-sess') resetImportSelection(CS.modal);
+    return listQuery(e);
+  };
   const cats = function (m) {
     return chatRead('memberSettings').cats.filter(function (c) {
       return m.catIds.includes(c.id) && !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud');
@@ -53,8 +65,7 @@ function bindSetup() {
         if (first && !m.cat) popLoadDefaults('chat.modal');
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
-        m.sel = null;
-        m.verify = null;
+        resetImportSelection(m);
         m.sessions = [];
         await A.cafeImRefresh();
       }
@@ -102,17 +113,18 @@ function bindSetup() {
       cat = m.cat,
       id = String(d.v || '').trim();
     if (!id || !m.cat || !m.catIds.includes(m.cat)) return;
+    const attempt = resetImportSelection(m);
+    render(true);
     try {
       const { session } = await api.get(
         '/api/local-sessions/' + encodeURIComponent(cat) + '/' + encodeURIComponent(id),
       );
-      if (CS.modal !== m || m.cat !== cat) return;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.verify = session;
       m.sel = m.verify.sessionId;
       m.error = '';
     } catch (error) {
-      if (CS.modal !== m || m.cat !== cat) return;
-      m.verify = null;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.error = error.message;
     }
     render(true);
@@ -125,8 +137,7 @@ function bindSetup() {
       const options = members(m);
       m.cat = options.length ? options[0].id : '';
     } else m.cat = e.target.value;
-    m.sel = null;
-    m.verify = null;
+    resetImportSelection(m);
     await A.cafeImRefresh();
   };
   MODALS.import = function (m) {
@@ -168,13 +179,14 @@ function bindSetup() {
   FORMS.cafeModal = async function () {
     const m = CS.modal;
     if (!m || m.kind !== 'import') return form();
+    const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
+      return s.sessionId === m.sel;
+    });
+    if (!s || m.busy) return false;
     m.busy = true;
     m.error = '';
     render(true);
     try {
-      const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
-        return s.sessionId === m.sel;
-      });
       await chatPort.action('sessionImport', {
         value: JSON.stringify({
           catId: m.cat,
