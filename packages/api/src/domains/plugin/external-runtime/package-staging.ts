@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, type Stats } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -101,6 +102,7 @@ interface StageVerifiedPackageArchiveInput {
   readonly packagesRoot: string;
   /** The caller allocated this private materialization root for this package only. */
   readonly ownsPackagesRoot?: true;
+  readonly temporaryEditorStage?: boolean;
   readonly packageDigest: string;
   readonly tarBin: string;
   readonly signal?: AbortSignal;
@@ -277,7 +279,9 @@ export async function stageVerifiedPackageContent(
   input.signal?.throwIfAborted();
   await mkdir(input.packagesRoot, { recursive: true });
   await reapRetiredNativeStages(input.ownsPackagesRoot ? dirname(input.packagesRoot) : input.packagesRoot);
-  const stageParent = await mkdtemp(resolve(input.packagesRoot, '.runtime-stage-'));
+  const stageParent = input.temporaryEditorStage
+    ? await mkdtemp(resolve(await realpath(tmpdir()), 'clowder-editor-stage-'))
+    : await mkdtemp(resolve(input.packagesRoot, '.runtime-stage-'));
   const releaseRoot = input.ownsPackagesRoot ? input.packagesRoot : stageParent;
   const sealedArchivePath = resolve(stageParent, PACKAGE_ARCHIVE_FILENAME);
   const partialRoot = resolve(stageParent, 'partial');

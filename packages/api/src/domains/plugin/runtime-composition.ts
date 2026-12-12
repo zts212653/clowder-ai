@@ -522,11 +522,8 @@ export function createDormantPluginRuntimeComposition(
     preActiveTimeoutMs: EXTERNAL_PLUGIN_PRE_ACTIVE_TIMEOUT_MS,
     ...(options.now === undefined ? {} : { now: options.now }),
   });
-  const packages =
-    options.packages ??
-    new FilesystemVerifiedPluginPackageLocator(paths.packagesRoot, {
-      ...(options.contract === undefined ? {} : { validateManifest: options.contract.validateManifest }),
-    });
+  const validation = options.contract === undefined ? {} : { validateManifest: options.contract.validateManifest };
+  const packages = options.packages ?? new FilesystemVerifiedPluginPackageLocator(paths.packagesRoot, validation);
   const readStoredConfigurationValue = async (pluginInstanceId: string, key: string) => {
     const instance = await inventoryStore.read.instances.get(pluginInstanceId);
     return instance ? readPluginConfig(options.projectRoot, instance.pluginId)[key] : undefined;
@@ -565,6 +562,12 @@ export function createDormantPluginRuntimeComposition(
     ...(options.processes === undefined ? {} : { processes: options.processes }),
     ...(options.now === undefined ? {} : { now: options.now }),
   });
+  // A Windows workspace permission update changes ctime throughout the project, even on read-only
+  // editor assets. Keep the live generation outside that tree without weakening its static seal.
+  const editorPackages =
+    process.platform === 'win32' && !options.packages && options.editorParentOrigin !== undefined
+      ? new FilesystemVerifiedPluginPackageLocator(paths.packagesRoot, { ...validation, temporaryEditorStage: true })
+      : packages;
   let editorWorkers: ContentEditorSemanticWorker | undefined;
   const contentEditors =
     options.editorParentOrigin === undefined
@@ -573,14 +576,16 @@ export function createDormantPluginRuntimeComposition(
           inventory: inventoryStore,
           brokerStore,
           broker,
-          packages,
+          packages: editorPackages,
           parentOrigin: options.editorParentOrigin,
           onRevoke: async (id) => {
             await editorWorkers?.abortAndWait(id);
           },
           ...(options.now === undefined ? {} : { now: options.now }),
         });
-  editorWorkers = contentEditors ? new ContentEditorSemanticWorker({ editors: contentEditors, packages }) : undefined;
+  editorWorkers = contentEditors
+    ? new ContentEditorSemanticWorker({ editors: contentEditors, packages: editorPackages })
+    : undefined;
   const desktopWindows = options.desktopExecutor
     ? new DesktopWindowPluginRuntime({
         inventory: inventoryStore,
