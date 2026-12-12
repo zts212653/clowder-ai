@@ -915,6 +915,50 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
   );
 });
 
+it.each(['docx', 'pptx'])('opens an authorized workspace %s directly from its message and catalogue', async (ext) => {
+  const source = { worktreeId: 'wt', path: 'docs/report.' + ext };
+  const url = '/api/workspace/file/raw?' + new URLSearchParams(source);
+  const file: ThreadArtifactDTO = {
+    type: 'file',
+    name: 'report.' + ext,
+    url,
+    ref: url,
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: 'report-message',
+  };
+  const ui = fixtureUi();
+  const target = { worktreeId: 'resolved', path: source.path };
+  let blocked = false;
+  const lookups: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/threads/thread-local/artifacts') return response({ artifacts: [file] });
+    if (path === '/api/workspace/resolve-file-source') {
+      expect(JSON.parse(String(init?.body))).toEqual(source);
+      return blocked ? response({ error: 'access_denied' }, 403) : response({ ...target, kind: 'file' });
+    }
+    lookups.push(path);
+    return response({ path: target.path, size: 100 });
+  });
+  const hook = renderHook(() => useReviewProjection('thread-local', ui, [file]));
+  const open = (args: Record<string, string>) => act(() => hook.result.current.action('workOpen', args));
+  const preview = { kind: 'workspace-office', ...target, allowOpen: expect.any(Function) };
+  const fromMessage = await open({ mid: 'report-message', url });
+  expect(fromMessage).toEqual(preview);
+  const fromCatalogue = (await open({ id: url })) as { allowOpen: () => boolean };
+  expect(fromCatalogue).toEqual(preview);
+  expect(fromCatalogue.allowOpen()).toBe(true);
+  expect(ui.lb).toBeFalsy();
+  const read = '/api/workspace/file?' + new URLSearchParams(target);
+  expect(lookups).toEqual([read, read]);
+  blocked = true;
+  expect(await open({ id: url })).toBe(true);
+  expect(fromCatalogue.allowOpen()).toBe(false);
+  expect(ui.lb).toBeTruthy();
+  expect(lookups).toEqual([read, read]);
+});
+
 it('prepares a sandboxed workspace HTML work from Render and restores its source on toggle', async () => {
   const source = { worktreeId: 'wt', path: 'site/index.html' };
   const content = '<h1>Workspace page</h1><img src="figure.png">';

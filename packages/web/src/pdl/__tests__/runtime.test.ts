@@ -3438,6 +3438,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens a resolved Office work in the workspace preview on the first activation', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval('CS.lb=null');
+      action.mockResolvedValueOnce({
+        kind: 'workspace-office',
+        worktreeId: 'w1',
+        path: 'report.docx',
+        allowOpen: () => true,
+      });
+      await w.eval("A.workOpen({id:'report'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'w1', p: 'report.docx' }, undefined);
+      expect(w.eval('CS.lb')).toBeNull();
+      expect(w.eval("rtTab('panel',rtCur('panel')).preview")).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('opens a resolved Office work only while the authorized request still owns the preview', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      const preview = { kind: 'workspace-office', worktreeId: 'w1', path: 'report.docx' };
+      action.mockResolvedValueOnce({ ...preview, allowOpen: () => false });
+      w.eval("CS.lb={kind:'denied'}");
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(w.eval('CS.lb.kind')).toBe('denied');
+      expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), undefined);
+      const allowOpen = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+      action.mockResolvedValueOnce({ ...preview, allowOpen });
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(allowOpen).toHaveBeenCalledTimes(2);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('dispatches the copied discovered-service row and story annotation input with r141 coordinates', async () => {
     const preview = {
       gateway: { load: '', port: 4111 },
@@ -5696,6 +5733,32 @@ describe('unmodified runtime and project chat bindings', () => {
         JSON.stringify([{ id: 'nowhere', anchor: 'no.such.leaf', reason: 'missing' }]),
       );
       expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('skips unrelated plugin anchor names while preserving literals, registry ids and with conditions', async () => {
+    const { dom, w } = await boot();
+    try {
+      expect(
+        w.eval(`(() => {
+          const tree = pdlTreeIndex({ kids: [
+            { key: 'target', kids: [{ act: 'child' }] }, { id: 'target' }, { act: 'target' },
+            { key: '@value', act: '$action' }
+          ] });
+          tree[0].rid = 'target';
+          const names = pdlEName;
+          let misses = 0;
+          pdlEName = e => { misses++; return names(e); };
+          try { pdlAnchorFind(pdlTreeIndex(), { anchor: 'no.such.leaf' }); } finally { pdlEName = names; }
+          return [
+            pdlAnchorFind(tree, { anchor: 'target' }).length,
+            pdlAnchorFind(tree, { anchor: 'target', with: [{ anchors: ['child'], direction: 'down' }] }).length,
+            pdlAnchorFind(tree, { anchor: '@value' }).length, pdlAnchorFind(tree, { anchor: '$action' }).length,
+            misses
+          ];
+        })()`),
+      ).toEqual([4, 1, 0, 0, 0]);
     } finally {
       dom.window.close();
     }

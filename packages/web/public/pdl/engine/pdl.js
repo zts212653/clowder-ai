@@ -325,7 +325,12 @@ function pdlWithOk(all, e, cond) {
   });
 }
 function pdlAnchorFind(all, spec) {
-  return all.filter(function (e) { return pdlNamed(e, [spec.anchor]) && (spec.with || []).every(function (c) { return pdlWithOk(all, e, c); }); });
+  const anchor = spec.anchor;
+  return all.filter(function (e) {
+    /* 先排除不可能命中的节点，避免为整棵树逐个分配名字数组。候选仍由 pdlNamed 处理动态值。 */
+    if (typeof anchor === 'string' && e.node.key !== anchor && e.node.act !== anchor && e.node.id !== anchor && e.rid !== anchor) return false;
+    return pdlNamed(e, [anchor]) && (spec.with || []).every(function (c) { return pdlWithOk(all, e, c); });
+  });
 }
 function pdlInsertOne(all, ins, node) {
   const hits = pdlAnchorFind(all, ins), done = new Set();
