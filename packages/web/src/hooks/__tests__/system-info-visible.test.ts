@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { consumeSystemInfo } from '../agent-messages/system-info';
 import type { SystemInfoPort } from '../agent-messages/system-info-port';
-import { formatVisibleSystemInfo } from '../system-info-visible';
+import { formatSessionSealRequested, formatVisibleSystemInfo } from '../system-info-visible';
 
 describe('session_seal_requested visibility and invocation sealing', () => {
   it.each(['runtime_replacement', 'context_threshold'])('keeps %s outside chat', (reason) => {
@@ -10,22 +10,22 @@ describe('session_seal_requested visibility and invocation sealing', () => {
     ).toBeNull();
   });
 
-  it('displays a role change and explains how the conversation continues', () => {
-    expect(
-      formatVisibleSystemInfo(
-        {
-          type: 'session_seal_requested',
-          catId: 'opus',
-          sessionSeq: 2,
-          reason: 'native_binding_changed',
-          identityChanged: true,
-        },
-        () => '缅因猫',
-      ),
-    ).toEqual({
-      content: '缅因猫 的角色身份已更新，会话 #2 已封存；正在带上历史继续',
+  it('displays a role change and explains how the conversation continues without claiming history replay', () => {
+    const visible = formatVisibleSystemInfo(
+      {
+        type: 'session_seal_requested',
+        catId: 'opus',
+        sessionSeq: 2,
+        reason: 'native_binding_changed',
+        identityChanged: true,
+      },
+      () => '缅因猫',
+    );
+    expect(visible).toEqual({
+      content: '缅因猫 的角色身份已更新，会话 #2 已封存（原历史已保留）；本轮已在新会话中继续',
       variant: 'info',
     });
+    expect(visible?.content).not.toMatch(/带上历史/);
   });
 
   it('surfaces native_binding_changed in chat AND marks the invocation sealed', () => {
@@ -38,9 +38,10 @@ describe('session_seal_requested visibility and invocation sealing', () => {
     };
     const visible = formatVisibleSystemInfo(payload, (catId) => (catId === 'gemini-carbon' ? '烁烁' : catId));
     expect(visible).toEqual({
-      content: '烁烁 的原生配置已更新，会话 #1 已封存；正在带上历史继续',
+      content: '烁烁 的原生配置已更新，会话 #1 已封存（原历史已保留）；本轮已在新会话中继续',
       variant: 'info',
     });
+    expect(visible?.content).not.toMatch(/带上历史/);
 
     const setCatInvocation = vi.fn();
     const port: SystemInfoPort = {
@@ -71,8 +72,41 @@ describe('session_seal_requested visibility and invocation sealing', () => {
       sessionSealed: true,
     });
     expect(result.consumed).toBe(false);
-    expect(result.content).toBe('烁烁 的原生配置已更新，会话 #1 已封存；正在带上历史继续');
+    expect(result.content).toBe('烁烁 的原生配置已更新，会话 #1 已封存（原历史已保留）；本轮已在新会话中继续');
+    expect(result.content).not.toMatch(/带上历史/);
     expect(result.systemInfo?.payload).toMatchObject(payload);
+  });
+
+  it('keeps runtime_replacement and threshold seal branches accurate in formatSessionSealRequested', () => {
+    expect(
+      formatSessionSealRequested(
+        {
+          type: 'session_seal_requested',
+          catId: 'codex-sol',
+          sessionSeq: 4,
+          continuityDiagnostics: { source: 'runtime_replacement' },
+        },
+        () => '小太阳',
+      ),
+    ).toEqual({
+      content: '小太阳 的会话 #4 已自动接力；新会话已在本轮继续运行',
+      variant: 'info',
+    });
+
+    expect(
+      formatSessionSealRequested(
+        {
+          type: 'session_seal_requested',
+          catId: 'codex-sol',
+          sessionSeq: 5,
+          healthSnapshot: { fillRatio: 0.86 },
+        },
+        () => '小太阳',
+      ),
+    ).toEqual({
+      content: '小太阳 的会话 #5 已封存（上下文 86%），下次调用将自动创建新会话',
+      variant: 'info',
+    });
   });
 });
 

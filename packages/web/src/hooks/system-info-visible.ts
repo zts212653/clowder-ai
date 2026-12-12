@@ -155,7 +155,7 @@ export function formatSessionSealRequested(
   if (parsed.reason === 'native_binding_changed') {
     const change = parsed.identityChanged === true ? '角色身份' : '原生配置';
     return {
-      content: `${resolveCatName(catId)} 的${change}已更新，会话 #${sessionSeq} 已封存；正在带上历史继续`,
+      content: `${resolveCatName(catId)} 的${change}已更新，会话 #${sessionSeq} 已封存（原历史已保留）；本轮已在新会话中继续`,
       variant: 'info',
     };
   }
