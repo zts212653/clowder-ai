@@ -1,37 +1,6 @@
 'use strict';
 function bindThreadSettings() {
   const select = CHANGES.cafeSel;
-  function featureOptions() {
-    const board = projectData('board');
-    return [].concat(
-      board
-        ? board.featureIds
-            .filter(function (row) {
-              return row.featureId;
-            })
-            .map(function (row) {
-              const item = board.items.find(function (item) {
-                return item.id === row.id;
-              });
-              return { v: row.id, name: item.title };
-            })
-        : [],
-    );
-  }
-  MODALS.feature = function (m) {
-    const thread = sidebarData().threads.find(function (t) {
-        return t.id === (m.id || S.thread);
-      }),
-      value = CS.f['ft-sel'] != null ? CS.f['ft-sel'] : thread.backlogItemId || '';
-    return {
-      vm: { opts: featureOptions(), cur: value },
-      submit: function () {
-        return chatPort.action('threadFeatureSave', { id: thread.id, value: value }).then(function () {
-          CS.f['ft-sel'] = null;
-        });
-      },
-    };
-  };
   A.threadSettings = async function (d) {
     const id = d.id || chatPort.threadId,
       path = '/api/threads/' + encodeURIComponent(id);
@@ -81,8 +50,6 @@ function bindThreadSettings() {
         name: t.title,
         path: t.projectPath,
         pinned: !!t.pinned,
-        feats: featureOptions(),
-        feat: t.backlogItemId || '',
         disp: { id: m.id, record: 'follow' },
         open: m.open,
         goal: CS.f['ts-goal'],
@@ -137,17 +104,6 @@ function bindThreadSettings() {
     };
   };
   CHANGES.cafeSel = async function (e) {
-    if (e.target.id === 'ts-feat') {
-      const m = CS.modal;
-      m.error = '';
-      try {
-        await chatPort.action('threadFeatureSave', { id: m.id, value: e.target.value });
-      } catch (error) {
-        m.error = error.message;
-      }
-      render(true);
-      return;
-    }
     if (e.target.id !== 'ts-goal-cat') return select(e);
     CS.modal.goalCatId = e.target.value;
     render(true);

@@ -243,7 +243,6 @@ import { ContextEpochOwner } from './domains/cats/services/session/context/Conte
 import { SessionSealer } from './domains/cats/services/session/SessionSealer.js';
 import { TranscriptReader } from './domains/cats/services/session/TranscriptReader.js';
 import { TranscriptWriter } from './domains/cats/services/session/TranscriptWriter.js';
-import { createBacklogStore } from './domains/cats/services/stores/factories/BacklogStoreFactory.js';
 import { createFrustrationIssueStore } from './domains/cats/services/stores/factories/FrustrationIssueStoreFactory.js';
 import { createLabelStore } from './domains/cats/services/stores/factories/LabelStoreFactory.js';
 import { createMessageStore } from './domains/cats/services/stores/factories/MessageStoreFactory.js';
@@ -254,7 +253,6 @@ import { createSessionHandoffProposalStore } from './domains/cats/services/store
 import { createSummaryStore } from './domains/cats/services/stores/factories/SummaryStoreFactory.js';
 import { createTaskStore } from './domains/cats/services/stores/factories/TaskStoreFactory.js';
 import { createThreadStore } from './domains/cats/services/stores/factories/ThreadStoreFactory.js';
-import { createWorkflowSopStore } from './domains/cats/services/stores/factories/WorkflowSopStoreFactory.js';
 import { InMemoryContextEpochStore } from './domains/cats/services/stores/ports/ContextEpochStore.js';
 import { classifyInvocationRecoveryStatus } from './domains/cats/services/stores/ports/invocation-state-machine.js';
 import type { MessageAppendListener, StoredMessage } from './domains/cats/services/stores/ports/MessageStore.js';
@@ -366,7 +364,6 @@ import {
   approvalHubRoutes,
   audioProxyRoutes,
   auditRoutes,
-  backlogRoutes,
   bootcampRoutes,
   brakeRoutes,
   callbacksRoutes,
@@ -388,7 +385,6 @@ import {
   exportRoutes,
   externalRuntimeSessionsRoutes,
   featTrajectoryRoutes,
-  featureDocDetailRoutes,
   firstRunQuestRoutes,
   frustrationIssueRoutes,
   governanceStatusRoute,
@@ -448,7 +444,6 @@ import {
   ttsRoutes,
   uploadsRoutes,
   usageRoutes,
-  workflowSopRoutes,
   workspaceEditRoutes,
   workspaceGitRoutes,
   workspaceRoutes,
@@ -1297,8 +1292,6 @@ async function initializeApi(
     void hydrateTraceStoreFromRedis(telemetryHandle.traceStore, redis).catch(() => {});
   }
 
-  const backlogStore = createBacklogStore(redis);
-  const workflowSopStore = createWorkflowSopStore(redis);
   const summaryStore = createSummaryStore(redis);
   const taskProgressStore = createTaskProgressStore(redis);
   const draftStore = createDraftStore(redis);
@@ -2598,7 +2591,6 @@ async function initializeApi(
     sessionSealer,
     draftStore,
     taskStore,
-    ...(workflowSopStore ? { workflowSopStore } : {}),
     executionDigestStore,
     socketManager,
     ...(tmuxGateway ? { tmuxGateway } : {}),
@@ -3878,7 +3870,6 @@ async function initializeApi(
     callbackAuthNotifier,
     taskStore,
     ownedWaitStatusReader,
-    backlogStore,
     threadStore,
     companionSettings,
     sessionChainStore,
@@ -3909,7 +3900,6 @@ async function initializeApi(
           deploymentWaitLifecycleHolder,
         }
       : {}),
-    ...(workflowSopStore ? { workflowSopStore } : {}),
     queueProcessor,
     invocationQueue,
     ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
@@ -4037,7 +4027,6 @@ async function initializeApi(
     invocationTracker,
     draftStore,
     taskProgressStore,
-    backlogStore,
     ...(readStateStore ? { readStateStore } : {}),
     guideSessionStore,
     labelStore,
@@ -4611,7 +4600,6 @@ async function initializeApi(
     },
     threadArchiveSource: { dataDir: transcriptDataDir, sessions: sessionChainStore },
     threadProjections: {
-      backlogStore,
       cats: {
         getAllCatIds: () => [...catRegistry.getAllIds()],
         getCatDisplayName: (id) => catRegistry.tryGet(id)?.config.displayName ?? id,
@@ -5817,8 +5805,6 @@ async function initializeApi(
         : null,
   });
 
-  await app.register(backlogRoutes, { backlogStore, threadStore, messageStore });
-
   // F233 Phase C C2b: feat trajectory query routes (Hub UI + 轨迹下钻)
   // Store: Redis-backed in production; InMemory fallback if Redis unavailable (preserves
   // route shape for opus-48 UI smoke tests but data wipes on restart — production needs Redis)
@@ -5938,9 +5924,6 @@ async function initializeApi(
   });
 
   await app.register(executionDigestRoutes, { executionDigestStore });
-  if (workflowSopStore) {
-    await app.register(workflowSopRoutes, { workflowSopStore, backlogStore });
-  }
   await app.register(summariesRoutes, { summaryStore, socketManager });
   await app.register(projectsRoutes);
   await app.register(mkdirRoute);
@@ -6005,7 +5988,6 @@ async function initializeApi(
       },
     },
   });
-  await app.register(featureDocDetailRoutes);
   const { createCodexTerminalLoginDriver } = await import('./config/codex-login-driver.js');
 
   await app.register(accountsRoutes, {

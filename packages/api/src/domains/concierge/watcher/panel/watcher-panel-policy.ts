@@ -24,7 +24,6 @@ export const WATCHER_PANEL_CALLBACK_ROUTES = Object.freeze([
   'GET /api/callbacks/profile',
   'GET /api/callbacks/list-tasks',
   'GET /api/callbacks/feat-index',
-  'GET /api/callbacks/get-workflow-sop',
   'GET /api/callbacks/rich-block-rules',
   'GET /api/callbacks/custody-events',
   'GET /api/callbacks/hold-ball/current',

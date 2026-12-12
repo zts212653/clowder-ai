@@ -341,25 +341,6 @@ describe('MCP Callback Tools', () => {
     assert.equal(capturedOptions.headers['x-callback-token'], 'test-token');
   });
 
-  test('handleUpdateWorkflow forwards taskId for deterministic task-backed Mission Hub import', async () => {
-    const { handleUpdateWorkflow } = await import('../dist/tools/callback-tools.js');
-    let capturedUrl;
-    let capturedOptions;
-    globalThis.fetch = async (url, options) => {
-      capturedUrl = url;
-      capturedOptions = options;
-      return { ok: true, json: async () => ({ status: 'ok' }) };
-    };
-
-    await handleUpdateWorkflow({ featureId: 'F287', taskId: 'task-f287', stage: 'impl' });
-
-    assert.ok(capturedUrl.endsWith('/api/callbacks/update-workflow-sop'));
-    const body = JSON.parse(capturedOptions.body);
-    assert.equal(body.featureId, 'F287');
-    assert.equal(body.taskId, 'task-f287');
-    assert.equal(body.stage, 'impl');
-  });
-
   test('handlePostMessage forwards same-thread coordination lifecycle metadata', async () => {
     const { handlePostMessage } = await import('../dist/tools/callback-tools.js');
     let capturedOptions;

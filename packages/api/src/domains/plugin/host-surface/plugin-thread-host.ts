@@ -214,8 +214,7 @@ async function readOwnerThreadCandidates(input: PluginThreadHostDeps, threadIds:
 export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThreadHost {
   const history = input.messageStore && createPluginThreadHistory(input.messageStore, input.ownerUserId);
   const { invocationSource, pluginInstanceId } = input;
-  const summary = (thread: Thread) =>
-    projectThread(thread, input.ownerUserId, input.backlogStore, input.threadDeepLinkUrl);
+  const summary = (thread: Thread) => projectThread(thread, input.ownerUserId, input.threadDeepLinkUrl);
   const requireService = () => {
     input.assertCurrent?.();
   };
@@ -433,7 +432,7 @@ export function createPluginThreadHost(input: PluginThreadHostDeps): PluginThrea
         const row =
           userId === input.ownerUserId
             ? await summary(thread)
-            : await projectThread(thread, userId, input.backlogStore, input.threadDeepLinkUrl);
+            : await projectThread(thread, userId, input.threadDeepLinkUrl);
         if (!include || thread.createdBy !== userId) return row;
         return {
           ...row,

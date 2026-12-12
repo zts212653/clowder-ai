@@ -1749,9 +1749,6 @@ function ChatBinding({
           patchThread(id, { title }, { refresh: false }),
         );
         return;
-      case 'threadFeatureSave':
-        await patchThread(args.id || threadId, { backlogItemId: args.value || null });
-        return true;
       case 'preferredCats': {
         const admission = threadId === 'default' ? admissionRef.current : null;
         const selected =

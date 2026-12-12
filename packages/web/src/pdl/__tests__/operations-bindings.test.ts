@@ -1,4 +1,4 @@
-import type { BacklogItem, EntrustedWorkOwnerReadV1 } from '@cat-cafe/shared';
+import type { EntrustedWorkOwnerReadV1 } from '@cat-cafe/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   cancelHoldWait,
@@ -7,7 +7,6 @@ import {
 } from '@/hooks/useActiveExecutionProjection';
 import { useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { apiFetch } from '@/utils/api-client';
-import { useBoardBindings } from '../useBoardBindings';
 import { useHomeBindings } from '../useHomeBindings';
 import { useScheduleBindings } from '../useScheduleBindings';
 import { fixtureData } from './chat-fixture';
@@ -29,7 +28,7 @@ const projection = vi.hoisted(() => ({
 }));
 vi.mock('@/hooks/useEntrustedWorkProjection', () => ({ useEntrustedWorkProjection: () => projection }));
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-let backlog: BacklogItem[], writes: { path: string; body: Record<string, unknown> }[], rejectWrite: boolean;
+let writes: { path: string; body: Record<string, unknown> }[], rejectWrite: boolean;
 let managedExitCode: number | null | undefined;
 let managedRecovery: Record<string, unknown> = { version: 1, attempts: 0, nextAttemptAt: 99 };
 beforeEach(() => {
@@ -40,28 +39,6 @@ beforeEach(() => {
   managedExitCode = undefined;
   writes = [];
   useActiveExecutionStore.setState({ hydration: 'ready', unavailableProjectPaths: [], waits: [] });
-  backlog = [
-    {
-      id: 'owner-item',
-      title: '[F901] Real feature',
-      summary: 'Owner summary',
-      priority: 'p1',
-      tags: ['feature:f901'],
-      status: 'suggested',
-      createdBy: 'user',
-      createdAt: 1,
-      updatedAt: 2,
-      audit: [],
-      suggestion: {
-        catId: 'codex',
-        why: 'why',
-        plan: 'plan',
-        requestedPhase: 'research',
-        status: 'pending',
-        suggestedAt: 2,
-      },
-    },
-  ] as unknown as BacklogItem[];
   vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
     const path = String(raw),
       url = new URL(path, 'https://api.test'),
@@ -70,8 +47,6 @@ beforeEach(() => {
       const body = JSON.parse(String(init?.body ?? '{}'));
       writes.push({ path: url.pathname, body });
       if (rejectWrite) return response({ error: 'owner_conflict' }, 409);
-      if (url.pathname.endsWith('/decide-claim'))
-        backlog = [{ ...backlog[0], status: 'dispatched', dispatchedThreadId: 'dispatched-owner' }];
       return response({ ok: true });
     }
     if (url.pathname === '/api/runtime-deployment/waits')
@@ -110,7 +85,6 @@ beforeEach(() => {
           transitions: [{ revision: 3, state: 'running', at: 5 }],
         },
       });
-    if (url.pathname === '/api/backlog/items') return response({ items: backlog });
     if (url.pathname === '/api/threads')
       return response({
         threads: [
@@ -119,17 +93,9 @@ beforeEach(() => {
             title: 'F901 actual',
             participants: ['codex'],
             lastActiveAt: 3,
-            backlogItemId: 'owner-item',
           },
         ],
       });
-    if (url.pathname === '/api/backlog/feature-doc-detail')
-      return response({
-        featureId: 'F901',
-        dependencies: { blockedBy: ['F902'] },
-        phases: [{ id: 'p1', name: 'Real phase', acs: [{ id: 'ac', text: 'Actual AC', done: true }] }],
-      });
-    if (url.pathname.endsWith('/workflow-sop')) return response({ error: 'not_found' }, 404);
     throw new Error('Unexpected operation owner ' + path);
   });
 });
@@ -265,36 +231,6 @@ it.each(['home', 'live'])('retries %s through the existing execution and deploym
   expect(refreshActiveExecutionProjection).toHaveBeenCalledWith(data.threadId, '/canonical-project');
   expect(reads.filter((p) => p === '/api/runtime-deployment/waits?scope=all')).toHaveLength(before + 1);
   expect(result.current.project().live.load).toBe('');
-});
-
-it('projects board phases, canonical suggestions and guarded owner receipts rather than demo transitions', async () => {
-  const data = fixtureData();
-  const ui = { boardV: 'list', hbItem: 'owner-item', hbView: 'sug', depScope: 'all', node: '', zoom: 1, pan: [0, 0] },
-    hook = renderHook(
-      () => useOwnerProjection('board', useBoardBindings(data, ui, true, ['F901']), { data, ws: ui }),
-      (value) => value.ownerView,
-    );
-  await waitFor(() => expect(hook.result.current.project().hubPanel.load).toBe(''));
-  await waitFor(() => expect(hook.result.current.project().hubPanel.feats[0].phases).toHaveLength(1));
-  const feature = hook.result.current.project().hubPanel.feats[0];
-  expect(feature.phases).toEqual([{ label: 'Real phase', pct: 100, hasPct: true, criteria: ['Actual AC'] }]);
-  expect(feature.sel).toMatchObject({ k: 'owner-item', canApprove: true });
-  rejectWrite = true;
-  await act(async () => {
-    await expect(hook.result.current.action('hbApprove', { k: 'owner-item' })).rejects.toThrow('owner_conflict');
-  });
-  expect(hook.result.current.project().boardItems[0].status).toBe('suggested');
-  rejectWrite = false;
-  await act(() => hook.result.current.action('hbApprove', { k: 'owner-item' }));
-  await waitFor(() => expect(hook.result.current.project().boardItems[0].dispatchedThreadId).toBe('dispatched-owner'));
-  expect(writes.at(-1)).toEqual({
-    path: '/api/backlog/items/owner-item/decide-claim',
-    body: { decision: 'approve', threadPhase: 'research' },
-  });
-  ui.hbView = 'sop';
-  await act(() => hook.result.current.action('boardSelect', {}));
-  await waitFor(() => expect(hook.result.current.project().hubPanel.load).toBe(''));
-  expect(hook.result.current.project().hubPanel.feats[0].sel?.sop).toBeNull();
 });
 
 it('deduplicates current Work identities and uses actual start/deadline dates, leaving wakeups out of the calendar', () => {

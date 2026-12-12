@@ -30,7 +30,6 @@ import {
   messageSearchAnswerAttachmentSchema,
   normalizeRichBlock,
   normalizeSopDefinitionId,
-  resolveWorkflowSopSkill,
   reviewSubjectRefSchema,
   runtimeConversationResponseSchema,
   richBlockSchema as sharedRichBlockSchema,
@@ -109,7 +108,6 @@ import { compareCursors, cursorFor, parseCursor } from '../domains/cats/services
 import { isDisplayOnlySystemMessage } from '../domains/cats/services/stores/host-message-policy.js';
 import { agentKeyExplicitPostProducer } from '../domains/cats/services/stores/message-content/message-rich-attachment.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
-import type { IBacklogStore } from '../domains/cats/services/stores/ports/BacklogStore.js';
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { IInvocationRecordStore } from '../domains/cats/services/stores/ports/InvocationRecordStore.js';
 import {
@@ -252,13 +250,11 @@ import {
   readCallbackMessageWindow,
 } from './callback-visible-history.js';
 import { registerCallbackWithdrawThreadProposalRoutes } from './callback-withdraw-thread-proposal-routes.js';
-import { registerCallbackWorkflowSopRoutes } from './callback-workflow-sop-routes.js';
 import { isCatHiddenWatcherCallbackCard } from './canceled-watcher-callback.js';
 import { registerCompanionWorkReadRoutes } from './companion-work-read.js';
 import { resolveCrossThreadCoordination } from './cross-thread-coordination.js';
 import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordination-outbound.js';
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';
-import { buildThreadIdsByFeatId, normalizeFeatId } from './feature-thread-resolver.js';
 import { guardLiveCarrierRead, isWatcherRead } from './live-carrier-read-guard.js';
 import { registerCuePluginCallbacks } from './memory/cue-callback-routes.js';
 import {
@@ -868,7 +864,6 @@ export interface CallbackRoutesOptions {
   ) => Promise<{ memberCardCount: number }> | { memberCardCount: number };
   taskStore?: ITaskStore;
   ownedWaitStatusReader?: import('../domains/ball-custody/OwnedWaitStatus.js').OwnedWaitStatusReader;
-  backlogStore?: IBacklogStore;
   /** For thinking mode filtering in thread-context + thread-cats discovery */
   threadStore?: IThreadStore;
   /** F229: duty-cat ownership for callback projection and action admission. */
@@ -929,7 +924,6 @@ export interface CallbackRoutesOptions {
   /** F043 P1: feat_index provider override for tests */
   featIndexProvider?: () => Promise<FeatIndexEntry[]>;
   /** F073 P1: workflow SOP store for bulletin board */
-  workflowSopStore?: import('../domains/cats/services/stores/ports/WorkflowSopStore.js').IWorkflowSopStore;
   /** #872 P2: keep evidence index in sync when set-thread-metadata changes title. */
   observeThreadIndex?: import('../domains/plugin/host-surface/memory/thread-index-observer.js').ThreadIndexObserver;
   /** F102: DI memory services — SQLite-backed evidence store */
@@ -1203,7 +1197,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     socketManager,
     callbackAuthNotifier,
     taskStore,
-    backlogStore,
     threadStore,
     router,
     invocationRecordStore,
@@ -4487,51 +4480,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       app.log.info({ tool: 'thread-context', keywordScan: keywordScanTiming }, '[F148] keyword scan timing breakdown');
     }
 
-    // F073 P1: Look up workflow SOP for resume capsule if thread has linked backlog item
-    // P1-3: Only expose workflowSop when the thread belongs to this user
-    let workflowSop: Record<string, unknown> | undefined;
-    let boundedWorkflowSop: Record<string, unknown> | undefined;
-    if (effectiveThreadId && threadStore && opts.workflowSopStore) {
-      const thread = await threadStore.get(effectiveThreadId);
-      const isOwnThread = thread && (thread.createdBy === principalUserId || !overrideThreadId);
-      if (isOwnThread && thread?.backlogItemId) {
-        const sop = await opts.workflowSopStore.get(thread.backlogItemId);
-        if (sop) {
-          try {
-            const skill = resolveWorkflowSopSkill(sop);
-            workflowSop = {
-              featureId: sop.featureId,
-              sopDefinitionId: normalizeSopDefinitionId(sop.sopDefinitionId),
-              stage: sop.stage,
-              batonHolder: sop.batonHolder,
-              nextSkill: sop.nextSkill,
-              suggestedSkill: skill.skill,
-              suggestedSkillSource: skill.source,
-              resumeCapsule: sop.resumeCapsule,
-              checks: sop.checks,
-            };
-            boundedWorkflowSop = {
-              oversized: true,
-              truncated: true,
-              serializedBytes: Buffer.byteLength(JSON.stringify(workflowSop), 'utf8'),
-              drillDown: {
-                kind: 'workflow_sop',
-                tool: 'cat_cafe_get_workflow_sop',
-                args: {
-                  threadId: effectiveThreadId,
-                  ...(principal.kind === 'agent_key' ? { agentKeyCatId: principal.catId } : {}),
-                },
-              },
-            };
-          } catch (err) {
-            log.warn(
-              { err, backlogItemId: thread.backlogItemId, sopDefinitionId: sop.sopDefinitionId, stage: sop.stage },
-              'Skipping invalid workflowSop in thread-context',
-            );
-          }
-        }
-      }
-    }
+    // Legacy workflow-sop lookup retired in S0-3.
 
     // F211 BUG1 fix: resolve /uploads/ relative image URLs to absolute paths
     // so external runtimes (Antigravity/Bengal) can access image files.
@@ -4791,19 +4740,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
           contextScope: contextSelection.kind === 'unread' ? 'unread_delta' : 'recent_history',
           ...(executionSituation ? { situation: executionSituation } : {}),
           ...(keywordScanTiming ? { scanCapped: keywordScanTiming.scanCapped } : {}),
-          ...(workflowSop ? { workflowSop } : {}),
         },
-        ...(boundedWorkflowSop
-          ? {
-              boundedBase: {
-                threadId: effectiveThreadId,
-                contextScope: contextSelection.kind === 'unread' ? 'unread_delta' : 'recent_history',
-                ...(executionSituation ? { situation: executionSituation } : {}),
-                ...(keywordScanTiming ? { scanCapped: keywordScanTiming.scanCapped } : {}),
-                workflowSop: boundedWorkflowSop,
-              },
-            }
-          : {}),
         allCandidates,
         cursor: decodedCursor,
         scopeHash: cursorScopeHash,
@@ -5526,13 +5463,12 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
 
     const { featId, query, limit } = parsed.data;
 
-    const normalizedFeatId = featId ? normalizeFeatId(featId) : undefined;
+    const normalizedFeatId = featId ? featId.trim().toUpperCase() : undefined;
     const normalizedQuery = query?.trim().toLowerCase();
-    const threadIdsByFeatId = await buildThreadIdsByFeatId(threadStore, backlogStore, record.userId, app.log);
 
     let items = await (featIndexProvider ? featIndexProvider() : readFeatIndexEntries());
     if (normalizedFeatId) {
-      items = items.filter((item) => normalizeFeatId(item.featId) === normalizedFeatId);
+      items = items.filter((item) => item.featId.trim().toUpperCase() === normalizedFeatId);
     }
     if (normalizedQuery) {
       items = items.filter((item) => {
@@ -5545,7 +5481,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     const sliced = items.slice(0, requestedLimit);
     return {
       items: sliced.map((item) => {
-        const threadIds = threadIdsByFeatId.get(normalizeFeatId(item.featId)) ?? [];
+        const threadIds: string[] = [];
         const ownerCatId = resolveFeatureOwnerCatId(item.owner);
         const suggestedAction = buildFeatIndexSuggestedAction(item, threadIds[0], ownerCatId, record.threadId);
         return {
@@ -6050,15 +5986,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       socketManager,
       ...(threadStore ? { threadStore } : {}),
       ...(opts.liveTaskAuthority ? { liveTaskAuthority: opts.liveTaskAuthority } : {}),
-    });
-  }
-
-  if (opts.workflowSopStore && opts.backlogStore) {
-    registerCallbackWorkflowSopRoutes(app, {
-      workflowSopStore: opts.workflowSopStore,
-      backlogStore: opts.backlogStore,
-      ...(taskStore ? { taskStore } : {}),
-      threadStore: opts.threadStore,
     });
   }
 

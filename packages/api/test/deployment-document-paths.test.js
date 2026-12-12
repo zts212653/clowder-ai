@@ -44,7 +44,7 @@ for (const activeProfile of ['home', 'opensource']) {
       "export * from '../../../shared/deployment-defaults.ts';\n",
     );
     symlinkSync(dirname(require.resolve('yaml/package.json')), join(root, 'node_modules/yaml'), 'dir');
-    for (const file of ['git-doc-reader.js', 'backlog-doc-import.js', 'feat-index-doc-import.js']) {
+    for (const file of ['git-doc-reader.js', 'feat-index-doc-import.js']) {
       cpSync(join(apiRoot, 'dist/routes', file), join(root, 'api', file));
     }
     // The readers resolve the workspace root with the shared helper, which ships beside them in dist.
@@ -62,19 +62,12 @@ for (const activeProfile of ['home', 'opensource']) {
       import assert from 'node:assert/strict';
       import { readBacklogContent } from './api/git-doc-reader.js';
       import { readFeatIndexEntries } from './api/feat-index-doc-import.js';
-      import { buildBacklogInputFromFeature, parseActiveFeaturesFromBacklog } from './api/backlog-doc-import.js';
       const expected = ${JSON.stringify(roadmapPath)};
       assert.match(await readBacklogContent(), /Synthetic configured feature/);
       assert.match(await readBacklogContent('docs/OVERRIDE.md'), /explicit override/);
       const entries = await readFeatIndexEntries();
       assert.equal(entries.find(entry => entry.featId === 'F123')?.name, 'Synthetic configured feature');
-      const input = buildBacklogInputFromFeature({id:'F123',name:'Fixture',status:'spec',owner:'Fixture'}, 'fixture-user');
-      assert.ok(input.summary.startsWith('来源 ' + expected + ' | '), input.summary);
-      assert.throws(() => parseActiveFeaturesFromBacklog('malformed'), error =>
-        error.message.startsWith(expected.split('/').at(-1) + ' missing required columns:'));
-      assert.throws(() => parseActiveFeaturesFromBacklog('malformed', 'docs/OVERRIDE.md'),
-        /OVERRIDE.md missing required columns:/);
-      console.log(JSON.stringify({roadmapPath:expected,read:true,explicitOverride:true,featureIndex:true,summary:true}));
+      console.log(JSON.stringify({roadmapPath:expected,read:true,explicitOverride:true,featureIndex:true}));
     `,
     );
     const output = execFileSync(process.execPath, ['probe.mjs'], {

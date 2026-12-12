@@ -83,7 +83,6 @@ vi.mock('../useRecentWorks', () => ({ useRecentWorks: () => owners.recentWorks }
 vi.mock('../useDesktopUpdateBindings', () => ({ useDesktopUpdateBindings: () => owners.desktop }));
 vi.mock('../useSidebarBindings', () => ({ useSidebarBindings: () => owners.sidebar }));
 vi.mock('../useGeneralBindings', () => ({ useGeneralBindings: () => owners.general }));
-vi.mock('../useBoardBindings', () => ({ useBoardBindings: () => owners.board }));
 vi.mock('../useScheduleBindings', () => ({ useScheduleBindings: () => owners.schedule }));
 vi.mock('../useSignalBindings', () => ({ useSignalBindings: () => owners.signals }));
 vi.mock('../useTeamBindings', () => ({ useTeamBindings: () => owners.team }));

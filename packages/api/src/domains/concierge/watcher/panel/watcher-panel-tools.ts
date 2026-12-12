@@ -10,7 +10,6 @@ const panelToolNames = Object.freeze([
   'cat_cafe_get_recall_metrics',
   'cat_cafe_get_thread_cats',
   'cat_cafe_get_thread_metadata',
-  'cat_cafe_get_workflow_sop',
   'cat_cafe_list_labels',
   'cat_cafe_list_tasks',
   'cat_cafe_list_threads',

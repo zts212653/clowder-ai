@@ -51,7 +51,6 @@ describe('Callback Routes', () => {
   let markerQueue;
   let threadStore;
   let taskStore;
-  let backlogStore;
   let featIndexProvider;
   let labelStore;
   let invocationQueue;
@@ -63,13 +62,11 @@ describe('Callback Routes', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
 
     registry = new InvocationRegistry();
     messageStore = adaptMessageStore(new MessageStore());
     threadStore = new ThreadStore();
     taskStore = new TaskStore();
-    backlogStore = new BacklogStore();
     invocationQueue = undefined;
     const { createLabelStore } = await import('../dist/domains/cats/services/stores/factories/LabelStoreFactory.js');
     labelStore = createLabelStore();
@@ -93,9 +90,6 @@ describe('Callback Routes', () => {
       markerQueue,
       ...overrides,
     };
-    if (backlogStore !== undefined) {
-      options.backlogStore = backlogStore;
-    }
     if (taskStore !== undefined) {
       options.taskStore = taskStore;
     }
@@ -3120,146 +3114,6 @@ describe('Callback Routes', () => {
     });
   });
 
-  test('GET feat-index enriches threadIds from backlog feature tags via thread backlogItemId mapping', async () => {
-    featIndexProvider = async () => [
-      { featId: 'F040', name: 'Backlog Reorganization', status: 'in-progress' },
-      { featId: 'F043', name: 'MCP Unification', status: 'spec' },
-    ];
-
-    const backlogF040 = await backlogStore.create({
-      userId: 'user-1',
-      title: '[F040] Backlog Reorganization',
-      summary: 'feature f040',
-      priority: 'p1',
-      tags: ['feature:f040', 'status:in-progress'],
-      createdBy: 'user',
-    });
-    const backlogF043 = await backlogStore.create({
-      userId: 'user-1',
-      title: '[F043] MCP Unification',
-      summary: 'feature f043',
-      priority: 'p2',
-      tags: ['feature:f043', 'status:spec'],
-      createdBy: 'user',
-    });
-    const backlogOtherUser = await backlogStore.create({
-      userId: 'user-2',
-      title: '[F040] Other user feature',
-      summary: 'feature f040 from another user',
-      priority: 'p2',
-      tags: ['feature:f040', 'status:spec'],
-      createdBy: 'user',
-    });
-
-    const threadA = threadStore.create('user-1', 'F040 discussion');
-    const threadB = threadStore.create('user-1', 'F043 discussion');
-    const threadOtherUser = threadStore.create('user-2', 'F040 other user');
-    threadStore.linkBacklogItem(threadA.id, backlogF040.id);
-    threadStore.linkBacklogItem(threadB.id, backlogF043.id);
-    threadStore.linkBacklogItem(threadOtherUser.id, backlogOtherUser.id);
-
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'opus');
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/callbacks/feat-index',
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
-    });
-
-    assert.equal(response.statusCode, 200);
-    const body = JSON.parse(response.body);
-    const f040 = body.items.find((item) => item.featId === 'F040');
-    const f043 = body.items.find((item) => item.featId === 'F043');
-
-    assert.ok(f040);
-    assert.ok(f043);
-    assert.deepEqual(f040.threadIds, [threadA.id]);
-    assert.deepEqual(f043.threadIds, [threadB.id]);
-  });
-
-  test('GET feat-index returns owner-derived suggested cross-post action when feature has a thread', async () => {
-    featIndexProvider = async () => [
-      { featId: 'F193', name: 'Cross Thread Comm', status: 'in-progress', owner: '布偶猫' },
-    ];
-
-    const backlogF193 = await backlogStore.create({
-      userId: 'user-1',
-      title: '[F193] Cross Thread Comm',
-      summary: 'feature f193',
-      priority: 'p1',
-      tags: ['feature:f193', 'status:in-progress'],
-      createdBy: 'user',
-    });
-    const owningThread = threadStore.create('user-1', 'F193 owning thread');
-    threadStore.linkBacklogItem(owningThread.id, backlogF193.id);
-
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/callbacks/feat-index?featId=F193',
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
-    });
-
-    assert.equal(response.statusCode, 200);
-    const body = JSON.parse(response.body);
-    assert.deepEqual(body.items[0], {
-      featId: 'F193',
-      name: 'Cross Thread Comm',
-      status: 'in-progress',
-      owner: '布偶猫',
-      ownerCatId: 'opus',
-      threadIds: [owningThread.id],
-      suggestedAction: {
-        type: 'cross_post',
-        threadId: owningThread.id,
-        featureId: 'F193',
-        ownerCatId: 'opus',
-        targetCats: ['opus'],
-        reason: 'F193 is owned by opus; dispatch findings to the owning thread.',
-        source: 'feat_index',
-      },
-    });
-  });
-
-  test('GET feat-index suppresses suggested cross-post action for the current thread', async () => {
-    featIndexProvider = async () => [
-      { featId: 'F193', name: 'Cross Thread Comm', status: 'in-progress', owner: '布偶猫' },
-    ];
-
-    const backlogF193 = await backlogStore.create({
-      userId: 'user-1',
-      title: '[F193] Cross Thread Comm',
-      summary: 'feature f193',
-      priority: 'p1',
-      tags: ['feature:f193', 'status:in-progress'],
-      createdBy: 'user',
-    });
-    const currentThread = threadStore.create('user-1', 'F193 owning thread');
-    threadStore.linkBacklogItem(currentThread.id, backlogF193.id);
-
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex', currentThread.id);
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/callbacks/feat-index?featId=F193',
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
-    });
-
-    assert.equal(response.statusCode, 200);
-    const body = JSON.parse(response.body);
-    assert.deepEqual(body.items[0], {
-      featId: 'F193',
-      name: 'Cross Thread Comm',
-      status: 'in-progress',
-      owner: '布偶猫',
-      ownerCatId: 'opus',
-      threadIds: [currentThread.id],
-    });
-  });
-
   test('GET feat-index keeps owner-derived suggested action metadata when no feature thread is known', async () => {
     featIndexProvider = async () => [{ featId: 'F194', name: 'Owner Only Feature', status: 'spec', owner: '布偶猫' }];
 
@@ -3382,54 +3236,6 @@ describe('Callback Routes', () => {
       status: 'spec',
       owner: '布偶猫/缅因猫',
       threadIds: [],
-    });
-  });
-
-  test('GET feat-index does not route multi-owner features to a single owner when feature has a thread', async () => {
-    featIndexProvider = async () => [
-      {
-        featId: 'F125',
-        name: 'Alpha Test Channel',
-        status: 'in-progress',
-        owner: '缅因猫(gpt52) + 布偶猫(opus)',
-      },
-    ];
-
-    const backlogF125 = await backlogStore.create({
-      userId: 'user-1',
-      title: '[F125] Alpha Test Channel',
-      summary: 'feature f125',
-      priority: 'p1',
-      tags: ['feature:f125', 'status:in-progress'],
-      createdBy: 'user',
-    });
-    const owningThread = threadStore.create('user-1', 'F125 owning thread');
-    threadStore.linkBacklogItem(owningThread.id, backlogF125.id);
-
-    const app = await createApp();
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex');
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/callbacks/feat-index?featId=F125',
-      headers: { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken },
-    });
-
-    assert.equal(response.statusCode, 200);
-    const body = JSON.parse(response.body);
-    assert.deepEqual(body.items[0], {
-      featId: 'F125',
-      name: 'Alpha Test Channel',
-      status: 'in-progress',
-      owner: '缅因猫(gpt52) + 布偶猫(opus)',
-      threadIds: [owningThread.id],
-      suggestedAction: {
-        type: 'cross_post',
-        threadId: owningThread.id,
-        featureId: 'F125',
-        reason: 'F125 has an owning thread; dispatch findings there if relevant.',
-        source: 'feat_index',
-      },
     });
   });
 

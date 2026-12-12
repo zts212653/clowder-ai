@@ -29,10 +29,45 @@ import type { RawTranscriptEvent, ReplayEngineState, ReplayEvent, SpeedMultiplie
 import type { ChatMessage } from '@/stores/chat-types';
 import { request as ownerRead, write } from './owner-api';
 
-export function useReplayBindings(featureItems: readonly BacklogItem[] = [], needed: boolean | number = false) {
+export function useReplayBindings(
+  featureItems: readonly BacklogItem[] | 'trajectory' = [],
+  needed: boolean | number = false,
+) {
   const [thread, setThread] = useState<string | null>(null);
   const [source, setSource] = useState('thread');
   const [threadStoryId, setThreadStoryId] = useState<string | null>(null);
+  const [trajectoryFeatures, setTrajectoryFeatures] = useState<
+    readonly { id: string; featureId: string; title: string }[]
+  >([]);
+  const loadFromTrajectory = featureItems === 'trajectory';
+  useEffect(() => {
+    if (!needed || !loadFromTrajectory) return;
+    const abort = new AbortController();
+    void ownerRead<{ feats?: readonly string[] }>('/api/feat-trajectory/feats', {
+      signal: abort.signal,
+    }).then(
+      (result) => {
+        if (abort.signal.aborted) return;
+        const feats = Array.isArray(result?.feats) ? result.feats : [];
+        setTrajectoryFeatures(
+          feats
+            .filter((feat): feat is string => typeof feat === 'string' && feat.trim().length > 0)
+            .map((feat) => ({ id: feat, featureId: feat, title: feat })),
+        );
+      },
+      () => {
+        if (!abort.signal.aborted) setTrajectoryFeatures([]);
+      },
+    );
+    return () => abort.abort();
+  }, [needed, loadFromTrajectory]);
+  const features = useMemo(
+    () =>
+      loadFromTrajectory
+        ? trajectoryFeatures
+        : featureItems.map((item) => ({ id: item.id, featureId: extractFeatureId(item.tags), title: item.title })),
+    [featureItems, loadFromTrajectory, trajectoryFeatures],
+  );
   const storyId = source === 'thread' ? threadStoryId : source === 'guide' ? null : 'feat:' + source;
   const [annotations, setAnnotations] = useState<{
     storyId: string | null;
@@ -290,8 +325,7 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       return true;
     }
     if (name === 'rpSource') {
-      if (args.v !== 'thread' && !featureItems.some((item) => extractFeatureId(item.tags) === args.v))
-        throw new Error('播放来源已变化');
+      if (args.v !== 'thread' && !features.some((item) => item.featureId === args.v)) throw new Error('播放来源已变化');
       replayAbort.current?.abort();
       if (source === args.v) {
         retry((count) => count + 1);
@@ -392,10 +426,6 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
     return messages;
   }, [events, current, typingMs]);
   const chapters = useMemo(() => extractChapters(read.events), [read.events]);
-  const features = useMemo(
-    () => featureItems.map((item) => ({ id: item.id, featureId: extractFeatureId(item.tags), title: item.title })),
-    [featureItems],
-  );
   const rawData = useMemo(
     () => ({
       ...read,

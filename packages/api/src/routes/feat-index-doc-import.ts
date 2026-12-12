@@ -1,10 +1,79 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { deploymentDefaults } from '@cat-cafe/shared';
 import { parse as parseYaml } from 'yaml';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
-import { parseActiveFeaturesFromBacklog } from './backlog-doc-import.js';
+
+interface RoadmapFeatureRow {
+  id: string;
+  name: string;
+  status: string;
+  owner: string;
+  link?: string;
+}
+
+function parseTableCells(line: string): string[] {
+  const normalized = line.trim();
+  if (!normalized.startsWith('|')) return [];
+  const body = normalized.endsWith('|') ? normalized.slice(1, -1) : normalized.slice(1);
+  return body.split('|').map((cell) => cell.trim());
+}
+
+function isSeparatorRow(cells: string[]): boolean {
+  return cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function extractLink(linkCell: string): string | undefined {
+  const match = linkCell.match(/\[[^\]]+\]\(([^)]+)\)/);
+  return match?.[1]?.trim() || undefined;
+}
+
+function parseActiveFeaturesFromBacklog(
+  markdown: string,
+  documentPath = deploymentDefaults.roadmapPath,
+): RoadmapFeatureRow[] {
+  const lines = markdown.split(/\r?\n/);
+  const requiredColumns = ['id', '名称', 'status', 'owner'];
+  const headerIndex = lines.findIndex((line) => {
+    if (!line.trim().startsWith('|')) return false;
+    const cells = parseTableCells(line);
+    const lowerCells = cells.map((c) => c.trim().toLowerCase());
+    return requiredColumns.every((col) => lowerCells.includes(col));
+  });
+  if (headerIndex < 0) {
+    throw new Error(`${basename(documentPath)} missing required columns: ${requiredColumns.join(', ')}.`);
+  }
+  const headerCells = parseTableCells(lines[headerIndex]!);
+  const colIndex = new Map<string, number>();
+  for (const [i, cell] of headerCells.entries()) colIndex.set(cell.trim().toLowerCase(), i);
+  const idCol = colIndex.get('id')!;
+  const nameCol = colIndex.get('名称')!;
+  const statusCol = colIndex.get('status')!;
+  const ownerCol = colIndex.get('owner')!;
+  const linkCol = colIndex.get('link');
+  const rows: RoadmapFeatureRow[] = [];
+  const seen = new Set<string>();
+  for (let index = headerIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index]?.trim() ?? '';
+    if (line.length === 0) continue;
+    if (!line.startsWith('|')) break;
+    const cells = parseTableCells(line);
+    if (cells.length < requiredColumns.length || isSeparatorRow(cells)) continue;
+    const id = cells[idCol]?.trim().toUpperCase() ?? '';
+    if (!/^F\d{3}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const link = linkCol != null ? extractLink(cells[linkCol] ?? '') : undefined;
+    rows.push({
+      id,
+      name: cells[nameCol]?.trim() ?? '',
+      status: cells[statusCol]?.trim() ?? 'idea',
+      owner: cells[ownerCol]?.trim() ?? '三猫',
+      ...(link ? { link } : {}),
+    });
+  }
+  return rows;
+}
 
 export interface FeatIndexEntry {
   featId: string;

@@ -33,48 +33,6 @@ function consoleProjection(owner: string, source: unknown, state: Record<string,
   return { project: console.read, push, models, projectChatModels, render };
 }
 
-it('projects board selection and dependency views from the held feature records', () => {
-  let source = {
-    items: [
-      { id: 'item', title: '[F900] Owner feature', tags: ['F900'], status: 'open', priority: 'p1' },
-      { id: 'neighbor', title: '[F901] Neighbor feature', tags: ['F901'], status: 'open', priority: 'p1' },
-    ],
-    featureIds: [
-      { id: 'item', featureId: 'F900' },
-      { id: 'neighbor', featureId: 'F901' },
-    ],
-    read: { load: '' },
-    docs: {},
-    threads: [],
-    sop: { id: '', value: null, load: '' },
-    sopDefinition: { stages: [] },
-    dialog: null,
-  };
-  const ui = { boardV: 'list', hbItem: null, hbView: 'sug', depScope: 'all', node: null, zoom: 1, pan: [0, 0] };
-  const console = consoleProjection('board', source, ui);
-  const before = console.project("projectData('board').items");
-  expect(console.push(source)).toEqual({
-    board: { added: [], changed: [], removed: [], orderChanged: false, fields: [] },
-  });
-  expect(console.render).not.toHaveBeenCalled();
-  source = {
-    ...source,
-    items: source.items.map((row, i) => (i ? row : { ...row, title: '[F900] Unpushed source change' })),
-  };
-  for (let i = 0; i < 100; i++) expect(console.project('boardModels().hubPanel.feats[0].name')).toBe('Owner feature');
-  ui.boardV = 'deps';
-  expect(console.project('boardModels().hubPanel.deps.graph.nodes[0].id')).toBe('F900');
-  expect(console.push(source)).toEqual({
-    board: { added: [], changed: ['item'], removed: [], orderChanged: false, fields: [] },
-  });
-  expect(console.render).toHaveBeenCalledExactlyOnceWith(true);
-  const after = console.project("projectData('board').items");
-  expect(after[0]).not.toBe(before[0]);
-  expect(after[1]).toBe(before[1]);
-  expect(console.project('boardModels().hubPanel.feats[0].name')).toBe('Unpushed source change');
-  expect(console.models).not.toHaveBeenCalled();
-});
-
 it('projects calendar rows from canonical date facts and the local selected day', () => {
   const date = new Date(2026, 10, 5, 12).getTime();
   const read = {
