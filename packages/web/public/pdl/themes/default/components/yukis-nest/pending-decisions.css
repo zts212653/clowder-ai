@@ -648,6 +648,9 @@ input[type="file"].input:hover::-webkit-file-upload-button {
   cursor: pointer;
   z-index: 2;
 }
+[data-fold="bottom"][data-foldable="1"] > .fold-tg {
+  position: relative;
+}
 [data-fold][data-foldable="1"] > .fold-tg {
   z-index: 3;
   transition: color var(--dur-fast), background var(--dur-fast);
