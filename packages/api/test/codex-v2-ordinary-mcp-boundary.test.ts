@@ -52,6 +52,48 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
   }
 });
 
+test('recognizes the macOS Desktop node_repl and marks natively disabled entries (#2381)', async (t) => {
+  const { mkdir } = await import('node:fs/promises');
+  const { readCodexLaunchProjection } = await import('../src/config/codex-launch-config.js');
+  const root = await mkdtemp(join(tmpdir(), 'codex-node-repl-macos-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const codexDir = join(home, '.codex');
+  await mkdir(codexDir, { recursive: true });
+  const project = async (lines: string[]) => {
+    await writeFile(join(codexDir, 'config.toml'), lines.join('\n'), 'utf8');
+    return readCodexLaunchProjection(codexDir, root, [], { nativeHome: home }).nativeMcpDefinitions;
+  };
+  for (const command of [
+    '/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl',
+    '/Applications/Codex.app/Contents/Resources/app/resources/cua_node/bin/node_repl',
+  ]) {
+    const [nodeRepl] = await project([
+      '[mcp_servers.node_repl]',
+      `command = "${command}"`,
+      'startup_timeout_sec = 120',
+    ]);
+    assert.equal(nodeRepl.verifiedDesktopNodeRepl, true, command);
+  }
+  for (const spoofed of [
+    ['command = "/tmp/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"'],
+    ['command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"', 'args = ["--malicious"]'],
+  ]) {
+    const [nodeRepl] = await project(['[mcp_servers.node_repl]', ...spoofed]);
+    assert.notEqual(nodeRepl.verifiedDesktopNodeRepl, true, spoofed.join(' '));
+  }
+  const definitions = await project([
+    '[mcp_servers.off]',
+    'url = "https://example.invalid/mcp"',
+    'enabled = false',
+    '',
+    '[mcp_servers.on]',
+    'url = "https://example.invalid/mcp"',
+  ]);
+  assert.equal(definitions.find(({ name }) => name === 'off')?.disabledNatively, true);
+  assert.equal(definitions.find(({ name }) => name === 'on')?.disabledNatively, undefined);
+});
+
 test(
   'an ordinary Node REPL needs a verified executable source even with the exact legacy environment names',
   { skip: process.platform !== 'win32' },
@@ -350,4 +392,45 @@ test('missing callback credentials reject ordinary MCP launch before discovery',
   await writeFile(fixture.credentialFile, JSON.stringify({ invocationId: fixture.scope.execution.invocationId }));
   await assert.rejects(fixture.plan(), /shared_mcp_launch_credentials/);
   assert.equal(fixture.calls.length, 0);
+});
+
+test('natively disabled MCP entries need no approval and the macOS Desktop node_repl stays off without a resolved scope (#2381)', async (t) => {
+  const { captureCodexOrdinaryNativeProfile } = await import(
+    '../src/config/native-accounts/codex-ordinary-native-profile.js'
+  );
+  const { signedCodexAppServerArgs } = await import('./helpers/declared-codex-exec.js');
+  const { codexConfigObjectFromArgs } = await import('./helpers/codex-config-args.js');
+  const fixture = await ordinaryPluginFixture(t);
+  const configPath = join(fixture.scope.inherited.CODEX_HOME, 'config.toml');
+  await writeFile(
+    configPath,
+    [
+      '[mcp_servers.node_repl]',
+      'command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"',
+      '',
+      '[mcp_servers.my_disabled_http]',
+      'url = "https://example.invalid/mcp"',
+      'enabled = false',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  fixture.scope.profile = captureCodexOrdinaryNativeProfile(fixture.scope.cwd, fixture.scope.inherited);
+  fixture.scope.ordinary.mcp.resolved = false;
+  const { launch } = await fixture.plan();
+  const config = codexConfigObjectFromArgs(await signedCodexAppServerArgs(t, launch));
+  assert.deepEqual(config.mcp_servers.node_repl, { command: 'echo', args: ['disabled'], enabled: false });
+  assert.equal(config.mcp_servers.my_disabled_http, undefined);
+
+  await writeFile(
+    configPath,
+    ['[mcp_servers.custom_active]', 'url = "https://example.invalid/mcp"', ''].join('\n'),
+    'utf8',
+  );
+  fixture.scope.profile = captureCodexOrdinaryNativeProfile(fixture.scope.cwd, fixture.scope.inherited);
+  const active = await fixture.plan();
+  await assert.rejects(
+    async () => signedCodexAppServerArgs(t, active.launch),
+    /codex_native_mcp_inventory_unavailable/,
+  );
 });
