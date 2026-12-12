@@ -27,9 +27,10 @@ export const builtinThemes = {
     if (!reads.has(id))
       reads.set(
         id,
-        readPackage(roots, id).catch((error: NodeJS.ErrnoException & { status?: number }) => {
+        readPackage(roots, id).catch((error: NodeJS.ErrnoException & { status?: number; statusCode?: number }) => {
           // The production package route translates a missing file into HTTP 404.
           if (error.code === 'ENOENT') error.status = 404;
+          else if (typeof error.statusCode === 'number') error.status = error.statusCode;
           throw error;
         }),
       );

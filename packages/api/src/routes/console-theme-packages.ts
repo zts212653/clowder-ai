@@ -6,6 +6,7 @@ import {
   assetMimes,
   exportCustomTheme,
   exportPackage,
+  InvalidThemePackageError,
   installPackage,
   isBuiltin,
   listPackages,
@@ -38,6 +39,7 @@ export async function consoleThemePackageRoutes(
   app.setErrorHandler((error, _request, reply) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
       return reply.code(404).send({ error: 'Theme or asset not found' });
+    if (error instanceof InvalidThemePackageError) return reply.code(error.statusCode).send({ error: error.message });
     return reply.send(error);
   });
   // The package zip arrives like other console uploads: one multipart file.

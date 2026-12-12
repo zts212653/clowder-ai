@@ -2,7 +2,10 @@ import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } 
 import { dirname, extname, join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
+import { assertKnownFragments, findUnresolvedFragmentRefs, ownFragmentNames } from './fragments.js';
 import { readZip, writeZip } from './zip.js';
+
+export { InvalidThemePackageError } from './fragments.js';
 
 export const themeId = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const themeSchema = z
@@ -165,6 +168,7 @@ export async function installPackage(roots: ThemeRoots, zip: Buffer): Promise<{ 
   }
   const root = roots.custom;
   await installedComponents(roots, theme.id, theme.uses ?? [], files);
+  await validateThemeFragments(roots, theme.id, theme.pdl);
   await mkdir(root, { recursive: true });
   const temporary = await mkdtemp(join(root, '.import-'));
   const target = join(root, theme.id);
@@ -300,6 +304,22 @@ export async function listPackages(roots: ThemeRoots) {
   return packages.filter((entry): entry is ListedPackage => entry !== null);
 }
 
+async function validateThemeFragments(roots: ThemeRoots, id: string, pdl: Record<string, unknown>): Promise<void> {
+  if (!findUnresolvedFragmentRefs(pdl).length) return;
+  let baseFrags: Set<string> | undefined;
+  if (id !== 'default') {
+    const dir = await packageDir(roots, 'default');
+    try {
+      const cache = await manifestCache(roots, dir);
+      const base = await readManifest(dir, cache, dir === join(roots.builtin, 'default'));
+      baseFrags = ownFragmentNames(base.pdl);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  assertKnownFragments(id, pdl, baseFrags);
+}
+
 export async function readPackage(roots: ThemeRoots, id: string) {
   const dir = await packageDir(roots, id);
   const builtin = dir === join(roots.builtin, id);
@@ -307,6 +327,7 @@ export async function readPackage(roots: ThemeRoots, id: string) {
     packageFileNames(dir),
     manifestCache(roots, dir).then((cache) => readManifest(dir, cache, builtin)),
   ]);
+  await validateThemeFragments(roots, id, theme.pdl);
   const uses = theme.uses ?? [];
   const contents = new Set([
     ...names.filter((name) => name.startsWith('i18n/')),
