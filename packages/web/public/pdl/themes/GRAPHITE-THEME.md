@@ -50,6 +50,7 @@
 | 工作台面板里的列表 | 行、小标签、工具条各缩进各的 | 行里第一样东西（头像、状态、勾选框、标题）和上面的筛选、搜索框、小标签落在同一条左边线上；各账号的猫粮不垫底色 |
 | 搜索 | 贴着搜索按钮弹出来的小浮层，打了字才有结果 | 窗口中间的命令面板（⌘K / Ctrl K 也能开）：一打开就是最近的六个对话（项目名和多久以前在行尾）和五个去处，打字就筛；上下键走、回车去第一条 |
 | 功能看板 | 行首一个状态点，标题里带编号 | 编号自成一列、和上面的分段同一条左边线；没开始的不带标记，在做的把状态写成字放在行尾（执行中、待审批…）；展开的内容对在标题底下；依赖全景的图例和空状态不装卡片 |
+| 作品 | 有缩略图的行首放缩略图；拉取请求、Markdown 等放一个带边框的字母方块（PR、MD），其余放类型的线条图标 | 缩略图照旧；其余一律是类型的线条图标，和别的平铺列表同一列、同一个分量 |
 | 信号 | 行首勾选框，副标题是「时间 · 来源 · 等级」，选了之后多出一条带底色的批量条 | 标题放得下两行，下面一行「来源 · 12/03 16:00」，等级是行尾的短标记（T1）；勾选框和「更多」指到才出，位置在标题和等级之间；选了几篇之后那行动作顶替「共 N 篇」、和它一样高，列表不动；信号源每行的「抓取」指到才出；学习时间线同一种写法 |
 | 运维的各个分区 | 这一区的动作（刷新、预览提醒）单占一行；设置行装在卡片里、各缩进 12；观测的数字一格一张灰卡 | 动作在选分区那一行的右端；设置行的名字在左边线上、控件贴右边线；数字两列平铺 |
 | 主题页 | 可选三栏 / 两栏、背景图 | 这两项不出现；以前在别的主题下选过的两栏、壁纸也不带进来（存着的值不动，换回去原样恢复） |
@@ -193,6 +194,7 @@ node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 - `g1-return.js` 接的：重画之后的回调 `onRender`、`S.route`、`S.thread`（不在对话里时是 `default`）、`routeSpace`、动作 `thread`、`spaceOpen`；推导脚本把设置第一行的 `open` 换成 `action: gReturn`。从一个对话进设置再点第一行，看是不是回到那个对话。
 - 推导脚本给顶栏加项目名时认的：`chat.header` 里的标题按钮（`type: button`、`variant: title`）和 `$.projectIndex.name` / `$.projectIndex.noProject`，认不到会报错。
 - 命令面板：推导脚本认 `popups.navFind` 和读 `navFind` 这个视图模型的视图 `nav.find`，认不到会报错。`g5-palette.js` 接的 `VM.navFind()`（`q`、`items`、`matches`）、`VM.navThreads()`（各组的键 `proj:<路径>`、行上的 `id` / `title` / `time`；没有项目的那一组键是 `proj:default`，面板里不写项目名）、按键表 `KEY_FNS`、动作 `searchOpen` / `thread` / `open` / `cafeSearchOrg`，输入框沿用默认主题的 `#nav-q` 和 `data-input="navQ"`。默认主题给搜索换了视图模型的话，面板会是空的：按 ⌘K 看一眼。
+- 作品的行：推导脚本认 `rows.works.item` 的行首依次是缩略图、字母方块（`tile: "@micro.label"`）、类型图标（`when` 里带 `!@micro`），去掉方块、把图标的 `!@micro` 条件去掉，认不到会报错。
 - 信号的两种行：推导脚本认 `rows.signal.item` 副标题的第一段里有等级那句话、`rows.signal.activity` 副标题是「时间 · 来源」，认不到会报错；用到条目上的 `@source`、`@time`、`@tier`。
 - 功能看板、信号、运维另外用到的类名：`.dot[data-tone]`（`idle` 是没开始，状态字取它的 `data-tip`）、`.lr-main` `.lr-col` `.lr-ctl` `.lr-more` `.lr-exp` `.lr-text` `.mono` `.g-legend` `.g-wrap` `.yn-hub-empty`（和它的 `-title` `-desc` `-badge` `-actions`）`.toolbar.vw-selection` `.empty` `.ws-acts` `.row.setting` `.kv`，按钮上的 `data-act="wsFetch"`、`data-v="del"`，视图名 `[data-view="ws.board"]`、`[data-view="cafe.ws.signals"]`、`[data-view="cafe.ws.ops"]`，以及工具行开头那个抵间隙用的 `::before`（信号的批量条把它去掉了）。
 - `g1-sig.js` 接的：正文组件的更新函数 `mdUpdate`（引擎登记在 `OWN.markdown`，进树时的首次绘制也按名字调它）、取数据的 `mdData`（返回的那份数据会被就地改掉 `text`），以及消息的结构 `.msg.cat > .author-row > .msg-head > .msg-name`；模型名写在 `.msg-head` 的 `data-g-model` 上，由 `::after` 画出来。它只改画出来的样子：原文、复制出去的内容都还带签名；宿主提示词里要求签名的那一行（`governance-l0.ts`）改了格式的话，这里的三条正则跟着改。看法：找一条末尾带签名的回复，正文里不该有它，悬停时头部的时间后面是模型名；再让一只猫回一条，看它往外写的时候末尾有没有闪出半条签名。

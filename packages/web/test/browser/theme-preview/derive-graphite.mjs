@@ -159,6 +159,23 @@ const signalActivityRow = () => {
   row.sub.parts[0] = signalWhere();
   return row;
 };
+// A work's row leads with its thumbnail when it has one, otherwise the default theme puts a bordered letter tile
+// (PR, MD) for some types and the type's line icon for the rest. In graphite's flat lists the first thing of every
+// row is a 16px line icon on the same column; a 36px box among them breaks the column and the weight. Rows
+// without a thumbnail keep the type icon (it already says pull request or document); thumbnails stay.
+const worksRow = () => {
+  const row = inline(base.rows['works.item']);
+  const lead = Array.isArray(row.lead) ? row.lead : [];
+  const tile = lead.findIndex((part) => part?.tile === '@micro.label');
+  const icon = lead.find((part) => part?.icon === '@type');
+  if (tile < 0 || !icon || !Array.isArray(icon.when) || !icon.when.includes('!@micro'))
+    throw new Error(
+      "The default theme's works.item row no longer leads with a thumbnail, a letter tile or the type icon",
+    );
+  lead.splice(tile, 1);
+  icon.when = icon.when.filter((when) => when !== '!@micro');
+  return row;
+};
 const palette = () => {
   const view = base.views['nav.find'];
   if (!view || view.vm !== 'navFind')
@@ -259,7 +276,7 @@ const delta = {
     // component (g5-palette.js) that reads the same view model and adds what to offer before anything is typed.
     navFind: popup('navFind', { at: 'center' }),
   },
-  rows: { 'signal.item': signalRow(), 'signal.activity': signalActivityRow() },
+  rows: { 'signal.item': signalRow(), 'signal.activity': signalActivityRow(), 'works.item': worksRow() },
   views: {
     'chat.header': chatHeader(),
     'nav.find': palette(),

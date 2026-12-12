@@ -208,6 +208,66 @@ pdl:
                     id: "@thread"
             sep: ""
         - control: []
+    works.item:
+      layout: two
+      key: "@id"
+      lead:
+        - control:
+            type: chip
+            thumb: "@thumbnailSource"
+          when: "@thumbnailSource"
+        - icon: "@type"
+          size: m
+          tip:
+            t: common.artType
+            args:
+              - "@type"
+          variant: meta
+          when:
+            - "!@thumbnailSource"
+      title: "@name"
+      inline:
+        - dot: warn
+          tip:
+            t: works.item.staleTip
+            args:
+              - "@revision.own"
+              - "@revision.cur"
+          when: "@stale"
+      sub:
+        - text: "@threadTitle"
+          when: "@pastedImage"
+        - text: "@threadTitle"
+          when:
+            - "!@pastedImage"
+            - of: "@scope"
+              map:
+                global: true
+                _: false
+            - of: "@group"
+              map:
+                thread: false
+                _: true
+      cols:
+        - v:
+            who: "@cat"
+            form: avatar
+          w: icon
+          tip:
+            t: workbench.identity
+            args:
+              - "@catName"
+              - "@catHandle"
+        - v:
+            text:
+              of: "@at"
+              fmt: stamp
+          w: time
+      acts:
+        slot: ws.works.work
+        ctx: "@"
+      act: workOpen
+      args: "@args"
   views:
     chat.header:
       vm: ynChatHeader
@@ -1061,6 +1121,7 @@ pdl:
                   control:
                     type: switch
                     value: $.review
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpReview
@@ -1070,6 +1131,7 @@ pdl:
                   control:
                     type: switch
                     value: $.archive
+                    disabled: "!$.routingReady"
                     act: toggle
                     args:
                       path: ws.rpArch
