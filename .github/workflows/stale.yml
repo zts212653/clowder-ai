@@ -1,0 +1,99 @@
+name: Stale Needs-Info Issues
+
+on:
+  schedule:
+    # Daily at 02:17 UTC (10:17 Asia/Shanghai).
+    # Note: GitHub activates schedule and workflow_dispatch only after this
+    # workflow lands on the default branch (main). Scheduled runs default to
+    # observe-only (debug-only: true) until repository variable
+    # STALE_NEEDS_INFO_AUTOCLOSE is explicitly set to 'true'.
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run actions/stale in observe-only mode without modifying issues'
+        type: boolean
+        required: false
+        default: true
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  clear-needs-info-on-author-reply:
+    name: Clear needs-info on author reply
+    if: >-
+      github.event_name == 'issue_comment' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.type != 'Bot' &&
+      github.event.comment.user.login == github.event.issue.user.login &&
+      (contains(github.event.issue.labels.*.name, 'needs-info') ||
+       contains(github.event.issue.labels.*.name, 'stale-eligible') ||
+       contains(github.event.issue.labels.*.name, 'stale'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove waiting and stale labels
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            for (const name of ['needs-info', 'stale-eligible', 'stale']) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number,
+                  name,
+                });
+                core.info(`Removed ${name} from #${issue_number} after author reply.`);
+              } catch (error) {
+                if (error.status === 404) {
+                  continue;
+                }
+                throw error;
+              }
+            }
+
+  close-stale-needs-info:
+    name: Close stale needs-info issues
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: stale-needs-info-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      - name: Mark and close opted-in stale needs-info issues
+        uses: actions/stale@v9
+        with:
+          days-before-issue-stale: 14
+          days-before-issue-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          # Explicit opt-in required: MAINTAINERS.md keeps plain `needs-info` open
+          # until audited. Only issues carrying BOTH `needs-info` and `stale-eligible`
+          # (and no keep-open/accepted/decision exemptions) are candidates.
+          only-issue-labels: 'needs-info,stale-eligible'
+          exempt-issue-labels: 'keep-open,accepted,needs-maintainer-decision,status:accepted,status:blocked,hotfix,pinned,security'
+          stale-issue-label: 'stale'
+          remove-stale-when-updated: true
+          close-issue-reason: 'not_planned'
+          operations-per-run: 30
+          # First rollout stays observe-only even on schedule until repo variable
+          # STALE_NEEDS_INFO_AUTOCLOSE is explicitly set to 'true' (or a manual
+          # workflow_dispatch passes dry_run=false).
+          debug-only: ${{ !((github.event_name == 'workflow_dispatch' && inputs.dry_run == false) || (github.event_name == 'schedule' && vars.STALE_NEEDS_INFO_AUTOCLOSE == 'true')) }}
+          stale-issue-message: |
+            这条 Issue 标记为 `needs-info` + `stale-eligible` 后已超过 **14 天**未收到补充信息。
+
+            如果问题在最新版本中仍然存在，请补充所需的复现步骤、环境或日志（回复后将自动移除等待标记）；若 **7 天内**仍无回复，本单将自动关闭以保持待办队列清晰。
+          close-issue-message: |
+            由于长期未收到补充信息，本单已自动关闭（`not planned`）。如果问题在当前版本中仍可复现，欢迎补充上下文并随时重新打开。
