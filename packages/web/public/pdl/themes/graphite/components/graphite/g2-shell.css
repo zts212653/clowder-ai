@@ -32,6 +32,15 @@
 
 /* 侧栏标题行 */
 .g-shell .nav-head .nav-title { font-size: var(--fs-l); font-weight: 600; letter-spacing: -0.1px; }
+/* 对话侧栏（底下有那排猫的那一条；设置的侧栏没有）的标题前面放项目 logo：三只猫的剪影，用标题的字色填（浅色下黑、深色下白）。
+   图是默认主题的素材 brand.logo（默认主题放在窄栏顶上，石墨不画窄栏），引擎把它挂在根上的 --asset-brand-logo，这里拿它当遮罩。
+   22 见方，墨迹约占 91%：中心对准下面入口图标那一列（x 24），标题的字挪到 42、和入口的字对齐；标题行的高度不变 */
+.g-shell .nav:has(.g-crew) > .nav-head > .nav-title { display: flex; align-items: center; }
+.g-shell .nav:has(.g-crew) > .nav-head > .nav-title::before {
+  content: ''; flex: none; width: 22px; height: 22px; margin: 0 7px 0 -3px;
+  background: currentColor;
+  -webkit-mask: var(--asset-brand-logo) center / contain no-repeat; mask: var(--asset-brand-logo) center / contain no-repeat;
+}
 
 /* 入口：一行 30 高，图标是次要墨色，当前那一个整行深一档 */
 .g-shell .nav-item { height: 30px; border-radius: 6px; gap: 10px; }
