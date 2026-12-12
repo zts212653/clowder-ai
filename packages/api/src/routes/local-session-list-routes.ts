@@ -64,6 +64,7 @@ export function registerLocalSessionListRoute(app: FastifyInstance, options: Loc
         ),
       );
       return {
+        ...(listing.importIssue && { importIssue: listing.importIssue }),
         limited:
           listing.limited ||
           listing.sessions.length > LOCAL_SESSION_CANDIDATE_LIMIT ||

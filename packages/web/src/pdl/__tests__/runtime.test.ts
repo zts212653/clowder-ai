@@ -14016,6 +14016,52 @@ describe('first-run detection and local session import feedback', () => {
     }
   });
 
+  it('shows native import requirements on recent and verified sessions without creating a thread', async () => {
+    const issue = '请改选使用托管 API Key 且已关闭 MCP 的成员';
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'anthropic', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }], importIssue: issue };
+          if (path === '/api/local-sessions/codex/check')
+            return { session: { sessionId: 'check', importIssue: issue } };
+          if (path === '/api/local-sessions/other') return { sessions: [{ sessionId: 'allowed' }] };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      expect(w.document.body.textContent).toContain(issue);
+      w.eval("CS.modal.sel='recent'");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      await w.eval("A.cafeImVerify({v:'check'})");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      w.eval("CS.modal.sel='allowed'");
+      expect(w.document.body.textContent).not.toContain(issue);
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('imports only the latest verified session for the selected member after an unavailable project', async () => {
     const denied = Promise.withResolvers<unknown>();
     const previousId = Promise.withResolvers<unknown>();

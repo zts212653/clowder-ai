@@ -46,7 +46,7 @@ import {
   createDeclaredConfigCatalogReader,
 } from './declared-catalog-reader.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
-import { captureDeclaredHistoryFile } from './history/declared-history-snapshot.js';
+import { captureDeclaredHistoryFile, nativeHistoryImportIssue } from './history/declared-history-snapshot.js';
 import { createDeclaredLocalSessionHistory } from './history/declared-local-session-history.js';
 import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import {
@@ -664,6 +664,16 @@ export function createAgentAdapterV2Access(
                 withHistoryProcessFor: nativeTransport.withHistoryProcessFor,
               }),
             };
+            // Windows snapshots can have stricter admission than read-only history previews.
+            const importStatus = (scope: LocalSessionReadInput) => {
+              if (process.platform !== 'win32' || !shipped || !('nativeHistorySnapshot' in entry)) return {};
+              const current = catRegistry.tryGet(catId)?.config;
+              const importIssue =
+                current &&
+                entry.nativeHistorySnapshot &&
+                nativeHistoryImportIssue(entry.nativeHistorySnapshot, current, scope.account?.authType);
+              return importIssue ? { importIssue } : {};
+            };
             const readLocalHistory = (
               action: 'listLocalSessions' | 'inspectLocalSession',
               params: { limit: number } | { sessionId: string },
@@ -1033,10 +1043,12 @@ export function createAgentAdapterV2Access(
               ),
               ...(entry.operations.includes('listLocalSessions')
                 ? {
-                    listLocalSessions: async ({ limit, ...scope }: LocalSessionReadInput & { limit: number }) =>
-                      agentAdapterLocalSessionListSchema.parse(
+                    listLocalSessions: async ({ limit, ...scope }: LocalSessionReadInput & { limit: number }) => ({
+                      ...agentAdapterLocalSessionListSchema.parse(
                         await readLocalHistory('listLocalSessions', { limit }, scope),
                       ),
+                      ...importStatus(scope),
+                    }),
                   }
                 : {}),
               ...(entry.operations.includes('inspectLocalSession')
@@ -1078,7 +1090,7 @@ export function createAgentAdapterV2Access(
                             throw new Error('Native history adapter changed');
                         });
                       }
-                      return result;
+                      return { ...result, ...importStatus(scope) };
                     },
                   }
                 : {}),

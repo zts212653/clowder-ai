@@ -84,6 +84,7 @@ function bindSetup() {
     const m = CS.modal,
       cat = m.cat;
     m.sessLoad = 'loading';
+    m.error = '';
     render(true);
     if (!m.cat || !m.catIds.includes(m.cat)) {
       m.sessLoad = '';
@@ -93,13 +94,13 @@ function bindSetup() {
       return;
     }
     try {
-      const { sessions } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
+      const { sessions, importIssue } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessions = sessions;
+      m.importIssue = importIssue;
       // Do not use load:'empty' here: that short-circuits the list header and
       // its search field, which is the only way to verify a session by id.
       m.sessLoad = '';
-      m.error = '';
     } catch (error) {
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessLoad = 'error';
@@ -121,6 +122,7 @@ function bindSetup() {
       );
       if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.verify = session;
+      m.importIssue = session.importIssue;
       m.sel = m.verify.sessionId;
       m.error = '';
     } catch (error) {
@@ -138,6 +140,7 @@ function bindSetup() {
       m.cat = options.length ? options[0].id : '';
     } else m.cat = e.target.value;
     resetImportSelection(m);
+    m.importIssue = '';
     await A.cafeImRefresh();
   };
   MODALS.import = function (m) {
@@ -169,10 +172,10 @@ function bindSetup() {
           };
         }),
         verifyTool: m.tool,
-        err: m.error,
+        err: m.error || m.importIssue,
         pin: m.pin,
       },
-      submitDisabled: !m.cat || !m.sel,
+      submitDisabled: !m.cat || !m.sel || !!m.importIssue,
       submit: true,
     };
   };
@@ -182,7 +185,7 @@ function bindSetup() {
     const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
       return s.sessionId === m.sel;
     });
-    if (!s || m.busy) return false;
+    if (!s || m.busy || m.importIssue) return false;
     m.busy = true;
     m.error = '';
     render(true);
