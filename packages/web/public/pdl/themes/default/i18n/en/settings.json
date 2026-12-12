@@ -837,6 +837,7 @@
     "handle": "@ handle",
     "speed": "Speed",
     "carrier": "Connection method",
+    "currentCarrier": "Current connection method · {0}",
     "managedEffort": "Client default","effortNotReported":"This model does not report selectable reasoning levels. The client setting applies.","effortUnavailable":"The model catalog could not be read. Detect again to load reasoning levels.",
     "fast": "Fast",
     "standard": "Standard",

@@ -2522,6 +2522,10 @@ function bindMembers() {
           : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      const carrierOptions = caps?.carrierOptions?.length > 1 ? options(caps.carrierOptions) : null;
+      const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier
+        ? tc('nativeSetup.currentCarrier', form.carrier)
+        : '';
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
@@ -2566,7 +2570,8 @@ function bindMembers() {
         serviceTier: p.serviceTier || '',
         hasExtras: !!(
           speed ||
-          caps?.carrierOptions?.length ||
+          carrierOptions ||
+          currentCarrier ||
           accountOptions ||
           caps?.modelRequired ||
           effortHint ||
@@ -2575,7 +2580,8 @@ function bindMembers() {
         ),
         carrier: form.carrier,
         carrierDisabled: locked || row.loading || !p.runtime?.selectable,
-        carrierOptions: caps?.carrierOptions?.length ? options(caps.carrierOptions) : null,
+        carrierOptions,
+        currentCarrier,
         identityConflict: p.identityConflict,
         aliasConflict: !existingId && conflicts.has(p.id),
         identityFields: ['nickname', 'mentionPatterns', 'roleDescription', 'personality'].map((key) => ({

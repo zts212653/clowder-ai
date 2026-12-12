@@ -9649,6 +9649,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
     const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
+    expect(role?.textContent).not.toContain('当前接入载体');
     for (const expanded of [true, false, true]) {
       carrier().click();
       expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
@@ -9767,7 +9768,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     creationRequestKey: 'request-' + id,
     roleLabel: 'Architect',
     supplemental: false,
-    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id },
+    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id, carrier: id === 'first' ? 'app_server' : 'cli' },
     runtime: { id, installed: true, selectable: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
   }));
   let reject = true;
@@ -9812,6 +9813,10 @@ it('creates only pending selected native partners and retains adjusted preferenc
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
+    const carriers = w.document.querySelectorAll('[data-note="native-role-extras"]');
+    expect(carriers[0].textContent).toContain('当前接入载体 · app_server');
+    expect(carriers[1].textContent).toContain('当前接入载体 · cli');
+    expect(w.document.querySelector('button[data-for="native-second-carrier"]')).toBeNull();
     w.eval("A.nativeAdjust({id:'second'})");
     const model = w.document.getElementById('native-second-model');
     model.value = 'chosen-model';

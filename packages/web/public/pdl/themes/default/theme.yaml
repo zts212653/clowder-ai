@@ -480,6 +480,10 @@ pdl:
                         k: carrier
                         id: $.id
                       when: $.carrierOptions
+                    - type: text
+                      variant: meta
+                      text: $.currentCarrier
+                      when: $.currentCarrier
                     - type: select
                       id: $.fieldIds.speed
                       label: t:nativeSetup.speed
