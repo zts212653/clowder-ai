@@ -11,6 +11,7 @@ import {
   catRegistry,
   createCatId,
   DEFAULT_TIMEOUT_MINUTES,
+  MULTI_MENTION_TERMINAL_STATES,
 } from '@cat-cafe/shared';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -27,6 +28,7 @@ import {
 } from '../domains/ball-custody/reconcile-action-successor-enqueue.js';
 import {
   type InvocationQueue,
+  QueueAdmissionTargetUnavailableError,
   queueEntryTargetCats,
 } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -80,6 +82,9 @@ export function getMultiMentionOrchestrator(): MultiMentionOrchestrator {
 /** For test reset */
 export function resetMultiMentionOrchestrator(): void {
   globalOrchestrator = undefined;
+  for (const timer of activeTimers.values()) clearTimeout(timer);
+  activeTimers.clear();
+  activeGroups.clear();
 }
 
 export function classifyMultiMentionCarrierUsage(input: { targetCount: number; hasAction: boolean }): {
@@ -255,6 +260,7 @@ export interface MultiMentionRouteDeps {
       targetCatId?: string,
     ): void;
     unregisterEntryCompleteHook?(entryId: string): void;
+    requestDrain?(threadId: string): Promise<void> | void;
     markPromptMessagesSeen?(input: {
       threadId: string;
       userId: string;
@@ -265,21 +271,38 @@ export interface MultiMentionRouteDeps {
   };
 }
 
-// ── Timeout tracking ────────────────────────────────────────────────
+// ── Timeout & runtime group tracking ────────────────────────────────
+interface MultiMentionRuntimeGroup {
+  readonly requestId: string;
+  readonly threadId: string;
+  readonly userId: string;
+  readonly ownerAuthProvenance: OwnerAuthProvenance;
+  readonly entryIds: Set<string>;
+  readonly queueProcessor: NonNullable<MultiMentionRouteDeps['queueProcessor']>;
+  userCanceled: boolean;
+  settled: boolean;
+}
+
 const activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const activeGroups = new Map<string, MultiMentionRuntimeGroup>();
 
 function scheduleTimeout(
+  deps: MultiMentionRouteDeps,
   requestId: string,
   timeoutMinutes: number,
+  threadId: string,
+  userId: string,
   log: FastifyBaseLogger,
   onTimeout?: () => Promise<void>,
 ): void {
   const ms = timeoutMinutes * 60_000;
   const timer = setTimeout(() => {
     const orch = getMultiMentionOrchestrator();
-    log.info({ requestId, timeoutMinutes }, '[F086] Multi-mention timeout fired');
-    orch.handleTimeout(requestId);
     activeTimers.delete(requestId);
+    const transitioned = orch.handleTimeout(requestId);
+    if (!transitioned) return;
+    log.info({ requestId, timeoutMinutes }, '[F086] Multi-mention timeout fired');
+    settleGroupIfComplete(deps, requestId, threadId, userId, log);
     if (onTimeout) {
       void onTimeout().catch((err) => {
         log.error({ err, requestId }, '[F167-S] failed to mark timed-out action successors unavailable');
@@ -313,17 +336,57 @@ function registerMultiMentionCompletionHook(input: {
   input.queueProcessor.registerEntryCompleteHook?.(
     input.entryId,
     (_entryId, status, responseText) => {
-      if (status === 'canceled' || status === 'canceled_by_user') {
-        input.log.info(
-          { requestId: input.requestId, catId: input.catId },
-          '[F122B B6] multi-mention queue entry canceled, skipping recordResponse',
-        );
+      if (MULTI_MENTION_TERMINAL_STATES.has(orch.getStatus(input.requestId))) {
         return;
       }
-      const finalResponse = responseText || (status === 'failed' ? '[dispatch error]' : '');
-      const newStatus = orch.recordResponse(input.requestId, input.catId, finalResponse);
+      if (status === 'canceled_by_user') {
+        const group = activeGroups.get(input.requestId);
+        if (group) group.userCanceled = true;
+        const newStatus = orch.recordResponse(input.requestId, input.catId, responseText, 'canceled');
+        input.log.info(
+          { requestId: input.requestId, catId: input.catId, newStatus },
+          '[F122B B6] multi-mention queue entry canceled by user',
+        );
+        settleGroupIfComplete(input.deps, input.requestId, input.threadId, input.userId, input.log);
+        return;
+      }
+      if (status === 'canceled') {
+        const snapshot = input.deps.invocationQueue?.getEntrySnapshot(input.threadId, input.userId, input.entryId);
+        const stillQueuedForTarget = Boolean(
+          snapshot && snapshot.status !== 'terminal' && queueEntryTargetCats(snapshot).includes(input.catId),
+        );
+        if (stillQueuedForTarget) {
+          input.log.info(
+            { requestId: input.requestId, catId: input.catId, entryId: input.entryId },
+            '[F122B B6] multi-mention queue entry canceled while still queued; waiting for subsequent result',
+          );
+          registerMultiMentionCompletionHook(input);
+          return;
+        }
+        const newStatus = orch.recordResponse(input.requestId, input.catId, responseText, 'canceled');
+        input.log.info(
+          { requestId: input.requestId, catId: input.catId, newStatus },
+          '[F122B B6] multi-mention queue entry canceled after leaving queue',
+        );
+        settleGroupIfComplete(input.deps, input.requestId, input.threadId, input.userId, input.log);
+        return;
+      }
+      const isFailed = status === 'failed';
+      const finalResponse = isFailed ? responseText || '[dispatch error]' : responseText;
+      const newStatus = orch.recordResponse(
+        input.requestId,
+        input.catId,
+        finalResponse,
+        isFailed ? 'failed' : 'received',
+      );
       input.log.info(
-        { requestId: input.requestId, catId: input.catId, newStatus, responseLength: finalResponse.length },
+        {
+          requestId: input.requestId,
+          catId: input.catId,
+          status: isFailed ? 'failed' : 'received',
+          newStatus,
+          responseLength: finalResponse.length,
+        },
         '[F122B B6] multi-mention queue response recorded',
       );
       settleGroupIfComplete(input.deps, input.requestId, input.threadId, input.userId, input.log);
@@ -443,7 +506,9 @@ async function dispatchViaQueue(
     {
       plan: preplannedAdmission,
       onQueueEntriesAdmitted: (entries) => {
+        const group = activeGroups.get(requestId);
         for (const entry of entries) {
+          group?.entryIds.add(entry.id);
           for (const catId of queueEntryTargetCats(entry)) {
             registerMultiMentionCompletionHook({
               deps,
@@ -514,7 +579,7 @@ async function dispatchViaQueue(
   const orch = getMultiMentionOrchestrator();
   const rejected = targetCatIds.filter((catId) => !admitted.includes(catId));
   for (const catId of rejected) {
-    orch.recordResponse(requestId, catId, '[dispatch unavailable: target was not admitted to the queue]');
+    orch.recordResponse(requestId, catId, '[dispatch unavailable: target was not admitted to the queue]', 'failed');
   }
   if (rejected.length > 0) settleGroupIfComplete(deps, requestId, threadId, userId, log);
   return result.routingAdmission;
@@ -546,9 +611,21 @@ function settleGroupIfComplete(
   log: FastifyBaseLogger,
 ): void {
   const orch = getMultiMentionOrchestrator();
-  if (orch.getStatus(requestId) !== 'done') return;
+  if (!MULTI_MENTION_TERMINAL_STATES.has(orch.getStatus(requestId))) return;
+  const group = activeGroups.get(requestId);
+  if (group?.settled) return;
+  if (group) {
+    group.settled = true;
+    for (const entryId of group.entryIds) {
+      group.queueProcessor.unregisterEntryCompleteHook?.(entryId);
+    }
+    activeGroups.delete(requestId);
+  }
   cancelTimeout(requestId);
-  void flushResult(deps, requestId, threadId, userId, log).catch((err) => {
+  void flushResult(deps, requestId, threadId, userId, log, {
+    suppressCallback: group?.userCanceled === true,
+    ownerAuthProvenance: group?.ownerAuthProvenance ?? 'unknown',
+  }).catch((err) => {
     // A summary write failure must not take the process down, and must not be silent either:
     // the group is terminal, what got lost is its aggregate.
     log.error(
@@ -564,6 +641,7 @@ async function flushResult(
   threadId: string,
   userId: string,
   log: FastifyBaseLogger,
+  opts: { suppressCallback: boolean; ownerAuthProvenance: OwnerAuthProvenance },
 ): Promise<void> {
   const orch = getMultiMentionOrchestrator();
   const result = orch.getResult(requestId);
@@ -580,7 +658,9 @@ async function flushResult(
       lines.push(resp.content || '(空回答)');
       lines.push('');
     } else {
-      lines.push(`### ${catName} — ${resp.status === 'timeout' ? '超时' : '失败'}`);
+      const statusLabel = resp.status === 'timeout' ? '超时' : resp.status === 'canceled' ? '已取消' : '失败';
+      lines.push(`### ${catName} — ${statusLabel}`);
+      if (resp.content) lines.push(resp.content);
       lines.push('');
     }
   }
@@ -598,34 +678,77 @@ async function flushResult(
     },
   };
 
-  // Post aggregated result to thread (with source for persistence)
-  const stored = await messageStore.append({
-    from: { kind: 'external', connectorId: 'multi-mention-result' },
-    userId,
-    content,
-    mentions: [],
-    timestamp: Date.now(),
-    threadId,
-    source: connectorSource,
-  });
+  const from = { kind: 'external' as const, connectorId: 'multi-mention-result' };
+  const summaryIdempotencyKey = `multi-mention-result:${requestId}`;
+  const shouldDeliverCallback = !opts.suppressCallback && Boolean(result.request.callbackTo);
 
-  socketManager.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
-    threadId,
-    message: {
-      id: stored.id,
-      from: stored.from,
-      type: 'connector',
+  // Post aggregated result to thread idempotently (with source for persistence)
+  const existingResult = messageStore.getByIdempotencyKey(userId, threadId, summaryIdempotencyKey);
+  const existing =
+    existingResult && typeof (existingResult as Promise<StoredMessage | null>).then === 'function'
+      ? await existingResult
+      : (existingResult as StoredMessage | null);
+  const stored =
+    existing ??
+    (await messageStore.append({
+      from,
+      userId,
       content,
+      mentions: shouldDeliverCallback ? [result.request.callbackTo] : [],
+      timestamp: Date.now(),
+      threadId,
+      idempotencyKey: summaryIdempotencyKey,
       source: connectorSource,
-      timestamp: stored.timestamp,
-    },
-  });
+      ...(shouldDeliverCallback ? { extra: { targetCats: [result.request.callbackTo] } } : {}),
+    }));
+
+  if (shouldDeliverCallback && deps.invocationQueue) {
+    try {
+      const admitted = await deps.invocationQueue.enqueueExistingMessageDurable(messageStore, stored.id, {
+        threadId,
+        userId,
+        kind: 'message_wake',
+        ownerAuthProvenance: opts.ownerAuthProvenance,
+        from,
+        content: stored.content,
+        messageId: stored.id,
+        targetCats: [result.request.callbackTo],
+        intent: 'execute',
+        autoExecute: true,
+        exactTargets: true,
+      });
+      if (admitted.outcome === 'enqueued' && !admitted.deduped) {
+        void deps.queueProcessor?.requestDrain?.(threadId);
+      }
+    } catch (error) {
+      if (!(error instanceof QueueAdmissionTargetUnavailableError)) throw error;
+      log.warn(
+        { requestId, threadId, callbackTo: result.request.callbackTo },
+        '[F086] Multi-mention callbackTo target unavailable for continuation',
+      );
+    }
+  }
+
+  if (!existing) {
+    socketManager.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
+      threadId,
+      message: {
+        id: stored.id,
+        from: stored.from,
+        type: 'connector',
+        content,
+        source: connectorSource,
+        timestamp: stored.timestamp,
+      },
+    });
+  }
 
   log.info(
     {
       requestId,
       threadId,
       status: result.request.status,
+      callbackDelivered: shouldDeliverCallback,
       responseCount: result.responses.filter((r) => r.status === 'received').length,
       totalTargets: result.request.targets.length,
     },
@@ -829,12 +952,25 @@ export function registerMultiMentionRoutes(app: FastifyInstance, deps: MultiMent
       return reply.send({ requestId: mmRequest.id, status: mmRequest.status });
     }
 
-    // Start + schedule timeout
+    // Start + track runtime group + schedule timeout
     orch.start(mmRequest.id);
+    activeGroups.set(mmRequest.id, {
+      requestId: mmRequest.id,
+      threadId: record.threadId,
+      userId: record.userId,
+      ownerAuthProvenance: record.ownerAuthProvenance,
+      entryIds: new Set(),
+      queueProcessor: deps.queueProcessor,
+      userCanceled: false,
+      settled: false,
+    });
     const actionAdmissionService = deps.actionSuccessorAdmissionService;
     scheduleTimeout(
+      deps,
       mmRequest.id,
       mmRequest.timeoutMinutes,
+      record.threadId,
+      record.userId,
       request.log,
       actionFence && actionCarrierDisposition !== 'return' && actionAdmissionService
         ? () =>
