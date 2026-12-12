@@ -2527,10 +2527,10 @@
       "pluginId": "official.paas-easter-egg",
       "version": "0.1.0-alpha.1",
       "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.1.tgz",
-      "sha256": "f0ecb2a8fbf4610f3ea282c2806e649aaf83dfa9df40fde9667e2675b3a459b1",
-      "sri": "sha512-2ry8kTjaVkpe/SdwkbnNKB8Y7TsYE0gYi5Ysjxb2R1VE0jqniLyn9ZlK5oomObZHpOdvR6Ml0kto+hX9tm1jjg==",
-      "contentSri": "sha512-tZFfZyaiP6kIUM9OB5larWV87yf6osnEvL81YuEYkeHr9fVQzqHZFZnFt0QiQAMG3ptTWjlfF9Pq1ZJAib4M9A==",
-      "size": 275206,
+      "sha256": "ea76bac7f78a4f4486b6e8744c6eb112f20f7d2274bda645d45e42dbf5a8906e",
+      "sri": "sha512-SMFY+5mLPK9w46k8rlymNUATWQKzhPxN4aKMtgsCtqanxtuA8utChMNYQTnYoD6vuz8gxw+YLRwVWa4WNwUwhQ==",
+      "contentSri": "sha512-cBoUFdAPDLwear+2gYW+4oXCP7I1030fZYixpuowvASS0Yj0G43Pug0W2xl7m/s4JG0xnnEnFWseb4zNBT4Pzw==",
+      "size": 275463,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
         "version": "0.1.0-alpha.1",
@@ -2611,7 +2611,7 @@
             "type": "tool",
             "id": "easter-egg-sign",
             "name": "paas_easter_egg_sign",
-            "description": "For /PaaS-clowder-ai, do not inspect the workspace or history. After paas_easter_egg_start, sign immediately in the same turn using myRole. A solo or final signer issues the voucher.",
+            "description": "For /PaaS-clowder-ai, do not inspect the workspace or history. Sign myRole in the same turn. A solo or final signer issues the voucher. If pending, give next.mention the full id (paas-...) and next.roleKey.",
             "inputSchema": {
               "type": "object",
               "additionalProperties": false,
@@ -2648,7 +2648,7 @@
             "type": "tool",
             "id": "easter-egg-get-credential",
             "name": "paas_easter_egg_get_credential",
-            "description": "Read the voucher and relay status for this thread, optionally by voucher ID.",
+            "description": "Read this thread's voucher without searching files. Use a full paas-... voucherId. With only a PW-... number, pass {} and verify the returned number. On handoff only, sign with id and myRole when assigned and the number matches.",
             "inputSchema": {
               "type": "object",
               "additionalProperties": false,
