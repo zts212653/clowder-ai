@@ -3540,6 +3540,7 @@ async function initializeApi(
     (userId) => collectiveAttentionReader?.(userId) ?? Promise.resolve({ status: 503, body: {} });
   await app.register(companionDecisionRoutes, {
     collectiveAccountability: readCollectiveAttention,
+    isMemoryPublisher: (instanceId) => memoryProvider.isCurrentPublisher(instanceId),
     ownerUserId: privateUserId,
     messageStore,
     threadStore,
@@ -5021,6 +5022,7 @@ async function initializeApi(
   await app.register(pluginWebhookForwardingRoutes, {
     webhooks: pluginRuntime.supervisor,
     waitForPlugin: initialPluginSetup.waitForPlugin,
+    isPluginPending: initialPluginSetup.isPluginPending,
   });
 
   // F246: Approval Hub — unified operator approval center.

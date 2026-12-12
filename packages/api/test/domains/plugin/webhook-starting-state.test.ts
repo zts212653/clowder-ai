@@ -120,6 +120,42 @@ test(
   },
 );
 
+test('an outstanding restart beyond the GET wait budget stays retryable until the plugin settles', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const restart = Promise.withResolvers<void>();
+  let pending = true;
+  const setup = createInitialPluginSetup({
+    signal: new AbortController().signal,
+    async run() {},
+    onFailure: (error) => assert.fail(String(error)),
+    pendingRestartResume: (id) => (pending && id === 'test.plugin' ? restart.promise : undefined),
+  });
+  await app.register(pluginWebhookForwardingRoutes, {
+    waitForPlugin: (id) => setup.waitForPlugin(id, 1),
+    isPluginPending: setup.isPluginPending,
+    webhooks: {
+      resolvePluginWebhook: unavailableWebhook,
+      async pluginWebhookState() {
+        return 'unavailable';
+      },
+      async callPluginWebhook() {
+        assert.fail('a pending plugin cannot be invoked');
+      },
+    },
+  });
+  const url = '/api/plugins/test.plugin/scan';
+  const response = await app.inject(url);
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.headers['retry-after'], '1');
+  assert.equal(response.json().code, 'PLUGIN_STARTING');
+  assert.equal((await app.inject('/api/plugins/other.plugin/scan')).statusCode, 404);
+  assert.equal((await app.inject({ method: 'POST', url })).statusCode, 404);
+  pending = false;
+  restart.resolve();
+  assert.equal((await app.inject(url)).statusCode, 404);
+});
+
 test('the carrier router distinguishes activation-enabling from an absent webhook', async () => {
   const instance = (activationState: string, runtimeState: string) => ({
     pluginInstanceId: 'pi_state',

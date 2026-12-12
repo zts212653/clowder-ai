@@ -55,6 +55,7 @@ export interface PluginWebhookForwardingPort {
 export interface PluginWebhookForwardingRoutesOptions {
   readonly webhooks: PluginWebhookForwardingPort;
   readonly waitForPlugin?: (pluginId: string) => Promise<void>;
+  readonly isPluginPending?: (pluginId: string) => boolean;
   readonly timeoutMs?: number;
 }
 
@@ -134,7 +135,10 @@ async function forwardPluginWebhook(
     // A retryable 503 is truthful; a 404 would make the console report a permanent read failure.
     if (target.status === 404 && options.webhooks.pluginWebhookState) {
       const state = await options.webhooks.pluginWebhookState(request.params.pluginId).catch(() => 'unavailable');
-      if (state === 'starting') {
+      // Restart recovery can still own this read while the persisted runtime is stopped.
+      const pending =
+        state === 'unavailable' && request.method === 'GET' && options.isPluginPending?.(request.params.pluginId);
+      if (state === 'starting' || pending) {
         reply.header('retry-after', '1');
         return reply.status(503).send({ error: 'PLUGIN_STARTING', code: 'PLUGIN_STARTING', retryable: true });
       }
