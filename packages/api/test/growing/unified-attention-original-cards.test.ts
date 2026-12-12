@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type {
   ApprovalHubItem,
   ApprovalProducerId,
+  CatId,
   ProfileUpdateProposal,
   RichCardBlock,
   SessionHandoffProposal,
@@ -11,7 +12,9 @@ import Fastify from 'fastify';
 import { buildApprovalCardBlock } from '../../src/domains/approval-hub/buildApprovalCardBlock.js';
 import { buildHandoffProposalCardBlock } from '../../src/domains/cats/services/session/sessionHandoffPropose.js';
 import { MessageStore } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { pluginSentMessageStorageKey } from '../../src/domains/plugin/host-surface/plugin-sent-message-read.js';
 import { readCompanionDecisionProjection } from '../../src/routes/companion-decision-read-service.js';
+import { readOriginalApprovalCards } from '../../src/routes/companion-original-approval-cards.js';
 import { buildProfileUpdateCardBlock } from '../../src/routes/profile-update-card-block.js';
 import { emptyCollectiveSource, informationalOriginalFixture } from './informational-original-card.fixture.js';
 import { approval } from './unified-attention-fixtures.js';
@@ -26,6 +29,92 @@ function originalCard(producerId: 'F225' | 'F231', proposalId: string): RichCard
       ? buildHandoffProposalCardBlock(handoffProposal(proposalId))
       : buildProfileUpdateCardBlock(profileProposal(proposalId));
   return buildApprovalCardBlock({ producerId, canonicalProposalId: proposalId }, featureCard) as RichCardBlock;
+}
+
+for (const feature of ['F231', 'F221'] as const) {
+  test(`${feature} verifies the anchored Memory publication without treating its plugin sender as a cat`, async (t) => {
+    const fixture = feature === 'F221' ? await informationalOriginalFixture(feature) : null;
+    if (fixture) t.after(fixture.close);
+    const item = fixture
+      ? (await fixture.registry.listPending(ownerUserId))[0]
+      : { ...approval('profile-one', 'F231'), requesterCatId };
+    const block = fixture?.block ?? originalCard('F231', item.proposalId);
+    const instanceId = 'pi_memory';
+    const messages = new MessageStore();
+    const key = pluginSentMessageStorageKey(instanceId, `approval:${feature}:${item.proposalId}`);
+    const stored = messages.append({
+      userId: ownerUserId,
+      threadId: cardThreadId,
+      from: { kind: 'plugin', instanceId },
+      idempotencyKey: key,
+      timestamp: 10,
+      content: 'Original approval',
+      mentions: [],
+      extra: {
+        pluginMessage: {
+          instanceId,
+          revision: 1,
+          provenance: { origin: { kind: 'plugin', instanceId }, epistemicStatus: 'inference' },
+          elements: [{ kind: 'rich_block', elementId: block.id, payload: block }],
+          appendOps: [],
+        },
+      },
+    });
+    assert.equal(stored.catId, null);
+    const row: ApprovalHubItem = {
+      ...item,
+      navigation: {
+        state: 'anchored',
+        originRef: { kind: 'message', threadId: cardThreadId, messageId: 'origin' },
+        approvalCardRef: { threadId: cardThreadId, messageId: stored.id },
+      },
+    };
+    const active = (publisher: string) => publisher === instanceId;
+    const read = await readOriginalApprovalCards([row], ownerUserId, messages, active);
+    assert.deepEqual(
+      [...read.proofs.values()].map((proof) => proof.block),
+      [block],
+    );
+    assert.deepEqual(read.reasons, []);
+
+    const pluginMessage = stored.extra?.pluginMessage;
+    assert.ok(pluginMessage);
+    const conflicts = [
+      { userId: 'another-owner' },
+      { threadId: 'another-thread' },
+      { catId: requesterCatId as CatId },
+      { deletedAt: 123 },
+      { extra: { ...stored.extra, pluginMessage: { ...pluginMessage, instanceId: 'different' } } },
+      {
+        extra: {
+          ...stored.extra,
+          pluginMessage: {
+            ...pluginMessage,
+            provenance: { ...pluginMessage.provenance, origin: { kind: 'plugin', instanceId: 'different' } },
+          },
+        },
+      },
+    ];
+    for (const conflict of conflicts) {
+      const mismatched = await readOriginalApprovalCards(
+        [row],
+        ownerUserId,
+        {
+          getById: () => ({ ...stored, ...conflict }),
+          getByIdempotencyKey: messages.getByIdempotencyKey.bind(messages),
+        },
+        active,
+      );
+      assert.equal(mismatched.proofs.size, 0);
+    }
+    const wrongKey = { getById: () => stored, getByIdempotencyKey: () => ({ ...stored, id: 'other-publication' }) };
+    assert.equal((await readOriginalApprovalCards([row], ownerUserId, wrongKey, active)).proofs.size, 0);
+    assert.equal((await readOriginalApprovalCards([row], ownerUserId, messages, () => false)).proofs.size, 0);
+    let checks = 0;
+    const revoked = await readOriginalApprovalCards([row], ownerUserId, messages, () => ++checks === 1);
+    assert.equal(revoked.proofs.size, 0);
+    assert.equal((await readOriginalApprovalCards([row], ownerUserId, messages)).proofs.size, 0);
+  });
 }
 
 for (const feature of ['F193', 'F221', 'F260'] as const) {
