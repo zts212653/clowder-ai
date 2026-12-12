@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
@@ -89,9 +88,45 @@ async function runtimeFile(source: DshDesktopSource) {
   return { directory, script, executable: plan.command, nativeScope: dirname(dirname(dirname(plan.args[1]))) };
 }
 
+/** Windows can delay the native process exit after the complete read-only reply has arrived. */
+export function readDshInspectorReply(
+  executable: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+) {
+  return new Promise<string>((resolveReply, rejectReply) => {
+    const deadline = AbortSignal.timeout(20_000);
+    const child = spawn(executable, args, {
+      ...options,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      signal: deadline,
+    });
+    const unavailable = () => rejectReply(Error('dsh_setup_unavailable'));
+    deadline.addEventListener('abort', unavailable, { once: true });
+    child.once('error', unavailable);
+    child.once('close', unavailable);
+    let data = '';
+    child.stdout.setEncoding('utf8').on('data', function receive(chunk: string) {
+      data += chunk;
+      if (Buffer.byteLength(data, 'utf8') > 4_000_000) {
+        child.stdout.off('data', receive);
+        unavailable();
+        child.kill();
+        return;
+      }
+      const end = data.indexOf('\n');
+      if (end < 0) return;
+      child.stdout.off('data', receive);
+      deadline.removeEventListener('abort', unavailable);
+      resolveReply(data.slice(0, end));
+    });
+  });
+}
+
 export async function readDshDesktopSetup(source: DshDesktopSource) {
   const runtime = await runtimeFile(source);
-  const { stdout } = await promisify(execFile)(
+  const stdout = await readDshInspectorReply(
     runtime.executable,
     [
       '--expose-internals',
@@ -102,10 +137,6 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
     {
       cwd: source.nativeCwd,
       env: buildChildEnv({ ELECTRON_RUN_AS_NODE: '1' }, { workingDirectory: source.nativeCwd }),
-      windowsHide: true,
-      timeout: 20_000,
-      maxBuffer: 4_000_000,
-      encoding: 'utf8',
     },
   );
   const result: unknown = JSON.parse(stdout);
@@ -128,13 +159,16 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
 /** Persist only the selected route and source references; credentials remain owned by Desktop. */
 export async function prepareDshDesktopSetup(
   source: DshDesktopSource,
-  revision: string,
-  provider: string,
-  model: string,
+  revision: string | undefined,
+  provider?: string,
+  model?: string,
   existingHome?: string,
 ) {
   const current = await readDshDesktopSetup(source);
-  if (current.state.revision !== revision) throw Error('dsh_setup_changed');
+  if (revision !== undefined && current.state.revision !== revision) throw Error('dsh_setup_changed');
+  provider ??= current.view.provider;
+  model ??= current.view.model;
+  if (!provider || !model) throw Error('dsh_setup_credential_missing');
   const route = current.state.providers.find((route) => route.id === provider);
   if (!route || !route.models.some((item) => item.id === model)) throw Error('dsh_selection_invalid');
   if (route.credential === 'missing') throw Error('dsh_setup_credential_missing');

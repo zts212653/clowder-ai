@@ -96,6 +96,8 @@ interface HarnessOptions {
   readonly activateDelayMs: number;
   readonly failInstallFor?: string;
   readonly failActivateFor?: string;
+  readonly priorityIds?: readonly string[];
+  readonly holdInstall?: { readonly pluginId: string; readonly release: Promise<void> };
   readonly concurrency?: number;
   readonly onProgress?: InitialPluginProgress;
 }
@@ -125,6 +127,7 @@ function createHarness(options: HarnessOptions) {
       maxInstalls = Math.max(maxInstalls, activeInstalls);
       try {
         await delay(options.installDelayMs, undefined, { signal });
+        if (options.holdInstall?.pluginId === entry.pluginId) await options.holdInstall.release;
         if (options.failInstallFor === entry.pluginId) throw new Error(`install failed for ${entry.pluginId}`);
         const pluginInstanceId = `pi_${entry.pluginId}`;
         const now = Date.now();
@@ -142,7 +145,8 @@ function createHarness(options: HarnessOptions) {
         };
         await store.transaction(async (transaction) => {
           await transaction.instances.put(record);
-        });        installs.set(entry.pluginId, pluginInstanceId);
+        });
+        installs.set(entry.pluginId, pluginInstanceId);
         return { pluginInstanceId, packageDigest: expectedRelease.packageDigest };
       } finally {
         activeInstalls -= 1;
@@ -157,7 +161,7 @@ function createHarness(options: HarnessOptions) {
     installer,
     loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
     bundledDefaults: options.entries,
-    priorityBundledIds: new Set(options.entries.map(({ pluginId }) => pluginId)),
+    priorityBundledIds: new Set(options.priorityIds ?? options.entries.map(({ pluginId }) => pluginId)),
     ...(options.concurrency === undefined ? {} : { priorityConcurrency: options.concurrency }),
     onPriorityBundledSettled: (outcome) => {
       settled = outcome;
@@ -238,7 +242,10 @@ test('priority bundled installs and activations overlap under bounded concurrenc
 
     const journal = await readJournal(statePath);
     assert.equal(journal.plugins.length, PLUGIN_COUNT);
-    assert.ok(journal.plugins.every((record) => record.done), 'every receipt must be durable');
+    assert.ok(
+      journal.plugins.every((record) => record.done),
+      'every receipt must be durable',
+    );
     const files = await readdir(join(directory, 'plugins'));
     assert.deepEqual(
       files.filter((file) => file.endsWith('.tmp')),
@@ -314,9 +321,7 @@ test('one failing install does not block independent plugins or the settled rece
     const failedRecord = journal.plugins.find((record) => record.pluginId === failing);
     assert.equal(failedRecord?.done, false, 'the failed receipt stays resumable');
     assert.ok(
-      journal.plugins
-        .filter((record) => record.pluginId !== failing)
-        .every((record) => record.done),
+      journal.plugins.filter((record) => record.pluginId !== failing).every((record) => record.done),
       'independent plugins must still complete',
     );
   });
@@ -350,6 +355,53 @@ test('one failing activation does not block independent plugins or the settled r
     );
     const journal = await readJournal(statePath);
     assert.equal(journal.plugins.find((record) => record.pluginId === failing)?.done, false);
+  });
+});
+
+test('a prepared bundled feature starts while an unrelated archive is still installing', async () => {
+  await withTempDir(async (directory) => {
+    const entries = Array.from({ length: 3 }, (_, index) => catalogEntry(index));
+    const [agent, slow, fast] = entries;
+    let releaseInstall!: () => void;
+    let completeFeature!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      releaseInstall = resolve;
+    });
+    const completed = new Promise<void>((resolve) => {
+      completeFeature = resolve;
+    });
+    const statePath = join(directory, 'plugins', 'initial-plugin-installation.json');
+    const harness = createHarness({
+      statePath,
+      entries,
+      priorityIds: [agent.pluginId],
+      holdInstall: { pluginId: slow.pluginId, release: hold },
+      installDelayMs: 5,
+      activateDelayMs: 5,
+      onProgress: {
+        planned() {},
+        failed() {},
+        completed(pluginId) {
+          if (pluginId === fast.pluginId) completeFeature();
+        },
+      },
+    });
+    const prepared = await harness.installation;
+    const finished = prepared.activate();
+    try {
+      await Promise.race([
+        completed,
+        delay(2_000, undefined, { ref: false }).then(() => {
+          throw new Error('A ready feature waited for the unrelated archive');
+        }),
+      ]);
+      assert.deepEqual(harness.activations, [agent.pluginId, fast.pluginId]);
+      assert.equal(harness.settled, 'ready');
+    } finally {
+      releaseInstall();
+      await finished;
+    }
+    assert.equal(harness.activations.at(-1), slow.pluginId);
   });
 });
 

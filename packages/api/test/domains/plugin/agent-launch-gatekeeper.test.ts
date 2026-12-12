@@ -561,6 +561,30 @@ test('the registered ACP helper command stays symlink-strict inside a package-so
     },
   });
   assert.equal(accepted.helperCommand?.executable.path, physicalCommand);
+  await t.test('uses private helper storage when the verified native CWD is outside Host writes', async (t) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'permission');
+    Object.defineProperty(process, 'permission', {
+      configurable: true,
+      value: { has: (scope: string, path: string) => scope !== 'fs.write' || path !== workspace },
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(process, 'permission', original);
+      else Reflect.deleteProperty(process, 'permission');
+    });
+    const stop = new Error('helper input location verified');
+    const launch = createAgentLaunchProcess({
+      ...scope,
+      action: plan.action,
+      plans: [plan],
+      registeredAcpLaunch: { command: physicalCommand, args: [], cwd: workspace },
+      prepareHelperInput: async (_input, helperHome) => {
+        assert.notEqual(dirname(helperHome), workspace);
+        throw stop;
+      },
+    });
+    await assert.rejects(launch({ hostSessionId: scope.sessionId, planId: plan.id }, t.signal), stop);
+    assert.deepEqual(await readdir(workspace), []);
+  });
   // The host resolves this CLI before handing it over; a link reaching this point is not admitted.
   await assert.rejects(
     captureAgentLaunchInput(plan, {

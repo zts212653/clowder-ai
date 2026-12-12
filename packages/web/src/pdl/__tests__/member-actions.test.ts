@@ -372,6 +372,66 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   });
 });
 
+it('reuses a single ready client and sends each model lookup and new member to its selected carrier', async () => {
+  const carrierRefs = {
+    app_server: 'plugin:official.agent-codeagent/codeagent',
+    cli: 'plugin:official.agent-codeagent/codeagent-cli',
+  };
+  const candidate = {
+    id: carrierRefs.app_server,
+    label: 'CodeAgent',
+    clientId: 'codeagent',
+    memberCarriers: ['app_server', 'cli'],
+    carrierRefs,
+    installed: true,
+    models: [],
+    defaultCarrier: 'app_server',
+    supportsNativeTool: true,
+  };
+  const refs: string[] = [];
+  const created: unknown[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (path === '/api/accounts') return Response.json({ providers: [] });
+    if (path === '/api/cat-templates') return Response.json({ templates: [template] });
+    if (path === '/api/agent-providers/models') {
+      refs.push(JSON.parse(String(init?.body)).ref);
+      return Response.json({ status: 'configured', models: [{ value: 'local-model', label: 'Local model' }] });
+    }
+    if (path === '/api/agent-providers') {
+      const clients = Object.entries(carrierRefs).map(([carrier, ref]) => ({
+        ref, available: true, clientId: candidate.clientId, carriers: [carrier], isFirstParty: true,
+      }));
+      return Response.json({ libraries: [{ clients }] });
+    }
+    if (path === '/api/cats' && init?.method === 'POST') {
+      created.push(JSON.parse(String(init.body)));
+      return Response.json({ cat: cats[0] });
+    }
+    if (path === '/api/cats') return Response.json({ cats: [] });
+    throw new Error(String(path));
+  });
+  const plan = await detectNativeMembers('single-client', false);
+  expect(plan.singleClientReuseMode).toBe(true);
+  const [runtime] = plan.detectedRuntimes;
+  const slot = plan.roleSlots.find((row) => row.selected);
+  expect(slot?.form.carrier).toBe('app_server');
+  for (const [carrier, ref] of Object.entries(carrierRefs)) {
+    const selection = await readQuickStartRoleModels(
+      JSON.stringify({ slot, runtime, carrier, model: 'local-model' }),
+    );
+    expect(selection.capabilities.modelOptions[0].value).toBe('local-model');
+    expect(selection.slot.selectable).toBe(true);
+    expect(refs.at(-1)).toBe(ref);
+    await createNativeMember(selection.slot, 'single-client');
+    expect(created.at(-1)).toMatchObject({
+      clientId: 'codeagent', carrier, agentProvider: ref, configurationSource: 'native_tool',
+      defaultModel: 'local-model', mcpSupport: true,
+    });
+  }
+});
+
 it('uses native readiness and preserves the original create body and idempotency key after a lost reply', async () => {
   const runtimes = [
     {

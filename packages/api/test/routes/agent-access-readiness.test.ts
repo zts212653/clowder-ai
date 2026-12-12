@@ -201,11 +201,11 @@ test('an empty scan whose only probes timed out is retryable, not ready', async 
   assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
 });
 
-test('seven active bundled adapters that all time out leave detection retryable', async (t) => {
+test('nine active bundled adapters that all time out leave detection retryable', async (t) => {
   const targets = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
     producer.adapterDeclaration.adapters.map(({ id }) => ({ pluginId: manifest.pluginId, contributionId: id })),
   );
-  assert.equal(targets.length, 7);
+  assert.equal(targets.length, 9);
   const instances = targets.map(({ pluginId, contributionId }) => instanceFor(pluginId, contributionId));
   const bindings = targets.map((target, index) => bindingFor(target, instances[index]));
   const response = await fixture(
@@ -319,8 +319,8 @@ test('every adapter probe emits one structured timing log with its outcome', asy
   assert.equal(probeLogs.length, 3, `expected one log per adapter, got ${JSON.stringify(probeLogs)}`);
   assert.ok(probeLogs.every(({ msg }) => msg === 'agent-adapter probe completed'));
   for (const [ref, outcome] of [
-    [fastBinding.ref, 'ok'],
-    [skippedBinding.ref, 'skipped'],
+    [fastBinding.ref, 'ready'],
+    [skippedBinding.ref, 'excluded'],
     [slowBinding.ref, 'timeout'],
   ] as const) {
     const record = probeLogs.find(({ adapterRef }) => adapterRef === ref);
@@ -382,6 +382,7 @@ test('two contributions of one plugin and client collapse into one client row wi
     label: 'Agent Command',
     clientId: 'openai',
     memberCarriers: ['cli', 'app_server'],
+    carrierRefs: { cli: 'plugin:test.multi-carrier/command', app_server: 'plugin:test.multi-carrier/service' },
     installed: true,
     models: [],
     defaultCarrier: 'cli',

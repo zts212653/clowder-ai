@@ -74,6 +74,7 @@ const CARRIERS_BY_CLIENT: Readonly<Record<string, readonly CatCarrier[]>> = Obje
   acp: ['acp'],
   antigravity: ['cli'],
   catagent: ['cli'],
+  codeagent: ['app_server', 'cli'],
   a2a: ['cli'],
 });
 

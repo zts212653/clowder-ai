@@ -44,6 +44,29 @@ beforeEach(() => {
     throw Error(`Unexpected request: ${url}`);
   });
 });
+it('prepares the default quick-start Desktop route with one native request', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ readiness: { state: 'ready' }, candidates: [adapter] }));
+  const form = {
+    ...initialState(),
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    acpCommand: adapter.acp.command,
+    acpStartupArgs: '--profile acp',
+    acpAgentProvider: ref,
+  };
+  await expect(prepareNativeMember(form, undefined, adapter)).resolves.toMatchObject({
+    defaultModel: '["custom","selected"]',
+    env: { DSH_HOME: '/private/home' },
+  });
+  const requests = vi.mocked(apiFetch).mock.calls.filter(([url]) => url.includes('/dsh-setup/'));
+  expect(requests.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/cats/dsh-setup/prepare', { runtimeId: ref, useCurrentDesktop: true }],
+  ]);
+});
+
 it('prepares the selected route into the final save form without testing the model', async () => {
   const form = {
     ...initialState(),

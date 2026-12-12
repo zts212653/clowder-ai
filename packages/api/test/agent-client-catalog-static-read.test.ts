@@ -117,7 +117,7 @@ test('the owner catalog does not probe an aggregate detection route', async (t) 
 test('identical local adapter metadata cannot claim a trusted implicit role', async (t) => {
   const { packages, registry } = await fixture(t, { count: 0 });
   const inventory = new MemoryPluginInventoryStore();
-  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex');
   const baseline = await inventory.snapshot();
   let source = admission.packageRecord.provenance;
   t.mock.method(inventory, 'snapshot', async () => ({
@@ -147,14 +147,14 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
   assert.ok(
     official
       .json()
-      .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex-app-server'),
+      .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex'),
   );
   const agyRef = 'plugin:official.agent-agy/agy';
   assert.deepEqual(
     official.json().implicitBindings.filter(({ ref }: { ref: string }) => ref === agyRef),
     [
-      { clientId: 'google', carrier: 'cli', ref: agyRef },
       { clientId: 'google', carrier: 'acp', ref: agyRef },
+      { clientId: 'google', carrier: 'cli', ref: agyRef },
     ],
   );
   const row = official.json().libraries[0].clients[0];
@@ -162,7 +162,7 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
     { clientId: row.clientId, carriers: row.carriers, isFirstParty: row.isFirstParty },
     {
       clientId: 'openai',
-      carriers: ['app_server'],
+      carriers: ['app_server', 'cli'],
       isFirstParty: true,
     },
   );

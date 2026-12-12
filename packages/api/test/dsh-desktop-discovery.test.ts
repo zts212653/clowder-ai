@@ -3,7 +3,7 @@ import childProcess from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { discoverDshRuntimes } from '../src/routes/native-dsh-discovery.js';
 import { discoverNativeRuntimes } from '../src/routes/native-runtimes.js';
@@ -33,14 +33,19 @@ function registrySearch(roots: readonly string[]) {
     .join('');
 }
 
-function registryInstallLocation(roots: readonly string[], key: string | undefined) {
-  const entry = registryEntries(roots).find((candidate) => candidate.key === key);
-  return entry ? `\r\n${entry.key}\r\n    InstallLocation    REG_SZ    ${entry.root}\r\n` : '';
-}
-
 function registryResponse(roots: readonly string[], args: readonly string[]) {
   if (args.includes('/s')) return registrySearch(roots);
-  if (args.includes('/v') && args.includes('InstallLocation')) return registryInstallLocation(roots, args[1]);
+  if (args[0] === 'export' && args[2]) {
+    const entry = registryEntries(roots).find(({ key }) => key === args[1]);
+    if (entry) {
+      const location = entry.root.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+      writeFileSync(
+        args[2],
+        `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${entry.key}]\r\n"InstallLocation"="${location}"\r\n`,
+        'utf16le',
+      );
+    }
+  }
   return '';
 }
 
@@ -90,7 +95,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       throw Error('discovery must not block the API event loop');
     });
     t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-      if (file === 'reg.exe') {
+      if (basename(file) === 'reg.exe') {
         const output = registryResponse([desktop], args);
         setImmediate(() => callback(null, output, ''));
         return;
@@ -118,7 +123,10 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     mkdirSync(nativeCwd, { recursive: true });
     mkdirSync(join(home, 'profiles/desktop'), { recursive: true });
     let running = true;
-    t.mock.method(childProcess, 'execFile', (_file, _args, _options, callback) => {
+    t.mock.method(childProcess, 'execFile', (_file, args, options, callback) => {
+      assert.equal(options.timeout, 15_000);
+      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+      assert.match(script, /-Query "SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name='DeepSeek Harness\.exe'"/);
       callback(
         null,
         JSON.stringify({
@@ -154,7 +162,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     useWin32Platform(t);
     let running = true;
     t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-      if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
+      if (basename(file) === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
       callback(
         null,
         JSON.stringify({
@@ -192,7 +200,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     await t.test(`optional Desktop disambiguation failure preserves discovery: ${String(failure)}`, async (t) => {
       useWin32Platform(t);
       t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
-        if (file === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
+        if (basename(file) === 'reg.exe') return callback(null, registryResponse([desktop, other], args), '');
         if (failure instanceof Error) return callback(failure, '', '');
         callback(null, failure, '');
       });

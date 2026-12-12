@@ -125,4 +125,9 @@ function dlgSpecial(f) {
 /* 引擎经组件库画的部件（ENGINE_PARTS，见 engine/core.js） */
 Object.assign(ENGINE_PARTS, { float: floatHtml, modal: modalHtml, menu: menuHtml, dialog: dialogHtml, dialogSync: dialogSync, toast: toastHtml, undo: undoBar, copied: copyFlash, back: engineBack, md: mdLite,
   icons: function (map) { Object.assign(ICONS, map); },
-  framePopup: function (k, pk, d) { return d.view ? pdlView(d.view) : floatPanel({ cls: 'plugin-float', title: d.title, pop: k, body: pdlView(Object.keys(PDL_VIEWS).find(function (id) { return PDL_VIEWS[id].popup === k; })) }); } });
+  framePopup: function (k, pk, d) {
+    if (d.view) return pdlView(d.view);
+    const frameView = Object.keys(PDL_VIEWS).find(function (id) { return PDL_VIEWS[id].popup === k; });
+    const cls = (d.at || 'center') === 'center' ? 'plugin-frame-dialog' : 'plugin-float';
+    return floatPanel({ cls: cls, title: d.title, pop: k, body: pdlView(frameView) });
+  } });

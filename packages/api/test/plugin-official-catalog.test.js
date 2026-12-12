@@ -29,7 +29,7 @@ test('compares arbitrarily large SemVer numeric identifiers without precision lo
   assert.equal(compareOfficialPluginVersions('9007199254740993.0.0', '9007199254740992.0.0'), 1);
 });
 
-test('seven canonical Agent releases install through the exact offline bundled catalog', async (t) => {
+test('eight canonical Agent releases install through the exact offline bundled catalog', async (t) => {
   const agentIds = new Set(BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId));
   const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) => agentIds.has(entry.pluginId));
   const pluginIds = entries.map(({ pluginId }) => pluginId).sort();
@@ -37,6 +37,7 @@ test('seven canonical Agent releases install through the exact offline bundled c
     'official.agent-a2a',
     'official.agent-agy',
     'official.agent-claude-code',
+    'official.agent-codeagent',
     'official.agent-codex',
     'official.agent-dsh',
     'official.agent-kimi',

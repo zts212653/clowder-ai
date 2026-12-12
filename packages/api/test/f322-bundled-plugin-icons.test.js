@@ -8,6 +8,7 @@ import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { validatePluginCatalog } from '@clowder-ai/plugin-contract';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { fetchOfficialPackageArchive } from '../dist/domains/plugin/bundled-package-source.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
 import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
@@ -49,16 +50,20 @@ const unregisteredBundledEntry = {
   packageDigest: `sha512-${Buffer.alloc(64, 1).toString('base64')}`,
 };
 
-test('only the seven bundled Agent archives are registered', () => {
+test('eight bundled Agent archives and the platform feature archives are registered', () => {
   const expected = [
     'official.agent-a2a',
     'official.agent-agy',
     'official.agent-claude-code',
+    'official.agent-codeagent',
     'official.agent-codex',
     'official.agent-dsh',
     'official.agent-kimi',
     'official.agent-opencode',
-  ];
+    ...PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.filter(({ producer }) => !('adapterDeclaration' in producer)).map(
+      ({ manifest }) => manifest.pluginId,
+    ),
+  ].sort();
   assert.deepEqual(OFFICIAL_BUNDLED_MANIFESTS.map(({ pluginId }) => pluginId).sort(), expected);
   assert.deepEqual(OFFICIAL_BUNDLED_CATALOG_ENTRIES.map(({ pluginId }) => pluginId).sort(), expected);
 });

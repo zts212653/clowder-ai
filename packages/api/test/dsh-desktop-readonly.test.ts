@@ -6,7 +6,52 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { DSH_DESKTOP_RUNTIME } from '../src/routes/dsh-desktop-runtime.js';
+import { readDshInspectorReply } from '../src/routes/dsh-desktop-setup.js';
 import { resolveDshDesktopLaunch } from '../src/utils/dsh-desktop-launch.js';
+
+test('a complete Desktop inspector reply can be consumed before the subprocess exits', async () => {
+  const options = { cwd: process.cwd(), env: process.env };
+  const reply = await readDshInspectorReply(
+    process.execPath,
+    [
+      '-e',
+      'process.stdout.write("{"); setTimeout(() => process.stdout.write(\'"ready":true}\\n\'), 50); setTimeout(() => process.exit(1), 1800);',
+    ],
+    options,
+  );
+  assert.deepEqual(JSON.parse(reply), { ready: true });
+  await assert.rejects(
+    readDshInspectorReply(process.execPath, ['-e', 'process.stdout.write(\'"partial"\')'], options),
+    /dsh_setup_unavailable/,
+  );
+});
+
+test('the read-only Desktop inspector exits after reporting even if a native import keeps a timer open', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-inspector-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bridge = join(root, 'bridge.mjs');
+  writeFileSync(bridge, DSH_DESKTOP_RUNTIME);
+  for (const module of [
+    'dsh-app-boot',
+    'dsh-credentials-local',
+    'dsh-credentials',
+    'dsh-llm-deepseek-api-key',
+    'dsh-llm-deepseek',
+    'dsh-llm-pi-ai',
+  ]) {
+    const lib = join(root, module, 'lib');
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(
+      join(lib, 'index.js'),
+      module === 'dsh-app-boot' ? "setInterval(() => {}, 60_000); throw Error('dsh_fixture_failure');" : '',
+    );
+  }
+  const { stdout } = await promisify(execFile)(process.execPath, [bridge, 'inspect', JSON.stringify({ nativeScope: root })], {
+    timeout: 4000,
+    windowsHide: true,
+  });
+  assert.deepEqual(JSON.parse(stdout), { error: 'dsh_fixture_failure' });
+});
 
 test(
   'Desktop bridge preserves record reads and refuses near-expiry OAuth before any refresh callback',

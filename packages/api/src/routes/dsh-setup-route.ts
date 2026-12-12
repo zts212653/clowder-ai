@@ -27,7 +27,7 @@ const selection = z
       .optional(),
   })
   .strict();
-const prepare = selection
+const prepareSelected = selection
   .extend({
     revision: z.string().regex(/^[a-f0-9]{64}$/),
     provider: z.string().min(1).max(256),
@@ -35,6 +35,10 @@ const prepare = selection
     memberId: z.string().min(1).max(160).optional(),
   })
   .strict();
+const prepare = z.union([
+  prepareSelected,
+  z.object({ runtimeId: z.literal(dshDesktopAdapterRef), useCurrentDesktop: z.literal(true) }).strict(),
+]);
 const preferences = z.object({
   model: z.string().min(1).max(512).optional(),
   effort: z.string().min(1).max(160).optional(),
@@ -173,41 +177,42 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
     return modelCatalog ? { ...view, modelCatalog } : view;
   });
   route('prepare', prepare, async (input, context) => {
+    const selected = 'revision' in input ? input : undefined;
     if (
-      input.memberId === undefined &&
-      input.sourceProfile === undefined &&
+      selected?.memberId === undefined &&
+      selected?.sourceProfile === undefined &&
       input.runtimeId !== dshDesktopAdapterRef &&
       (await options.dshDesktopOnboardingOwned?.())
     )
       throw Error('dsh_setup_adapter_required');
     await audit('dsh-acp-preparation', context.operator);
-    const desktop = input.sourceProfile === undefined ? await resolveDesktop(input.runtimeId, context) : undefined;
-    const root = desktop?.cwd ?? resolveActiveProjectRoot();
-    const existing = input.memberId ? getResolvedCats(root)[input.memberId] : undefined;
-    const existingAcp = input.memberId ? getRegisteredAcpConfig(input.memberId, root) : undefined;
-    if (
-      input.memberId &&
-      (!existing ||
-        !desktop ||
-        existingAcp?.command !== desktop.command ||
-        ((existing.agentProvider ?? existingAcp.agentProvider) === dshDesktopAdapterRef &&
-          input.runtimeId !== dshDesktopAdapterRef))
-    )
-      throw Error('dsh_setup_changed');
     let value: PreparedDshSetup;
-    if (desktop) {
+    if (selected?.sourceProfile !== undefined) {
+      if (selected.memberId) throw Error('dsh_setup_changed');
+      const launch = await resolveLaunch(input.runtimeId, context);
+      await assertCurrent(context);
+      value = await prepareDshSetup(launch, selected.sourceProfile, selected.revision, selected.provider, selected.model);
+    } else {
+      const desktop = await resolveDesktop(input.runtimeId, context);
+      const memberId = selected?.memberId;
+      const existing = memberId ? getResolvedCats(desktop.cwd)[memberId] : undefined;
+      const existingAcp = memberId ? getRegisteredAcpConfig(memberId, desktop.cwd) : undefined;
+      if (
+        memberId &&
+        (!existing ||
+          existingAcp?.command !== desktop.command ||
+          ((existing.agentProvider ?? existingAcp.agentProvider) === dshDesktopAdapterRef &&
+            input.runtimeId !== dshDesktopAdapterRef))
+      )
+        throw Error('dsh_setup_changed');
       await assertCurrent(context);
       value = await (options.prepareDesktop ?? prepareDshDesktopSetup)(
         desktop,
-        input.revision,
-        input.provider,
-        input.model,
+        selected?.revision,
+        selected?.provider,
+        selected?.model,
         existing?.env?.DSH_HOME,
       );
-    } else {
-      const launch = await resolveLaunch(input.runtimeId, context);
-      await assertCurrent(context);
-      value = await prepareDshSetup(launch, input.sourceProfile!, input.revision, input.provider, input.model);
     }
     const oldest = receipts.keys().next().value;
     if (receipts.size >= 64 && oldest) receipts.delete(oldest);

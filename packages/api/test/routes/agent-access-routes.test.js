@@ -153,6 +153,7 @@ test('the bundled client directory reads without the legacy Worker and keeps the
       'a2a',
       'acp',
       'anthropic',
+      'codeagent',
       'google',
       'kimi',
       'openai',
@@ -653,11 +654,14 @@ async function verifyDesktopOwnership(t, repacked) {
     ? { kind: 'local-archive' }
     : { kind: 'catalog', catalogId: 'official.agent-dsh', packageName: '@clowder-ai/agent-dsh' };
   let compatible = true;
+  let probes = 0;
+  const desktopRefreshes = [];
   const f = await fixture(
     t,
     {
       list: async () => (instance.activationState === 'enabled' ? [binding()] : []),
       detectWithBinding: async (_target, { catalog }) => {
+        probes++;
         assert.equal(catalog.pluginId, instance.pluginId);
         return { status: 'ready', binding: binding() };
       },
@@ -667,11 +671,14 @@ async function verifyDesktopOwnership(t, repacked) {
         adapters: [{ id: 'dsh', clientId: 'acp', carriers: ['acp'], operations: [], implicitBinding: false }],
       }),
     },
-    async () => ({
-      command,
-      startupArgs,
-      state: compatible ? { status: 'ready', version: '0.2.0' } : { status: 'unavailable' },
-    }),
+    async ({ refresh } = {}) => {
+      desktopRefreshes.push(refresh);
+      return {
+        command,
+        startupArgs,
+        state: compatible ? { status: 'ready', version: '0.2.0' } : { status: 'unavailable' },
+      };
+    },
     () => [saved],
   );
   f.setSplitAuthority(instance.pluginId, {
@@ -693,6 +700,10 @@ async function verifyDesktopOwnership(t, repacked) {
   );
   assert.equal(enabled.candidates.at(-1).acp.agentProvider, ref);
   assert.deepEqual((await f.prepareDsh({ runtimeId: 'dsh' })).json(), { error: 'dsh_setup_adapter_required' });
+  const detections = probes;
+  assert.equal((await f.prepareDsh({ runtimeId: ref })).statusCode, 422);
+  assert.equal(probes, detections, 'preparation should reuse the just-detected adapter generation');
+  assert.notEqual(desktopRefreshes.at(-1), true, 'preparation should not force a second Windows registry scan');
 
   const initialGeneration = await f.readDshConnectionGeneration();
   assert.ok(initialGeneration);
@@ -719,6 +730,47 @@ async function verifyDesktopOwnership(t, repacked) {
 
 test('a compatible trusted DSH adapter owns Desktop onboarding across disable and enable', (t) =>
   verifyDesktopOwnership(t, false));
+
+test('default Desktop preparation uses the current trusted source without a stale selection receipt', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const owner = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = owner;
+  });
+  const source = { command: 'desktop-dsh.cmd', cwd: 'project', nativeHome: 'home', nativeCwd: 'home/profiles/desktop' };
+  let calls = 0;
+  registerDshSetupRoutes(app, {
+    readDshAdapterDesktop: async () => ({ installed: true, dshDesktop: true, command: source.command }),
+    resolveDesktopLaunch: async () => source,
+    prepareDesktop: async (desktop, revision, provider, model, home) => {
+      calls += 1;
+      assert.deepEqual([desktop, revision, provider, model, home], [source, undefined, undefined, undefined, undefined]);
+      return {
+        id: 'first-run',
+        provider: 'desktop',
+        model: 'recommended',
+        launch: { command: source.command, args: ['--profile', 'acp'], env: { DSH_HOME: 'managed' } },
+      };
+    },
+    audit: async () => {},
+  });
+  const prepare = (payload) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/cats/dsh-setup/prepare',
+      remoteAddress: '127.0.0.1',
+      headers: { host: 'localhost:3004' },
+      payload,
+    });
+  const defaultRequest = { runtimeId: dshDesktopAdapterRef, useCurrentDesktop: true };
+  assert.equal((await prepare({ ...defaultRequest, runtimeId: 'custom' })).statusCode, 400);
+  assert.equal((await prepare({ ...defaultRequest, memberId: 'other' })).statusCode, 400);
+  const response = await prepare(defaultRequest);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().model, 'recommended');
+  assert.equal(calls, 1);
+});
 
 test('a local DSH archive cannot claim the official Desktop discovery entry', (t) => verifyDesktopOwnership(t, true));
 
@@ -833,7 +885,8 @@ test('active bundled adapters bypass unrelated initial plugin startup', async (t
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'ready' });
   // A Desktop adapter that the Host cannot project stays a skip, not a false candidate.
-  assert.equal(body.candidates.length, bundled.bindings.filter(({ ref }) => ref !== dshDesktopAdapterRef).length);
+  assert.equal(body.candidates.length, bundled.authorities.size - 1);
+  assert.equal(body.candidates.filter(({ clientId }) => clientId === 'codeagent').length, 1);
   assert.ok(startingCalls > 0);
 });
 

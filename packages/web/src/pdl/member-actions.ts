@@ -383,7 +383,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
     cliEffort: sameBinding ? slot.form.cliEffort : '',
     agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
-  const adapterRef = runtime.acp?.agentProvider || (runtime.id.startsWith('plugin:') ? runtime.id : undefined);
+  const adapterRef = form.acpAgentProvider;
   const catalog = adapterRef
     ? await request<
         Omit<MemberCatalog, 'models'> & {

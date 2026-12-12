@@ -243,7 +243,9 @@ export type {
   CatState,
   CatStatus,
   ClientId,
+  MemberClientId,
 } from './cat.js';
+export { MEMBER_CLIENT_IDS } from './cat.js';
 // Cat breed/variant types (Breed+Variant two-layer schema)
 export type {
   // F136 Phase 4: Account config types

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open as openFile, readFile, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, parse, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import type {
@@ -27,10 +27,12 @@ import {
   materializeProviderMcpConfig,
 } from '../../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
 import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
+import { isInstalledManagedMcpServer } from '../../../../../config/capabilities/managed-mcp-config.js';
 import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { readEffectiveMountRules } from '../../../../../config/mount/mount-rules-store.js';
+import { instanceNativeProfileRoot } from '../../../../../config/native-accounts/instance-native-profile-root.js';
 import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
@@ -390,17 +392,17 @@ export function createAgentLaunchTransport({
       } else if (configuredProfile && roleId) {
         const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
         const baseHome = await realpath(homedir());
-        const selectedRoot = readAgentRoleSetting(role, rootField);
-        const rootInput =
-          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
-          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
-          join(baseHome, defaultRoot);
-        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const suffix = readAgentRoleSetting(role, nameField);
         const name = (typeof suffix === 'string' ? suffix : roleId)
           .trim()
           .replace(/[^A-Za-z0-9._-]/g, '-')
           .replace(/^-+|-+$/g, '');
+        const selectedRoot = readAgentRoleSetting(role, rootField);
+        const rootInput =
+          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
+          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
+          instanceNativeProfileRoot(baseHome, defaultRoot, name);
+        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const candidate = join(root, name, directory);
         if (
           !name ||
@@ -732,10 +734,21 @@ export function createAgentLaunchTransport({
               }));
               suppressedServers = plan.suppressed;
             }
-            const acpMcpServers =
+            const selectedAcpMcpServers =
               acpMcpConfiguration && context.nativeMcp
-                ? await materializeSessionMcpServers(currentAcpMcpServers(context.nativeMcp) ?? [], fileBackedCallback)
+                ? (currentAcpMcpServers(context.nativeMcp) ?? [])
                 : undefined;
+            const acpMcpServers =
+              selectedAcpMcpServers && (await materializeSessionMcpServers(selectedAcpMcpServers, fileBackedCallback));
+            const collabSources = fileBackedCallback
+              ? selectedAcpMcpServers?.filter(({ name }) => name === 'cat-cafe-collab')
+              : undefined;
+            const collab = collabSources?.length === 1 ? collabSources[0] : undefined;
+            const hostManagedCollab =
+              collab &&
+              'command' in collab &&
+              basename(collab.args[0] ?? '') === 'collab.js' &&
+              isInstalledManagedMcpServer({ command: collab.command, args: collab.args });
             let legacyHistoryDirectory: string | undefined;
             if (resumeBinding && context.nativeHistory) {
               const { authority, hostSessionId } = context.nativeHistory;
@@ -1038,6 +1051,7 @@ export function createAgentLaunchTransport({
               ...(hook && { compactionHook: hook, credentialFile }),
               ...(acpMcpConfiguration && {
                 acpMcpServers,
+                ...(hostManagedCollab && { hostManagedCollab }),
                 ...(credentialFile && { credentialFile }),
                 systemPrompt: context.nativeSettings?.systemPrompt,
               }),

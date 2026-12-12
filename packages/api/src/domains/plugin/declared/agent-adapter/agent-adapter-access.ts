@@ -31,6 +31,7 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
+import { dshDesktopAdapterRef } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
@@ -282,11 +283,17 @@ export function createAgentAdapterV2Access(
     }
     // Bound the action response. An accepted event stream keeps the activation
     // and caller signals but must outlive this startup timer.
+    // On Windows the DSH Turn Worker opens a cold Desktop ACP session before accepting input.
+    const dshDesktopTurn =
+      process.platform === 'win32' &&
+      action === 'startTurn' &&
+      nativeLaunch &&
+      sessionImplementationKey(ref) === dshDesktopAdapterRef;
     let timer: NodeJS.Timeout | undefined;
     const startDeadline = () => {
       timer ??= setTimeout(
         () => deadline.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
-        action === 'openSession' || action === 'release'
+        action === 'openSession' || action === 'release' || dshDesktopTurn
           ? 60_000
           : action === 'catalog'
             ? 30_000
@@ -460,7 +467,12 @@ export function createAgentAdapterV2Access(
         // A signed probe needs the CLI its own launch plans declare. A contribution with neither a
         // probe, a config projection, nor a catalog launch plan executes its declared catalog module
         // itself (for example a local settings reader or a `models` subcommand helper).
-        const catalogCommand = catalogProbe ? declaredCatalogCommand(entry) : undefined;
+        const catalogLaunch = shipped && verifiedCatalog ? launchPlans?.find((plan) => plan.action === 'catalog') : undefined;
+        const catalogCommand = catalogProbe
+          ? declaredCatalogCommand(entry)
+          : catalogLaunch?.executable.source === 'packageNode'
+            ? catalogLaunch.executable.nativeInput?.command
+            : undefined;
         const catalogSelfContained =
           verifiedCatalog &&
           !catalogConfig &&

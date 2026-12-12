@@ -4,6 +4,7 @@ import {
   type CliEffortPreset,
   getCatCarrierOptions,
   getCliEffortOptionsForProvider,
+  type MemberClientId,
   resolveMemberIdentity,
   builtinAccountIdForClient as sharedBuiltinAccountIdForClient,
 } from '@cat-cafe/shared';
@@ -14,16 +15,7 @@ import { defaultAcpCommandForClient, defaultAcpStartupArgsForClient, serializeCo
 import { defaultMcpSupportForClient } from './hub-cat-editor.protocols';
 import type { CatStrategyEntry, StrategyType } from './hub-strategy-types';
 
-export type ClientId =
-  | 'anthropic'
-  | 'openai'
-  | 'google'
-  | 'kimi'
-  | 'opencode'
-  | 'antigravity'
-  | 'catagent'
-  | 'a2a'
-  | 'acp';
+export type ClientId = MemberClientId;
 /** @deprecated Use ClientId instead. */
 export type ClientValue = ClientId;
 export type SessionChainValue = 'true' | 'false';

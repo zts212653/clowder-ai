@@ -216,8 +216,12 @@ function aggregateCandidateGroups(
     const preferred = [...rows].sort((left, right) => candidateRank(left) - candidateRank(right))[0];
     const carriers = [...new Set(rows.flatMap((row) => row.memberCarriers ?? []))];
     const supported = [...new Set(rows.flatMap((row) => row.supportedCarriers ?? []))];
+    const carrierRefs = Object.fromEntries(
+      rows.flatMap((row) => (row.memberCarriers ?? []).map((carrier) => [carrier, row.id])),
+    );
     return {
       ...preferred,
+      carrierRefs,
       ...(carriers.length === 0 ? {} : { memberCarriers: carriers as NonNullable<CandidateRow['memberCarriers']> }),
       ...(supported.length === 0
         ? {}
@@ -656,8 +660,11 @@ export function registerAgentAccessRoutes(
     if (ref !== dshDesktopAdapterRef || !agentAdaptersV2) return;
     const lifetime = requestLifetime(request, reply);
     try {
-      const probe = await probeAdapter(officialDshClient, lifetime.signal, undefined, request).catch(() => undefined);
-      return probe ? await projectDshDesktop(probe.row.state, probe.binding, true) : undefined;
+      const listed = (await agentAdaptersV2.list()).find((binding) => binding.ref === ref);
+      if (!listed) return;
+      // Inspect and prepare follow the same generation and bounded probe as recommendation.
+      const outcome = await detectListedAdapter(listed, lifetime.signal).catch(() => undefined);
+      return outcome?.kind === 'candidate' ? outcome.row : undefined;
     } finally {
       lifetime.close();
     }

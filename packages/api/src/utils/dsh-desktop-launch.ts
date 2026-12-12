@@ -249,9 +249,13 @@ function runDesktopQuery(script: string, timeout: number) {
   });
 }
 
-async function readDesktopState() {
-  const script = `ConvertTo-Json -Depth 3 @{ userHome=[Environment]::GetEnvironmentVariable('DSH_HOME','User'); machineHome=[Environment]::GetEnvironmentVariable('DSH_HOME','Machine'); processes=@(Get-CimInstance Win32_Process -Filter "Name='DeepSeek Harness.exe'" | Select-Object ExecutablePath,CommandLine) }`;
-  const stdout = await runDesktopQuery(script, 5_000);
+async function readDesktopState(timeout = 5_000) {
+  // Project at the CIM provider. Selecting fields after enumeration still retrieves every process property.
+  const script = [
+    `$processes = @(Get-CimInstance -Query "SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name='DeepSeek Harness.exe'" -ErrorAction Stop | Select-Object ExecutablePath,CommandLine)`,
+    `ConvertTo-Json -Depth 3 @{ userHome=[Environment]::GetEnvironmentVariable('DSH_HOME','User'); machineHome=[Environment]::GetEnvironmentVariable('DSH_HOME','Machine'); processes=$processes }`,
+  ].join('\n');
+  const stdout = await runDesktopQuery(script, timeout);
   return z
     .object({
       userHome: z.string().nullable(),
@@ -280,7 +284,9 @@ function runningProfiles(executable: string, processes: Awaited<ReturnType<typeo
 export async function resolveDshDesktopHome(command: string) {
   const plan = resolveDshDesktopLaunch(command, []);
   if (!plan) throw Error('dsh_setup_custom_startup');
-  const value = await readDesktopState();
+  // A cold Windows CIM provider can take longer than optional install discovery.
+  // Preparing a member requires the live profile, so give that read its own budget.
+  const value = await readDesktopState(15_000);
   const unique = [...new Set(runningProfiles(plan.command, value.processes).map((profile) => realpathSync(profile)))];
   if (unique.length > 1) throw Error('dsh_setup_desktop_ambiguous');
   if (unique[0]) return { nativeHome: dirname(dirname(unique[0])), nativeCwd: unique[0] };

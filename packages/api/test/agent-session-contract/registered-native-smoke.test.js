@@ -25,6 +25,8 @@ test('the F333 smoke admits shipped official Workers through Manager without a l
     }
   });
   const members = [
+    ['smoke-codeagent', 'codeagent', 'app_server', 'official.agent-codeagent', 'codeagent'],
+    ['smoke-codeagent-cli', 'codeagent', 'cli', 'official.agent-codeagent', 'codeagent-cli'],
     ['smoke-claude-cli', 'anthropic', 'cli', 'official.agent-claude-code', 'claude-code'],
     ['smoke-claude-sdk', 'anthropic', 'sdk', 'official.agent-claude-code', 'claude-code'],
     ['smoke-codex', 'openai', 'app_server', 'official.agent-codex', 'codex'],

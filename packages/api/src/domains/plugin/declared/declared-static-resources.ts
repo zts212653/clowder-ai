@@ -1,5 +1,5 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import type { CapabilityEntry, MountRules } from '@cat-cafe/shared';
 import type { McpConfigIO } from '../../../config/capabilities/capability-mcp-service.js';
 import {
@@ -255,7 +255,9 @@ async function materializeSkills(
   }
 
   await mkdir(pluginRoot, { recursive: true, mode: 0o700 });
-  const temporary = await mkdtemp(resolve(pluginRoot, '.materialize-'));
+  // mkdtemp needs the extended spelling on Windows when the digest directory is already deep.
+  const staged = await mkdtemp(toNamespacedPath(resolve(pluginRoot, '.materialize-')));
+  const temporary = resolve(pluginRoot, basename(staged));
   try {
     const target = resolve(temporary, 'skills');
     await mkdir(target, { recursive: true, mode: 0o700 });
