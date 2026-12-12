@@ -1,3 +1,4 @@
+import { posix as posixPath, win32 as win32Path } from 'node:path';
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
 import {
   type CloudConversationProvider,
@@ -821,6 +822,18 @@ async function migrateRuntimeProjectPath(
   return { ...thread, projectPath };
 }
 
+function isFilesystemWorkspaceBinding(projectPath: string | undefined): boolean {
+  if (!projectPath || projectPath === 'default') return true;
+  return posixPath.isAbsolute(projectPath) || win32Path.isAbsolute(projectPath);
+}
+
+function canRebindThreadProjectPath(thread: Pick<Thread, 'threadKind' | 'projectPath'>): boolean {
+  // System-managed threads (any explicit threadKind) and virtual namespace bindings
+  // (non-default, non-filesystem identifiers) cannot be rebound through directory PATCH.
+  if (thread.threadKind !== undefined) return false;
+  return isFilesystemWorkspaceBinding(thread.projectPath);
+}
+
 function isConciergeThread(thread: Thread): boolean {
   return thread.threadKind === 'concierge';
 }
@@ -891,6 +904,8 @@ const updateThreadSchema = z
       .optional(),
     /** F187: Thread label IDs. */
     labels: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+    /** Rebind thread projectPath (e.g. after a worktree or project directory is moved/removed). */
+    projectPath: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
   .refine(
@@ -907,7 +922,8 @@ const updateThreadSchema = z
       data.bubbleThinking !== undefined ||
       data.bubbleCli !== undefined ||
       data.preferredWorkspaceMode !== undefined ||
-      data.labels !== undefined,
+      data.labels !== undefined ||
+      data.projectPath !== undefined,
     {
       message: 'At least one field must be provided',
     },
@@ -1431,6 +1447,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       bubbleCli,
       preferredWorkspaceMode,
       labels,
+      projectPath,
     } = parseResult.data;
     // Feature association is owner-only and validated before ANY mutation so a
     // combined PATCH cannot partially apply title/pin when the Feature is invalid.
@@ -1451,6 +1468,42 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         }
       }
     }
+    // projectPath rebinding is owner-only and validated before ANY mutation so a
+    // combined PATCH cannot partially apply title/pin/workspace when another field fails.
+    let resolvedProjectPath: string | undefined;
+    if (projectPath !== undefined) {
+      if (thread.createdBy !== patchUserId) {
+        reply.status(404);
+        return { error: 'Thread not found' };
+      }
+      if (!canRebindThreadProjectPath(thread)) {
+        reply.status(400);
+        return { error: 'Cannot change projectPath for this thread' };
+      }
+      if (projectPath === 'default') {
+        resolvedProjectPath = 'default';
+      } else {
+        const resolved = await validateNewProjectPath(projectPath);
+        if (!resolved.ok) {
+          reply.status(
+            resolved.restriction ? { configuration_unknown: 500, runtime_read_only: 403 }[resolved.restriction] : 400,
+          );
+          return { error: resolved.error };
+        }
+        resolvedProjectPath = resolved.path;
+      }
+    }
+    // Validate label ownership before ANY mutation so combined PATCH rejects atomically.
+    if (labels !== undefined && labels.length > 0 && opts.labelStore) {
+      const userId = resolveUserId(request) ?? 'default-user';
+      const userLabels = await opts.labelStore.list(userId);
+      const validIds = new Set(userLabels.map((l) => l.id));
+      const invalid = labels.filter((lid) => !validIds.has(lid));
+      if (invalid.length > 0) {
+        reply.status(400);
+        return { error: 'Invalid label IDs', invalidIds: invalid };
+      }
+    }
     if (title !== undefined) {
       await threadStore.updateTitle(id, title);
       try {
@@ -1458,6 +1511,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         if (owner) await opts.observeThreadIndex?.({ threadId: id, userId: owner });
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
+      }
+    }
+    if (resolvedProjectPath !== undefined) {
+      await threadStore.updateProjectPath(id, resolvedProjectPath);
+      try {
+        opts.indexBuilder?.markThreadDirty(id);
+      } catch (err) {
+        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after projectPath update');
       }
     }
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
@@ -1486,16 +1547,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updatePreferredWorkspaceMode(id, preferredWorkspaceMode);
     }
     if (labels !== undefined) {
-      if (labels.length > 0 && opts.labelStore) {
-        const userId = resolveUserId(request) ?? 'default-user';
-        const userLabels = await opts.labelStore.list(userId);
-        const validIds = new Set(userLabels.map((l) => l.id));
-        const invalid = labels.filter((lid) => !validIds.has(lid));
-        if (invalid.length > 0) {
-          reply.status(400);
-          return { error: 'Invalid label IDs', invalidIds: invalid };
-        }
-      }
       await threadStore.updateLabels(id, labels);
     }
 
