@@ -33,6 +33,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 it('decides an inbox approval from another thread through the canonical producer writer', async () => {
+  observeApiSessionOwner('owner');
   const previous = useApprovalHubStore.getState();
   useApprovalHubStore.setState({
     items: [
@@ -54,7 +55,12 @@ it('decides an inbox approval from another thread through the canonical producer
     pendingReadAvailable: true,
     isLoading: false,
   });
-  vi.mocked(apiFetch).mockResolvedValue(Response.json({ status: 'approved', threadId: 'remote-thread' }));
+  const remoteItems = useApprovalHubStore.getState().items;
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === '/api/approval-hub/pending'
+      ? Response.json({ items: remoteItems, count: remoteItems.length })
+      : Response.json({ status: 'approved', threadId: 'remote-thread' }),
+  );
   try {
     const hook = renderHook(() => useMessageSourceBindings(fixtureData()));
     await act(() =>
@@ -65,6 +71,59 @@ it('decides an inbox approval from another thread through the canonical producer
       phase: 'response_received',
       ok: true,
     });
+  } finally {
+    useApprovalHubStore.setState(previous);
+  }
+});
+it('rejects a non-inline profile through its native writer while keeping approval disabled', async () => {
+  observeApiSessionOwner('owner');
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    items: [
+      {
+        proposalId: 'profile-cleanup',
+        sourceFeatureId: 'F231',
+        requesterCatId: 'codex',
+        ownerUserId: 'owner',
+        summary: 'Profile update',
+        detail: {},
+        navigation: anchoredApprovalNavigation('remote-thread'),
+        inlineApprovable: false,
+        resolution: 'open',
+        materialization: { state: 'not_started' },
+        createdAt: 1,
+      },
+    ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    isLoading: false,
+  });
+  const profileItems = useApprovalHubStore.getState().items;
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    path === '/api/approval-hub/pending'
+      ? Response.json({ items: profileItems, count: profileItems.length })
+      : Response.json({ proposalId: 'profile-cleanup', status: 'rejected' }),
+  );
+  try {
+    const hook = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        hook.result.current.action('inboxDecide', {
+          id: 'profile-cleanup',
+          owner: 'owner',
+          res: 'accept',
+        }),
+      ).rejects.toThrow();
+    });
+    expect(vi.mocked(apiFetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    await act(() =>
+      hook.result.current.action('inboxDecide', {
+        id: 'profile-cleanup',
+        owner: 'owner',
+        res: 'reject',
+      }),
+    );
+    expect(apiFetch).toHaveBeenCalledWith('/api/profile-updates/profile-cleanup/reject', { method: 'POST' });
   } finally {
     useApprovalHubStore.setState(previous);
   }

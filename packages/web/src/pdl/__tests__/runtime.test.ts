@@ -4166,13 +4166,14 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('submits the selected inbox decisions through their existing native writer without local history mutations', async () => {
+  it('does not infer batch approval authority from an origin-card link without producer capabilities', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path, params) =>
         path === '/api/concierge/work/decisions'
           ? {
               status: 'available',
+              identity: { ownerUserId: 'owner' },
               attentionCount: 2,
               page: { hasMore: false },
               items:
@@ -4190,11 +4191,9 @@ describe('unmodified runtime and project chat bindings', () => {
       action.mockClear();
       w.eval('CS.ib.apPick={one:true,two:true};');
       await w.eval("A.cafeIbBatch({res:'accept'})");
-      expect(action.mock.calls).toEqual([
-        ['cardDecide', { mid: 'one', v: 'ok' }],
-        ['cardDecide', { mid: 'two', v: 'ok' }],
-      ]);
-      expect(w.eval('CS.ib.apPick')).toEqual({});
+      expect(action).not.toHaveBeenCalled();
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      expect(w.eval('CS.ib.bulkRunning')).toBe(false);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -4237,6 +4236,147 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens inbox batch cleanup from the rendered toolbar and confirms a non-inline profile rejection', async () => {
+    let refreshGate: Promise<void> | undefined;
+    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/concierge/work/decisions' && refreshGate) await refreshGate;
+        return path === '/api/concierge/work/decisions'
+          ? {
+              status: 'available',
+              identity: { ownerUserId: 'owner' },
+              observedAt: 10 * 86400000,
+              attentionCount: 1,
+              page: { hasMore: false },
+              items:
+                params?.mentionPeriod === 'handled'
+                  ? []
+                  : [
+                      {
+                        decisionRef: 'approval:profile',
+                        summary: 'Profile needing review',
+                        approval: {
+                          proposalId: 'profile',
+                          sourceFeatureId: 'F231',
+                          requesterCatId: 'codex',
+                          ownerUserId: 'owner',
+                          resolution: 'open',
+                          materialization: { state: 'not_started' },
+                          inlineApprovable: false,
+                          createdAt: 1,
+                          detail: {},
+                          navigation: {
+                            state: 'anchored',
+                            approvalCardRef: { threadId: 'source', messageId: 'profile-mid' },
+                          },
+                        },
+                      },
+                    ].flatMap((row) => [
+                      row,
+                      {
+                        ...row,
+                        decisionRef: 'approval:profile-other',
+                        summary: 'Another proposal on the same message',
+                        approval: { ...row.approval, proposalId: 'profile-other' },
+                      },
+                    ]),
+            }
+          : original(path, params);
+      };
+    });
+    try {
+      action.mockClear();
+      w.document.querySelector('[data-entry="inbox"]')!.click();
+      await vi.waitFor(() => expect(w.document.querySelector('[data-act="cafeIbBulkToggle"]')).not.toBeNull());
+      await vi.waitFor(() => expect(w.eval('VM.cafeInbox().main.decide.length')).toBe(2));
+      await vi.waitFor(() =>
+        expect(
+          w.document.querySelector('[data-act="cafeIbDone"][data-proposal="profile-other"][data-res="reject"]'),
+        ).not.toBeNull(),
+      );
+      const secondReject = w.document.querySelector(
+        '[data-act="cafeIbDone"][data-proposal="profile-other"][data-res="reject"]',
+      );
+      secondReject!.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'inboxDecide',
+          expect.objectContaining({ id: 'profile-other', res: 'reject' }),
+          undefined,
+        ),
+      );
+      action.mockClear();
+      w.document.querySelector('[data-act="cafeIbBulkToggle"]')!.click();
+      await vi.waitFor(() =>
+        expect(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.disabled).toBe(false),
+      );
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
+      let releaseRefresh = () => {};
+      refreshGate = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      w.eval("A.set({path:'cs.ib.time',v:'today'})");
+      await vi.waitFor(() =>
+        expect(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]')!.disabled).toBe(true),
+      );
+      const waitingButton = w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]')!;
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0);
+      refreshGate = undefined;
+      releaseRefresh();
+      await vi.waitFor(() => expect(waitingButton.disabled).toBe(false));
+      expect(waitingButton).toBe(w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="taste"]'));
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
+      w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.click();
+      w.eval("A.set({path:'cs.ib.view',v:'approvals'})");
+      expect(w.document.querySelectorAll('.cafe-inbox [data-act="cafeIbBulkPick"]')).toHaveLength(0);
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2);
+      expect(w.document.querySelectorAll('.cafe-inbox [aria-checked="true"]')).toHaveLength(0);
+      w.document.querySelector('.cafe-inbox [role="checkbox"]')!.click();
+      expect(w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="accept"]')!.disabled).toBe(true);
+      refreshGate = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      w.eval("A.refresh({k:'ib-approvals'})");
+      await vi.waitFor(() => expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0));
+      refreshGate = undefined;
+      releaseRefresh();
+      await vi.waitFor(() => expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(2));
+      w.eval("A.set({path:'cs.ib.apTab',v:'history'})");
+      expect(w.document.querySelectorAll('.cafe-inbox [role="checkbox"]')).toHaveLength(0);
+      expect(w.document.querySelectorAll('.cafe-inbox [data-act="cafeIbBulkPick"]')).toHaveLength(0);
+      w.eval("A.set({path:'cs.ib.view',v:'main'})");
+      w.document.querySelector('[data-act="cafeIbBulkToggle"]')!.click();
+      w.document.querySelector('[data-act="cafeIbBulkPick"][data-kind="all"]')!.click();
+      expect(w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="accept"]')!.disabled).toBe(true);
+      w.document.querySelector('[data-act="modal"][data-v="ibBulk"][data-res="reject"]')!.click();
+      expect(action).not.toHaveBeenCalled();
+      expect(w.document.querySelector('form[data-form="cafeModal"]')!.textContent).toContain('画像');
+      w.document.querySelector('form[data-form="cafeModal"] button[type="submit"]')!.click();
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledWith(
+          'inboxDecide',
+          expect.objectContaining({
+            id: 'profile',
+            owner: 'owner',
+            res: 'reject',
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+      expect(action).toHaveBeenLastCalledWith(
+        'inboxDecide',
+        expect.objectContaining({
+          id: 'profile-other',
+          owner: 'owner',
+          res: 'reject',
+        }),
+      );
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('uses inbox producer coordinates for selected approvals that are outside the current message stream', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const previous = vi.mocked(port.get).getMockImplementation()!;
@@ -4273,7 +4413,13 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("CS.ib.apPick={'remote-card':true}; CS.ib.view='approvals'");
       expect(w.eval('VM.cafeInbox().ap.pendingItems[0].ctx.canDecide')).toBe(true);
       await w.eval("A.cafeIbBatch({res:'reject'})");
-      expect(action).toHaveBeenCalledWith('inboxDecide', { id: 'remote', owner: 'owner', res: 'reject' }, undefined);
+      expect(action).not.toHaveBeenCalled();
+      await w.eval('FORMS.cafeModal()');
+      expect(action).toHaveBeenCalledWith(
+        'inboxDecide',
+        expect.objectContaining({ id: 'remote', owner: 'owner', res: 'reject' }),
+      );
+      expect(w.eval('VM.chatModal().data.isResult')).toBe(true);
       expect(w.eval('CS.ib.apPick')).toEqual({});
       expect(errors).not.toHaveBeenCalled();
     } finally {

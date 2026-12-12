@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
-import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
+import { approvalRow, okRead, storeItem, visibleApproval } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -36,6 +36,59 @@ beforeEach(() => {
   observeApiSessionOwner('owner');
 });
 afterEach(cleanup);
+
+it.each([
+  'unavailable',
+  'changed',
+  'missing-digest',
+  'different-digest',
+] as const)('freshly verifies the Hub before inbox decisions when its cached item is %s', async (failure) => {
+  const old = useApprovalHubStore.getState();
+  const item = storeItem({
+    proposalId: 'fresh',
+    sourceFeatureId: 'F221',
+    ownerUserId: 'owner',
+    detail: { decisionDigest: 'shown' },
+  });
+  const writer = vi.fn(async () => true);
+  const approve = vi.fn(async () => {});
+  const fresh = vi.fn(async () => {
+    useApprovalHubStore.setState({
+      pendingReadAvailable: failure !== 'unavailable',
+      isLoading: false,
+      items: [failure === 'changed' ? { ...item, summary: 'Changed proposal' } : item],
+    });
+  });
+  useApprovalHubStore.setState({
+    items: [item],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    isLoading: false,
+    ensurePending: vi.fn(async () => {}),
+    fetchPending: fresh,
+    rejectProposal: writer,
+    approveProposal: approve,
+  });
+  try {
+    const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        inbox.result.current.action('inboxDecide', {
+          id: item.proposalId,
+          owner: 'owner',
+          res: failure.endsWith('-digest') ? 'accept' : 'reject',
+          ...(failure === 'different-digest' ? { displayedDigest: 'other' } : {}),
+          expectedApproval: JSON.stringify(visibleApproval(item)),
+        }),
+      ).rejects.toThrow();
+    });
+    expect(fresh).toHaveBeenCalledOnce();
+    expect(writer).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  } finally {
+    useApprovalHubStore.setState(old);
+  }
+});
 
 it('keeps the shared native body intact and projects the proposal binding from that body', async () => {
   const target: ProposalTarget = {
@@ -326,6 +379,10 @@ it('shares uncertain approval and explicit readback between inbox and native car
   const oldHub = useApprovalHubStore.getState();
   useApprovalHubStore.setState({
     ensurePending: vi.fn(async () => {}),
+    fetchPending: vi.fn(async () => {}),
+    pendingReadAvailable: true,
+    pendingOwnerUserId: 'owner',
+    isLoading: false,
     items: [
       {
         proposalId: target.id,

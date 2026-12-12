@@ -72,6 +72,7 @@ function inbox() {
     BADGES: {},
     ENT: {},
     SET_AFTER: {},
+    NAV_RESET: [],
     CHANGES: { cafeSel: vi.fn() },
     __heldNeeded: heldNeeded,
     render,
@@ -84,6 +85,7 @@ function inbox() {
     chatDataRender: async () => {},
   });
   console.read('heldNeeded = __heldNeeded');
+  runInContext(readFileSync('public/pdl-app/inbox-bulk.js', 'utf8'), console.context);
   runInContext(readFileSync('public/pdl-app/inbox.js', 'utf8'), console.context);
   console.read('bindInbox()');
   return {

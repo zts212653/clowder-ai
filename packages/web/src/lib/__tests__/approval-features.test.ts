@@ -1,5 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_FEATURE_IDS, APPROVAL_FEATURES } from '../approval-features';
+import { storeItem, visibleApproval } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
+import {
+  APPROVAL_FEATURE_IDS,
+  APPROVAL_FEATURES,
+  isApprovalItemBatchDecidable,
+  isApprovalItemBatchRejectable,
+  matchesApprovalSnapshot,
+} from '../approval-features';
+
+it('keeps profile and unverifiable taste proposals rejectable but never inline approvable', () => {
+  const taste = storeItem({ sourceFeatureId: 'F221', inlineApprovable: true });
+  for (const item of [
+    storeItem({ sourceFeatureId: 'F231', inlineApprovable: true }),
+    taste,
+    ...['', '  ', 1].map((decisionDigest) => ({ ...taste, detail: { decisionDigest } })),
+  ]) {
+    expect(isApprovalItemBatchDecidable(item)).toBe(false);
+    expect(isApprovalItemBatchRejectable(item)).toBe(true);
+  }
+  expect(isApprovalItemBatchDecidable({ ...taste, detail: { decisionDigest: 'shown' } })).toBe(true);
+});
+
+it('compares the same frozen approval across JSON key ordering and refuses changed content', () => {
+  const item = storeItem({ detail: { decisionDigest: 'shown', quote: 'Owner content' } });
+  const projection = visibleApproval(item);
+  const reordered = Object.fromEntries(Object.entries(projection).reverse());
+  expect(matchesApprovalSnapshot(item, JSON.stringify(reordered))).toBe(true);
+  expect(
+    matchesApprovalSnapshot(
+      { ...item, detail: { ...item.detail, quote: 'Changed content' } },
+      JSON.stringify(projection),
+    ),
+  ).toBe(false);
+});
 
 describe('Approval Hub feature registry', () => {
   it('owns every currently admitted feature in one place', () => {
