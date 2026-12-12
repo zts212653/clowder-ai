@@ -599,6 +599,55 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.equal(stored.deliveredAt, claimedAt, 'connector notices share the durable dequeue clock');
   });
 
+  it('native dispatcher readiness refreshes Append only for a matching pending input', async (t) => {
+    const preparing = Promise.withResolvers();
+    const turn = Promise.withResolvers();
+    const h = createHarness({
+      routeExecution: async function* (...args) {
+        await startLifecycle(args, 'preparing-append');
+        preparing.resolve(args[6].onAgentClientActiveRunReady);
+        await turn.promise;
+        yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+      },
+    });
+    t.after(() => turn.resolve());
+    await admitMessage(h);
+    await h.processor.requestDrain('thread-1');
+    const ready = await preparing.promise;
+    const dispatch = mock.fn();
+    const bind = (append) =>
+      ready({
+        catId: 'opus',
+        dispatcher: {
+          invocationId: 'preparing-append',
+          capabilities: { append, steer: true },
+          handle: { provider: 'openai_codex', carrier: 'codex_app_server', threadId: 'native', turnId: 'turn' },
+          dispatch,
+        },
+      });
+    const refreshes = () =>
+      h.socketManager.emitToUser.mock.calls.filter(
+        (call) => call.arguments[1] === 'queue_updated' && call.arguments[2].action === 'append_ready',
+      );
+    bind(true)();
+    assert.equal(refreshes().length, 0, 'no pending message');
+    const followup = await admitMessage(h);
+    bind(false)();
+    assert.equal(refreshes().length, 0, 'Steer alone does not enable Append');
+    const release = bind(true);
+    t.after(release);
+    assert.equal(refreshes().length, 1);
+    const [owner, , event] = refreshes()[0].arguments;
+    assert.equal(owner, 'user-1');
+    assert.equal(event.threadId, 'thread-1');
+    assert.deepEqual(
+      event.queue.map((row) => row.id),
+      [followup.entry.id],
+    );
+    assert.equal(event.queue[0].lifecycleActions, undefined, 'only GET /queue can issue the fences');
+    assert.equal(dispatch.mock.calls.length, 0, 'readiness must not send the pending message');
+  });
+
   it('native dispatcher readiness wakes guidance queued during provider preparation', async () => {
     let releasePreparation;
     let releaseTurn;
@@ -2052,6 +2101,81 @@ describe('QueueProcessor over the source-row pending Queue', () => {
       true,
     );
   });
+
+  async function exerciseDeferredSteer(t, action) {
+    const { default: Fastify } = await import('fastify');
+    const { queueRoutes } = await import('../dist/routes/queue.js');
+    const teardown = Promise.withResolvers();
+    const started = [];
+    const h = createHarness({
+      routeExecution: async function* (...args) {
+        await startLifecycle(args, `turn-steer-${started.length}`);
+        started.push(args[3]);
+        if (started.length === 1) await teardown.promise;
+        yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+      },
+    });
+    const app = Fastify();
+    t.after(() => app.close());
+    t.after(() => teardown.resolve());
+    await app.register(queueRoutes, {
+      threadStore: { get: async () => ({ createdBy: 'user-1', participants: ['opus'] }) },
+      invocationQueue: h.queue,
+      queueProcessor: h.processor,
+      invocationTracker: h.invocationTracker,
+      socketManager: h.socketManager,
+      messageStore: h.messageStore,
+    });
+    const hold = await admitMessage(h, { content: 'hold' });
+    await h.processor.requestDrain('thread-1');
+    await waitFor(() => started.length === 1);
+    const next = await admitMessage(h, { content: 'next' });
+    const edited = await admitMessage(h, { content: 'edited' });
+    const parent = h.invocationTracker.getExecutionId('thread-1', 'opus');
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/threads/thread-1/queue/${edited.entry.id}/steer`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+      payload: { targetCatId: 'opus' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().reason, 'prior_turn_stopping');
+    assert.equal((await h.queue.getDurableEntry('thread-1', edited.entry.id)).status, 'queued');
+    if (action === 'withdraw') {
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: `/api/threads/thread-1/queue/${edited.entry.id}`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(removed.statusCode, 200, removed.body);
+    }
+    if (action === 'stop') h.processor.suppressAutoResume('thread-1', 'opus', [parent]);
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(started, [hold.message.id]);
+    teardown.resolve();
+    await waitFor(() => !h.processor.hasProcessingSlotReservation('thread-1', 'opus'));
+    if (action === 'stop') {
+      assert.deepEqual(started, [hold.message.id]);
+      assert.deepEqual(
+        h.queue.list('thread-1', 'user-1').map((entry) => entry.id),
+        [next.entry.id, edited.entry.id],
+      );
+      return;
+    }
+    const expected =
+      action === 'withdraw'
+        ? [hold.message.id, next.message.id]
+        : [hold.message.id, edited.message.id, next.message.id];
+    await waitFor(() => started.length === expected.length);
+    assert.deepEqual(started, expected);
+    assert.deepEqual(h.queue.list('thread-1', 'user-1'), []);
+  }
+
+  it('hands a deferred Steer to the selected row before older queued work after provider teardown', (t) =>
+    exerciseDeferredSteer(t, 'insert'));
+  it('does not replay a deferred Steer withdrawn while the old producer was stopping', (t) =>
+    exerciseDeferredSteer(t, 'withdraw'));
+  it('respects a stop fence raised during a deferred Steer', (t) => exerciseDeferredSteer(t, 'stop'));
 
   it('commits an exact Steer target out of Queue before provider execution', async () => {
     let harness;

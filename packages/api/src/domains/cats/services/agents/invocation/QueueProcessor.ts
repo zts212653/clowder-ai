@@ -123,6 +123,7 @@ import {
   actionSuccessorInvocationKeyForTarget,
   type InvocationQueue,
   isOrdinaryQueueTargetEligible,
+  isSystemPinnedQueueEntry,
   type QueueEntry,
   queueEntryCallerCatId,
   queueEntryMessageIds,
@@ -343,6 +344,7 @@ type ProcessingSlotReservation = PrestartRetirementReservation & {
   automaticAdmission?: AutomaticAdmission;
   producerInFlight?: true;
   providerTeardownUnconfirmed?: true;
+  deferredSteer?: () => void;
 };
 
 export type PrestartRetirementOutcome = 'retired' | 'state_changed' | 'terminalization_failed';
@@ -2019,6 +2021,7 @@ export class QueueProcessor {
   private releaseProcessingSlot(key: string, reservation: ProcessingSlotReservation): boolean {
     if (this.processingSlots.get(key) !== reservation) return false;
     this.processingSlots.delete(key);
+    reservation.deferredSteer?.();
     return true;
   }
 
@@ -4209,12 +4212,53 @@ export class QueueProcessor {
     }
   }
 
+  /** Leave the row withdrawable during teardown, then claim only the requested recipient ahead of FIFO. */
+  async deferClaimedSteer(
+    threadId: string,
+    userId: string,
+    entryId: string,
+    targetCatId: string,
+    executionId: string,
+  ): Promise<boolean> {
+    const key = QueueProcessor.slotKey(threadId, targetCatId);
+    const producer = this.processingSlots.get(key);
+    if (producer?.invocationId !== executionId || producer.userId !== userId || producer.deferredSteer) return false;
+    const restored = this.deps.queue.restoreClaimedEntries(threadId, [entryId]);
+    const resume = async () => {
+      // Observe a later Stop before the old completion consumes its execution fence.
+      if (this.isAutoResumeSuppressed(threadId, targetCatId)) return;
+      // Reserve synchronously, before completion or another enqueue can start an older row.
+      const handoff = this.reserveProcessingSlot(key, entryId, userId);
+      let claimId: string | undefined;
+      try {
+        if (!(await restored) || this.processingSlots.get(key) !== handoff) return;
+        const claim = await this.deps.queue.claimExactSteerEntryDurable(threadId, userId, entryId, targetCatId);
+        if (claim.outcome !== 'claimed') return;
+        claimId = claim.entries[0]?.claimId;
+        await this.processClaimedSteerEntries(threadId, userId, [entryId], targetCatId, handoff);
+      } finally {
+        const unstarted = this.releaseProcessingSlot(key, handoff);
+        if (claimId && this.deps.queue.getEntrySnapshot(threadId, userId, entryId)?.claimId === claimId) {
+          await this.deps.queue.restoreClaimedEntries(threadId, [entryId]);
+        }
+        if (unstarted) await this.requestDrain(threadId);
+      }
+    };
+    producer.deferredSteer = () => {
+      void resume().catch((err) =>
+        this.deps.log.error({ err, threadId, entryId, targetCatId }, '[QueueProcessor] deferred Steer handoff failed'),
+      );
+    };
+    return restored;
+  }
+
   /** Start the exact ledger rows already claimed by a Steer request. */
   async processClaimedSteerEntries(
     threadId: string,
     userId: string,
     entryIds: readonly string[],
     targetCatId: string,
+    handoff?: ProcessingSlotReservation,
   ): Promise<{ started: boolean; entry?: QueueEntry }> {
     const entries = entryIds
       .map((entryId) => this.deps.queue.getEntrySnapshot(threadId, userId, entryId))
@@ -4236,7 +4280,7 @@ export class QueueProcessor {
       return { started: false };
     }
     const slotKey = QueueProcessor.slotKey(threadId, targetCatId);
-    if (this.processingSlots.has(slotKey) || this.deps.invocationTracker.has(threadId, targetCatId)) {
+    if (this.processingSlots.get(slotKey) !== handoff || this.deps.invocationTracker.has(threadId, targetCatId)) {
       await this.deps.queue.restoreClaimedEntries(threadId, entryIds);
       return { started: false };
     }
@@ -4261,6 +4305,9 @@ export class QueueProcessor {
         undefined,
         batchMembers,
         reportAdmission,
+        undefined,
+        undefined,
+        handoff,
       )) !== true
     ) {
       return { started: false };
@@ -4292,6 +4339,7 @@ export class QueueProcessor {
     reportAdmission?: (admitted: boolean) => void,
     routingOwnerRetryTarget?: string,
     automaticAdmission?: AutomaticAdmission,
+    handoff?: ProcessingSlotReservation,
   ): Promise<boolean | WaitingTaskHandoff> {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
@@ -4352,6 +4400,11 @@ export class QueueProcessor {
       if (entry.claimId) await this.deps.queue.rollbackProcessingDurable(entry.threadId, entry.id, entry.claimId);
       return false;
     }
+    if (
+      handoff &&
+      (this.processingSlots.get(slotKey) !== handoff || !this.isSlotAdmissible(entry.threadId, catId, entry, handoff))
+    )
+      return false;
     const reservation = this.reserveProcessingSlot(slotKey, entry.id, queueEntryOwnerId(entry));
     reservation.automaticAdmission = automaticAdmission;
     let liveCall: import('../../../../concierge/live/LiveCompanionCall.js').LiveCompanionCall | undefined;
@@ -7062,6 +7115,31 @@ export class QueueProcessor {
             );
             if (!release) {
               throw new Error(`Agent Client ActiveRun dispatcher owner mismatch: ${dispatcher.invocationId}`);
+            }
+            // A queued follow-up can reach the browser before the provider accepts the turn.
+            // Invalidate that projection once. Only GET /queue issues the exact-run Append fences.
+            if (dispatcher.capabilities.append && invocationTracker.getUserId?.(threadId, catId) === userId) {
+              const pending = queue.list(threadId, userId);
+              const canRefresh = pending.some(
+                (row) =>
+                  row.status === 'queued' &&
+                  isPublicQueueEntry(row) &&
+                  !isSystemPinnedQueueEntry(row) &&
+                  row.targets.length > 0 &&
+                  isOrdinaryQueueTargetEligible(row, catId),
+              );
+              if (canRefresh) {
+                void emitQueueUpdated(
+                  socketManager,
+                  userId,
+                  threadId,
+                  pending,
+                  'append_ready',
+                  this.queueRetryAt,
+                ).catch((err) =>
+                  log.warn({ err, threadId, catId }, '[QueueProcessor] Append readiness notification failed'),
+                );
+              }
             }
             const responseMessageId = lifecycleResponseMessageIdByCat.get(catId);
             const evidence = dispatcher.initialInputRead;

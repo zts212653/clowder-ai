@@ -563,9 +563,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       if (!cancelResult.cancelled && invocationTracker.has(threadId, steerCatId)) {
         return { ok: false, status: 409, error: '当前调用无法取消，无法立即执行', code: 'INVOCATION_CANCEL_FAILED' };
       }
-      // The old Queue producer releases its own reservation after teardown and
-      // drains the saved replacement. Other owners keep the existing path.
-      if (waitForProducer) return { ok: true, deferred: true };
+      if (waitForProducer) {
+        // Register before yielding, so the exact producer hands off even during the durable restore.
+        const deferred = await queueProcessor.deferClaimedSteer(
+          threadId,
+          userId,
+          reservedEntryId,
+          steerCatId,
+          previousExecutionId,
+        );
+        return { ok: true, deferred };
+      }
       queueProcessor.releaseSlot(threadId, steerCatId);
       return { ok: true, deferred: false };
     }
@@ -1915,7 +1923,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { status: preemption.status, result: { error: preemption.error, code: preemption.code } };
       }
 
-      if (preemption.deferred && (await invocationQueue.restoreClaimedEntries(threadId, [entryId]))) {
+      if (preemption.deferred) {
         handedOff = true;
         await emitQueueUpdated(
           socketManager,
@@ -1924,7 +1932,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           invocationQueue.list(threadId, userId),
           'steer_deferred_prior_turn',
         );
-        // Completion can have drained while this exact source was still claimed.
+        // Other recipients of the restored row can still run during teardown.
         void queueProcessor
           .requestDrain(threadId)
           .catch((error) =>
