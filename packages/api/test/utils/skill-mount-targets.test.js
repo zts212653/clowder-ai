@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { DEFAULT_MOUNT_RULES } from '@cat-cafe/shared';
@@ -29,7 +30,7 @@ describe('buildSkillMountTargets (F228)', () => {
   test('each standard target has [projectDir, homeDir] candidates in canonical order', () => {
     const targets = buildSkillMountTargets(PROJECT, HOME);
     const claude = targets.find((t) => t.id === 'claude');
-    assert.deepEqual(claude.candidates, ['/tmp/proj/.claude/skills', '/home/user/.claude/skills']);
+    assert.deepEqual(claude.candidates, [join(PROJECT, '.claude/skills'), join(HOME, '.claude/skills')]);
   });
 
   test('standard HOME candidates stay canonical when project mount path is customized', () => {
@@ -41,11 +42,11 @@ describe('buildSkillMountTargets (F228)', () => {
       },
     };
     const candidates = buildMountPointDirCandidates(PROJECT, HOME, rules);
-    assert.deepEqual(candidates.claude, ['/tmp/proj/.project-claude/skills', '/home/user/.claude/skills']);
+    assert.deepEqual(candidates.claude, [join(PROJECT, '.project-claude/skills'), join(HOME, '.claude/skills')]);
 
     const targets = buildSkillMountTargets(PROJECT, HOME, rules);
     const claude = targets.find((t) => t.id === 'claude');
-    assert.deepEqual(claude.candidates, ['/tmp/proj/.project-claude/skills', '/home/user/.claude/skills']);
+    assert.deepEqual(claude.candidates, [join(PROJECT, '.project-claude/skills'), join(HOME, '.claude/skills')]);
   });
 
   test('omits disabled standard mount points', () => {
@@ -81,7 +82,7 @@ describe('buildSkillMountTargets (F228)', () => {
     };
     const targets = buildSkillMountTargets(PROJECT, HOME, rules);
     const custom = targets.find((t) => t.id === 'opencode');
-    assert.deepEqual(custom.candidates, ['/home/user/.opencode/skills']);
+    assert.deepEqual(custom.candidates, [join(HOME, '.opencode/skills')]);
   });
 
   test('resolves project-relative custom path against project root', () => {
@@ -91,7 +92,7 @@ describe('buildSkillMountTargets (F228)', () => {
     };
     const targets = buildSkillMountTargets(PROJECT, HOME, rules);
     const custom = targets.find((t) => t.id === 'opencode');
-    assert.deepEqual(custom.candidates, ['/tmp/proj/.opencode/skills']);
+    assert.deepEqual(custom.candidates, [join(PROJECT, '.opencode/skills')]);
   });
 
   test('expands bare ~ to home root', () => {
@@ -108,7 +109,7 @@ describe('buildSkillMountTargets (F228)', () => {
     const targets = buildSkillMountTargets(HOME, HOME);
     const claude = targets.find((t) => t.id === 'claude');
     assert.equal(claude.candidates.length, 1, 'project/home overlap should collapse to one candidate');
-    assert.equal(claude.candidates[0], '/home/user/.claude/skills');
+    assert.equal(claude.candidates[0], join(HOME, '.claude/skills'));
   });
 
   test('returns empty array when all standard mount points disabled and no custom paths', () => {
@@ -142,11 +143,11 @@ describe('project-local skill mount dirs (F314-12: one implementation for mount,
 
   test('groups enabled standard project dirs and custom dirs by mount point; home candidates are left out', () => {
     assert.deepEqual(buildProjectSkillMountTargets(PROJECT, HOME, rules), [
-      { id: 'claude', kind: 'standard', dirs: ['/tmp/proj/.claude/skills'] },
-      { id: 'codex', kind: 'standard', dirs: ['/tmp/proj/.codex/skills'] },
-      { id: 'kimi', kind: 'standard', dirs: ['/tmp/proj/.kimi-code/skills'] },
-      { id: 'acp', kind: 'custom', dirs: ['/tmp/proj/agents/skills'] },
-      { id: 'home-tool', kind: 'custom', dirs: ['/home/user/tool/skills'] },
+      { id: 'claude', kind: 'standard', dirs: [join(PROJECT, '.claude/skills')] },
+      { id: 'codex', kind: 'standard', dirs: [join(PROJECT, '.codex/skills')] },
+      { id: 'kimi', kind: 'standard', dirs: [join(PROJECT, '.kimi-code/skills')] },
+      { id: 'acp', kind: 'custom', dirs: [join(PROJECT, 'agents/skills')] },
+      { id: 'home-tool', kind: 'custom', dirs: [join(HOME, 'tool/skills')] },
     ]);
   });
 
@@ -157,12 +158,12 @@ describe('project-local skill mount dirs (F314-12: one implementation for mount,
 
   test('cleanup dirs add the disabled standard mount points, in standard order', () => {
     assert.deepEqual(buildProjectSkillMountDirs(PROJECT, HOME, rules, { includeDisabledStandardMountPoints: true }), [
-      '/tmp/proj/.claude/skills',
-      '/tmp/proj/.codex/skills',
-      '/tmp/proj/.gemini/skills',
-      '/tmp/proj/.kimi-code/skills',
-      '/tmp/proj/agents/skills',
-      '/home/user/tool/skills',
+      join(PROJECT, '.claude/skills'),
+      join(PROJECT, '.codex/skills'),
+      join(PROJECT, '.gemini/skills'),
+      join(PROJECT, '.kimi-code/skills'),
+      join(PROJECT, 'agents/skills'),
+      join(HOME, 'tool/skills'),
     ]);
   });
 

@@ -23,7 +23,7 @@ import {
   createSkillSymlink,
   ensureSharedSkillRefsMount,
   isManagedDirectoryLevelSkillsSymlink,
-  isManagedSkillCopy,
+  isManagedSkillDirectory,
   removeManagedSkillMount,
   removeSharedSkillRefsMount,
   SHARED_SKILL_REFS_ALIAS,
@@ -49,7 +49,7 @@ export async function classifyMountPath(
     throw err;
   }
   if (!stat.isSymbolicLink()) {
-    return stat.isDirectory() && (await isManagedSkillCopy(linkPath, resolve(skillsSource, skillName)))
+    return stat.isDirectory() && (await isManagedSkillDirectory(linkPath, resolve(skillsSource, skillName)))
       ? 'managed'
       : 'conflict';
   }
