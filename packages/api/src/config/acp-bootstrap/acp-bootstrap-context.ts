@@ -86,19 +86,23 @@ export function verifyAcpBootstrap(
     strictRoot = true;
   }
   const startupEnv = launch.env ?? buildChildEnv(env, { workingDirectory: base.projectRoot });
-  const isolation = auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, isolatedDshRoot);
+  const proofRoot = isolatedDshRoot ?? base.projectRoot;
+  const isolation = auditedWindowsAcpStartup(
+    launch.command,
+    [...launch.args],
+    startupEnv,
+    isWindowsDsh ? proofRoot : undefined,
+  );
   if (isolatedDshRoot && !isolation?.startsWith('dsh-desktop-'))
     throw new Error('dsh_setup_bootstrap_startup_unverified');
-  const proofRoot = isolatedDshRoot ?? base.projectRoot;
-  // Discover defaults without changing directory admission or L0 startup checks.
-  const defaultModelIsolation =
-    isWindowsDsh && (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot));
-  const dshDefaultModel =
-    defaultModelIsolation && defaultModelIsolation.startsWith('dsh-desktop-')
-      ? readDefaultModel(launch.command, launch.args, base.projectRoot)
-      : undefined;
+  const dshDefaultModel = isolation?.startsWith('dsh-desktop-')
+    ? readDefaultModel(launch.command, launch.args, base.projectRoot)
+    : undefined;
   const options = {
     allowVolumeRootDelete: isolation?.startsWith('dsh-desktop-') || (!strictRoot && isolation !== undefined),
+    preferredVolume: isolation?.startsWith('dsh-desktop-')
+      ? win32.parse(resolve(proofRoot)).root.toLowerCase()
+      : undefined,
     preserveExistingPermissions: strictRoot,
   };
   const resolveCwd = (root: string | undefined, allowFallback: false | undefined) => {
@@ -116,10 +120,9 @@ export function verifyAcpBootstrap(
     args = [...launch.args],
     childEnv = launch.env ?? buildChildEnv(env, { workingDirectory: cwd }),
   ) => {
-    const expected = isolation ?? (dshDefaultModel ? defaultModelIsolation : undefined);
     if (
-      expected &&
-      auditedWindowsAcpStartup(command, args, childEnv, dshDefaultModel ? proofRoot : isolatedDshRoot) !== expected
+      isolation &&
+      auditedWindowsAcpStartup(command, args, childEnv, isWindowsDsh ? proofRoot : undefined) !== isolation
     ) {
       if (isolatedDshRoot) throw new Error('dsh_setup_bootstrap_startup_changed');
       throw new Error('Windows ACP bootstrap startup policy changed; refusing cold start');
@@ -158,18 +161,23 @@ export async function verifyAcpBootstrapAsync(
     strictRoot = true;
   }
   const startupEnv = launch.env ?? buildChildEnv(env, { workingDirectory: base.projectRoot });
-  const isolation = auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, isolatedDshRoot);
+  const proofRoot = isolatedDshRoot ?? base.projectRoot;
+  const isolation = auditedWindowsAcpStartup(
+    launch.command,
+    [...launch.args],
+    startupEnv,
+    isWindowsDsh ? proofRoot : undefined,
+  );
   if (isolatedDshRoot && !isolation?.startsWith('dsh-desktop-'))
     throw new Error('dsh_setup_bootstrap_startup_unverified');
-  const proofRoot = isolatedDshRoot ?? base.projectRoot;
-  const defaultModelIsolation =
-    isWindowsDsh && (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot));
-  const dshDefaultModel =
-    defaultModelIsolation && defaultModelIsolation.startsWith('dsh-desktop-')
-      ? readDefaultModel(launch.command, launch.args, base.projectRoot)
-      : undefined;
+  const dshDefaultModel = isolation?.startsWith('dsh-desktop-')
+    ? readDefaultModel(launch.command, launch.args, base.projectRoot)
+    : undefined;
   const options = {
     allowVolumeRootDelete: isolation?.startsWith('dsh-desktop-') || (!strictRoot && isolation !== undefined),
+    preferredVolume: isolation?.startsWith('dsh-desktop-')
+      ? win32.parse(resolve(proofRoot)).root.toLowerCase()
+      : undefined,
     preserveExistingPermissions: strictRoot,
   };
   const resolveCwd = async (root: string | undefined, allowFallback: false | undefined) => {
@@ -195,10 +203,9 @@ export async function verifyAcpBootstrapAsync(
     args = [...launch.args],
     childEnv = launch.env ?? buildChildEnv(env, { workingDirectory: cwd }),
   ) => {
-    const expected = isolation ?? (dshDefaultModel ? defaultModelIsolation : undefined);
     if (
-      expected &&
-      auditedWindowsAcpStartup(command, args, childEnv, dshDefaultModel ? proofRoot : isolatedDshRoot) !== expected
+      isolation &&
+      auditedWindowsAcpStartup(command, args, childEnv, isWindowsDsh ? proofRoot : undefined) !== isolation
     ) {
       if (isolatedDshRoot) throw new Error('dsh_setup_bootstrap_startup_changed');
       throw new Error('Windows ACP bootstrap startup policy changed; refusing cold start');

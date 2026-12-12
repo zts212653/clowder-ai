@@ -62,7 +62,8 @@ type PluginManagerRouteService = Pick<
 
 export interface PluginManagerRouteOptions {
   readonly addressedTargets?: import('../domains/plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
-  readonly initialSetup?: Pick<ReturnType<typeof createInitialPluginSetup>, 'snapshot' | 'retry'>;
+  readonly initialSetup?: Pick<ReturnType<typeof createInitialPluginSetup>, 'snapshot' | 'retry'> &
+    Partial<Pick<ReturnType<typeof createInitialPluginSetup>, 'waitForPlugin'>>;
   readonly manager: PluginManagerRouteService &
     Partial<Pick<PluginManagerService, 'configureBootstrapRoot' | 'repair'>>;
   readonly contributions?: Pick<PluginRuntimeCarrierRouter, 'listPluginTools' | 'callPluginTool'>;

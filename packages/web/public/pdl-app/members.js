@@ -2325,6 +2325,7 @@ function bindMembers() {
             return runtime.selectable;
           });
           const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
+          const waitingForBundled = setup.firstRun && setup.readiness?.state === 'starting';
           const retryableProbe =
             setup.readiness?.action === 'retry' ||
             (!!setup.readiness && setup.readiness.state !== 'ready') ||
@@ -2333,7 +2334,7 @@ function bindMembers() {
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
-            !hasSelectableRuntime &&
+            (waitingForBundled || !hasSelectableRuntime) &&
             retryableProbe &&
             !setup.submitError &&
             setup.retryCount < 6
@@ -2594,6 +2595,7 @@ function bindMembers() {
       guide,
       createDisabled:
         anyBusy ||
+        (g.firstRun && g.readiness?.state === 'starting') ||
         !selected.length ||
         selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
       canEnter: !selected.length && hasCreated,

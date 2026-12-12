@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { InitialPluginFailure, InitialPluginProgress } from './initial-plugin-installation.js';
 
 export interface InitialPluginSetupSnapshot {
@@ -18,6 +19,7 @@ export function createInitialPluginSetup(options: {
   const delays = options.retryDelays ?? [10_000, 30_000, 90_000];
   const completed = new Set<string>();
   const pending = new Set<string>();
+  const pluginSettlements = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   const failures = new Map<string, InitialPluginFailure>();
   let status: InitialPluginSetupSnapshot['status'] = 'idle';
   let lastAttemptAt: number | null = null;
@@ -39,6 +41,11 @@ export function createInitialPluginSetup(options: {
   }
   options.signal.addEventListener('abort', clearRetry, { once: true });
 
+  function settlePlugin(pluginId: string) {
+    pluginSettlements.get(pluginId)?.resolve();
+    pluginSettlements.delete(pluginId);
+  }
+
   function start(attempt: number) {
     if (options.signal.aborted || active || status === 'complete') return;
     clearRetry();
@@ -49,17 +56,25 @@ export function createInitialPluginSetup(options: {
     const progress: InitialPluginProgress = {
       planned(pluginIds) {
         for (const pluginId of pluginIds) {
-          if (!completed.has(pluginId)) pending.add(pluginId);
+          if (completed.has(pluginId) || pending.has(pluginId)) continue;
+          pending.add(pluginId);
+          let resolve!: () => void;
+          const promise = new Promise<void>((settled) => {
+            resolve = settled;
+          });
+          pluginSettlements.set(pluginId, { promise, resolve });
         }
       },
       completed(pluginId) {
         pending.delete(pluginId);
         failures.delete(pluginId);
         completed.add(pluginId);
+        settlePlugin(pluginId);
       },
       failed(pluginId, reason) {
         pending.delete(pluginId);
         failures.set(pluginId, reason);
+        settlePlugin(pluginId);
       },
     };
     active = Promise.resolve()
@@ -79,6 +94,7 @@ export function createInitialPluginSetup(options: {
       })
       .finally(() => {
         active = undefined;
+        for (const pluginId of pluginSettlements.keys()) settlePlugin(pluginId);
       });
   }
 
@@ -90,6 +106,10 @@ export function createInitialPluginSetup(options: {
     },
     async waitForActive() {
       await active;
+    },
+    async waitForPlugin(pluginId: string) {
+      const settlement = pluginSettlements.get(pluginId);
+      if (settlement) await Promise.race([settlement.promise, delay(15_000, undefined, { ref: false })]);
     },
   };
 }

@@ -306,17 +306,21 @@ async function installPending(options: InitialPluginInstallationOptions, plan: I
   const pending = records.filter((p) => !p.done && !p.prepared);
   if (!pending.length) return false;
   let hadFailure = false;
-  await forEachWithConcurrency(pending, options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY, async (p) => {
-    try {
-      await prepareInstance(options, journal, p, catalogSnapshot);
-      if (p.done) options.progress?.completed(p.pluginId);
-    } catch (error) {
-      if (options.signal?.aborted) return;
-      hadFailure = true;
-      options.progress?.failed(p.pluginId, 'install-failed');
-      options.onFailure(p.pluginId, error);
-    }
-  });
+  await forEachWithConcurrency(
+    pending,
+    options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY,
+    async (p) => {
+      try {
+        await prepareInstance(options, journal, p, catalogSnapshot);
+        if (p.done) options.progress?.completed(p.pluginId);
+      } catch (error) {
+        if (options.signal?.aborted) return;
+        hadFailure = true;
+        options.progress?.failed(p.pluginId, 'install-failed');
+        options.onFailure(p.pluginId, error);
+      }
+    },
+  );
   options.signal?.throwIfAborted();
   return hadFailure;
 }
@@ -373,6 +377,7 @@ async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   journal: Journal,
   entries: readonly OfficialPluginCatalogEntry[],
+  activateAsPrepared = false,
 ) {
   let migrationFailed = false;
   const entryIds = new Set(entries.map(({ pluginId }) => pluginId));
@@ -417,6 +422,19 @@ async function prepareWithBundledDefaults(
     catalogSnapshot: { entries, status: 'fresh', checkedAt: null },
   };
   options.progress?.planned(bundled.records.filter((record) => !record.done).map(({ pluginId }) => pluginId));
+  if (activateAsPrepared) {
+    let failed = migrationFailed;
+    await forEachWithConcurrency(
+      bundled.records.filter((record) => !record.done),
+      options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY,
+      async (record) => {
+        const individual = { ...bundled, records: [record] };
+        if ((await installPending(options, individual)) || (await activateInstalled(options, individual)))
+          failed = true;
+      },
+    );
+    return { plan: bundled, failed };
+  }
   const installFailed = await installPending(options, bundled);
   return { plan: bundled, failed: migrationFailed || installFailed };
 }
@@ -446,10 +464,7 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
     async activate() {
       const activationFailed = priority ? await activateInstalled(options, priority.plan) : false;
       options.onPriorityBundledSettled?.((priority?.failed ?? false) || activationFailed ? 'failed' : 'ready');
-      if (deferredEntries.length) {
-        const deferred = await prepareWithBundledDefaults(options, journal, deferredEntries);
-        await activateInstalled(options, deferred.plan);
-      }
+      if (deferredEntries.length) await prepareWithBundledDefaults(options, journal, deferredEntries, true);
       const remote = await prepareRemote(options, journal, bundledIds);
       if (remote) await activateInstalled(options, remote);
     },

@@ -31,6 +31,7 @@ import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { readEffectiveMountRules } from '../../../../../config/mount/mount-rules-store.js';
+import { instanceNativeProfileRoot } from '../../../../../config/native-accounts/instance-native-profile-root.js';
 import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
@@ -390,17 +391,17 @@ export function createAgentLaunchTransport({
       } else if (configuredProfile && roleId) {
         const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
         const baseHome = await realpath(homedir());
-        const selectedRoot = readAgentRoleSetting(role, rootField);
-        const rootInput =
-          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
-          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
-          join(baseHome, defaultRoot);
-        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const suffix = readAgentRoleSetting(role, nameField);
         const name = (typeof suffix === 'string' ? suffix : roleId)
           .trim()
           .replace(/[^A-Za-z0-9._-]/g, '-')
           .replace(/^-+|-+$/g, '');
+        const selectedRoot = readAgentRoleSetting(role, rootField);
+        const rootInput =
+          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
+          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
+          instanceNativeProfileRoot(baseHome, defaultRoot, name);
+        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const candidate = join(root, name, directory);
         if (
           !name ||

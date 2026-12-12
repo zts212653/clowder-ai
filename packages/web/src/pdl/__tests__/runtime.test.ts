@@ -6697,9 +6697,10 @@ describe('unmodified runtime and project chat bindings', () => {
       w.document.querySelector('[data-path="cs.projAll"][data-v="0"]').click();
       await w.__settled();
       expect(drawn()).toEqual([true, true]);
-      expect(
-        JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!),
-      ).toMatchObject({ [alpha]: false, [beta]: false });
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!)).toMatchObject({
+        [alpha]: false,
+        [beta]: false,
+      });
       w.eval("A.set({path:'cs.tag',v:'selected'})");
       await w.__settled();
       expect(sections()).toHaveLength(1);
@@ -13240,7 +13241,9 @@ it('selects the built-in DSH package on first boot and keeps sidebar home entry 
 
     // Simulate plugin entry loading banner toggling via renderLocal / render without shifting #cafe-nav-scroll or dropping data-c/data-layer.
     const initialLayer = nav?.getAttribute('data-layer');
-    w.eval("window.__testEntryLoad = 'loading'; VM.pluginEntriesLoad = function () { return window.__testEntryLoad; }; render(true);");
+    w.eval(
+      "window.__testEntryLoad = 'loading'; VM.pluginEntriesLoad = function () { return window.__testEntryLoad; }; render(true);",
+    );
     await w.__settled();
     const statusEl = nav?.querySelector('.nav-plugin-status');
     expect(statusEl).not.toBeNull();
@@ -13633,6 +13636,68 @@ describe('first-run detection and local session import feedback', () => {
       expect(detections).toBe(1);
       expect(w.eval('S.nativeSetup.retryCount')).toBe(0);
       expect(w.document.querySelector('[data-act="nativeCreate"]')).not.toBeNull();
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('refreshes a partially ready first-run roster before offering team creation', async () => {
+    let detections = 0;
+    const desktop = {
+      id: 'desktop',
+      label: 'DSH Desktop',
+      clientId: 'acp',
+      installed: true,
+      selectable: true,
+      models: [],
+    };
+    const runtime = { ...desktop, id: 'native-client', label: 'Native client', clientId: 'openai' };
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime: desktop,
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const action = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return advancedMemberMetadata();
+          if (name === 'nativeDetect') {
+            detections += 1;
+            return detections === 1
+              ? { roleSlots: [slot], detectedRuntimes: [desktop], readiness: { state: 'starting', action: 'retry' } }
+              : {
+                  roleSlots: [{ ...slot, runtime }],
+                  detectedRuntimes: [desktop, runtime],
+                  readiness: { state: 'ready' },
+                };
+          }
+          return action(name, args, element);
+        };
+      },
+    );
+    try {
+      if (!w.eval('S.popOn.nativeSetup')) w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.eval('S.nativeSetup.firstRun')).toBe(true);
+      expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map((row) => row.id)')).toContain('native-client');
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
     } finally {
       w.eval('S.popOn.nativeSetup=false');
       dom.window.close();

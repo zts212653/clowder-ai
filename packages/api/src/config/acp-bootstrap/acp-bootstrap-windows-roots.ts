@@ -7,6 +7,8 @@ import type { WindowsAcpBootstrapOptions } from './acp-bootstrap-windows-directo
 import { isWindowsAcpAncestorFailure } from './acp-bootstrap-windows-error.js';
 
 export interface WindowsAcpRootOptions extends WindowsAcpBootstrapOptions {
+  /** Audited Desktop launch, whose native install and profile use this volume. */
+  preferredVolume?: string;
   /** Unit-test injection; every returned candidate still goes through the native verifier. */
   volumeRoots?: () => string[];
   /**
@@ -45,9 +47,7 @@ function privateUserTempRoots(): string[] {
     const key = win32.resolve(base).toLowerCase();
     if (!bases.has(key)) bases.set(key, base);
   }
-  return [...bases.values()].map((base) =>
-    win32.join(base, 'Temp', `cat-cafe-acp-bootstrap-${ownerSegment()}`),
-  );
+  return [...bases.values()].map((base) => win32.join(base, 'Temp', `cat-cafe-acp-bootstrap-${ownerSegment()}`));
 }
 export type WindowsBootstrapEnsurer = (root: string, cwd: string, options?: WindowsAcpBootstrapOptions) => void;
 
@@ -142,6 +142,7 @@ export function ensureWindowsAcpBootstrapRoot(
   }
   // Discovery is not an exemption: unknown clients keep every strict ACL check.
   for (const candidate of (options.volumeRoots ?? volumeRoots)()) {
+    if (options.preferredVolume && win32.parse(candidate).root.toLowerCase() !== options.preferredVolume) continue;
     if (attempt(candidate)) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${candidate}; rejected ${rejected.join('; ')}`);
       return candidate;
@@ -172,9 +173,7 @@ async function privateUserTempRootsAsync(): Promise<string[]> {
     const key = win32.resolve(base).toLowerCase();
     if (!bases.has(key)) bases.set(key, base);
   }
-  return [...bases.values()].map((base) =>
-    win32.join(base, 'Temp', `cat-cafe-acp-bootstrap-${ownerSegment()}`),
-  );
+  return [...bases.values()].map((base) => win32.join(base, 'Temp', `cat-cafe-acp-bootstrap-${ownerSegment()}`));
 }
 
 function runVolumeRootsScript(): Promise<string> {
@@ -265,7 +264,9 @@ export async function ensureWindowsAcpBootstrapRootAsync(
       return fallback;
     }
   }
-  for (const candidate of await (options.userTempRoots ? Promise.resolve(options.userTempRoots()) : privateUserTempRootsAsync())) {
+  for (const candidate of await (options.userTempRoots
+    ? Promise.resolve(options.userTempRoots())
+    : privateUserTempRootsAsync())) {
     if (await attempt(candidate)) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${candidate}; rejected ${rejected.join('; ')}`);
       return candidate;
@@ -273,6 +274,7 @@ export async function ensureWindowsAcpBootstrapRootAsync(
   }
   const volumeCandidates = options.volumeRoots ? options.volumeRoots() : parseVolumeRoots(await runVolumeRootsScript());
   for (const candidate of volumeCandidates) {
+    if (options.preferredVolume && win32.parse(candidate).root.toLowerCase() !== options.preferredVolume) continue;
     if (await attempt(candidate)) {
       console.warn(`[acp] Windows ACP bootstrap relocated to ${candidate}; rejected ${rejected.join('; ')}`);
       return candidate;
