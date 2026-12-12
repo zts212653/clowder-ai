@@ -43,6 +43,23 @@ const frozenInputTemplate = z
     }
   });
 
+const readOnlyDiscoveryAction = (action: string) => action === 'detect' || action === 'catalog';
+const readOnlyDiscoveryNativeInputKeys = new Set(['command', 'nativePathEnvironment', 'catalogEnvironment']);
+
+/** `detect` / `catalog` run stateless probes: only literal argv and no stateful native grants. */
+function isReadOnlyDiscoveryArgument(arg: unknown, action: string) {
+  return (
+    typeof arg === 'string' ||
+    (action === 'catalog' &&
+      typeof arg === 'object' &&
+      arg !== null &&
+      'input' in arg &&
+      arg.input === 'model' &&
+      'flag' in arg &&
+      typeof arg.flag === 'string')
+  );
+}
+
 export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
@@ -316,6 +333,32 @@ export const agentAdapterLaunchPlanSchema = z
           (executable.nativeInput.profileLease.scope === 'profile' &&
             (action === 'listLocalSessions' || action === 'inspectLocalSession')))),
     'A native profile lease requires a private turn directory',
+  )
+  .refine(
+    ({ action, credentialEnv, requiresNativeProfile, frozenStdin, privateCwd, diagnosticOnly, cwd }) =>
+      !readOnlyDiscoveryAction(action) ||
+      (credentialEnv === undefined &&
+        requiresNativeProfile === undefined &&
+        frozenStdin === undefined &&
+        privateCwd === undefined &&
+        diagnosticOnly === undefined &&
+        (action !== 'detect' || cwd === 'privateHome')),
+    'A read-only discovery plan cannot declare session, credential or private-profile controls',
+  )
+  .refine(
+    ({ action, args }) =>
+      !readOnlyDiscoveryAction(action) || args.every((arg) => isReadOnlyDiscoveryArgument(arg, action)),
+    'A read-only discovery plan accepts literal arguments only',
+  )
+  .refine(
+    ({ action, executable }) =>
+      !readOnlyDiscoveryAction(action) ||
+      executable.source !== 'packageNode' ||
+      !executable.nativeInput ||
+      Object.entries(executable.nativeInput).every(
+        ([key, value]) => value === undefined || readOnlyDiscoveryNativeInputKeys.has(key),
+      ),
+    'A read-only discovery helper cannot declare stateful native inputs',
   );
 
 export type AgentAdapterLaunchPlan = z.infer<typeof agentAdapterLaunchPlanSchema>;

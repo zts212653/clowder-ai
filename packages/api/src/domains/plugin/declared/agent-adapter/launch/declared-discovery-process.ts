@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { readAgentDirectoryEnvironment } from '../agent-file-resources.js';
-import { createAgentLaunchInspection, createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
+import {
+  createDeclaredReadonlyProcess,
+  type DeclaredReadonlyLaunch,
+  resolveDeclaredReadonlyLaunch,
+} from './declared-readonly-process.js';
 
 export async function declaredDiscoveryProcess(input: {
   action: 'detect' | 'catalog';
@@ -20,20 +23,22 @@ export async function declaredDiscoveryProcess(input: {
 }) {
   const plan = input.plans.find(({ action }) => action === input.action);
   if (!plan) throw new HostProviderLaunchRejected('Agent discovery plan is unavailable');
+  let resolvedLaunch: DeclaredReadonlyLaunch | undefined;
   if (input.action === 'detect') {
-    const availability = await createAgentLaunchInspection([plan], input.packageRoot)(input.signal);
-    if (availability.status !== 'ready') return availability;
+    resolvedLaunch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot).catch(() => undefined);
+    if (!resolvedLaunch) return { status: 'not-installed' };
   }
   const requestId = randomUUID();
-  const openProcess = createAgentLaunchProcess({
-    plans: [plan],
+  const openProcess = createDeclaredReadonlyProcess({
     action: input.action,
+    plan,
     packageRoot: input.packageRoot,
-    workspace: input.cwd ?? (await realpath(tmpdir())),
-    nativeCommand: input.command,
-    sessionId: requestId,
+    workspace: input.cwd,
+    command: input.command,
     model: input.model,
-    activation: input.lifetime,
+    launch: resolvedLaunch,
+    lifetime: input.lifetime,
+    signal: input.signal,
     assertCurrent: input.assertCurrent,
     async prepareHelperInput({ nativePathEnvironment, catalogEnvironment }, _runHome, _profileHome, signal) {
       const nativeEnvironment = await readAgentDirectoryEnvironment(
@@ -51,19 +56,22 @@ export async function declaredDiscoveryProcess(input: {
       };
     },
   });
-  let launch: ReturnType<typeof openProcess> | undefined;
+  let opened: ReturnType<typeof openProcess> | undefined;
   try {
-    return await input.run(
+    await input.assertCurrent();
+    const result = await input.run(
       { requestId, planId: plan.id },
       {
         async openProcess(request, signal) {
-          if (launch) throw new HostProviderLaunchRejected('Agent discovery already opened its process');
-          return (launch = openProcess(request, signal));
+          if (opened) throw new HostProviderLaunchRejected('Agent discovery already opened its process');
+          return (opened = openProcess(request, signal));
         },
       },
     );
+    await input.assertCurrent();
+    return result;
   } finally {
-    const child = await launch?.catch(() => undefined);
+    const child = await opened?.catch(() => undefined);
     await child?.terminate();
   }
 }

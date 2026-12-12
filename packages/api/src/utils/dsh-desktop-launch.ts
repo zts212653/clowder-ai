@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -82,17 +83,116 @@ export function dshDesktopL0Compatibility(command: string, args: readonly string
   }
 }
 
+const desktopUninstallHives = [
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+] as const;
+const desktopRegistryValue = /^\s+(DisplayName|InstallLocation)\s+(REG_SZ|REG_EXPAND_SZ)\s+(.*)$/i;
+
+function registrySections(stdout: string) {
+  const sections: { key: string; values: Map<string, string> }[] = [];
+  let current: { key: string; values: Map<string, string> } | undefined;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    const key = /^(HKEY_[^\r\n]*)$/i.exec(line);
+    if (key) {
+      current = { key: key[1]!, values: new Map() };
+      sections.push(current);
+      continue;
+    }
+    if (!current) continue;
+    const value = desktopRegistryValue.exec(line);
+    if (value) current.values.set(value[1]!.toLowerCase(), value[3]!.trim());
+  }
+  return sections;
+}
+
+/** Extract the uninstall subkeys whose DisplayName is exactly DeepSeek Harness. */
+export function parseDshDesktopRegistryKeys(stdout: string) {
+  return registrySections(stdout)
+    .filter(({ values }) => values.get('displayname')?.toLowerCase() === 'deepseek harness')
+    .map(({ key }) => key);
+}
+
+/** Extract one InstallLocation value, preserving internal spaces in the path. */
+export function parseDshDesktopInstallLocation(stdout: string) {
+  for (const { values } of registrySections(stdout)) {
+    const location = values.get('installlocation');
+    if (location) return location;
+  }
+}
+
+function runRegistryQuery(args: readonly string[]) {
+  return new Promise<string>((resolve, reject) => {
+    execFile(
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/reg.exe'),
+      [...args],
+      { encoding: 'utf8', timeout: 2_000, windowsHide: true },
+      (error, stdout) => {
+        if (!error) {
+          resolve(stdout);
+          return;
+        }
+        const status = (error as NodeJS.ErrnoException & { status?: number }).status;
+        if (status === 1 || error.code === 1 || error.code === '1') {
+          resolve(stdout ?? '');
+          return;
+        }
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Decode InstallLocation from a UTF-16LE `reg.exe export` file (preserves Unicode paths). */
+export function parseDshDesktopRegExport(content: string): string | undefined {
+  const unfolded = content.replace(/^\uFEFF/, '').replace(/\\\r?\n[ \t]*/g, '');
+  const szMatch = /^"InstallLocation"="((?:\\.|[^"\r\n])*)"\s*$/im.exec(unfolded);
+  if (szMatch) {
+    return szMatch[1]!.replace(/\\(.)/g, '$1').trim() || undefined;
+  }
+  const expandMatch = /^"InstallLocation"=hex\(2\):([0-9a-f,\s]+)$/im.exec(unfolded);
+  if (!expandMatch) return undefined;
+  const bytes = expandMatch[1]!
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((hex) => Number.parseInt(hex, 16));
+  if (!bytes.length) return undefined;
+  const decoded = Buffer.from(bytes).toString('utf16le').replace(/\0+$/u, '').trim();
+  return decoded || undefined;
+}
+
+async function readRegistryInstallLocation(key: string): Promise<string | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-reg-'));
+  const exportFile = join(dir, 'key.reg');
+  try {
+    await runRegistryQuery(['export', key, exportFile, '/y']);
+    const content = await readFile(exportFile, 'utf16le');
+    return parseDshDesktopRegExport(content);
+  } catch {
+    return undefined;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function findDshDesktopRegistryRoots() {
+  const listings = await Promise.all(
+    desktopUninstallHives.map((hive) => runRegistryQuery(['query', hive, '/s', '/f', 'DeepSeek Harness', '/d', '/e'])),
+  );
+  const keys = [...new Set(listings.flatMap(parseDshDesktopRegistryKeys))];
+  const locations = await Promise.all(keys.map((key) => readRegistryInstallLocation(key)));
+  return [...new Set(locations.filter((location): location is string => Boolean(location)))];
+}
+
 /** Read Desktop installation metadata; no Harness process or package manager is started. */
 export async function findDshDesktopCommands(installRoots?: string[]) {
   let roots = installRoots;
   if (!roots) {
     if (process.platform !== 'win32') return [];
-    const script = `$ProgressPreference='SilentlyContinue'; ConvertTo-Json -InputObject @(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'DeepSeek Harness' } | ForEach-Object { $_.InstallLocation })`;
     try {
-      const stdout = await runDesktopQuery(script, 3_000);
-      const value: unknown = JSON.parse(stdout);
-      if (!Array.isArray(value) || !value.every((root): root is string => typeof root === 'string')) return [];
-      roots = value;
+      roots = await findDshDesktopRegistryRoots();
     } catch {
       return [];
     }

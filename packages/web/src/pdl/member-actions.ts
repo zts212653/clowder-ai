@@ -329,7 +329,9 @@ export async function readMemberRuntimeModels(body: string): Promise<MemberCatal
 export async function detectNativeMembers(journeyId: string, refresh: boolean) {
   const detected = await readAgentAccessDetection(refresh);
   const partialFailures = (detected.partialFailures ?? []).map((failure) => failure.id);
-  if (detected.readiness.state !== 'ready')
+  // A retryable startup state or a partial failure must never discard candidates
+  // the Host already answered. Only a truly empty probe keeps the slot list empty.
+  if (!detected.candidates.length)
     return {
       readiness: detected.readiness,
       partialFailures,
