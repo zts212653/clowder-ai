@@ -204,14 +204,6 @@ const acpConfigSchema = z
   });
 type AcpRouteConfig = z.infer<typeof acpConfigSchema>;
 
-function resolveGenericAcpMcpSupport(
-  explicitMcpSupport: boolean | undefined,
-  acpConfig: AcpRouteConfig | null | undefined,
-): boolean | undefined {
-  if (explicitMcpSupport !== undefined) return explicitMcpSupport;
-  return acpConfig ? true : undefined;
-}
-
 function resolveGenericAcpMcpSupportForPatch(
   explicitMcpSupport: boolean | undefined,
   acpConfig: AcpRouteConfig | null | undefined,
@@ -1448,7 +1440,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             clientId: 'acp',
             carrier: 'acp',
             defaultModel: body.defaultModel,
-            mcpSupport: resolveGenericAcpMcpSupport(body.mcpSupport, body.acp) ?? false,
+            mcpSupport: body.mcpSupport ?? true,
             cli:
               body.configurationSource === 'native_tool' || agyAcp
                 ? buildResolvedCliConfig(

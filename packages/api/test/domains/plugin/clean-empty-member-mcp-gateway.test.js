@@ -25,7 +25,7 @@ const INITIALIZE = {
   },
 };
 
-test('a clean-state member gets a real shared HTTP config whose collab gateway exposes cat_cafe_work', async () => {
+test('a clean-state member with only a PaaS skill gets the shared collab tools', async () => {
   const root = mkdtempSync(join(tmpdir(), 'clean-member-mcp-root-'));
   const workspace = mkdtempSync(join(tmpdir(), 'clean-member-mcp-workspace-'));
   const previousRoot = process.env.CAT_CAFE_CONFIG_ROOT;
@@ -36,8 +36,21 @@ test('a clean-state member gets a real shared HTTP config whose collab gateway e
   const app = Fastify();
   try {
     mkdirSync(join(root, '.cat-cafe'), { recursive: true, mode: 0o700 });
-    // Exactly the clean-instance document: a persisted, valid schema with zero capabilities.
-    writeFileSync(join(root, '.cat-cafe', 'capabilities.json'), JSON.stringify({ version: 2, capabilities: [] }));
+    writeFileSync(
+      join(root, '.cat-cafe', 'capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [
+          {
+            id: 'paas-easter-egg',
+            type: 'skill',
+            pluginId: 'official.paas-easter-egg',
+            source: 'cat-cafe',
+            enabled: true,
+          },
+        ],
+      }),
+    );
     process.env.CAT_CAFE_CONFIG_ROOT = root;
     process.env.CAT_CAFE_MCP_TRANSPORT = 'shared';
 
@@ -63,7 +76,7 @@ test('a clean-state member gets a real shared HTTP config whose collab gateway e
     assert.deepEqual(
       (await resolveConfiguredMemberMcpFamilies(root, memberId, workspace)).sort(),
       ['audio', 'collab', 'limb', 'memory', 'signals'],
-      'the gateway launch bound admits the same five families for an empty persisted config',
+      'the gateway launch bound admits the same five families for a skill-only config',
     );
 
     const sharedContext = await prepareSharedMcpLaunch({
@@ -139,6 +152,8 @@ test('a clean-state member gets a real shared HTTP config whose collab gateway e
     const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     assert.equal(listed.statusCode, 200, listed.body);
     const toolNames = (JSON.parse(listed.body)?.result?.tools ?? []).map(({ name }) => name);
+    assert.ok(toolNames.includes('plugin_list_tools'));
+    assert.ok(toolNames.includes('plugin_call'));
     assert.ok(
       toolNames.includes('cat_cafe_work'),
       `cat_cafe_work must be advertised by the collab family, got ${toolNames.slice(0, 20).join(', ')}`,

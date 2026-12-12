@@ -1,14 +1,15 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { CapabilityEntry } from '@cat-cafe/shared';
+import type { CapabilityEntry, MountRules } from '@cat-cafe/shared';
 import type { McpConfigIO } from '../../../config/capabilities/capability-mcp-service.js';
 import {
   readCapabilitiesConfig,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../../../config/capabilities/capability-orchestrator.js';
+import { isSameCapabilityRoot } from '../../../config/capabilities/invoke-capability-root.js';
 import { readMountRules } from '../../../config/mount/mount-rules-store.js';
-import { addSkill, removeSkill } from '../../../skills/skill-manage.js';
+import { addSkill, mountSkillSymlinks, removeSkill, unmountSkillSymlinks } from '../../../skills/skill-manage.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
@@ -21,6 +22,11 @@ import type { DeclaredMcpLaunch } from './native-mcp-launches.js';
 
 export interface DeclaredStaticResourceHost {
   readonly projectRoot: string;
+  /** Invocation workspace for project-local skill discovery, separate from the capability owner. */
+  readonly skillWorkspace?: {
+    readonly root: string;
+    readonly mounted: Map<string, MaterializedSkills & { readonly mountRules: MountRules }>;
+  };
   /** Read-only deployments keep local resources/launches without publishing to shared clients. */
   readonly persistCapabilities?: boolean;
   readonly packages: VerifiedPluginPackageLocator;
@@ -132,32 +138,64 @@ export async function activateDeclaredSkills(
     await located.release();
   }
 
-  if (host.persistCapabilities === false) return;
+  const workspace =
+    host.skillWorkspace && !isSameCapabilityRoot(host.skillWorkspace.root, host.projectRoot)
+      ? host.skillWorkspace
+      : undefined;
+  if (host.persistCapabilities === false && !workspace) return;
   const pluginId = admission.packageRecord.pluginId;
   try {
     const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
     await withCapabilityLock(host.projectRoot, async () => {
-      for (const skillName of materialized.names) {
-        const result = await addSkill(host.projectRoot, skillName, materialized.source, {
+      if (host.persistCapabilities !== false) {
+        for (const skillName of materialized.names) {
+          const result = await addSkill(host.projectRoot, skillName, materialized.source, {
+            mountRules,
+            pluginId,
+            capabilityId: skillName,
+            skillsSource: relative(host.projectRoot, materialized.source),
+          });
+          if (result.mounted.length === 0 && result.conflicts.length > 0) {
+            throw new Error(
+              `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
+                .map((conflict) => conflict.path)
+                .join(', ')}`,
+            );
+          }
+        }
+      }
+      if (!workspace) return;
+      const old = workspace.mounted.get(pluginId);
+      if (old && old.source !== materialized.source) {
+        for (const name of old.names) await unmountSkillSymlinks(workspace.root, name, old.source, old.mountRules);
+      }
+      workspace.mounted.set(pluginId, { ...materialized, mountRules });
+      const config = await readCapabilitiesConfig(host.projectRoot);
+      for (const name of materialized.names) {
+        const policy = config?.capabilities.find((cap) => cap.type === 'skill' && cap.id === name);
+        if (policy && (policy.pluginId !== pluginId || !policy.enabled)) {
+          await unmountSkillSymlinks(workspace.root, name, materialized.source, mountRules);
+          continue;
+        }
+        const result = await mountSkillSymlinks(
+          workspace.root,
+          name,
+          materialized.source,
           mountRules,
-          pluginId,
-          capabilityId: skillName,
-          skillsSource: relative(host.projectRoot, materialized.source),
-        });
-        if (result.mounted.length === 0 && result.conflicts.length > 0) {
-          throw new Error(
-            `All skill mount points conflict for plugin skill '${skillName}': ${result.conflicts
-              .map((conflict) => conflict.path)
-              .join(', ')}`,
+          policy?.mountPaths,
+          resolve(workspace.root, 'cat-cafe-skills'),
+        );
+        if (result.conflicts.length > 0) {
+          host.onSkillPublicationFailure?.(
+            pluginId,
+            new Error(`Workspace skill mount conflicts: ${result.conflicts.map(({ path }) => path).join(', ')}`),
           );
         }
       }
     });
   } catch (error) {
-    // ``fs.symlink`` needs the full fs.write permission under Node's permission model, and
-    // Windows may lack symlink privilege entirely. Neither is a reason to refuse the runtime;
-    // the caller records the real cause so the missing publication is visible. Any other
-    // failure (corrupt config, invalid mount policy) keeps failing the start as before.
+    // The filesystem mount handles denied symlinks via a junction or managed copy.
+    // A destination that also denies writes still needs a visible publication diagnostic.
     if (!isLinkPublicationUnavailable(error)) throw error;
     host.onSkillPublicationFailure?.(pluginId, error);
   }
@@ -170,9 +208,16 @@ function isLinkPublicationUnavailable(error: unknown): boolean {
 }
 
 export async function removeDeclaredSkills(pluginId: string, host: DeclaredStaticResourceHost | undefined) {
-  if (!host || host.persistCapabilities === false) return;
-  const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
+  if (!host) return;
   await withCapabilityLock(host.projectRoot, async () => {
+    const workspace = host.skillWorkspace;
+    const mount = workspace?.mounted.get(pluginId);
+    if (workspace && mount) {
+      for (const name of mount.names) await unmountSkillSymlinks(workspace.root, name, mount.source, mount.mountRules);
+      workspace.mounted.delete(pluginId);
+    }
+    if (host.persistCapabilities === false) return;
+    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
     const config = await readCapabilitiesConfig(host.projectRoot);
     const owned =
       config?.capabilities.filter((capability) => capability.type === 'skill' && capability.pluginId === pluginId) ??

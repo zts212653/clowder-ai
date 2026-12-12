@@ -261,7 +261,9 @@ export async function resolveAcpMcpServers(
           )
           .map((c) => c.id)
       : [];
-    effectiveWhitelist = capConfig ? allEnabledIds : ['cat-cafe'];
+    effectiveWhitelist = capConfig?.capabilities.some((capability) => capability.type === 'mcp')
+      ? allEnabledIds
+      : ['cat-cafe'];
     log.info(
       { catId: opts.catId, effectiveWhitelist, source: capConfig ? 'capabilities.json' : 'fallback' },
       '#712: empty whitelist + mcpSupport=true → all enabled project MCPs',

@@ -856,6 +856,10 @@ export function createDormantPluginRuntimeComposition(
     inventoryStore,
     {
       projectRoot: capabilityProjectRoot,
+      skillWorkspace: {
+        root: resolve(process.env.CAT_CAFE_WORKSPACE_ROOT?.trim() || options.projectRoot),
+        mounted: new Map(),
+      },
       persistCapabilities: allowsImplicitCapabilityWrites(
         process.env,
         options.binaryProjectRoot ?? options.projectRoot,

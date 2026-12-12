@@ -2073,7 +2073,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     assert.equal(patchBody.cat.commandArgs, undefined);
   });
 
-  it('POST /api/cats defaults mcpSupport=true for Codex/Gemini/ACP clients when omitted', async () => {
+  it('POST /api/cats defaults MCP support on for the six onboarding clients', async () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
     const { createProviderProfile } = await import('../helpers/create-test-account.js');
@@ -2092,14 +2092,36 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     await app.register(catsRoutes);
 
     for (const spec of [
-      { catId: 'runtime-openai', clientId: 'openai', accountRef: 'codex', model: 'gpt-5.4' },
-      { catId: 'runtime-gemini', clientId: 'google', accountRef: 'gemini', model: 'gemini-2.5-pro' },
+      { catId: 'runtime-claude', clientId: 'anthropic', accountRef: 'claude', model: 'claude-sonnet-4-5-20250929' },
+      { catId: 'runtime-openai', clientId: 'openai', carrier: 'app_server', accountRef: 'codex', model: 'gpt-5.4' },
       {
-        catId: 'runtime-acp',
+        catId: 'runtime-gemini',
+        clientId: 'google',
+        accountRef: 'gemini',
+        model: 'gemini-2.5-pro',
+        acp: { command: 'agy', startupArgs: ['--acp'] },
+      },
+      {
+        catId: 'runtime-kimi',
+        clientId: 'kimi',
+        accountRef: 'kimi',
+        model: 'kimi-k2.5',
+        acp: { command: 'kimi', startupArgs: ['acp'] },
+      },
+      {
+        catId: 'runtime-dsh',
         clientId: 'acp',
         accountRef: acpProfile.id,
         model: 'test-model',
-        acp: { command: 'test-cli', startupArgs: ['--acp'] },
+        agentProvider: 'plugin:official.agent-dsh/dsh',
+        acp: { command: 'plugin-agent', startupArgs: [] },
+      },
+      {
+        catId: 'runtime-opencode',
+        clientId: 'opencode',
+        accountRef: 'opencode',
+        model: 'anthropic/claude-test',
+        acp: { command: 'opencode', startupArgs: ['acp'] },
       },
     ]) {
       const res = await app.inject({
@@ -2119,12 +2141,14 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
           roleDescription: 'runtime',
           clientId: spec.clientId,
           accountRef: spec.accountRef,
+          carrier: spec.carrier ?? (spec.acp ? 'acp' : 'cli'),
+          ...(spec.agentProvider ? { agentProvider: spec.agentProvider } : {}),
           defaultModel: spec.model,
           ...(spec.acp ? { acp: spec.acp } : {}),
         }),
       });
 
-      assert.equal(res.statusCode, 201);
+      assert.equal(res.statusCode, 201, res.body);
       const body = JSON.parse(res.body);
       assert.equal(body.cat.id, spec.catId);
       assert.equal(body.cat.mcpSupport, true);
