@@ -145,9 +145,7 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
   const official = await read();
   assert.equal(official.statusCode, 200, official.body);
   assert.ok(
-    official
-      .json()
-      .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex'),
+    official.json().implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex'),
   );
   const agyRef = 'plugin:official.agent-agy/agy';
   assert.deepEqual(

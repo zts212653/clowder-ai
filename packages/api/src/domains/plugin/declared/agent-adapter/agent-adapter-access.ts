@@ -467,7 +467,8 @@ export function createAgentAdapterV2Access(
         // A signed probe needs the CLI its own launch plans declare. A contribution with neither a
         // probe, a config projection, nor a catalog launch plan executes its declared catalog module
         // itself (for example a local settings reader or a `models` subcommand helper).
-        const catalogLaunch = shipped && verifiedCatalog ? launchPlans?.find((plan) => plan.action === 'catalog') : undefined;
+        const catalogLaunch =
+          shipped && verifiedCatalog ? launchPlans?.find((plan) => plan.action === 'catalog') : undefined;
         const catalogCommand = catalogProbe
           ? declaredCatalogCommand(entry)
           : catalogLaunch?.executable.source === 'packageNode'

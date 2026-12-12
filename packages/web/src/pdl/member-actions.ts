@@ -13,10 +13,10 @@ import { buildNativeCreationPayload } from '@/components/first-run-quest/native-
 import type { NativePartner } from '@/components/first-run-quest/native-onboarding';
 import {
   buildQuickStartTeam,
-  quickStartCarriers,
   type QuickStartRoleSlot,
   type QuickStartRuntime,
   type QuickStartServiceTier,
+  quickStartCarriers,
 } from '@/components/first-run-quest/quick-start-team';
 import type { TemplateCard } from '@/components/first-run-quest/TemplateStep';
 import type { AccountsResponse } from '@/components/hub-accounts.types';

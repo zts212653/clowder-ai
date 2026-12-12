@@ -401,7 +401,11 @@ it('reuses a single ready client and sends each model lookup and new member to i
     }
     if (path === '/api/agent-providers') {
       const clients = Object.entries(carrierRefs).map(([carrier, ref]) => ({
-        ref, available: true, clientId: candidate.clientId, carriers: [carrier], isFirstParty: true,
+        ref,
+        available: true,
+        clientId: candidate.clientId,
+        carriers: [carrier],
+        isFirstParty: true,
       }));
       return Response.json({ libraries: [{ clients }] });
     }
@@ -418,16 +422,18 @@ it('reuses a single ready client and sends each model lookup and new member to i
   const slot = plan.roleSlots.find((row) => row.selected);
   expect(slot?.form.carrier).toBe('app_server');
   for (const [carrier, ref] of Object.entries(carrierRefs)) {
-    const selection = await readQuickStartRoleModels(
-      JSON.stringify({ slot, runtime, carrier, model: 'local-model' }),
-    );
+    const selection = await readQuickStartRoleModels(JSON.stringify({ slot, runtime, carrier, model: 'local-model' }));
     expect(selection.capabilities.modelOptions[0].value).toBe('local-model');
     expect(selection.slot.selectable).toBe(true);
     expect(refs.at(-1)).toBe(ref);
     await createNativeMember(selection.slot, 'single-client');
     expect(created.at(-1)).toMatchObject({
-      clientId: 'codeagent', carrier, agentProvider: ref, configurationSource: 'native_tool',
-      defaultModel: 'local-model', mcpSupport: true,
+      clientId: 'codeagent',
+      carrier,
+      agentProvider: ref,
+      configurationSource: 'native_tool',
+      defaultModel: 'local-model',
+      mcpSupport: true,
     });
   }
 });

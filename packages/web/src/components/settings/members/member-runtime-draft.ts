@@ -118,7 +118,9 @@ export function rememberedRuntimes(drafts: RuntimeDrafts = {}): RuntimeChoice[] 
 export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
   const defaults = initialState();
   const carrier =
-    next.memberCarrier ?? next.memberCarriers?.[0] ?? (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli');
+    next.memberCarrier ??
+    next.memberCarriers?.[0] ??
+    (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli');
   return {
     ...pickRuntime(defaults),
     clientId: next.clientId,
@@ -133,7 +135,8 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     carrier,
     acpCommand: next.acp?.command ?? '',
     env: next.env,
-    acpAgentProvider: next.carrierRefs?.[carrier] ?? next.acp?.agentProvider ?? (next.id.startsWith('plugin:') ? next.id : null),
+    acpAgentProvider:
+      next.carrierRefs?.[carrier] ?? next.acp?.agentProvider ?? (next.id.startsWith('plugin:') ? next.id : null),
     acpStartupArgs: next.acp ? serializeCommandArgs(next.acp.startupArgs) : '',
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',

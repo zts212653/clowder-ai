@@ -388,6 +388,7 @@ async function boot(
     models: buildModels,
     action: action as FixtureApi['action'],
     get: vi.fn<FixtureApi['get']>(async (path: string) => {
+      if (path === '/api/agent-providers') return { libraries: [] };
       if (path === '/api/accounts') return { providers: [] };
       if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
       return path === '/api/config/env-summary?surface=system'
@@ -9245,6 +9246,7 @@ it.each([
     model().value = '';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'typing can clear the previous choice').toBe('');
+    await w.__settled();
     (w.document.querySelector('[data-act="comboOpen"][data-for="f-model"]') as HTMLElement).click();
     const item = (Array.from(w.document.querySelectorAll('[data-act="comboPick"]')) as HTMLElement[]).find(
       (item) => item.dataset.v === route,
