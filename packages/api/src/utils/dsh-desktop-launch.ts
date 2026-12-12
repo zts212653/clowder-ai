@@ -265,7 +265,11 @@ function runDesktopQuery(script: string, timeout: number) {
 }
 
 async function readDesktopState(timeout = 5_000) {
-  const script = `ConvertTo-Json -Depth 3 @{ userHome=[Environment]::GetEnvironmentVariable('DSH_HOME','User'); machineHome=[Environment]::GetEnvironmentVariable('DSH_HOME','Machine'); processes=@(Get-CimInstance Win32_Process -Filter "Name='DeepSeek Harness.exe'" | Select-Object ExecutablePath,CommandLine) }`;
+  // Project at the CIM provider. Selecting fields after enumeration still retrieves every process property.
+  const script = [
+    `$processes = @(Get-CimInstance -Query "SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name='DeepSeek Harness.exe'" -ErrorAction Stop | Select-Object ExecutablePath,CommandLine)`,
+    `ConvertTo-Json -Depth 3 @{ userHome=[Environment]::GetEnvironmentVariable('DSH_HOME','User'); machineHome=[Environment]::GetEnvironmentVariable('DSH_HOME','Machine'); processes=$processes }`,
+  ].join('\n');
   const stdout = await runDesktopQuery(script, timeout);
   return z
     .object({

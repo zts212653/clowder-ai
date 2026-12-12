@@ -123,8 +123,10 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     mkdirSync(nativeCwd, { recursive: true });
     mkdirSync(join(home, 'profiles/desktop'), { recursive: true });
     let running = true;
-    t.mock.method(childProcess, 'execFile', (_file, _args, options, callback) => {
+    t.mock.method(childProcess, 'execFile', (_file, args, options, callback) => {
       assert.equal(options.timeout, 15_000);
+      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+      assert.match(script, /-Query "SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name='DeepSeek Harness\.exe'"/);
       callback(
         null,
         JSON.stringify({
