@@ -630,7 +630,18 @@ const OPEN_KEYS = { ref: 1, page: 1, node: 1, backLabel: 1, action: 1, space: 1,
 function pdlOpenSpec(d, el) {
   if (el === undefined) el = ACT_FROM;   /* 程序里的打开：按正在处理的那次操作的触发者算 */
   const args = {}; Object.keys(d).forEach(function (k) { if (!OPEN_KEYS[k]) args[k] = d[k]; });
-  if (d.ref) { const o = pdlOpenOf(d.ref, el, true); if (!o) return; if (o.space) { spaceOpen(o.space); return; } if (o.action) { actFn(o.action)(Object.assign({}, o.args, args), null); return; } pdlOpenNode(Object.assign({}, o, { args: Object.assign({}, o.args, args) }), el, d.ref); return; }   /* 引用：照真声明打开，参数覆盖同名的 */
+  if (d.ref) {
+    const o = pdlOpenOf(d.ref, el, true); if (!o) return;
+    if (o.space) { spaceOpen(o.space); return; }
+    if (o.action) {
+      const fn = actFn(o.action);
+      if (typeof fn === 'function') fn(Object.assign({}, o.args, args), null);
+      else if (ENGINE_PARTS.missingEntryAction) ENGINE_PARTS.missingEntryAction(d.ref);
+      return;
+    }
+    pdlOpenNode(Object.assign({}, o, { args: Object.assign({}, o.args, args) }), el, d.ref);
+    return;
+  }
   const m = d.page && !PAGES[d.page] && /^([a-zA-Z]+)-(.+)$/.exec(d.page);   /* 页名-参数（地址的写法）：拆开 */
   if (m && PAGES[m[1]]) { d = Object.assign({}, d, { page: m[1] }); args.p = m[2]; }
   if (d.page && !d.anchor) { pagesOpen(d.page, args, el, { ask: true, exit: d.exit ? String(d.exit).split(',') : null }); return; }   /* 页面，没写开在哪：开到页面容器（从内容里开别的空间的页面时盖在原处，见 pagesOpen） */
