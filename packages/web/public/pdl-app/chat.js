@@ -1247,7 +1247,7 @@ window.clowderChat = {
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
-    A.newConversation = function () {
+    const newConversation = function () {
       if (chatPort.threadId === 'default') return go('home', { address: true });
       newConversationRequested = true;
       // The host's thread action does not push again when the pathname is already root.
@@ -1256,6 +1256,11 @@ window.clowderChat = {
         if (result === false) newConversationRequested = false;
         return result;
       });
+    };
+    A.newConversation = newConversation;
+    // A theme can be newer than this host. Recover only the built-in home entry, without theme arguments.
+    ENGINE_PARTS.missingEntryAction = function (id) {
+      if (id === 'home') return newConversation();
     };
     ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
       A[name] = function (d) {
