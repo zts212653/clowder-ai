@@ -6804,6 +6804,19 @@ async function initializeApi(
             '[api] Preserved prior running TurnExecutions because external process liveness was unknown',
           );
         }
+        // A restored member can be routable before its declared adapter finishes restarting.
+        const adapterStarts = new Map<string, Promise<void>>();
+        queueProcessor.holdRestoredTargets(
+          startupRecovery.queueResumeScopes,
+          (catId) => {
+            const ref = parsePluginAgentRef(registeredSessionServices.get(catId)?.implementationKey);
+            if (!ref || sessionImplementations.has(ref) || !initialPluginSetup.isPluginPending(ref.pluginId)) return;
+            const pending = adapterStarts.get(ref.pluginId) ?? initialPluginSetup.waitForPlugin(ref.pluginId);
+            adapterStarts.set(ref.pluginId, pending);
+            return pending;
+          },
+          initialPluginController.signal,
+        );
         // History-only Append outcomes must recover even when no Queue row remains.
         for (const threadId of await messageStore.listUnresolvedAppendThreadIds()) {
           void queueProcessor.reconcileAppendDeliveries(threadId);

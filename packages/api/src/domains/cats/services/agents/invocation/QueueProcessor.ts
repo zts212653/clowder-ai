@@ -755,6 +755,7 @@ export class QueueProcessor {
    *  F194: the reservation object is the exact pre-start owner; invocationId is
    *  bound immediately after durable record creation. */
   private processingSlots = new Map<string, ProcessingSlotReservation>();
+  private readonly restoredTargetStarts = new Map<string, Set<string>>();
   /** Suppress automatic admission per slot while cancelAll/force-reset settles.
    *  Observers use the slot fence; only a canceled execution named by the owning
    *  cancel action may consume it. TTL bounds lock-only/missing-terminal cases. */
@@ -3857,6 +3858,40 @@ export class QueueProcessor {
     return 'owned_deferred_busy';
   }
 
+  /** Wait before claiming restored work, without holding a slot or delaying other recipients. */
+  holdRestoredTargets(
+    scopes: readonly { threadId: string; userId: string }[],
+    pendingStart: (catId: string) => Promise<void> | undefined,
+    signal: AbortSignal,
+  ): void {
+    for (const { threadId, userId } of scopes) {
+      const restored = this.deps.queue
+        .list(threadId, userId)
+        .filter((entry) => entry.status === 'queued' && !entry.execution.liveSessionId);
+      for (const { id, targets } of restored) {
+        const waiting = new Set<string>();
+        const release = (catId: string) => {
+          waiting.delete(catId);
+          if (!waiting.size) this.restoredTargetStarts.delete(id);
+          if (signal.aborted) return;
+          const current = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, id);
+          if (current?.status === 'queued' && current.targets.includes(catId)) return this.requestDrain(threadId);
+        };
+        for (const catId of targets) {
+          const pending = pendingStart(catId);
+          if (!pending) continue;
+          waiting.add(catId);
+          void pending
+            .finally(() => release(catId))
+            .catch((err: unknown) =>
+              this.deps.log.warn({ err, threadId, entryId: id, catId }, '[QueueProcessor] restored target wake failed'),
+            );
+        }
+        if (waiting.size) this.restoredTargetStarts.set(id, waiting);
+      }
+    }
+  }
+
   /**
    * Signal the single per-thread admission coordinator. Repeated signals while
    * it is running only set dirty; the current owner must observe that bit before
@@ -4729,6 +4764,7 @@ export class QueueProcessor {
           const availableTargets = targets.filter(
             (catId) =>
               !heldTargets.has(catId) &&
+              !this.restoredTargetStarts.get(candidate.id)?.has(catId) &&
               !automaticAdmission.stoppedTargets.has(catId) &&
               this.isSlotAdmissible(threadId, catId, candidate),
           );

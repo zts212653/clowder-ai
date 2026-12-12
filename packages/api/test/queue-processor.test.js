@@ -6,6 +6,7 @@ import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/me
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
 const { QueueProcessor } = await import('../dist/domains/cats/services/agents/invocation/QueueProcessor.js');
 const { queueRetryReason } = await import('../dist/domains/cats/services/agents/invocation/queue-retry-deferrals.js');
+const { createInitialPluginSetup } = await import('../dist/domains/plugin/manager/initial-plugin-setup.js');
 const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
@@ -392,6 +393,83 @@ function bindActiveRun(
 }
 
 describe('QueueProcessor over the source-row pending Queue', () => {
+  it('holds only a restarting recipient before claim and wakes the restored row once registration settles', async (t) => {
+    const h = createHarness();
+    const { entry } = await admitMessage(h, { targetCats: ['opus', 'codex'] });
+    const claim = t.mock.method(h.queue, 'markProcessingGroupAcrossUsersDurable');
+    const claimedTargets = () => claim.mock.calls.map((call) => call.arguments[1].targetCats);
+    const registered = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    const setup = createInitialPluginSetup({
+      signal,
+      async run() {},
+      onFailure: (error) => assert.fail(String(error)),
+      pendingRestartResume: (id) => (id === 'codex' ? registered.promise : undefined),
+    });
+    h.processor.holdRestoredTargets(
+      h.queue.listScopes(),
+      (id) => (setup.isPluginPending(id) ? setup.waitForPlugin(id) : undefined),
+      signal,
+    );
+    await h.processor.requestDrain('thread-1');
+    await waitFor(() => h.routeCalls.length === 1 && h.queue.list('thread-1', 'user-1')[0]?.targets.length === 1);
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(claimedTargets(), [['opus']]);
+    assert.deepEqual((await h.queue.getDurableEntry('thread-1', entry.id)).targets, ['codex']);
+    assert.equal(h.processor.queueRetryAt(entry.id), undefined);
+    registered.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.deepEqual(claimedTargets(), [['opus'], ['codex']]);
+    assert.deepEqual(
+      h.routeCalls.map((args) => args[4]),
+      [['opus'], ['codex']],
+    );
+  });
+
+  it('rechecks routing when a restart wait expires without a registration', async () => {
+    const h = createHarness();
+    const { entry, message } = await admitMessage(h);
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    const setup = createInitialPluginSetup({
+      signal,
+      async run() {},
+      onFailure: (error) => assert.fail(String(error)),
+      pendingRestartResume: () => pending.promise,
+    });
+    h.processor.holdRestoredTargets(h.queue.listScopes(), (id) => setup.waitForPlugin(id, 25), signal);
+    await h.processor.requestDrain('thread-1');
+    assert.equal(h.routeCalls.length, 0);
+    h.router.resolveExplicitTargets = async () => [];
+    await waitFor(() => h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id) === null);
+    assert.equal(setup.isPluginPending('opus'), true);
+    assert.equal(h.routeCalls.length, 0);
+    const input = await h.messageStore.getById(message.id);
+    assert.equal(input.lifecycle.dispatchRefs[0].phase, 'settled');
+  });
+
+  for (const action of ['withdrawal', 'shutdown']) {
+    it(`does not wake a restored adapter after ${action}`, async (t) => {
+      const h = createHarness();
+      const { entry } = await admitMessage(h);
+      const pending = Promise.withResolvers();
+      const controller = new AbortController();
+      h.processor.holdRestoredTargets(h.queue.listScopes(), () => pending.promise, controller.signal);
+      await h.processor.requestDrain('thread-1');
+      if (action === 'shutdown') controller.abort();
+      else {
+        assert.ok(await h.queue.claimQueuedEntryForWithdrawal('thread-1', 'user-1', entry.id));
+        const removed = await h.queue.commitClaimedWithdrawal('thread-1', entry.id);
+        h.processor.registerCallerDispatchQueueWithdrawal(removed);
+      }
+      const wake = t.mock.method(h.processor, 'requestDrain');
+      pending.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(wake.mock.callCount(), 0);
+      assert.equal(h.routeCalls.length, 0);
+    });
+  }
+
   it('reconciles a stale Queue target that already has a durable response without reentering the provider', async () => {
     const harness = createHarness();
     const admitted = await admitMessage(harness, { targetCats: ['opus', 'codex'] });
