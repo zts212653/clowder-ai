@@ -33,14 +33,19 @@ function registrySearch(roots: readonly string[]) {
     .join('');
 }
 
-function registryInstallLocation(roots: readonly string[], key: string | undefined) {
-  const entry = registryEntries(roots).find((candidate) => candidate.key === key);
-  return entry ? `\r\n${entry.key}\r\n    InstallLocation    REG_SZ    ${entry.root}\r\n` : '';
-}
-
 function registryResponse(roots: readonly string[], args: readonly string[]) {
   if (args.includes('/s')) return registrySearch(roots);
-  if (args.includes('/v') && args.includes('InstallLocation')) return registryInstallLocation(roots, args[1]);
+  if (args[0] === 'export' && args[2]) {
+    const entry = registryEntries(roots).find(({ key }) => key === args[1]);
+    if (entry) {
+      const location = entry.root.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+      writeFileSync(
+        args[2],
+        `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${entry.key}]\r\n"InstallLocation"="${location}"\r\n`,
+        'utf16le',
+      );
+    }
+  }
   return '';
 }
 
@@ -118,7 +123,8 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     mkdirSync(nativeCwd, { recursive: true });
     mkdirSync(join(home, 'profiles/desktop'), { recursive: true });
     let running = true;
-    t.mock.method(childProcess, 'execFile', (_file, _args, _options, callback) => {
+    t.mock.method(childProcess, 'execFile', (_file, _args, options, callback) => {
+      assert.equal(options.timeout, 15_000);
       callback(
         null,
         JSON.stringify({
