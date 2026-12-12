@@ -91,7 +91,7 @@ export class EditorBridgeService {
     await this.authorizePrincipal(input.sessionToken, input.principal);
     return {
       contentIdentity: opaqueContentIdentity(session.contentRef),
-      fileName: displayFileName(session.contentRef),
+      fileName: session.workspaceFileName ?? displayFileName(session.contentRef),
       ownerRevision: content.ownerRevision,
       blobDigest: content.blobDigest,
       mediaType: DOCX_MEDIA_TYPE,

@@ -10,6 +10,7 @@ export interface StoredEditorSessionRecordV1 {
   readonly bearerDigest: `sha256:${string}`;
   readonly state: StoredEditorSessionState;
   readonly contentRef: string;
+  readonly workspaceFileName?: string;
   readonly actor: ContentActorV1;
   readonly ownerRevision: number;
   readonly bindingRevision: number;
@@ -139,6 +140,18 @@ function parseStoredSession(value: unknown): StoredEditorSessionRecordV1 {
     throw new Error('Invalid editor session actor');
   }
   const actorId = requiredString(value.actor.actorId, 'actor.actorId');
+  const contentRef = requiredString(value.contentRef, 'contentRef');
+  const workspaceFileName = value.workspaceFileName;
+  if (
+    workspaceFileName !== undefined &&
+    (!/^workspace-docx:[a-f0-9]{64}$/.test(contentRef) ||
+      typeof workspaceFileName !== 'string' ||
+      workspaceFileName.length > 512 ||
+      workspaceFileName.includes('\0') ||
+      !/^[^\\/:\r\n]*\.docx$/i.test(workspaceFileName))
+  ) {
+    throw new Error('Invalid editor session workspaceFileName');
+  }
   const revokeReason =
     value.revokeReason === undefined ? undefined : requiredString(value.revokeReason, 'revokeReason');
   const executionLeaseDigest = value.executionLeaseDigest;
@@ -159,7 +172,8 @@ function parseStoredSession(value: unknown): StoredEditorSessionRecordV1 {
     sessionRef,
     bearerDigest: bearerDigest as `sha256:${string}`,
     state: value.state as StoredEditorSessionState,
-    contentRef: requiredString(value.contentRef, 'contentRef'),
+    contentRef,
+    ...(workspaceFileName === undefined ? {} : { workspaceFileName }),
     actor: { kind: value.actor.kind, actorId },
     ownerRevision: requiredInteger(value.ownerRevision, 'ownerRevision', 0),
     bindingRevision: requiredInteger(value.bindingRevision, 'bindingRevision', 1),
