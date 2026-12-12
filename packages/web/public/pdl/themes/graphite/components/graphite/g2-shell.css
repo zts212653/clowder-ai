@@ -47,7 +47,7 @@
 .g-shell .nav-item > svg { color: var(--fg-muted); }
 .g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) > svg { color: var(--fg-strong); }
 /* 待办的件数是「有几件事等你」：琥珀色的小圆牌，侧栏里唯一带颜色的东西 */
-.g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: 10.5px; font-weight: 600; line-height: 1; }
+.g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: var(--fs-xs); font-weight: 600; line-height: 1; }
 
 /* 筛选条的第一项（按什么分：最近 / 项目 / 置顶 / 系统 / 收藏）就是对话列表的标题，一直在；同一行别的（它的下拉箭头、「标签」、
    展开 / 收起 / 定位）悬停侧栏才出，见 g9-reveal.css。
