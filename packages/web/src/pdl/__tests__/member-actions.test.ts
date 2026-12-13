@@ -455,6 +455,36 @@ it.each([true, false])('does not re-add an unavailable transport from the plugin
   expect(settings.runtimes.some((runtime) => runtime.id === service)).toBe(false);
 });
 
+it('does not promote a timed out sibling of a discovered client from the static library', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const cli = 'plugin:local.multiple/cli';
+  const service = 'plugin:local.multiple/service';
+  const candidate = { id: cli, label: 'Local', clientId: 'codeagent', memberCarriers: ['cli'], installed: true, models: [] };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [candidate],
+        partialFailures: [{ id: service, reason: 'timeout' }],
+      });
+    if (path === '/api/agent-providers') {
+      const clients = [cli, service].map((ref) => ({
+        ref,
+        clientId: candidate.clientId,
+        name: 'Local',
+        available: true,
+        carriers: [ref === cli ? 'cli' : 'app_server'],
+      }));
+      return Response.json({ libraries: [{ clients }] });
+    }
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  const item = settings.clients.find(({ id }) => id === candidate.clientId);
+  expect(item?.carriers.map(([carrier]) => carrier)).toEqual(['cli']);
+  expect(settings.runtimes.some((runtime) => runtime.id === service)).toBe(false);
+});
+
 it('reuses a single ready client and sends each model lookup and new member to its selected carrier', async () => {
   const carrierRefs = {
     app_server: 'plugin:official.agent-codeagent/codeagent',

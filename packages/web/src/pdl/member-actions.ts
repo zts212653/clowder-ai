@@ -175,13 +175,13 @@ export async function readVoiceChoices() {
 
 export async function readMemberSettings(options?: { includeRuntimeDetection?: boolean }) {
   const includeRuntimeDetection = options?.includeRuntimeDetection ?? true;
-  const [accounts, templates, snapshot, strategies, discovered, directory, libraries, l0, { cats }] = await Promise.all(
+  const [accounts, templates, snapshot, strategies, discovery, directory, libraries, l0, { cats }] = await Promise.all(
     [
       request<AccountsResponse>('/api/accounts'),
       request<{ templates: TemplateCard[] }>('/api/cat-templates'),
       request<{ config: ConfigData }>('/api/config'),
       request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-      includeRuntimeDetection ? readMemberRuntimes().catch(() => []) : Promise.resolve([]),
+      includeRuntimeDetection ? readMemberRuntimes().catch(() => null) : null,
       request<{
         clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
         windowsPluginOnlyRouting?: boolean;
@@ -196,8 +196,10 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   );
   // A loaded plugin can declare more transports than the local client supports.
   // Keep the library from recreating those siblings as separate available tools.
-  const excluded = new Set<string>();
+  const discovered = discovery?.candidates ?? [];
+  const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
   for (const candidate of discovered) {
+    if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
     if (!candidate.carrierRefs) continue;
     const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
     const allowed = new Set<string>(candidate.installed ? live : []);

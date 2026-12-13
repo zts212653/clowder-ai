@@ -335,6 +335,7 @@ test('every adapter probe emits one structured timing log with its outcome', asy
 function multiCarrierFixture(
   t: test.TestContext,
   statuses: Readonly<Record<string, 'ready' | 'login-required' | 'unavailable'>>,
+  logs?: Record<string, unknown>[],
 ) {
   const pluginId = 'test.multi-carrier';
   const instance = {
@@ -357,7 +358,14 @@ function multiCarrierFixture(
     {
       list: async () => [binding('command'), binding('service')],
       async detectWithBinding(target) {
-        return { status: statuses[target.contributionId] ?? 'ready', binding: binding(target.contributionId) };
+        const status = statuses[target.contributionId] ?? 'ready';
+        return {
+          status,
+          binding: binding(target.contributionId),
+          ...(status === 'unavailable'
+            ? { reason: target.contributionId === 'command' ? 'native_executable_unavailable' : 'private-error-detail' }
+            : {}),
+        };
       },
       describe: async (target: { contributionId: string }) => ({
         title: target.contributionId === 'command' ? 'Agent Command' : 'Agent Service',
@@ -371,6 +379,7 @@ function multiCarrierFixture(
     },
     new Map([[pluginId, { instance }]]),
     100,
+    logs,
   ).then((response) => response.json());
 }
 
@@ -395,6 +404,21 @@ test('a client only advertises the installed carrier when its sibling probe is u
   assert.deepEqual(body.candidates[0].memberCarriers, ['cli']);
   assert.deepEqual(body.candidates[0].supportedCarriers, ['cli']);
   assert.equal(body.candidates[0].defaultCarrier, 'cli');
+});
+
+test('an unavailable client exposes no default or selectable carrier even when both adapters were declared', async (t) => {
+  const logs: Record<string, unknown>[] = [];
+  const body = await multiCarrierFixture(t, { command: 'unavailable', service: 'unavailable' }, logs);
+  assert.equal(logs.find((entry) => entry.adapterId === 'command')?.outcome, 'launch_unavailable');
+  assert.equal(logs.find((entry) => entry.adapterId === 'service')?.outcome, 'unavailable');
+  assert.doesNotMatch(JSON.stringify([logs, body]), /private-error-detail/);
+  assert.equal(body.candidates.length, 1);
+  const candidate = body.candidates[0];
+  assert.equal(candidate.installed, false);
+  assert.equal(candidate.defaultCarrier, undefined);
+  assert.equal(candidate.memberCarriers, undefined);
+  assert.equal(candidate.supportedCarriers, undefined);
+  assert.deepEqual(Object.keys(candidate.carrierRefs).sort(), ['app_server', 'cli']);
 });
 
 test('the ready carrier represents the client when a sibling carrier needs login', async (t) => {
