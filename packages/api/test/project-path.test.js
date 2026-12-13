@@ -448,15 +448,25 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
     assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'projects')), true);
   });
 
-  it('append mode includes os.tmpdir() (macOS /var/folders fix — sync public gate)', () => {
-    // On macOS, os.tmpdir() returns /var/folders/…/T/ which resolves to
-    // /private/var/folders/…/T/ — NOT under /tmp or /private/tmp.
-    // Tests that mkdtemp() into tmpdir() must be allowed when
-    // PROJECT_ALLOWED_ROOTS_APPEND=true (the sync public gate mode).
-    process.env.PROJECT_ALLOWED_ROOTS = '/some/custom/root';
+  it('append mode respects platform defaults and explicitly allowed temporary roots', () => {
+    const custom = resolve('/some/custom/root');
+    process.env.PROJECT_ALLOWED_ROOTS = custom;
     process.env.PROJECT_ALLOWED_ROOTS_APPEND = 'true';
+    assert.strictEqual(isUnderAllowedRoot(join(custom, 'project')), true);
 
     const resolvedTmpdir = realpathSync(tmpdir());
+    if (process.platform === 'win32') {
+      // Windows defaults to the user profile. An isolated USERPROFILE may itself be under TEMP.
+      const outside = join(`${homedir()}-other`, 'Temp');
+      assert.deepStrictEqual(new Set(getAllowedRoots()), new Set([homedir(), custom]));
+      assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'Temp', 'project')), true);
+      assert.strictEqual(isUnderAllowedRoot(join(outside, 'project')), false);
+      process.env.PROJECT_ALLOWED_ROOTS = [custom, outside, resolvedTmpdir].join(delimiter);
+      assert.strictEqual(isUnderAllowedRoot(join(outside, 'project')), true);
+      assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'project')), true);
+    }
+
+    // Unix defaults include the real temporary root, including macOS /private/var/folders/…/T/.
     const testPath = join(resolvedTmpdir, 'some-test-project');
     assert.strictEqual(
       isUnderAllowedRoot(testPath),
