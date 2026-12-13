@@ -621,6 +621,159 @@ it('withdraws identity authority immediately and rejects an older in-flight read
   expect(app.vm().main.at[0].ctx).toMatchObject({ canWrite: true, expectedRevision: 4 });
 });
 
+it('does not confirm a memory review whose port refused or whose canonical reread keeps the item open', async () => {
+  const app = inbox();
+  let open = true;
+  const block = { id: 'corpus-card', kind: 'card', title: 'Corpus update', bodyMarkdown: 'After: tea', fields: [] };
+  const original = app.get.getMockImplementation()!;
+  app.get.mockImplementation(async (path, params) => {
+    if (path.endsWith('/decisions') && params?.mentionPeriod !== 'handled')
+      return {
+        ...app.page(),
+        items: open
+          ? [
+              {
+                decisionRef: 'approval:corpus',
+                summary: 'Corpus update',
+                approval: {
+                  proposalId: 'corpus',
+                  sourceFeatureId: 'F231',
+                  resolution: 'open',
+                  inlineApprovable: false,
+                  navigation: { state: 'anchored', approvalCardRef: { threadId: 'memory', messageId: 'memory-mid' } },
+                },
+                originalApprovalCard: { cardRef: { threadId: 'memory', messageId: 'memory-mid' }, block },
+              },
+            ]
+          : [],
+      };
+    return original(path, params);
+  });
+  Object.assign(app.context, {
+    dialog: (options: object) => {
+      app.context.S.dialog = options;
+    },
+    dialogSubmit: () => (app.context.S.dialog as { on: () => unknown }).on(),
+  });
+  app.action.mockResolvedValueOnce(false);
+  await app.read("A.cafeIbReview({id:'approval:corpus'})");
+  await expect(app.read("S.dialog.reviewDecision('accept')")).rejects.toThrow('inboxRefresh.unconfirmed');
+
+  app.action.mockResolvedValueOnce(true);
+  await app.read("A.cafeIbReview({id:'approval:corpus'})");
+  await expect(app.read("S.dialog.reviewDecision('accept')")).rejects.toThrow('inboxRefresh.unconfirmed');
+
+  app.action.mockResolvedValueOnce(true);
+  await app.read("A.cafeIbReview({id:'approval:corpus'})");
+  open = false;
+  await expect(app.read("S.dialog.reviewDecision('accept')")).resolves.toBe(true);
+});
+
+function memoryReview() {
+  const app = inbox();
+  const block = { id: 'corpus-card', kind: 'card', title: 'Corpus update', bodyMarkdown: 'After: tea', fields: [] };
+  let open = true;
+  let mode: 'canonical' | 'failed' | 'missing-identity' | 'other-owner' = 'canonical';
+  const original = app.get.getMockImplementation()!;
+  const row = () => ({
+    decisionRef: 'approval:corpus',
+    summary: 'Corpus update',
+    approval: {
+      proposalId: 'corpus',
+      sourceFeatureId: 'F231',
+      resolution: 'open',
+      inlineApprovable: false,
+      navigation: { state: 'anchored', approvalCardRef: { threadId: 'memory', messageId: 'memory-mid' } },
+    },
+    originalApprovalCard: { cardRef: { threadId: 'memory', messageId: 'memory-mid' }, block },
+  });
+  app.get.mockImplementation(async (path, params) => {
+    if (path.endsWith('/decisions') && params?.mentionPeriod !== 'handled') {
+      if (mode === 'failed') throw new Error('read failed');
+      if (mode === 'missing-identity') return { ...app.page(), identity: undefined, items: [] };
+      if (mode === 'other-owner') return { ...app.page(), identity: { ownerUserId: 'another' }, items: [] };
+      return { ...app.page(), items: open ? [row()] : [] };
+    }
+    return original(path, params);
+  });
+  Object.assign(app.context, {
+    dialog: (options: object) => {
+      app.context.S.dialog = options;
+    },
+    dialogSubmit: () => (app.context.S.dialog as { on: () => unknown }).on(),
+  });
+  return {
+    app,
+    row,
+    review: () => app.read("A.cafeIbReview({id:'approval:corpus'})"),
+    decide: (res: 'accept' | 'reject') => app.read(`S.dialog.reviewDecision('${res}')`),
+    setMode: (next: typeof mode) => {
+      mode = next;
+    },
+    retire: () => {
+      open = false;
+    },
+  };
+}
+
+it.each([
+  { outcome: 'failed owner reread', mode: 'failed' },
+  { outcome: 'missing owner identity', mode: 'missing-identity' },
+  { outcome: 'different owner', mode: 'other-owner' },
+] as const)('does not confirm a memory review across $outcome', async ({ mode }) => {
+  const review = memoryReview();
+  await review.review();
+  review.setMode(mode);
+  await expect(review.decide('accept')).rejects.toThrow('inboxRefresh.unconfirmed');
+});
+
+it('does not confirm either memory review verdict while the decision stays pending', async () => {
+  for (const res of ['accept', 'reject'] as const) {
+    const review = memoryReview();
+    await review.review();
+    await expect(review.decide(res)).rejects.toThrow('inboxRefresh.unconfirmed');
+  }
+});
+
+it('confirms both memory review verdicts only after the same owner reread retires the decision', async () => {
+  for (const res of ['accept', 'reject'] as const) {
+    const review = memoryReview();
+    await review.review();
+    review.retire();
+    await expect(review.decide(res)).resolves.toBe(true);
+  }
+});
+
+it('does not treat a false or missing port result as a confirmed memory review write', async () => {
+  for (const result of [false, undefined] as unknown[]) {
+    const review = memoryReview();
+    await review.review();
+    review.retire();
+    review.app.action.mockImplementationOnce(async () => result as boolean);
+    await expect(review.decide('accept')).rejects.toThrow('inboxRefresh.unconfirmed');
+  }
+});
+
+it('does not confirm a memory review whose owner reread is superseded in flight', async () => {
+  const review = memoryReview();
+  await review.review();
+  const canonical = review.app.get.getMockImplementation()!;
+  let release: ((value: unknown) => void) | undefined;
+  review.app.get.mockImplementation(async (path, params) => {
+    if (path.endsWith('/decisions') && params?.mentionPeriod !== 'handled')
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    return canonical(path, params);
+  });
+  const decision = review.decide('accept');
+  const outcome = expect(decision).rejects.toThrow('inboxRefresh.unconfirmed');
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  review.app.events.get('session:changed')!({ ownerUserId: 'owner' });
+  release!(review.app.page());
+  await outcome;
+});
+
 it('does not grant write authority to a read from the previous session owner', async () => {
   const app = inbox();
   await app.load();

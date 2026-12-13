@@ -517,8 +517,19 @@ function bindInbox() {
       ],
       reviewDecision: async function (res) {
         requireCurrent();
-        await chatPort.action('inboxReviewDecision', { ...request, res: res });
+        const owner = read.identity.ownerUserId;
+        const ok = await chatPort.action('inboxReviewDecision', { ...request, res: res });
+        if (ok !== true) throw new Error(tc('inboxRefresh.unconfirmed'));
         await load();
+        // A 200 is not a write: only a trusted same-owner reread may retire the pending item. A
+        // failed or superseded reread leaves confirmed false and cannot reuse the previous snapshot.
+        if (!confirmed || read.identity.ownerUserId !== owner) throw new Error(tc('inboxRefresh.unconfirmed'));
+        if (
+          allDecisions.some(function (r) {
+            return r.decisionRef === d.id && r.approval && r.approval.resolution === 'open';
+          })
+        )
+          throw new Error(tc('inboxRefresh.unconfirmed'));
         return true;
       },
     });
