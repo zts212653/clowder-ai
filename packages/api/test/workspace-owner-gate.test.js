@@ -160,6 +160,16 @@ describe('workspace and project-directory routes answer only the local owner', (
     assert.equal(browse.statusCode, 200);
   });
 
+  it('refuses the header shape a same-origin Next.js rewrite adds, so a proxied page cannot reach the owner', async () => {
+    const local = await sessionCookie({});
+    // Next's rewrite proxy (next/dist/server/lib/router-utils/proxy-request.js) forwards the original
+    // page host as x-forwarded-host. Treating that header as absent would make every browser behind a
+    // web proxy look like a direct loopback peer.
+    const rewritten = { cookie: local.cookie, 'x-forwarded-host': 'localhost:3000' };
+    assert.deepEqual(await notRefusedWith(403, rewritten), []);
+    assert.deepEqual(await notRefusedWith(401, { ...OWNER_HEADER, 'x-forwarded-host': 'localhost:3000' }), []);
+  });
+
   it('awaits the project fingerprint only when the index-state request omits one', async () => {
     const projectPath = await realpath(foreignRoot);
     const url = '/api/projects/index-state?projectPath=' + encodeURIComponent(projectPath);

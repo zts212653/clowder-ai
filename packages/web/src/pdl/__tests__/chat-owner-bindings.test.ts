@@ -362,8 +362,8 @@ it('uses the real onboarding owner for admission and all four lifecycle receipts
   await act(() => hook.result.current.action('guideAdmission', {}));
   expect(hook.result.current.data.onboarding).toEqual({ demo, entry });
   await act(() => hook.result.current.action('guideNext', {}));
-  expect(hook.result.current.data.onboarding?.demo.status).toBe('completed');
-  expect(hook.result.current.data.onboarding?.entry.status).toBe('pending');
+  expect(hook.result.current.data.onboarding?.demo?.status).toBe('completed');
+  expect(hook.result.current.data.onboarding?.entry?.status).toBe('pending');
   for (const name of ['guideEntryDismiss', 'guideEntryComplete', 'guideDismiss'])
     await act(() => hook.result.current.action(name, {}));
   expect(apiFetch).toHaveBeenCalledWith(
@@ -385,6 +385,92 @@ it('does not advance the guide when the completion write fails', async () => {
     await expect(hook.result.current.action('guideNext', {})).rejects.toThrow('Preference revision unavailable');
   });
   expect(apiFetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the demo receipt when only the entry read fails, and still surfaces the entry failure', async () => {
+  const demo = { status: 'completed', autoEligible: true };
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    String(path).endsWith('/entry') ? response({ error: 'entry unavailable' }, 503) : response(demo),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  await act(async () => {
+    await expect(hook.result.current.action('guideAdmission', {})).rejects.toThrow('entry unavailable');
+  });
+  expect(hook.result.current.data.onboarding?.demo).toEqual(demo);
+  expect(hook.result.current.data.onboarding?.entry).toBeUndefined();
+});
+
+it('keeps the entry receipt when only the demo read fails, and still surfaces the demo failure', async () => {
+  const entry = { status: 'dismissed', autoEligible: false };
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    String(path).endsWith('/entry') ? response(entry) : response({ error: 'demo unavailable' }, 503),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  await act(async () => {
+    await expect(hook.result.current.action('guideAdmission', {})).rejects.toThrow('demo unavailable');
+  });
+  expect(hook.result.current.data.onboarding?.entry).toEqual(entry);
+  expect(hook.result.current.data.onboarding?.demo).toBeUndefined();
+});
+
+it('stores a late successful demo receipt even after the entry read has already failed', async () => {
+  let release!: (value: Response) => void;
+  vi.mocked(apiFetch).mockImplementation((path) =>
+    String(path).endsWith('/entry')
+      ? Promise.resolve(response({ error: 'entry unavailable' }, 503))
+      : new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  const settled = hook.result.current.action('guideAdmission', {}).then(
+    () => undefined,
+    (error: Error) => error,
+  );
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  const demo = { status: 'completed', autoEligible: true };
+  await act(async () => release(response(demo)));
+  expect((await settled)?.message).toBe('entry unavailable');
+  expect(hook.result.current.data.onboarding?.demo).toEqual(demo);
+});
+
+it('keeps an already completed user completed when a later admission fails on both reads', async () => {
+  let fail = false;
+  const demo = { status: 'completed', autoEligible: false },
+    entry = { status: 'completed' };
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    fail
+      ? response({ error: 'preferences unavailable' }, 503)
+      : response(String(path).endsWith('/entry') ? entry : demo),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  await act(() => hook.result.current.action('guideAdmission', {}));
+  fail = true;
+  await act(async () => {
+    await expect(hook.result.current.action('guideAdmission', {})).rejects.toThrow('preferences unavailable');
+  });
+  expect(hook.result.current.data.onboarding).toEqual({ demo, entry });
+});
+
+it('settles a late admission after unmount without losing either receipt', async () => {
+  const demo = { status: 'not_started', autoEligible: true },
+    entry = { status: 'pending' };
+  const releases: ((value: Response) => void)[] = [];
+  vi.mocked(apiFetch).mockImplementation(
+    () =>
+      new Promise<Response>((resolve) => {
+        releases.push(resolve);
+      }),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  const settled = hook.result.current.action('guideAdmission', {});
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  await cleanup();
+  await act(async () => {
+    releases[0](response(demo));
+    releases[1](response(entry));
+  });
+  await expect(settled).resolves.toEqual({ demo, entry });
 });
 
 it('hides only the callback tuple and marks the telemetry snapshot actually opened', async () => {

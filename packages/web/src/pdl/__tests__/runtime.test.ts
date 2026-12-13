@@ -2833,6 +2833,23 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('keeps first-run guidance closed when only one onboarding receipt is known', async () => {
+    const { dom, w, port, errors } = await boot();
+    try {
+      port.data.project = {
+        chatOwners: {
+          ...chatPlacementData(),
+          onboarding: { demo: { status: 'completed', autoEligible: false } },
+        },
+      };
+      w.clowderChat.update(port);
+      expect(errors).not.toHaveBeenCalled();
+      expect(w.eval('S.popOn.nativeSetup')).toBeUndefined();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('restores the backend inbox undo receipt and rechecks batch-ignore coverage before saving', async () => {
     let receipt: { undoId: string; remaining: number } | null = { undoId: 'undo-1', remaining: 2 };
     let revision = 3;

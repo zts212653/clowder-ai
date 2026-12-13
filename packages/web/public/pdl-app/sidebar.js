@@ -401,6 +401,32 @@ function bindSidebar() {
     const r = S.renaming;
     if (r) return A.rename({ entity: r.entity, id: r.id, v: val('row-rename') });
   };
+  /* 待决行的可见语境：扫一遍 nav 段，按短标题分组；同名或空标题时在最前面补真实
+     id 末 6 位，末 6 位仍撞则用完整 id，窄行省略时先保住区分符。 */
+  function markPendingNav(sections) {
+    const groups = new Map();
+    (sections || []).forEach(function (section) {
+      (section.rows || []).forEach(function (r) {
+        if (!r || !r.pending) return;
+        const title = Array.from(String(r.title == null ? '' : r.title).trim());
+        r.pendingTitle = title.length > 20 ? title.slice(0, 20).join('') + '…' : title.join('');
+        if (!groups.has(r.pendingTitle)) groups.set(r.pendingTitle, []);
+        groups.get(r.pendingTitle).push(r);
+      });
+    });
+    groups.forEach(function (list) {
+      if (list.length === 1 && list[0].pendingTitle) return;
+      const tails = new Map();
+      list.forEach(function (r) {
+        const tail = String(r.id == null ? '' : r.id).slice(-6);
+        tails.set(tail, (tails.get(tail) || 0) + 1);
+      });
+      list.forEach(function (r) {
+        const id = String(r.id == null ? '' : r.id);
+        r.pendingRef = tails.get(id.slice(-6)) > 1 ? id : id.slice(-6);
+      });
+    });
+  }
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
@@ -410,6 +436,7 @@ function bindSidebar() {
       readNotice = stale ? tc('sidebarHistory.stale') : '',
       model = Object.assign({}, baseNav(), { workspace, group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
+    markPendingNav(model.sections);
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),
       groupedIds = new Set(
@@ -440,7 +467,14 @@ function bindSidebar() {
         ]
       : [];
     groupRows.forEach(function (g) {
+      // 同一 id 被重复输入时只保留一个可用目标；别的分组各自保留自己的入口。
+      const seen = new Set();
       let list = g.ids
+        .filter(function (id) {
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        })
         .map(function (id) {
           return rowsById.get(id);
         })

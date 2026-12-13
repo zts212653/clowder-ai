@@ -31,37 +31,61 @@ export const saveThreadSpeed = (id: string, catId: string, speed: string) =>
 export const saveThreadGoal = (id: string, value: string) =>
   write(`/api/threads/${encodeURIComponent(id)}/goal`, JSON.parse(value), 'PUT');
 
+const WORKER_UNAVAILABLE = 'Service Worker unavailable';
+
+// An opaque sandboxed frame keeps the property in navigator but denies its getter.
+function pushWorker(): ServiceWorkerContainer | null {
+  if (
+    !(window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)
+  ) {
+    return null;
+  }
+  try {
+    return navigator.serviceWorker ?? null;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'SecurityError') return null;
+    throw error;
+  }
+}
+
+// null: unsupported or SecurityError; undefined: no registration; else the registration.
+async function getPushRegistration(
+  worker: ServiceWorkerContainer,
+): Promise<ServiceWorkerRegistration | null | undefined> {
+  try {
+    return await worker.getRegistration();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'SecurityError') return null;
+    throw error;
+  }
+}
+
 // Browser subscription flow retained from usePushNotify; next-pwa owns /sw.js.
 export async function readPushClient() {
   const enabled = document.documentElement.dataset.catCafePwaRetirement === 'enabled';
-  let supported =
-    window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  let registration: ServiceWorkerRegistration | undefined;
-  if (enabled && supported) {
-    try {
-      registration = await navigator.serviceWorker.getRegistration();
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
-      supported = false;
-    }
-  }
+  const permission = 'Notification' in window ? Notification.permission : 'unsupported';
+  if (!enabled) return { isSupported: false, permission, isSubscribed: false, worker: 'disabled' };
+  const worker = pushWorker();
+  const registration = worker ? await getPushRegistration(worker) : null;
   const subscription = registration ? await registration.pushManager.getSubscription() : null;
   return {
     isSupported: !!registration,
-    permission: 'Notification' in window ? Notification.permission : 'unsupported',
+    permission,
     isSubscribed: subscription !== null,
-    worker: !enabled ? 'disabled' : !supported ? 'unsupported' : registration ? 'registered' : 'missing',
+    worker: !worker || registration === null ? 'unsupported' : registration ? 'registered' : 'missing',
   };
 }
 
 export async function subscribePush() {
   if (document.documentElement.dataset.catCafePwaRetirement !== 'enabled') throw new Error('PWA disabled');
+  const worker = pushWorker();
+  if (!worker) throw new Error(WORKER_UNAVAILABLE);
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error('通知权限未授权，无法开启系统通知。');
+  const registration = await getPushRegistration(worker);
+  if (!registration) throw new Error(WORKER_UNAVAILABLE);
   const vapid = await request<{ key: string | null; enabled: boolean }>('/api/push/vapid-public-key');
   if (!vapid.enabled || !vapid.key) throw new Error('推送服务未配置（VAPID key 不可用）。');
-  const registration = await navigator.serviceWorker.getRegistration();
-  if (!registration) throw new Error('Service Worker unavailable');
   const padding = '='.repeat((4 - (vapid.key.length % 4)) % 4);
   const base64 = (vapid.key + padding).replace(/-/g, '+').replace(/_/g, '/');
   const key = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -83,8 +107,10 @@ export async function subscribePush() {
 
 export async function unsubscribePush() {
   if (document.documentElement.dataset.catCafePwaRetirement !== 'enabled') throw new Error('PWA disabled');
-  const registration = await navigator.serviceWorker.getRegistration();
-  if (!registration) throw new Error('Service Worker unavailable');
+  const worker = pushWorker();
+  if (!worker) throw new Error(WORKER_UNAVAILABLE);
+  const registration = await getPushRegistration(worker);
+  if (!registration) throw new Error(WORKER_UNAVAILABLE);
   const subscription = await registration.pushManager.getSubscription();
   if (subscription) {
     if (!(await subscription.unsubscribe())) throw new Error('Push unsubscribe failed');

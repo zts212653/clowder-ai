@@ -725,14 +725,20 @@ function copyMessageProjection(item, changes) {
           row.pendingLabel ||
           (typeof tc === 'function' ? tc('threadRow.pending', row.pending) || tc('threadRow.meta.pending') : '') ||
           tr('等你决定', 'To decide');
+        /* 同名/空白标题的语境由侧栏 nav 投影一次标好；主题只读 row 字段，不再逐行扫描 sections。 */
+        const pendingTitle = typeof row.pendingTitle === 'string' ? row.pendingTitle : '';
+        const pendingRef = typeof row.pendingRef === 'string' ? row.pendingRef : '';
+        const visibleContext = [pendingRef && '#' + pendingRef, pendingTitle].filter(Boolean).join(' · ');
         segments.push(
           '<span class="cafe-err yn-trow-pending" role="button" tabindex="0"' +
             actAttrs('ynPendingJump', { id: row.id }) +
             ' data-tip="' +
-            h(tr('点击直接定位到会话内的待决定卡片', 'Jump directly to the pending decision card')) +
+            h(tr('点击直接定位到会话内的待决定卡片', 'Jump directly to the pending decision card') +
+              (visibleContext ? ' · ' + visibleContext : '')) +
             '">' +
             '<span class="dot" data-tone="warn"></span>' +
             h(pendingText) +
+            (visibleContext ? '<span class="yn-trow-pending-ctx">' + h(visibleContext) + '</span>' : '') +
             '<span class="yn-trow-pending-arrow">›</span></span>'
         );
       }

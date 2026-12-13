@@ -119,8 +119,8 @@ function syncChatOwners() {
   if (
     !S.nativeSetup &&
     !S.popOn.guide &&
-    onboarding.entry.autoEligible &&
-    ['not_started', 'pending'].includes(onboarding.entry.status)
+    onboarding.entry?.autoEligible &&
+    ['not_started', 'pending'].includes(onboarding.entry?.status)
   )
     S.popOn.nativeSetup = true;
 }
