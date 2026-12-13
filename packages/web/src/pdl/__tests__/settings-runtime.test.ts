@@ -949,7 +949,7 @@ it('projects the inherited member model and its source from the requested catalo
       accounts: [],
     })),
   };
-  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '' });
+  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '', isDefaultResponder: false });
   w.sessionStorage.setItem(
     'clowder:team-models',
     JSON.stringify({
@@ -1024,6 +1024,8 @@ it('projects the inherited member model and its source from the requested catalo
       via: 'app_server',
       accountName: '',
     });
+    expect(w.eval('VM.members().defaultCat')).toBe('');
+    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('未生效');
     expect(w.eval('VM.members().defaultCatOptions')).toEqual([{ id: 'codex', name: 'Codex', model: 'gpt-tool' }]);
     expect(w.eval('VM.members().preferences')).toEqual([]);
     const memberList = w.document.querySelector('[data-view="page.members"]').textContent;
@@ -3601,6 +3603,39 @@ it('clears a set optional secret field via pcfOp clear and saves null without ex
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('distinguishes an earlier installation from the current bundle without hiding or removing it', async () => {
+  const installed = {
+    pluginId: 'fixture.previous',
+    displayName: 'Previous plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'disabled',
+    installedVersion: '1.0.0',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  };
+  const bundled = { ...installed, pluginId: 'fixture.current', displayName: 'Current plugin', bundled: true };
+  const { dom, w, errors } = await boot([installed, bundled]);
+  try {
+    w.eval("S.lang = 'zh'; go('ext')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
+    const filter = page().querySelector<HTMLButtonElement>('[data-path="s.extCategory"][data-v="bundled"]')!;
+    expect(filter.textContent).toMatch(/^已内置\s*1$/);
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')?.closest('.lr')?.textContent).toContain(
+      '本版未预装',
+    );
+    filter.click();
+    await w.__settled();
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')).toBeNull();
+    expect(page().querySelector('[data-page="extItem-fixture.current"]')).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
     dom.window.close();
   }
 });

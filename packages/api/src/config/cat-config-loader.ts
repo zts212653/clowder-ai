@@ -947,10 +947,10 @@ let _runtimeDefaultCatId: CatId | null = null;
 
 /**
  * Get the default cat ID.
- * Priority: runtime override (F154) → breeds[0].defaultVariantId (F32-b R4).
+ * Priority: explicit default → template default → available lead → first available member.
  * Used as ultimate fallback in AgentRouter when no mentions/participants/preferredCats.
  */
-export function getDefaultCatId(): CatId {
+export function getDefaultCatId(canRoute?: (id: CatId) => boolean): CatId {
   const configured = _runtimeDefaultCatId ?? process.env.DEFAULT_CAT_ID?.trim();
   if (configured) return resolveCatSuccessor(configured) ?? createCatId('__none__');
   if (!_defaultCatId) {
@@ -960,7 +960,12 @@ export function getDefaultCatId(): CatId {
       _defaultCatId = createCatId(variant?.catId ?? firstBreed.catId);
     }
   }
-  return (_defaultCatId && resolveCatSuccessor(_defaultCatId)) || createCatId('__none__');
+  const preferred = _defaultCatId && resolveCatSuccessor(_defaultCatId);
+  if (preferred && (!canRoute || canRoute(preferred))) return preferred;
+  // A newly created team can omit the template breed. Keep roster order for ties.
+  const roster = getRoster();
+  const available = catRegistry.getAllIds().filter((id) => isCatAvailable(id) && (!canRoute || canRoute(id)));
+  return available.find((id) => roster[id]?.lead) ?? available[0] ?? createCatId('__none__');
 }
 
 /** F154 AC-A4: Set runtime default cat override. Owner-gated at the API layer. */

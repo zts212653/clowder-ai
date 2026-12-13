@@ -459,7 +459,10 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
             fastDisabledReason: runtime.capabilities?.serviceTiers?.includes('fast') && !supportsFast,
           }
         : undefined,
-      carrierOptions: carriers.length > 1 ? carriers.map((value) => ({ value, label: value })) : undefined,
+      carrierOptions:
+        (runtime.installed !== false || managed) && carriers.length > 1
+          ? carriers.map((value) => ({ value, label: value }))
+          : undefined,
       accountOptions: [
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),

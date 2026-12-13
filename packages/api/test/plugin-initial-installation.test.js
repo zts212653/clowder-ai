@@ -352,6 +352,37 @@ test('a configuration failure after admission retries setup without reinstalling
   assert.equal(f.activated.length, 2);
 });
 
+test('a withdrawn default retires only the initial instance and leaves an independent install intact', async () => {
+  for (const independent of [false, true]) {
+    const f = await fixture();
+    f.entries[0].catalogId = f.entries[0].pluginId;
+    const entry = { ...f.entries[0], distribution: 'bundled' };
+    f.options.bundledDefaults = [entry];
+    if (independent) {
+      await f.options.installer.install(entry.catalogId, {
+        version: entry.version,
+        packageDigest: entry.packageDigest,
+      });
+    }
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    const [original] = await f.inventory.read.instances.list(entry.pluginId);
+    const retired = [];
+    f.options.bundledDefaults = [{ ...f.entries[1], distribution: 'bundled' }];
+    f.options.withdrawnDefaults = new Map([[entry.pluginId, entry.version]]);
+    f.options.retireDefault = async (id, revision) => {
+      assert.equal(revision, original.lifecycleRevision);
+      retired.push(id);
+      await f.inventory.transaction((tx) =>
+        tx.instances.put({ ...original, lifecycleState: 'retired', retiredAt: 101 }),
+      );
+    };
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    assert.deepEqual(retired, independent ? [] : [original.pluginInstanceId]);
+    assert.deepEqual(f.errors, []);
+  }
+});
+
 test('bundled defaults activate before remote selection and downloads start', async () => {
   const f = await fixture();
   const online = await f.options.catalog.snapshot();

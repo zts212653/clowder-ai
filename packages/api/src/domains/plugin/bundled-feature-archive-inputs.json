@@ -2301,15 +2301,15 @@
     {
       "packageName": "@clowder-ai/quick-phrases",
       "pluginId": "official.quick-phrases",
-      "version": "0.1.1-alpha.1",
-      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.1.tgz",
-      "sha256": "e4309edf1b24a64d11a4a3849dacd95fc9464e9702f94190ebdf38f96c0293fa",
-      "sri": "sha512-er4+qPduu2dW85fxfNOsutV5kW3ykuaBNsJ23Ukaw6ah9NpboRa0O+yY5Ny9ktSryZV3rVLSXN5lzGXyPpBpQg==",
-      "contentSri": "sha512-a6m9NHC/nrYXvu4Jwsuwyg9O8DknPs74KY7hQI+h5XmZmLE++9w+G7ZS06B0KXef94VycBCw+B63MAfuP50QmQ==",
-      "size": 6492,
+      "version": "0.1.1-alpha.2",
+      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.2.tgz",
+      "sha256": "dafee75e5a764945b41d25d2e3d2e3497bddbbd7be637ebbce3178d2ccb96e8c",
+      "sri": "sha512-sQIGj+D/hLcboRuVr607BL0KqToRmLAdzogPboD1woGa3gPYWk8+l1WhG1hZhaKhCnvMXcog6RJ+qcacOg48rA==",
+      "contentSri": "sha512-023MU5i5tw59Wa69HrLVbBkPetOhzb0qwAivhd3lTaKwx/M+TjsWMocA6EWzxJV8lC+6XVxUMwC13+Z19vuIGA==",
+      "size": 6471,
       "manifest": {
         "pluginId": "official.quick-phrases",
-        "version": "0.1.1-alpha.1",
+        "version": "0.1.1-alpha.2",
         "contractVersion": "0.4.0-candidate.0",
         "name": "快捷用语",
         "description": {

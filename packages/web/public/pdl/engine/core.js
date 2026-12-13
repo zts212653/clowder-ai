@@ -1003,7 +1003,12 @@ document.addEventListener('submit', function (e) {
 function dialogSubmit() {
   const d = S.dialog;
   if (!d || !d.ok) return;
-  dlgSync(); d.error = ''; S.dialog = null;
+  dlgSync();
+  if ((d.fields || []).some((f) => f.req && f.arg && typeof f.value === 'string' && !f.value.trim())) {
+    dlgError(tc('common.required'));
+    return false;
+  }
+  d.error = ''; S.dialog = null;
   let result;
   try { result = d.on && d.on(); }
   catch (error) { S.dialog = d; dlgError(error.message || String(error)); return; }

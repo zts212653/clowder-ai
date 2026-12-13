@@ -54,6 +54,13 @@ it('hides a failed card thumbnail and puts a placeholder in its place', () => {
     expect(image.hidden).toBe(true);
     expect(image.getAttribute('data-img-fallback')).toBe('broken');
     expect(wrap.querySelector('.img-fallback')).not.toBeNull();
+    image.src = 'blob:recovered-icon';
+    image.dispatchEvent(new Event('load'));
+    expect(image.hidden).toBe(false);
+    expect(image.style.display).toBe('');
+    expect(image.hasAttribute('data-img-fallback')).toBe(false);
+    expect(image.hasAttribute('aria-hidden')).toBe(false);
+    expect(wrap.querySelector('.img-fallback')).toBeNull();
   } finally {
     wrap.remove();
   }

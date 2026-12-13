@@ -151,7 +151,7 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
 });
 
-test('official cold start and failed catalog refresh classify the platform bundles after taxonomy returns 404', async () => {
+test('official cold start and failed catalog refresh classify all platform bundles after taxonomy returns 404', async () => {
   const catalog = createHostOfficialPluginCatalog(
     async () => {
       throw new Error('Offline catalog');
@@ -164,12 +164,9 @@ test('official cold start and failed catalog refresh classify the platform bundl
   const cold = catalog.localSnapshot();
   assert.equal(cold.status, 'bootstrap');
   const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
-  if (process.platform === 'win32' && process.arch === 'x64') {
-    assert.equal(bundled.length, 15);
-  } else {
-    assert.equal(bundled.length, 8);
-  }
-  assert.ok(!bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'));
+  const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  assert.equal(bundled.length, windowsX64 ? 15 : 8);
+  assert.equal(bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'), false);
   assert.deepEqual(
     bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId),
     [],

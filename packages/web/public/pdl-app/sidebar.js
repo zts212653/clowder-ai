@@ -314,7 +314,7 @@ function bindSidebar() {
       Array.from(projects.keys(), function (path) {
         const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
         const name =
-          names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+          names.get(path) || (path === 'default' ? tc('chat.projectEmpty.true') : parts.at(-1) || path);
         return [path, name];
       }),
     );
@@ -404,10 +404,11 @@ function bindSidebar() {
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
-    if (data.readState === 'empty') return { readEmpty: true, sections: [] };
+    const workspace = data.defaultWorkspace;
+    if (data.readState === 'empty') return { readEmpty: true, sections: [], workspace };
     const stale = data.readState === 'stale',
       readNotice = stale ? tc('sidebarHistory.stale') : '',
-      model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
+      model = Object.assign({}, baseNav(), { workspace, group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),

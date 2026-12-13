@@ -385,6 +385,20 @@ test('parseShimFile extracts script path from %dp0 shim', () => {
   }
 });
 
+test('parseShimFile keeps a batch launcher’s literal script argument ahead of the runtime executable', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli-launch-script-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const file = join(bin, 'launch.cmd');
+  const script = join(bin, 'run.mjs');
+  writeFileSync(script, '');
+  writeFileSync(join(bin, 'runtime.exe'), '');
+  writeFileSync(file, '@echo off\r\nset "APP=run.mjs"\r\n"%~dp0runtime.exe" "%~dp0%app%" %*\r\n');
+  assert.equal(parseShimFile(file), script);
+  mkdirSync(join(bin, 'app'));
+  writeFileSync(file, 'set ROOT=%~dp0app\r\n"%~dp0runtime.exe" %*\r\n');
+  assert.equal(parseShimFile(file), join(bin, 'runtime.exe'));
+});
+
 test('parseShimFile extracts script path from %~dp0 shim', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'cli-spawn-win-parse-tilde-'));
   mkdirSync(join(tempRoot, 'node_modules', 'pkg'), { recursive: true });

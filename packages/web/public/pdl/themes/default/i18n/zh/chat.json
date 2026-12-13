@@ -138,7 +138,7 @@
       },
       "tags": {
         "search": "搜索标签",
-        "unclassifiedCount": "未分类 ({0})",
+        "unclassifiedCount": "未加标签 ({0})",
         "manageTags": "管理标签…"
       },
       "moreActions": "对话栏更多操作",
@@ -356,8 +356,10 @@
     "contextSection": {
       "FILE": "工作区文件"
     },
+    "defaultWorkspace": "默认工作区 · {0}",
+    "workspaceLocation": "默认工作区 · {0}\n{1}",
     "projectEmpty": {
-      "true": "大厅（无项目）"
+      "true": "大厅（未绑定项目）"
     },
     "projectPath": {
       "": "无项目"
@@ -367,7 +369,7 @@
       "loading": "待确认",
       "confirmation": "需确认",
       "error": "读取失败",
-      "empty": "未分配"
+      "empty": "未分配，请选择回复成员"
     },
     "routeReason": {
       "auto": "自动：{0} {1}",

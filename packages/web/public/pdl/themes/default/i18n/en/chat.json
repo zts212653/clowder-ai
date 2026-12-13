@@ -230,8 +230,10 @@
     "deliveryState": {
       "failed": "Failed"
     },
+    "defaultWorkspace": "Default workspace · {0}",
+    "workspaceLocation": "Default workspace · {0}\n{1}",
     "projectEmpty": {
-      "true": "Lobby (no project)"
+      "true": "Lobby (no linked project)"
     },
     "projectPath": {
       "": "No project"
@@ -394,7 +396,7 @@
       "loading": "Pending",
       "confirmation": "Confirm",
       "error": "Read failed",
-      "empty": "Unassigned"
+      "empty": "Choose a recipient"
     },
     "projectGit": {
       "true": "Git not initialized",

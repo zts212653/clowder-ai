@@ -20,6 +20,7 @@ import { tarArchive } from '../../../scripts/bundled-plugin-artifacts.mjs';
 
 const REENABLE_BUDGET_MS = 5_000;
 
+// A locally installed portal still contributes both an MCP server and a skill.
 function rsiArchive() {
   const version = '0.1.0-alpha.0';
   const contributions = [
@@ -44,7 +45,7 @@ function rsiArchive() {
   };
   const files = {
     'package.json': JSON.stringify({ name: '@clowder-ai/rsi-lab-portal', version, type: 'module' }),
-    'manifest.json': JSON.stringify(manifest),
+    'plugin.yaml': JSON.stringify(manifest),
     'dist/index.js': 'export default { create: () => ({ start: async () => ({ actions: {}, async stop() {} }) }) };',
     'dist/mcp.js': 'export {};',
     'skills/rsi-lab-portal/SKILL.md': '---\nname: rsi-lab-portal\ndescription: RSI Lab fixture\n---\n# RSI Lab\n',
@@ -55,7 +56,7 @@ function rsiArchive() {
 }
 
 test(
-  'disable -> re-enable of an optional RSI Lab archive converges under the 5s budget',
+  'disable -> re-enable of a locally installed optional RSI Lab archive converges under the 5s budget',
   { timeout: 180_000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'rsi-reenable-budget-'));
@@ -64,7 +65,7 @@ test(
       await mkdir(packagesRoot, { recursive: true });
       const store = new MemoryPluginInventoryStore();
       const inventory = new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_rsi_reenable' });
-      const archivePath = join(root, 'rsi.tgz');
+      const archivePath = join(root, 'portal.tgz');
       await writeFile(archivePath, rsiArchive());
       const installed = await new LocalPluginPackageAdmission({ inventory, packagesRoot }).install({
         kind: 'local-archive',
@@ -119,6 +120,7 @@ test(
         { projectRoot, resourcesRoot: resources.resourcesRoot },
         'official.rsi-lab-portal',
       );
+      assert.ok((await stat(resourceRoot)).isDirectory(), 'enable must materialize the declared resources');
       const skill = join(
         resourceRoot,
         packageDirectoryName(installed.packageDigest),

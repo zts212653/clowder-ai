@@ -955,6 +955,18 @@ function ChatBinding({
   ]);
   const project = useRef<ProjectBindings>();
   const [newProjectId, setNewProjectId] = useState<string>();
+  const [defaultWorkspace, setDefaultWorkspace] = useState<ChatData['defaultWorkspace']>();
+  useEffect(() => {
+    setDefaultWorkspace(undefined);
+    if (!session.ownerUserId) return;
+    const controller = new AbortController();
+    void request<NonNullable<ChatData['defaultWorkspace']>>('/api/projects/cwd', { signal: controller.signal })
+      .then((workspace) => {
+        if (!controller.signal.aborted && workspace.path) setDefaultWorkspace(workspace);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [session.ownerUserId]);
   const prospectivePreview = useRef<RoutingPreviewState>({ status: 'idle', targetCats: [], reason: null });
   const routingPreview = useRef<RoutingPreviewState>({ status: 'idle', targetCats: [], reason: null });
   const recoveryData = useMemo(
@@ -983,6 +995,7 @@ function ChatBinding({
     () => ({
       threadId,
       newProjectId,
+      defaultWorkspace,
       // A new conversation's routing comes from its admission binding, which reports after this render.
       get routingPreview() {
         return threadId === 'default' ? prospectivePreview.current : routingPreview.current;
@@ -1034,6 +1047,7 @@ function ChatBinding({
     [
       threadId,
       newProjectId,
+      defaultWorkspace,
       store.threads,
       store.threadsLoading,
       viewportMessages,
@@ -1456,6 +1470,7 @@ function ChatBinding({
           body: JSON.stringify({ catId: args.id }),
         });
         await refreshCatsNow();
+        window.dispatchEvent(new Event('default-responder-changed'));
         return;
       case 'memberSave': {
         const baseline = args.id ? current.current.cats.find((cat) => cat.id === args.id) : null;
@@ -2449,6 +2464,7 @@ function ChatBinding({
       executions: current.current.executions,
       projectPins: [...(current.current.projectPins ?? [])],
       projectNames: [...(current.current.projectNames ?? [])],
+      defaultWorkspace: current.current.defaultWorkspace,
       timeZone: current.current.me.timeZone,
     };
   };

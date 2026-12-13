@@ -49,7 +49,15 @@ function imgFallbackShow(img) {
   const thumb = img.classList.contains('chip-thumb') || !!img.closest('.lr-lead');
   const box = document.createElement('span');
   box.innerHTML = imgFallback(img.getAttribute('alt') || '', thumb ? 'thumb' : 'cover');
-  if (img.parentNode) img.parentNode.insertBefore(box.firstElementChild, img);
+  const fallback = box.firstElementChild;
+  if (img.parentNode) img.parentNode.insertBefore(fallback, img);
+  img.addEventListener('load', function () {
+    fallback.remove();
+    delete img.dataset.imgFallback;
+    img.removeAttribute('aria-hidden');
+    img.hidden = false;
+    img.style.removeProperty('display');
+  }, { once: true });
 }
 document.addEventListener('error', function (e) {
   const img = e.target;

@@ -278,6 +278,7 @@ function bindMembers() {
         return !c.roster || c.roster.available;
       },
       on = all.filter(enabled),
+      defaultCat = on.find((c) => c.isDefaultResponder)?.id || '',
       carrier = function (c) {
         return c.identityProtection && c.identityProtection.kind === 'builtin-cloud'
           ? 'cloud'
@@ -329,11 +330,8 @@ function bindMembers() {
           stale: p.reviewAfter != null && p.reviewAfter <= Date.now(),
         };
       }),
-      defaultCat: (
-        all.find(function (c) {
-          return c.isDefaultResponder;
-        }) || {}
-      ).id,
+      defaultCat,
+      defaultHint: defaultCat ? '' : tc('members.defaultMissing'),
       counts: { all: all.length, on: on.length, off: all.length - on.length },
       filter: S.memberFilter,
       owner: { name: source.owner.name, tags: source.owner.mentionPatterns },
@@ -393,6 +391,7 @@ function bindMembers() {
     render(true);
   };
   CHANGES.umDefault = async function (e) {
+    if (!e.target.value) return;
     try {
       await act('memberDefault', { id: e.target.value });
       render(true);
@@ -2641,6 +2640,11 @@ function bindMembers() {
           : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      const carrierOptions = caps?.carrierOptions?.length > 1 ? options(caps.carrierOptions) : null;
+      const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier &&
+        (p.runtime?.installed !== false || form.configurationSource === 'managed_account')
+        ? tc('nativeSetup.currentCarrier', form.carrier)
+        : '';
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
@@ -2685,7 +2689,8 @@ function bindMembers() {
         serviceTier: p.serviceTier || '',
         hasExtras: !!(
           speed ||
-          caps?.carrierOptions?.length ||
+          carrierOptions ||
+          currentCarrier ||
           accountOptions ||
           caps?.modelRequired ||
           effortHint ||
@@ -2694,7 +2699,8 @@ function bindMembers() {
         ),
         carrier: form.carrier,
         carrierDisabled: locked || !p.runtime?.selectable,
-        carrierOptions: caps?.carrierOptions?.length ? options(caps.carrierOptions) : null,
+        carrierOptions,
+        currentCarrier,
         identityConflict: p.identityConflict,
         aliasConflict: !existingId && conflicts.has(p.id),
         identityFields: ['nickname', 'mentionPatterns', 'roleDescription', 'personality'].map((key) => ({

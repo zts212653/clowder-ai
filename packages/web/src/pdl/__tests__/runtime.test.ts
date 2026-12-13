@@ -2840,6 +2840,61 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the default workspace in a new conversation and the sidebar without binding it as a selected project', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threadId = 'default';
+      data.defaultWorkspace = { path: '/workspace/example', name: 'example' };
+    });
+    try {
+      expect(w.eval('VM.chatComposer().proj')).toMatchObject({ name: 'example', path: '/workspace/example', isDefault: true });
+      expect(w.eval('VM.navThreads().workspace.path')).toBe('/workspace/example');
+      expect(w.document.body.textContent).toContain('默认工作区 · example');
+      expect(w.document.body.textContent).toContain('/workspace/example');
+      w.eval("CS.pop={kind:'projPick'};render(true)");
+      expect(w.eval('VM.chatPop().noHomeProject')).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('keeps a declared required dialog argument open until it contains text', async () => {
+    const { dom, w } = await boot();
+    try {
+      const submit = vi.fn();
+      w.eval("dialog({ title: 'Add', ok: 'Save', fields: [{ id: 'entry', arg: 'text', req: true }] })");
+      w.eval('S.dialog').on = submit;
+      const field = w.document.getElementById('entry');
+      field.value = '   ';
+      await w.eval('dialogSubmit()');
+      expect(submit).not.toHaveBeenCalled();
+      expect(w.eval('S.dialog.error')).toBeTruthy();
+      w.document.getElementById('entry').value = 'sample';
+      await w.eval('dialogSubmit()');
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('copies the sidebar conversation ID from the chosen row without switching conversations', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threads = [...data.threads, { ...data.threads[0], id: 'other-thread', title: 'Other thread' }];
+    });
+    try {
+      const writeText = vi.fn();
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } });
+      for (const id of ['other-thread', 'pdl-test']) {
+        declaredMenu(w, 'copy', '[data-tid="' + id + '"] ');
+        const copy = w.document.querySelector('#menu [data-act="copy"]');
+        expect(copy.textContent).toContain('复制会话 ID');
+        copy.click();
+        await w.__settled();
+        expect(writeText).toHaveBeenLastCalledWith(id);
+        expect(w.eval('chatPort.threadId')).toBe('pdl-test');
+      }
+    } finally {
+      dom.window.close();
+    }
+  });
   it('the message toolbar quote names the message it quotes', async () => {
     const { dom, w, action } = await boot();
     try {
@@ -9763,6 +9818,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
     const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
+    expect(role?.textContent).not.toContain('当前接入载体');
     for (const expanded of [true, false, true]) {
       carrier().click();
       expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
@@ -9883,7 +9939,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     creationRequestKey: 'request-' + id,
     roleLabel: 'Architect',
     supplemental: false,
-    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id },
+    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id, carrier: id === 'first' ? 'app_server' : 'cli' },
     runtime: { id, installed: true, selectable: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
   }));
   let reject = true;
@@ -9928,6 +9984,10 @@ it('creates only pending selected native partners and retains adjusted preferenc
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
+    const carriers = w.document.querySelectorAll('[data-note="native-role-extras"]');
+    expect(carriers[0].textContent).toContain('当前接入载体 · app_server');
+    expect(carriers[1].textContent).toContain('当前接入载体 · cli');
+    expect(w.document.querySelector('button[data-for="native-second-carrier"]')).toBeNull();
     w.eval("A.nativeAdjust({id:'second'})");
     const model = w.document.getElementById('native-second-model');
     model.value = 'chosen-model';
