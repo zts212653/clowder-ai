@@ -541,6 +541,44 @@ it('intersects transports of a single library ref with the live probe without dr
   expect(settings.runtimes.find(({ id }) => id === ref)?.memberCarriers).toEqual(['cli']);
 });
 
+it.each([
+  'missing',
+  'single',
+  'empty',
+])('keeps saved bindings but does not promote unverified Windows carriers (%s)', async (scan) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:local.client/run';
+  const client = { ref, name: 'Local', protocolVersion: 2, clientId: 'openai', available: true };
+  const sibling = { ...client, ref: 'plugin:local.client/service', carriers: ['app_server'] };
+  const manual = { ref: 'plugin:independent/profile', name: 'Manual', protocolVersion: 1, available: true };
+  const loaded = { ...client, carriers: scan === 'single' ? ['cli'] : ['cli', 'app_server'] };
+  const candidate = {
+    id: ref,
+    label: client.name,
+    clientId: client.clientId,
+    installed: scan !== 'missing',
+    models: [],
+    memberCarriers: loaded.carriers,
+    readiness: { status: scan === 'missing' ? 'not_installed' : 'configured', checkedAt: 100 },
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: scan === 'empty' ? [] : [candidate] });
+    if (path === '/api/agent-access/v1/clients') return Response.json({ windowsPluginOnlyRouting: true, clients: [] });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: scan === 'single' ? [loaded, sibling] : [loaded] }, { clients: [manual] }],
+      });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  const saved = settings.clients.find((row) => row.id === client.clientId);
+  expect(saved?.historicalOnly).toBe(scan !== 'single');
+  expect(saved?.carriers.map(([mode]) => mode)).toEqual(scan === 'single' ? ['cli'] : []);
+  expect(settings.libraries[0]?.clients[0]?.ref).toBe(ref);
+  expect(settings.runtimes.some((runtime) => runtime.id === manual.ref)).toBe(true);
+});
+
 it('does not promote a timed out sibling of a discovered client from the static library', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const cli = 'plugin:local.multiple/cli';

@@ -197,11 +197,12 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   );
   // The library authorizes adapter references. A live probe can narrow each
   // declaration, including a single adapter that implements multiple modes.
+  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
   const discovered = discovery?.candidates ?? [];
   const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
   const probedCarriers = new Map<string, readonly CatCarrier[]>();
   for (const candidate of discovered) {
-    if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
+    if (!candidate.installed) excluded.add(candidate.id);
     const live = detectedCarriers(candidate);
     const refs = candidate.carrierRefs;
     if (refs) {
@@ -215,7 +216,12 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     clients: library.clients.flatMap((client) => {
       if (!discovery || excluded.has(client.ref)) return [];
       const live = probedCarriers.get(client.ref);
-      if (!live) return [client];
+      // Only v2 adapters participate in discovery. Manual profiles retain their own configuration.
+      if (!live) {
+        if (windowsPluginOnlyRouting && client.protocolVersion === 2 && !discovered.some((row) => row.id === client.ref))
+          return [];
+        return [client];
+      }
       const carriers = client.carriers?.filter((mode) => live.includes(mode)) ?? live;
       return carriers.length ? [{ ...client, carriers }] : [];
     }),
@@ -237,7 +243,6 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       label,
     ]),
   );
-  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
   const declared = runtimes.filter((runtime) => runtime.id.startsWith('plugin:'));
   const saved = cats.map((cat) => initialState(cat));
   const clients = new Set([

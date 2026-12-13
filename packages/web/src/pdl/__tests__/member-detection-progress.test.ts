@@ -166,7 +166,12 @@ it.each([
 ])('refreshes only the changed catalog when %s narrows on reopen', async (field) => {
   const { A, S, detection, view, models } = firstRun();
   const setCarriers = (carriers: string[]) =>
-    Object.assign(detection.detectedRuntimes[0], { [field]: field === 'capabilities' ? { carriers } : carriers });
+    Object.assign(detection.detectedRuntimes[0], {
+      capabilities: { carriers: ['cli', 'app_server'] },
+      supportedCarriers: ['cli', 'app_server'],
+      memberCarriers: ['cli', 'app_server'],
+      [field]: field === 'capabilities' ? { carriers } : carriers,
+    });
   setCarriers(['cli', 'app_server']);
   models.mockResolvedValueOnce(dualCatalog);
   await A.nativeDetect({ refresh: false });

@@ -2288,13 +2288,14 @@ function bindMembers() {
   function nativeModelCacheKey(runtime, form, changes) {
     const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
     const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
-    const carriers = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
     return JSON.stringify([
       runtime.id,
       carrier,
       account,
       form.defaultModel,
-      carriers,
+      runtime.capabilities?.carriers,
+      runtime.supportedCarriers,
+      runtime.memberCarriers,
       runtime.carrierRefs,
       runtime.selectable,
     ]);
