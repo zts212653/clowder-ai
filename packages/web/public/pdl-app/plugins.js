@@ -1663,6 +1663,9 @@ function bindPluginRequests() {
   const CHANNEL = 'clowder-plugin-ui/v1',
     nonces = {},
     guards = {},
+    // A ready marks a fresh document in this frame's browsing context. Replies captured by an older document must not
+    // be posted to the new one: WindowProxy survives navigation, so the old event.source now targets the new page.
+    frameEpochs = new WeakMap(),
     frameThemes = new WeakMap();
   const PLUGIN_THEME_TOKENS = [
     '--bg-page',
@@ -1988,13 +1991,15 @@ function bindPluginRequests() {
     )
       return;
     if (m.type === 'ready') {
+      frameEpochs.set(el, (frameEpochs.get(el) || 0) + 1);
       frameThemes.delete(el);
       sendTheme(el, m.nonce, origin);
       takeFocusHandoff(pk, node, el);
       return;
     }
+    const epoch = frameEpochs.get(el) || 0;
     const reply = function (r) {
-      if (!el.isConnected || !plugOn(pk)) return;
+      if (!el.isConnected || !plugOn(pk) || (frameEpochs.get(el) || 0) !== epoch) return;
       event.source.postMessage(
         Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r),
         origin === 'null' ? '*' : origin,

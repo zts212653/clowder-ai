@@ -1442,7 +1442,12 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
                 turn.catId === catId
               ) {
                 // The original child can win its terminal write while the Stop is in flight.
-                if (turn.status !== 'running') return { cancelled: false };
+                // A terminal turn whose provider teardown is unconfirmed is not settled: its
+                // exact provider may still occupy this thread/role, so the Stop stays pending.
+                if (turn.status !== 'running')
+                  return hasUnconfirmedProviderTeardown(turn)
+                    ? { cancelled: false, cancellationRequested: true }
+                    : { cancelled: false };
                 child = turn;
                 // Record the request before handing it to the provider: teardown can outlive this Host.
                 if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };

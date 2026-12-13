@@ -88,7 +88,7 @@ function createHarness() {
     ENGINE_PARTS: { framePost: () => false },
     PLATFORM: {
       uuid: () => 'nonce-' + Math.random().toString(16).slice(2),
-      clipboard() {},
+      clipboard: vi.fn(),
       download() {},
     },
     onStart() {},
@@ -122,6 +122,7 @@ function createHarness() {
   runInContext('bindPluginRequests()', context);
   const frameMessage = runInContext('A.pluginFrameMessage', context) as FrameMessage;
   const pluginAction = runInContext('A.plugin', context) as PluginAction;
+  const clipboard = (ctx.PLATFORM as { clipboard: ReturnType<typeof vi.fn> }).clipboard;
 
   function mount(node: string, options: MountOptions = {}) {
     const plugin = 'test-thread';
@@ -181,6 +182,7 @@ function createHarness() {
   return {
     action,
     api,
+    clipboard,
     frameMessage,
     location,
     mount,
@@ -665,4 +667,35 @@ it('retires the handoff when another card is clicked', async () => {
   harness.send({ type: 'ready' }, mounted);
 
   expect(focus).not.toHaveBeenCalled();
+});
+
+it('never hands a stale clipboard receipt to a reloaded frame that reused the request id', async () => {
+  const mounted = harness.mount('test.thread.clipboard', { bridge: {} });
+  harness.send({ type: 'ready' }, mounted);
+
+  const stale = Promise.withResolvers<undefined>();
+  const live = Promise.withResolvers<undefined>();
+  harness.clipboard.mockReturnValueOnce(stale.promise).mockReturnValueOnce(live.promise);
+
+  const staleReply = harness.send(
+    { type: 'clipboard.text', value: 'https://host.test/thread/old', requestId: 1 },
+    mounted,
+  );
+  await vi.waitFor(() => expect(harness.clipboard).toHaveBeenCalledTimes(1));
+
+  // The frame document reloads and reuses request id 1 for its next copy before the old write settles.
+  harness.send({ type: 'ready' }, mounted);
+  const liveReply = harness.send(
+    { type: 'clipboard.text', value: 'https://host.test/thread/new', requestId: 1 },
+    mounted,
+  );
+  await vi.waitFor(() => expect(harness.clipboard).toHaveBeenCalledTimes(2));
+
+  live.resolve(undefined);
+  await vi.waitFor(() =>
+    expect(liveReply).toHaveBeenCalledWith(expect.objectContaining({ result: true, requestId: 1 }), '*'),
+  );
+  stale.resolve(undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(staleReply).not.toHaveBeenCalled();
 });
