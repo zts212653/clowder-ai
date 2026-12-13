@@ -5,7 +5,9 @@ import { expect, it, vi } from 'vitest';
 
 it('keeps measured DSH handles stable across chat patches and follows keyboard and workspace resizing', () => {
   const source = readFileSync('public/pdl/themes/dsh-system/components/dsh-system/conversation-width.js', 'utf8');
-  const blocks = { chatpage: (_block: { key: string }) => '<div class="chat" data-ocontainer="main.chat"></div>' };
+  const blocks = {
+    chatpage: (block: { key: string }) => `<div class="chat" data-ocontainer="${block.key}"></div>`,
+  };
   const store = { get: () => null, set: vi.fn() };
   const root = document.createElement('div');
   let width = 1200;
