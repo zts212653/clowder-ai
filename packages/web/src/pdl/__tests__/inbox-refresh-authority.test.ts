@@ -86,7 +86,7 @@ function inbox() {
   });
   console.read('heldNeeded = __heldNeeded');
   runInContext(readFileSync('public/pdl-app/inbox.js', 'utf8'), console.context);
-  console.read('bindInbox()');
+  console.read('A.cardDecide = A.entityResolve = chatAction; bindInbox()');
   return {
     ...console,
     post,
@@ -166,6 +166,48 @@ it('does not start a deferred read after the inbox is no longer needed', async (
   await app.demand('sidebar');
   app.sidebar('');
   expect(app.get).not.toHaveBeenCalled();
+});
+
+it.each([
+  "A.cardDecide({mid:'proposal-mid',v:'ok'})",
+  "A.cardDecide({mid:'proposal-mid',v:'no'})",
+  "A.entityResolve({mid:'proposal-mid',action:'rename'})",
+])('rereads pending cards and the badge without waiting for a socket update after %s', async (decision) => {
+  const app = inbox();
+  app.read("S.thread = 'source'");
+  await app.demand('inbox');
+  await vi.waitFor(() => expect(app.read("inboxPendingCount('source')")).toBe(1));
+  const original = app.get.getMockImplementation()!;
+  const page = app.page();
+  app.get.mockImplementation(async (path, params) =>
+    path.endsWith('/decisions') && params?.mentionPeriod !== 'handled'
+      ? { ...page, items: [page.items[0]], attentionCount: 1 }
+      : original(path, params),
+  );
+
+  await app.read(decision);
+  expect(app.read("inboxPendingCount('source')")).toBe(0);
+  expect(app.read('BADGES.inbox()')).toBe(1);
+  expect(app.vm().main.decide).toHaveLength(0);
+});
+
+it('keeps pending decisions until a successful write and an authoritative read', async () => {
+  const app = inbox();
+  app.read("S.thread = 'source'");
+  await app.demand('inbox');
+  await vi.waitFor(() => expect(app.read("inboxPendingCount('source')")).toBe(1));
+  app.get.mockClear();
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'edit'})");
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'editCancel'})");
+  await app.read("A.cardDecide({mid:'other-mid',v:'ok'})");
+  app.action.mockResolvedValueOnce(false);
+  expect(await app.read("A.cardDecide({mid:'proposal-mid',v:'ok'})")).toBe(false);
+  expect(app.get).not.toHaveBeenCalled();
+  app.set({ fail: true });
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'no'})");
+  expect(app.vm()).toMatchObject({ displayOnly: true });
+  expect(app.read("inboxPendingCount('source')")).toBe(1);
+  expect(app.read('BADGES.inbox()')).toBe(2);
 });
 
 it('targets only the chosen proposal when two decisions point to one message', async () => {

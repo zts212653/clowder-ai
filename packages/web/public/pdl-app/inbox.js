@@ -294,6 +294,24 @@ function bindInbox() {
     return d.k === 'ib-approvals' ? load() : refreshed(d, el);
   };
 
+  // A card can commit without a socket notification. Only the owner read can retire a pending item.
+  ['cardDecide', 'entityResolve'].forEach(function (name) {
+    const decide = A[name];
+    A[name] = async function (d) {
+      const thread = S.thread;
+      const result = await decide(d);
+      if (
+        result !== false &&
+        (name === 'entityResolve' || d.v === 'ok' || d.v === 'no') &&
+        heldNeeded.has('inbox') &&
+        inboxPendingItems(thread).some((item) => item.ref?.messageId === d.mid)
+      ) {
+        await load();
+      }
+      return result;
+    };
+  });
+
   ENT.ibAt = {
     get: mention,
     undo: ['remove'],
