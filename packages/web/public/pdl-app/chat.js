@@ -647,15 +647,20 @@ function sidebarThreadRouteChanged(event) {
 window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
 /* The engine scripts may already be in the document (server-rendered tags), so React can publish
-   data before start() registers the port. Once registered, keep incoming data (including the
-   plugin inventory) current during boot, but wait for the layout tree before navigating or rendering. */
+   data during start(). Until the boot phase can draw, only remember that the live port changed:
+   start() and the boot flush read it once instead of diffing every intermediate snapshot. */
 let CHAT_STARTED = false;
+let bootDataPending = false;
 function chatUpdate(port) {
   if (!chatPort) return;
   let streamOnly = false;
   if (port) {
     chatPort = port;
     CS = pdlTrack(port.state, 'CS');
+    if (!CHAT_STARTED) {
+      bootDataPending = true;
+      return;
+    }
     const previousMessages = chatMessageIndex;
     const sidebar = receiveSidebar(port.sidebarData),
       changed = receiveChatData(port.data),
@@ -705,6 +710,12 @@ function chatUpdate(port) {
   }
   chatDataRender(streamOnly);
 }
+function flushBootData() {
+  if (!bootDataPending) return;
+  bootDataPending = false;
+  receiveSidebar(chatPort.sidebarData);
+  receiveChatData(chatPort.data);
+}
 window.clowderChat = {
   get messageJumpPending() {
     return JUMP_WAIT !== null || !!CS?.pendingMid;
@@ -749,6 +760,7 @@ window.clowderChat = {
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);
     receiveChatData(port.data);
+    bootDataPending = false;
     // A thread can open with an empty shell. Defer the first history batch even if it arrives after navigation.
     let paintedHistoryThread;
     ENGINE_PARTS.deferUnitsFill = function (id) {
@@ -1969,6 +1981,7 @@ window.clowderChat = {
     bindPlacement();
     onStart('pdl', pdlNodeSlots);
     onStart('boot', async function () {
+      flushBootData();
       settleHold(chatPort.exportReady);
       S.exportMids = chatPort.exportMids;
       applyThemeVals();

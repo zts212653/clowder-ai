@@ -62,7 +62,8 @@ function bindPluginSpaces() {
   }
 
   let viewingCatalog = false,
-    catalogLoaded = false;
+    catalogLoaded = false,
+    catalogRepaintPending = false;
   onRender(function () {
     const needsCatalog = ['ext', 'extItem', 'market', 'marketItem'].includes(S.route);
     if (needsCatalog && !viewingCatalog) {
@@ -366,6 +367,10 @@ function bindPluginSpaces() {
     failed.forEach(retryIndex);
     redrawIndexRetries();
   };
+  // Explicit retry for the online directory while the local rows stay on screen.
+  A.pluginsCatalogRetry = function () {
+    return discoverCatalog(true);
+  };
   VM.pluginEntriesLoad = function () {
     if (chatPort.exportMids !== undefined) return '';
     if (load) return load;
@@ -460,12 +465,26 @@ function bindPluginSpaces() {
     loaded = true;
     load = '';
     readIndexes();
-    if (started && (register() || changed)) void chatDataRender();
+    if (started ? register() || changed : changed) {
+      // Before the PDL phase the rows are already in state; paint them once the phase starts instead of dropping it.
+      if (started) void chatDataRender();
+      else catalogRepaintPending = true;
+    }
   }
   // One online discovery pass at a time. It waits for a local inventory pass to settle (the settings binding keeps
   // only the newest read), is never held by the page's settle signal, and a later invalidation does not queue
   // another serial pass: the next explicit catalog entry retries.
   let catalogDiscovery;
+  // True after a discovery pass that did not complete online: the rows on screen are local/last-known. The page
+  // keeps them usable and says why the online directory is missing instead of implying a complete catalog.
+  let catalogStale = false;
+  // The open catalog shows the stale notice, so a state-only change must repaint even when every row is unchanged.
+  // A closed catalog repaints from the same state on its next entry.
+  function repaintCatalogState() {
+    if (!viewingCatalog) return;
+    if (started) void chatDataRender();
+    else catalogRepaintPending = true;
+  }
   function discoverCatalog(force) {
     if (chatPort.exportMids !== undefined || (catalogLoaded && !force)) return catalogDiscovery;
     if (catalogDiscovery) return catalogDiscovery;
@@ -478,13 +497,20 @@ function bindPluginSpaces() {
       try {
         current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'false' });
       } catch {
-        return; // Offline or slow: keep the local rows; the next catalog entry retries discovery.
+        // Offline or slow: keep the local rows, mark the catalog stale so the page explains what is missing, and
+        // retry on demand (or on the next catalog entry).
+        if (loaded) catalogStale = true;
+        if (started) void chatDataRender();
+        return;
       }
       if (current === false) return;
       // Only a complete online success marks the catalog loaded. The Host serves a local projection while discovery
       // is over budget, and it reports that as loading/degraded, so the next catalog entry retries discovery.
       catalogLoaded = placementData()?.plugins?.catalog?.status === 'fresh';
+      const stale = catalogStale;
+      catalogStale = !catalogLoaded;
       applyInventory(normalizePluginRows(current) ?? pluginRows(), undefined);
+      if (catalogStale !== stale) repaintCatalogState();
     })()
       .catch(function () {})
       .finally(function () {
@@ -544,7 +570,10 @@ function bindPluginSpaces() {
   }
   onStart('pdl', function () {
     started = true;
-    register();
+    if (register() || catalogRepaintPending) {
+      catalogRepaintPending = false;
+      void chatDataRender();
+    }
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
   ENGINE_PARTS.pluginRender = chatDataRender;
@@ -679,6 +708,7 @@ function bindPluginSpaces() {
     ];
     return {
       load: load,
+      catalogStale: catalogStale,
       scope: scope,
       category,
       setup,

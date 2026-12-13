@@ -43,7 +43,7 @@ const available: Row = {
   actions: { install: true, setEnabled: false, uninstall: false, blockingReasons: [] },
 };
 
-function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budget'> = async () => 'rows') {
+function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budget' | 'empty'> = async () => 'rows') {
   const owner = {
     plugins: {
       plugins: [] as Row[],
@@ -58,6 +58,7 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
   const events = new Map<string, Array<() => void>>();
   const renders: Array<() => void> = [];
   const reads: string[] = [];
+  let repaints = 0;
   const holds: Promise<unknown>[] = [];
   const actions: Record<string, (...args: unknown[]) => unknown> = {};
   const vm: Record<string, () => unknown> = {};
@@ -101,7 +102,8 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
           throw new Error('offline');
         }
         owner.plugins = {
-          plugins: outcome === 'budget' ? [{ ...installed }] : [{ ...installed }, { ...available }],
+          plugins:
+            outcome === 'budget' || outcome === 'empty' ? [{ ...installed }] : [{ ...installed }, { ...available }],
           catalog:
             outcome === 'budget'
               ? { status: 'loading', refreshedAt: null, message: 'Online plugin discovery is still running' }
@@ -128,7 +130,9 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
       holds.push(promise);
       return promise;
     },
-    chatDataRender: async () => {},
+    chatDataRender: async () => {
+      repaints += 1;
+    },
     render: () => {},
     navStale: () => {},
     pdlRegister: () => {},
@@ -147,6 +151,8 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
     reads,
     actions,
     start,
+    activate: () => phases.get('pdl')?.(),
+    repaints: () => repaints,
     async visit(route: string) {
       context.S.route = route;
       for (const render of renders) render();
@@ -170,6 +176,7 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
     ext: () =>
       runInContext('VM.ext()', context) as {
         load: string;
+        catalogStale: boolean;
         counts: { installed: number; available: number };
         browserGroups: Array<{ kind: string; items: Array<{ key: string }> }>;
       },
@@ -234,6 +241,30 @@ it('keeps the local catalog on a failed discovery and retries it on the next cat
   expect(f.ext().counts.available).toBe(1);
 });
 
+it('marks the catalog stale after a failed discovery, keeps local rows, and clears it on recovery', async () => {
+  let online = false;
+  const f = fixture(async () => (online ? 'rows' : 'offline'));
+  f.start();
+  await f.visit('ext');
+  await f.flush();
+  // The local rows stay usable; the page knows only the online directory is missing.
+  expect(f.ext().load).toBe('');
+  expect(f.ext().counts.installed).toBe(1);
+  expect(f.ext().catalogStale).toBe(true);
+
+  const failures = f.reads.filter((read) => read === 'full').length;
+  await f.actions.pluginsCatalogRetry();
+  await f.flush();
+  expect(f.reads.filter((read) => read === 'full').length).toBe(failures + 1);
+  expect(f.ext().catalogStale).toBe(true);
+
+  online = true;
+  await f.actions.pluginsCatalogRetry();
+  await f.flush();
+  expect(f.ext().catalogStale).toBe(false);
+  expect(f.ext().counts.available).toBe(1);
+});
+
 it('does not treat an over-budget local projection as fresh and rediscovers on the next entry', async () => {
   let online = false;
   const f = fixture(async () => (online ? 'rows' : 'budget'));
@@ -292,4 +323,73 @@ it('keeps an explicit marketplace refresh waiting for one fresh discovery pass',
   await f.actions.mkRefresh();
   await f.flush();
   expect(f.reads.filter((read) => read === 'full')).toHaveLength(2);
+});
+
+it('repaints the open catalog when discovery degrades to a local only projection', async () => {
+  const f = fixture(async () => 'budget');
+  f.start();
+  await f.flush();
+  f.activate();
+  const before = f.repaints();
+  await f.visit('ext');
+  await f.flush();
+  // Every local row is identical to the projection; only the degraded online state is new.
+  expect(f.ext().counts.installed).toBe(1);
+  expect(f.ext().catalogStale).toBe(true);
+  expect(f.repaints()).toBeGreaterThan(before);
+});
+
+it('repaints when a retry clears the stale catalog without changing a row', async () => {
+  let online = false;
+  const f = fixture(async () => (online ? 'empty' : 'offline'));
+  f.start();
+  await f.flush();
+  f.activate();
+  await f.visit('ext');
+  await f.flush();
+  expect(f.ext().catalogStale).toBe(true);
+  const stale = f.repaints();
+
+  online = true;
+  await f.actions.pluginsCatalogRetry();
+  await f.flush();
+  expect(f.ext().catalogStale).toBe(false);
+  expect(f.ext().counts.installed).toBe(1);
+  expect(f.repaints()).toBeGreaterThan(stale);
+});
+
+it('does not repaint for a fresh discovery whose rows are already on screen', async () => {
+  const f = fixture(async () => 'empty');
+  f.start();
+  await f.flush();
+  f.activate();
+  await f.visit('ext');
+  await f.flush();
+  expect(f.ext().catalogStale).toBe(false);
+  const settled = f.repaints();
+
+  await f.visit('chat');
+  await f.visit('ext');
+  await f.flush();
+  // The same local rows settle the page again: no load, no stale change, no repaint.
+  expect(f.repaints()).toBe(settled);
+});
+
+it('does not repaint the catalog it no longer shows when discovery settles', async () => {
+  const gate = Promise.withResolvers<void>();
+  const f = fixture(async () => {
+    await gate.promise;
+    return 'budget';
+  });
+  f.start();
+  await f.flush();
+  f.activate();
+  await f.visit('ext');
+  await f.visit('chat');
+  const closed = f.repaints();
+
+  gate.resolve();
+  await f.flush();
+  expect(f.ext().catalogStale).toBe(true);
+  expect(f.repaints()).toBe(closed);
 });

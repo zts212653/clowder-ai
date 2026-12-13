@@ -900,4 +900,110 @@ describe('generic page: full layout contract across all PDL containers', () => {
       }
     });
   }
+
+  it('renders one launcher row per target and opens that target', async () => {
+    const { w, evalIn } = await bootTheme();
+    try {
+      evalIn(`
+        const kids = PDL_SLOTS['panel.tools'].kids;
+        const git = kids.find((k) => k.id === 'ws.git');
+        const terminal = kids.find((k) => k.id === 'ws.terminal');
+        kids.push({ ...git, id: 'ws.git.copy' }, { ...terminal, id: 'ws.terminal.copy' });
+        kids.push(
+          { id: 'ws.mem.a', title: 'Memory session', icon: 'memory', open: { page: 'memory' } },
+          { id: 'ws.mem.b', title: 'Memory session', icon: 'memory', open: { page: 'memory' } },
+        );
+        PANEL_VIEWS['pg.ws.mem.a'] = ['Memory session', 'memory', '', 'mine', ''];
+        PANEL_VIEWS['pg.ws.mem.b'] = ['Memory session', 'memory', '', 'mine', ''];
+        S.rtMenu.panel = { off: false, pins: ['git', 'git'], recent: [] };
+        pdlEntryReset();
+        S.ws.pop = 'launcher';
+        render(true);
+      `);
+
+      const launcher = w.document.querySelector('.ws-launcher');
+      expect(launcher).not.toBeNull();
+      const rows = (key: string) => launcher?.querySelectorAll(`[data-act="wsTool"][data-k="${key}"]`) ?? [];
+      expect(rows('git')).toHaveLength(1);
+      expect(rows('terminal')).toHaveLength(1);
+      expect(rows('pg.ws.mem.a')).toHaveLength(1);
+      expect(rows('pg.ws.mem.b')).toHaveLength(1);
+
+      const keys = evalIn("rtMenuItems('panel')") as string[];
+      expect(keys.filter((key) => key === 'git')).toHaveLength(1);
+      expect(keys.filter((key) => key === 'terminal')).toHaveLength(1);
+      expect(keys[0]).toBe('git');
+      expect(keys.filter((key) => key.startsWith('pg.ws.mem.'))).toHaveLength(2);
+
+      rows('git')[0]?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(evalIn("navTabCur('panel')")).toBe('git');
+      expect(w.document.querySelector('aside.panel.ws .panel-body')?.getAttribute('data-lc')).toBe(
+        evalIn("navTabKey('panel', 'git')"),
+      );
+      expect(w.document.querySelector('aside.panel.ws .ws-chip[aria-selected="true"]')?.getAttribute('data-okey')).toBe(
+        'git',
+      );
+
+      evalIn("ENGINE_PARTS.openTab('panel', 'pg.ws.mem.a')");
+      expect(evalIn("navTabCur('panel')")).toBe('pg.ws.mem.a');
+      evalIn("ENGINE_PARTS.openTab('panel', 'pg.ws.mem.b')");
+      expect(evalIn("navTabCur('panel')")).toBe('pg.ws.mem.b');
+      const openKeys = evalIn("navTabs('panel').list.map(function (t) { return t.k; })") as string[];
+      expect(openKeys).toEqual(expect.arrayContaining(['pg.ws.mem.a', 'pg.ws.mem.b']));
+    } finally {
+      w.close();
+    }
+  });
+
+  it('draws one home-recent row per target from stale duplicate records and one actionable identity per open tab', async () => {
+    const { w, evalIn } = await bootTheme();
+    try {
+      evalIn(`
+        S.rtMenu.panel = { off: false, pins: ['git'], recent: ['git', 'git', 'terminal', 'git'] };
+        pdlEntryReset();
+        const host = document.createElement('div');
+        host.className = 'r7-recent-host';
+        host.innerHTML = rtHomeRecent('panel');
+        document.body.appendChild(host);
+      `);
+      // Shipped theme markup: stale duplicate recent records still draw one visit button per key.
+      const themeRows = (key: string) =>
+        w.document.querySelectorAll(`.r7-recent-host [data-act="open"][data-k="${key}"]`);
+      expect(themeRows('git')).toHaveLength(1);
+      expect(themeRows('terminal')).toHaveLength(1);
+
+      // A frozen/imported revision can wrap the host hooks, so the host renderer is the fallback path.
+      evalIn('VM.ynTools = function () { return {}; };');
+      const box = w.document.createElement('div');
+      box.className = 'r7-fallback';
+      box.innerHTML = evalIn("rtHomeRecent('panel')") as string;
+      w.document.body.appendChild(box);
+      const recentRows = (key: string) => box.querySelectorAll(`[data-act="wsTool"][data-k="${key}"]`);
+      expect(recentRows('git')).toHaveLength(1);
+      expect(recentRows('terminal')).toHaveLength(1);
+      // The row container carries data-k for tool dragging and the pin is a directional (data-op) auxiliary;
+      // only the head keeps the main data-act + data-k open protocol.
+      const row = recentRows('git')[0]?.closest('.lr');
+      expect(row?.querySelectorAll('[data-act="wsTool"][data-k="git"]')).toHaveLength(1);
+      expect(row?.querySelectorAll('[data-op="itemPin"][data-k="git"]')).toHaveLength(1);
+      expect(row?.querySelectorAll('[data-act]:not([data-op])[data-k="git"]')).toHaveLength(1);
+      recentRows('git')[0]?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(evalIn("navTabCur('panel')")).toBe('git');
+
+      const chip = w.document.querySelector('.ws-chip[data-okey="git"]');
+      expect(chip).not.toBeNull();
+      expect(chip?.hasAttribute('data-k')).toBe(false);
+      const shows = chip?.querySelectorAll('[data-act="tab"][data-op="show"][data-k="git"]') ?? [];
+      expect(shows).toHaveLength(1);
+      expect(chip?.querySelectorAll('[data-op="pin"][data-k="git"]')).toHaveLength(1);
+      expect(chip?.querySelectorAll('[data-op="close"][data-k="git"]')).toHaveLength(1);
+      (shows[0] as HTMLElement | undefined)?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      await w.__settled();
+      expect(evalIn("navTabCur('panel')")).toBe('git');
+    } finally {
+      w.close();
+    }
+  });
 });

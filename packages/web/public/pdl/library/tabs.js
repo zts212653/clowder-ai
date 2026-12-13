@@ -59,7 +59,7 @@ POPUPS['ws.launcher'] = function () { return rtWhen(rtCfg('panel').launcher, 'pa
 /* 工作台首页：最近打开的几项（还没有打开过时按菜单的顺序），下面接绑定方给首页的内容（比如最近的作品）。全部工具在 + 的菜单里 */
 const RT_HOME_RECENT = 6;
 function rtHomeRecent(r) {
-  const menu = rtMenuItems(r), seen = (rtMenuSt(r).recent || []).filter(function (k) { return menu.indexOf(k) >= 0; });   /* 旧的本地记录里没有 recent */
+  const menu = rtMenuItems(r), seen = (rtMenuSt(r).recent || []).filter(function (k, i, all) { return all.indexOf(k) === i && menu.indexOf(k) >= 0; });   /* 旧的本地记录里没有 recent，也可能留着同一项的重复记录：第一次出现的那一项保留 */
   const ks = (seen.length ? seen : menu).slice(0, RT_HOME_RECENT);
   return ks.length ? '<div class="ws-recent"' + rtToolsAttr(r) + '>' + section({ title: tc('frame.recentOpened'), body: '<div class="ws-grid">' + ks.map(function (k) { return rtToolRow(r, k); }).join('') + '</div>' }) + '</div>' : '';   /* 和下面的小节同一种标题 */
 }
@@ -212,8 +212,12 @@ function rtGroups() { const last = WS_GROUPS[WS_GROUPS.length - 1]; return WS_GR
 function rtMenuItems(r) {
   const b = REGION_TABS[r]; if (!b || !b.menu) return [];
   const available = b.menu(), pins = rtMenuSt(r).pins, gs = rtGroups().map(function (g) { return g[0]; });
-  const ks = pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
-  return pins.filter(function (k) { return ks.indexOf(k) >= 0; }).concat(ks.filter(function (k) { return pins.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
+  /* 一个目标只占一项：几个入口可以指向同一个 node（内置项、动态项、异常重复的固定记录），菜单按第一次出现的顺序留一项；
+     标题相同但目标不同（pg.…）仍是不同的键，各自保留。 */
+  const once = function (list) { return list.filter(function (k, i) { return list.indexOf(k) === i; }); };
+  const ks = once(pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; }));   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
+  const pinned = once(pins.filter(function (k) { return ks.indexOf(k) >= 0; }));
+  return pinned.concat(ks.filter(function (k) { return pinned.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
 }
 function rtMenuSave() { store.set('rtMenu', S.rtMenu); }
 /* 页面放进标签式容器（工具插槽 chrome.tools 里的页面入口、开到这个区域的页面入口）：变成一项 pg.<入口>——标题、图标来自入口，分组是布局声明的 chrome.pageGroup，内容就是那一页。

@@ -29964,6 +29964,14 @@ pdl:
       retry:
         act: pluginsReadRetry
       blocks:
+        - type: notice
+          tone: warn
+          text: t:frame.stale
+          when: $.catalogStale
+          action:
+            type: button
+            label: t:common.retry
+            act: pluginsCatalogRetry
         - type: split
           picked: $.picked
           left:
