@@ -1489,6 +1489,14 @@ describe('r8 missing settings binding families', () => {
       accountBindingMode: 'override',
       configurationSource: 'managed_account',
     });
+    const tool: RuntimeChoice = {
+      id: 'native-claude',
+      label: 'Claude',
+      clientId: 'anthropic',
+      installed: true,
+      memberCarrier: 'cli',
+      models: [],
+    };
     const metadata = {
       accounts: [
         { id: 'prior', clientId: 'openai', displayName: 'Prior', authType: 'api_key', models: [] },
@@ -1498,7 +1506,7 @@ describe('r8 missing settings binding families', () => {
       blank: initialState(),
       codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request' },
       strategies: [],
-      runtimes: [{ id: 'native-claude', form: { ...initialState(), clientId: 'anthropic', carrier: 'cli' } }],
+      runtimes: [{ ...tool, form: runtimeDefaults(tool) }],
       libraries: [],
       clients: CLIENT_OPTIONS.map((c) => ({
         id: c.value,
@@ -1533,8 +1541,12 @@ describe('r8 missing settings binding families', () => {
       expect(action.mock.calls.filter(([name]) => name === 'memberSave')).toHaveLength(0);
       expect(post).not.toHaveBeenCalled();
       if (transition !== 'save') {
-        if (transition === 'runtime') w.eval("CHANGES.memberRuntime({target:{value:'native-claude'}})");
-        else {
+        if (transition === 'runtime') {
+          const name = w.eval('VM.member().form.d.breed');
+          expect(name).toBeTruthy();
+          w.eval("CHANGES.memberRuntime({target:{value:'native-claude'}})");
+          expect(w.eval('VM.member().form.d.breed')).toBe(name);
+        } else {
           const field = { clear: 'acc', client: 'client', carrier: 'via' }[transition];
           const value = { clear: '', client: 'anthropic', carrier: 'acp' }[transition];
           w.eval(
@@ -3705,6 +3717,63 @@ it('distinguishes an earlier installation from the current bundle without hiding
     await w.__settled();
     expect(page().querySelector('[data-page="extItem-fixture.previous"]')).toBeNull();
     expect(page().querySelector('[data-page="extItem-fixture.current"]')).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
+  ['sys:1', 'zh', '安装', '更新'],
+  ['pkg:v2', 'en', 'Install', 'Update'],
+])('names the plugin on each marketplace action in %s / %s', async (theme, lang, install, update) => {
+  const plugins = ['Calendar', 'Notes', 'Preview', 'Translate'].map((displayName, i) => ({
+    pluginId: `fixture.${displayName.toLowerCase()}`,
+    displayName,
+    source: { kind: 'catalog', catalogId: displayName, trust: 'official' },
+    artifact: i < 2 ? 'absent' : 'installed',
+    intent: 'disabled',
+    live: 'stopped',
+    config: 'ready',
+    auth: 'not-required',
+    installedVersion: i < 2 ? null : '1.0.0',
+    availableVersion: '1.1.0',
+    actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  }));
+  const { dom, w, get, post, action, errors } = await boot(plugins, undefined, undefined, undefined, undefined, theme);
+  const previous = get.getMockImplementation();
+  if (!previous) throw new Error('Missing settings read fixture');
+  get.mockImplementation((path, params) => {
+    const plugin = plugins.find((row) => path === `/api/plugin-manager/plugins/${row.pluginId}`);
+    return plugin ? Promise.resolve({ plugin }) : previous(path, params);
+  });
+  try {
+    w.eval(`S.lang = '${lang}'; go('ext')`);
+    await w.__settled();
+    const doc: Document = w.document;
+    expect(action.mock.calls.some(([name]) => name === 'settingsPluginInstall')).toBe(false);
+    expect(post.mock.calls.some(([path]) => path.endsWith('/update'))).toBe(false);
+    for (const plugin of plugins) {
+      const buttons = doc.querySelectorAll<HTMLButtonElement>(
+        `[data-page="extItem-${plugin.pluginId}"] button:is([data-act="install"], [data-act="capUpdate"])`,
+      );
+      expect(buttons).toHaveLength(1);
+      const isNew = plugin.artifact === 'absent';
+      expect(buttons[0].getAttribute('data-act')).toBe(isNew ? 'install' : 'capUpdate');
+      expect(buttons[0].getAttribute('data-k')).toBe(plugin.pluginId);
+      expect(buttons[0].textContent?.trim()).toBe(`${isNew ? install : update} ${plugin.displayName}`);
+      buttons[0].click();
+      await w.__settled();
+    }
+    const installs = action.mock.calls.filter(([name]) => name === 'settingsPluginInstall');
+    expect(installs.map(([, args]) => JSON.parse(args.value).source.catalogId)).toEqual(['Calendar', 'Notes']);
+    const updates = post.mock.calls.filter(([path]) => path.endsWith('/update'));
+    expect(updates.map(([path]) => path)).toEqual([
+      '/api/plugin-manager/plugins/fixture.preview/update',
+      '/api/plugin-manager/plugins/fixture.translate/update',
+    ]);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();

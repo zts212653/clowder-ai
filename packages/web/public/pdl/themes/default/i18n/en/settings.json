@@ -771,6 +771,8 @@
       "config": "Incomplete configuration",
       "update": "Update available"
     },
+    "installNamed": "Install {0}",
+    "updateNamed": "Update {0}",
     "needAct": {
       "update": "Update"
     },

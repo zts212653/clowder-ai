@@ -35735,6 +35735,40 @@ pdl:
           each:
             chip: "@"
           when: "@taxonomyBadges"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            act: install
+            args:
+              k: "@key"
+            busy: "@installing"
+          when:
+            - "@plugin"
+            - "@canInstall"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            disabled: true
+          when: "@platformBlocked"
+        - control:
+            type: button
+            label:
+              t: ext.updateNamed
+              args:
+                - "@name"
+            act: capUpdate
+            args:
+              k: "@key"
+            busy: "@updating"
+          when:
+            - "@plugin"
+            - "@update"
       tone:
         - when: "@selected"
           value: selected
@@ -35756,32 +35790,7 @@ pdl:
       args:
         page: "@to"
       aside:
-        - - control:
-              type: button
-              label: t:common.install
-              act: install
-              args:
-                k: "@key"
-              busy: "@installing"
-            when:
-              - "@plugin"
-              - "@canInstall"
-          - control:
-              type: button
-              label: t:common.install
-              disabled: true
-            when: "@platformBlocked"
-          - control:
-              type: button
-              label: t:ext.needAct.update
-              act: capUpdate
-              args:
-                k: "@key"
-              busy: "@updating"
-            when:
-              - "@plugin"
-              - "@update"
-          - control: "@ctl"
+        - - control: "@ctl"
             when: "@ctl"
           - control:
               type: switch

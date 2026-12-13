@@ -2062,7 +2062,7 @@ function bindMembers() {
   FORMS.member = async function () {
     const state = draft();
     if (state.saveState !== 'idle') return;
-    if (!state.pendingWrite && !state.form.name?.trim()) {
+    if (state.id && !state.pendingWrite && !state.form.name?.trim()) {
       state.saveError = 'member_name_required';
       render(true);
       return;
