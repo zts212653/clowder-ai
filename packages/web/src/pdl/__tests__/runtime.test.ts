@@ -2924,6 +2924,45 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('waits for file copies and checks silent no-ops only when clipboard read access is already granted', async () => {
+    const { dom, w } = await boot();
+    try {
+      let clipboard = '';
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      const readText = vi.fn(async () => clipboard);
+      const query = vi.fn(async () => ({ state: 'granted' }));
+      Object.defineProperty(w.navigator, 'permissions', { value: { query } });
+      Object.defineProperty(w.navigator, 'clipboard', {
+        value: { writeText: async () => {}, readText },
+      });
+      const button = w.document.createElement('button');
+      button.dataset.act = 'copy';
+      button.dataset.v = 'docs/交付 样本.md';
+      w.document.body.appendChild(button);
+      w.document.execCommand = vi.fn(() => true);
+      button.click();
+      expect(w.eval('SETTLE.hold')).toBeGreaterThan(0);
+      await w.__settled();
+      expect(copied).not.toHaveBeenCalled();
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+      expect(query).toHaveBeenCalledWith({ name: 'clipboard-read' });
+
+      w.document.execCommand = () => {
+        clipboard = (w.document.activeElement as HTMLTextAreaElement).value;
+        return true;
+      };
+      await w.eval("PLATFORM.clipboard('feedback/initial-thread')");
+      expect(clipboard).toBe('feedback/initial-thread');
+
+      query.mockResolvedValue({ state: 'prompt' });
+      readText.mockClear();
+      await w.eval("PLATFORM.clipboard('ordinary text')");
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('keeps a declared required dialog argument open until it contains text', async () => {
     const { dom, w } = await boot();
     try {

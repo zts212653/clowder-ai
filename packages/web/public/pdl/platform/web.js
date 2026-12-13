@@ -61,6 +61,14 @@ function webTerminal(el, o) {
       onData: function (fn) { term.onData(fn); }, onResize: function (fn) { term.onResize(fn); }, dispose: function () { term.dispose(); } };
   });
 }
+/* 只在浏览器已授予读取权限时比对本次写入。不要弹出读权限请求或保留剪贴板内容。 */
+async function webClipboardMatches(text) {
+  if (!navigator.clipboard?.readText || !navigator.permissions?.query) return true;
+  const access = await navigator.permissions.query({ name: 'clipboard-read' }).catch(() => null);
+  if (access?.state !== 'granted') return true;
+  const result = await navigator.clipboard.readText();
+  return result.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n');
+}
 platformProvide({
   richRender: webRichRender,
   terminal: webTerminal,
@@ -68,7 +76,7 @@ platformProvide({
   clipboard: async function (text) {
     if (typeof text !== 'string' || !text) throw new Error(tc('platform.clipboardFailed'));
     if (navigator.clipboard?.writeText) {
-      try { await navigator.clipboard.writeText(text); return; }
+      try { await navigator.clipboard.writeText(text); if (await webClipboardMatches(text)) return; }
       catch { /* Some WebViews only support selection-based copying. */ }
     }
     const previous = document.activeElement;
@@ -78,8 +86,9 @@ platformProvide({
     field.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
     document.body.appendChild(field);
     try {
+      field.focus({ preventScroll: true });
       field.select();
-      if (document.execCommand?.('copy')) return;
+      if (document.execCommand?.('copy') && await webClipboardMatches(text)) return;
     } catch { /* Report the same error if the selection API is unavailable. */ }
     finally {
       field.remove();
