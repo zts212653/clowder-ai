@@ -339,6 +339,7 @@ export class MemoryPluginHost {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
     abort: AbortController;
+    approvalsRead: boolean;
     capsuleApproval: boolean;
     corpusApproval: boolean;
     primerApproval: boolean;
@@ -403,6 +404,7 @@ export class MemoryPluginHost {
         memoryActivation: ++this.#nextActivation,
       },
       actions,
+      approvalsRead: offered.operations.includes('approvals.read'),
       capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
       corpusApproval: offered.operations.includes(CORPUS_APPROVAL_OPERATION),
       primerApproval: offered.operations.includes(PRIMER_APPROVAL_OPERATION),
@@ -467,6 +469,11 @@ export class MemoryPluginHost {
 
   canWriteSearchAnswers() {
     return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
+  }
+
+  /** Whether the admitted package advertised the owner-scoped approval projection. */
+  canReadApprovals() {
+    return this.#binding?.ready === true && this.#binding.approvalsRead;
   }
 
   isReady() {
@@ -677,6 +684,7 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (
       !binding?.ready ||
+      (request.operation === 'approvals.read' && !binding.approvalsRead) ||
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||

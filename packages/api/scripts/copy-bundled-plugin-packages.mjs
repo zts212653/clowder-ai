@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import { generateBundledPluginArtifacts } from './bundled-plugin-artifacts.mjs';
@@ -11,21 +13,80 @@ assert.ok(
 );
 // Prepare dev artifacts from TS before starting the watcher. Production uses
 // the just-compiled producer after tsc; both write the same dist layout.
-const { BUNDLED_PLUGIN_DEFINITIONS: definitions } = await import(
-  process.argv.includes('--source')
+const fromSource = process.argv.includes('--source');
+const check = process.argv.includes('--check');
+const bundledDefinitions = await import(
+  fromSource
     ? '../src/domains/plugin/bundled-plugin-definitions.ts'
     : '../dist/domains/plugin/bundled-plugin-definitions.js'
 );
 const { packageCapabilityRejection } = await import(
-  process.argv.includes('--source')
+  fromSource
     ? '../src/domains/plugin/package-capability-admission.ts'
     : '../dist/domains/plugin/package-capability-admission.js'
 );
 const { preflightPluginArchive } = await import(
-  process.argv.includes('--source')
+  fromSource
     ? '../src/domains/plugin/external-runtime/archive-preflight.ts'
     : '../dist/domains/plugin/external-runtime/archive-preflight.js'
 );
+const featureInputName = 'bundled-feature-archive-inputs.json';
+const sourcePluginRoot = new URL('../src/domains/plugin/', import.meta.url);
+const distPluginRoot = new URL('../dist/domains/plugin/', import.meta.url);
+async function readJson(url) {
+  try {
+    return JSON.parse(await readFile(url, 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+const sourceInputs = await readJson(new URL(featureInputName, sourcePluginRoot));
+const distInputs = await readJson(new URL(featureInputName, distPluginRoot));
+let definitions = bundledDefinitions.BUNDLED_PLUGIN_DEFINITIONS;
+const hasFeedback = definitions.some(({ catalogId }) =>
+  ['official.feedback', 'official.feedback-intern'].includes(catalogId),
+);
+if (hasFeedback) assert.ok(sourceInputs?.feedbackIntern, 'missing source feedback variant receipt');
+const selectionInputs = sourceInputs?.feedbackIntern === undefined ? undefined : sourceInputs;
+let selectedFeatureInputs;
+if (selectionInputs !== undefined) {
+  const { BUNDLED_AGENT_DEFINITIONS, createBundledFeatureDefinitions, selectBundledFeatureArchiveInputs } =
+    bundledDefinitions;
+  assert.equal(
+    typeof selectBundledFeatureArchiveInputs,
+    'function',
+    'bundled definitions must expose the feedback selector',
+  );
+  assert.equal(
+    typeof createBundledFeatureDefinitions,
+    'function',
+    'bundled definitions must expose feature definition creation',
+  );
+  assert.equal(BUNDLED_AGENT_DEFINITIONS.length, 8, 'exactly eight bundled agents required');
+  selectedFeatureInputs = selectBundledFeatureArchiveInputs(selectionInputs, process.env.CLOWDER_FEEDBACK_VARIANT);
+  assert.equal(selectedFeatureInputs.length, 7, 'bundled feature selection must contain exactly 7 packages');
+  assert.equal(
+    selectedFeatureInputs.filter(
+      ({ pluginId, packageName }) =>
+        /^official\.rsi(?:-|$)/u.test(pluginId) || /^@clowder-ai\/rsi(?:-|$)/u.test(packageName),
+    ).length,
+    0,
+    'RSI is not part of the bundled feature selection',
+  );
+  assert.equal(
+    selectedFeatureInputs.filter(
+      ({ pluginId, packageName }) =>
+        pluginId === 'official.feedback' ||
+        pluginId === 'official.feedback-intern' ||
+        packageName === '@clowder-ai/feedback' ||
+        packageName === '@clowder-ai/feedback-intern',
+    ).length,
+    1,
+    'bundled feature selection must contain exactly one feedback package',
+  );
+  definitions = [...BUNDLED_AGENT_DEFINITIONS, ...createBundledFeatureDefinitions(selectedFeatureInputs)];
+}
 for (const { catalogId, manifest, agentProvider, prebuilt } of definitions) {
   assert.equal(validateManifest(manifest).valid, true, `invalid ${catalogId} manifest`);
   if (prebuilt) continue; // checked when the verified archive is installed
@@ -39,6 +100,15 @@ for (const { catalogId, manifest, agentProvider, prebuilt } of definitions) {
     );
   const rejection = packageCapabilityRejection(manifest, agentProvider, packageRoot);
   assert.equal(rejection, undefined, rejection);
+}
+// --check must reject a stale or unbaked selection without repairing it. Only a
+// normal build writes the selected receipt beside the compiled definitions.
+if (selectionInputs !== undefined && check) {
+  assert.deepEqual(
+    distInputs,
+    { packages: selectedFeatureInputs },
+    'bundled feature archive source/dist selection mismatch',
+  );
 }
 const biomeBin = fileURLToPath(new URL('../../../node_modules/@biomejs/biome/bin/biome', import.meta.url));
 function formatJsonBiome120(value, indent = 0) {
@@ -82,7 +152,7 @@ const formatWithBiome = (source, stdinFilePath) => {
 };
 await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.meta.url), definitions, {
   sourceRoot: new URL('../src/domains/plugin/', import.meta.url),
-  check: process.argv.includes('--check'),
+  check,
   validatePrebuiltArchive: async (sourcePath, { manifest, producer }) => {
     if (!producer) {
       await preflightPluginArchive(sourcePath);
@@ -134,3 +204,8 @@ await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.m
   formatManifest: (source) =>
     formatWithBiome(source, 'packages/api/src/domains/plugin/bundled-packages/plugin/manifest.json'),
 });
+if (selectionInputs !== undefined && !check) {
+  const target = new URL(featureInputName, distPluginRoot);
+  await mkdir(dirname(fileURLToPath(target)), { recursive: true });
+  await writeFile(target, `${JSON.stringify({ packages: selectedFeatureInputs }, null, 2)}\n`);
+}

@@ -5022,18 +5022,36 @@ async function initializeApi(
   });
 
   // F246: Approval Hub — unified operator approval center.
+  // Exclude Memory only after setup and inventory confirm absence. All five producers
+  // share the same probe so concurrent reads during startup make one inventory query.
+  const isMemoryApprovalAbsent = async () => {
+    if (initialPluginSetup.snapshot().status !== 'complete') return false;
+    if (initialPluginSetup.isPluginPending(MEMORY_PLUGIN_ID)) return false;
+    try {
+      const current = await pluginRuntime.inventoryStore.read.instances.getCurrent(MEMORY_PLUGIN_ID);
+      if (!current) return true;
+      return (
+        current.lifecycleState === 'installed' &&
+        current.activationState === 'disabled' &&
+        current.runtimeState === 'stopped' &&
+        current.lastRuntimeError === undefined
+      );
+    } catch {
+      return false;
+    }
+  };
   const approvalProducerRegistry = new ApprovalProducerRegistry({
     F128: bindLegacyApprovalProducer(new F128ApprovalAdapter(proposalStore, (id) => threadStore.get(id))),
     F139: bindLegacyApprovalProducer(new F139ApprovalAdapter(scheduleMutationProposalStore)),
     F193: bindLegacyApprovalProducer(new F193ApprovalAdapter(dispatchProposalStore)),
-    F221: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F221', memoryProvider)),
+    F221: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F221', memoryProvider, isMemoryApprovalAbsent)),
     F225: bindLegacyApprovalProducer(new F225ApprovalAdapter(handoffProposalStore)),
-    F231: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F231', memoryProvider)),
-    F276: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F276', memoryProvider)),
+    F231: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F231', memoryProvider, isMemoryApprovalAbsent)),
+    F276: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F276', memoryProvider, isMemoryApprovalAbsent)),
 
     F306: bindLegacyApprovalProducer(new F306ApprovalAdapter(runtimeInteractionRuntime.store)),
-    F321: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F321', memoryProvider)),
-    F260: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F260', memoryProvider)),
+    F321: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F321', memoryProvider, isMemoryApprovalAbsent)),
+    F260: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F260', memoryProvider, isMemoryApprovalAbsent)),
   });
   approvalDecisionReceipts = new ApprovalDecisionReceiptService({
     registry: approvalProducerRegistry,

@@ -178,15 +178,15 @@
     {
       "packageName": "@clowder-ai/genoffice-docx",
       "pluginId": "dev.clowder.genoffice-docx",
-      "version": "0.1.0-alpha.11",
-      "filename": "clowder-ai-genoffice-docx-0.1.0-alpha.11.tgz",
-      "sha256": "62140a4d89a6a7d950b66047a9266c6272c4635dd3d5ffca9eb5677e35cc978a",
-      "sri": "sha512-XQJrq5z8RU0BQm+onQjWkkvAFONWIdoCAdzhCqfWjiBD2y08hs+ZvcQBUk/hMbo5zRBcDqT2ULpX1ABx3/uGGQ==",
-      "contentSri": "sha512-X2J5rH82ZnocF8/St1yy+yoE5x6ec500pnsGKhmblSfKf676TCNxpnMJH480Vj9pxwO52IphcbaGDHrM2hLcNQ==",
-      "size": 18682495,
+      "version": "0.1.0-alpha.12",
+      "filename": "clowder-ai-genoffice-docx-0.1.0-alpha.12.tgz",
+      "sha256": "3121d5bbbd350f2df7f4ec541d6bbca825303cb079bdbc31a8a7d3b4862422b6",
+      "sri": "sha512-7y+IeGgmqH7bMu3NnuCPMKPL1tUovfaBzJFAaqrv8FwT1Bp4GE681AdDIyYJHm2ES/mGvZDMMhWtUHe630IQ3w==",
+      "contentSri": "sha512-h9M3EjSq9RIsHcwYsRnLd/KtfzmkvLEoW1ODKU284tlMFpc80H9OU6A5rM47/4e3CdjoVGeUnBhOpuEj5zOX1w==",
+      "size": 18684945,
       "manifest": {
         "pluginId": "dev.clowder.genoffice-docx",
-        "version": "0.1.0-alpha.11",
+        "version": "0.1.0-alpha.12",
         "contractVersion": "0.1.0",
         "name": "GenOffice",
         "icon": {
@@ -249,7 +249,7 @@
             ],
             "surface": {
               "entrypoint": "renderer/preview/index.html",
-              "integrity": "sha256-vjUhAff+QJAuDgwy69RbDfewbD7dinZt0Intwh2/LOw=",
+              "integrity": "sha256-bG/Jwrj7LbOP2EIlBrDD0Ub84qpmKLKrZxRT3HULE0o=",
               "sandbox": "dedicated-origin-iframe",
               "navigationPolicy": "navigation-api-deny"
             },
@@ -1993,15 +1993,15 @@
     {
       "packageName": "@clowder-ai/memory-plugin",
       "pluginId": "official.memory",
-      "version": "0.1.0-candidate.67",
-      "filename": "clowder-ai-memory-plugin-0.1.0-candidate.67.tgz",
-      "sha256": "453d3a6195005602686798595734a52612babff0024af14de5bb97446a62928e",
-      "sri": "sha512-EQ1i0nAvzk/3co4K+Xqd3zsqlSDkXL1bFh//1UMBxU56yiedTQejObRYQpwnCS4qOhtcMILn/5ar2diX9iVYOg==",
-      "contentSri": "sha512-yfHFufsoHHqOpquSEqvVQTOELF1KGwpadwmSIy1T4lgnOQIQObop4lR0Bm7JKp5/eDxwpTNW6rNvQAvf4x/nrA==",
-      "size": 8581730,
+      "version": "0.1.0-candidate.68",
+      "filename": "clowder-ai-memory-plugin-0.1.0-candidate.68.tgz",
+      "sha256": "dc25af328cd8ea9ae535dcf231bb523d0bfc2d9354dae4b215be1da30eb1aa1c",
+      "sri": "sha512-ULXmIWILEW/AjXN3xZFN39v8P20wM+rKfgmE1fbIMds/+lqWdwdFWPjMinZP+FGZd4LzGeeapX8g/IY0OXqlig==",
+      "contentSri": "sha512-f6QHlNgmi3y1/5EvdM0PnFt0wDGJJbAHSONQAOhm7Gsc9AP1Ym3kAsUJskQweCsf3U6y8oqZYeuVZVJ7WbULPw==",
+      "size": 8581708,
       "manifest": {
         "pluginId": "official.memory",
-        "version": "0.1.0-candidate.67",
+        "version": "0.1.0-candidate.68",
         "contractVersion": "0.4.0-candidate.3",
         "name": "Memory",
         "description": {
@@ -2525,15 +2525,15 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.4",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.4.tgz",
-      "sha256": "5b88db1f78c5e9483994f3333488f444418af63f2685d666bbdb42f91db80651",
-      "sri": "sha512-jsiLFZaIHjSM4lQFxW03tZ3OIakjy7HQprEXEWsB9WOaAOoyaHds/1NXJkXcb3bTTGcfc1rQXSp71tn1MnQe7g==",
-      "contentSri": "sha512-aYTif1OG2dVk2ltY3Z6QvpIpL2t2hoDW1aMTzHhxUtF5zMLATW+cXlonZ08AV6X+3QAnu91KQIjhtr3TWGpP0g==",
-      "size": 277172,
+      "version": "0.1.0-alpha.5",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.5.tgz",
+      "sha256": "e6654ce360beba1f2abc6ccb699623b5248ac948653b974b3d0753c245162bc4",
+      "sri": "sha512-Og5Gp1kkFvXnxiDYgqNVLI1v4W7yHmjWAYZAZrgGfVxZOpl+aw89uLOdMx1DWjUULXp0+USIQUeUdKp8d51+Jw==",
+      "contentSri": "sha512-IRy0sUAQsT5L6RTCgTsoub4GLTSvi67Ha7LSOxQyah+eRJfT961DzmaTHHNn4D3+l8wuVRXqmBRmOZLpMCc3NA==",
+      "size": 279686,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.4",
+        "version": "0.1.0-alpha.5",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {
@@ -2775,5 +2775,174 @@
         "arch": "x64"
       }
     }
-  ]
+  ],
+  "feedbackIntern": {
+    "packageName": "@clowder-ai/feedback-intern",
+    "pluginId": "official.feedback-intern",
+    "version": "0.1.0-alpha.1",
+    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.1.tgz",
+    "sha256": "c7112216ecdfba0ded5bfbb566016ccd9f5efb543fa44bf03073bf071a7b7861",
+    "sri": "sha512-286LXU1U5FeZfUFV+xAjyI2r7ILx/LSvjAyQ1VKF0xkvNv624cLUowPshe6OuVPwIqxghjqDI+KyDwH9WezPxA==",
+    "contentSri": "sha512-faWtb4f2iDcpSnele9cIUxDR3zD/u1j4MFezE9ZtIcCGx8OvNXBeM5F+6ImTFvV9LhXwFjCMGC5u6aLxVOsGAw==",
+    "size": 52687,
+    "manifest": {
+      "pluginId": "official.feedback-intern",
+      "version": "0.1.0-alpha.1",
+      "contractVersion": "0.4.0-candidate.0",
+      "name": "CodeHub 问题反馈",
+      "description": {
+        "default": "用本地成员分析问题或建议，检查脱敏报告后在 CodeHub 新标签页手动新建问题单或建议单。支持草稿、复制与自定义 CodeHub 项目。",
+        "translations": {
+          "en": "Analyze a problem or suggestion with a local member, review a sanitized report and open CodeHub to create the issue or suggestion yourself."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "steps": [
+        {
+          "text": "从侧栏打开“CodeHub 问题反馈”，选择问题单或建议单，描述内容并保存草稿。"
+        },
+        {
+          "text": "可选用本地成员分析；文本先在本地脱敏，截图不会交给模型，本插件也不收集截图。"
+        },
+        {
+          "text": "检查标题与正文后，点击主按钮在 CodeHub 新标签页手动粘贴并提交。插件不会自动创建或提交。"
+        }
+      ],
+      "test": {
+        "action": {
+          "method": "intern.check"
+        }
+      },
+      "configuration": [
+        {
+          "key": "project",
+          "label": "CodeHub 项目路径",
+          "description": "默认使用 innersource/clowder-ai_G/clowder-ai。使用其他 CodeHub 项目时填写 namespace/repository。",
+          "kind": "string",
+          "required": false
+        },
+        {
+          "key": "issueCreateUrl",
+          "label": "CodeHub 新建页地址",
+          "description": "与项目匹配的 HTTPS 新建页地址，默认使用 https://open.codehub.huawei.com/innersource/clowder-ai_G/clowder-ai/issues/new。地址不能含认证信息、查询参数或片段。",
+          "kind": "string",
+          "required": false
+        }
+      ],
+      "contributions": [
+        {
+          "type": "identity",
+          "id": "feedback-intern.identity",
+          "displayName": "CodeHub 问题反馈"
+        },
+        {
+          "type": "message-subscription",
+          "id": "feedback-intern.results",
+          "binding": "feedback-intern.identity",
+          "action": {
+            "method": "intern.delivery"
+          },
+          "presentation": "v2"
+        },
+        {
+          "type": "webhook",
+          "id": "feedback-intern.http",
+          "path": "feedback-intern",
+          "methods": [
+            "POST"
+          ],
+          "requestBodyLimitBytes": 1048576,
+          "action": {
+            "method": "intern.http"
+          }
+        },
+        {
+          "type": "webhook",
+          "id": "feedback-intern.page",
+          "path": "panel",
+          "methods": [
+            "GET"
+          ],
+          "action": {
+            "method": "intern.panel"
+          }
+        },
+        {
+          "type": "webhook",
+          "id": "feedback-intern.activity",
+          "path": "activity",
+          "methods": [
+            "GET"
+          ],
+          "action": {
+            "method": "intern.panel"
+          }
+        },
+        {
+          "type": "webhook",
+          "id": "feedback-intern.panel-route",
+          "path": "feedback-intern/panel",
+          "methods": [
+            "POST"
+          ],
+          "requestBodyLimitBytes": 1048576,
+          "action": {
+            "method": "intern.panel"
+          }
+        }
+      ],
+      "features": [
+        {
+          "id": "feedback-intern",
+          "name": "CodeHub 问题反馈",
+          "resources": [],
+          "contributions": [
+            {
+              "type": "identity",
+              "id": "feedback-intern.identity"
+            },
+            {
+              "type": "message-subscription",
+              "id": "feedback-intern.results"
+            },
+            {
+              "type": "webhook",
+              "id": "feedback-intern.http"
+            },
+            {
+              "type": "webhook",
+              "id": "feedback-intern.page"
+            },
+            {
+              "type": "webhook",
+              "id": "feedback-intern.activity"
+            },
+            {
+              "type": "webhook",
+              "id": "feedback-intern.panel-route"
+            }
+          ]
+        }
+      ],
+      "data": [
+        {
+          "name": "feedback-intern-journal",
+          "dataClass": "user-authored",
+          "strategy": "retained"
+        }
+      ],
+      "runtime": {
+        "transport": "builtin",
+        "entrypoint": "dist/index.js",
+        "dataDirectory": "feedback-intern"
+      }
+    },
+    "target": {
+      "platform": "win32",
+      "arch": "x64"
+    }
+  }
 }

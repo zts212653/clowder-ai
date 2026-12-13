@@ -13,9 +13,59 @@ assert.ok(
 );
 const features = selection === '--features';
 const group = features ? 'feature' : 'agent';
+const variant = (() => {
+  const value = process.env.CLOWDER_FEEDBACK_VARIANT;
+  if (value === undefined || value === 'public') return 'public';
+  if (value === 'intern') return 'intern';
+  throw new TypeError(`CLOWDER_FEEDBACK_VARIANT must be exactly "public" or "intern"; received "${value}"`);
+})();
+const PUBLIC_FEEDBACK_PACKAGE = '@clowder-ai/feedback';
+const INTERN_FEEDBACK_PACKAGE = '@clowder-ai/feedback-intern';
+const PUBLIC_FEEDBACK_PLUGIN = 'official.feedback';
+const INTERN_FEEDBACK_PLUGIN = 'official.feedback-intern';
+const isPublicFeedback = ({ pluginId, packageName }) =>
+  packageName === PUBLIC_FEEDBACK_PACKAGE || pluginId === PUBLIC_FEEDBACK_PLUGIN;
+const isInternFeedback = ({ pluginId, packageName }) =>
+  packageName === INTERN_FEEDBACK_PACKAGE || pluginId === INTERN_FEEDBACK_PLUGIN;
+const isFeedback = (row) => isPublicFeedback(row) || isInternFeedback(row);
+const isRsi = ({ pluginId, packageName }) =>
+  /^official\.rsi(?:-|$)/u.test(pluginId) || /^@clowder-ai\/rsi(?:-|$)/u.test(packageName);
 const { packages } = JSON.parse(await readFile(join(directory, `${group}-archives.json`), 'utf8'));
 assert.ok(Array.isArray(packages) && packages.length === (features ? 7 : 8), `invalid ${group} archive count`);
 const sourceRoot = fileURLToPath(new URL('../src/domains/plugin/', import.meta.url));
+const receiptPath = join(sourceRoot, `bundled-${group}-archive-inputs.json`);
+let existing = { packages: [] };
+if (features) {
+  try {
+    existing = JSON.parse(await readFile(receiptPath, 'utf8'));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  assert.ok(existing && typeof existing === 'object' && !Array.isArray(existing), 'invalid feature archive receipt');
+  assert.ok(existing.packages === undefined || Array.isArray(existing.packages), 'invalid feature archive packages');
+  for (const row of packages)
+    assert.ok(!isRsi(row), `RSI is not part of the bundled feature selection: ${row.pluginId}`);
+  const publicFeedback = packages.filter(isPublicFeedback);
+  const internFeedback = packages.filter(isInternFeedback);
+  if (
+    existing.feedbackIntern ||
+    existing.packages?.some(isFeedback) ||
+    publicFeedback.length ||
+    internFeedback.length
+  ) {
+    const [selected] = variant === 'intern' ? internFeedback : publicFeedback;
+    assert.equal(selected?.pluginId, variant === 'intern' ? INTERN_FEEDBACK_PLUGIN : PUBLIC_FEEDBACK_PLUGIN);
+    assert.equal(selected?.packageName, variant === 'intern' ? INTERN_FEEDBACK_PACKAGE : PUBLIC_FEEDBACK_PACKAGE);
+  }
+  assert.ok(
+    publicFeedback.length + internFeedback.length <= 1,
+    'feature archives cannot contain both feedback variants',
+  );
+  if (internFeedback.length === 1)
+    assert.equal(variant, 'intern', 'the intern feedback receipt requires CLOWDER_FEEDBACK_VARIANT=intern');
+  if (publicFeedback.length === 1)
+    assert.equal(variant, 'public', 'the public feedback receipt requires CLOWDER_FEEDBACK_VARIANT=public');
+}
 const targets = new Set();
 const staged = await Promise.all(
   packages.map(async (row) => {
@@ -48,11 +98,43 @@ const staged = await Promise.all(
   }),
 );
 
+let output = { packages: staged.map(({ row }) => row) };
+if (features) {
+  const incoming = output.packages;
+  const incomingCommon = incoming.filter((row) => !isFeedback(row));
+  const internRow = incoming.find(isInternFeedback);
+  if (internRow) {
+    assert.equal(existing.packages.filter(isPublicFeedback).length, 1, 'stage public feedback first');
+    // The intern build swaps only the single intern receipt. Keep the previous
+    // public feedback receipt and refresh the six shared feature packages.
+    const remaining = new Map(incomingCommon.map((row) => [row.pluginId, row]));
+    const updated = [];
+    for (const row of existing.packages ?? []) {
+      if (isInternFeedback(row)) continue;
+      if (isPublicFeedback(row)) {
+        updated.push(row);
+        continue;
+      }
+      const replacement = remaining.get(row.pluginId);
+      if (!replacement) continue;
+      updated.push(replacement);
+      remaining.delete(row.pluginId);
+    }
+    updated.push(...remaining.values());
+    output = { packages: updated, feedbackIntern: internRow };
+  } else {
+    const preservedIntern = existing.feedbackIntern;
+    output =
+      preservedIntern === undefined ? { packages: incoming } : { packages: incoming, feedbackIntern: preservedIntern };
+  }
+  assert.ok(!output.packages.some(isInternFeedback), 'feature packages cannot embed the intern feedback receipt');
+  assert.ok(output.packages.filter(isPublicFeedback).length <= 1, 'feature packages contain more than one feedback');
+  const identities = output.packages.map(({ pluginId }) => pluginId);
+  assert.equal(new Set(identities).size, identities.length, 'duplicate bundled package identity');
+}
+
 for (const { target, bytes } of staged) {
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, bytes);
 }
-await writeFile(
-  join(sourceRoot, `bundled-${group}-archive-inputs.json`),
-  `${JSON.stringify({ packages: staged.map(({ row }) => row) }, null, 2)}\n`,
-);
+await writeFile(receiptPath, `${JSON.stringify(output, null, 2)}\n`);

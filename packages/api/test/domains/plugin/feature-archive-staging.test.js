@@ -53,7 +53,7 @@ function featureFixture(index) {
   return { receipt, bytes };
 }
 
-test('eight Agents and seven staged features verify both digests before building offline archives', async (t) => {
+test('eight Agents and seven staged features verify both digests before building fifteen archives', async (t) => {
   const source = new URL('../../../src/domains/plugin/', import.meta.url);
   const dist = new URL('../../../dist/domains/plugin/', import.meta.url);
   const fixture = await bundledBuildFixture(t);
@@ -86,6 +86,10 @@ test('eight Agents and seven staged features verify both digests before building
   const features = Array.from({ length: 7 }, (_, i) => featureFixture(i));
   for (const { receipt, bytes } of features) await writeFile(join(incoming, receipt.filename), bytes);
   const receipts = features.map(({ receipt }) => receipt);
+  assert.deepEqual(
+    receipts.map(({ pluginId }) => pluginId),
+    Array.from({ length: 7 }, (_, i) => `test.feature-${i}`),
+  );
   const receiptPath = join(incoming, 'feature-archives.json');
   const stage = () =>
     spawnSync(
@@ -104,7 +108,7 @@ test('eight Agents and seven staged features verify both digests before building
     const rejected = stage();
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, message);
-    assert.deepEqual(JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8')), { packages: [] });
+    assert.deepEqual(JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8')).packages, []);
   }
   await writeFile(receiptPath, JSON.stringify({ packages: receipts }));
   const result = stage();
@@ -114,8 +118,13 @@ test('eight Agents and seven staged features verify both digests before building
   build();
   const index = await bundled();
   assert.equal(Object.keys(index).length, 15);
+  assert.deepEqual(Object.keys(index).sort(), [...agents, ...receipts].map(({ pluginId }) => pluginId).sort());
   for (const { receipt, bytes } of features) {
     const entry = index[receipt.pluginId];
+    assert.equal(entry.catalogId, receipt.pluginId);
+    assert.equal(entry.pluginId, receipt.pluginId);
+    assert.equal(entry.version, receipt.version);
+    assert.equal(entry.archivePath, `${receipt.pluginId}/${receipt.version}/package.tgz`);
     assert.equal(entry.packageDigest, receipt.sri);
     assert.deepEqual(await readFile(join(fixture.pluginRoot, 'bundled-packages', entry.archivePath)), bytes);
   }

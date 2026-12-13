@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { PluginManagerPackageAssetError } from '../domains/plugin/index.js';
+import { z } from 'zod';
+import { type PluginManagerPackageAsset, PluginManagerPackageAssetError } from '../domains/plugin/index.js';
 import { createRequestStageTracker } from '../utils/request-stage-progress.js';
 import { pluginAccessError, requirePluginOwnerLocalAccess, requirePluginReadAccess } from './plugin-access-guards.js';
 import {
@@ -11,6 +12,36 @@ import {
   sendManagerError,
 } from './plugin-manager-route-contract.js';
 import type { PluginManagerRouteOptions } from './plugin-manager-routes.js';
+
+const MAX_BATCH_ICON_IDS = 32;
+const batchIconIdsSchema = z
+  .object({
+    ids: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_BATCH_ICON_IDS * 129),
+  })
+  .strict();
+
+function parseBatchIconIds(raw: string): string[] | undefined {
+  const parts = raw.split(',');
+  if (parts.length > MAX_BATCH_ICON_IDS) return undefined;
+  const ids = new Set<string>();
+  for (const part of parts) {
+    const parsed = pluginIdSchema.safeParse(part);
+    if (!parsed.success) return undefined;
+    ids.add(parsed.data);
+  }
+  return [...ids];
+}
+
+function iconDataUrl(asset: PluginManagerPackageAsset): string {
+  if (asset.contentType !== 'image/png' && asset.contentType !== 'image/svg+xml') {
+    throw new PluginManagerPackageAssetError('INVALID_ASSET', 'unsupported plugin icon content type');
+  }
+  return `data:${asset.contentType};base64,${asset.bytes.toString('base64')}`;
+}
 
 export function registerPluginManagerReadRoutes(app: FastifyInstance, options: PluginManagerRouteOptions): void {
   const accessOptions = { allowVerifiedCallbackPrincipal: true } as const;
@@ -98,6 +129,34 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
       return await options.manager.searchLocal(parsed.data.q);
     } catch (error) {
       return sendManagerError(reply, error);
+    }
+  });
+
+  app.get<{ Querystring: { ids?: string } }>('/api/plugin-manager/plugins/_local/icons', async (request, reply) => {
+    const access = requirePluginReadAccess(request, accessOptions);
+    if ('error' in access) return pluginAccessError(reply, access);
+    const query = batchIconIdsSchema.safeParse(request.query);
+    if (!query.success) return invalidRequest(reply);
+    const pluginIds = parseBatchIconIds(query.data.ids);
+    if (!pluginIds) return invalidRequest(reply);
+    const assetReader = options.asset;
+    if (!assetReader?.readInstalledIcons) {
+      return reply.status(503).send({ error: 'Plugin package assets are unavailable', code: 'ASSET_UNAVAILABLE' });
+    }
+    try {
+      const icons = await assetReader.readInstalledIcons(pluginIds);
+      return {
+        icons: icons.map(({ pluginId, packageDigest, asset }) => ({
+          pluginId,
+          packageDigest,
+          src: iconDataUrl(asset),
+        })),
+      };
+    } catch (error) {
+      if (error instanceof PluginManagerPackageAssetError) {
+        return reply.status(packageAssetStatus(error.code)).send({ error: error.message, code: error.code });
+      }
+      return reply.status(500).send({ error: 'Plugin package asset failed', code: 'ASSET_FAILED' });
     }
   });
 

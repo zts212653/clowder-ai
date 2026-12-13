@@ -59,7 +59,7 @@ export const BUNDLED_AGENT_DEFINITIONS = agentInputs.map((input) => {
   };
 });
 
-interface BundledFeatureArchiveInput {
+export interface BundledFeatureArchiveInput {
   readonly pluginId: string;
   readonly packageName: string;
   readonly version: string;
@@ -70,19 +70,96 @@ interface BundledFeatureArchiveInput {
   readonly target?: { readonly platform: string; readonly arch: string };
 }
 
-const featureInputs: readonly BundledFeatureArchiveInput[] = bundledFeatureInputs.packages;
+export interface BundledFeatureArchiveInputs {
+  readonly packages: readonly BundledFeatureArchiveInput[];
+  readonly feedbackIntern?: BundledFeatureArchiveInput;
+}
 
-export const BUNDLED_FEATURE_DEFINITIONS = featureInputs.map((input) => {
-  const result = validateManifest(input.manifest);
-  if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
-    throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid manifest identity`);
-  return {
-    catalogId: input.pluginId,
-    manifest: result.manifest,
-    prebuilt: { sha256: input.sha256, size: input.size, sri: input.sri },
-    producer: input,
-  };
-});
+export interface BundledFeatureDefinition extends BundledPluginDefinition {
+  readonly producer: BundledFeatureArchiveInput;
+}
+
+export type BundledFeedbackVariant = 'public' | 'intern';
+
+const PUBLIC_FEEDBACK_PACKAGE = '@clowder-ai/feedback';
+const INTERN_FEEDBACK_PACKAGE = '@clowder-ai/feedback-intern';
+const PUBLIC_FEEDBACK_PLUGIN = 'official.feedback';
+const INTERN_FEEDBACK_PLUGIN = 'official.feedback-intern';
+
+function isPublicFeedback(input: BundledFeatureArchiveInput): boolean {
+  return input.packageName === PUBLIC_FEEDBACK_PACKAGE || input.pluginId === PUBLIC_FEEDBACK_PLUGIN;
+}
+
+function isInternFeedback(input: BundledFeatureArchiveInput): boolean {
+  return input.packageName === INTERN_FEEDBACK_PACKAGE || input.pluginId === INTERN_FEEDBACK_PLUGIN;
+}
+
+/** Only the exact values select a variant; an absent value is the public default. */
+export function resolveBundledFeedbackVariant(value: string | undefined): BundledFeedbackVariant {
+  if (value === undefined || value === 'public') return 'public';
+  if (value === 'intern') return 'intern';
+  throw new TypeError(`CLOWDER_FEEDBACK_VARIANT must be exactly "public" or "intern"; received "${value}"`);
+}
+
+/**
+ * Selects the single feedback package for a distribution. A receipt without a
+ * `feedbackIntern` entry is already baked, so its packages stay independent of
+ * the environment and switching variants cannot alter a compiled result.
+ */
+export function selectBundledFeatureArchiveInputs(
+  inputs: BundledFeatureArchiveInputs,
+  variant: string | undefined = process.env.CLOWDER_FEEDBACK_VARIANT,
+): readonly BundledFeatureArchiveInput[] {
+  const intern = inputs.feedbackIntern;
+  if (intern === undefined) return inputs.packages;
+  const selected = resolveBundledFeedbackVariant(variant);
+  if (intern.packageName !== INTERN_FEEDBACK_PACKAGE || intern.pluginId !== INTERN_FEEDBACK_PLUGIN)
+    throw new TypeError('Bundled feature receipt has an invalid intern feedback identity');
+  const feedback = inputs.packages.filter(isPublicFeedback);
+  if (
+    inputs.packages.length !== 7 ||
+    inputs.packages.some(isInternFeedback) ||
+    feedback.length !== 1 ||
+    feedback[0]?.packageName !== PUBLIC_FEEDBACK_PACKAGE ||
+    feedback[0]?.pluginId !== PUBLIC_FEEDBACK_PLUGIN
+  )
+    throw new TypeError('Bundled feature selection requires six shared features and one public feedback receipt');
+  return selected === 'public'
+    ? inputs.packages
+    : inputs.packages.map((input) => (input === feedback[0] ? intern : input));
+}
+
+export function createBundledFeatureDefinitions(
+  inputs: readonly BundledFeatureArchiveInput[],
+): readonly BundledFeatureDefinition[] {
+  const pluginIds = new Set<string>();
+  let hasPublicFeedback = false;
+  let hasInternFeedback = false;
+  return inputs.map((input) => {
+    if (/^official\.rsi(?:-|$)/u.test(input.pluginId) || /^@clowder-ai\/rsi(?:-|$)/u.test(input.packageName))
+      throw new TypeError(`RSI is not part of the bundled feature selection: ${input.pluginId}`);
+    const result = validateManifest(input.manifest);
+    if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
+      throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid manifest identity`);
+    if (pluginIds.has(input.pluginId))
+      throw new TypeError(`Bundled feature archive ${input.pluginId} appears more than once`);
+    pluginIds.add(input.pluginId);
+    hasPublicFeedback ||= isPublicFeedback(input);
+    hasInternFeedback ||= isInternFeedback(input);
+    if (hasPublicFeedback && hasInternFeedback)
+      throw new TypeError('A bundled distribution cannot contain both feedback packages');
+    return {
+      catalogId: input.pluginId,
+      manifest: result.manifest,
+      prebuilt: { sha256: input.sha256, size: input.size, sri: input.sri },
+      producer: input,
+    };
+  });
+}
+
+const selectedFeatureInputs = selectBundledFeatureArchiveInputs(bundledFeatureInputs);
+
+export const BUNDLED_FEATURE_DEFINITIONS = createBundledFeatureDefinitions(selectedFeatureInputs);
 
 export const BUNDLED_AGENT_BINDINGS = BUNDLED_AGENT_DEFINITIONS.map(({ manifest, producer }) => ({
   pluginId: manifest.pluginId,

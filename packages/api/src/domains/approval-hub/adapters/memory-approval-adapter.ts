@@ -10,16 +10,127 @@ import {
 import type { MemoryPluginHost } from '../../plugin/host-surface/memory/memory-plugin-host.js';
 import type { IApprovalAdapter } from '../ports/IApprovalAdapter.js';
 
-function requireResult<T extends object>(value: T | MemoryApprovalSourceFailure): T {
-  if ('code' in value && 'status' in value)
-    throw Object.assign(new Error(value.error), { statusCode: value.status, code: value.code });
+/**
+ * A Memory approval projection that is not usable must stay unusable. The two codes mean
+ * different things to the caller: `PREPARING` is a retryable activation/fence refusal,
+ * `UNAVAILABLE` is a terminal read failure. Neither may be flattened into an empty page while
+ * the producer is expected to participate.
+ */
+type MemoryApprovalFailureCode = 'APPROVAL_HISTORY_PREPARING' | 'APPROVAL_HISTORY_UNAVAILABLE';
+
+/** Static, owner-free classification of where a 503 came from. Never derived from user or plugin text. */
+type MemoryApprovalFailurePhase =
+  | 'activation_pending'
+  | 'capability_missing'
+  | 'dispatch_refused'
+  | 'runtime_failure'
+  | 'schema_invalid'
+  | 'plugin_reported';
+
+const MEMORY_APPROVAL_FAILURE_TEXT: Record<MemoryApprovalFailureCode, string> = {
+  APPROVAL_HISTORY_PREPARING: 'Memory approval projection is starting',
+  APPROVAL_HISTORY_UNAVAILABLE: 'Memory approval projection unavailable',
+};
+
+function approvalProjectionError(
+  featureId: MemoryApprovalReadInput['featureId'],
+  code: MemoryApprovalFailureCode,
+  phase: MemoryApprovalFailurePhase,
+) {
+  // Keep the original readable prefix, then add only static routing facts for diagnostics.
+  return Object.assign(
+    new Error(`${MEMORY_APPROVAL_FAILURE_TEXT[code]} (featureId=${featureId} phase=${phase} code=${code})`),
+    {
+      statusCode: 503,
+      code,
+      retryable: code === 'APPROVAL_HISTORY_PREPARING',
+    },
+  );
+}
+
+/** A plugin-declared 503 keeps its own safe distinction; never forward plugin text or private detail. */
+function requireResult<T extends object>(
+  value: T | MemoryApprovalSourceFailure,
+  featureId: MemoryApprovalReadInput['featureId'],
+): T {
+  if ('code' in value && 'status' in value) throw approvalProjectionError(featureId, value.code, 'plugin_reported');
   return value;
+}
+
+function parseResult<T>(
+  schema: { parse(value: unknown): T },
+  value: unknown,
+  featureId: MemoryApprovalReadInput['featureId'],
+): T {
+  try {
+    return schema.parse(value);
+  } catch {
+    throw approvalProjectionError(featureId, 'APPROVAL_HISTORY_UNAVAILABLE', 'schema_invalid');
+  }
+}
+
+/**
+ * Host-owned local proof that Memory is definitively disabled or uninstalled. It is consulted
+ * only while `isReady()` is false; any activation, runtime or storage uncertainty must return
+ * false so the producer keeps failing closed with 503.
+ */
+export type MemoryApprovalAbsenceProbe = () => boolean | Promise<boolean>;
+
+/**
+ * The five Memory producers share one Host probe. Concurrent not-ready list reads may coalesce
+ * onto the same in-progress probe, but a settled answer is deleted immediately: no cross-request
+ * cache, polling timer or remote fetch.
+ */
+const inFlightAbsenceProbes = new WeakMap<MemoryApprovalAbsenceProbe, Promise<boolean>>();
+
+async function probeDefinitivelyAbsent(probe: MemoryApprovalAbsenceProbe): Promise<boolean> {
+  const inFlight = inFlightAbsenceProbes.get(probe);
+  if (inFlight) return inFlight;
+  const query = Promise.resolve()
+    .then(probe)
+    .then(
+      (absent) => absent === true,
+      () => false,
+    );
+  inFlightAbsenceProbes.set(probe, query);
+  try {
+    return await query;
+  } finally {
+    if (inFlightAbsenceProbes.get(probe) === query) inFlightAbsenceProbes.delete(probe);
+  }
 }
 
 export function createMemoryApprovalAdapter(
   featureId: MemoryApprovalReadInput['featureId'],
-  provider: Pick<MemoryPluginHost, 'attempt' | 'isReady'>,
+  provider: Pick<MemoryPluginHost, 'attempt' | 'isReady'> & { canReadApprovals?: () => boolean },
+  isDefinitivelyAbsent?: MemoryApprovalAbsenceProbe,
 ): IApprovalAdapter {
+  /**
+   * `isReady()` describes the activation, not this operation. The adapter must still refuse
+   * safely when the admitted package never advertised `approvals.read`, instead of letting a
+   * dispatcher failure masquerade as an ordinary read error.
+   */
+  function requireReady() {
+    if (!provider.isReady()) {
+      throw approvalProjectionError(featureId, 'APPROVAL_HISTORY_PREPARING', 'activation_pending');
+    }
+    if (provider.canReadApprovals?.() === false) {
+      throw approvalProjectionError(featureId, 'APPROVAL_HISTORY_UNAVAILABLE', 'capability_missing');
+    }
+  }
+
+  /**
+   * Only a definitively disabled or uninstalled Memory may leave the pending/settled union.
+   * Everything else (starting, activation failure, runtime error, storage error, unknown)
+   * keeps its 503, and the ready path never pays for this probe.
+   */
+  async function omitFromList(): Promise<boolean> {
+    if (provider.isReady() || !isDefinitivelyAbsent) return false;
+    if (!(await probeDefinitivelyAbsent(isDefinitivelyAbsent))) return false;
+    // Readiness may have arrived while probing; serve the real projection instead.
+    return !provider.isReady();
+  }
+
   async function read(userId: string, input: MemoryApprovalReadInput) {
     const outcome = await provider.attempt(
       { operation: 'approvals.read', input },
@@ -27,39 +138,50 @@ export function createMemoryApprovalAdapter(
         catId: 'user',
         userId,
         threadId: 'approval-hub',
+        // Owner identity authorizes the approval read; it is not private-file access.
         invocationId: randomUUID(),
         async assertCurrent() {},
       },
     );
     if (outcome.status === 'failed') {
-      throw Object.assign(new Error('Memory approval projection unavailable'), {
-        statusCode: 503,
-        code: 'APPROVAL_HISTORY_UNAVAILABLE',
-      });
+      // `not_started` is the Host proving package code never ran: safe to retry. `unknown`
+      // means the dispatcher was entered, so the projection stays unavailable.
+      const retryable = outcome.effect === 'not_started';
+      throw approvalProjectionError(
+        featureId,
+        retryable ? 'APPROVAL_HISTORY_PREPARING' : 'APPROVAL_HISTORY_UNAVAILABLE',
+        retryable ? 'dispatch_refused' : 'runtime_failure',
+      );
     }
     return outcome.value;
   }
+
   return {
     featureId,
     async listPending(userId) {
-      if (!provider.isReady()) return [];
+      if (await omitFromList()) return [];
+      requireReady();
       const value = await read(userId, { kind: 'pending', featureId });
-      return requireResult(memoryApprovalPendingResultSchema.parse(value)).records;
+      return requireResult(parseResult(memoryApprovalPendingResultSchema, value, featureId), featureId).records;
     },
     async listSettled(userId, options) {
-      if (!provider.isReady()) return [];
+      if (await omitFromList()) return [];
+      requireReady();
       const value = await read(userId, { kind: 'settled', featureId, limit: options?.limit });
-      return requireResult(memoryApprovalSettledResultSchema.parse(value)).records;
+      return requireResult(parseResult(memoryApprovalSettledResultSchema, value, featureId), featureId).records;
     },
     async listSettledPage(userId, options) {
-      if (!provider.isReady()) return { records: [], frontier: null, hasMore: false };
+      if (await omitFromList()) return { records: [], frontier: null, hasMore: false };
+      requireReady();
       const value = await read(userId, { kind: 'settled_page', featureId, ...options });
-      return requireResult(memoryApprovalSettledPageResultSchema.parse(value));
+      return requireResult(parseResult(memoryApprovalSettledPageResultSchema, value, featureId), featureId);
     },
     async readDecision(userId, proposalId) {
-      if (!provider.isReady()) return { state: 'closed' };
+      // A decision read never consults the absence probe: reporting `closed` for a disabled or
+      // failed producer would drop the owner's pending receipt instead of retrying it later.
+      requireReady();
       const value = await read(userId, { kind: 'decision', featureId, proposalId });
-      return requireResult(memoryApprovalDecisionResultSchema.parse(value));
+      return requireResult(parseResult(memoryApprovalDecisionResultSchema, value, featureId), featureId);
     },
   };
 }

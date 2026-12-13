@@ -21,8 +21,17 @@ export interface PluginManagerPackageAsset {
   readonly etag: string;
 }
 
+/** One verified installed-package icon, keyed by the inventory package it came from. */
+export interface PluginManagerInstalledIcon {
+  readonly pluginId: string;
+  readonly packageDigest: string;
+  readonly asset: PluginManagerPackageAsset;
+}
+
 export interface PluginManagerPackageAssetPort {
   readIcon(pluginId: string): Promise<PluginManagerPackageAsset>;
+  /** Batch read over installed packages only: one inventory snapshot, no catalog or repository probes. */
+  readInstalledIcons(pluginIds: readonly string[]): Promise<readonly PluginManagerInstalledIcon[]>;
 }
 
 export interface PluginManagerPackageDocumentationPort {

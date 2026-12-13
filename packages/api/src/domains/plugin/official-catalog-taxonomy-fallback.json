@@ -170,6 +170,13 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "整理截图与诊断信息并生成脱敏反馈"
     },
+    "official.feedback-intern": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": ["panel"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "整理脱敏报告并打开 CodeHub 建议单"
+    },
     "official.feishu-meeting-intake": {
       "category": "workspace",
       "setupLevel": "requires-config",
