@@ -193,22 +193,42 @@ export function parseShimFile(cmdPath: string): string | null {
   }
 
   const candidates: string[] = [];
-  // Some batch wrappers name the entry script in a literal SET and pass it to a
-  // bundled runtime. Resolve only plain filenames, never evaluate the batch file.
-  const scripts = new Map<string, string>();
-  for (const match of shimContent.matchAll(/^[ \t]*@?set[ \t]+"?(\w+)=([\w .-]+\.[cm]?js)"?[ \t]*$/gim)) {
-    scripts.set(match[1].toUpperCase(), match[2]);
+  // Resolve local literal path aliases in order. Do not select a SET target
+  // that never reaches the launch line, or run the wrapper to discover it.
+  const paths = new Map<string, string>();
+  const launchLines: string[] = [];
+  let workingDir = '';
+  for (const line of shimContent.split(/\r?\n/)) {
+    const expanded = line.replace(/%([a-z_]\w*)%/gi, (token, key: string) => paths.get(key.toUpperCase()) ?? token);
+    const assignment = expanded.match(/^\s*@?set\s+"?(\w+)=([^"]*)"?\s*$/i);
+    if (assignment) {
+      const key = assignment[1].toUpperCase();
+      const value = assignment[2].trim();
+      if (/^(?:%~dp0|%dp0%?)?[\w .@\\/-]*$/i.test(value)) paths.set(key, value);
+      else paths.delete(key);
+      continue;
+    }
+    const cd = expanded.match(/^\s*@?(?:cd(?:\s+\/d)?|pushd)\s+"?((?:%~dp0|%dp0%?)[\w .@\\/-]*)"?\s*$/i);
+    if (cd) {
+      workingDir = cd[1].trim();
+      continue;
+    }
+    if (workingDir && expanded.includes('%*')) {
+      const entry = expanded.match(/\s+"?((?:\.[\\/])?[\w.@\\/-]+\.[cm]?js)"?(?=\s|$)/i);
+      if (entry) launchLines.push('"' + workingDir + '\\' + entry[1] + '"');
+    }
+    launchLines.push(expanded);
   }
+  const launch = launchLines.join('\n');
 
   // Relative paths: %~dp0\..., %dp0\..., %dp0%\...
-  for (const match of shimContent.matchAll(/(?:%~dp0[\\/]?|%dp0%?[\\/])([^"\r\n]+)/gi)) {
+  for (const match of launch.matchAll(/(?:%~dp0[\\/]?|%dp0%?[\\/])([^"\r\n]+)/gi)) {
     const raw = match[1].replace(/\\/g, '/').replace(/\s+%\*.*$/, '');
-    const entry = raw.replace(/%(\w+)%$/, (token, key: string) => scripts.get(key.toUpperCase()) ?? token);
-    candidates.push(join(shimDir, entry));
+    candidates.push(join(shimDir, raw));
   }
 
   // Absolute paths via environment variables (#284): %APPDATA%\..., %LOCALAPPDATA%\..., etc.
-  for (const match of shimContent.matchAll(/%([A-Z_][A-Z0-9_]*)%\\([^"\r\n]+)/gi)) {
+  for (const match of launch.matchAll(/%([A-Z_][A-Z0-9_]*)%\\([^"\r\n]+)/gi)) {
     if (/^~?dp0$/i.test(match[1])) continue;
     const envValue = process.env[match[1]];
     if (!envValue) continue;
@@ -219,7 +239,7 @@ export function parseShimFile(cmdPath: string): string | null {
   // Absolute quoted paths, e.g. "\"C:\...\node.exe\" \"C:\...\cli.cjs\" %*".
   // Some installers and generated shims pin both the runtime and entry script
   // by full path instead of using %~dp0, so resolve those literals directly.
-  for (const match of shimContent.matchAll(/"([A-Za-z]:[\\/][^"\r\n]+)"/g)) {
+  for (const match of launch.matchAll(/"([A-Za-z]:[\\/][^"\r\n]+)"/g)) {
     candidates.push(match[1]);
   }
 
