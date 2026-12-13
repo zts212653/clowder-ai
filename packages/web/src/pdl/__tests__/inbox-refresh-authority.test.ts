@@ -72,6 +72,7 @@ function inbox() {
     BADGES: {},
     ENT: {},
     SET_AFTER: {},
+    NAV_RESET: [],
     CHANGES: { cafeSel: vi.fn() },
     __heldNeeded: heldNeeded,
     render,
@@ -165,6 +166,45 @@ it('does not start a deferred read after the inbox is no longer needed', async (
   await app.demand('sidebar');
   app.sidebar('');
   expect(app.get).not.toHaveBeenCalled();
+});
+
+it('projects and handles unified decisions beyond the mentions page without duplicates or mixed owners', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  const page = app.page();
+  const [mention, proposal] = page.items;
+  const memory = {
+    decisionRef: 'corpus',
+    summary: 'Review profile update',
+    approval: {
+      ...proposal.approval,
+      proposalId: 'corpus',
+      sourceFeatureId: 'F231',
+      inlineApprovable: false,
+      navigation: { state: 'anchored', approvalCardRef: { threadId: 'memory-source', messageId: 'memory-mid' } },
+    },
+  };
+  let secondOwner = page.identity.ownerUserId;
+  app.get.mockImplementation(async (path, params) => {
+    if (!path.endsWith('/decisions') || params?.mentionPeriod === 'handled') return original(path, params);
+    return Number(params?.offset) === 20
+      ? { ...page, identity: { ownerUserId: secondOwner }, items: [memory, proposal, memory] }
+      : { ...page, items: [mention], page: { hasMore: true } };
+  });
+  await app.load();
+  expect(app.read("inboxPendingCount('memory-source')")).toBe(1);
+  expect(app.vm().main.decide).toMatchObject([
+    { id: 'memory-mid', ctx: { canDecide: false, canReview: true } },
+    { id: 'proposal-mid', ctx: { canDecide: true } },
+  ]);
+  await app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})");
+  expect(app.action).toHaveBeenCalledExactlyOnceWith('inboxDecide', { id: 'proposal', owner: 'owner', res: 'accept' });
+  app.read("CS.ib.view='approvals'");
+  expect(app.vm().ap.pendingItems).toHaveLength(2);
+  secondOwner = 'another-owner';
+  await app.load();
+  expect(app.vm().displayOnly).toBe(true);
+  await expect(app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
 });
 
 it('retains rows, badges, expansion and choices through refresh/failure but withdraws every write authority', async () => {

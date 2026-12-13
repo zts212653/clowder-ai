@@ -48,12 +48,7 @@ function bindInbox() {
     owner;
   function rebuildPendingCounts() {
     const next = {};
-    const seen = new Set();
     allDecisions.forEach(function (r) {
-      if (r && r.decisionRef) {
-        if (seen.has(r.decisionRef)) return;
-        seen.add(r.decisionRef);
-      }
       const tid = inboxDecisionThreadId(r);
       if (tid) next[tid] = (next[tid] || 0) + 1;
     });
@@ -69,6 +64,7 @@ function bindInbox() {
   async function loadAllDecisionItems(ticket, currentPage, currentOffset, opt) {
     const period = CS.ib.time === 'earlier' ? 'week' : CS.ib.time;
     const items = [];
+    const seen = new Set();
     for (let offset = 0; offset < 1000; offset += 20) {
       let pageData = null;
       if (currentPage && CS.ib.time !== 'earlier' && offset === currentOffset) {
@@ -84,10 +80,14 @@ function bindInbox() {
           return null;
         }
         if (ticket !== sequence) return null;
-        if (owner !== undefined && pageData?.identity?.ownerUserId !== owner) return null;
+        if (pageData?.identity?.ownerUserId !== currentPage.identity.ownerUserId) return null;
       }
       if (!pageData || !Array.isArray(pageData.items)) return null;
-      items.push.apply(items, pageData.items);
+      pageData.items.forEach(function (item) {
+        if (item.decisionRef && seen.has(item.decisionRef)) return;
+        if (item.decisionRef) seen.add(item.decisionRef);
+        items.push(item);
+      });
       if (!pageData.page?.hasMore || !pageData.items.length) return items;
     }
     return items;
@@ -132,22 +132,23 @@ function bindInbox() {
       currentOffset = (CS.ib.page - 1) * 20,
       pages = decisions.status === 'fulfilled' ? decisions.value : null;
     if (
-      pages &&
-      (owner === undefined || (pages[0].identity.ownerUserId === owner && pages[1].identity.ownerUserId === owner))
+      pages?.[0]?.identity?.ownerUserId &&
+      pages[0].identity.ownerUserId === pages[1]?.identity?.ownerUserId &&
+      (owner === undefined || pages[0].identity.ownerUserId === owner)
     ) {
-      read = receiveProjectValue(read, pages[0], 'inbox', diff);
-      handled = receiveProjectValue(handled, pages[1], 'inbox', diff);
-      confirmed = true;
+      const collected = await loadAllDecisionItems(ticket, pages[0], currentOffset, opt);
+      if (ticket !== sequence) return;
+      if (collected) {
+        read = receiveProjectValue(read, pages[0], 'inbox', diff);
+        handled = receiveProjectValue(handled, pages[1], 'inbox', diff);
+        allDecisions = collected;
+        confirmed = true;
+      }
     }
     if (extra.status === 'fulfilled')
       confirmations = receiveProjectValue(confirmations, extra.value.confirmations, 'inbox.confirmations', diff);
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
-    if (confirmed && read) {
-      const collected = await loadAllDecisionItems(ticket, read, currentOffset, opt);
-      if (ticket !== sequence) return;
-      if (Array.isArray(collected)) allDecisions = collected;
-    }
     if (rebuildPendingCounts()) navStale();
     await chatDataRender();
   }
@@ -242,6 +243,7 @@ function bindInbox() {
     S.inboxOpen = !S.inboxOpen;
     if (S.inboxOpen) {
       popAnchor('inbox', el);
+      if (started && heldNeeded.has('inbox')) settleHold(load());
     }
     render(true);
   };
@@ -360,11 +362,49 @@ function bindInbox() {
       });
     return (binding && binding.recovery) || (source && source.inboxRecoveries && source.inboxRecoveries[proposalId]);
   }
+  A.cafeIbReview = async function (d) {
+    await load();
+    const row = confirmed && allDecisions.find(function (r) {
+      return r.decisionRef === d.id && r.approval?.sourceFeatureId === 'F231' && r.approval.resolution === 'open';
+    });
+    const block = row && row.originalApprovalCard?.block;
+    if (!block?.bodyMarkdown) {
+      return dialog({ title: tc('proposalRecovery.readback'), text: tc('inboxRefresh.cardUnavailable') });
+    }
+    const request = { id: row.approval.proposalId, owner: read.identity.ownerUserId, block: JSON.stringify(block) };
+    S.inboxOpen = false;
+    dialog({
+      title: block.title || row.summary,
+      text: (block.fields || []).map(function (field) { return field.label + ' · ' + field.value; }).join('\n'),
+      doc: { text: block.bodyMarkdown },
+      acts: [
+        ['cancel', 'dialog'],
+        [tc('common.reject'), { act: 'cafeIbVerdict', data: ' data-res="reject"' }],
+        [tc('common.approve'), { act: 'cafeIbVerdict', primary: true, data: ' data-res="accept"' }],
+      ],
+      reviewDecision: async function (res) {
+        requireCurrent();
+        await chatPort.action('inboxReviewDecision', { ...request, res: res });
+        await load();
+        return true;
+      },
+    });
+  };
+  A.cafeIbVerdict = function (d) {
+    const current = S.dialog;
+    if (!current?.reviewDecision || (d.res !== 'accept' && d.res !== 'reject')) return;
+    current.ok = true;
+    current.on = function () {
+      current.ok = false;
+      return current.reviewDecision(d.res);
+    };
+    return dialogSubmit();
+  };
   A.cafeIbDone = async function (d) {
     requireCurrent();
     const row =
       read &&
-      read.items.find(function (r) {
+      allDecisions.find(function (r) {
         const ref = r.originalApprovalCard
           ? r.originalApprovalCard.cardRef
           : r.approval && r.approval.navigation.state === 'anchored'
@@ -443,7 +483,7 @@ function bindInbox() {
         return m.handledReason === 'ignored';
       }),
       pending = read
-        ? read.items
+        ? allDecisions
             .filter(function (r) {
               return !r.userMention;
             })
@@ -456,7 +496,8 @@ function bindInbox() {
                       ? r.approval.navigation.approvalCardRef
                       : null,
                 id = ref ? ref.messageId : r.decisionRef,
-                recovery = r.approval && recoveryFor(r.approval.proposalId),
+                review = r.approval?.sourceFeatureId === 'F231',
+              recovery = r.approval && recoveryFor(r.approval.proposalId),
                 writable = !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable')),
                 card = chatRead('chatStream').items.find(function (m) {
                   return m.mid === id;
@@ -485,6 +526,8 @@ function bindInbox() {
                   thread: ref && ref.threadId,
                   noLoc: !ref,
                   proposalId: r.approval && r.approval.proposalId,
+                  decisionRef: r.decisionRef,
+                  canReview: review && confirmed && writable && r.approval.resolution === 'open',
                   canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
                   canDecide:
                     confirmed &&
@@ -500,8 +543,8 @@ function bindInbox() {
                   kView: 'view',
                   vAp: 'approvals',
                 },
-                act: ref ? 'msgJump' : '',
-                args: ref ? { t: ref.threadId, mid: ref.messageId } : {},
+                act: review ? 'cafeIbReview' : ref ? 'msgJump' : '',
+                args: review ? { id: r.decisionRef, t: ref?.threadId, mid: ref?.messageId } : ref ? { t: ref.threadId, mid: ref.messageId } : {},
               };
             })
         : [],

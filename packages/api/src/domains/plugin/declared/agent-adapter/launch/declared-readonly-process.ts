@@ -290,7 +290,12 @@ export async function resolveDeclaredReadonlyLaunch(
 async function resolveNativeHelper(nativeInput: NativeInput | undefined, selectedPath?: string) {
   if (!nativeInput?.command) return;
   const selection = selectedPath !== undefined && isAbsolute(selectedPath) ? selectedPath : undefined;
-  const resolved = await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, selection);
+  const resolved = await verifyPlanExecutable(
+    { source: 'path', command: nativeInput.command },
+    undefined,
+    selection,
+    'nativeInput',
+  );
   if (!resolved) return;
   return {
     command: resolved.executable.path,

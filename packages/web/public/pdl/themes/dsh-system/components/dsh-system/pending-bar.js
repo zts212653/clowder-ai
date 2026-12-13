@@ -53,8 +53,8 @@
     if (inboxPendingCount(chat.threadId) > pending.size) {
       const inbox = VM.cafeInbox();
       (inbox.main?.decide ?? inbox.ap?.pendingItems ?? []).forEach(({ act, args }) => {
-        if (act === 'msgJump' && args.t === chat.threadId && args.mid && !known.has(args.mid)) {
-          pending.set(cardKey(args), args);
+        if ((act === 'msgJump' || act === 'cafeIbReview') && args.t === chat.threadId && args.mid && !known.has(args.mid)) {
+          pending.set(cardKey(args), act === 'cafeIbReview' ? { ...args, review: true } : args);
         }
       });
     }
@@ -118,7 +118,7 @@
     const card = cards[index];
     selected = cardKey(card);
     showIndex(index);
-    return A.msgJump(card);
+    return card.review ? A.cafeIbReview(card) : A.msgJump(card);
   };
 
   A.dshStreamLatest = function () {

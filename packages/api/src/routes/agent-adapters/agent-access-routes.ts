@@ -79,12 +79,15 @@ type ProbeOutcome =
   | 'login_required'
   | 'requires_setup'
   | 'unavailable'
+  | 'launch_unavailable'
   | 'excluded';
 
 function probeOutcome(state: Omit<AdapterDetection, 'binding'>): ProbeOutcome {
   if (state.status === 'not-installed') return 'not_installed';
   if (state.status === 'login-required') return 'login_required';
   if (state.requiresSetup === true) return 'requires_setup';
+  if (state.status === 'unavailable' && state.reason === 'native_executable_unavailable') return 'launch_unavailable';
+  if (state.status === 'unavailable' && state.reason === 'native_probe_timeout') return 'timeout';
   return state.status === 'ready' ? 'ready' : 'unavailable';
 }
 
@@ -224,6 +227,16 @@ function aggregateCandidateGroups(
     const carrierRefs = Object.fromEntries(
       rows.flatMap((row) => (row.memberCarriers ?? []).map((carrier) => [carrier, row.id])),
     );
+    if (!installed.length) {
+      return {
+        ...preferred,
+        carrierRefs,
+        memberCarriers: undefined,
+        defaultCarrier: undefined,
+        supportedCarriers: undefined,
+        ...(preferred.capabilities ? { capabilities: { ...preferred.capabilities, carriers: [] } } : {}),
+      };
+    }
     return {
       ...preferred,
       carrierRefs,
