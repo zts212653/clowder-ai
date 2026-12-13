@@ -152,6 +152,7 @@ async function buildTree(root: string, dirPath: string, depth: number, maxDepth:
 
     const fullPath = join(dirPath, entry.name);
     const relPath = normalizeWorkspaceRelativePath(relative(root, fullPath));
+    if (isDenylisted(relPath)) continue;
 
     if (entry.isDirectory()) {
       if (depth + 1 >= maxDepth) {
@@ -486,7 +487,12 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         reply.status(e.code === 'NOT_FOUND' ? 404 : 403);
         return { error: e.message };
       }
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EACCES' || code === 'EPERM') {
+        reply.status(403);
+        return { error: 'Access denied' };
+      }
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
         reply.status(404);
         return { error: 'File not found' };
       }
