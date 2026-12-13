@@ -4515,6 +4515,159 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  const pendingThemes = [
+    { theme: 'sys:1', button: '.yn-pending-bar [data-act="ynPendingGo"]' },
+    { theme: 'pkg:dsh-system', button: '#dsh-pending-jump' },
+  ];
+  it.each(pendingThemes)('reviews duty triage from the pending bar before any decision in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const plan = {
+      id: 'triage:proposal:confirm',
+      userId: 'owner',
+      messageId: 'reply-1',
+      status: 'rendered',
+      triageTarget: { query: 'Start a new investigation' },
+      action: {
+        kind: 'concierge_triage_confirm',
+        planId: 'proposal',
+        intent: 'propose_thread',
+        summary: 'Review this',
+      },
+      createdAt: 1,
+    };
+    const post = vi.fn<FixtureApi['post']>(async () => {
+      plan.status = 'cancelled';
+      return { planId: 'proposal', status: 'cancelled' };
+    });
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId: 'pdl-test' };
+        if (path === '/api/concierge/confirmations') return { confirmations: [structuredClone(plan)] };
+        return get(path, params);
+      };
+      port.post = post;
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump');
+      const review = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({ act: 'cafeIbTriage', args: { id: plan.id } });
+      const trigger = w.document.querySelector(button);
+      expect(trigger).not.toBeNull();
+      expect(trigger.closest('[hidden]') === null, 'The duty review trigger must be visible').toBe(true);
+      trigger.click();
+      await w.__settled();
+      expect(jump).not.toHaveBeenCalled();
+      expect(review).toHaveBeenCalledExactlyOnceWith({ id: plan.id });
+      expect(trigger.textContent).toContain('查看并决定');
+      expect(w.document.querySelector('.dialog')?.textContent).toContain(plan.triageTarget.query);
+      expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Changed after opening';
+      await w.eval("A.cafeIbVerdict({res:'accept'})");
+      expect(w.eval('S.dialog.error')).toBe(w.eval("tc('inboxRefresh.retained')"));
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Start a new investigation';
+      await w.eval("A.cafeIbVerdict({res:'reject'})");
+      await w.__settled();
+      expect(post).toHaveBeenCalledExactlyOnceWith('/api/concierge/triage/proposal/cancel', {}, {});
+      expect(w.eval("inboxPendingCount('pdl-test')")).toBe(0);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(pendingThemes)('keeps ordinary anchors and missing-card fallbacks separate from triage in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const threadId = 'pdl-test';
+    let source = 'F221';
+    const { dom, w, port, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId };
+        if (path === '/api/concierge/confirmations' && source === 'unverified') {
+          return {
+            confirmations: [
+              {
+                id: 'triage:missing:confirm',
+                userId: 'owner',
+                messageId: 'unverified-mid',
+                status: 'rendered',
+                action: {
+                  kind: 'concierge_triage_confirm',
+                  planId: 'missing',
+                  intent: 'propose_thread',
+                  summary: 'No target',
+                },
+              },
+            ],
+          };
+        }
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const page = await get(path, params);
+        if (params?.mentionPeriod === 'handled' || source === 'unverified') return page;
+        const navigation =
+          source === 'legacy'
+            ? { state: 'legacy_unanchored', legacyThreadId: threadId }
+            : { state: 'anchored', approvalCardRef: { threadId, messageId: source + '-mid' } };
+        return Object.assign({}, page, {
+          items: [
+            {
+              decisionRef: 'approval:' + source,
+              summary: source,
+              approval: {
+                proposalId: source,
+                sourceFeatureId: source === 'legacy' ? 'F128' : source,
+                resolution: 'open',
+                requesterCatId: 'codex',
+                createdAt: 1,
+                navigation,
+              },
+            },
+          ],
+        });
+      };
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump').mockResolvedValue(true);
+      const triage = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      for (const kind of ['F221', 'F128', 'unverified']) {
+        source = kind;
+        await w.eval("A.refresh({k:'ib-approvals'})");
+        await w.__settled();
+        const trigger = w.document.querySelector(button);
+        expect(trigger.closest('[hidden]') === null).toBe(true);
+        trigger.click();
+        await w.__settled();
+        expect(jump).toHaveBeenCalledExactlyOnceWith({ t: threadId, mid: kind + '-mid' });
+        jump.mockClear();
+      }
+      source = 'legacy';
+      await w.eval("A.refresh({k:'ib-approvals'})");
+      await w.__settled();
+      const trigger = w.document.querySelector(button);
+      if (theme === 'sys:1') {
+        expect(trigger.textContent).toContain('查看待决');
+        trigger.click();
+        await w.__settled();
+        expect(w.eval('S.inboxOpen')).toBe(true);
+      } else {
+        expect(trigger.closest('[hidden]') !== null).toBe(true);
+      }
+      expect(jump).not.toHaveBeenCalled();
+      expect(triage).not.toHaveBeenCalled();
+      expect(port.post).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('keeps the pending bar and Inbox aligned as proposals and concierge confirmations leave the same thread', async () => {
     const threadId = 'pdl-test';
     const pending = new Set(['taste', 'entity']);

@@ -81,6 +81,7 @@ function bindInbox() {
         (next[conciergeThread] ??= []).push({
           ref: { threadId: conciergeThread, messageId: c.messageId },
           decisionRef: c.id,
+          triage: isPendingPlan(c),
           summary: confirmationTitle(c),
           createdAt: c.createdAt,
         });
