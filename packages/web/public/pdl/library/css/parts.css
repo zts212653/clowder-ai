@@ -221,6 +221,7 @@ form.search { margin: 0; }
 /* from cafe.css */ .cafe-trow.renaming .input { height: var(--ctl-s); }
 /* from cafe.css */ .cafe-gbtn .n { min-width: 0; overflow: clip; white-space: nowrap; text-overflow: ellipsis; color: var(--fg-strong); font-weight: 500; }
 /* from cafe.css */ .cafe-inbox { width: min(var(--span-6), calc(100vw - calc(18 * var(--unit)))); height: calc(100vh - 2 * var(--float-margin) - 2 * var(--sp-l));   /* 高度固定（铺满到窗口减去浮层边距，内容在里层滚动）：换视图、筛选时面不变大小，标题不动 */ padding: var(--sp-s) var(--sp-m) var(--sp-m); display: flex; flex-direction: column; gap: var(--sp-xs); }
+.cafe-inbox .lr-head > .lr-end > .lr-acts:has([data-act="cafeIbDone"][data-res], [data-act="cafeIbReview"]) { opacity: 1; visibility: visible; pointer-events: auto; }
 /* from cafe.css */ .cafe-inbox h4 { margin: var(--sp-xs) 0; font-size: var(--fs-l); font-weight: 500; color: var(--fg-strong); }
 /* from cafe.css */ .cafe-m { position: relative; display: flex; gap: var(--sp-s); align-items: flex-start; border-radius: var(--r-m); }
 /* from cafe.css */ .cafe-m.picking { padding: var(--sp-xs); }

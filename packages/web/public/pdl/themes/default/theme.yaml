@@ -1567,7 +1567,7 @@ pdl:
             args:
               res: reject
           args:
-            id: id
+            id: decisionRef
           need: canDecide
         - id: ib.accept
           scope: row
@@ -1580,7 +1580,7 @@ pdl:
             args:
               res: accept
           args:
-            id: id
+            id: decisionRef
           need: canDecide
         - id: ib.review
           scope: row
@@ -11593,24 +11593,19 @@ pdl:
           blocks:
             - type: label
               text: t:inbox.decide
-            - type: fold
-              shape: bottom
-              height: s
-              key: ib-decide
-              blocks:
-                - type: list
-                  id: ib-decide
-                  from: $.main.decide
-                  item:
-                    $frag: INBOX_DECISION
-                  row: inbox.item
-                  empty: t:inbox.decideEmpty
-                  partial:
-                    of: $.main.partial
-                    map:
-                      "true": t:inbox.error.partial
-                      "false": ""
-                      _: $.main.partial
+            - type: list
+              id: ib-decide
+              from: $.main.decide
+              item:
+                $frag: INBOX_DECISION
+              row: inbox.item
+              empty: t:inbox.decideEmpty
+              partial:
+                of: $.main.partial
+                map:
+                  "true": t:inbox.error.partial
+                  "false": ""
+                  _: $.main.partial
             - type: fold
               shape: bottom
               height: s
@@ -32942,7 +32937,7 @@ pdl:
               label: t:inbox.submitAnswer
               act: cafeAskSubmit
               args:
-                mid: "@id"
+                mid: "@ctx.id"
                 p: ibq
           when: "@ask"
         - type: kv

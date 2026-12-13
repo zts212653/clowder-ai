@@ -4575,11 +4575,11 @@ describe('unmodified runtime and project chat bindings', () => {
         ctx: { thread: threadId, id: 'guard-mid', noLoc: false },
       });
       action.mockImplementation((name, args) => name === 'inboxDecide' && pending.delete(args.id));
-      await w.eval("A.cafeIbDone({id:'taste-mid',res:'accept'})");
+      await w.eval("A.cafeIbDone({id:'taste',res:'accept'})");
       await w.__settled();
       expect.soft(bar()).toContain('entity');
       expect.soft(bar()).not.toContain('taste');
-      await w.eval("A.cafeIbDone({id:'entity-mid',res:'reject'})");
+      await w.eval("A.cafeIbDone({id:'entity',res:'reject'})");
       await w.__settled();
       expect.soft(bar()).toContain('Guard proposal');
       expect(w.eval('VM.cafeInbox().main.decide')).toHaveLength(1);
@@ -4626,7 +4626,7 @@ describe('unmodified runtime and project chat bindings', () => {
     });
     try {
       action.mockClear();
-      w.eval("CS.ib.apPick={'remote-card':true}; CS.ib.view='approvals'");
+      w.eval("CS.ib.apPick={'approval:remote':true}; CS.ib.view='approvals'");
       expect(w.eval('VM.cafeInbox().ap.pendingItems[0].ctx.canDecide')).toBe(true);
       await w.eval("A.cafeIbBatch({res:'reject'})");
       expect(action).toHaveBeenCalledWith('inboxDecide', { id: 'remote', owner: 'owner', res: 'reject' }, undefined);

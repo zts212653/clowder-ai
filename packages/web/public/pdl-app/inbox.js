@@ -428,12 +428,8 @@ function bindInbox() {
   };
   A.cafeIbDone = async function (d) {
     requireCurrent();
-    const row =
-      read &&
-      allDecisions.find(function (r) {
-        const ref = inboxDecisionCardRef(r);
-        return d.id === (ref ? ref.messageId : r.decisionRef);
-      });
+    // Several pending decisions can share a source message. Dispatch only the selected decision.
+    const row = read && allDecisions.find((r) => r.decisionRef === d.id);
     if (d.kind === 'mention') {
       const current = requireMention({
         threadId: d.t,
@@ -454,7 +450,8 @@ function bindInbox() {
       if (ok === false) return false;
     } else {
       if (!row) return false;
-      await chatPort.action('cardDecide', { mid: d.id, v: d.res === 'accept' ? 'ok' : 'no' });
+      const mid = inboxDecisionCardRef(row)?.messageId || row.decisionRef;
+      await chatPort.action('cardDecide', { mid, v: d.res === 'accept' ? 'ok' : 'no' });
     }
     await load();
   };
@@ -511,15 +508,15 @@ function bindInbox() {
             })
             .map(function (r) {
               const ref = inboxDecisionCardRef(r),
-                id = ref ? ref.messageId : r.decisionRef,
+                mid = ref ? ref.messageId : r.decisionRef,
                 review = r.approval?.sourceFeatureId === 'F231',
                 recovery = r.approval && recoveryFor(r.approval.proposalId),
                 writable = !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable')),
                 card = chatRead('chatStream').items.find(function (m) {
-                  return m.mid === id;
+                  return m.mid === mid;
                 });
               return {
-                id: id,
+                id: r.decisionRef,
                 kind: r.runtimeInteraction ? 'ask' : 'proposal',
                 type: r.approval ? r.approval.sourceFeatureId : '',
                 title: r.summary,
@@ -538,7 +535,7 @@ function bindInbox() {
                 after: r.after,
                 slot: 'cafe.inbox.decide',
                 ctx: {
-                  id: id,
+                  id: mid,
                   thread: ref && ref.threadId,
                   noLoc: !ref,
                   proposalId: r.approval && r.approval.proposalId,
