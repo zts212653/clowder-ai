@@ -1713,7 +1713,8 @@ function bindProject() {
 
   A.wsFile = function (d) {
     editingOfficeFile = null;
-    const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
+    const path = String(d.p).replace(/:\d+(-\d+)?$/, '');
+    const data = { p: path.replace(/^(?:\.[\\/])+(?![\\/])/, ''), w: d.w || S.ws.wt };
     if (/^(?:\/|[A-Za-z]:[\\/])/.test(data.p)) {
       const owner = workbenchModels()
         .worktrees.filter(function (w) {
@@ -1782,7 +1783,7 @@ function bindProject() {
     return chatAction('fileOpen', data).then(function (result) {
       if (result !== false && (!d.allowOpen || d.allowOpen())) {
         if (d.renderHtml) S.ws.fileMode = 'render';
-        rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
+        rtOpen('panel', projectFileKey(result?.w ? { ...data, w: result.w } : data), { preview: !!d.preview });
         render(true);
         return true;
       }

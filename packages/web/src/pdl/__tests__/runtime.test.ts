@@ -2876,6 +2876,19 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('binds a relative chat file tab to the lazily discovered worktree', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval("S.ws.wt = ''");
+      action.mockResolvedValueOnce({ w: 'project' });
+      await w.eval("A.fileOpen({v:'./reports/note.md:12-16'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { p: 'reports/note.md', w: '' }, undefined);
+      expect(w.eval('projectFiles[S.panel]')).toEqual({ p: 'reports/note.md', w: 'project' });
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('shows the permitted reason for rejected file links without echoing the path or raw error', async () => {
     const { dom, w, action } = await boot();
     try {
