@@ -12,8 +12,8 @@
  * provider output.
  */
 
-import { createModuleLogger } from '../../../infrastructure/logger.js';
-import { sanitizeCliStderr } from '../../../utils/sanitize-cli-stderr.js';
+import { createModuleLogger } from '../../../../infrastructure/logger.js';
+import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 
 const log = createModuleLogger('plugin/native-exit');
 

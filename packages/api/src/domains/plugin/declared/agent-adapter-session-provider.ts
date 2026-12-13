@@ -34,7 +34,7 @@ import { HostProviderLaunchRejected } from '../../cats/services/agents/session-c
 import type { AgentMessage, LocalSessionReadInput } from '../../cats/services/types.js';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
-import { logNativeExitDiagnostic } from './agent-adapter-exit-diagnostics.js';
+import { logNativeExitDiagnostic } from './agent-adapter/agent-adapter-exit-diagnostics.js';
 import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
 import { projectNativeLaunch } from './agent-adapter/launch/project-agent-native-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';

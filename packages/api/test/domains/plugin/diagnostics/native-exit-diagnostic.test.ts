@@ -12,7 +12,7 @@ process.env.LOG_DIR = mkdtempSync(join(tmpdir(), 'native-exit-diagnostic-'));
 
 const { logger } = await import('../../../../src/infrastructure/logger.js');
 const { summarizeNativeExitDiagnostic } = await import(
-  '../../../../src/domains/plugin/declared/agent-adapter-exit-diagnostics.js'
+  '../../../../src/domains/plugin/declared/agent-adapter/agent-adapter-exit-diagnostics.js'
 );
 const { createAgentAdapterSessionProvider } = await import(
   '../../../../src/domains/plugin/declared/agent-adapter-session-provider.js'
