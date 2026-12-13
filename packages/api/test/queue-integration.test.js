@@ -404,14 +404,7 @@ describe('Queue Integration (E2E scenarios)', () => {
       targetCats: ['opus'],
       intent: 'execute',
     });
-    await emitQueueUpdated(
-      socketMock.manager,
-      'user-1',
-      'thread-1',
-      queue.list('thread-1', 'user-1'),
-      messageStore,
-      'enqueued',
-    );
+    await emitQueueUpdated(socketMock.manager, 'user-1', 'thread-1', queue.list('thread-1', 'user-1'), 'enqueued');
     localProcessor.requestDrain?.('thread-1');
     await settle();
 
