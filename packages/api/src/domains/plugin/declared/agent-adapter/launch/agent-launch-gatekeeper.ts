@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -435,7 +435,15 @@ async function verifyPlanExecutableUncached(
     !shimPath &&
     /\.(cmd|bat)$/i.test(declared.path)
   ) {
-    return { declared, executable: declared };
+    const batch = await readFile(declared.path, 'utf8');
+    const forwards = batch.split(/\r?\n/).some((line) => {
+      const call = line.trim().match(/^@?(?:call\s+)?(?:"([^"]+)"|(\S+))\s+(.*?)%\*$/i);
+      if (!call) return false;
+      const command = call[1] ?? call[2];
+      if (/(?:^|[\\/])node(?:\.exe)?$/i.test(command)) return /(?:\.[cm]?js|%\w+%)"?\s+$/i.test(call[3]);
+      return /\.(?:exe|cmd|bat)$/i.test(command) || /^%\w+%$/.test(command);
+    });
+    if (forwards) return { declared, executable: declared };
   }
   const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
@@ -509,7 +517,12 @@ export async function captureAgentLaunchInput(
           script: undefined,
         }
       : nativeInput.command
-        ? await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand, 'nativeInput')
+        ? await verifyPlanExecutable(
+            { source: 'path', command: nativeInput.command },
+            undefined,
+            nativeCommand,
+            'nativeInput',
+          )
         : undefined;
   if ((nativeInput?.registeredAcp || nativeInput?.command) && !helperCommand)
     refuse('Agent helper native executable is unavailable');

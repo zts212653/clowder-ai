@@ -484,9 +484,7 @@ test('native profiles normalize the data root and reject linked profile director
   await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
 });
 
-test('Windows adapter discovery resolves static npm and batch targets without running a shell', {
-  skip: process.platform !== 'win32',
-}, async (t) => {
+test('Windows shim and batch input checks', { skip: process.platform !== 'win32' }, async (t) => {
   const bin = await realpath(await mkdtemp(join(tmpdir(), 'adapter shims ')));
   t.after(() => rm(bin, { recursive: true, force: true }));
   const previous = process.env.PATH;
@@ -523,6 +521,9 @@ test('Windows adapter discovery resolves static npm and batch targets without ru
   assert.equal(helper?.executable.path, batch);
   assert.equal(helper?.script, undefined);
   await assert.rejects(verifyPlanExecutable(target), /direct executable/);
+  const bare = join(bin, 'empty-entry.cmd');
+  await writeFile(bare, '@node %*');
+  await assert.rejects(verifyPlanExecutable(target, undefined, bare, 'nativeInput'), /direct executable/);
   const unknown = join(bin, 'other.ps1');
   await writeFile(unknown, 'Write-Output "not a launcher"');
   await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown));
