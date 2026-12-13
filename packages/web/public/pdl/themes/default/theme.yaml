@@ -476,8 +476,8 @@ pdl:
                   blocks:
                     - type: select
                       id: $.fieldIds.carrier
-                      label: t:nativeSetup.carrier
-                      prefix: t:nativeSetup.carrier
+                      label: $.carrierLabel
+                      prefix: $.carrierLabel
                       value: $.carrier
                       from: $.carrierOptions
                       change: nativePreference

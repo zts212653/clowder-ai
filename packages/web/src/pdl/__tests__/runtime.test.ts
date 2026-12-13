@@ -10038,6 +10038,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
     const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
     expect(role?.textContent).not.toContain('当前接入载体');
+    expect(carrier().getAttribute('aria-label')).toBe('接入载体 · Local CLI');
     for (const expanded of [true, false, true]) {
       carrier().click();
       expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));

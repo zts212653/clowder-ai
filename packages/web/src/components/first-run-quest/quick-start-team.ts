@@ -81,8 +81,19 @@ function matchesPreferredProvider(runtime: QuickStartRuntime, provider: string) 
   return token !== '' && runtimeIdentities(runtime).has(token);
 }
 
+export function detectedCarriers(
+  runtime: Pick<QuickStartRuntime, 'capabilities' | 'supportedCarriers' | 'memberCarriers'>,
+) {
+  const { capabilities, supportedCarriers, memberCarriers } = runtime;
+  const declared = capabilities?.carriers ?? supportedCarriers ?? memberCarriers;
+  return declared?.filter(
+    (mode) =>
+      (!supportedCarriers || supportedCarriers.includes(mode)) && (!memberCarriers || memberCarriers.includes(mode)),
+  );
+}
+
 export function quickStartCarriers(runtime: QuickStartRuntime) {
-  const declared = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
+  const declared = detectedCarriers(runtime);
   const fallback = runtime.defaultCarrier ?? runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli');
   const carriers = declared?.length ? declared : [fallback];
   const preferred =

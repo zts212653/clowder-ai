@@ -13,6 +13,7 @@ import { buildNativeCreationPayload } from '@/components/first-run-quest/native-
 import type { NativePartner } from '@/components/first-run-quest/native-onboarding';
 import {
   buildQuickStartTeam,
+  detectedCarriers,
   type QuickStartRoleSlot,
   type QuickStartRuntime,
   type QuickStartServiceTier,
@@ -201,7 +202,7 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   const probedCarriers = new Map<string, readonly CatCarrier[]>();
   for (const candidate of discovered) {
     if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
-    const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
+    const live = detectedCarriers(candidate);
     const refs = candidate.carrierRefs;
     if (refs) {
       for (const ref of new Set(Object.values(refs))) {

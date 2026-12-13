@@ -583,14 +583,20 @@ it('reuses a single ready client and sends each model lookup and new member to i
   );
   expect(probeFailed.capabilities.carrierOptions).toBeUndefined();
   expect(probeFailed.slot.selectable).toBe(false);
-  const cliOnly = await readQuickStartRoleModels(
-    JSON.stringify({ slot, runtime: { ...runtime, capabilities: { carriers: ['cli'] } }, model: 'local-model' }),
-  );
-  expect(cliOnly.capabilities.carrierOptions).toBeUndefined();
-  expect(cliOnly.slot.form.carrier).toBe('cli');
-  expect(refs.at(-1)).toBe(carrierRefs.cli);
-  await createNativeMember(cliOnly.slot, 'single-client');
-  expect(created.at(-1)).toMatchObject({ carrier: 'cli', agentProvider: carrierRefs.cli });
+  for (const discovery of [
+    { capabilities: { carriers: ['cli'] } },
+    { capabilities: { carriers: ['app_server', 'cli'] }, supportedCarriers: ['cli'] },
+    { supportedCarriers: ['app_server', 'cli'], memberCarriers: ['cli'] },
+  ]) {
+    const cliOnly = await readQuickStartRoleModels(
+      JSON.stringify({ slot, runtime: { ...runtime, ...discovery }, carrier: 'app_server', model: 'local-model' }),
+    );
+    expect(cliOnly.capabilities.carrierOptions).toBeUndefined();
+    expect(cliOnly.slot.form.carrier).toBe('cli');
+    expect(refs.at(-1)).toBe(carrierRefs.cli);
+    await createNativeMember(cliOnly.slot, 'single-client');
+    expect(created.at(-1)).toMatchObject({ carrier: 'cli', agentProvider: carrierRefs.cli });
+  }
 });
 
 it('uses native readiness and preserves the original create body and idempotency key after a lost reply', async () => {

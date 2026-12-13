@@ -2413,7 +2413,7 @@ function bindMembers() {
                     initialModelIndex: undefined,
                     ...(runtime
                       ? {
-                          runtime: oldRuntime && runtime.id === oldRuntime.id ? oldRuntime : runtime,
+                          runtime,
                           customModel: old.slot.customModel,
                           serviceTier: old.slot.serviceTier,
                         }
@@ -2699,6 +2699,7 @@ function bindMembers() {
         ),
         carrier: form.carrier,
         carrierDisabled: locked || !p.runtime?.selectable,
+        carrierLabel: [tc('nativeSetup.carrier'), p.runtime?.label].filter(Boolean).join(' · '),
         carrierOptions,
         currentCarrier,
         identityConflict: p.identityConflict,
