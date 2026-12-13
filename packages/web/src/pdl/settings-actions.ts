@@ -34,9 +34,17 @@ export const saveThreadGoal = (id: string, value: string) =>
 // Browser subscription flow retained from usePushNotify; next-pwa owns /sw.js.
 export async function readPushClient() {
   const enabled = document.documentElement.dataset.catCafePwaRetirement === 'enabled';
-  const supported =
+  let supported =
     window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  const registration = enabled && supported ? await navigator.serviceWorker.getRegistration() : undefined;
+  let registration: ServiceWorkerRegistration | undefined;
+  if (enabled && supported) {
+    try {
+      registration = await navigator.serviceWorker.getRegistration();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+      supported = false;
+    }
+  }
   const subscription = registration ? await registration.pushManager.getSubscription() : null;
   return {
     isSupported: !!registration,
