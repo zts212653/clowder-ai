@@ -340,7 +340,11 @@ export function useWorkbenchBindings(
     if (!needed.git || !worktree) return;
     const id = worktree.id;
     if (worktree.head === 'nogit') {
-      setGit({ id, load: '' });
+      setGit({
+        id,
+        load: '',
+        errors: { status: 'git_unavailable', log: 'git_unavailable', health: 'git_unavailable' },
+      });
       return;
     }
     setGit({ id, load: 'loading', loads: { status: 'loading', log: 'loading', health: 'loading' } });
@@ -806,6 +810,9 @@ export function useWorkbenchBindings(
           return true;
         }
         if (args.k === 'git') {
+          if (workspace.worktrees.some((entry) => entry.id === workspace.worktreeId && entry.head === 'nogit')) {
+            return workspace.fetchWorktrees();
+          }
           refresh();
           return true;
         }
