@@ -344,6 +344,69 @@ function chatFindResults() {
       return { mid: m.id, thread: data.threadId };
     });
 }
+function memoryWritePreview(text) {
+  const line = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return line.length > 120 ? `${line.slice(0, 120)}…` : line;
+}
+function memoryWriteDiffAdded(diff) {
+  if (!diff || !Array.isArray(diff.hunks)) return '';
+  return diff.hunks
+    .map(function (hunk) {
+      return hunk[1]
+        .filter(function (line) {
+          return line[0] === '+';
+        })
+        .map(function (line) {
+          return line[1];
+        })
+        .join(' ');
+    })
+    .join(' ')
+    .trim();
+}
+function memoryWriteOpKind(write, ref, sources) {
+  if (!write) return ref ? ref.operation : '';
+  if (write.operation === 'edit') {
+    if (write.titleChange && write.descriptionChange) return 'edit_both';
+    if (write.titleChange) return 'edit_title';
+    if (write.descriptionChange) return 'edit_description';
+    return 'edit';
+  }
+  if (write.operation === 'append') {
+    if (sources.length === 1) return 'append_one';
+    if (sources.length > 1) return 'append_many';
+    if (write.descriptionChange) return 'append_description';
+    return 'append_joined';
+  }
+  return write.operation;
+}
+function memoryWriteSummary(write, descriptionDiff, sources) {
+  if (!write) return '';
+  const snippets = [];
+  if (write.titleChange) {
+    const before = String(write.titleChange.before || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const after = String(write.titleChange.after || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (before && after) snippets.push(`${before} → ${after}`);
+    else if (after) snippets.push(after);
+    else if (before) snippets.push(before);
+  }
+  if (descriptionDiff) {
+    const added = memoryWriteDiffAdded(descriptionDiff);
+    if (added) snippets.push(added);
+  }
+  if (sources.length) {
+    const first = sources[0];
+    const sourceText = first.summary || (!first.changed && first.quote) || '';
+    if (sourceText) snippets.push(sourceText);
+  }
+  return memoryWritePreview(snippets.filter(Boolean).join(' · '));
+}
 function memoryGroupVM(block, read, threadId, key) {
   const group = block.meta.memoryGroup;
   return {
@@ -357,6 +420,7 @@ function memoryGroupVM(block, read, threadId, key) {
             write =
               entry.write &&
               !entry.write.error &&
+              ref &&
               entry.write.matter.revision === ref.revision &&
               entry.write.operation === ref.operation
                 ? entry.write
@@ -376,12 +440,26 @@ function memoryGroupVM(block, read, threadId, key) {
           const original = entry.original,
             redacted =
               (claim && (claim.status === 'redacted' || claim.payload.kind === 'redacted')) ||
-              (event && event.status === 'redacted');
+              (event && event.status === 'redacted'),
+            refused = row.statusCode >= 400 || !!row.error || !!entry.error,
+            sources = (write ? write.entries : entry.matter ? entry.matter.entries : []).map(function (e) {
+              return matterEntryVM(e, false);
+            }),
+            titleDiff =
+              write && write.titleChange ? matterDiff(write.titleChange.before, write.titleChange.after) : null,
+            descriptionDiff =
+              write && write.descriptionChange
+                ? matterDiff(write.descriptionChange.before, write.descriptionChange.after)
+                : null,
+            writeOp = refused ? '' : memoryWriteOpKind(write, ref, sources),
+            writeRevision = writeOp ? (write ? write.matter.revision : ref ? ref.revision : null) : null,
+            writeCount = write ? sources.length : 0,
+            writeSummary = refused || redacted ? '' : memoryWriteSummary(write, descriptionDiff, sources);
           return {
             key: row.itemId,
             target: row.target,
             title: matter ? matter.title : person ? person.displayName : original ? original.block.title : '',
-            state: row.statusCode >= 400 || row.error || entry.error ? 'refused' : row.status || 'completed',
+            state: refused ? 'refused' : row.status || 'completed',
             error: row.error || entry.error,
             unreadable:
               (!!row.proposalId && !original) ||
@@ -402,19 +480,19 @@ function memoryGroupVM(block, read, threadId, key) {
                       : event
                         ? event.headline
                         : '',
-            sources: (write ? write.entries : entry.matter ? entry.matter.entries : []).map(function (e) {
-              return matterEntryVM(e, false);
-            }),
+            sources: sources,
             legacy: !!entry.matter,
+            writeOp: writeOp,
+            writeRevision: writeRevision,
+            writeCount: writeCount,
+            writeSummary: writeSummary,
             write: write && {
               op: write.operation,
               revision: write.matter.revision,
               at: write.recordedAt,
               sourcesChanged: !!write.sourcesChanged,
-              title: write.titleChange ? matterDiff(write.titleChange.before, write.titleChange.after) : null,
-              description: write.descriptionChange
-                ? matterDiff(write.descriptionChange.before, write.descriptionChange.after)
-                : null,
+              title: titleDiff,
+              description: descriptionDiff,
               previous: (write.previousEntries || []).map(function (e) {
                 return matterEntryVM(e, false);
               }),

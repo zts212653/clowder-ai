@@ -2642,29 +2642,30 @@ var ynMemoryReceiptNode = (function () {
   function decorate(row) {
     var write = row.write;
     if (row.target !== 'matter' || !write || row.unreadable || row.redacted || row.error ||
-      ['applied', 'saved', 'updated', 'written', 'completed', 'joined', 'deduped'].indexOf(row.state) < 0) return row;
+      ['applied', 'saved', 'updated', 'written', 'completed', 'joined', 'deduped', 'forgotten'].indexOf(row.state) < 0) return row;
+    var isEn = typeof S !== 'undefined' && S.lang === 'en';
     var sources = row.sources || [], count = sources.length, label;
     switch (write.op) {
-      case 'create': label = '已创建事情'; break;
-      case 'append': label = count ? '已追加 ' + count + ' 条进展' : write.description ? '概览已更新' : '已关联已有来源'; break;
-      case 'edit': label = write.title ? write.description ? '标题与概览已更新' : '标题已更新' : write.description ? '概览已更新' : '事情信息已更新'; break;
-      case 'correct': label = '条目已更正'; break;
-      case 'retire_entry': label = '条目已停用'; break;
-      case 'retire': label = '事情已归档'; break;
-      case 'forget': label = '事情已遗忘'; break;
+      case 'create': label = isEn ? 'Created matter' : '已创建事情'; break;
+      case 'append': label = count ? (isEn ? 'Appended ' + count + (count === 1 ? ' update' : ' updates') : '已追加 ' + count + ' 条进展') : write.description ? (isEn ? 'Updated overview' : '概览已更新') : (isEn ? 'Linked existing source' : '已关联已有来源'); break;
+      case 'edit': label = write.title ? write.description ? (isEn ? 'Updated title & overview' : '标题与概览已更新') : (isEn ? 'Updated title' : '标题已更新') : write.description ? (isEn ? 'Updated overview' : '概览已更新') : (isEn ? 'Updated matter' : '事情信息已更新'); break;
+      case 'correct': label = isEn ? 'Corrected entry' : '条目已更正'; break;
+      case 'retire_entry': label = isEn ? 'Retired entry' : '条目已停用'; break;
+      case 'retire': label = isEn ? 'Retired matter' : '事情已归档'; break;
+      case 'forget': label = isEn ? 'Forgot matter' : '事情已遗忘'; break;
       default: return row;
     }
     var snippets = [];
     if (write.title) {
       var before = diffLines(write.title, '-'), after = diffLines(write.title, '+');
-      snippets.push(before ? before + ' → ' + (after || '（空标题）') : after);
+      snippets.push(before ? before + ' → ' + (after || (isEn ? '(empty title)' : '（空标题）')) : after);
     }
     if (write.description) {
-      snippets.push(diffLines(write.description, '+') || '已移除原有概览内容');
+      snippets.push(diffLines(write.description, '+') || (isEn ? 'Removed previous overview' : '已移除原有概览内容'));
     }
     if (sources.length) {
       var source = sources[0];
-      snippets.push(source.summary || (!source.changed && source.quote) || '本次来源可在详情中查看');
+      snippets.push(source.summary || (!source.changed && source.quote) || (isEn ? 'View source details when expanded' : '本次来源可在详情中查看'));
     }
     return Object.assign({}, row, {
       ynReceiptTitle: label + ' · v' + write.revision,

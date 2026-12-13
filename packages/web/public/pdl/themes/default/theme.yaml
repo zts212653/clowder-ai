@@ -7697,6 +7697,37 @@ pdl:
                             _: "@target"
                         when: "!@title"
                     sub:
+                      - parts:
+                          - text:
+                              of: "@writeOp"
+                              map:
+                                create: t:memoryGroup.op.create
+                                append: t:memoryGroup.op.append
+                                append_one: t:memoryGroup.op.appendOne
+                                append_many:
+                                  t: memoryGroup.op.appendMany
+                                  args:
+                                    - "@writeCount"
+                                append_description: t:memoryGroup.op.editDescription
+                                append_joined: t:memoryGroup.op.appendJoined
+                                edit: t:memoryGroup.op.edit
+                                edit_title: t:memoryGroup.op.editTitle
+                                edit_description: t:memoryGroup.op.editDescription
+                                edit_both: t:memoryGroup.op.editBoth
+                                correct: t:memoryGroup.op.correct
+                                retire_entry: t:memoryGroup.op.retire_entry
+                                retire: t:memoryGroup.op.retire
+                                forget: t:memoryGroup.op.forget
+                                _: "@writeOp"
+                          - text:
+                              t: memoryGroup.revision
+                              args:
+                                - "@writeRevision"
+                            when: "@writeRevision"
+                          - text: "@writeSummary"
+                            when: "@writeSummary"
+                        sep: " · "
+                        when: "@writeOp"
                       - text:
                           of: "@state"
                           map:
@@ -7704,6 +7735,7 @@ pdl:
                             updated: t:memoryGroup.saved
                             written: t:memoryGroup.saved
                             applied: t:memoryGroup.saved
+                            forgotten: t:memoryGroup.forgotten
                             deferred: t:memoryGroup.deferred
                             joined: t:memoryGroup.joined
                             deduped: t:memoryGroup.joined
@@ -7711,6 +7743,7 @@ pdl:
                             refused: t:memoryGroup.refused
                             stale_ignored: t:memoryGroup.refused
                             _: t:memoryGroup.completed
+                        when: "!@writeOp"
                       - text: "@error"
                         when: "@error"
                     acts:
@@ -38694,6 +38727,39 @@ pdl:
                       - text: "@title"
                         when: "@ynReceiptTitle"
                         variant: meta
+                      - parts:
+                          - text:
+                              of: "@writeOp"
+                              map:
+                                create: t:memoryGroup.op.create
+                                append: t:memoryGroup.op.append
+                                append_one: t:memoryGroup.op.appendOne
+                                append_many:
+                                  t: memoryGroup.op.appendMany
+                                  args:
+                                    - "@writeCount"
+                                append_description: t:memoryGroup.op.editDescription
+                                append_joined: t:memoryGroup.op.appendJoined
+                                edit: t:memoryGroup.op.edit
+                                edit_title: t:memoryGroup.op.editTitle
+                                edit_description: t:memoryGroup.op.editDescription
+                                edit_both: t:memoryGroup.op.editBoth
+                                correct: t:memoryGroup.op.correct
+                                retire_entry: t:memoryGroup.op.retire_entry
+                                retire: t:memoryGroup.op.retire
+                                forget: t:memoryGroup.op.forget
+                                _: "@writeOp"
+                          - text:
+                              t: memoryGroup.revision
+                              args:
+                                - "@writeRevision"
+                            when: "@writeRevision"
+                          - text: "@writeSummary"
+                            when: "@writeSummary"
+                        sep: " · "
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "@writeOp"
                       - text:
                           of: "@state"
                           map:
@@ -38701,6 +38767,7 @@ pdl:
                             updated: t:memoryGroup.saved
                             written: t:memoryGroup.saved
                             applied: t:memoryGroup.saved
+                            forgotten: t:memoryGroup.forgotten
                             deferred: t:memoryGroup.deferred
                             joined: t:memoryGroup.joined
                             deduped: t:memoryGroup.joined
@@ -38708,7 +38775,9 @@ pdl:
                             refused: t:memoryGroup.refused
                             stale_ignored: t:memoryGroup.refused
                             _: t:memoryGroup.completed
-                        when: "!@ynReceiptTitle"
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "!@writeOp"
                       - text: "@error"
                         when: "@error"
                     acts:
