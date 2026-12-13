@@ -10888,7 +10888,13 @@ pdl:
                             of: $.library.evidence.edges_count
                             fmt: num
                         - l: t:memory.updatedAt
-                          v: $.library.evidence.x_demo.rebuildClock
+                          when: $.library.evidence.last_document_updated_at
+                          v:
+                            of: $.library.evidence.last_document_updated_at
+                            fmt: ago
+                        - l: t:memory.updatedAt
+                          when: "!$.library.evidence.last_document_updated_at"
+                          v: "—"
                     - type: list
                       id: cafeMemHealth
                       from:

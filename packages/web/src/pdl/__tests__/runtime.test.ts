@@ -1206,13 +1206,22 @@ describe('unmodified runtime and project chat bindings', () => {
       });
       health();
 
-      publish({ ...reads, maintenance, healthReport: reads.healthReport });
+      const metrics = { docs_count: 2, passages_count: 3, edges_count: 0 };
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: null }) });
       w.eval("CS.m.view='library';render(true)");
       await w.__settled();
       expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
       expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
         w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
       );
+      const updated = () =>
+        Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')).find(
+          (label) => label.textContent === w.eval("tc('memory.updatedAt')"),
+        )?.previousElementSibling?.textContent;
+      expect(updated()).toBe('—');
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: generatedAt }) });
+      await w.__settled();
+      expect(updated()).toBe(w.eval(`ENGINE_PARTS.format('ago', '${generatedAt}')`));
 
       publish(reads);
       w.eval("CS.m.view='status';render(true)");
