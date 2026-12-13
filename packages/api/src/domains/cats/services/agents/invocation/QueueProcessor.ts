@@ -755,7 +755,7 @@ export class QueueProcessor {
    *  F194: the reservation object is the exact pre-start owner; invocationId is
    *  bound immediately after durable record creation. */
   private processingSlots = new Map<string, ProcessingSlotReservation>();
-  private readonly restoredTargetStarts = new Map<string, Set<string>>();
+  private holdStartingTarget?: (threadId: string, entryId: string, catId: string) => boolean;
   /** Suppress automatic admission per slot while cancelAll/force-reset settles.
    *  Observers use the slot fence; only a canceled execution named by the owning
    *  cancel action may consume it. TTL bounds lock-only/missing-terminal cases. */
@@ -3858,36 +3858,50 @@ export class QueueProcessor {
     return 'owned_deferred_busy';
   }
 
-  /** Wait before claiming restored work, without holding a slot or delaying other recipients. */
+  /** A restored adapter can also receive new messages while it is still starting. */
   holdRestoredTargets(
     scopes: readonly { threadId: string; userId: string }[],
     pendingStart: (catId: string) => Promise<void> | undefined,
     signal: AbortSignal,
   ): void {
+    const starts = new Map<string, Map<string, string> | null>();
+    this.holdStartingTarget = (threadId, entryId, catId) => {
+      const waiting = starts.get(catId);
+      // Once the bounded wait settles (including timeout), let normal routing report any failure.
+      if (waiting === null || signal.aborted) return false;
+      if (waiting) {
+        waiting.set(entryId, threadId);
+        return true;
+      }
+      const pending = pendingStart(catId);
+      if (!pending) return false;
+      const entries = new Map([[entryId, threadId]]);
+      starts.set(catId, entries);
+      void pending
+        .finally(() => {
+          starts.set(catId, null);
+          if (signal.aborted) return;
+          const threads = new Set<string>();
+          for (const [id, thread] of entries) {
+            const current = this.deps.queue.getEntrySnapshotAcrossUsers(thread, id);
+            if (current?.status !== 'queued') continue;
+            // Legacy conversation inputs can resolve a recipient at admission without storing one.
+            if (current.targets.includes(catId) || (current.kind === 'conversation_input' && !current.targets.length))
+              threads.add(thread);
+          }
+          return Promise.all(Array.from(threads, (thread) => this.requestDrain(thread)));
+        })
+        .catch((err: unknown) =>
+          this.deps.log.warn({ err, threadId, entryId, catId }, '[QueueProcessor] restored target wake failed'),
+        );
+      return true;
+    };
     for (const { threadId, userId } of scopes) {
       const restored = this.deps.queue
         .list(threadId, userId)
         .filter((entry) => entry.status === 'queued' && !entry.execution.liveSessionId);
       for (const { id, targets } of restored) {
-        const waiting = new Set<string>();
-        const release = (catId: string) => {
-          waiting.delete(catId);
-          if (!waiting.size) this.restoredTargetStarts.delete(id);
-          if (signal.aborted) return;
-          const current = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, id);
-          if (current?.status === 'queued' && current.targets.includes(catId)) return this.requestDrain(threadId);
-        };
-        for (const catId of targets) {
-          const pending = pendingStart(catId);
-          if (!pending) continue;
-          waiting.add(catId);
-          void pending
-            .finally(() => release(catId))
-            .catch((err: unknown) =>
-              this.deps.log.warn({ err, threadId, entryId: id, catId }, '[QueueProcessor] restored target wake failed'),
-            );
-        }
-        if (waiting.size) this.restoredTargetStarts.set(id, waiting);
+        for (const catId of targets) this.holdStartingTarget(threadId, id, catId);
       }
     }
   }
@@ -4764,8 +4778,8 @@ export class QueueProcessor {
           const availableTargets = targets.filter(
             (catId) =>
               !heldTargets.has(catId) &&
-              !this.restoredTargetStarts.get(candidate.id)?.has(catId) &&
               !automaticAdmission.stoppedTargets.has(catId) &&
+              (candidate.execution.liveSessionId || !this.holdStartingTarget?.(threadId, candidate.id, catId)) &&
               this.isSlotAdmissible(threadId, catId, candidate),
           );
           if (availableTargets.length > 0) {

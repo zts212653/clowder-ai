@@ -515,13 +515,18 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
   const prioritySet = options.priorityBundledIds?.size ? options.priorityBundledIds : undefined;
   const priorityEntries = prioritySet ? entries.filter((entry) => prioritySet.has(entry.pluginId)) : entries;
   const deferredEntries = prioritySet ? entries.filter((entry) => !prioritySet.has(entry.pluginId)) : [];
-  const priority = priorityEntries.length
-    ? await prepareWithBundledDefaults(options, journal, priorityEntries, promotions)
-    : undefined;
+  // Preserve two-phase preparation for ordinary callers. With an explicit priority group,
+  // wait for the caller's activation barrier, then admit and start each adapter independently.
+  const prepared = prioritySet ? undefined : await prepareWithBundledDefaults(options, journal, entries, promotions);
   return {
     async activate() {
-      const activationFailed = priority ? await activateInstalled(options, priority.plan) : false;
-      const priorityFailed = priority?.failed || activationFailed;
+      let priorityFailed = false;
+      if (prepared) {
+        const activationFailed = await activateInstalled(options, prepared.plan);
+        priorityFailed = prepared.failed || activationFailed;
+      } else if (priorityEntries.length) {
+        priorityFailed = (await prepareWithBundledDefaults(options, journal, priorityEntries, promotions, true)).failed;
+      }
       options.onPriorityBundledSettled?.(priorityFailed ? 'failed' : 'ready');
       const deferred = deferredEntries.length
         ? await prepareWithBundledDefaults(options, journal, deferredEntries, promotions, true)

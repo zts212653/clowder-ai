@@ -867,6 +867,33 @@ test('native runtime compatibility discovery forwards the current operator and k
   assert.equal(scans, 1);
 });
 
+test('an empty automatic scan wakes on the priority group and reflects its actual bindings', async (t) => {
+  const bundled = allBundledRuntime();
+  let starting = true;
+  let waits = 0;
+  const f = await fixture(
+    t,
+    { ...bundled.runtime, list: async () => (starting ? [] : bundled.bindings) },
+    undefined,
+    () => [],
+    {
+      initialPluginsStarting: () => starting,
+      waitForInitialPlugins: async (signal) => {
+        assert.equal(signal.aborted, false);
+        waits++;
+        starting = false;
+        return 'ready';
+      },
+    },
+  );
+  for (const [pluginId, value] of bundled.authorities) f.setSplitAuthority(pluginId, value);
+  const response = await f.request({ refresh: false });
+  assert.equal(waits, 1);
+  assert.deepEqual(response.json().readiness, { state: 'ready' });
+  assert.equal(response.json().candidates.length, bundled.authorities.size - 1);
+  assert.ok(response.json().candidates.every((client) => !client.installed));
+});
+
 test('initial plugin startup only holds detection for the bounded startup window', async (t) => {
   let starting = true;
   let listCalls = 0;

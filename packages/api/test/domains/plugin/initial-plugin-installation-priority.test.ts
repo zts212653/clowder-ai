@@ -255,6 +255,48 @@ test('priority bundled installs and activations overlap under bounded concurrenc
   });
 });
 
+test('a ready priority adapter can activate while a peer installs without settling the whole group', async () => {
+  await withTempDir(async (directory) => {
+    const entries = [catalogEntry(0), catalogEntry(1), catalogEntry(2)];
+    const [slow, fast, deferred] = entries;
+    const release = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const harness = createHarness({
+      statePath: join(directory, 'plugins', 'initial-plugin-installation.json'),
+      entries,
+      priorityIds: [slow.pluginId, fast.pluginId],
+      installDelayMs: 0,
+      activateDelayMs: 0,
+      holdInstall: { pluginId: slow.pluginId, release: release.promise },
+      onProgress: {
+        planned() {},
+        failed() {},
+        completed(pluginId) {
+          if (pluginId === fast.pluginId) ready.resolve();
+        },
+      },
+    });
+    const finished = harness.installation.then((prepared) => {
+      assert.deepEqual(harness.activations, []);
+      return prepared.activate();
+    });
+    try {
+      await Promise.race([
+        ready.promise,
+        delay(2_000).then(() => assert.fail('Ready priority adapter blocked by a different install')),
+      ]);
+      assert.deepEqual(harness.activations, [fast.pluginId]);
+      assert.equal(harness.settled, undefined);
+      assert.equal(harness.installs.has(deferred.pluginId), false);
+    } finally {
+      release.resolve();
+      await finished;
+    }
+    assert.equal(harness.settled, 'ready');
+    assert.deepEqual(harness.activations, [fast.pluginId, slow.pluginId, deferred.pluginId]);
+  });
+});
+
 test('bounded concurrency is measurably faster than a serial pass', async () => {
   await withTempDir(async (directory) => {
     const entries = Array.from({ length: PLUGIN_COUNT }, (_, index) => catalogEntry(index));

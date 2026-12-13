@@ -66,6 +66,7 @@ export function registerAgentClientLibraryRoutes(
     configuration: Pick<PluginRuntimeConfigurationPort, 'readConfig'>;
     registry: SessionImplementationRegistry;
     agentAdaptersV2?: ReturnType<typeof createAgentAdapterV2Access>;
+    waitForPlugin?: (pluginId: string) => Promise<void>;
     projectRoot?: () => string;
     probe?: (target: CatalogTarget) => Promise<RuntimeModelCatalog>;
   },
@@ -77,6 +78,8 @@ export function registerAgentClientLibraryRoutes(
     const parsed = modelRequest.safeParse(request.body);
     if (!parsed.success || !parsed.data.ref) return reply.code(400).send({ error: '插件模型查询参数无效' });
     const { ref, model, accountRef, refresh, catId } = parsed.data;
+    // A restored member can be visible before its adapter has registered. Read fresh authority after startup.
+    if (input.waitForPlugin && !input.registry.has(ref)) await input.waitForPlugin(ref.pluginId);
     const snapshot = await input.inventory.snapshot();
     const instance = snapshot.instances.find(
       (item) => item.pluginId === ref.pluginId && item.lifecycleState === 'installed',
