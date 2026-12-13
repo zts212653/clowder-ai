@@ -399,6 +399,33 @@ test('parseShimFile keeps a batch launcher’s literal script argument ahead of 
   assert.equal(parseShimFile(file), join(bin, 'runtime.exe'));
 });
 
+test('batch resolution follows forwarded arguments instead of a helper referenced by setup or a file check', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cli forward-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'bin'));
+  const cli = join(root, 'bin', 'client.exe');
+  writeFileSync(cli, '');
+  writeFileSync(join(root, 'helper.exe'), '');
+  writeFileSync(join(root, 'prepare.js'), '');
+  writeFileSync(join(root, 'client'), '#!/bin/sh\n');
+  for (const extension of ['bat', 'cmd']) {
+    const shim = join(root, `client.${extension}`);
+    const steps = [
+      '@echo off',
+      'rem "%~dp0helper.exe" %*',
+      'if exist "%~dp0helper.exe" goto ready',
+      ...(extension === 'cmd' ? ['node "%~dp0prepare.js"'] : []),
+      ':ready',
+      'set "BASE=%~dp0bin"',
+      'set "TARGET=%BASE%\\client.exe"',
+    ];
+    writeFileSync(shim, [...steps, '"%TARGET%" %*'].join('\r\n'));
+    assert.equal(parseShimFile(shim), cli);
+    writeFileSync(shim, [...steps, 'call "%~dp0missing.exe" %*'].join('\r\n'));
+    assert.equal(parseShimFile(shim), null);
+  }
+});
+
 test('Windows launchers keep the actual script after a local root variable or a change of directory', (t) => {
   const bin = mkdtempSync(join(tmpdir(), 'cli local root-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));

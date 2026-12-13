@@ -197,8 +197,10 @@ export function parseShimFile(cmdPath: string): string | null {
   // that never reaches the launch line, or run the wrapper to discover it.
   const paths = new Map<string, string>();
   const launchLines: string[] = [];
+  const lines = shimContent.split(/\r?\n/).filter((line) => !/^\s*@?(?:rem\b|::|echo\b)/i.test(line));
+  const forwardsArgs = lines.some((line) => line.includes('%*'));
   let workingDir = '';
-  for (const line of shimContent.split(/\r?\n/)) {
+  for (const line of lines) {
     const expanded = line.replace(/%([a-z_]\w*)%/gi, (token, key: string) => paths.get(key.toUpperCase()) ?? token);
     const assignment = expanded.match(/^\s*@?set\s+"?(\w+)=([^"]*)"?\s*$/i);
     if (assignment) {
@@ -213,6 +215,9 @@ export function parseShimFile(cmdPath: string): string | null {
       workingDir = cd[1].trim();
       continue;
     }
+    // A file checked or run during setup can be a helper, even a renamed Node binary.
+    // Only the invocation that forwards the caller's arguments identifies the CLI.
+    if (forwardsArgs && !expanded.includes('%*')) continue;
     if (workingDir && expanded.includes('%*')) {
       const entry = expanded.match(/\s+"?((?:\.[\\/])?[\w.@\\/-]+\.[cm]?js)"?(?=\s|$)/i);
       if (entry) launchLines.push('"' + workingDir + '\\' + entry[1] + '"');
