@@ -17,6 +17,7 @@ import {
   captureInvocationPluginMcpCurrentness,
   invocationPluginMcpIssues,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
+import { usesDelegatedAcpProfile } from '../../../../../config/cat-account-binding.js';
 import type { AcpVariantConfig } from '../../../../../config/cat-config-loader.js';
 import { buildCliDiagnosticContext } from '../../../../../utils/cli-diagnostics.js';
 import {
@@ -104,6 +105,7 @@ export function createAcpStdioSessionProvider({
       mcpSupport,
       mcpWhitelist: whitelist,
       userProjectRoot: input.workingDirectory,
+      explicitExternalMcpOnly: usesDelegatedAcpProfile(config),
     });
     assertCurrent();
     const latest = acpConfig().mcpWhitelist ?? [];

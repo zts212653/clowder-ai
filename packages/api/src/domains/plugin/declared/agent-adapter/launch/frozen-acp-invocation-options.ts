@@ -1,6 +1,7 @@
 import { catRegistry } from '@cat-cafe/shared';
 import { captureAcpMcpSources } from '../../../../../config/capabilities/agent-mcp/acp-mcp-source.js';
 import { captureInvocationPluginMcpCurrentness } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
+import { usesDelegatedAcpProfile } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import type { HostSessionImplementation } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
@@ -18,6 +19,7 @@ export async function freezeAcpInvocationOptions(catId: string, input: Parameter
     mcpSupport: input.mcpSupport ?? member.mcpSupport !== false,
     mcpWhitelist: input.mcpWhitelist ?? acp?.mcpWhitelist ?? [],
     userProjectRoot: input.workingDirectory,
+    explicitExternalMcpOnly: usesDelegatedAcpProfile(member),
   });
   return {
     frozenAcpMcpServers,

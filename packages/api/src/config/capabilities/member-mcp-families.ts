@@ -1,6 +1,7 @@
 import type { SharedMcpFamily } from '@cat-cafe/mcp-server/dist/shared-invocation-context.js';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
+import { usesDelegatedAcpProfile } from '../cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../cat-config-loader.js';
 import { resolveAcpMcpServers, resolveDisabledServerIds } from './agent-mcp/acp-mcp-resolver.js';
 import { resolveBinaryRoot, resolveServersForCat } from './capability-orchestrator.js';
@@ -26,13 +27,16 @@ export async function resolveConfiguredMemberMcpFamilies(
   let names: string[];
   if (acp) {
     const whitelist = acp.mcpWhitelist ?? [];
+    const explicitExternalMcpOnly = usesDelegatedAcpProfile(member);
+    const skipPluginProjection = explicitExternalMcpOnly && whitelist.length === 0;
     const servers = await resolveAcpMcpServers(memberRoot, whitelist, {
       mcpSupport: true,
       catId,
       capabilitiesConfig: config,
       configSourceRoot,
       accessScope,
-      disabledServerIds: resolveDisabledServerIds(memberRoot, catId, config, { accessScope }),
+      disabledServerIds: resolveDisabledServerIds(memberRoot, catId, config, { accessScope, skipPluginProjection }),
+      ...(explicitExternalMcpOnly ? { explicitExternalMcpOnly: true, userProjectRoot: workingDirectory } : {}),
     });
     names = servers.map((server) => server.name);
   } else {
