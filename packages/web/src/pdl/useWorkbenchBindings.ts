@@ -7,6 +7,7 @@ import {
   contentFileInfo,
   runContentFileAction,
 } from '@/components/content-review/file-action-client';
+import { workspaceFileSourceFromUrl } from '@/components/content-review/file-source';
 import { useFileEditing } from '@/hooks/useFileEditing';
 import type { GitHealthResult } from '@/hooks/useGitHealth';
 import type { CommitDetail, GitCommit, GitStatusResult } from '@/hooks/useGitPanel';
@@ -621,6 +622,13 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpenPath': {
+        if (args.p.startsWith('/api/workspace/file/')) {
+          const source = workspaceFileSourceFromUrl(args.p);
+          if (!source) return { code: 'not_found' };
+          const { worktreeId, path } = source;
+          setFileTarget({ worktreeId, path });
+          return { w: worktreeId, p: path };
+        }
         // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
         // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
         try {

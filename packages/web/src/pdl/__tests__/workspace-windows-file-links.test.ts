@@ -20,7 +20,8 @@ test('chat retains the Windows file target and decodes its href exactly once', (
     '[architecture](/G:/AIwork/docs/agent-access-architecture.html) ' +
       '[encoded](/G:/AIwork/My%20File%2520%26%22.html) ' +
       '[native](<G:/AIwork/My File.html>) [relative](docs/My%20File.md) ' +
-      '[external](https://example.com/My%20File.md)',
+      '[external](https://example.com/My%20File.md) ' +
+      '[delivery](/api/workspace/file/download?worktreeId=wt&path=docs%2FA+B%2B%2520%26C.md)',
   );
   expect(
     Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-act="fileOpen"]'), (link) => link.dataset.v),
@@ -29,6 +30,7 @@ test('chat retains the Windows file target and decodes its href exactly once', (
     '/G:/AIwork/My File%20&".html',
     '/G:/AIwork/My File.html',
     'docs/My File.md',
+    '/api/workspace/file/download?worktreeId=wt&path=docs%2FA+B%2B%2520%26C.md',
   ]);
   expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.com/My%20File.md');
 });
