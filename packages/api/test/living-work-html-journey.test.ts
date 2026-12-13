@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
-import { WorkCatalogue } from '../src/domains/collaborative-content/works/catalogue.js';
+import { readGlobalWorksPage } from '../src/domains/cats/services/agents/routing/global-works-page.js';
+import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
+import { TaskStore } from '../src/domains/cats/services/stores/ports/TaskStore.js';
+import { readIndependentThreadWorks, WorkCatalogue } from '../src/domains/collaborative-content/works/catalogue.js';
 import { htmlCreate, htmlFixture } from './helpers/living-work-html-fixture.js';
 
 test('Works fixed-version HTTP reads and a cat resume/edit share the same owner handle and leave v1 immutable', async (t) => {
@@ -17,6 +20,28 @@ test('Works fixed-version HTTP reads and a cat resume/edit share the same owner 
       payload: { threadId: 'thread-cover', command: { action: 'read-body', reference } },
     });
   assert.equal((await human(first)).json().html, htmlCreate.source.html);
+  const catalogue = new WorkCatalogue(f.service);
+  const local = await readIndependentThreadWorks(catalogue, 'operator', 'thread-cover');
+  const page = await readGlobalWorksPage({
+    userId: 'operator',
+    threads: [{ id: 'thread-cover', createdBy: 'operator' }],
+    messages: new MessageStore(),
+    tasks: new TaskStore(),
+    accepted: async () => [],
+    ownedWorks: (threadId, after, snapshot) =>
+      catalogue.readThread({ ownerUserId: 'operator', threadId, after, snapshot }),
+  });
+  for (const items of [local, page.artifacts]) {
+    assert.equal(items.length, 1);
+    assert.equal(items[0]?.type, 'widget');
+    const work = items[0]?.work;
+    assert.ok(work);
+    assert.deepEqual(work, { ...first, currentOwnerRevision: 1 });
+    const { contentRef, ownerRevision } = work;
+    const opened = await human({ contentRef, ownerRevision });
+    assert.equal(opened.statusCode, 200, opened.body);
+    assert.equal(opened.json().html, htmlCreate.source.html);
+  }
   const published = await f.service.reference(first, f.principal);
   assert.equal(published.block.meta.mediaType, 'text/html');
   const resumed = await f.call({ action: 'read-body', reference: first });
@@ -36,7 +61,7 @@ test('Works fixed-version HTTP reads and a cat resume/edit share the same owner 
   assert.equal(next.ownerRevision, 2);
   assert.equal((await human(first)).json().html, htmlCreate.source.html);
   assert.equal((await human(next)).json().html, htmlCreate.source.html.replace('开始', '继续'));
-  const recent = await new WorkCatalogue(f.service).readRecent({
+  const recent = await catalogue.readRecent({
     ownerUserId: 'operator',
     threadTitles: new Map([['thread-cover', 'HTML work']]),
     limit: 12,

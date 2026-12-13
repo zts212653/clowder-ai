@@ -486,6 +486,7 @@ const REQUIRED_L5_TOOL_NAMES = [
   'cat_cafe_create_task',
   'cat_cafe_update_task',
   'cat_cafe_list_tasks',
+  'cat_cafe_work',
   'cat_cafe_create_rich_block',
   'cat_cafe_get_rich_block_rules',
   'cat_cafe_generate_document',

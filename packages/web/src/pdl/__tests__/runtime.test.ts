@@ -7809,6 +7809,11 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(section.querySelectorAll('#ws-works-toolbar > .btn-icon')).toHaveLength(2);
       expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).not.toBeNull();
       expect(section.textContent).toContain('这条对话还没有作品。');
+      expect(section.textContent).toContain('请让成员保存为作品');
+      for (const kind of ['html', 'text', 'office', 'image', 'audio', 'video']) {
+        const filter = ['image', 'audio', 'video'].includes(kind) ? kind : 'file';
+        expect(w.eval(`workMatch({type:'file',sourceFacts:{content:{kind:'${kind}'}}},'${filter}')`)).toBe(true);
+      }
       expect(section.querySelector('[data-act="worksResetFilters"]')).toBeNull();
 
       w.eval("S.wkQ='no matching works'");

@@ -125,7 +125,10 @@ function documentModels() {
 
 /* Works filter and time groups use the contract keys: codepr covers code and pr; days bucket by the viewer's calendar. */
 function workMatch(w, f) {
-  return f === 'all' || (f === 'codepr' ? w.type === 'code' || w.type === 'pr' : w.type === f);
+  if (f === 'all') return true;
+  if (f === 'codepr') return w.type === 'code' || w.type === 'pr';
+  const kind = w.type === 'file' && w.sourceFacts?.content?.kind;
+  return (kind === 'image' || kind === 'video' || kind === 'audio' ? kind : w.type) === f;
 }
 function workDay(at) {
   const d = new Date(at),
@@ -427,6 +430,11 @@ function reviewsModels() {
               ? 'stale'
               : '',
       hasMore: globalScope && !!source.hasMore,
+      emptyState: globalScope && source.hasMore
+        ? 'partial'
+        : values.length || S.wkQ || reading.f !== 'all' || (globalScope && reading.cat)
+          ? 'filtered'
+          : 'unpublished',
       loadingMore: globalScope && !!source.loadingMore,
       stale: globalScope && !!source.stale,
       moreError: globalScope && !!source.error,

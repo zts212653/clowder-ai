@@ -42,7 +42,8 @@
     }
   },
   "works": {
-    "emptyThread": "This conversation has no works yet.",
+    "emptyThread": "This conversation has no works yet. Ask a member to post a work card or a link to an accessible workspace file here.",
+    "emptyCatalogue": "No registered works yet. Ask a member to post a web page card or share an accessible workspace link to a Markdown file, DOCX, image or other file.",
     "showAllThreads": "View works from all conversations",
     "resetFilters": "Reset filters",
     "compactThread": "This chat",

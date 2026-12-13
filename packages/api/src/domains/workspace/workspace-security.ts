@@ -16,7 +16,11 @@ import { invalidateWorkspaceLinkArtifactCache } from './artifacts/workspace-link
 import { invalidateGitWorktreeCache, readGitWorktreeList } from './git-worktree-probe.js';
 import { resolveCurrentWorkspaceContentRoot } from './roots/workspace-content-root-resolution.js';
 import { canonicalWorkspacePath } from './workspace-canonical-path.js';
-import { canonicalWorkspaceIdentityRoot, resolveVerifiedScopedWorkspaceAlias } from './workspace-worktree-identity.js';
+import {
+  canonicalWorkspaceIdentityRoot,
+  durableIdForCanonicalRoot,
+  resolveVerifiedScopedWorkspaceAlias,
+} from './workspace-worktree-identity.js';
 
 const DENYLIST_PATTERNS = [/^\.env/, /\.pem$/, /\.key$/, /^id_rsa/];
 
@@ -137,8 +141,21 @@ export async function listWorkspaceRootEntries(
   repoRoot?: string,
   inventory = createWorkspaceRootRead(),
 ): Promise<WorktreeEntry[]> {
-  const [worktrees, linked] = await Promise.all([inventory.worktrees(repoRoot), inventory.linked()]);
-  const entries = [...worktrees, ...linked];
+  const configured = repoRoot === undefined && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim();
+  const [worktrees, linked, primary] = await Promise.all([
+    inventory.worktrees(repoRoot),
+    inventory.linked(),
+    configured ? inventory.worktrees(configured) : [],
+  ]);
+  // Links from a configured project must keep the same physical root as the file tree, even when
+  // the API runs in another checkout with an identically named worktree.
+  const scoped = await Promise.all(
+    primary.map(async (entry) => {
+      const root = await canonicalWorkspaceIdentityRoot(entry);
+      return root ? { ...entry, id: durableIdForCanonicalRoot(root) } : null;
+    }),
+  );
+  const entries = [...scoped.filter((entry) => entry !== null), ...worktrees, ...linked];
   for (const [id, root] of worktreeRegistry.entries()) {
     entries.push({ id, root, branch: 'registered', head: 'registered' });
   }

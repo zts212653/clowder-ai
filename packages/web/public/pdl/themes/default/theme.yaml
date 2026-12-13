@@ -26886,9 +26886,10 @@ pdl:
               from: $.items
               row: works.item
               empty:
-                of: $.hasMore
+                of: $.emptyState
                 map:
-                  "true": t:works.paging.partial
+                  partial: t:works.paging.partial
+                  unpublished: t:works.emptyCatalogue
                   _: t:works.noMatch
               next:
                 key: works-panel
@@ -26911,9 +26912,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   key: works-panel
@@ -26983,9 +26985,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   of: "@last"
@@ -27196,9 +27199,10 @@ pdl:
               from: $.items
               row: works.item
               empty:
-                of: $.hasMore
+                of: $.emptyState
                 map:
-                  "true": t:works.paging.partial
+                  partial: t:works.paging.partial
+                  unpublished: t:works.emptyCatalogue
                   _: t:works.noMatch
               next:
                 key: works-page
@@ -27221,9 +27225,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   key: works-page
@@ -27293,9 +27298,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   of: "@last"
