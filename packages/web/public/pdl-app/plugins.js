@@ -1904,8 +1904,7 @@ function bindPluginRequests() {
       .then(function () {
         if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
-          PLATFORM.clipboard(m.value);
-          return true;
+          return PLATFORM.clipboard(m.value).then(() => true);
         }
         if (m.type === 'download') {
           if (!plugOn(pk)) return;

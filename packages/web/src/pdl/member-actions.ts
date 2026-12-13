@@ -194,7 +194,22 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       refreshCatsNow().catch(() => ({ cats: [] })),
     ],
   );
-  const runtimes = memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
+  // A loaded plugin can declare more transports than the local client supports.
+  // Keep the library from recreating those siblings as separate available tools.
+  const excluded = new Set<string>();
+  for (const candidate of discovered) {
+    if (!candidate.carrierRefs) continue;
+    const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
+    const allowed = new Set<string>(candidate.installed ? live : []);
+    for (const [carrier, ref] of Object.entries(candidate.carrierRefs)) {
+      if (ref && !allowed.has(carrier)) excluded.add(ref);
+    }
+  }
+  const usableLibraries = libraries.libraries.map((library) => ({
+    ...library,
+    clients: library.clients.filter((client) => !excluded.has(client.ref)),
+  }));
+  const runtimes = memberRuntimeTools(discovered, usableLibraries).map((runtime) => ({
     ...runtime,
     ...(runtime.dshDesktop
       ? {
@@ -234,7 +249,8 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     clients: [...clients].map((id) => {
       const adapters = declared.filter((runtime) => runtime.clientId === id);
       const carriers = [...new Set(adapters.flatMap<CatCarrier>((runtime) => runtime.memberCarriers ?? ['acp']))];
-      const historicalOnly = windowsPluginOnlyRouting && !adapters.length;
+      const historicalOnly =
+        !adapters.length && (windowsPluginOnlyRouting || discovered.some((item) => item.clientId === id && item.carrierRefs));
       return {
         id,
         acpMaxDefault: defaultAcpPoolMaxProcesses(id),

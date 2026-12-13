@@ -1291,7 +1291,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('downloads bounded text from an enabled plugin frame', async () => {
+  it('replies to frame clipboard writes only after completion and permits bounded text downloads', async () => {
     const { dom, w } = await boot();
     try {
       const download = vi.fn();
@@ -1310,11 +1310,25 @@ describe('unmodified runtime and project chat bindings', () => {
         document.body.append(downloadFrame);
         const downloadNonce = VM.pluginFrame('test-download',{request:'frame'},{},'test.download').name;
         PLATFORM.download = window.testDownload;
+        window.sendTestCopy = () => A.pluginFrameMessage(
+          { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'clipboard.text', value:'https://example.invalid/thread', requestId:2 },
+          downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
+        );
         window.sendTestDownload = value => A.pluginFrameMessage(
           { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'download', value, requestId:1 },
           downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
         );
       `);
+      const copy = vi.fn().mockRejectedValueOnce(new Error('clipboard denied')).mockResolvedValue(undefined);
+      w.eval('PLATFORM').clipboard = copy;
+      w.eval('sendTestCopy()');
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: 'clipboard denied' }), '*'));
+      expect(copy).toHaveBeenCalledWith('https://example.invalid/thread');
+      expect(reply).toHaveBeenCalledTimes(1);
+      reply.mockClear();
+      w.eval('sendTestCopy()');
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
+      reply.mockClear();
       w.eval("sendTestDownload({filename:'voucher.html',text:'<p>Export</p>'})");
       await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
       expect(download).toHaveBeenCalledExactlyOnceWith('voucher.html', '<p>Export</p>', 'text/html; charset=utf-8');
@@ -2854,6 +2868,51 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('VM.chatPop().noHomeProject')).toBe(true);
     } finally {
       await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('shows the permitted reason for rejected file links without echoing the path or raw error', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      for (const [code, text] of [
+        ['not_found', '文件不存在。'],
+        ['access_denied', '没有权限读取文件。'],
+        ['unsupported_text', '这种文件不能在这里预览'],
+        ['file_required', '这种文件不能在这里预览'],
+        ['source_resolution_unavailable', '暂时无法确认文件对应的工作区目录。请检查已连接的目录是否可访问，然后重试打开此文件。'],
+      ]) {
+        action.mockRejectedValueOnce(Object.assign(new Error('raw details'), { code }));
+        await w.eval("A.wsFile({p:'/outside/entry.md'})");
+        expect(w.eval('S.toast')).toBe(text);
+      }
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).not.toContain('raw details');
+      action.mockResolvedValueOnce({ code: 'connection_required' });
+      await w.eval("A.wsFile({p:'D:/outside/entry.md'})");
+      expect(w.eval('S.toast')).toContain('先连接');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('does not confirm a failed clipboard write and can copy via the document fallback', async () => {
+    const { dom, w } = await boot();
+    try {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        value: { writeText: () => Promise.reject(new Error('not allowed')) },
+      });
+      const copy = vi.fn(() => true);
+      w.document.execCommand = copy;
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      await w.eval("copyText('sample text', document.body)");
+      expect(copy).toHaveBeenCalledWith('copy');
+      expect(copied).toHaveBeenCalledTimes(1);
+      copy.mockReturnValue(false);
+      await w.eval("copyText('sample text', document.body)");
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+      await expect(w.eval("PLATFORM.clipboard('sample text')")).rejects.toThrow('复制失败');
+    } finally {
       dom.window.close();
     }
   });

@@ -424,6 +424,37 @@ it('isolates queued Desktop writes and shared inspections when the active sessio
   }
 });
 
+it.each([true, false])('does not re-add an unavailable transport from the plugin library (installed=%s)', async (installed) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const cli = 'plugin:local.multiple/cli';
+  const service = 'plugin:local.multiple/service';
+  const candidate = {
+    id: cli,
+    label: 'Local',
+    clientId: 'codeagent',
+    memberCarriers: ['cli', 'app_server'],
+    carrierRefs: { cli, app_server: service },
+    installed,
+    models: [],
+    ...(installed ? { capabilities: { carriers: ['cli'] } } : { readiness: { status: 'unknown', checkedAt: 1 } }),
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (path === '/api/agent-providers') {
+      const clients = Object.entries(candidate.carrierRefs).map(([carrier, ref]) => ({
+        ref, clientId: candidate.clientId, name: 'Local', available: true, carriers: [carrier],
+      }));
+      return Response.json({ libraries: [{ clients }] });
+    }
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  const item = settings.clients.find(({ id }) => id === candidate.clientId);
+  expect(item?.carriers.map(([carrier]) => carrier) ?? []).toEqual(installed ? ['cli'] : []);
+  expect(settings.runtimes.some((runtime) => runtime.id === service)).toBe(false);
+});
+
 it('reuses a single ready client and sends each model lookup and new member to its selected carrier', async () => {
   const carrierRefs = {
     app_server: 'plugin:official.agent-codeagent/codeagent',

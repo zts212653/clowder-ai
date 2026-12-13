@@ -153,6 +153,7 @@
   }
  },
  "platform": {
+  "clipboardFailed": "复制失败，请检查剪贴板权限或手动复制。",
   "clipboardImage": {
    "invalid": "仅支持复制 8 MB 以内的 PNG 图片"
   }

@@ -119,6 +119,7 @@
     "partial": "Some schedule data is temporarily unavailable"
   },
   "platform": {
+    "clipboardFailed": "Could not copy. Check clipboard permissions or copy the text manually.",
     "clipboardImage": {
       "invalid": "Only PNG images up to 8 MB can be copied"
     }

@@ -334,7 +334,7 @@ test('every adapter probe emits one structured timing log with its outcome', asy
 
 function multiCarrierFixture(
   t: test.TestContext,
-  statuses: Readonly<Record<string, 'ready' | 'login-required'>>,
+  statuses: Readonly<Record<string, 'ready' | 'login-required' | 'unavailable'>>,
 ) {
   const pluginId = 'test.multi-carrier';
   const instance = {
@@ -388,6 +388,13 @@ test('two contributions of one plugin and client collapse into one client row wi
     defaultCarrier: 'cli',
     supportedCarriers: ['cli', 'app_server'],
   });
+});
+
+test('a client only advertises the installed carrier when its sibling probe is unavailable', async (t) => {
+  const body = await multiCarrierFixture(t, { command: 'ready', service: 'unavailable' });
+  assert.deepEqual(body.candidates[0].memberCarriers, ['cli']);
+  assert.deepEqual(body.candidates[0].supportedCarriers, ['cli']);
+  assert.equal(body.candidates[0].defaultCarrier, 'cli');
 });
 
 test('the ready carrier represents the client when a sibling carrier needs login', async (t) => {

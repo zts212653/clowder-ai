@@ -2783,6 +2783,7 @@ function ChatBinding({
         refreshKey={JSON.stringify([
           history.messages.at(-1)?.id,
           store.threads.find((t) => t.id === threadId)?.preferredCats,
+          cats.map(({ id, roster }) => [id, roster?.available, roster?.lead]),
         ])}
         changed={routingPreviewChanged}
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
@@ -2946,7 +2947,12 @@ export function ComposerInputBinding({
     if (threadId !== 'default') changed(preview);
   }, [threadId, changed, preview]);
   return firstMessage ? (
-    <FirstMessageBinding content={input} onChange={firstMessageChanged} restoreFiles={restoreFirstFiles} />
+    <FirstMessageBinding
+      content={input}
+      onChange={firstMessageChanged}
+      restoreFiles={restoreFirstFiles}
+      refreshKey={refreshKey}
+    />
   ) : null;
 }
 
@@ -2992,10 +2998,12 @@ const openCreatedThread = (id: string) => pushThreadRouteWithHistory(id, window)
 
 export const FirstMessageBinding = memo(function FirstMessageBinding({
   content,
+  refreshKey,
   onChange,
   restoreFiles,
 }: {
   content: string;
+  refreshKey?: string;
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
   restoreFiles?: (files: File[]) => void;
 }) {
@@ -3016,7 +3024,7 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     enabled: ready,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
-    refreshKey: admission.intent?.projectPath,
+    refreshKey: JSON.stringify([admission.intent?.projectPath, refreshKey]),
     suspended: admission.optionsLocked,
     sessionIdentity: session,
   });

@@ -399,6 +399,25 @@ test('parseShimFile keeps a batch launcher’s literal script argument ahead of 
   assert.equal(parseShimFile(file), join(bin, 'runtime.exe'));
 });
 
+test('Windows launchers keep the actual script after a local root variable or a change of directory', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli local root-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const file = join(bin, 'launch.cmd');
+  const script = join(bin, 'app', 'start.cjs');
+  mkdirSync(join(bin, 'app'));
+  writeFileSync(script, '');
+  writeFileSync(join(bin, 'runtime.exe'), '');
+  for (const invocation of [
+    'set "BIN=%~dp0"\r\n"%~dp0runtime.exe" "%bin%app\\start.cjs" %*',
+    'set "BASE=%~dp0app"\r\nset "MAIN=%BASE%\\start.cjs"\r\n"%~dp0runtime.exe" "%MAIN%" %*',
+    'cd /d "%~dp0"\r\n"%~dp0runtime.exe" ".\\app\\start.cjs" %*',
+    'set "APP=app\\start.cjs"\r\n"%~dp0runtime.exe" "%~dp0%APP%" %*',
+  ]) {
+    writeFileSync(file, invocation);
+    assert.equal(parseShimFile(file), script);
+  }
+});
+
 test('parseShimFile extracts script path from %~dp0 shim', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'cli-spawn-win-parse-tilde-'));
   mkdirSync(join(tempRoot, 'node_modules', 'pkg'), { recursive: true });

@@ -168,6 +168,27 @@ it.each([
   for (const value of Object.values(owners)) expect(value.models).not.toHaveBeenCalled();
 });
 
+it('refreshes the empty first-message preview after onboarding creates a member without editing the draft', async () => {
+  observeApiSessionOwner('synthetic-owner');
+  let roster = '';
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/session') return Response.json({ userId: 'synthetic-owner' });
+    if (path === '/api/routing/preview')
+      return Response.json({ targetCats: roster ? [roster] : [], reason: { kind: 'default_cat' } });
+    throw new Error('Unexpected request: ' + path);
+  });
+  const changed = vi.fn();
+  const hook = renderHook(
+    () => roster,
+    (key) => <FirstMessageBinding content="" onChange={changed} refreshKey={key} />,
+  );
+  await waitFor(() => expect(changed.mock.lastCall?.[1]).toMatchObject({ status: 'ready', targetCats: [] }));
+  roster = 'codex';
+  await act(hook.rerender);
+  await waitFor(() => expect(changed.mock.lastCall?.[1]).toMatchObject({ status: 'ready', targetCats: ['codex'] }));
+  expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/session')).toHaveLength(1);
+});
+
 it('hydrates the first-message admission once across 30 parent commits', async () => {
   observeApiSessionOwner('synthetic-owner');
   vi.mocked(apiFetch).mockImplementation(async (path) => {

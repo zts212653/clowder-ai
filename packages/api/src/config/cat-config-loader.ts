@@ -952,7 +952,11 @@ let _runtimeDefaultCatId: CatId | null = null;
  */
 export function getDefaultCatId(canRoute?: (id: CatId) => boolean): CatId {
   const configured = _runtimeDefaultCatId ?? process.env.DEFAULT_CAT_ID?.trim();
-  if (configured) return resolveCatSuccessor(configured) ?? createCatId('__none__');
+  // An old template id in the environment can outlive the team. Keep an explicit
+  // runtime choice or a known disabled identity subject to its successor policy.
+  if (configured && (_runtimeDefaultCatId || (configured !== '__none__' && catRegistry.has(configured)))) {
+    return resolveCatSuccessor(configured) ?? createCatId('__none__');
+  }
   if (!_defaultCatId) {
     const firstBreed = getCachedConfig()?.breeds[0];
     if (firstBreed) {
@@ -964,7 +968,9 @@ export function getDefaultCatId(canRoute?: (id: CatId) => boolean): CatId {
   if (preferred && (!canRoute || canRoute(preferred))) return preferred;
   // A newly created team can omit the template breed. Keep roster order for ties.
   const roster = getRoster();
-  const available = catRegistry.getAllIds().filter((id) => isCatAvailable(id) && (!canRoute || canRoute(id)));
+  const available = catRegistry
+    .getAllIds()
+    .filter((id) => id !== '__none__' && isCatAvailable(id) && (!canRoute || canRoute(id)));
   return available.find((id) => roster[id]?.lead) ?? available[0] ?? createCatId('__none__');
 }
 
