@@ -1,32 +1,61 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { ModulePluginRuntime } from '../../../dist/domains/plugin/builtin-runtime/carriers/module-plugin-runtime.js';
+import { gzipSync } from 'node:zlib';
+import { fileBasedMcpIO } from '../../../dist/config/capabilities/capability-mcp-service.js';
 import { BundledPluginRuntimeCarrier } from '../../../dist/domains/plugin/builtin-runtime/carriers/bundled-runtime-carrier.js';
+import { ModulePluginRuntime } from '../../../dist/domains/plugin/builtin-runtime/carriers/module-plugin-runtime.js';
 import { PluginRuntimeCarrierRouter } from '../../../dist/domains/plugin/carrier/runtime-carrier.js';
 import { pluginResourceRoot } from '../../../dist/domains/plugin/declared/declared-resource-paths.js';
+import { packageDirectoryName } from '../../../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
 import {
   FilesystemBuiltinPluginPackageMaterializer,
   HostInventoryControlPlane,
   LocalPluginPackageAdmission,
   MemoryPluginInventoryStore,
 } from '../../../dist/domains/plugin/index.js';
-import { fileBasedMcpIO } from '../../../dist/config/capabilities/capability-mcp-service.js';
+import { tarArchive } from '../../../scripts/bundled-plugin-artifacts.mjs';
 
-const RSI_ARCHIVE = fileURLToPath(
-  new URL(
-    '../../../src/domains/plugin/bundled-packages/official.rsi-lab-portal/0.1.0-alpha.0/package.tgz',
-    import.meta.url,
-  ),
-);
 const REENABLE_BUDGET_MS = 5_000;
 
+function rsiArchive() {
+  const version = '0.1.0-alpha.0';
+  const contributions = [
+    { type: 'mcp', id: 'rsi-lab', runtime: { transport: 'stdio', entrypoint: 'dist/mcp.js' } },
+    { type: 'skill', id: 'rsi-lab-portal', path: 'skills/rsi-lab-portal' },
+  ];
+  const manifest = {
+    pluginId: 'official.rsi-lab-portal',
+    version,
+    contractVersion: '0.4.0-candidate.0',
+    name: 'RSI Lab Portal',
+    runtime: { transport: 'builtin', entrypoint: 'dist/index.js' },
+    features: [
+      {
+        id: 'rsi-lab',
+        name: 'RSI Lab',
+        resources: [],
+        contributions: contributions.map(({ type, id }) => ({ type, id })),
+      },
+    ],
+    contributions,
+  };
+  const files = {
+    'package.json': JSON.stringify({ name: '@clowder-ai/rsi-lab-portal', version, type: 'module' }),
+    'manifest.json': JSON.stringify(manifest),
+    'dist/index.js': 'export default { create: () => ({ start: async () => ({ actions: {}, async stop() {} }) }) };',
+    'dist/mcp.js': 'export {};',
+    'skills/rsi-lab-portal/SKILL.md': '---\nname: rsi-lab-portal\ndescription: RSI Lab fixture\n---\n# RSI Lab\n',
+  };
+  return gzipSync(
+    tarArchive(Object.entries(files).map(([name, data]) => ({ name: `package/${name}`, bytes: Buffer.from(data) }))),
+  );
+}
+
 test(
-  'disable -> re-enable of the bundled RSI Lab portal converges under the 5s budget',
+  'disable -> re-enable of an optional RSI Lab archive converges under the 5s budget',
   { timeout: 180_000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'rsi-reenable-budget-'));
@@ -35,9 +64,11 @@ test(
       await mkdir(packagesRoot, { recursive: true });
       const store = new MemoryPluginInventoryStore();
       const inventory = new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_rsi_reenable' });
+      const archivePath = join(root, 'rsi.tgz');
+      await writeFile(archivePath, rsiArchive());
       const installed = await new LocalPluginPackageAdmission({ inventory, packagesRoot }).install({
         kind: 'local-archive',
-        path: RSI_ARCHIVE,
+        path: archivePath,
       });
       const id = installed.pluginInstanceId;
       await store.transaction(async (transaction) => {
@@ -84,16 +115,26 @@ test(
       );
 
       await router.start(id);
-      const resourceRoot = pluginResourceRoot({ projectRoot, resourcesRoot: resources.resourcesRoot }, 'official.rsi-lab-portal');
-      assert.equal(existsSync(resourceRoot), true, 'enable must materialize the declared resources');
+      const resourceRoot = pluginResourceRoot(
+        { projectRoot, resourcesRoot: resources.resourcesRoot },
+        'official.rsi-lab-portal',
+      );
+      const skill = join(
+        resourceRoot,
+        packageDirectoryName(installed.packageDigest),
+        'skills',
+        'rsi-lab-portal',
+        'SKILL.md',
+      );
+      const original = await stat(skill, { bigint: true });
 
       const stopStarted = performance.now();
       await router.stop(id, 'owner_disabled');
       const stopMs = performance.now() - stopStarted;
       assert.equal(
-        existsSync(resourceRoot),
-        true,
-        'disable must revoke publication but retain the content-addressed materialization',
+        (await stat(skill, { bigint: true })).ino,
+        original.ino,
+        'disable must retain the materialized skill',
       );
 
       await store.transaction(async (transaction) => {
@@ -108,6 +149,11 @@ test(
       const reenableStarted = performance.now();
       await router.start(id);
       const reenableMs = performance.now() - reenableStarted;
+      assert.equal(
+        (await stat(skill, { bigint: true })).ino,
+        original.ino,
+        're-enable must reuse the materialized skill',
+      );
       assert.ok(
         reenableMs < REENABLE_BUDGET_MS,
         `disable (${Math.round(stopMs)}ms) -> re-enable took ${Math.round(reenableMs)}ms, budget ${REENABLE_BUDGET_MS}ms`,
