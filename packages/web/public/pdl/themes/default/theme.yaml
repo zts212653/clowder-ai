@@ -5903,6 +5903,7 @@ pdl:
         map:
           "": $.form.d.breed
           _: $.form.d.name
+      avatarPath: $.form.d.avatarPath
       tint: $.form.d.tint
       color: $.form.d.color
       fixedColor: $.form.d.fixedColor

@@ -333,6 +333,132 @@ it('reads Desktop model choices through the same plugin catalog endpoint as sett
   expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('/dsh-setup/inspect'))).toBe(false);
 });
 
+it('joins only concurrent identical runtime model reads and reissues later', async () => {
+  const pending: PromiseWithResolvers<Response>[] = [];
+  const bodies: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path !== '/api/agent-providers/models') throw new Error('Unexpected request ' + String(path));
+    bodies.push(String(init?.body));
+    const waiter = Promise.withResolvers<Response>();
+    pending.push(waiter);
+    return waiter.promise;
+  });
+  const body = JSON.stringify({
+    ref: 'plugin:fixture.runner/model',
+    catId: 'codex',
+    accountRef: 'acct-a',
+    model: 'owner-model',
+    customStartup: false,
+    refresh: false,
+  });
+  const first = readMemberRuntimeModels(body);
+  const second = readMemberRuntimeModels(body);
+  const reordered = JSON.stringify({
+    refresh: false,
+    model: 'owner-model',
+    accountRef: 'acct-a',
+    customStartup: false,
+    catId: 'codex',
+    ref: 'plugin:fixture.runner/model',
+  });
+  const third = readMemberRuntimeModels(reordered);
+  expect(bodies).toHaveLength(1);
+  pending[0].resolve(Response.json({ status: 'live', models: [{ value: 'joined', label: 'Joined' }] }));
+  await expect(Promise.all([first, second, third])).resolves.toEqual([
+    { status: 'live', models: [{ value: 'joined', label: 'Joined' }] },
+    { status: 'live', models: [{ value: 'joined', label: 'Joined' }] },
+    { status: 'live', models: [{ value: 'joined', label: 'Joined' }] },
+  ]);
+  // The shared read is released as soon as it settles: the next read is a fresh POST.
+  const later = readMemberRuntimeModels(body);
+  expect(bodies).toHaveLength(2);
+  pending[1].resolve(Response.json({ status: 'live', models: [{ value: 'later', label: 'Later' }] }));
+  await expect(later).resolves.toMatchObject({ models: [{ value: 'later', label: 'Later' }] });
+});
+
+it('keeps a different customStartup context apart and releases a rejected shared read', async () => {
+  const pending: PromiseWithResolvers<Response>[] = [];
+  vi.mocked(apiFetch).mockImplementation(async () => {
+    const waiter = Promise.withResolvers<Response>();
+    pending.push(waiter);
+    return waiter.promise;
+  });
+  const body = {
+    ref: 'plugin:fixture.runner/model',
+    catId: 'codex',
+    accountRef: 'acct-a',
+    model: 'owner-model',
+    customStartup: false,
+    refresh: false,
+  };
+  const shared = readMemberRuntimeModels(JSON.stringify(body));
+  const customStartup = readMemberRuntimeModels(JSON.stringify({ ...body, customStartup: true }));
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+  pending[1].resolve(Response.json({ status: 'configured', models: [], message: 'custom_startup' }));
+  await expect(customStartup).resolves.toMatchObject({ message: 'custom_startup' });
+  pending[0].reject(new Error('probe failed'));
+  await expect(shared).rejects.toThrow('probe failed');
+  // A rejected read still releases its context: the same body is probed again instead of replaying it.
+  const retried = readMemberRuntimeModels(JSON.stringify(body));
+  expect(apiFetch).toHaveBeenCalledTimes(3);
+  pending[2].resolve(Response.json({ status: 'live', models: [{ value: 'retried', label: 'Retried' }] }));
+  await expect(retried).resolves.toMatchObject({ models: [{ value: 'retried', label: 'Retried' }] });
+});
+
+it('does not join a model read started under another observed owner session', async () => {
+  const pending: PromiseWithResolvers<Response>[] = [];
+  vi.mocked(apiFetch).mockImplementation(async () => {
+    const waiter = Promise.withResolvers<Response>();
+    pending.push(waiter);
+    return waiter.promise;
+  });
+  const body = JSON.stringify({ ref: 'plugin:fixture.runner/model', catId: 'codex', refresh: false });
+  observeApiSessionOwner('owner-one');
+  try {
+    const first = readMemberRuntimeModels(body);
+    observeApiSessionOwner('owner-two');
+    const second = readMemberRuntimeModels(body);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    pending[1].resolve(Response.json({ status: 'live', models: [{ value: 'second', label: 'Second' }] }));
+    pending[0].resolve(Response.json({ status: 'live', models: [{ value: 'first', label: 'First' }] }));
+    await expect(second).resolves.toMatchObject({ models: [{ value: 'second', label: 'Second' }] });
+    await expect(first).resolves.toMatchObject({ models: [{ value: 'first', label: 'First' }] });
+  } finally {
+    observeApiSessionOwner(null);
+  }
+});
+
+it('keeps explicit refresh and different account, member and runtime contexts as separate POSTs', async () => {
+  const bodies: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path !== '/api/agent-providers/models' && path !== '/api/cats/runtime-models')
+      throw new Error('Unexpected request ' + String(path));
+    bodies.push(String(init?.body));
+    return Response.json({ status: 'configured', models: [] });
+  });
+  const base = {
+    ref: 'plugin:fixture.runner/model',
+    catId: 'codex',
+    accountRef: 'acct-a',
+    model: 'owner-model',
+    customStartup: false,
+    refresh: false,
+  };
+  await Promise.all([
+    readMemberRuntimeModels(JSON.stringify(base)),
+    readMemberRuntimeModels(JSON.stringify({ ...base, refresh: true })),
+    readMemberRuntimeModels(JSON.stringify({ ...base, accountRef: 'acct-b' })),
+    readMemberRuntimeModels(JSON.stringify({ ...base, catId: 'other-member' })),
+    readMemberRuntimeModels(JSON.stringify({ runtimeId: 'project-a', catId: 'codex', refresh: false })),
+    readMemberRuntimeModels(JSON.stringify({ runtimeId: 'project-b', catId: 'codex', refresh: false })),
+    // The no-ref route resolves the active project outside the body, so even identical bodies stay separate.
+    readMemberRuntimeModels(JSON.stringify({ runtimeId: 'dsh', catId: 'codex', refresh: false })),
+    readMemberRuntimeModels(JSON.stringify({ runtimeId: 'dsh', catId: 'codex', refresh: false })),
+  ]);
+  expect(bodies).toHaveLength(8);
+  expect(bodies.filter((body) => JSON.parse(body).refresh === true)).toHaveLength(1);
+});
+
 it('keeps DSH inspect and test explicit and quotes the prepared launch using the original argument serializer', async () => {
   const inspection = { revision: 'owner-revision', profiles: ['acp'], active: {}, source: { providers: [] } };
   vi.mocked(apiFetch).mockResolvedValueOnce(Response.json(inspection));
@@ -453,7 +579,10 @@ it.each(['capabilities', 'supportedCarriers'])('uses %s for a multi-mode adapter
   });
 });
 
-it.each([true, false])('does not re-add an unavailable transport from the plugin library (installed=%s)', async (installed) => {
+it.each([
+  true,
+  false,
+])('does not re-add an unavailable transport from the plugin library (installed=%s)', async (installed) => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const cli = 'plugin:local.multiple/cli';
   const service = 'plugin:local.multiple/service';
@@ -472,7 +601,11 @@ it.each([true, false])('does not re-add an unavailable transport from the plugin
       return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
     if (path === '/api/agent-providers') {
       const clients = Object.entries(candidate.carrierRefs).map(([carrier, ref]) => ({
-        ref, clientId: candidate.clientId, name: 'Local', available: true, carriers: [carrier],
+        ref,
+        clientId: candidate.clientId,
+        name: 'Local',
+        available: true,
+        carriers: [carrier],
       }));
       return Response.json({ libraries: [{ clients }] });
     }
@@ -488,7 +621,14 @@ it('does not promote a timed out sibling of a discovered client from the static 
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const cli = 'plugin:local.multiple/cli';
   const service = 'plugin:local.multiple/service';
-  const candidate = { id: cli, label: 'Local', clientId: 'codeagent', memberCarriers: ['cli'], installed: true, models: [] };
+  const candidate = {
+    id: cli,
+    label: 'Local',
+    clientId: 'codeagent',
+    memberCarriers: ['cli'],
+    installed: true,
+    models: [],
+  };
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/agent-access/v1/detect')
       return Response.json({
@@ -992,11 +1132,19 @@ it('recommends the usable native carrier and retains explicit authenticated choi
   const changed = await readQuickStartRoleModels(
     JSON.stringify({
       slot: { ...native.slot, selected: false },
-      runtime: { ...runtime, id: 'second', requiresExplicitModel: true, configuredModel: 'next', models: ['old', 'next'] },
+      runtime: {
+        ...runtime,
+        id: 'second',
+        requiresExplicitModel: true,
+        configuredModel: 'next',
+        models: ['old', 'next'],
+      },
     }),
   );
   expect(changed.slot).toMatchObject({ selected: false, form: { defaultModel: 'next' }, selectable: true });
-  expect((await readBinding({ slot: changed.slot, runtime: changed.slot.runtime, model: '' })).slot.selectable).toBe(false);
+  expect((await readBinding({ slot: changed.slot, runtime: changed.slot.runtime, model: '' })).slot.selectable).toBe(
+    false,
+  );
 });
 
 it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {

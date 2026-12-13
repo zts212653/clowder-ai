@@ -5,9 +5,10 @@ import type {
   PluginManagerDocumentationResponse,
   PluginManagerListResponse,
 } from '@cat-cafe/shared';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mutationRequestOptions } from '@/components/settings/plugin-manager/plugin-manager-mutation-options';
 import { request, write } from './owner-api';
+import { readInstalledPluginIcons, withInstalledPluginIcons } from './plugin-icons';
 import { readPluginSpaces } from './plugin-spaces';
 
 interface EnvironmentSummary {
@@ -124,7 +125,45 @@ export function useSettingsBindings() {
     pageActionPages: [] as { pageId: string; title: string; url: string }[],
     pageActionError: '',
   });
+  const [, bumpIconRevision] = useState(0);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  // The list and the package detail can be read independently; each settles its own held artwork.
+  const settlePluginIcons = () => {
+    if (!live.current) return;
+    const current = data.current.plugins;
+    if (!current) return;
+    const plugins = withInstalledPluginIcons(current.plugins);
+    if (plugins === current.plugins) return;
+    data.current = { ...data.current, plugins: { ...current, plugins } };
+    bumpIconRevision((generation) => generation + 1);
+  };
+  const settlePluginIcon = (id: string) => {
+    if (!live.current) return;
+    const current = data.current.pluginDetails[id];
+    if (!current) return;
+    const [plugin] = withInstalledPluginIcons([current]);
+    if (plugin === current) return;
+    data.current = {
+      ...data.current,
+      pluginDetails: { ...data.current.pluginDetails, [id]: plugin },
+    };
+    bumpIconRevision((generation) => generation + 1);
+  };
   const inventoryRead = useRef(0);
+  // Present every inventory shape (list or install receipt) with the placeholder before artwork settles.
+  const projectPluginList = (plugins: PluginManagerListResponse) => {
+    const shown = withInstalledPluginIcons(plugins.plugins);
+    return shown === plugins.plugins ? plugins : { ...plugins, plugins: shown };
+  };
+  const settlePluginIconsLater = (plugins: PluginManagerListResponse['plugins']) => {
+    void readInstalledPluginIcons(plugins).then(settlePluginIcons);
+  };
   const readPlugins = async (inventoryOnly = false, local = false) => {
     const read = ++inventoryRead.current;
     try {
@@ -134,8 +173,11 @@ export function useSettingsBindings() {
         inventoryOnly ? undefined : readPluginSpaces(),
       ]);
       if (read !== inventoryRead.current) return false;
-      data.current = { ...data.current, plugins, ...(pdl ? { pluginFragments: pdl.fragments } : {}) };
-      return inventoryOnly ? plugins.plugins : true;
+      // Present the rows now with the built-in placeholder; batch artwork settles them afterwards.
+      const projected = projectPluginList(plugins);
+      data.current = { ...data.current, plugins: projected, ...(pdl ? { pluginFragments: pdl.fragments } : {}) };
+      settlePluginIconsLater(plugins.plugins);
+      return inventoryOnly ? projected.plugins : true;
     } catch (error) {
       if (read === inventoryRead.current) throw error;
       return false;
@@ -147,10 +189,13 @@ export function useSettingsBindings() {
     const { plugin } = await request<PluginManagerDetailResponse>(
       `/api/plugin-manager/plugins/_local/${encodeURIComponent(id)}`,
     );
+    const [shown] = withInstalledPluginIcons([plugin]);
     data.current = {
       ...data.current,
-      pluginDetails: { ...data.current.pluginDetails, [id]: plugin },
+      pluginDetails: { ...data.current.pluginDetails, [id]: shown },
     };
+    // The detail page keeps its existing placeholder semantics while the package artwork arrives.
+    void readInstalledPluginIcons([plugin]).then(() => settlePluginIcon(id));
     data.current = {
       ...data.current,
       pluginLibraries: {
@@ -369,7 +414,10 @@ export function useSettingsBindings() {
           afterCurrentGet: true,
         });
         if (read !== inventoryRead.current) return false;
-        data.current = { ...data.current, plugins };
+        // An install receipt is a list read too: project it now and settle its package artwork in one batch.
+        const projected = projectPluginList(plugins);
+        data.current = { ...data.current, plugins: projected };
+        settlePluginIconsLater(plugins.plugins);
       } else if (name === 'platform:openUrl') {
         window.open(args.url, '_blank', 'noopener,noreferrer');
       } else return false;

@@ -525,7 +525,19 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
       if (name !== 'inboxDecide' && !review) return false;
       await useApprovalHubStore.getState().ensurePending(args.owner);
       const store = useApprovalHubStore.getState(),
-        item = store.items.find((item) => item.proposalId === args.id && (!review || item.sourceFeatureId === 'F231'));
+        owner = apiSessionIdentity.getSnapshot().ownerUserId;
+      // A refused or backoff-gated pending read returns at once and keeps cached cards. They are not a
+      // canonical basis for a write, and another owner's card is not ours to decide.
+      if (
+        !store.pendingReadAvailable ||
+        store.isLoading ||
+        store.pendingOwnerUserId !== args.owner ||
+        (owner !== null && owner !== args.owner)
+      )
+        throw new Error('proposalRecovery.blocked');
+      const item = store.items.find(
+        (item) => item.proposalId === args.id && (!review || item.sourceFeatureId === 'F231'),
+      );
       if (
         !item ||
         item.ownerUserId !== args.owner ||

@@ -443,6 +443,11 @@ it('shares uncertain approval and explicit readback between inbox and native car
         createdAt: 1,
       },
     ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    pendingReadFailureCode: null,
+    pendingReadRetryAt: null,
+    isLoading: false,
   });
   try {
     let native!: ProposalBinding;
@@ -487,6 +492,80 @@ it('shares uncertain approval and explicit readback between inbox and native car
     expect(attempts).toBe(2);
   } finally {
     useApprovalHubStore.setState(oldHub);
+  }
+});
+
+it('does not decide a cached F128 card while the pending read is unavailable', async () => {
+  const target: ProposalTarget = {
+    feature: 'F128',
+    id: 'stale-cache',
+    threadId: 'source',
+    mid: 'card',
+    blockId: 'block',
+  };
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    ensurePending: vi.fn(async () => {}),
+    items: [
+      storeItem({
+        proposalId: target.id,
+        sourceFeatureId: 'F128',
+        ownerUserId: 'owner',
+        navigation: anchoredApprovalNavigation('source', { cardMessageId: target.mid }),
+      }),
+    ],
+    pendingOwnerUserId: 'owner',
+    // The exact post-503 shape: ensurePending returns at once and leaves the last cards behind.
+    pendingReadAvailable: false,
+    pendingReadFailureCode: 'APPROVAL_HISTORY_PREPARING',
+    pendingReadRetryAt: Date.now() + 4_000,
+    isLoading: false,
+  });
+  vi.mocked(apiFetch).mockRejectedValue(new Error('a stale cache must not decide'));
+  try {
+    const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        inbox.result.current.action('inboxDecide', { id: target.id, owner: 'owner', res: 'accept' }),
+      ).rejects.toThrow('proposalRecovery.blocked');
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+  } finally {
+    useApprovalHubStore.setState(previous);
+  }
+});
+
+it("does not decide another owner's cached approval after the session owner changes", async () => {
+  const target = { id: 'other-owner', mid: 'card' };
+  observeApiSessionOwner('another-owner');
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    ensurePending: vi.fn(async () => {}),
+    items: [
+      storeItem({
+        proposalId: target.id,
+        sourceFeatureId: 'F193',
+        ownerUserId: 'owner',
+        navigation: anchoredApprovalNavigation('source', { cardMessageId: target.mid }),
+      }),
+    ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    pendingReadFailureCode: null,
+    pendingReadRetryAt: null,
+    isLoading: false,
+  });
+  vi.mocked(apiFetch).mockRejectedValue(new Error("another owner's card must not decide"));
+  try {
+    const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        inbox.result.current.action('inboxDecide', { id: target.id, owner: 'owner', res: 'accept' }),
+      ).rejects.toThrow('proposalRecovery.blocked');
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+  } finally {
+    useApprovalHubStore.setState(previous);
   }
 });
 

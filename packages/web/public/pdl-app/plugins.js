@@ -1608,8 +1608,9 @@ function bindPluginRequests() {
   };
   /*
    * The bridge plugin pages already use (clowder-plugin-ui/v1): the frame's window.name is the node's nonce; http goes
-   * to the plugin's own routes, clipboard to the platform, close closes the node; close.guard makes the host send
-   * before-close when leaving and wait for close (go on) or close.cancel (stay).
+   * to the plugin's own routes, clipboard to the platform, close closes the node, and openUrl opens a clicked HTTPS
+   * link in a new tab only for an HTML view that declared bridge.openUrl. close.guard makes the host send before-close
+   * when leaving and wait for close (go on) or close.cancel (stay).
    */
   const CHANNEL = 'clowder-plugin-ui/v1',
     nonces = {},
@@ -1856,7 +1857,8 @@ function bindPluginRequests() {
   A.pluginFrameMessage = function (m, el, event) {
     const node = el.dataset.frameKey,
       pk = PDL_VIEWS[node]?.plugin,
-      origin = frameOrigin(el);
+      origin = frameOrigin(el),
+      activated = typeof navigator !== 'undefined' && navigator.userActivation?.isActive === true;
     if (
       !plugOn(pk) ||
       !nonces[node] ||
@@ -1901,7 +1903,32 @@ function bindPluginRequests() {
       return;
     }
     Promise.resolve()
-      .then(function () {
+      .then(async function () {
+        if (m.type === 'openUrl') {
+          // Only a plugin's own HTML view may ask for this, and only while the user's click is still active.
+          if (!el.hasAttribute('srcdoc') || PDL_VIEWS[node]?.bridge?.openUrl !== true)
+            throw new Error('openUrl is not granted to this view');
+          if (!activated || el.ownerDocument.activeElement !== el) throw new Error('User activation is required to open a URL');
+          if (
+            typeof m.value !== 'string' ||
+            !m.value.length ||
+            m.value.length > 2048 ||
+            /[\s\u0000-\u001f\u007f-\u009f\\]/u.test(m.value)
+          )
+            throw new Error('Invalid openUrl target');
+          let target;
+          try {
+            target = new URL(m.value);
+          } catch {
+            throw new Error('Invalid openUrl target');
+          }
+          if (target.protocol !== 'https:' || target.username || target.password || target.href.length > 2048)
+            throw new Error('Invalid openUrl target');
+          // The existing host action opens a new tab with noopener,noreferrer; anything but its receipt is a failure.
+          const opened = await chatPort.action('platform:openUrl', { url: target.href });
+          if (opened !== true) throw new Error('Open URL is unavailable');
+          return true;
+        }
         if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
           return PLATFORM.clipboard(m.value).then(() => true);

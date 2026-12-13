@@ -176,25 +176,23 @@ export async function readVoiceChoices() {
 
 export async function readMemberSettings(options?: { includeRuntimeDetection?: boolean }) {
   const includeRuntimeDetection = options?.includeRuntimeDetection ?? true;
-  const [accounts, templates, snapshot, strategies, discovery, directory, libraries, l0, { cats }] = await Promise.all(
-    [
-      request<AccountsResponse>('/api/accounts'),
-      request<{ templates: TemplateCard[] }>('/api/cat-templates'),
-      request<{ config: ConfigData }>('/api/config'),
-      request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-      includeRuntimeDetection ? readMemberRuntimes().catch(() => null) : null,
-      request<{
-        clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
-        windowsPluginOnlyRouting?: boolean;
-      }>('/api/agent-access/v1/clients').catch(() => null),
-      request<AgentClientDirectory>('/api/agent-providers'),
-      // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
-      request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
-        () => null,
-      ),
-      refreshCatsNow().catch(() => ({ cats: [] })),
-    ],
-  );
+  const [accounts, templates, snapshot, strategies, discovery, directory, libraries, l0, { cats }] = await Promise.all([
+    request<AccountsResponse>('/api/accounts'),
+    request<{ templates: TemplateCard[] }>('/api/cat-templates'),
+    request<{ config: ConfigData }>('/api/config'),
+    request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
+    includeRuntimeDetection ? readMemberRuntimes().catch(() => null) : null,
+    request<{
+      clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
+      windowsPluginOnlyRouting?: boolean;
+    }>('/api/agent-access/v1/clients').catch(() => null),
+    request<AgentClientDirectory>('/api/agent-providers'),
+    // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
+    request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
+      () => null,
+    ),
+    refreshCatsNow().catch(() => ({ cats: [] })),
+  ]);
   // The library authorizes adapter references. A live probe can narrow each
   // declaration, including a single adapter that implements multiple modes.
   const discovered = discovery?.candidates ?? [];
@@ -261,7 +259,8 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       const adapters = declared.filter((runtime) => runtime.clientId === id);
       const carriers = [...new Set(adapters.flatMap<CatCarrier>((runtime) => runtime.memberCarriers ?? ['acp']))];
       const historicalOnly =
-        !adapters.length && (windowsPluginOnlyRouting || discovered.some((item) => item.clientId === id && item.carrierRefs));
+        !adapters.length &&
+        (windowsPluginOnlyRouting || discovered.some((item) => item.clientId === id && item.carrierRefs));
       return {
         id,
         acpMaxDefault: defaultAcpPoolMaxProcesses(id),
@@ -309,17 +308,50 @@ export async function runMemberProviderSetup(op: string, body: string) {
 }
 
 /**
+ * Model catalog POSTs are expensive probes. A plugin-backed plain read can join an identical
+ * in-flight read; an explicit refresh, a no-ref runtime read, or a different
+ * ref/account/member/model/custom-startup context still goes to the Host. No result outlives its
+ * read or its observed owner session.
+ */
+const pendingRuntimeModelReads = new Map<string, Promise<unknown>>();
+
+function runtimeModelContext(target: Record<string, unknown>): string {
+  const context = Object.entries(target).filter(([field]) => field !== 'refresh');
+  return JSON.stringify(Object.fromEntries(context.sort(([left], [right]) => left.localeCompare(right))));
+}
+
+function readRuntimeModelCatalog<T = MemberCatalog>(body: string): Promise<T> {
+  const target = JSON.parse(body) as Record<string, unknown> & { ref?: string; refresh?: boolean };
+  const path = target.ref ? '/api/agent-providers/models' : '/api/cats/runtime-models';
+  const init = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  };
+  // A no-ref runtime read resolves the active project from request context that the body does not
+  // carry, so it is never shared across callers; explicit refresh always reaches the Host too.
+  if (!target.ref || target.refresh === true) return request<T>(path, init);
+  // The plugin route authorizes and caches the probe per session operator, which the body cannot
+  // carry either: a read started under another observed session is never joined.
+  const key = `${apiSessionIdentity.getSnapshot().generation}:${runtimeModelContext(target)}`;
+  const pending = pendingRuntimeModelReads.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const read = request<T>(path, init);
+  pendingRuntimeModelReads.set(key, read);
+  const settle = () => {
+    if (pendingRuntimeModelReads.get(key) === read) pendingRuntimeModelReads.delete(key);
+  };
+  read.then(settle, settle);
+  return read;
+}
+
+/**
  * One model catalog path for every surface. A plugin-backed client (including the DSH Desktop
  * adapter) reads the same `options` / `catalog` contract as the settings page; there is no
  * separate first-run inspection branch.
  */
 export async function readMemberRuntimeModels(body: string): Promise<MemberCatalog> {
-  const target = JSON.parse(body);
-  return request<MemberCatalog>(target.ref ? '/api/agent-providers/models' : '/api/cats/runtime-models', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-  });
+  return readRuntimeModelCatalog(body);
 }
 
 export async function detectNativeMembers(journeyId: string, refresh: boolean) {
@@ -368,6 +400,19 @@ type QuickStartRoleModelsInput = {
   accountRef?: string;
 };
 
+type QuickStartModelCatalog = Omit<MemberCatalog, 'models'> & {
+  models: Array<
+    MemberCatalog['models'][number] & {
+      serviceTiers?: QuickStartServiceTier[];
+      defaultServiceTier?: QuickStartServiceTier;
+      defaultServiceTierLabel?: string;
+    }
+  >;
+  serviceTiers?: QuickStartServiceTier[];
+  defaultServiceTier?: QuickStartServiceTier;
+  defaultServiceTierLabel?: string;
+};
+
 export async function readQuickStartRoleModels(body: string) {
   const input: QuickStartRoleModelsInput = JSON.parse(body);
   const result = await resolveQuickStartRoleModels(input);
@@ -407,24 +452,9 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   };
   const adapterRef = form.acpAgentProvider;
   const catalog = adapterRef
-    ? await request<
-        Omit<MemberCatalog, 'models'> & {
-          models: Array<
-            MemberCatalog['models'][number] & {
-              serviceTiers?: QuickStartServiceTier[];
-              defaultServiceTier?: QuickStartServiceTier;
-              defaultServiceTierLabel?: string;
-            }
-          >;
-          serviceTiers?: QuickStartServiceTier[];
-          defaultServiceTier?: QuickStartServiceTier;
-          defaultServiceTierLabel?: string;
-        }
-      >('/api/agent-providers/models', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ref: adapterRef, model: form.defaultModel || undefined, accountRef: managed?.id }),
-      }).catch(() => undefined)
+    ? await readRuntimeModelCatalog<QuickStartModelCatalog>(
+        JSON.stringify({ ref: adapterRef, model: form.defaultModel || undefined, accountRef: managed?.id }),
+      ).catch(() => undefined)
     : undefined;
   const fallbackModels = (managed?.models ?? runtime.models).map((value) => ({ value, label: value }));
   const modelOptions = catalog?.models.length ? catalog.models : fallbackModels;

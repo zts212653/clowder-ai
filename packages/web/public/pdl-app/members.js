@@ -19,10 +19,28 @@ function bindMembers() {
   };
   const chatPop = VM.chatPop;
   let recipientClients = new Map();
+  // A model catalog is a Host probe, so only a surface that prints a model may demand one. The settings
+  // pages keep the previously shown member page (and the composer's member picker) alive in the
+  // projection; evaluating such a retained surface on an unrelated route must not ask the Host for
+  // every member's catalog. A catalog already in hand still labels whatever is drawn.
+  const memberModelRoutes = ['members', 'member', 'memberNew'];
+  function memberModelsShown() {
+    return memberModelRoutes.indexOf(S.route) >= 0;
+  }
+  // The composer popup is a member-selection surface only while the cafe space owns the screen. A
+  // target/mention state retained across navigation is not a visible picker.
+  function memberPickerShown(kind) {
+    return (
+      (kind === 'target' || kind === 'mention') &&
+      typeof routeSpace === 'function' &&
+      routeSpace(S.route) === 'cafe'
+    );
+  }
   VM.chatPop = function () {
     const pop = chatPop?.();
     const rows = pop?.kind === 'target' ? pop.members : pop?.kind === 'mention' ? pop.mentions : null;
     if (!rows?.length) return pop;
+    const showsModels = memberPickerShown(pop.kind);
     if (pop.kind === 'target' && projectionNeeded) projectionNeeded.add('memberRecipientClients');
     const roster = new Map(cats().map((cat) => [cat.id, cat]));
     const items = rows.map(function (member) {
@@ -38,8 +56,8 @@ function bindMembers() {
             model: form.defaultModel || undefined,
             customStartup: !!form.cliConfigArgs.length,
             refresh: false,
-          })
-        : meta && runtimeCatalogState(form, cat.id);
+          }, showsModels)
+        : meta && runtimeCatalogState(form, cat.id, undefined, showsModels);
       const preferences = memberDisplayPreferences(form, state);
       const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
       const modelStatus = state?.load === 'loading'
@@ -273,6 +291,9 @@ function bindMembers() {
     if (projectionNeeded) projectionNeeded.add('members:list');
     const source = model();
     if (!source) return null;
+    // Only the visible member list prints model lines; an identity-only projection (or a retained
+    // page evaluated off-route) reads no catalog and asks the Host for none.
+    const showsModels = memberModelsShown();
     const all = source.cats,
       enabled = function (c) {
         return !c.roster || c.roster.available;
@@ -297,7 +318,7 @@ function bindMembers() {
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
-        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null);
+        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id, undefined, showsModels) : null);
         return {
           id: c.id,
           name: c.nickname || c.displayName,
@@ -348,7 +369,7 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberDisplayPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+          const preferences = memberDisplayPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id, undefined, showsModels) : null),
             breed = c.breedDisplayName === (c.nickname || c.displayName) ? c.name : c.breedDisplayName,
             dsh = savedDshMember(c.form, c.id),
             account =
@@ -721,7 +742,7 @@ function bindMembers() {
       f.carrier === 'acp'
     );
   }
-  function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
+  function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f), project = true) {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
     const pluginBound = !!f.acpAgentProvider;
@@ -788,12 +809,12 @@ function bindMembers() {
             refresh: false,
           },
         );
-    return catalogReadState(request);
+    return catalogReadState(request, project);
   }
-  function catalogReadState(request) {
+  function catalogReadState(request, project) {
     const key = JSON.stringify(request);
     if (!catalogs.has(key)) catalogs.set(key, { request: request, load: 'loading', value: null });
-    if (projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
+    if (project !== false && projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
     return catalogs.get(key);
   }
   function readRecipientClients() {
@@ -1097,7 +1118,7 @@ function bindMembers() {
           return cat && c.id === cat.id;
         }) || cat,
       cloud = !!(current && current.identityProtection && current.identityProtection.kind === 'builtin-cloud'),
-      catalogState = runtimeCatalogState(),
+      catalogState = runtimeCatalogState(undefined, undefined, undefined, memberModelsShown()),
       runtime = selectedRuntime(f),
       desktop = dshRuntime(),
       isDsh = isDshDraft(state, runtime),
