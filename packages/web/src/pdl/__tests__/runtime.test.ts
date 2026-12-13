@@ -4338,7 +4338,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(model().rootLabel).toBe('current-project');
       w.eval("A.wsTool({k:'files'})");
       const trigger = w.document.querySelector('#workspace-roots button.target[data-menu]');
-      expect(trigger?.textContent).toBe('current-project');
+      expect(trigger?.textContent).toBe(w.eval("tc('wsFiles.folderRoot', 'current-project')"));
       expect(trigger?.getAttribute('data-tip')).toBe('C:/projects/current-project');
       trigger.click();
       const choose = w.document.querySelector('[data-act="wsRootChoose"][data-id="suggestion"]');
