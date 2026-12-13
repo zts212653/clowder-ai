@@ -7,12 +7,13 @@ const tokens=['--bg-page','--bg-group','--bg-field','--bg-hover','--fg','--fg-mu
 
 export function syncPanelTheme() {
   if (!current) return;
-  const {panel,title,frame,button}=current;
+  const {panel,title,frame,button,composer}=current;
   button.setAttribute('aria-label',english()?'Close':'关闭');
   if (!panel) return;
   frame.title=title.textContent=panel.labels[english()?'en':'zh'];
   const styles=getComputedStyle(document.body);
   post(current,{type:'theme',mode:document.documentElement.dataset.theme,
+    lang:english()?'en':'zh',locale:document.documentElement.lang,canSend:!!composer?.canSend(),
     tokens:Object.fromEntries(tokens.map(key=>[key,styles.getPropertyValue(key).trim()]))});
 }
 
@@ -36,7 +37,7 @@ function requestClose() {
   else closePanel();
 }
 
-function display({panel,threadId,label,src}) {
+function display({panel,threadId,label,src,composer}) {
   const opener=document.activeElement;
   closePanel();
   const side=panel?.placement==='beside';
@@ -57,7 +58,7 @@ function display({panel,threadId,label,src}) {
   frame.referrerPolicy='no-referrer';
   frame.src=src;
   const controller=new AbortController();
-  current={panel,threadId,box,frame,opener,title,button,controller};
+  current={panel,threadId,box,frame,opener,title,button,controller,composer};
   box.setAttribute('aria-label',label);
   box.dataset.placement=side?'beside':'center';
   box.replaceChildren(header,frame);
@@ -76,8 +77,8 @@ function display({panel,threadId,label,src}) {
   button.focus({preventScroll:true});
 }
 
-export function openPanel(threadId,panel) {
-  display({panel,threadId,label:panel.labels[english()?'en':'zh'],src:panelSource(panel,threadId)});
+export function openPanel(threadId,panel,composer) {
+  display({panel,threadId,composer,label:panel.labels[english()?'en':'zh'],src:panelSource(panel,threadId)});
 }
 export function openArtifact(threadId,item) {
   display({threadId,label:item.title,src:'/api/teams/'+encodeURIComponent(threadId)+'/artifacts/'+encodeURIComponent(item.id)});
@@ -85,6 +86,10 @@ export function openArtifact(threadId,item) {
 
 async function dispatch(session,{type,request,value}) {
   switch(type) {
+    case 'compose.insert':
+      if (!session.composer) throw Error('输入框不可用');
+      session.composer.insert(value);
+      return true;
     case 'http': return bridgeHttp(session,request);
     case 'download': return download(session,value);
     case 'close.guard': session.guard=value===true;return true;

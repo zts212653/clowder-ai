@@ -22,3 +22,23 @@ export function fingerprint(command) {
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
   return createHash('sha256').update(canonical).digest('hex');
 }
+
+export function field(value, label, max = 128) {
+  if (typeof value !== 'string' || value.includes('\0') || value.length > max) reject(400, label + '无效或过长');
+  return value.trim();
+}
+
+export function labels(items, label) {
+  if (!Array.isArray(items) || items.length > 32) reject(400, label + '无效');
+  return [...new Set(items.map(item => field(required(item, label), label, 64)))];
+}
+
+export function modelSettings(input, defaults = {}) {
+  const settings = { ...defaults };
+  for (const key of ['model', 'effort']) {
+    if (input[key] === undefined) continue;
+    if (input[key] == null || input[key] === '') delete settings[key];
+    else settings[key] = field(required(input[key], key), key, 256);
+  }
+  return settings;
+}

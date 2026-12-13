@@ -19,6 +19,10 @@ for (const file of readdirSync(root, { recursive:true, withFileTypes:true })) {
   web.set(url,{ source, mime });
 }
 web.set('/',web.get('/index.html'));
+// Only this stateless text module is shared with the browser.
+web.set('/kernel/assistant-prose.js', {
+  source: fileURLToPath(new URL('../kernel/assistant-prose.js', import.meta.url)), mime: types['.js'],
+});
 
 let theme;
 export function serveWeb(path, res) {

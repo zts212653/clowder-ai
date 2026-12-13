@@ -2,8 +2,9 @@
 export type Member = { id: string, name: string, provider: string, carrier?: string, accountId?: string }
 export type Invocation = {
   userId: string, teamId: string, projectId: string, threadId: string, member: Member, turnId: string,
-  originTriggerMessageId: string, text: string, sessionId?: string,
-  signal: AbortSignal, onDelta: (chunk: string) => void
+  originTriggerMessageId: string, text: string, sessionId?: string, responseFormat?: string,
+  signal: AbortSignal, onDelta: (chunk: string) => void, deliveryId?: string, privateTo?: string,
+  onInput?: (input: (delivery: {deliveryId:string, text:string}) => Promise<{status:'accepted'|'unknown'|'turn_ended'|'rejected'}>) => void
 }
 export type Artifact = { title: string, html: string }
 export type Answer = { text: string, sessionId?: string, artifacts?: Artifact[] }

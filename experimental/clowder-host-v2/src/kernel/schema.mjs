@@ -71,6 +71,39 @@ const schema = `
     userId TEXT NOT NULL REFERENCES identities, type TEXT NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS user_replay ON events(userId,id);
+  CREATE TABLE IF NOT EXISTS disabled_teams (
+    teamId TEXT PRIMARY KEY REFERENCES teams
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS member_profiles (
+    teamId TEXT, memberId TEXT, profile TEXT NOT NULL,
+    PRIMARY KEY(teamId,memberId), FOREIGN KEY(teamId,memberId) REFERENCES members
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS project_rules (
+    projectId TEXT PRIMARY KEY REFERENCES projects, rules TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS thread_overrides (
+    threadId TEXT REFERENCES threads, teamId TEXT NOT NULL, memberId TEXT, settings TEXT NOT NULL,
+    PRIMARY KEY(threadId,memberId), FOREIGN KEY(teamId,memberId) REFERENCES members
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS thread_settings (
+    threadId TEXT PRIMARY KEY REFERENCES threads, settings TEXT NOT NULL DEFAULT '{}',
+    updatedAt INTEGER NOT NULL, readThrough INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS thread_proposals (
+    id TEXT PRIMARY KEY, threadId TEXT NOT NULL REFERENCES threads, name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected','withdrawn')),
+    linkedThreadId TEXT UNIQUE REFERENCES threads
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS drafts (
+    threadId TEXT PRIMARY KEY REFERENCES threads, body TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS message_details (
+    messageId TEXT PRIMARY KEY REFERENCES messages, body TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS message_events (
+    messageId TEXT REFERENCES messages, seq INTEGER, body TEXT NOT NULL,
+    PRIMARY KEY(messageId,seq)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS command_receipts (
     userId TEXT REFERENCES identities, requestId TEXT, fingerprint TEXT NOT NULL,
     result TEXT NOT NULL, PRIMARY KEY(userId,requestId)

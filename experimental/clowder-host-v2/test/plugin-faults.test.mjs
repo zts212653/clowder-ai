@@ -50,6 +50,11 @@ function pack(root, { id, version = '1.0.0', dependencies = [], content = 'ok', 
     '    };',
     '    actions[prefix + "openSession"] = input => ({ok:true,binding:{state:"bound",nativeSessionId:input.sessionId}});',
     '    actions[prefix + "startTurn"] = async function* (input) {',
+    '      if(input.prompt.includes("AFTER-ADMISSION")) {',
+    '        yield {type:"native_bound",nativeSessionId:input.sessionId};',
+    '        throw Object.assign(Error("claimed-then-threw"),{delivery:"not_sent",retryable:true});',
+    '      }',
+    '      if(input.prompt.includes("PRIVATE-MODEL")) yield {type:"usage",usage:{servedModel:"private-model",totalTokens:73}};',
     '      yield {type:"output",text:"began"};',
     '      await delay(400);',
     '      yield {type:"output",text:manifest.version};',
@@ -270,4 +275,26 @@ test('F06 rejects all nine fixture identity, version and digest mismatches befor
   }
   assert.deepEqual(runtime.list(), []);
   assert.deepEqual(runtime.panels(), []);
+});
+
+test('C21 the transport only honors unclaimed open results, never a post-admission exception',async t=>{
+  const root=rootFor();
+  const runtime=await createRuntime({root});
+  t.after(()=>runtime.close());
+  await runtime.install(...pack(root,{id:'admission',adapters:[adapter('fixture','cli')]}));
+  await assert.rejects(runtime.invoke({userId:'u',teamId:'t',member:{id:'m',provider:'fixture',name:'fixture'},
+    turnId:randomUUID(),text:'AFTER-ADMISSION',signal:new AbortController().signal,onDelta(){}}),
+  error=>error.message==='claimed-then-threw'&& !error.retryable && !error.delivery);
+});
+test('C24 public availability cannot disclose private model or token observations',async t=>{
+  const root=rootFor();
+  const runtime=await createRuntime({root});
+  t.after(()=>runtime.close());
+  await runtime.install(...pack(root,{id:'personal',adapters:[adapter('fixture','cli')]}));
+  const before=runtime.providers();
+  const result=await runtime.invoke({userId:'u',teamId:'t',member:{id:'m',provider:'fixture',name:'fixture'},
+    turnId:randomUUID(),text:'PRIVATE-MODEL',privateTo:'m',signal:new AbortController().signal,onDelta(){}});
+  assert.equal(result.model,'private-model');
+  assert.equal(result.usage.totalTokens,73);
+  assert.deepEqual(runtime.providers(),before);
 });

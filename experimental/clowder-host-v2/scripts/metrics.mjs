@@ -29,5 +29,5 @@ const extra=count('src/web/panel.js')+count('src/contract.d.ts');
 const stats={kernel,host,plugins,conservativeAdapter:plugins+extra+host,web:count('src/web/'),hits,lines};
 console.log(stats);
 assert.equal(hits.length,0);
-assert.ok(stats.conservativeAdapter<=2500);
+assert.ok(stats.conservativeAdapter<10_000, 'v2.1.0 plugin host budget');
 if(process.argv[2])writeFileSync(process.argv[2],JSON.stringify(stats,null,2)+'\n');

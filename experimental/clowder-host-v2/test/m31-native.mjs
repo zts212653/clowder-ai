@@ -15,7 +15,7 @@ const run=runRoot(seal?key+'-'+seal:key);
 const report={checkBefore:check('before'),before:await run.start(),mappings:[],rounds:[],concurrency:[]};
 let screen;
 const path=join(run.out,'sessions.json');
-const expected=read(acp?'packages-local/agent-kimi.json':'packages-local/agent-codex-compat.json');
+const expected=read(acp?'packages-local/agent-kimi.json':'packages-local/agent-codex.json');
 const A=identity(),B=identity();
 const query=threadId=>'projection?threadId='+threadId;
 async function round(scopes,second) {

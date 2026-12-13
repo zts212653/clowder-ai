@@ -30,7 +30,6 @@ const extension=receipt('paas-easter-egg').id;
 check(dist,stage+' before');
 if(stage==='install'){
   assert.equal(list().plugins.length,0);
-  execFileSync(process.execPath,['scripts/allow-tools.mjs',instance],{windowsHide:true,stdio:'inherit'});
   check(dist,'isolated account prepared');
   const before=manage('install','agent-codex-previous');
   assert.ok(provider('codex'));
@@ -42,7 +41,6 @@ if(stage==='install'){
   assert.equal(manage('rollback',codex).sha256,before.sha256);
   assert.ok(provider('codex'));
   manage('install','agent-codex');
-  manage('install','agent-codex-compat');
   assert.ok(provider('codex'));
   manage('install','agent-'+acp);
   manage('install','paas-easter-egg');
@@ -63,8 +61,6 @@ while(state.providers.some(p=>p.probing) && Date.now()<deadline){
 appendFileSync(join(root,'inventory.jsonl'),JSON.stringify({stage,state})+'\n');
 console.log(state.providers);
 assert.ok(state.providers.some(p=>p.id===acp && p.carrier==='acp' && p.available));
-const permissions=JSON.parse(readFileSync(join(process.env.TEMP,'clients-'+instance,'.codex','local-mcp-tools.json')));
-assert.deepEqual(permissions,['clowder_read_skill',...state.tools.map(tool=>tool.name)].sort());
 assert.equal(state.tools.length,4);
 assert.equal(state.skills.length,1);
 assert.equal(state.panels.length,1);

@@ -53,7 +53,7 @@ export function discover(folder, expected) {
 }
 
 // Never load a cached extraction whose files differ from the originally admitted tree.
-export function unpack(root, tgzPath, expected = {}) {
+export function unpack(root, tgzPath, expected = {}, declarationOnly = false) {
   const bytes = readFileSync(tgzPath);
   const sha256 = digest(bytes);
   if (expected.bytes !== undefined && expected.bytes !== bytes.length ||
@@ -83,6 +83,16 @@ export function unpack(root, tgzPath, expected = {}) {
   const tree = fingerprint(folder);
   if (tree !== readFileSync(marker, 'utf8') || expected.tree !== undefined && tree !== expected.tree) {
     throw Object.assign(Error('Installed plugin content mismatch'), { status: 422 });
+  }
+  if (declarationOnly) {
+    const { pluginId: id, version, contractVersion } = parse(readFileSync(join(folder, 'plugin.yaml'), 'utf8'), { maxAliasCount: 0 });
+    const data = parse(readFileSync(join(folder, 'console', 'pdl.yaml'), 'utf8'), { maxAliasCount: 0 });
+    if (expected.id !== id || expected.version !== version || expected.sha256 !== sha256 ||
+      !identifier.test(id ?? '') || !identifier.test(version ?? '') || ![0, 2, 3].some(n => contractVersion === '0.4.0-candidate.' + n) ||
+      !identifier.test(data?.ns ?? '') || !identifier.test(data?.icon ?? '') || Object.keys(data).some(k => !['ns', 'icon'].includes(k))) {
+      throw Object.assign(Error('Invalid passive declaration'), { status: 422 });
+    }
+    return { id, version, sha256, ns: data.ns, icon: data.icon };
   }
   return { ...discover(folder, expected), sha256, tree };
 }

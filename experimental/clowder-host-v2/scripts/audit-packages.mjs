@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 const exportsByPackage={
   'agent-codex-previous':'previous/packages/agent-codex',
   'agent-codex':'packages/agent-codex',
-  'agent-codex-compat':'cli-compat-v4/packages/agent-codex',
   'agent-kimi':'kimi-fixed/packages/agent-kimi',
   'paas-easter-egg':'packages/paas-easter-egg',
 };

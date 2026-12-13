@@ -7,6 +7,8 @@
     <link rel="icon" href="/pdl/themes/default/assets/brand.logo.svg">
     <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/panel.css">
+    <link rel="stylesheet" href="/workspace.css">
+    <link rel="stylesheet" href="/collaboration.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -16,12 +18,24 @@
         <div class="brand"><img id="logo" alt="" width="32" height="32">Clowder AI</div>
         <button id="new" data-icon="plus" data-t="v2.newProject"></button>
         <h2 id="project-label" data-t="v2.projects"></h2>
+        <div id="nav-controls" hidden>
+          <input id="nav-search" type="search" data-zh-placeholder="项目、对话或标签" data-en-placeholder="Projects, chats or tags">
+          <select id="nav-view" data-aria="v2.navigation">
+            <option value="all" data-zh="全部" data-en="All"></option>
+            <option value="recent" data-zh="最近工作" data-en="Recent"></option>
+            <option value="unread" data-zh="未读" data-en="Unread"></option>
+            <option value="following" data-zh="关注" data-en="Following"></option>
+            <option value="archive" data-zh="归档" data-en="Archive"></option>
+          </select>
+        </div>
         <div id="projects" role="group" aria-labelledby="project-label"></div>
+        <button id="inbox-open" aria-haspopup="dialog" data-zh="收件箱" data-en="Inbox"></button>
         <div id="inbox" data-slot="rail.bottom"></div>
         <div class="preferences">
           <button id="theme"></button>
           <button id="language" data-icon="globe"></button>
         </div>
+        <button id="settings" data-zh="插件与设置" data-en="Plugins and settings"></button>
         <button id="repair" data-icon="wrench" data-t="v2.repair"></button>
         <div id="health-summary"></div>
       </nav>
@@ -36,10 +50,17 @@
           <main id="home">
             <section>
               <div id="greeting" data-view="cafe.home"></div>
-              <p class="subtle" id="hint"></p>
+              <div class="intro"><p class="subtle" id="hint"></p>
+                <button id="demo" type="button" data-zh="多 Agent 协作演示" data-en="Collaboration demo"></button>
+              </div>
               <form id="setup">
                 <label for="name" data-t="v2.projectName"></label>
                 <input id="name" maxlength="64" required autocomplete="off" data-placeholder="v2.example">
+                <div class="probe-line">
+                  <strong id="probe-summary" role="status"></strong>
+                  <button type="button" id="probe" data-icon="refresh" data-t="v2.check"></button>
+                  <button type="button" id="setup-settings" data-zh="配置客户端" data-en="Client settings"></button>
+                </div>
                 <fieldset id="choices" hidden>
                   <legend data-t="v2.members"></legend>
                   <div id="providers"></div>
@@ -52,27 +73,43 @@
             <header class="room">
               <div class="room-title"><div id="project-title"></div><h1 id="team-title"></h1></div>
               <div class="actions">
+                <button id="tasks-open" aria-haspopup="dialog" data-zh="任务与审批" data-en="Tasks and approvals"></button>
+                <button id="history-open" aria-haspopup="dialog" data-zh="历史与导出" data-en="History and export"></button>
                 <div id="panels" data-slot="panel.tools"></div>
                 <select id="works" data-aria="common.works" hidden></select>
                 <span id="read-only" data-t="v2.readOnly" hidden></span>
+                <button id="members-open" data-zh="成员与团队" data-en="Members"></button>
+                <button id="thread-options" data-zh="对话设置" data-en="Chat options"></button>
+                <button id="grants-open" data-zh="技能与工具" data-en="Skills and tools"></button>
                 <button id="new-thread" data-icon="newchat" data-t="v2.newThread"></button>
               </div>
             </header>
             <section id="messages" data-aria="common.messages" tabindex="0"></section>
             <form id="compose">
               <div id="progress" role="status"></div>
+              <div id="live-actions" hidden></div>
               <div class="controls">
+                <button id="discuss" type="button" aria-haspopup="dialog" data-zh="发起讨论" data-en="Discuss"></button>
+                <button id="recipient-picker" type="button" data-zh="这条发给谁" data-en="Choose recipients"></button>
                 <div id="targets" role="group" data-aria="v2.targets"></div>
+                <select id="private-to"></select>
                 <select id="mode" data-aria="v2.mode">
-                  <option value="relay" data-t="v2.relay"></option>
                   <option value="group" data-t="v2.group"></option>
+                  <option value="relay" data-t="v2.relay"></option>
+                  <option value="note" data-zh="仅记笔记" data-en="Local note"></option>
                 </select>
               </div>
               <label id="route" for="text"></label>
-              <textarea id="text" rows="2" maxlength="16000" required data-aria="v2.message"></textarea>
+              <div id="sources" class="chips"></div>
+              <span id="draft-state" role="status"></span>
+              <textarea id="text" rows="2" maxlength="16000" data-aria="v2.message"></textarea>
               <div class="actions">
+                <button id="mention" type="button" data-zh="@ 成员" data-en="@ Mention"></button>
+                <input id="files" type="file" multiple hidden>
+                <button id="attach" type="button" data-zh="附件" data-en="Attach"></button>
                 <div id="composer-tools" data-slot="chat.composer.tools"></div>
                 <div id="commands"></div>
+                <label class="tick" id="urgent-label"><input id="urgent" type="checkbox"><span data-zh="加急" data-en="Urgent"></span></label>
                 <button id="send" class="btn" data-primary></button>
                 <button id="stop" class="btn danger" data-primary type="button" hidden data-icon="stop" data-t="common.stop"></button>
               </div>
@@ -103,6 +140,7 @@
       <dl id="health"></dl>
       <p id="repair-hint"></p>
       <ul id="issues"></ul>
+      <button id="diagnose-settings" type="button" data-zh="插件与设置" data-en="Plugins and settings"></button>
       <button id="refresh" class="btn" data-primary data-icon="refresh" data-t="v2.check"></button>
     </dialog>
   </body>

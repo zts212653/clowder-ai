@@ -3,8 +3,12 @@ import { createServer } from 'node:http';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join, sep } from 'node:path';
 import { identities } from './auth.mjs';
+import { extensions,initExtensions } from './extensions.mjs';
+import { permissions } from './permissions.mjs';
 import { serveWeb } from './web.mjs';
 import { createKernel } from '../kernel/index.mjs';
+import { correction } from '../kernel/compose.mjs';
+import { publicField } from '../kernel/stream.mjs';
 import { createRuntime } from '../plugins/index.mjs';
 import { webPort as configuredPort } from '../port.mjs';
 
@@ -13,21 +17,52 @@ const base = resolve(process.env.SPIKE_ROOT || process.cwd());
 const data = resolve(process.env.SPIKE_DATA || join(base,'local-data/dev'));
 if (!data.startsWith(join(base,'local-data')+sep)) throw Error('Invalid data directory');
 mkdirSync(data,{recursive:true});
-const receipt = entry => appendFileSync(join(data,'receipts.jsonl'), JSON.stringify(entry)+'\n');
+const receipt = entry => appendFileSync(join(data,'receipts.jsonl'), JSON.stringify(entry,publicField)+'\n');
 const streams = new Set();
 function receiptAndNotify(entry) {
   receipt(entry);
-  if (['started','revoked','crash','failed'].includes(entry.kind)) {
+  if (['started','revoked','crash','failed','probe','declaration.mounted','declaration.disabled'].includes(entry.kind)) {
     for (const res of streams) res.write('data: {"type":"plugins.changed"}\n\n');
   }
 }
-let ready;
-const kernel = createKernel({dbPath:join(data,'ledger.sqlite'), invoke:async args => (await ready).invoke(args)});
-const runtime = await (ready = createRuntime({root:join(data,'plugins'),snapshot:kernel.snapshot,onReceipt:receiptAndNotify}));
+const bundle=process.env.SPIKE_CATALOG;
+const tools=process.env.SPIKE_MCP_CATALOG;
+for(const path of [bundle,tools].filter(Boolean)){
+  if(!resolve(path).startsWith(base+sep)) throw Error('Invalid catalog directory');
+}
+let sql,grants,admin;
+const {promise:ready,resolve:start}=Promise.withResolvers();
+const kernel = createKernel({dbPath:join(data,'ledger.sqlite'),configure:access=>{sql=access;initExtensions(sql);},
+  ready,
+  resolveMember(userId,member) {
+    const slot=admin.providers(userId).find(p=>p.id===member.provider)?.accounts.find(p=>
+      p.accountId===member.accountId && (member.carrier==='auto' || p.carrier===member.carrier));
+    if (!slot) return member;
+    return {...member,model:member.model || slot.model || null,effort:member.effort || slot.effort || null};
+  },
+  async invoke(args) {
+    const runtime=await ready;
+    if(bundle && !admin.operator(args.userId)) fail(403,'未授权使用本机客户端账号');
+    args.contextHook=({threadId,projectId})=>{
+      const source=sql.get('SELECT p.name AS project,h.name AS thread FROM threads h JOIN projects p ON h.projectId=p.id WHERE h.id=? AND p.id=?',
+        threadId,projectId);
+      return source && JSON.stringify(source);
+    };
+    return runtime.invoke(args);
+  }});
+const runtime=await createRuntime({root:join(data,'plugins'),snapshot:kernel.publicSnapshot,
+  isLinked:p=>!!sql.get('SELECT 1 FROM client_defaults JOIN host_operator USING(owner) WHERE provider=? AND carrier=? AND accountId=?',
+    p.id,p.carrier,p.accountId),
+  authorize:input=>grants.authorize(input),onReceipt:receiptAndNotify,
+  probeTimeoutMs:Number(process.env.SPIKE_PROBE_MS||45000)});
+grants=permissions({sql,kernel,runtime,folder:tools,receipt});
+admin=extensions({sql,runtime,folder:bundle,staging:data,receipt:receiptAndNotify});
+admin.provision();
+start(runtime);
 const token = randomBytes(32).toString('hex');
 writeFileSync(join(data,'admin.key'),token);
 const {authenticate,delegate}=identities(webPort,kernel);
-// M3.1 grants only local view and draft operations. Remote actions have no capability.
+// Sandboxed documents may invoke local view and draft operations only.
 const localOps=new Set(['bootstrap','list-threads','thread-context','new','history','save','select','snapshot','scenarios']);
 function checkPanelAction(body,threadId) {
   const action=body.input ?? body;
@@ -41,12 +76,12 @@ function checkPanelAction(body,threadId) {
 const pagePolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'";
 const framePolicy = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 function fail(status,message) {throw Object.assign(Error(message),{status})}
-async function readJson(req) {
+async function readJson(req,limit=4*1024*1024) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') fail(415,'需要 JSON');
   const chunks=[];
   let size=0;
   for await (const chunk of req) {
-    if ((size+=chunk.length)>262144) fail(413,'请求过大');
+    if ((size+=chunk.length)>limit) fail(413,'请求过大');
     chunks.push(chunk);
   }
   const value=JSON.parse(Buffer.concat(chunks).toString());
@@ -63,7 +98,7 @@ function listen(port) {
     res.setHeader('Referrer-Policy','no-referrer');
     const json = (value,status=200) => {
       res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
-      res.end(JSON.stringify(value));
+      res.end(JSON.stringify(value,publicField));
     };
     async function route() {
       if (req.headers.host!==host || (req.headers.origin && req.headers.origin!==origin)) fail(403,'来源不匹配');
@@ -96,24 +131,56 @@ function listen(port) {
       const auth = authenticate(req,res,scopes[path] ?? 'browser');
       const { userId } = auth;
       if (method==='GET' && serveWeb(path,res)) return;
+      if(path==='/api/extensions'){
+        if(method==='GET') return json(admin.list(userId));
+        if(method==='POST'){
+          const input=await readJson(req,23*1024*1024);
+          return json(await admin.manage(userId,input).catch(error=>fail(error.status??409,error.message)));
+        }
+      }
+      if(path==='/api/probe' && method==='POST'){
+        if(!admin.claim(userId)) fail(403,'只有设备管理员可发起客户端重检');
+        return json(admin.probe(userId,await readJson(req)));
+      }
+      if(path==='/api/models' && method==='GET') return json(admin.models(Object.fromEntries(searchParams)));
+      if(path==='/api/route-preview' && method==='POST') return json(kernel.routePreview(userId,await readJson(req)));
+      if(path==='/api/grants' && method==='POST') return json(await grants.change(userId,await readJson(req)));
       if (path==='/api/delegations' && method==='POST') return json(delegate(userId,await readJson(req)));
+      if (path==='/api/archive' && method==='POST') {
+        const input=await readJson(req);
+        if (['userId','actorId','ownerId'].some(key=>key in input)) fail(403,'调用身份由传输层确定');
+        return json(kernel.archive(userId,input.threadId,input));
+      }
       if (path==='/api/commands' && method==='POST') {
         const input = await readJson(req);
-        if (['userId','actorId','ownerId'].some(key => key in input)) fail(403,'调用身份由传输层确定');
-        return json(kernel.command(userId,input));
+        if ('userId' in input || 'actorId' in input || ('ownerId' in input && !['task.start','task.transfer'].includes(input.type))) {
+          fail(403,'调用身份由传输层确定');
+        }
+        if (auth.scope && ((auth.threadId && auth.threadId!==input.threadId) ||
+          !['note.save','message.send'].includes(input.type) || input.privateTo || input.private ||
+          correction(input.text)?.stop)) fail(403,'该操作需要本人确认');
+        return json(kernel.command(userId,input,{delegated:!!auth.scope}));
       }
       if (path==='/api/tools') {
-        kernel.snapshot(userId,auth.threadId,'write');
-        if (method==='GET') return json(runtime.tools());
+        const scoped=grants.list(userId,auth.threadId);
+        const permitted=scoped.tools.filter(t=>t.pluginId && scoped.grants.some(g=>g.memberId===auth.memberId &&
+          g.kind==='tool' && g.name===t.name && g.sha256===t.sha256));
+        if (method==='GET') return json(permitted);
         if (method==='POST') {
           const input = await readJson(req);
           if (Object.keys(input).some(k=>!['originTriggerMessageId','name','args'].includes(k))) fail(403,'工具身份不可覆盖');
+          if (!permitted.some(t=>t.name===input.name)) fail(403,'工具未授权');
           return json(await runtime.callTool(userId,{...input,threadId:auth.threadId,memberId:auth.memberId}));
         }
       }
       const threadId = searchParams.get('threadId') ?? undefined;
       if (searchParams.getAll('threadId').length>1) fail(400,'会话参数重复');
-      if (path==='/api/projection' && method==='GET') return json(kernel.projection(userId,threadId));
+      if (path==='/api/grants' && method==='GET') return json(grants.list(userId,threadId));
+      if (path==='/api/projection' && method==='GET') {
+        if(!auth.scope && bundle) admin.claim(userId);
+        if(auth.threadId && auth.threadId!==threadId) fail(403,'此令牌仅限指定会话');
+        return json(kernel.projection(userId,threadId,!!auth.scope,auth.threadId));
+      }
       if (path==='/api/search' && method==='GET') return json(kernel.search(userId,threadId,searchParams.get('q') ?? ''));
       if (method==='GET' && path==='/api/events') {
         const last=Number(req.headers['last-event-id'] ?? searchParams.get('after') ?? 0);
@@ -131,17 +198,29 @@ function listen(port) {
         res.once('close',()=>{streams.delete(res);clearInterval(keep);off()});
         return;
       }
-      if (method==='GET' && path==='/api/providers') return json(runtime.providers());
+      if (method==='GET' && path==='/api/providers') return json(admin.providers(userId));
       if (method==='GET' && path==='/api/panels') return json(runtime.panels());
       const panel=path.match(/^\/api\/panels\/([\w.-]+)\/([\w-]+(?:\/[\w-]+)*)$/);
-      if(panel && (method==='GET'||method==='POST')) {
+      if(panel && ['GET','POST','DELETE'].includes(method)) {
         if (!threadId) fail(400,'需要当前会话');
         kernel.snapshot(userId,threadId,'write');
         const mount=runtime.panels().find(p=>p.id===panel[1] && p.insertId===searchParams.get('mount'));
         if (!mount || mount.sha256!==searchParams.get('v')) fail(403,'挂点不存在或版本已变更');
-        const body=method==='POST'?await readJson(req):undefined;
-        if (body) checkPanelAction(body,threadId);
-        const result=await runtime.webhook(userId,panel[1],{method,path:panel[2],query:{threadId},body,sha256:mount.sha256});
+        const body=method!=='GET'?await readJson(req):undefined;
+        let query={threadId};
+        if(mount.placement==='trigger'){
+          const fields=[...searchParams.keys()].filter(k=>!['mount','threadId','v'].includes(k));
+          const keys=Object.keys(body??{});
+          const allowed=Object.values(mount.requests).some(op=>op.method===method && op.path===panel[2] &&
+            fields.every(k=>Object.hasOwn(op.query,k) && searchParams.getAll(k).length===1) &&
+            keys.length===Object.keys(op.body).length && keys.every(k=>Object.hasOwn(op.body,k) && typeof body[k]==='string'));
+          if(!allowed) fail(403,'调用超出插件声明');
+          query=Object.fromEntries(fields.map(k=>[k,searchParams.get(k)]));
+        }else{
+          if(method==='DELETE') fail(403,'该挂点不允许删除');
+          if(body) checkPanelAction(body,threadId);
+        }
+        const result=await runtime.webhook(userId,panel[1],{method,path:panel[2],threadId,query,body,sha256:mount.sha256});
         kernel.snapshot(userId,threadId,'write');
         const type=result.headers['content-type'];
         if (method==='GET' && panel[2]!==mount.path && type.startsWith('text/html')) {

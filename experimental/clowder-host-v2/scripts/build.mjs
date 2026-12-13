@@ -10,6 +10,10 @@ const lock = JSON.parse(readFileSync('package-lock.json'));
 const prod = Object.keys(lock.packages).filter(name => name && !lock.packages[name].dev);
 cpSync('src',dir+'/src',{recursive:true});
 for(const name of prod) cpSync(name,dir+'/'+name,{recursive:true,filter:p=>!p.endsWith('node_modules')});
+mkdirSync(dir+'/scripts',{recursive:true});
+copyFileSync('scripts/m32-launch.mjs',dir+'/scripts/m32-launch.mjs');
+cpSync('scripts/m32-mcp',dir+'/scripts/m32-mcp',{recursive:true});
+if (!prod.includes('node_modules/smol-toml')) cpSync('node_modules/smol-toml',dir+'/node_modules/smol-toml',{recursive:true});
 copyFileSync(process.execPath,dir+'/node.exe');
 copyFileSync('package.json',dir+'/package.json');
 const abi = JSON.parse(execFileSync(dir+'/node.exe',['-e',

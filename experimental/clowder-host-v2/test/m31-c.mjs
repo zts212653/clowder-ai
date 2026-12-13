@@ -67,7 +67,7 @@ try {
   const message='来自键盘的本地笔记 '+latest.id.slice(-8);
   await page.locator('#text').fill(message);
   const [answer]=await Promise.all([
-    page.waitForResponse(r=>r.url()===url+'/api/commands'&&r.request().method()==='POST'),
+    page.waitForResponse(r=>r.url()===url+'/api/commands'&&r.request().method()==='POST'&&r.request().postDataJSON().type==='message.send'),
     page.locator('#text').press('Enter'),
   ]);
   const sent=answer.request().postDataJSON();
@@ -163,13 +163,15 @@ try {
           }
           assert.equal(sha(readFileSync(file)),out.download.sha256);
         } finally {await offline.close()}
-        await page.locator('#theme').click();
-        await frame.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
-        await shot('ticket-dark');
-        await page.locator('#theme').click();
-        await frame.waitForFunction(()=>document.documentElement.dataset.theme==='light');
-        row.theme=true;
       }
+      await page.locator('#theme').click();
+      await frame.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+      row.dark=await ticket(frame,latest);
+      await shot(width===354?'ticket-dark':'ticket-dark-'+width);
+      await page.locator('#theme').click();
+      await frame.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+      row.theme=row.dark.theme==='dark' && row.card.theme==='light';
+      assert.ok(row.theme);
       if(width===433) {
         out.sweep=[];
         for(let px=354;px<=433;px++) {

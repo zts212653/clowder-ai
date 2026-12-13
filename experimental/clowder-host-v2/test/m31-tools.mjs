@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -6,14 +7,19 @@ import { checkHost } from '../scripts/m31-freeze.mjs';
 import { build,cmd,identity,operator,proof,read } from './m31-harness.mjs';
 export const label=readFileSync('reports/m31/current.txt','utf8').trim();
 export const packages=read('reports/m31/plugins.json');
-export const verify=step=>checkHost(build,label,'check',step);
+export function verify(step) {
+  const suite=process.env.SPIKE_REGRESSION;
+  if(!suite) return checkHost(build,label,'check',step);
+  const name=suite+'-'+step.replace(/[^a-zA-Z0-9_-]+/g,'-');
+  execFileSync(process.execPath,['scripts/v2-freeze.mjs','verify',build,process.env.SPIKE_SEAL,name],{windowsHide:true});
+}
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 export async function installAndVerify(run,report) {
   verify('before-rejection-controls');
   assert.equal((await run.manage()).plugins.length,0);
   report.rejections=[];
   // The third archive is only an F06 control. It must never reach activation.
-  for(const original of [...packages,read('packages-local/agent-codex-compat.json')]) {
+  for(const original of [...packages,read('packages-local/agent-codex.json')]) {
     for (const [field,value] of Object.entries({id:'other.id',version:'0.0.0-wrong',sha256:'0'.repeat(64)})) {
       const item=await run.manage('install',{file:original.file,expected:{...original,[field]:value}},422);
       assert.match(item.error, /Receipt .* mismatch/);
@@ -62,6 +68,11 @@ export async function issue(run,report,cookie) {
     assert.ok(!visited.has(catId));
     visited.add(catId);
     const grant=await owner.api('delegations',{scope:'tools.call',threadId,memberId:catId});
+    const inventory=await owner.api('grants?threadId='+threadId);
+    assert.equal(inventory.grants.filter(g=>g.memberId===catId).length,0);
+    const capabilities=inventory.tools.filter(t=>['paas_easter_egg_start','paas_easter_egg_sign'].includes(t.name));
+    assert.equal(capabilities.length,2);
+    for(const {name,sha256} of capabilities) await owner.api('grants',{threadId,memberId:catId,kind:'tool',name,sha256,action:'grant'});
     const call=(name,args)=>{
       const {value,pid,discovered}=operator('mcp',grant,{name,arguments:args},messageId);
       log.calls.push({pid,name,discovered,catId,role:value.myRole,status:value.status,pending:value.pendingCount,id:value.id});
@@ -72,6 +83,7 @@ export async function issue(run,report,cookie) {
     latest=call('paas_easter_egg_sign',{voucherId:pending.id,roleKey:pending.myRole,
       blessing:['欢迎一起创造','愿合作顺利','让灵感留下印记'][index]});
     assert.equal(latest.pendingCount,2-index);
+    for(const {name,sha256} of capabilities) await owner.api('grants',{threadId,memberId:catId,kind:'tool',name,sha256,action:'revoke'});
     await owner.api('delegations',{revoke:grant.id});
     catId=latest.next?.catId;
   }

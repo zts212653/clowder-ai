@@ -152,7 +152,7 @@ export function mountPanels(panels, open, issue) {
       const item = byRef.get(node.ins);
       if (!item) return [];
       const label = item.labels?.[S.lang] || item.name;
-      const button = pdlButton(label, item.placement === 'beside' ? 'panelRight' : 'msg', () => open(item));
+      const button = pdlButton(label, item.placement === 'beside' ? 'panelRight' : 'msg', event => open(item, event.currentTarget));
       button.dataset.mount = item.insertId;
       button.dataset.anchor = item.anchor;
       button.dataset.plugin = item.id;
@@ -212,6 +212,8 @@ const labels = {
   single: ["单聊", "Direct"],
   queued: ["等待中", "Queued"],
   running: ["回答中", "Replying"],
+  backoff: ["等待重试", "Retry scheduled"],
+  waiting: ["等待中", "Waiting"],
   completed: ["已完成", "Completed"],
   partial: ["部分完成", "Partial"],
   canceled: ["已停止", "Stopped"],

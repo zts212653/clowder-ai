@@ -1,14 +1,25 @@
-import { startPDL, applyAppearance, mountPanels, pdlButton } from './bindings.js';
+import { startPDL, applyAppearance, mountPanels } from './bindings.js';
 import { openArtifact, openPanel, closePanel, syncPanelTheme } from './panel.js';
 import { bindRoom } from './room.js';
+import { projectionGate, projectionReader } from './live.js';
+import { bindCouncil } from './council.js';
+import { bindHistory } from './archive.js';
+import { byId, probeReason, closeMenu, doing, el as element } from './controls.js';
+import { bindSetup, withDefaults } from './setup.js';
+import { drawNavigation, projectTag, readingPosition, threadSettings } from './navigation.js';
+import { openExtensions } from './extensions.js';
+import { openMembers } from './members.js';
+import { openGrants } from './grants.js';
+import { openTrigger } from './popover-panel.js';
 
-const byId = id => document.getElementById(id);
 const t = key => tc('v2.' + key);
-const projectTag = project => project.name + ' · ' + project.id.slice(0, 6);
 const form = byId('thread-form');
 const dialog = byId('thread-dialog');
-let model, room, health, providers = [], panels = [];
-let generation = 0, selected = '', checking, connected = false;
+let model, room, health, setup, reading, providers = [], panels = [];
+let gate, council, historyView, inspected = 0, selected = '', checking, connected = false;
+const getThread = () => model.thread;
+const getProviders = () => providers;
+const configure = provider => openExtensions({ api, inspect, getProviders, probe }, provider);
 const keyFor = name => 'clowder:v2:' + model.userId + ':' + name;
 const storage = {
   getItem: key => localStorage.getItem(keyFor(key)),
@@ -23,46 +34,17 @@ function showError(error) {
 
 async function api(path, input) {
   const options = input ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) } : {};
-  const response = await fetch('/api/' + path, { ...options, signal: AbortSignal.timeout(15000) });
+  const response = await fetch('/api/' + path, { ...options, signal: AbortSignal.timeout(path === 'extensions' ? 60000 : 15000) });
   const data = await response.json();
   if (!response.ok) throw Object.assign(Error(data.error || t('unavailable')), { status: response.status });
   return data;
 }
 
-function element(tag, label) {
-  const el = document.createElement(tag);
-  el.textContent = label;
-  return el;
-}
-
-function showChoices() {
-  const list = byId('providers');
-  const before = new Map([...list.children].map(row => [row.dataset.id, row]));
+function showChoices(redraw = true) {
   const ready = providers.some(p => p.available);
   const pending = providers.some(p => p.probing);
-  byId('hint').textContent = t(ready ? 'about' : pending ? 'loading' : 'intro');
-  byId('choices').hidden = !ready;
-  list.replaceChildren(...providers.map(item => {
-    const previous = before.get(item.id);
-    const row = document.createElement('div');
-    row.dataset.id = item.id;
-    const label = document.createElement('label');
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.disabled = !item.available;
-    check.checked = item.available && (previous?.querySelector('input:enabled')?.checked ?? true);
-    label.append(check, item.name);
-    row.append(label);
-    if (item.available) {
-      const field = document.createElement('input');
-      field.placeholder = item.name;
-      field.value = previous?.querySelector('input:not([type=checkbox])')?.value ?? '';
-      field.maxLength = 40;
-      field.setAttribute('aria-label', item.name + t('userName'));
-      row.append(field);
-    } else row.append(element('span', item.probing ? t('loading') : item.reason || t('missing')));
-    return row;
-  }));
+  byId('hint').textContent = t(ready || pending ? 'about' : 'intro');
+  if (redraw) setup.draw();
   const db = 'SQLite ' + health.sqliteVersion + ' · ' + health.journalMode.toUpperCase();
   byId('health-summary').textContent = db;
   byId('health').replaceChildren(...[
@@ -72,7 +54,7 @@ function showChoices() {
     ['theme', document.documentElement.dataset.pdlTheme], ['projects', model.projects.length],
   ].flatMap(([label, value]) => [element('dt', t(label)), element('dd', value)]));
   byId('issues').replaceChildren(...providers.filter(item => !item.available).map(item =>
-    element('li', item.name + ' · ' + (item.probing ? t('loading') : item.reason || t('missing')))));
+    element('li', item.name + ' · ' + (item.probing ? t('loading') : probeReason(item.reason) || t('missing')))));
   byId('repair-hint').textContent = t(ready ? 'healthy' : 'noProvider');
 }
 
@@ -93,6 +75,11 @@ function relabel(fallback) {
   document.querySelectorAll('[data-t]').forEach(el => labelButton(el, tc(el.dataset.t)));
   document.querySelectorAll('[data-aria]').forEach(el => el.setAttribute('aria-label', tc(el.dataset.aria)));
   document.querySelectorAll('[data-placeholder]').forEach(el => el.placeholder = tc(el.dataset.placeholder));
+  document.querySelectorAll('[data-zh]').forEach(el => el.textContent = en ? el.dataset.en : el.dataset.zh);
+  document.querySelectorAll('[data-zh-placeholder]').forEach(el => {
+    el.placeholder = en ? el.dataset.enPlaceholder : el.dataset.zhPlaceholder;
+    el.setAttribute('aria-label', el.placeholder);
+  });
   byId('notice').hidden = !fallback;
   if (fallback) byId('notice').textContent = t('fallback');
   labelButton(byId('language'), en ? '中文' : 'English');
@@ -113,25 +100,46 @@ function welcome(withMembers) {
 }
 
 function showPanels() {
-  mountPanels(panels, panel => {
-    if (model.thread?.role === 'owner') openPanel(model.thread.id, panel);
+  mountPanels(panels, (panel, trigger) => {
+    if (model.thread?.role !== 'owner') return;
+    if (panel.placement === 'trigger') return openTrigger(panel, trigger, model.thread.id, room.composer);
+    openPanel(model.thread.id, panel, room.composer);
   }, showError);
   room.setCommands(panels);
 }
 
 async function inspect(reload = false) {
+  const seq = ++inspected;
   clearTimeout(checking);
   const [stats, clients, current] = await Promise.all([api('health'), api('providers'), api('panels')]);
+  if (seq !== inspected) return;
   health = stats;
-  providers = clients.filter(provider => provider.carrier !== 'mcp');
+  const next = clients.filter(provider => provider.carrier !== 'mcp');
+  const updated = JSON.stringify(next) !== JSON.stringify(providers);
+  providers = next;
   if (reload || JSON.stringify(current) !== JSON.stringify(panels)) {
+    closeMenu();
     closePanel();
     panels = current;
     showPanels();
     updateAccess();
   }
-  showChoices();
-  if (providers.some(item => item.probing)) checking = setTimeout(() => inspect().catch(showError), 800);
+  showChoices(updated || reload);
+  if (updated && model.thread) paint(false);
+  if (providers.some(item => item.probing)) checking = setTimeout(() => inspect().catch(showError), 700);
+}
+
+async function probe(client = {}) {
+  await api('probe', client);
+  await inspect();
+  const pending = () => providers.some(p => p.probing && (!client.provider || client.provider === p.id));
+  const end = Date.now() + 30000;
+  while (pending() && Date.now() < end) {
+    await new Promise(resolve => setTimeout(resolve, 450));
+    await inspect();
+  }
+  if (pending()) throw Error(S.lang === 'en' ? 'Some checks timed out. Ready clients can still be used.' :
+    '部分检测超时，可继续使用已就绪的客户端。');
 }
 
 function toggleNav(open) {
@@ -140,27 +148,8 @@ function toggleNav(open) {
 }
 
 function showNavigation() {
-  const list = byId('projects');
-  if (!model.projects.length) return list.replaceChildren(element('p', t('none')));
-  list.replaceChildren(...model.projects.map(project => {
-    const section = document.createElement('section');
-    const first = project.threads[0];
-    const title = pdlButton('', 'folder', () => select(first.id));
-    title.dataset.project = project.id;
-    title.title = projectTag(project);
-    title.append(element('span', project.name), element('small', project.id.slice(0, 6)));
-    section.append(title);
-    for (const thread of project.threads) {
-      const btn = pdlButton('', 'chat', () => select(thread.id));
-      btn.dataset.thread = thread.id;
-      btn.title = thread.name + ' · ' + thread.id.slice(0, 6);
-      btn.append(element('span', thread.name));
-      if (thread.role !== 'owner') btn.append(element('small', t('readOnly')));
-      if (thread.id === model.thread?.id) btn.setAttribute('aria-current', 'page');
-      section.append(btn);
-    }
-    return section;
-  }));
+  byId('nav-controls').hidden = !model.projects.length;
+  drawNavigation(model, select, t);
 }
 
 function updateAccess() {
@@ -169,7 +158,8 @@ function updateAccess() {
     button.disabled = !writable;
     button.title = writable ? button.textContent : t(model.thread ? 'readOnly' : 'requiresThread');
   });
-  byId('new-thread').hidden = byId('compose').hidden = !writable;
+  byId('members-open').hidden = !writable && model.thread?.teamActive !== false;
+  for (const id of ['new-thread', 'compose', 'grants-open', 'thread-options']) byId(id).hidden = !writable;
   byId('read-only').hidden = writable;
 }
 
@@ -178,90 +168,145 @@ function paint(navigation) {
   byId('home').hidden = !!model.thread;
   byId('chat').hidden = !model.thread;
   updateAccess();
+  council.draw();
+  historyView.refresh();
   if (!model.thread) {
     byId('project-title').textContent = '';
     room.clear();
+    reading.restore(model);
     return;
   }
   const project = model.projects.find(p => p.id === model.thread.projectId);
-  byId('project-title').textContent = projectTag(project);
-  room.render(model.thread);
+  byId('project-title').textContent = projectTag(project, model.projects);
+  room.render(withDefaults(model.thread, providers));
+  reading.restore(model);
 }
 
-async function pull() {
-  const seq = ++generation;
+function clearProjection() {
+  closeMenu();
+  closePanel();
+  document.querySelectorAll('.sheet[open]').forEach(node => node.close());
+  if (dialog.open) dialog.close();
+  model = { ...model, projects: [], thread: null, inbox: null };
+  room.clear();
+  council.draw();
+  reading.restore(model);
+  byId('projects').replaceChildren();
+  byId('project-title').textContent = '';
+  byId('chat').hidden = true;
+}
+
+const { pull, invalidate } = projectionReader(readProjection);
+
+async function readProjection() {
+  const seq = gate.start();
   const path = selected ? 'projection?threadId=' + encodeURIComponent(selected) : 'projection';
   const next = await api(path).catch(error => {
-    if (seq !== generation) return;
+    if (!gate.current(seq)) return;
     if (!selected || ![403, 404].includes(error.status)) throw error;
-    closePanel();
-    room.clear();
-    byId('projects').replaceChildren();
-    byId('project-title').textContent = '';
-    byId('chat').hidden = true;
+    clearProjection();
     selected = '';
     showError(Error(t('permission')));
     return api('projection');
   });
-  if (seq !== generation) return;
+  if (!next || !gate.commit(seq, next.cursor)) return;
   const changed = next.thread?.id !== model.thread?.id || next.thread?.role !== model.thread?.role;
   if (changed) {
+    closeMenu();
     closePanel();
+    document.querySelectorAll('.sheet[open]').forEach(node => node.close());
     if (dialog.open) dialog.close();
   }
   const listChanged = changed || JSON.stringify(model.projects) !== JSON.stringify(next.projects);
+  const refreshPanel = !changed && JSON.stringify(model.thread?.members) !== JSON.stringify(next.thread?.members);
   model = next;
   if (selected) storage.setItem('thread', selected);
   else storage.removeItem('thread');
   paint(listChanged);
+  if (refreshPanel) syncPanelTheme();
   if (changed) byId(!next.thread ? 'name' : next.thread.role === 'owner' ? 'text' : 'messages').focus();
 }
 
-function select(id) {
+async function select(id) {
   showError();
   toggleNav(false);
+  if (id !== selected) {
+    reading.record();
+    await room.composer.saveBeforeSwitch();
+  }
   selected = id;
   return pull().catch(showError);
 }
 
 async function command(type, fields) {
-  const result = await api('commands', { requestId: crypto.randomUUID(), type, ...fields });
+  const result = await api('commands', { requestId: crypto.randomUUID(), type, ...fields }).catch(async error => {
+    if ([403, 404, 409].includes(error.status)) await pull().catch(showError);
+    throw error;
+  });
   if (type === 'project.create' || type === 'thread.create') {
     if (dialog.open) dialog.close();
+    byId('nav-search').value = '';
+    byId('nav-view').value = 'all';
     await select(result.threadId);
   } else await pull();
+  return result;
 }
 
 function listen() {
-  const events = new EventSource('/api/events?after=' + model.cursor);
-  let task;
-  events.onmessage = event => {
-    const { type } = JSON.parse(event.data);
-    if (type === 'plugins.changed') return inspect(true).catch(showError);
-    if (type !== 'projection.reset' && Number(event.lastEventId) <= model.cursor) return;
-    if (!task) task = setTimeout(() => {
+  let events, task;
+  const refresh = () => {
+    if (task) return;
+    task = setTimeout(() => {
       task = undefined;
-      pull().catch(showError);
+      if (navigator.onLine) invalidate().catch(showError);
     }, 40);
   };
-  events.onerror = () => connection(false);
-  events.onopen = () => {
-    connection(true);
-    pull().catch(showError);
-    inspect().catch(showError);
-  };
+  function subscribe() {
+    events?.close();
+    // The ledger cursor belongs to the last complete projection. EventSource
+    // also sends Last-Event-ID when it retries a broken TCP connection itself.
+    events = new EventSource('/api/events?after=' + model.cursor);
+    events.onmessage = event => {
+      const { type } = JSON.parse(event.data);
+      if (type === 'plugins.changed') return inspect().catch(showError);
+      if (!gate.event(type, Number(event.lastEventId))) return;
+      if (type === 'projection.reset') clearProjection();
+      refresh();
+    };
+    events.onerror = () => connection(false);
+    events.onopen = () => {
+      connection(true);
+      refresh();
+      inspect().catch(showError);
+    };
+  }
+  window.addEventListener('offline', () => {
+    events?.close();
+    clearTimeout(task);
+    task = undefined;
+    connection(false);
+  });
+  window.addEventListener('online', subscribe);
+  if (navigator.onLine) subscribe();
 }
 
 async function start() {
   const [fallback, initial] = await Promise.all([startPDL(), api('projection')]);
   model = initial;
-  room = bindRoom({ document, storage, command, showError, t: tc, openArtifact, welcome });
+  gate = projectionGate(model.cursor);
+  const services = { getModel: () => model, command, select, showError, api };
+  council = bindCouncil(services);
+  historyView = bindHistory(services);
+  room = bindRoom({ document, storage, command, showError, t: tc, openArtifact, welcome, api, history: historyView });
+  setup = bindSetup({ api, storage, getProviders, probe, configure, command, showError, t });
+  reading = readingPosition(api, showError);
   relabel(fallback);
-  selected = storage.getItem('thread') || model.projects[0]?.threads[0]?.id || '';
+  selected = storage.getItem('thread') || (storage.getItem('setup') ? '' : model.projects[0]?.threads[0]?.id || '');
   showNavigation();
   await Promise.all([inspect(true), pull()]);
   byId('loading').hidden = true;
   byId('app').hidden = false;
+  reading.restore(model);
   byId(!model.thread ? 'name' : model.thread.role === 'owner' ? 'text' : 'messages').focus();
   listen();
 
@@ -277,21 +322,13 @@ async function start() {
     }
   });
   byId('surface').addEventListener('pointerdown', () => toggleNav(false));
-  byId('setup').onsubmit = async event => {
-    event.preventDefault();
-    const name = byId('name').value.trim();
-    if (!name) return showError(Error(t('notNamed')));
-    const members = [...byId('providers').querySelectorAll(':checked')].map(check => {
-      const row = check.closest('[data-id]');
-      const provider = providers.find(p => p.id === row.dataset.id);
-      const field = row.querySelector('input:not([type=checkbox])');
-      return { id: provider.id, name: field.value.trim() || provider.name, provider: provider.id, carrier: provider.carrier };
-    });
-    showError();
-    byId('create').disabled = true;
-    await command('project.create', { name, members, threadName: t('thread') }).then(() => { byId('name').value = ''; }, showError);
-    byId('create').disabled = false;
-  };
+  for (const id of ['setup-settings', 'settings', 'diagnose-settings']) byId(id).onclick = () => configure();
+  byId('nav-search').oninput = byId('nav-view').onchange = showNavigation;
+  byId('members-open').onclick = () => openMembers({
+    api, command, getThread: () => withDefaults(model.thread, providers), getProviders, configure,
+  });
+  byId('grants-open').onclick = () => openGrants({ api, getThread });
+  byId('thread-options').onclick = () => threadSettings({ model, command, select });
   byId('new-thread').onclick = () => {
     byId('thread-name').value = '';
     byId('thread-error').textContent = '';
@@ -314,16 +351,15 @@ async function start() {
     byId('diagnostics').showModal();
   };
   byId('dismiss').onclick = () => byId('diagnostics').close();
-  byId('refresh').onclick = async () => {
-    byId('refresh').disabled = true;
-    await inspect().catch(error => { byId('repair-hint').textContent = error.message; });
-    byId('refresh').disabled = false;
-  };
+  byId('refresh').onclick = () => doing(byId('refresh'), t('loading'), () => probe(), error => {
+    if (error) byId('repair-hint').textContent = error.message;
+  });
   byId('theme').onmousedown = byId('language').onmousedown = event => event.preventDefault();
   byId('theme').onclick = () => {
     S.tweaks.theme = S.tweaks.theme === 'dark' ? 'light' : 'dark';
     localStorage.setItem('theme', S.tweaks.theme);
     relabel(fallback);
+    council.draw();
   };
   byId('language').onclick = () => {
     S.lang = S.lang === 'zh' ? 'en' : 'zh';

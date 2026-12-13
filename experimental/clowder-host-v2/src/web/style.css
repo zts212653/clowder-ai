@@ -53,7 +53,7 @@ input[type=checkbox] { margin: 0; accent-color: var(--accent); width: 17px; heig
 #projects button[data-thread] .ic { width: 14px; }
 #projects button[aria-current] { color: var(--accent-fg); background: var(--accent-wash); font-weight: 550; }
 #projects button:hover, #inbox button:hover { background: var(--bg-hover); }
-#projects small { margin-left: auto; font: var(--fs-xs) var(--font-mono); color: var(--fg-faint); }
+#projects small { flex: none; white-space: nowrap; margin-left: auto; font: var(--fs-xs) var(--font-mono); color: var(--fg-faint); }
 #projects button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #inbox button { background: transparent; width: 100%; height: 36px; font-size: var(--fs-m); padding: 8px 10px; }
 .preferences { display: flex; border-top: 1px solid var(--line); padding-top: 9px; gap: 4px; }

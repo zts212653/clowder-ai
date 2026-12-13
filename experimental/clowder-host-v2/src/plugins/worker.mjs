@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { text } from 'node:stream/consumers';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { runAgent } from './agent.mjs';
+import { nativeExits } from './native.mjs';
+import { isUnclaimedOpen, runAgent } from './agent.mjs';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,6 +64,7 @@ function servicePort() {
       async list() {
         return (context().team?.members ?? []).map(m => ({
           catId: m.id, displayName: m.name, available: m.available !== false, nickname: m.name,
+          defaultModel: m.model || m.defaultModel || m.provider || '—',
         }));
       },
     },
@@ -88,7 +90,11 @@ async function handle({ op, id, payload }, signal) {
     }
     return;
   }
-  if (op === 'stop') return plugin?.stop?.();
+  if (op === 'stop') {
+    try { await plugin?.stop?.(); }
+    finally { await nativeExits(); }
+    return;
+  }
   if (op === 'action') {
     const { method, input, caller, team } = payload;
     const assertCurrent = async () => {
@@ -114,8 +120,15 @@ async function handle({ op, id, payload }, signal) {
     });
   }
 
-  const delta = text => parentPort.postMessage({ id, delta: text });
-  return runAgent({ op, payload, signal, pkg, actions: plugin.actions, emit, delta });
+  const onEvent = item => parentPort.postMessage({ id, item });
+  const delta = (text,replace) => parentPort.postMessage({ id, delta: text, replace });
+  function bindInput(input) {
+    const active=jobs.get(id);
+    if (!active || signal.aborted) return;
+    active.input=input;
+    parentPort.postMessage({id,interactive:true});
+  }
+  return runAgent({ op, payload, signal, pkg, actions: plugin.actions, emit, delta, bindInput, onEvent });
 }
 
 parentPort.on('message', message => {
@@ -125,10 +138,18 @@ parentPort.on('message', message => {
     return message.error ? pending?.reject(Object.assign(Error(message.error), { status: message.status })) : pending?.resolve();
   }
   if (op === 'abort') return jobs.get(id)?.abort();
+  if (op === 'input') {
+    const job=jobs.get(message.payload.jobId);
+    if(!job?.input || job.signal.aborted)return parentPort.postMessage({id,data:{status:'turn_ended'}});
+    job.input(message.payload).then(data=>parentPort.postMessage({id,data}),
+      ()=>parentPort.postMessage({id,data:{status:'unknown'}}));
+    return;
+  }
   const controller = new AbortController();
   jobs.set(id, controller);
   handle(message, controller.signal).then(
     data => parentPort.postMessage({ id, data }),
-    error => parentPort.postMessage({ id, error: error.message || 'Plugin action failed', status: error.status }),
+    error => parentPort.postMessage({ id, error: error.message || 'Plugin action failed', status: error.status,
+      unclaimed: isUnclaimedOpen(error) }),
   ).finally(() => jobs.delete(id));
 });

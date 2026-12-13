@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { dirname, join, resolve, sep } from 'node:path';
+import { join } from 'node:path';
+import { clientProfiles, workerEnv } from './profiles.mjs';
+import { invokeAgent } from './invoke.mjs';
 import { mkdirSync } from 'node:fs';
 import { aborted } from 'node:util';
 import { Worker } from 'node:worker_threads';
@@ -12,24 +14,16 @@ function match(route, request) {
 }
 
 // A builtin's fatal exception, process.exit or broken stop hook does not own the Host.
-export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, failed }) {
+async function startWorker(pkg, { root, receipt, failed }, profile) {
   const callbacks = new Map();
   const dataPath = join(root, 'data', pkg.id);
   const home = join(dataPath, 'home');
   mkdirSync(home, { recursive: true });
-  const inherited = ['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT', 'ComSpec', 'TEMP', 'TMP', 'TMPDIR', 'LANG',
-    'XDG_CACHE_HOME', 'NODE_COMPILE_CACHE', 'NO_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'SPIKE_EXEC_JSON'];
-  const env = Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]]] : []));
-  Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
-    KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT: '0', KIMI_DISABLE_TELEMETRY: '1', KIMI_CODE_TRUST_WORKSPACE: '1' });
-  const accountKeys = pkg.adapters.flatMap(a => a.catalogConfigInputs?.flatMap(c => c.home?.overrideEnv ?? []) ?? []);
-  const credentials = pkg.adapters.flatMap(a => a.launchPlan.flatMap(p => p.credentialEnv ?? []));
-  for (const key of [...accountKeys, 'CODEX_SQLITE_HOME', 'DSH_HOME']) {
-    const path = process.env[key];
-    if (path && resolve(path).startsWith(dirname(resolve(env.TEMP)) + sep)) env[key] = path;
-  }
-  for (const key of credentials) {
-    if (/^(?:OPENAI_|ANTHROPIC_|KIMI_|DSH_|DEEPSEEK_|CLAUDE_CODE_)/.test(key) && process.env[key]) env[key] = process.env[key];
+  let env;
+  try { env = workerEnv(home, profile); }
+  catch (error) {
+    if (!profile) throw error;
+    return { request: () => Promise.reject(error), close() {} };
   }
   const worker = new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { pkg, dataPath }, env, execArgv: [] });
   let exited;
@@ -43,8 +37,14 @@ export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, f
   }
   worker.on('error', lost);
   worker.on('exit', code => lost(new Error('Plugin worker exited (' + code + ')')));
-  worker.on('message', ({ id, data, error, delta, event, check, status }) => {
-    if (event) return receipt(event.kind, { ...event, pluginId: pkg.id, sha256: pkg.sha256 });
+  worker.on('message', ({ id, data, error, delta, replace, item, event, check, status, interactive, unclaimed }) => {
+    if (event) {
+      if (profile && event.kind === 'acp.selector') {
+        const field = event.name === 'model' ? 'models' : 'efforts';
+        profile.info[field] = [...new Set([...profile.info[field], ...event.choices.map(row => row.value)])];
+      }
+      return receipt(event.kind, { ...event, pluginId: pkg.id, sha256: pkg.sha256 });
+    }
     const job = callbacks.get(id);
     if (!job) return;
     if (check) {
@@ -54,8 +54,13 @@ export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, f
       );
       return;
     }
-    if (delta !== undefined) return job.onDelta?.(delta);
-    if (error) job.reject(Object.assign(Error(error), { status }));
+    if (interactive) return job.onInput?.(({deliveryId,text})=>
+      request('input',{jobId:id,deliveryId,text},{timeoutMs:12000}));
+    if (item || delta !== undefined) {
+      try { return item ? job.onEvent?.(item) : job.onDelta?.(delta,replace); }
+      catch (error) { worker.postMessage({ op: 'abort', id }); return job.reject(error); }
+    }
+    if (error) job.reject(Object.assign(Error(error), { status, ...(unclaimed&&{delivery:'not_sent',retryable:true}) }));
     else job.resolve(data);
   });
 
@@ -68,7 +73,7 @@ export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, f
       worker.postMessage({ op: 'abort', id });
       job.reject(signal.reason);
     };
-    callbacks.set(id, { ...job, onDelta, assertCurrent: options.assertCurrent });
+    callbacks.set(id, { ...job, onDelta, onEvent: options.onEvent, onInput: options.onInput, assertCurrent: options.assertCurrent });
     if (signal?.aborted) abort();
     else {
       signal?.addEventListener('abort', abort, { once: true });
@@ -85,29 +90,66 @@ export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, f
     });
   }
 
-  const probeController = new AbortController();
   async function close() {
     closing = true;
-    probeController.abort();
     if (!exited) await request('stop', {}, { timeoutMs: 2000 }).catch(() => {});
     await worker.terminate();
   }
 
   await request('start', {}).catch(async error => { await close(); throw error; });
   if (exited) throw exited;
-  const providers = pkg.adapters.map(adapter => {
-    const carrier = adapter.carriers.includes('acp') ? 'acp' : 'cli';
-    return { id: adapter.id, name: pkg.name, carrier, mcp: !!adapter.capabilities?.mcp, probing: true, available: false };
-  });
-  const probes = providers.map(async (info, index) => {
-    const state = await request('detect', info, { timeoutMs: probeTimeoutMs, signal: probeController.signal })
-      .catch(error => ({ status: 'unavailable', reason: error.message }));
-    if (closing || exited) return;
-    const available = state.status === 'ready' && !state.requiresSetup;
-    const reason = available ? undefined : state.reason ?? state.setupHint ?? state.status;
-    providers[index] = { ...info, probing: false, available, reason };
-    receipt('probe', providers[index]);
-  });
+  return { request, close };
+}
+
+export async function activate(pkg, options) {
+  const { root, receipt, snapshot, probeTimeoutMs } = options;
+  const profiles = clientProfiles(pkg);
+  const providers = profiles.map(p => p.info);
+  const controller = new AbortController();
+  const started = await Promise.allSettled((profiles.length ? profiles : [undefined]).map(profile => startWorker(pkg, options, profile)));
+  const failed = started.find(r => r.status === 'rejected');
+  const workers = started.flatMap(r => r.status === 'fulfilled' ? [r.value] : []);
+  if (failed) {
+    await Promise.allSettled(workers.map(worker => worker.close()));
+    throw failed.reason;
+  }
+  const probes = new Map();
+  function probe(info) {
+    if (probes.has(info)) return probes.get(info);
+    const index = providers.indexOf(info);
+    const { id, carrier, accountId } = info;
+    const { config } = profiles[index];
+    if (config.requireSelection && !options.isLinked?.(info)) {
+      Object.assign(info, { status:'setup', requiresSetup:true, probing:false, available:false,
+        reason:'选择并保存本机账号与模型后才会启动客户端。' });
+      receipt('probe', { ...info });
+      return Promise.resolve();
+    }
+    Object.assign(info, { status: 'probing', probing: true, available: false, reason: undefined });
+    const job = workers[index].request('detect', { id, carrier, accountId, accountMode: config.accountMode },
+      { timeoutMs: probeTimeoutMs, signal: controller.signal })
+      .catch(error => ({ status: 'unavailable', reason: error.message }))
+      .then(state => {
+        if (controller.signal.aborted) return;
+        const available = state.status === 'ready' && !state.requiresSetup;
+        const reason = available ? undefined : state.reason ?? state.setupHint ?? state.status;
+        const model = config.model || config.nativeModel || state.configuredModel;
+        const effort = config.effort || state.configuredEffort;
+        Object.assign(info, { probing: false, available, status: state.status, requiresSetup: !!state.requiresSetup, reason,
+          model, effort, configuredModel: state.configuredModel, configuredEffort: state.configuredEffort,
+          configurationMode: state.configurationMode, nativeVersion: state.version,
+          models: [...new Set([model, ...(state.models ?? [])].filter(Boolean))],
+          efforts: [...new Set([effort, ...(state.efforts ?? [])].filter(Boolean))] });
+        receipt('probe', { ...info });
+      }).finally(() => probes.delete(info));
+    probes.set(info, job);
+    return job;
+  }
+  const probesDone = Promise.allSettled(providers.map(probe));
+  async function close() {
+    controller.abort();
+    await Promise.allSettled(workers.map(worker => worker.close()));
+  }
 
   async function webhook(userId, request) {
     const route = pkg.routes.find(r => match(r, request));
@@ -116,45 +158,65 @@ export async function activate(pkg, { root, receipt, snapshot, probeTimeoutMs, f
     if (route.requestBodyLimitBytes && Buffer.byteLength(JSON.stringify(request.body ?? {})) > route.requestBodyLimitBytes) {
       throw Object.assign(Error('Plugin request too large'), { status: 413 });
     }
-    const threadId = request.method === 'GET' ? request.query?.threadId : request.body?.threadId;
+    const embedded = request.method === 'GET' ? request.query?.threadId : request.body?.threadId;
+    if (embedded && request.threadId && embedded !== request.threadId) throw Object.assign(Error('Panel thread mismatch'), { status: 403 });
+    const threadId = request.threadId ?? embedded;
     if (!userId || !threadId) throw Object.assign(Error('Panel identity and thread required'), { status: 403 });
     const operation = request.method === 'GET' ? 'read' : 'write';
     return call(route, { request }, { userId, threadId, operation }, snapshot(userId, threadId, operation));
   }
 
-  async function call(contribution, input, caller, team, signal) {
+  async function call(contribution, input, caller, team, signal, assertGranted) {
     const { userId, threadId, catId, operation } = caller;
     const message = team.messages.find(m => m.id === caller.originTriggerMessageId);
-    const assertCurrent = () => {
+    const assertCurrent = async () => {
+      await assertGranted?.();
       const current = snapshot(userId, threadId, operation ?? 'write');
       if (operation) return;
       const member = team.members.find(m => m.id === catId);
       if (message?.role !== 'user' || message.userId !== userId || !member ||
-          !current.members.some(m => m.id === catId && m.provider === member.provider &&
+          !current.messages.some(m => m.id === message.id && m.userId === userId && m.role === 'user') ||
+          !current.members.some(m => m.id === catId && m.active !== false && m.provider === member.provider &&
             m.accountId === member.accountId && m.carrier === member.carrier)) {
         throw Object.assign(Error('Member or trigger revoked'), { status: 403 });
       }
     };
-    assertCurrent();
-    const result = await request('action', { method: contribution.action.method, input, caller,
-      team: { id: threadId, name: team.name, members: team.members, message },
+    await assertCurrent();
+    const members = team.members.map(({ id, name, model, defaultModel, available }) => ({ id, name, model, defaultModel, available }));
+    const result = await workers[0].request('action', { method: contribution.action.method, input, caller,
+      team: { id: threadId, name: team.name, members, message: message && {
+        id: message.id, role: message.role, text: message.text, timestamp: message.timestamp,
+      } },
     }, { signal, assertCurrent });
-    assertCurrent();
+    await assertCurrent();
     return result;
   }
 
   async function invoke(input, extensions) {
-    const { carrier, provider: providerId } = input.member;
-    const index = providers.findIndex(p => p.id === providerId && (!carrier || carrier === 'auto' || p.carrier === carrier));
-    if (providers[index]?.probing) {
+    const { carrier, provider: providerId, accountId = 'native' } = input.member;
+    const index = providers.findIndex(p => p.id === providerId && p.accountId === accountId &&
+      (!carrier || carrier === 'auto' || p.carrier === carrier));
+    const provider = providers[index];
+    const pending = probes.get(provider);
+    if (pending) {
       const { signal } = input;
-      await (signal ? Promise.race([probes[index], aborted(signal, input)]) : probes[index]);
+      await (signal ? Promise.race([pending, aborted(signal, input)]) : pending);
       signal?.throwIfAborted();
     }
-    const provider = providers[index];
     if (!provider?.available) throw new Error(provider?.reason ?? 'Provider unavailable');
-    const { invokeAgent } = await import('./invoke.mjs');
-    return invokeAgent({ input, provider, extensions, request, snapshot, receipt, root });
+    const { config, adapter } = profiles[index];
+    return invokeAgent({
+      input, provider, config, contextCarrier:adapter.contextCarrier, extensions, request: workers[index].request, snapshot, receipt, root,
+      observed: item => {
+        if (input.privateTo) return;
+        if (item.usage) provider.usage = item.usage;
+        if (item.type === 'quota') provider.quota = { result: item.result, at: Date.now() };
+        if (item.type === 'model') {
+          provider.lastModel = item.model;
+          provider.models = [...new Set([...provider.models, item.model])];
+        }
+      },
+    });
   }
-  return { providers, probesDone: Promise.allSettled(probes), webhook, invoke, call, close };
+  return { providers, probe, probesDone, webhook, invoke, call, close };
 }

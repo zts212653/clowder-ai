@@ -124,7 +124,7 @@ const report={pre,stats,kernel,runtime,adapterWide,application:total,idTests,
 writeFileSync('reports/m31/code.json',JSON.stringify(report,null,2)+'\n');
 console.log({...report,details:undefined,scan:{...report.scan,candidates:candidates.length}});
 assert.ok(stats.backend.physical<=40000&&stats.bindings.physical<=13000);
-assert.ok(adapterWide<=2500);
+assert.ok(adapterWide<10_000, 'v2.1.0 plugin host budget');
 assert.equal(idTests.length,0);
 
 // Keep first-party source, JSON declarations, binaries and vendored runtime bytes distinct.

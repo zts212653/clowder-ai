@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 
-const ipc = connect(process.argv[2]);
+const { pipe, token } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const ipc = connect(pipe);
 const pending = new Map();
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-const transmit = data => ipc.write(JSON.stringify({ ...data, pid: process.pid }) + '\n');
+const transmit = data => ipc.write(JSON.stringify({ ...data, token, pid: process.pid }) + '\n');
 const input = createInterface({ input: process.stdin });
 const messages = createInterface({ input: ipc });
 ipc.on('error', () => ipc.destroy());

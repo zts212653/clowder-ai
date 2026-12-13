@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { url } from './m31-harness.mjs';
-export async function browserRun(run,width=1100,height=740,env=process.env) {
-  const chrome=await chromium.launch({executablePath:env.SPIKE_CHROME,headless:true,env,
-    downloadsPath:process.env.TEMP,args:['--disable-background-networking','--disable-breakpad','--disable-crash-reporter',
+import { browserEnvironment } from './m32-browser-env.mjs';
+import { realpathSync } from 'node:fs';
+export async function browserRun(run,width=1100,height=740,env=browserEnvironment(process.env.TEMP)) {
+  const chrome=await chromium.launch({executablePath:process.env.SPIKE_CHROME||join(process.env.ProgramFiles,'Google/Chrome/Application/chrome.exe'),headless:true,env,
+    downloadsPath:process.env.TEMP,args:['--enable-automation','--disable-component-update','--disable-sync','--disable-background-networking','--disable-breakpad','--disable-crash-reporter',
       '--no-proxy-server','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   const cdp=await chrome.newBrowserCDPSession();
   const pid=(await cdp.send('SystemInfo.getProcessInfo')).processInfo.find(p=>p.type==='browser').id;
-  run.record({kind:'chrome',pid});
+  const dir=(await cdp.send('Browser.getBrowserCommandLine')).arguments.find(s=>s.startsWith('--user-data-dir=')).slice(16);
+  assert.ok(realpathSync(dir).startsWith(realpathSync('.tmp')+'\\'));
+  run.record({kind:'chrome',pid,profileVerified:true});
   const context=await chrome.newContext({acceptDownloads:true,viewport:{width,height},locale:'zh-CN',colorScheme:'light',
     serviceWorkers:'block'});
   const external=[],errors=[],bad=[],requests=[],screens=[];

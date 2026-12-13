@@ -34,6 +34,15 @@ test('ACP scopes updates, permissions, fresh MCP binding on load, close and expl
         for (const title of ['mcp__foreign__tool', 'mcp__clowder__tool']) {
           write({ id: 'grant-' + sessionId + title, method: 'session/request_permission', params: { sessionId, options, toolCall: { title } } });
         }
+        for (const [i,rawInput] of [
+          { ServerName:'clowder', ToolName:'tool' },
+          { ServerName:'other', ToolName:'tool' },
+          { ServerName:'clowder', ToolName:'other' }, {},
+        ].entries()) {
+          write({ id: 'structured-' + sessionId + i, method: 'session/request_permission', params: {
+            sessionId, options, toolCall: { title: 'MCP Tool tool', rawInput },
+          } });
+        }
         write({ method: 'session/update', params: { sessionId, update: {
           sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: sessionId },
         } } });
@@ -60,5 +69,7 @@ test('ACP scopes updates, permissions, fresh MCP binding on load, close and expl
   assert.deepEqual(methods, ['initialize', 'session/new', 'session/prompt', 'session/close',
     'initialize', 'session/load', 'session/prompt', 'session/close']);
   assert.deepEqual(mounts, ['0', '1']);
-  assert.deepEqual(grants, Array(2).fill(['cancelled', 'cancelled', 'cancelled', 'selected']).flat());
+  assert.deepEqual(grants, Array(2).fill([
+    ...Array(6).fill('cancelled'), 'cancelled', 'selected', 'selected', 'cancelled', 'cancelled', 'cancelled',
+  ]).flat());
 });

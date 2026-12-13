@@ -1,14 +1,14 @@
-import { webPort } from '../src/port.mjs';
+import { webPort as configuredPort } from '../src/port.mjs';
 // Shared only by development checks. Independent verifiers use separate data roots.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const port=webPort();
+const port=configuredPort();
 export const url='http://127.0.0.1:'+port;
 export const adminUrl='http://127.0.0.1:'+(port+1);
 const base=resolve(import.meta.dirname,'..');
@@ -21,11 +21,22 @@ export const read=file=>JSON.parse(readFileSync(file));
 export const proof=(file,value)=>writeFileSync(file,JSON.stringify(value,null,2)+'\n');
 export const cmd=(type,fields={})=>({type,requestId:randomUUID(),...fields});
 export function runRoot(label) {
-  const out=resolve('reports/m31',label);
+  const suite=process.env.SPIKE_REGRESSION;
+  let dir='reports/m31';
+  if(suite){
+    assert.match(suite,/^m33-[a-z0-9_-]+$/);
+    assert.match(process.env.SPIKE_EVIDENCE,/^m33\/[a-zA-Z0-9_-]+$/);
+    dir=join('reports',process.env.SPIKE_EVIDENCE,'regression',suite);
+  }
+  const out=resolve(dir,label);
   mkdirSync(out,{recursive:true});
+  assert.equal(realpathSync(out),out);
+  if(suite) assert.deepEqual(readdirSync(out),[]);
   mkdirSync(join(base,'local-data'),{recursive:true});
-  const data=mkdtempSync(join(base,'local-data','m31-'+label+'-'));
+  const data=mkdtempSync(join(base,'local-data',(suite||'m31')+'-'+label+'-'));
+  assert.deepEqual(readdirSync(data),[]);
   const record=item=>appendFileSync(join(out,'processes.jsonl'),JSON.stringify({at:new Date().toISOString(),...item})+'\n');
+  record({kind:'fresh',files:0,root:data.split(sep).at(-1)});
   let child,exit,token;
   async function start() {
     child=spawn(exe,[join(build,'src/host/index.mjs')],{cwd:build,windowsHide:true,stdio:'inherit',

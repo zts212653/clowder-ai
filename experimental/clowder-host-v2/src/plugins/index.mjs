@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { digest, unpack } from './package.mjs';
 
-export async function createRuntime({ root, snapshot, onReceipt = () => {}, probeTimeoutMs = 20_000 }) {
+export async function createRuntime({ root, snapshot, authorize, isLinked, onReceipt = () => {}, probeTimeoutMs = 20_000 }) {
   mkdirSync(root, { recursive: true });
   const inventory = join(root, 'inventory.json');
   const records = new Map(existsSync(inventory) ? JSON.parse(readFileSync(inventory, 'utf8')) : []);
@@ -11,21 +11,32 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
   const pending = new Set();
   const receipt = (kind, data) => onReceipt({ ...data, kind, at: Date.now() });
   const current = record => record.versions[record.index];
-  const list = () => [...records.values()].map(record => {
+  const list = () => [...records.values()].filter(r => !r.removed).map(record => {
     const item = current(record);
     const reason = failures.get(item.id);
     const state = !record.enabled ? 'disabled' : active.has(item.id) ? 'running' : reason ? 'failed' : 'waiting';
     return { ...item, state, reason };
   });
   const providers = () => [...active.values()].flatMap(p => p.providers);
+  async function probe(id, carrier, accountId) {
+    const match = p => (!id || p.id === id) && (!carrier || p.carrier === carrier) && (!accountId || p.accountId === accountId);
+    const targets = [...active.values()].flatMap(pkg => pkg.providers.filter(match).map(p => pkg.probe(p)));
+    if (!targets.length && id) throw Object.assign(Error('Unknown client profile'), { status: 404 });
+    await Promise.all(targets);
+    return providers().filter(match);
+  }
   function visibleTeam(userId, threadId, access) {
     const team = snapshot(userId, threadId, access);
     const ready = providers().filter(p => p.available);
-    return { ...team, members: team.members.map(m => ({ ...m,
-      available: ready.some(p => p.id === m.provider && (!m.carrier || m.carrier === 'auto' || m.carrier === p.carrier)) })) };
+    return { ...team, members: team.members.map(m => {
+      const provider = ready.find(p => p.id === m.provider &&
+        (!m.accountId || m.accountId === p.accountId) && (!m.carrier || m.carrier === 'auto' || m.carrier === p.carrier));
+      return { ...m, available: !!provider && m.active !== false, defaultModel: m.model || provider?.model || m.provider };
+    }) };
   }
-  const tools = () => [...active.values()].flatMap(p => p.tools.map(tool => ({ ...tool, pluginId: p.id })));
-  const skills = () => [...active.values()].flatMap(p => p.skills.map(({ source, ...s }) => ({ ...s, pluginId: p.id })));
+  const tools = () => [...active.values()].flatMap(p => p.tools.map(({ name, description, inputSchema }) =>
+    ({ name, description, inputSchema, pluginId: p.id, ownerSha256: p.sha256 })));
+  const skills = () => [...active.values()].flatMap(p => p.skills.map(({ source, ...s }) => ({ ...s, pluginId: p.id, ownerSha256: p.sha256 })));
   const panels = () => [...active.values()].flatMap(p => p.panels.map(panel => ({
     ...panel, id: p.id, name: p.name, version: p.version, sha256: p.sha256,
     description: p.manifest.description?.default, triggers: p.skills.flatMap(s => s.triggers),
@@ -93,7 +104,7 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
         if (pkg.adapters.some(a => ids.has(a.id)) || pkg.tools.some(t => names.has(t.name)) ||
             pkg.skills.some(s => installed.has(s.id))) throw new Error('Duplicate contribution');
         const { activate } = await import('./activate.mjs');
-        const instance = await activate(pkg, { root, receipt, snapshot: visibleTeam, probeTimeoutMs, failed(error) {
+        const instance = await activate(pkg, { root, receipt, snapshot: visibleTeam, isLinked, probeTimeoutMs, failed(error) {
           if (active.get(pkg.id) !== pkg) return;
           failures.set(pkg.id, error.message);
           receipt('crash', { id: pkg.id, reason: error.message });
@@ -121,17 +132,26 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
     return list().find(item => item.id === id);
   }
 
+  function inspect(tgzPath, expected) {
+    const { id, name, version, sha256, tree, contractVersion, requires, adapters, panels, skills, tools, routes, manifest } =
+      unpack(root, tgzPath, expected);
+    return { id, name, version, sha256, tree, contractVersion, requires, permissions: manifest.permissions ?? [],
+      clients: adapters.map(({ id, carriers }) => ({ id, carriers })), panels: panels.map(p => p.insertId),
+      tools: tools.map(t => t.name), skills: skills.map(s => s.id), routes: routes.map(({ path, methods }) => ({ path, methods })) };
+  }
+
   const install = (tgzPath, expected) => change(() => {
     if (!expected?.id || !expected.version || !/^[a-f0-9]{64}$/.test(expected.sha256)) {
       throw Object.assign(Error('Complete package receipt required'), { status: 400 });
     }
-    const { id, name, version, contractVersion, sha256, tree } = unpack(root, tgzPath, expected);
+    const item = inspect(tgzPath, expected);
+    const { id, version, sha256 } = item;
     const record = records.get(id) ?? { versions: [] };
     const index = record.versions.findIndex(v => v.version === version);
     if (index >= 0 && record.versions[index].sha256 !== sha256) throw Object.assign(Error('Same version changed content'), { status: 409 });
     if (index === record.index && active.has(id)) return list().find(item => item.id === id);
     return update(id, () => {
-      const item = { id, name, version, contractVersion, sha256, tree };
+      record.removed = false;
       record.index = index < 0 ? record.versions.push(item) - 1 : index;
       record.enabled = true;
       records.set(id, record);
@@ -141,11 +161,12 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
   function lifecycle(id, operation) {
     return change(() => {
       const record = records.get(id);
-      if (!record) throw new Error('Plugin not installed');
+      if (!record || record.removed) throw Object.assign(Error('Plugin not installed'), { status: 404 });
       if (operation === 'rollback' && record.index < 1) throw new Error('No previous plugin version');
       return update(id, () => {
         if (operation === 'rollback') record.index--;
-        record.enabled = operation !== 'disable';
+        record.removed = operation === 'uninstall';
+        record.enabled = !record.removed && operation !== 'disable';
       });
     });
   }
@@ -165,8 +186,19 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
     if (input.member.carrier === 'mcp') throw new Error('MCP is not an agent provider');
     const pkg = [...active.values()].find(p => p.adapters.some(a => a.id === input.member.provider));
     if (!pkg) throw new Error('Provider unavailable');
-    const extensions = [...active.values()].filter(p => p.skills.length || p.tools.length);
-    return lease([pkg.id, ...extensions.map(p => p.id)], () => pkg.invoke(input, extensions));
+    const grant = input.privateTo ? undefined : await authorize?.(input);
+    input.signal?.throwIfAborted();
+    await grant?.assertCurrent?.();
+    if (active.get(pkg.id) !== pkg) throw Object.assign(Error('Provider changed'), { status: 409 });
+    const scoped = [...active.values(), ...(grant?.extensions ?? [])].flatMap(p => {
+      const selectedTools = (p.tools ?? []).filter(t => grant?.toolNames?.includes(t.name))
+        .map(t => ({ ...t, readOnly: grant.extensions?.includes(p) && t.readOnly === true }));
+      const selectedSkills = (p.skills ?? []).filter(s => grant?.skillIds?.includes(s.id));
+      return selectedTools.length || selectedSkills.length ?
+        [{ id: p.id, sha256: p.sha256, call: p.call, tools: selectedTools, skills: selectedSkills }] : [];
+    });
+    const ids = scoped.map(p => p.id).filter(id => active.has(id));
+    return lease([pkg.id, ...ids], () => pkg.invoke({ ...input, assertCurrent: grant?.assertCurrent }, scoped));
   }
 
   async function webhook(userId, id, request) {
@@ -176,7 +208,7 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
   // Only a separately authorised local MCP caller can use this entry. It is not an AI provider.
   async function callTool(userId, { threadId, memberId, originTriggerMessageId, name, args = {} }) {
     const team = snapshot(userId, threadId, 'write');
-    const members = team.members.map(m => ({ ...m, available: m.provider === 'local-tool' && m.carrier === 'mcp' }));
+    const members = team.members.map(m => ({ ...m, available: m.active !== false && m.provider === 'local-tool' && m.carrier === 'mcp' }));
     if (!members.some(m => m.id === memberId && m.available) ||
         !team.messages.some(m => m.id === originTriggerMessageId && m.role === 'user' && m.userId === userId)) {
       throw Object.assign(Error('Tool caller or trigger outside scope'), { status: 403 });
@@ -192,7 +224,9 @@ export async function createRuntime({ root, snapshot, onReceipt = () => {}, prob
   }
 
   await reconcile();
-  return { list, providers, tools, skills, panels, install, invoke, webhook, callTool,
+  return { list, providers: () => structuredClone(providers()), probe, tools, skills, panels, inspect, install, invoke, webhook, callTool,
+    mountDeclaration: (path, expected) => unpack(root, path, expected, true),
+    uninstall: id => lifecycle(id, 'uninstall'),
     disable: id => lifecycle(id, 'disable'),
     enable: id => lifecycle(id, 'enable'),
     rollback: id => lifecycle(id, 'rollback'),

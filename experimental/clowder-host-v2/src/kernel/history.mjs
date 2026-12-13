@@ -7,15 +7,17 @@ export function projectTurns(turns, messages, pending) {
     const rows = history.get(turn.id);
     const responses = new Map(rows.slice(1).map(row => [row.memberId, row]));
     const running = rows.some(row => row.status === 'running');
-    const targets = JSON.parse(turn.targets).map(memberId => {
+    const requested = JSON.parse(turn.targets);
+    const targets = [...new Set([...requested, ...responses.keys()])].map(memberId => {
       const response = responses.get(memberId);
       const status = response?.status ?? (queued.has(turn.id) || running ? 'queued' : 'canceled');
       return { memberId, status, error: response?.error ?? null, responseId: response?.id };
     });
-    const states = new Set(targets.map(row => row.status));
+    const states = new Set([...targets, ...rows.slice(1)].map(row => row.status));
     let status = 'failed';
     if (!targets.length) status = 'completed';
     else if (running) status = 'running';
+    else if (rows.some(r=>r.status==='backoff')) status='backoff';
     else if (queued.has(turn.id)) status = 'queued';
     else if (states.has('completed')) status = states.size === 1 ? 'completed' : 'partial';
     else if (states.has('interrupted')) status = 'interrupted';

@@ -1,17 +1,34 @@
 import { randomUUID } from 'node:crypto';
-import { pathId, reject, required } from './validation.mjs';
+import { changeNavigation, navigationSettings } from './navigation.mjs';
+import { field, labels, modelSettings, pathId, reject, required } from './validation.mjs';
 
-export function createBindings({ run, get, all }, notify) {
-  function bind(userId, teamId, memberId, input) {
+export function createBindings(sql, notify) {
+  const { run, get, all } = sql;
+  function saveProfile(teamId, memberId, input, prior = {}) {
+    const profile = modelSettings(input, prior);
+    if (input.kind !== undefined) profile.kind = field(input.kind, '品种');
+    if (input.group !== undefined) profile.group = field(input.group, '成员组');
+    if (input.avatar !== undefined) profile.avatar = field(input.avatar, '头像', 32);
+    if (input.description !== undefined) profile.description = field(input.description, '角色描述', 4096);
+    if (input.aliases !== undefined) {
+      profile.aliases = [...new Set(labels(input.aliases, '名字标签').map(name => name.replace(/^@/, '')))];
+      if (profile.aliases.some(alias => !alias || /[\s@]/.test(alias) || alias.toLowerCase() === 'all')) {
+        reject(400, '名字标签不能含空白、@ 或保留名 all');
+      }
+    }
+    run('INSERT OR REPLACE INTO member_profiles VALUES (?,?,?)', teamId, memberId, JSON.stringify(profile));
+  }
+
+  function bind(userId, teamId, memberId, input, active = 1) {
     const provider = pathId(input.provider);
     const carrier = pathId(input.carrier ?? 'auto');
-    const accountId = required(input.accountId ?? 'default', '账号引用');
+    const accountId = required(input.accountId ?? 'native', '账号引用');
     run('INSERT OR IGNORE INTO carriers VALUES (?,?)', provider, carrier);
     run('INSERT OR IGNORE INTO accounts VALUES (?,?,?,?)', userId, provider, carrier, accountId);
-    run(`INSERT INTO member_bindings VALUES (?,?,?,?,?,?,1)
+    run(`INSERT INTO member_bindings VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(teamId,memberId) DO UPDATE SET provider=excluded.provider,
-        carrier=excluded.carrier,accountId=excluded.accountId,active=1`,
-      teamId, memberId, userId, provider, carrier, accountId);
+        carrier=excluded.carrier,accountId=excluded.accountId,active=excluded.active`,
+      teamId, memberId, userId, provider, carrier, accountId, active);
   }
 
   function addMember(userId, teamId, input) {
@@ -20,6 +37,7 @@ export function createBindings({ run, get, all }, notify) {
     if (get('SELECT 1 FROM members WHERE teamId=? AND id=? COLLATE NOCASE', teamId, id)) reject(400, '成员 ID 重复');
     run('INSERT INTO members(teamId,id,name) VALUES (?,?,?)', teamId, id, name);
     bind(userId, teamId, id, input);
+    saveProfile(teamId, id, input);
     return id;
   }
 
@@ -52,6 +70,8 @@ export function createBindings({ run, get, all }, notify) {
     const threadId = legacy ? teamId : randomUUID();
     const threadName = createProject && !legacy ? required(input.threadName ?? '新对话', '线程名称') : name;
     run('INSERT INTO threads(id,projectId,teamId,name) VALUES (?,?,?,?)', threadId, projectId, teamId, threadName);
+    run('INSERT INTO thread_settings(threadId,settings,updatedAt) VALUES (?,?,?)',
+      threadId, JSON.stringify(navigationSettings(input)), Date.now());
     const scope = { userId, teamId, projectId, threadId };
     notify(scope, legacy ? 'team.created' : createProject ? 'project.created' : 'thread.created');
     return { teamId, projectId, threadId };
@@ -77,8 +97,23 @@ export function createBindings({ run, get, all }, notify) {
       return {};
     }
 
+    if (type.startsWith('thread.') && type !== 'thread.unlink' && type !== 'thread.member') {
+      return changeNavigation(sql, notify, createSpace, scope, input);
+    }
+    if (type === 'team.update' || type === 'project.update' || type === 'project.rules') {
+      if (type === 'team.update') run('UPDATE teams SET name=? WHERE id=?', required(input.name, '团队名称'), teamId);
+      if (type === 'project.update') run('UPDATE projects SET name=? WHERE id=?', required(input.name, '项目名称'), projectId);
+      if (type === 'project.rules') {
+        run('INSERT OR REPLACE INTO project_rules VALUES (?,?)', projectId, field(input.rules, '规则', 32_768));
+      }
+      notify(scope, type, type === 'project.rules' ? userId : undefined);
+      return {};
+    }
+
     // No implicit rebinding of already accepted work to a different account.
     const target = {
+      'thread.member': ['h.id', threadId], 'team.disable': ['h.teamId', teamId], 'team.restore': ['h.teamId', teamId],
+      'member.update': ['h.teamId', teamId], 'member.disable': ['h.teamId', teamId], 'member.restore': ['h.teamId', teamId],
       'thread.unlink': ['h.id', threadId], 'project.unlink': ['h.projectId', projectId],
       'team.unlink': ['h.teamId', teamId], 'identity.unlink': ['t.userId', userId],
       'member.add': ['h.teamId', teamId], 'member.bind': ['h.teamId', teamId], 'member.unlink': ['h.teamId', teamId],
@@ -90,20 +125,40 @@ export function createBindings({ run, get, all }, notify) {
     if (type !== 'member.add' && affected.some(row => get(`SELECT 1 FROM messages m LEFT JOIN queue q ON q.sourceId=m.id
       WHERE m.threadId=? AND (m.status='running' OR q.sourceId IS NOT NULL)`, row.threadId))) reject(409, '请先停止相关线程中的工作');
 
+    if (type === 'thread.member') return changeNavigation(sql, notify, createSpace, scope, input);
+    if (type === 'team.restore') {
+      if (!run('DELETE FROM disabled_teams WHERE teamId=?', teamId).changes) reject(409, '团队未停用');
+      run('UPDATE teams SET active=1 WHERE id=?', teamId);
+      affected.forEach(row => notify(row, type));
+      return {};
+    }
+
     if (type.startsWith('member.')) {
       let memberId;
       if (type === 'member.add') memberId = addMember(userId, teamId, input);
       else {
         memberId = required(input.memberId, '成员');
-        if (!get('SELECT 1 FROM members WHERE teamId=? AND id=?', teamId, memberId)) reject(404, '未找到成员');
-        if (type === 'member.unlink') run('UPDATE member_bindings SET active=0 WHERE teamId=? AND memberId=?', teamId, memberId);
-        else bind(userId, teamId, memberId, input);
+        const current = get(`SELECT b.*,p.profile FROM member_bindings b LEFT JOIN member_profiles p
+          USING(teamId,memberId) WHERE b.teamId=? AND b.memberId=?`, teamId, memberId);
+        if (!current) reject(404, '未找到成员');
+        if (['member.unlink', 'member.disable', 'member.restore'].includes(type)) {
+          run('UPDATE member_bindings SET active=? WHERE teamId=? AND memberId=?',
+            Number(type === 'member.restore'), teamId, memberId);
+        } else {
+          if (input.name !== undefined) {
+            run('UPDATE members SET name=? WHERE teamId=? AND id=?', required(input.name, '成员名称'), teamId, memberId);
+          }
+          if (type === 'member.update') bind(userId, teamId, memberId, { ...current, ...input }, current.active);
+          else bind(userId, teamId, memberId, input);
+          saveProfile(teamId, memberId, input, JSON.parse(current.profile ?? '{}'));
+        }
       }
       affected.forEach(row => notify(row, type));
       return { memberId };
     }
 
-    const table = { 'thread.unlink': 'threads', 'project.unlink': 'projects', 'team.unlink': 'teams', 'identity.unlink': 'identities' }[type];
+    if (type === 'team.disable') run('INSERT INTO disabled_teams VALUES (?)', teamId);
+    const table = { 'team.disable': 'teams', 'thread.unlink': 'threads', 'project.unlink': 'projects', 'team.unlink': 'teams', 'identity.unlink': 'identities' }[type];
     run(`UPDATE ${table} SET active=0 WHERE id=?`, id);
     if (type === 'identity.unlink') run('DELETE FROM thread_grants WHERE grantee=?', userId);
     affected.forEach(row => {

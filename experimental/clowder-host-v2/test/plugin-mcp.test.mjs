@@ -9,6 +9,18 @@ import test from 'node:test';
 import { connectTools } from '../src/plugins/bridge.mjs';
 import { digest } from '../src/plugins/package.mjs';
 
+test('a skill-only grant neither claims nor requests missing action tools', async t => {
+  const bridge = await connectTools({
+    extensions: [{ id: 'read', skills: [{ id:'reference', text:'Only for reading' }], tools:[] }],
+    caller:{originTriggerMessageId:'read'}, team:{messages:[{role:'user',id:'read',text:'/reference'}]},
+    emit:()=>{}, signal:new AbortController().signal,
+  });
+  t.after(()=>bridge.close());
+  assert.deepEqual(bridge.toolNames,['clowder_read_skill']);
+  assert.ok(bridge.instructions.includes(JSON.stringify(bridge.toolNames)));
+  assert.doesNotMatch(bridge.instructions,/立即按原文依次调用独立工具|workshop_action|应用操作仅/);
+});
+
 // A protocol-level control. Real clients must produce their own independent receipts.
 test('standalone MCP child reads a copied skill, advertises its named tool and routes a call to the original owner', async t => {
   const root = mkdtempSync(join(tmpdir(), 'skill-source-'));
@@ -29,15 +41,17 @@ test('standalone MCP child reads a copied skill, advertises its named tool and r
   const bridge = await connectTools({ extensions, caller, team, emit: event => events.push(event),
     signal: new AbortController().signal });
   const { server, instructions } = bridge;
+  const child = spawn(server.command, server.args, { windowsHide: true, env: { ...process.env, ...server.env } });
+  const closed = once(child, 'close');
+  t.after(async () => { child.stdin.end(); await bridge.close(); await closed; });
   assert.match(instructions, /clowder_read_skill/);
   assert.ok(!instructions.includes(text));
+  assert.match(instructions,/应用操作仅.*用户.*本轮.*客户端权限/);
+  assert.match(instructions,/读取技能.*授权.*成功回执/);
   const published = events[0].path;
   assert.notEqual(published, join(root, 'SKILL.md'));
   assert.ok(lstatSync(published).isFile());
   assert.equal(readFileSync(published, 'utf8'), text);
-  const child = spawn(server.command, server.args, { windowsHide: true, env: { ...process.env, ...server.env } });
-  const closed = once(child, 'close');
-  t.after(async () => { child.stdin.end(); await bridge.close(); await closed; });
   const stream = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   let sequence = 0;
   async function request(method, params) {
@@ -65,4 +79,7 @@ test('standalone MCP child reads a copied skill, advertises its named tool and r
   const tampered = await request('tools/call', { name: 'clowder_read_skill', arguments: { name: 'workshop' } });
   assert.equal(tampered.isError, true);
   assert.equal(events.filter(e => e.kind === 'skill.read').length, 1);
+  assert.ok(instructions.includes(JSON.stringify(tools.tools.map(t => t.name))));
+  assert.match(instructions, /Clowder.*应用技能.*本地技能/);
+  assert.match(instructions, /本轮.*权限.*实时/);
 });

@@ -1,4 +1,27 @@
-# 如何复核 M3.1
+# 如何复核孵化快照
+
+## M3.2 与 M3.3
+
+参见[当前结果及阻断项](docs/M33-STATUS.md)。默认单测无须启动服务。无外部插件归档时，`test/plugin-m32-contracts.test.mjs` 中的三组包级检查会跳过。可用受信任的六端包及四份声明对应的归档和摘要回执在 `packages-local/m32` 中补测。这些测试使用合成标准输入输出，不计入真实模型验收。
+
+可用下列命令在本目录生成可复验的公开构建。请为每次复核选择未使用的目标和标签。
+
+```powershell
+. ./env.ps1
+node scripts/build.mjs dist/review
+node scripts/v2-freeze.mjs freeze dist/review m33/review
+node scripts/v2-freeze.mjs verify dist/review m33/review after-build
+```
+
+需要实机测试时，先按[本目录说明](README.md)指定回环端口，使用新的实例名和独立数据根。可用 `./scripts/v2.ps1 start -Flavor none -Bundle dist/review` 启动无客户端诊断，用 `./scripts/v2.ps1 status` 核对进程，用 `./scripts/v2.ps1 stop` 停机。
+
+- 插件构建使用 `scripts/m32-pack.ps1 -Origin <插件仓路径>` 从指定仓库的固定提交只读导出，构建后按需运行 `node scripts/m32-catalog.mjs`。不同归档及其校验回执不可混用。
+- 六端本机验证需要另行准备隔离的 `.tmp/native-input` 目录，按 `scripts/m32-launch.mjs` 所列格式放置专用测试配置。以环境变量指定 `SPIKE_CODEX_EXE`、`SPIKE_CLAUDE_EXE`、`SPIKE_AGY_EXE`、`SPIKE_KIMI_EXE`、`SPIKE_OPENCODE_EXE` 和 `SPIKE_DSH_REPO`。请勿指向个人配置目录。
+- 按获准路由设置 `SPIKE_DSH_KEY_NAME`、`SPIKE_ACP_HOST` 和 `SPIKE_OPENCODE_MODEL`。OpenCode 需单独提供授权的进程环境配置。不要将本地配置、密钥或回执写进代码。真实调用可能产生费用。
+- `scripts/v2-check.ps1` 运行指定场景，`scripts/v2-regress.ps1` 运行前期回归。均需显式提供全新运行名、构建、冻结清单及证据目录。`scripts/m33-verify.mjs` 校验证据完整性。历史收口脚本还需要独立裁决、原始台账和指定基准提交，缺少这些输入时不能生成通过结论。
+
+## M3.1 回归
+
 
 ## 不接入模型的检查
 
@@ -32,7 +55,7 @@ if ($LASTEXITCODE) { throw 'Freeze failed' }
 Set-Content -LiteralPath reports/m31/current.txt -Value $label -Encoding utf8NoBOM
 ```
 
-4. `SPIKE_PLUGINS_REPO` 指向具备脚本所钉提交的插件 Git 仓。`scripts/m31-pack.ps1` 从只读归档构建 PaaS 与 Feedback 独立预发布包，保留原声明。`test/m31-mount.mjs` 和 `test/m31-c.mjs` 还需要第三件受信任包及 `packages-local/agent-codex-compat.json` 回执来跑错配负例。核对挂载前后冻结摘要、授权与撤销、真实下载和断网重开。`scripts/m31.ps1` 可用 `-NoPlugins` 启动已冻结的无插件实例，以同一实例名和端口加 `-Stop` 停机。
+4. `SPIKE_PLUGINS_REPO` 指向具备脚本所钉提交的插件 Git 仓。`scripts/m31-pack.ps1` 从只读归档构建 PaaS 与 Feedback 独立预发布包，保留原声明。`test/m31-mount.mjs` 和 `test/m31-c.mjs` 还需要第三件受信任包及 `packages-local/agent-codex.json` 回执来跑错配负例。核对挂载前后冻结摘要、授权与撤销、真实下载和断网重开。`scripts/m31.ps1` 可用 `-NoPlugins` 启动已冻结的无插件实例，以同一实例名和端口加 `-Stop` 停机。
 5. `test/m31-native.mjs` 的 CLI 与 ACP 分支需要外部客户端包、对应回执、用户自行准备的隔离登录状态及明确授权，可能消耗模型额度。历史 M1/M2 工具还需要独立插件导出与工具链。`scripts/start.ps1` 要求隔离客户端配置已就绪、显式指定 ACP 模型和 `SPIKE_ACP_HOST`，使用插件工具链中的 `smol-toml`。这些脚本不属于默认单测。
 6. `scripts/m31-evidence.mjs` 是历史证据完整性校验器。它要求完整的原验收档案与对应源码，可通过 `SPIKE_EVIDENCE` 和 `SPIKE_AUDIT_ROOT` 指定。缺少输入应停止，不能生成替代裁决。
 

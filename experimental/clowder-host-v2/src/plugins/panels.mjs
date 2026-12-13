@@ -8,7 +8,7 @@ function validate(condition, part) {
   if (!condition) throw Object.assign(Error('Unsupported panel declaration: ' + part), { status: 422 });
 }
 
-// Interpret the two supported layouts as data. Never evaluate a plugin expression or inject its SVG.
+// Interpret declared frames and composer popovers as data, never executable code.
 export function readPanels(folder, routes) {
   const root = join(folder, 'console');
   const file = join(root, 'pdl.yaml');
@@ -57,6 +57,23 @@ export function readPanels(folder, routes) {
     validate(anchors.has(anchor) && anchors.get(anchor) === at, 'anchor or position');
     const { open, title, sources, activity } = node;
     const target = view(open.node);
+    if (open.as === 'float' && popups?.[target.popup]?.at === 'trigger' && target.blocks?.[0]?.type === 'pop') {
+      validate(anchor === 'chat.composer.tools' && target.blocks.length === 1, 'popover placement');
+      const operations = Object.entries(requests).map(([id, { path, method = 'GET', query = {}, body = {} }]) => {
+        validate(identifier.test(id) && /^[\w-]+(?:\/[\w-]+)*$/.test(path) &&
+          ['GET', 'POST', 'DELETE'].includes(method) && routes.some(r => r.path === path && r.methods.includes(method)), 'popover route');
+        validate(Object.entries(query).every(([k, v]) => identifier.test(k) && /^state\.[\w-]+$/.test(v)), 'popover query');
+        validate(Object.entries(body).every(([k, v]) => identifier.test(k) &&
+          (v === 'host:composer.text' || /^@[\w-]+$/.test(v))), 'popover body');
+        return [id, { path, method, query, body }];
+      });
+      const dialogs = Object.fromEntries(Object.entries(views).filter(([key]) => key.startsWith('dlg.' + ns + '.')));
+      const operationsById = Object.fromEntries(operations);
+      const list = Object.values(target.sources ?? {}).find(id => operationsById[id]?.method === 'GET');
+      validate(list, 'popover data source');
+      return { insertId, anchor, at, labels: labels(title), placement: 'trigger', path: operationsById[list].path,
+        requests: operationsById, i18n: Object.fromEntries(dictionaries), view: target, dialogs };
+    }
     let frame = target;
     if (target.page === 'full') {
       validate(target.blocks?.length === 1 && target.blocks[0]?.type === 'view', 'page blocks');

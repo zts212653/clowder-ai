@@ -16,13 +16,16 @@ test('negative controls: F02/F03/F04/D9 each reject a working API with a deliber
   // from the original tests, never process exit alone or a missing interface.
   for (const [original, mutation] of [
     ['text, [memberId], false, turnId', "text, ['alpha', memberId], false, turnId"],
-    ["!jobs.has(id) || typeof chunk", "typeof chunk"],
     ["AND status<>'queued'", "AND role='user' AND status<>'queued'"],
   ]) {
     assert.equal(code.split(original).length, 2, 'expected exactly one injection site: ' + original);
     code = code.replace(original, mutation);
   }
   writeFileSync(file, code);
+  const execution = join(dir,'src','kernel','execution.mjs');
+  const source = readFileSync(execution, 'utf8');
+  assert.equal(source.split('!active() || typeof chunk').length,2);
+  writeFileSync(execution,source.replace('!active() || typeof chunk','typeof chunk'));
   const projections = join(dir, 'src', 'kernel', 'projections.mjs');
   const original = readFileSync(projections, 'utf8');
   assert.equal(original.split('team.userId !== userId').length, 2);
