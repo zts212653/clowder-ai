@@ -2641,7 +2641,8 @@ function bindMembers() {
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
       const carrierOptions = caps?.carrierOptions?.length > 1 ? options(caps.carrierOptions) : null;
-      const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier
+      const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier &&
+        (p.runtime?.installed !== false || form.configurationSource === 'managed_account')
         ? tc('nativeSetup.currentCarrier', form.carrier)
         : '';
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)

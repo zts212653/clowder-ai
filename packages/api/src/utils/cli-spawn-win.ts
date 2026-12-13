@@ -7,7 +7,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { resolveCliCommandOrBare } from './cli-resolve.js';
 import { resolveDshDesktopLaunch } from './dsh-desktop-launch.js';
@@ -193,11 +193,18 @@ export function parseShimFile(cmdPath: string): string | null {
   }
 
   const candidates: string[] = [];
+  // Some batch wrappers name the entry script in a literal SET and pass it to a
+  // bundled runtime. Resolve only plain filenames, never evaluate the batch file.
+  const scripts = new Map<string, string>();
+  for (const match of shimContent.matchAll(/^[ \t]*@?set[ \t]+"?(\w+)=([\w .-]+\.[cm]?js)"?[ \t]*$/gim)) {
+    scripts.set(match[1].toUpperCase(), match[2]);
+  }
 
   // Relative paths: %~dp0\..., %dp0\..., %dp0%\...
   for (const match of shimContent.matchAll(/(?:%~dp0[\\/]?|%dp0%?[\\/])([^"\r\n]+)/gi)) {
     const raw = match[1].replace(/\\/g, '/').replace(/\s+%\*.*$/, '');
-    candidates.push(join(shimDir, raw));
+    const entry = raw.replace(/%(\w+)%$/, (token, key: string) => scripts.get(key.toUpperCase()) ?? token);
+    candidates.push(join(shimDir, entry));
   }
 
   // Absolute paths via environment variables (#284): %APPDATA%\..., %LOCALAPPDATA%\..., etc.
@@ -222,7 +229,11 @@ export function parseShimFile(cmdPath: string): string | null {
 
   for (const scriptPath of candidates) {
     const tail = scriptPath.split(/[/\\]/).pop() ?? '';
-    if (!/\.\w+$/i.test(tail) && !/^node(\.exe)?$/i.test(tail) && existsSync(scriptPath)) {
+    if (
+      !/\.\w+$/i.test(tail) &&
+      !/^node(\.exe)?$/i.test(tail) &&
+      statSync(scriptPath, { throwIfNoEntry: false })?.isFile()
+    ) {
       return scriptPath;
     }
   }

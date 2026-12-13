@@ -488,6 +488,11 @@ it('reuses a single ready client and sends each model lookup and new member to i
       mcpSupport: true,
     });
   }
+  const probeFailed = await readQuickStartRoleModels(
+    JSON.stringify({ slot, runtime: { ...runtime, installed: false, nativeReady: false, selectable: false } }),
+  );
+  expect(probeFailed.capabilities.carrierOptions).toBeUndefined();
+  expect(probeFailed.slot.selectable).toBe(false);
   const cliOnly = await readQuickStartRoleModels(
     JSON.stringify({ slot, runtime: { ...runtime, capabilities: { carriers: ['cli'] } }, model: 'local-model' }),
   );
