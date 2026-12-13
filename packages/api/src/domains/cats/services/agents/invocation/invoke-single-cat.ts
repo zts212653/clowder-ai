@@ -4071,7 +4071,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           metadata: {
             ...msg.metadata,
             clientId: clientId !== 'undeclared' ? clientId : undefined,
-            carrier: carrier !== 'undeclared' ? carrier : undefined,
+            carrier: carrier !== 'undeclared' && carrier !== 'other' ? carrier : catConfig?.carrier,
             ...(msg.metadata.usage && carrier !== 'undeclared' ? { usageCarrier: carrier } : {}),
           },
         };

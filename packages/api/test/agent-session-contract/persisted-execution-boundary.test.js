@@ -182,6 +182,20 @@ test('a completed turn reports its own client and carrier without publishing pri
   }
 });
 
+test('a registered ACP turn without a freshness capability identifies the selected carrier', async (t) => {
+  const f = fixture(t);
+  f.reload({ clientId: 'acp', carrier: 'acp' });
+  f.service.invoke = async function* () {
+    yield { type: 'done', catId: f.catId, timestamp: Date.now(), metadata: { provider: 'acp', model: 'remote' } };
+  };
+  const messages = await f.invoke();
+  const { metadata } = messages.find((msg) => msg.type === 'done');
+  assert.equal(metadata.clientId, 'acp');
+  assert.equal(metadata.carrier, 'acp');
+  assert.equal(metadata.usageCarrier, undefined);
+  assert.equal(metadata.servedModel, undefined);
+});
+
 test('a stable Host environment resumes the same logical and native session', async (t) => {
   const f = fixture(t);
   await f.invoke();
