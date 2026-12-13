@@ -260,8 +260,14 @@ function checkForStaleActiveInvocations(): void {
   }
 
   if (currentThreadId && canProbe(currentThreadId)) {
-    // Active thread: read directly from flat state.
-    if (state.hasActiveInvocation) {
+    // A first delivery may have a Queue preview and even a processing slot
+    // before there is any History for the watchdog to inspect.
+    const awaitingDelivery = state.queue.some(
+      (entry) => entry.messageId && entry.from.kind === 'user' && !state.messages.some((m) => m.id === entry.messageId),
+    );
+    if (awaitingDelivery) {
+      toProbe.add(currentThreadId);
+    } else if (state.hasActiveInvocation) {
       // Direction 1 on active: derive staleness from oldest invocation.startedAt, since
       // snapshotActive.lastActivity is always Date.now() while streaming.
       const starts = Object.values(state.activeInvocations ?? {})

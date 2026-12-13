@@ -66,6 +66,23 @@ describe('reconnect Queue reconciliation settles the admitted send attempt', () 
     expect(useChatStore.getState().getThreadState(THREAD).queue).toHaveLength(1);
   });
 
+  it('recovers missing History once after the queued first input retires, never while still waiting', async () => {
+    const entry = { ...queueEntry('first'), from: { kind: 'user' as const, userId: 'owner' }, messageId: 'first-id' };
+    useChatStore.setState({ queue: [entry], streamCatchUpVersionByThread: {} });
+    const version = () => useChatStore.getState().streamCatchUpVersionByThread[THREAD] ?? 0;
+    apiFetch.mockResolvedValueOnce(queueResponse([entry])).mockImplementation(() => Promise.resolve(queueResponse([])));
+
+    await reconcileThreadWithServer(THREAD, () => false, 'Watchdog');
+    expect(version()).toBe(0);
+    await reconcileThreadWithServer(THREAD, () => true, 'Watchdog');
+    expect(version()).toBe(0);
+    await reconcileThreadWithServer(THREAD, () => false, 'Watchdog');
+    expect(version()).toBe(1);
+    expect(useChatStore.getState().messages).toEqual([]);
+    await reconcileThreadWithServer(THREAD, () => false, 'Watchdog');
+    expect(version()).toBe(1);
+  });
+
   it('does not settle a notice when the Queue entry has no attempt key', async () => {
     publishNotice('reconnect-attempt');
     apiFetch.mockResolvedValueOnce(queueResponse([queueEntry()]));

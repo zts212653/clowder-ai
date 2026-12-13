@@ -55,7 +55,22 @@ export async function reconcileThreadWithServer(
   const queue = Array.isArray(data?.queue) ? data.queue : socketFallback?.queue;
   const store = useChatStore.getState();
   if (queue) {
+    // A dropped delivery event can leave a first send in Queue with no History
+    // or live slot. Only a fresh server snapshot can confirm that it retired.
+    const missingDelivery =
+      Array.isArray(data?.queue) &&
+      threadId === store.currentThreadId &&
+      // Clearing the last active slot already requests a catch-up.
+      !(store.hasActiveInvocation && data.activeInvocations?.length === 0) &&
+      store.queue.some(
+        (pending) =>
+          pending.messageId &&
+          pending.from.kind === 'user' &&
+          !queue.some((entry) => entry.messageId === pending.messageId) &&
+          !store.messages.some((message) => message.id === pending.messageId),
+      );
     store.setQueue(threadId, queue);
+    if (missingDelivery) store.requestStreamCatchUp(threadId);
     // Reconnect can first see the admitted item in /queue, after the browser
     // already timed out and wrote its failure notice. The same attempt key is
     // the receipt; settle it here just like the Socket projections do.
