@@ -1713,7 +1713,8 @@ function bindProject() {
 
   A.wsFile = function (d) {
     editingOfficeFile = null;
-    const path = String(d.p).replace(/:\d+(-\d+)?$/, '');
+    const raw = String(d.p);
+    const path = raw.includes('?') ? raw : raw.replace(/:\d+([:-]\d+)?$/, '');
     const data = { p: path.replace(/^(?:\.[\\/])+(?![\\/])/, ''), w: d.w || S.ws.wt };
     if (/^(?:\/|[A-Za-z]:[\\/])/.test(data.p)) {
       const owner = workbenchModels()

@@ -46,7 +46,7 @@ function mdFileHref(value) {
   }
   return rest + line;
 }
-function mdLinkTarget(u) {
+function mdLinkTarget(u, markdown = false) {
   const m = /^(file|thread):(.+)$/.exec(u);
   if (m) return { k: m[1], v: m[1] === 'file' ? mdFileHref(m[2]) : m[2] };
   if (/^\/thread\/[^/?#]+\/?([?#]|$)/.test(u)) {
@@ -56,7 +56,9 @@ function mdLinkTarget(u) {
     return { k: 'thread', v: v, mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' };
   }
   if (/^https?:\/\//.test(u)) return { k: 'url', v: u };
-  if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+(-\d+)?)?$/.test(u)) return { k: 'file', v: u };
+  // 仅解析 Markdown 文件链接的行号，解码前保留文件名中的 %23 和查询参数。
+  if (markdown && !u.includes('?')) u = u.replace(/#L(\d+)(?:-L?(\d+))?$/i, (_, line, end) => ':' + line + (end ? '-' + end : ''));
+  if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+([:-]\d+)?)?$/.test(u)) return { k: 'file', v: u };
   return null;
 }
 
@@ -76,7 +78,7 @@ function mdLinkDestination(s, start) {
   return null;
 }
 function mdHrefTarget(url) {
-  const target = mdLinkTarget(mdUnesc(url));
+  const target = mdLinkTarget(mdUnesc(url), true);
   if (target?.k !== 'file') return target;
   // Decode the path once. Query values belong to the URL parser (notably +, %2B and %26).
   try { target.v = target.v.replace(/^[^?]+/, decodeURIComponent); } catch { /* Keep a literal percent sign. */ }
