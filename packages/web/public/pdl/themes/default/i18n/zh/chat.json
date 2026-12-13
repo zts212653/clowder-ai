@@ -358,7 +358,6 @@
       "FILE": "工作区文件"
     },
     "defaultWorkspace": "默认工作区 · {0}",
-    "workspaceLocation": "默认工作区 · {0}\n{1}",
     "projectEmpty": {
       "true": "大厅（未绑定项目）"
     },

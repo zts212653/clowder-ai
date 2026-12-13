@@ -2859,7 +2859,7 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('shows the default workspace in a new conversation and the sidebar without binding it as a selected project', async () => {
+  it('shows the default workspace in the picker without a persistent sidebar path or a selected project', async () => {
     const { dom, w } = await boot(undefined, (data) => {
       data.threadId = 'default';
       data.defaultWorkspace = { path: '/workspace/example', name: 'example' };
@@ -2867,8 +2867,11 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       expect(w.eval('VM.chatComposer().proj')).toMatchObject({ name: 'example', path: '/workspace/example', isDefault: true });
       expect(w.eval('VM.navThreads().workspace.path')).toBe('/workspace/example');
-      expect(w.document.body.textContent).toContain('默认工作区 · example');
-      expect(w.document.body.textContent).toContain('/workspace/example');
+      expect(w.document.querySelectorAll('[data-note="default-workspace"]')).toHaveLength(0);
+      expect(w.document.body.textContent).not.toContain('/workspace/example');
+      const picker = w.document.querySelector('[data-act="popOpen"][data-pop="projPick"]');
+      expect(picker?.textContent).toContain('默认工作区 · example');
+      expect(picker?.getAttribute('data-tip')).toContain('/workspace/example');
       w.eval("CS.pop={kind:'projPick'};render(true)");
       expect(w.eval('VM.chatPop().noHomeProject')).toBe(true);
     } finally {

@@ -232,7 +232,6 @@
       "failed": "Failed"
     },
     "defaultWorkspace": "Default workspace · {0}",
-    "workspaceLocation": "Default workspace · {0}\n{1}",
     "projectEmpty": {
       "true": "Lobby (no linked project)"
     },

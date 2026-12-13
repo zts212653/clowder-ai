@@ -17458,14 +17458,6 @@ pdl:
       retry:
         act: sidebarRetry
       blocks:
-        - type: notice
-          note: default-workspace
-          when: $.workspace.path
-          text:
-            t: chat.workspaceLocation
-            args:
-              - $.workspace.name
-              - $.workspace.path
         - type: empty
           when: $.readEmpty
           text: t:sidebarHistory.empty
