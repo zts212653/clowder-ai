@@ -14,8 +14,8 @@ export function usesNativeToolConfiguration(
 }
 
 /** Older saved profiles can require their packaged launcher even on a generic ACP member. */
-export function usesDelegatedAcpProfile(catConfig: Pick<CatConfig, 'agyProfile'>): boolean {
-  return catConfig.agyProfile?.carrier === 'acp';
+export function usesDelegatedAcpProfile(catConfig: Pick<CatConfig, 'agyProfile'> | null | undefined): boolean {
+  return catConfig?.agyProfile?.carrier === 'acp';
 }
 
 /**

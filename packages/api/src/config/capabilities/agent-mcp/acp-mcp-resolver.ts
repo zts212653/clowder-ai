@@ -32,6 +32,7 @@ import { assertMappedCapabilitySource } from '../invoke-capability-root.js';
 import { readInvocationMcpFile } from '../invoke-mcp-config.js';
 import { resolveManagedMcpEntrypoint } from '../managed-mcp-config.js';
 import {
+  expandManagedMcpNamesForUserMerge,
   isRetiredHostMcpDescriptor,
   isRetiredManagedCatCafeSplit,
   RETIRED_HOST_MCP_SPLIT_ID,
@@ -46,6 +47,13 @@ const log = createModuleLogger('acp-mcp-resolver');
 /** Returns the dist entrypoint filename for a canonical builtin, or null. */
 function builtinEntrypoint(name: string): string | null {
   return CAT_CAFE_SPLIT_ENTRYPOINTS.get(name) ?? null;
+}
+
+/** True for Host-owned built-in Clowder MCP capabilities (never external or plugin MCPs). */
+function isBuiltinCatCafeMcpCapability(capability: CapabilityEntry): boolean {
+  if (capability.type !== 'mcp' || capability.pluginId) return false;
+  if (CAT_CAFE_SPLIT_ENTRYPOINTS.has(capability.id)) return true;
+  return capability.id === 'cat-cafe' && capability.source !== 'external';
 }
 
 /**
@@ -192,6 +200,19 @@ export async function resolveAcpMcpServers(
      */
     configSourceRoot?: string;
     accessScope?: 'global' | 'project';
+    /**
+     * When true (e.g. delegated ACP profiles), an empty whitelist resolves only
+     * enabled built-in Clowder MCP servers; external/plugin servers from
+     * capabilities.json and project `.mcp.json` are included only when explicitly
+     * listed in `whitelist` while respecting project permissions.
+     */
+    explicitExternalMcpOnly?: boolean;
+    /**
+     * User project root consulted for explicitly whitelisted servers that are not
+     * declared in (or are carrier-isolated in) capabilities.json when
+     * `explicitExternalMcpOnly` is enabled.
+     */
+    userProjectRoot?: string;
   },
 ): Promise<AcpMcpServer[]> {
   // F161: when mcpSupport is explicitly disabled, skip ALL MCP servers
@@ -203,8 +224,9 @@ export async function resolveAcpMcpServers(
   const configSourceRoot = opts.configSourceRoot ?? projectRoot;
   const loadedConfig = opts.capabilitiesConfig;
   const memberCatId = opts.catId;
+  const skipLocalPluginProjection = opts.explicitExternalMcpOnly === true && whitelist.length === 0;
   const capConfig =
-    loadedConfig && memberCatId
+    loadedConfig && memberCatId && !skipLocalPluginProjection
       ? invocationPluginMcpConfig(loadedConfig, memberCatId, (cap) => isMcpEnabledForCat(cap, memberCatId, opts))
       : loadedConfig;
   const binaryRoot = resolveBinaryRoot(projectRoot);
@@ -257,14 +279,25 @@ export async function resolveAcpMcpServers(
       ? capConfig.capabilities
           .filter(
             (c) =>
-              c.type === 'mcp' && !disabled?.has(c.id) && !retiredCapabilityIds.has(c.id) && c.id !== retiredManagedId,
+              c.type === 'mcp' &&
+              (!opts.explicitExternalMcpOnly || isBuiltinCatCafeMcpCapability(c)) &&
+              !disabled?.has(c.id) &&
+              !retiredCapabilityIds.has(c.id) &&
+              c.id !== retiredManagedId,
           )
           .map((c) => c.id)
       : [];
     effectiveWhitelist = capConfig ? allEnabledIds : ['cat-cafe'];
     log.info(
-      { catId: opts.catId, effectiveWhitelist, source: capConfig ? 'capabilities.json' : 'fallback' },
-      '#712: empty whitelist + mcpSupport=true → all enabled project MCPs',
+      {
+        catId: opts.catId,
+        effectiveWhitelist,
+        source: capConfig ? 'capabilities.json' : 'fallback',
+        ...(opts.explicitExternalMcpOnly ? { explicitExternalMcpOnly: true } : {}),
+      },
+      opts.explicitExternalMcpOnly
+        ? 'empty whitelist + mcpSupport=true (explicit external MCP only) → enabled built-in Clowder MCPs'
+        : '#712: empty whitelist + mcpSupport=true → all enabled project MCPs',
     );
   } else {
     effectiveWhitelist = [];
@@ -306,6 +339,7 @@ export async function resolveAcpMcpServers(
   // project-local capabilities.json must resolve relative to that project, not the runtime root.
   const externalRoot = configSourceRoot;
   const missing: string[] = [];
+  const notInCapabilities = new Set<string>();
   const unavailableLocal = new Set<string>();
   if (externalNames.length > 0) {
     if (capConfig) {
@@ -316,6 +350,7 @@ export async function resolveAcpMcpServers(
         }
         const storedCapability = capConfig.capabilities.find((c) => c.type === 'mcp' && c.id === name);
         if (!storedCapability) {
+          notInCapabilities.add(name);
           missing.push(name);
           continue;
         }
@@ -380,8 +415,35 @@ export async function resolveAcpMcpServers(
         } else missing.push(name);
       }
     } else {
+      for (const name of externalNames) notInCapabilities.add(name);
       missing.push(...externalNames);
       log.warn('capabilities.json not found — external MCP servers unavailable');
+    }
+  }
+
+  // Phase 2b: when external MCP servers are opt-in only, consult userProjectRoot/.mcp.json
+  // strictly for explicitly whitelisted entries that were absent from (or carrier-isolated in)
+  // capabilities.json — never auto-merging unselected or disabled project servers.
+  if (opts.explicitExternalMcpOnly && opts.userProjectRoot && whitelist.length > 0) {
+    const projectMcpCandidates = new Set<string>(notInCapabilities);
+    for (const name of expanded) {
+      if (carrierBlockedIds.has(name) && !disabled?.has(name)) projectMcpCandidates.add(name);
+    }
+    if (projectMcpCandidates.size > 0) {
+      const exclude = expandManagedMcpNamesForUserMerge(servers.map((server) => server.name));
+      for (const id of disabled ?? []) exclude.add(id);
+      const resolvedFromProject = resolveUserProjectMcpServers(
+        opts.userProjectRoot,
+        exclude,
+        projectMcpCandidates,
+      ).filter((server) => !('command' in server && isRetiredHostMcpDescriptor(server.name, server, binaryRoot)));
+      if (resolvedFromProject.length > 0) {
+        const resolvedNames = new Set(resolvedFromProject.map((server) => server.name));
+        servers.push(...resolvedFromProject);
+        for (let i = missing.length - 1; i >= 0; i--) {
+          if (resolvedNames.has(missing[i]!)) missing.splice(i, 1);
+        }
+      }
     }
   }
 
@@ -431,13 +493,20 @@ export function resolveDisabledServerIds(
   _projectRoot: string,
   catId: string,
   capConfig: CapabilitiesConfig | null,
-  options: { accessScope?: 'global' | 'project' } = {},
+  options: { accessScope?: 'global' | 'project'; skipPluginProjection?: boolean } = {},
 ): Set<string> {
   if (!capConfig) return new Set();
+  const effectiveConfig = options.skipPluginProjection
+    ? capConfig
+    : invocationPluginMcpConfig(capConfig, catId, (cap) => isMcpEnabledForCat(cap, catId, options));
   const disabled = new Set(
-    invocationPluginMcpConfig(capConfig, catId, (cap) => isMcpEnabledForCat(cap, catId, options))
-      .capabilities.filter((cap) => cap.type === 'mcp')
-      .filter((cap) => !isMcpEnabledForCat(cap, catId, options) || !projectInvocationPluginMcp(cap).available)
+    effectiveConfig.capabilities
+      .filter((cap) => cap.type === 'mcp')
+      .filter(
+        (cap) =>
+          !isMcpEnabledForCat(cap, catId, options) ||
+          (!options.skipPluginProjection && !projectInvocationPluginMcp(cap).available),
+      )
       .map((cap) => cap.id),
   );
   if (disabled.has('cat-cafe')) {
@@ -457,12 +526,17 @@ export function resolveDisabledServerIds(
  *
  * Returns [] if .mcp.json is missing or has no mcpServers key.
  */
-export function resolveUserProjectMcpServers(userProjectRoot: string, exclude: ReadonlySet<string>): AcpMcpServer[] {
+export function resolveUserProjectMcpServers(
+  userProjectRoot: string,
+  exclude: ReadonlySet<string>,
+  include?: ReadonlySet<string>,
+): AcpMcpServer[] {
   const mcpJsonPath = join(userProjectRoot, '.mcp.json');
   const entries = readMcpJson(mcpJsonPath);
   const servers: AcpMcpServer[] = [];
 
   for (const [name, entry] of Object.entries(entries)) {
+    if (include && !include.has(name)) continue;
     if (isRetiredGithubMcpConfigEntry(name, entry)) continue;
     if (exclude.has(name)) {
       log.debug({ name, userProjectRoot }, 'User project server shadowed by base server');

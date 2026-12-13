@@ -6,6 +6,7 @@ import {
   pluginMcpExposureProject,
   projectLocalPluginMcpCapabilities,
 } from '../config/capabilities/plugin-mcp-exposure.js';
+import { usesDelegatedAcpProfile } from '../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -54,13 +55,20 @@ export async function assertSharedPluginMcpAccess(
     const memberRoot = resolveActiveProjectRoot();
     const acp = getRegisteredAcpConfig(record.catId, memberRoot);
     if (!acp) throw deny();
-    const servers = await resolveAcpMcpServers(memberRoot, acp.mcpWhitelist ?? [], {
+    const whitelist = acp.mcpWhitelist ?? [];
+    const explicitExternalMcpOnly = usesDelegatedAcpProfile(member);
+    const skipPluginProjection = explicitExternalMcpOnly && whitelist.length === 0;
+    const servers = await resolveAcpMcpServers(memberRoot, whitelist, {
       mcpSupport: true,
       catId: record.catId,
       capabilitiesConfig: projected,
       configSourceRoot,
       accessScope,
-      disabledServerIds: resolveDisabledServerIds(memberRoot, record.catId, projected, { accessScope }),
+      disabledServerIds: resolveDisabledServerIds(memberRoot, record.catId, projected, {
+        accessScope,
+        skipPluginProjection,
+      }),
+      ...(explicitExternalMcpOnly ? { explicitExternalMcpOnly: true, userProjectRoot: projectRoot } : {}),
     });
     if (!servers.some((s) => s.name === name)) throw deny();
   }
