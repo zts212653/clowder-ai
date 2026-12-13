@@ -2269,6 +2269,32 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('preserves multiline dialog text without changing required checks or single-line trimming', async () => {
+    const { dom, w } = await boot();
+    const saved = vi.fn();
+    try {
+      w.saveFields = saved;
+      w.eval(`
+        PDL_VIEWS['dlg.textFields'] = {
+          title: 'Edit', ok: 'Save', okArgs: {},
+          fields: [
+            { id: 'edit-name', arg: 'name', label: 'Name', value: '  Title  ' },
+            { id: 'edit-text', arg: 'text', label: 'Text', req: true, area: true },
+          ],
+        };
+        dialog({ kind: 'textFields', on: window.saveFields });
+      `);
+      w.document.getElementById('edit-text').value = '  \n';
+      await w.eval('dialogSubmit()');
+      expect(saved).not.toHaveBeenCalled();
+      const text = '  first line\n    second line\n';
+      w.document.getElementById('edit-text').value = text;
+      await w.eval('dialogSubmit()');
+      expect(saved).toHaveBeenCalledWith({ name: 'Title', text });
+    } finally {
+      dom.window.close();
+    }
+  });
   it('r3b36 vote validates the declared form and waits for the real vote owner without a fake message', async () => {
     const { dom, w, port, errors } = await boot();
     try {
