@@ -86,7 +86,7 @@ function inbox() {
   });
   console.read('heldNeeded = __heldNeeded');
   runInContext(readFileSync('public/pdl-app/inbox.js', 'utf8'), console.context);
-  console.read('bindInbox()');
+  console.read('A.cardDecide = A.entityResolve = chatAction; bindInbox()');
   return {
     ...console,
     post,
@@ -168,6 +168,78 @@ it('does not start a deferred read after the inbox is no longer needed', async (
   expect(app.get).not.toHaveBeenCalled();
 });
 
+it.each([
+  "A.cardDecide({mid:'proposal-mid',v:'ok'})",
+  "A.cardDecide({mid:'proposal-mid',v:'no'})",
+  "A.entityResolve({mid:'proposal-mid',action:'rename'})",
+])('rereads pending cards and the badge without waiting for a socket update after %s', async (decision) => {
+  const app = inbox();
+  app.read("S.thread = 'source'");
+  await app.demand('inbox');
+  await vi.waitFor(() => expect(app.read("inboxPendingCount('source')")).toBe(1));
+  const original = app.get.getMockImplementation()!;
+  const page = app.page();
+  app.get.mockImplementation(async (path, params) =>
+    path.endsWith('/decisions') && params?.mentionPeriod !== 'handled'
+      ? { ...page, items: [page.items[0]], attentionCount: 1 }
+      : original(path, params),
+  );
+
+  await app.read(decision);
+  expect(app.read("inboxPendingCount('source')")).toBe(0);
+  expect(app.read('BADGES.inbox()')).toBe(1);
+  expect(app.vm().main.decide).toHaveLength(0);
+});
+
+it('keeps pending decisions until a successful write and an authoritative read', async () => {
+  const app = inbox();
+  app.read("S.thread = 'source'");
+  await app.demand('inbox');
+  await vi.waitFor(() => expect(app.read("inboxPendingCount('source')")).toBe(1));
+  app.get.mockClear();
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'edit'})");
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'editCancel'})");
+  await app.read("A.cardDecide({mid:'other-mid',v:'ok'})");
+  app.action.mockResolvedValueOnce(false);
+  expect(await app.read("A.cardDecide({mid:'proposal-mid',v:'ok'})")).toBe(false);
+  expect(app.get).not.toHaveBeenCalled();
+  app.set({ fail: true });
+  await app.read("A.cardDecide({mid:'proposal-mid',v:'no'})");
+  expect(app.vm()).toMatchObject({ displayOnly: true });
+  expect(app.read("inboxPendingCount('source')")).toBe(1);
+  expect(app.read('BADGES.inbox()')).toBe(2);
+});
+
+it('targets only the chosen proposal when two decisions point to one message', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  const page = app.page();
+  const items = ['one', 'two'].map((id) => ({
+    decisionRef: 'approval:F260:' + id,
+    summary: 'Entity ' + id,
+    approval: {
+      ...page.items[1].approval,
+      proposalId: id,
+      sourceFeatureId: 'F260',
+      detail: { conflict: false },
+      navigation: { state: 'anchored', approvalCardRef: { threadId: 'source', messageId: 'shared', blockId: id } },
+    },
+  }));
+  app.get.mockImplementation(async (path, params) =>
+    path.endsWith('/decisions') && params?.mentionPeriod !== 'handled' ? { ...page, items } : original(path, params),
+  );
+  await app.load();
+  await app.read("A.cafeIbDone({id:VM.cafeInbox().main.decide[1].id,res:'accept'})");
+  expect(app.action).toHaveBeenCalledExactlyOnceWith('inboxDecide', { id: 'two', owner: 'owner', res: 'accept' });
+  expect(app.vm().main.decide.map((row: { id: string }) => row.id)).toEqual(items.map((row) => row.decisionRef));
+  expect(app.vm().main.decide[1].args).toEqual({ t: 'source', mid: 'shared' });
+  app.action.mockClear();
+  items.pop();
+  await app.load();
+  expect(await app.read("A.cafeIbDone({id:'approval:F260:two',res:'reject'})")).toBe(false);
+  expect(app.action).not.toHaveBeenCalled();
+});
+
 it('projects and handles unified decisions beyond the mentions page without duplicates or mixed owners', async () => {
   const app = inbox();
   const original = app.get.getMockImplementation()!;
@@ -194,10 +266,10 @@ it('projects and handles unified decisions beyond the mentions page without dupl
   await app.load();
   expect(app.read("inboxPendingCount('memory-source')")).toBe(1);
   expect(app.vm().main.decide).toMatchObject([
-    { id: 'memory-mid', ctx: { canDecide: false, canReview: true } },
-    { id: 'proposal-mid', ctx: { canDecide: true } },
+    { id: 'corpus', ctx: { id: 'memory-mid', canDecide: false, canReview: true } },
+    { id: 'proposal', ctx: { id: 'proposal-mid', canDecide: true } },
   ]);
-  await app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})");
+  await app.read("A.cafeIbDone({id:'proposal',res:'accept'})");
   expect(app.action).toHaveBeenCalledExactlyOnceWith('inboxDecide', { id: 'proposal', owner: 'owner', res: 'accept' });
   app.read("CS.ib.view='approvals'");
   expect(app.vm().ap.pendingItems).toHaveLength(2);
@@ -208,7 +280,7 @@ it('projects and handles unified decisions beyond the mentions page without dupl
   secondOwner = 'another-owner';
   await app.load();
   expect(app.vm().displayOnly).toBe(true);
-  await expect(app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
+  await expect(app.read("A.cafeIbDone({id:'proposal',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
 });
 it('reads the owner history only on demand, pages canonical approvals and filters both sources by outcome', async () => {
   const app = inbox();
@@ -271,6 +343,35 @@ it('reads the owner history only on demand, pages canonical approvals and filter
   expect(app.vm().ap.histItems).toMatchObject([{ title: 'Profile update' }]);
   expect(app.action).not.toHaveBeenCalled();
   expect(app.post).not.toHaveBeenCalled();
+});
+
+it('keeps the decision key separate from the native card and stops a rejected batch', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  const items = ['one', 'two'].map((id) => ({
+    decisionRef: 'card-' + id,
+    summary: id,
+    originalApprovalCard: { cardRef: { threadId: 'source', messageId: id } },
+  }));
+  app.get.mockImplementation(async (path, params) =>
+    path.endsWith('/decisions') ? { ...app.page(), items } : original(path, params),
+  );
+  app.context.chatRead = () => ({ items: ['one', 'two'].map((mid) => ({ mid, card: { canApprove: true } })) });
+  await app.load();
+  app.read("CS.ib.view='approvals'; CS.ib.apPick={'card-one':true,'card-two':true}");
+  expect(app.vm().ap.pickedCount).toBe(2);
+  app.action.mockResolvedValueOnce(false);
+  expect(await app.read("A.cafeIbBatch({res:'reject'})")).toBe(false);
+  expect(app.action).toHaveBeenCalledExactlyOnceWith('cardDecide', { mid: 'one', v: 'no' });
+  expect(app.vm().ap.pickedCount).toBe(2);
+});
+
+it('does not turn a missing or unknown decision into a rejection', async () => {
+  const app = inbox();
+  await app.load();
+  await app.read("A.cafeIbDone({id:'proposal'})");
+  await app.read("A.cafeIbDone({id:'proposal',res:'unrecognized'})");
+  expect(app.action).not.toHaveBeenCalled();
 });
 
 it('rechecks native permissions between selected cards even when both have verified anchors', async () => {
@@ -453,7 +554,7 @@ it('does not expose settled history from a different owner or treat it as an emp
 it('retains rows, badges, expansion and choices through refresh/failure but withdraws every write authority', async () => {
   const app = inbox();
   await app.load();
-  app.read("CS.ib.open='mention';CS.ib.apPick={'proposal-mid':true}");
+  app.read("CS.ib.open='mention';CS.ib.apPick={'proposal':true}");
   const before = app.vm();
   expect(before.main.at[0]).toMatchObject({ open: true, full: 'Retained body', ctx: { canWrite: true } });
   app.set({ defer: true });
@@ -466,7 +567,7 @@ it('retains rows, badges, expansion and choices through refresh/failure but with
   expect(app.read('BADGES.inbox()')).toBe(2);
   for (const expression of [
     "A.cafeIbDone({kind:'mention',t:'source',mid:'mention',revision:1})",
-    "A.cafeIbDone({id:'proposal-mid',res:'accept'})",
+    "A.cafeIbDone({id:'proposal',res:'accept'})",
     "A.cafeIbBatch({res:'accept'})",
     "A.cafeIbUndo({undoId:'undo'})",
     "ENT.ibAt.remove(ENT.ibAt.get('mention'))",
@@ -499,7 +600,7 @@ it('keeps failed reads display-only until a new read confirms retained rows', as
     displayOnly: true,
     main: { at: [{ text: 'Retained body', ctx: { canWrite: false } }] },
   });
-  await expect(app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
+  await expect(app.read("A.cafeIbDone({id:'proposal',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
   app.set({ fail: false, revision: 3 });
   await app.load();
   expect(app.vm().main.at[0].ctx).toMatchObject({ canWrite: true, expectedRevision: 3 });

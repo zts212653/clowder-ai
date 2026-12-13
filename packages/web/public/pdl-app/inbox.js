@@ -350,6 +350,24 @@ function bindInbox() {
     return d.k === 'ib-approvals' ? load() : refreshed(d, el);
   };
 
+  // A card can commit without a socket notification. Only the owner read can retire a pending item.
+  ['cardDecide', 'entityResolve'].forEach(function (name) {
+    const decide = A[name];
+    A[name] = async function (d) {
+      const thread = S.thread;
+      const result = await decide(d);
+      if (
+        result !== false &&
+        (name === 'entityResolve' || d.v === 'ok' || d.v === 'no') &&
+        heldNeeded.has('inbox') &&
+        inboxPendingItems(thread).some((item) => item.ref?.messageId === d.mid)
+      ) {
+        await load();
+      }
+      return result;
+    };
+  });
+
   ENT.ibAt = {
     get: mention,
     undo: ['remove'],
@@ -645,12 +663,8 @@ function bindInbox() {
   };
   A.cafeIbDone = async function (d) {
     requireCurrent();
-    const row =
-      read &&
-      allDecisions.find(function (r) {
-        const ref = inboxDecisionCardRef(r);
-        return d.id === (ref ? ref.messageId : r.decisionRef);
-      });
+    // Several pending decisions can share a source message. Dispatch only the selected decision.
+    const row = read && allDecisions.find((r) => r.decisionRef === d.id);
     if (d.kind === 'mention') {
       const current = requireMention({
         threadId: d.t,
@@ -663,17 +677,18 @@ function bindInbox() {
         { expectedMessageId: current.messageId, expectedRevision: current.expectedRevision },
       );
     } else {
-      if (!row) return false;
-      const actions = decisionActions(row, d.id);
+      if (!row || (d.res !== 'accept' && d.res !== 'reject')) return false;
+      const mid = inboxDecisionCardRef(row)?.messageId || row.decisionRef;
+      const actions = decisionActions(row, mid);
       if (d.batch ? !actions.canBatch : !actions.canDecide) return false;
-      if (row.approval) {
-        const ok = await chatAction('inboxDecide', {
-          id: row.approval.proposalId,
-          owner: read.identity.ownerUserId,
-          res: d.res,
-        });
-        if (ok === false) return false;
-      } else await chatPort.action('cardDecide', { mid: d.id, v: d.res === 'accept' ? 'ok' : 'no' });
+      const ok = row.approval
+        ? await chatAction('inboxDecide', {
+            id: row.approval.proposalId,
+            owner: read.identity.ownerUserId,
+            res: d.res,
+          })
+        : await chatPort.action('cardDecide', { mid, v: d.res === 'accept' ? 'ok' : 'no' });
+      if (ok === false) return false;
     }
     await load();
   };
@@ -732,10 +747,10 @@ function bindInbox() {
             })
             .map(function (r) {
               const ref = inboxDecisionCardRef(r),
-                id = ref ? ref.messageId : r.decisionRef,
-                actions = decisionActions(r, id);
+                mid = ref ? ref.messageId : r.decisionRef,
+                actions = decisionActions(r, mid);
               return {
-                id: id,
+                id: r.decisionRef,
                 kind: r.runtimeInteraction ? 'ask' : 'proposal',
                 type: r.approval ? inboxApprovalType(r.approval.sourceFeatureId) : r.runtimeInteraction ? 'ask' : '',
                 title: r.summary,
@@ -754,7 +769,7 @@ function bindInbox() {
                 after: r.after,
                 slot: 'cafe.inbox.decide',
                 ctx: {
-                  id: id,
+                  id: mid,
                   thread: ref && ref.threadId,
                   noLoc: !ref,
                   proposalId: r.approval && r.approval.proposalId,
@@ -770,7 +785,12 @@ function bindInbox() {
                 },
                 act: actions.review ? 'cafeIbReview' : ref ? 'msgJump' : '',
                 args: actions.review
-                  ? { id: r.decisionRef, t: ref?.threadId, mid: ref?.messageId, block: r.originalApprovalCard?.block?.id }
+                  ? {
+                      id: r.decisionRef,
+                      t: ref?.threadId,
+                      mid: ref?.messageId,
+                      block: r.originalApprovalCard?.block?.id,
+                    }
                   : ref
                     ? { t: ref.threadId, mid: ref.messageId }
                     : {},

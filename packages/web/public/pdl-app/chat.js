@@ -879,7 +879,7 @@ window.clowderChat = {
       }
     });
     A.scheduleDecide = function (d) {
-      return chatAction('cardDecide', { mid: d.mid, v: d.decision === 'approve' ? 'ok' : 'no' });
+      return A.cardDecide({ mid: d.mid, v: d.decision === 'approve' ? 'ok' : 'no' });
     };
     ['chatHeader', 'chatPage', 'chatComposer', 'chatPop', 'chatWelcome', 'runtimeConnection'].forEach(function (name) {
       VM[name] = function () {

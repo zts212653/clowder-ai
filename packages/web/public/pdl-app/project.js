@@ -2045,10 +2045,11 @@ function bindProject() {
       },
     });
   };
+  function projectWidget(id) {
+    return reviewsModels().widgetWorks?.find((row) => row.id === id);
+  }
   A.workOpen = function (d) {
-    const widget = (reviewsModels().widgetWorks || []).find(function (row) {
-      return row.id === (d.id || d.k);
-    });
+    const widget = projectWidget(d.id || d.k);
     return chatAction('workOpen', d).then(function (result) {
       if (result === false) return result;
       if (result?.kind === 'workspace-office') {
@@ -2071,6 +2072,11 @@ function bindProject() {
   };
   PANELS.work = function () {
     return pdlView('page.work');
+  };
+  A.cafeWidgetDownload = function (d) {
+    const work = projectWidget(projectWorks['work:' + d.i]);
+    if (!work?.widget.html) return false;
+    return A.download({ source: work.source, name: work.title });
   };
   A.cafeWidgetRetry = function (d) {
     return chatAction('cafeWidgetRetry', d);
@@ -2389,13 +2395,14 @@ function bindProject() {
     return reviewsModels().workPreview || projectChat(projectChatData(), CS, chatDataSnapshot).mediaPreview;
   };
   VM.work = function () {
-    const id = projectWorks[PV.tabKey],
-      widget =
-        id &&
-        (reviewsModels().widgetWorks || []).find(function (row) {
-          return row.id === id;
-        });
-    if (id) return widget ? Object.assign({}, widget, { i: PV.tabKey.slice(5) }) : null;
+    const id = projectWorks[PV.tabKey];
+    if (id) {
+      const widget = projectWidget(id);
+      if (!widget) return null;
+      const i = PV.tabKey.slice(5);
+      const widgetSource = CS.widgetModes?.[i] === 'src' ? widget.widget.html : null;
+      return { ...widget, i, widgetSource, widgetMode: widgetSource ? 'src' : 'render' };
+    }
     return reviewsModels().workPreview
       ? reviewsModels().work
       : projectChat(projectChatData(), CS, chatDataSnapshot).mediaPreview;
