@@ -13,11 +13,16 @@ const cats = [
   { id: 'sixth', name: 'Sixth', handle: '@sixth' },
 ];
 
-function setup({ send = true, connected = true, connect = true } = {}) {
+function setup({ send = true, connected = true, connect = true, storage = new Map(), owner = 'user-1' } = {}) {
   const calls = [];
   const S = { popOn: {}, thread: 'thread-x' };
   const CS = { draft: { 'chat-input': '' } };
-  const chat = { threadId: 'thread-x', threads: [], messages: [] };
+  const chat = {
+    threadId: 'thread-x',
+    threads: [{ id: 'thread-x', preferredCats: cats.map(({ id }) => id), projectPath: 'G:/isolated' }],
+    cats: cats.map(({ id, name, handle }) => ({ id, displayName: name, mentionPatterns: [handle] })),
+    messages: [],
+  };
   const A = {
     async guideEntryComplete() {
       return true;
@@ -34,6 +39,13 @@ function setup({ send = true, connected = true, connect = true } = {}) {
     S,
     CS,
     crypto,
+    setTimeout: () => 1,
+    chatPort: { themeReadScope: { snapshot: () => ({ ownerUserId: owner }) } },
+    sessionStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
     INPUTS: {},
     render() {},
     toast() {},
@@ -53,13 +65,71 @@ function setup({ send = true, connected = true, connect = true } = {}) {
       }
       if (name === 'compose') CS.draft['chat-input'] = args.v;
       if (name === 'qsSend') return send;
-      if (name === 'qsFileSource') return { worktreeId: 'durable', path: args.path };
+      if (name === 'qsFileSource') {
+        if (calls.filter(([action]) => action === name).length === 1) return null;
+        return { worktreeId: 'durable', path: args.path };
+      }
       return true;
     },
   });
   runInContext(script + '\nif (typeof bindQuickStartShowcase === "function") bindQuickStartShowcase();', ctx);
-  return { A, VM, calls, S, inspect: (code) => runInContext(code, ctx) };
+  return { A, VM, calls, S, chat, inspect: (code) => runInContext(code, ctx) };
 }
+
+test('reload restores the pending team in the same empty welcome thread without a write or a send', async () => {
+  const storage = new Map();
+  const first = setup({ storage });
+  await first.A.qsEnter({ cats, from: 'guide' });
+  first.inspect("INPUTS.qsPromptInput({ target: { value: 'private unsent draft' } })");
+  const reloaded = setup({ storage });
+  reloaded.chat.cats[0].mentionPatterns = ['@current'];
+  const view = reloaded.VM.quickStartShowcase();
+  assert.deepEqual(
+    Array.from(view.cats, (cat) => cat.name),
+    cats.map((cat) => cat.name),
+  );
+  assert.equal(view.workspaceConnected, true);
+  assert.equal(reloaded.S.quickStartShowcase.output, first.S.quickStartShowcase.output);
+  assert.deepEqual(reloaded.calls, []);
+  assert.doesNotMatch([...storage.values()].join(''), /private unsent draft|isolated/);
+  assert.equal(await reloaded.A.qsStartCollab(), true);
+  assert.equal(reloaded.calls.find(([name]) => name === 'compose')[1].v.split('\n')[0], '@current');
+  assert.equal(reloaded.calls.filter(([name]) => name === 'qsSend').length, 1);
+  assert.equal(
+    reloaded.calls.some(([name]) => name === 'qsCreateThread'),
+    false,
+  );
+  assert.equal(setup({ storage }).VM.chatWelcome().showQuickStart, false);
+});
+
+test('the pending welcome cannot follow a different owner, thread, roster, populated chat or explicit skip', async () => {
+  const storage = new Map();
+  await setup({ storage }).A.qsEnter({ cats, from: 'guide' });
+  assert.equal(setup({ storage, owner: 'another' }).VM.chatWelcome().showQuickStart, false);
+  const different = setup({ storage });
+  different.S.thread = different.chat.threadId = 'other';
+  assert.equal(different.VM.chatWelcome().showQuickStart, false);
+  const removed = setup({ storage });
+  removed.chat.cats.pop();
+  assert.equal(removed.VM.chatWelcome().showQuickStart, false);
+  const changed = setup({ storage });
+  changed.chat.threads[0].preferredCats[0] = 'other';
+  assert.equal(changed.VM.chatWelcome().showQuickStart, false);
+  const busy = setup({ storage });
+  busy.chat.messages.push({ id: 'first' });
+  assert.equal(busy.VM.chatWelcome().showQuickStart, false);
+  const restored = setup({ storage });
+  assert.equal(restored.VM.chatWelcome().showQuickStart, true);
+  restored.A.qsSkip();
+  assert.equal(setup({ storage }).VM.chatWelcome().showQuickStart, false);
+});
+
+test('denied tab storage cannot prevent team entry or a deliberate send', async () => {
+  const { A, VM } = setup({ storage: null });
+  assert.equal(await A.qsEnter({ cats, from: 'guide' }), true);
+  assert.equal(VM.chatWelcome().showQuickStart, true);
+  assert.equal(await A.qsStartCollab(), true);
+});
 
 test('launches from the default workspace with a two-member relay and a single initial target', async () => {
   const h = setup();
@@ -89,13 +159,20 @@ test('checks only its own workspace output after a team response and opens the v
   const { A, calls, inspect } = setup();
   await A.qsEnter({ cats, from: 'guide' });
   await A.qsStartCollab();
+  // Delivery starts with an immediate check before the maker has produced the file.
+  assert.equal(calls.filter(([name]) => name === 'qsFileSource').length, 1);
   await inspect('syncQuickStartPreview([{ id: "other", type: "assistant", catId: "third" }])');
-  assert.equal(calls.filter(([name]) => name === 'qsFileSource').length, 0);
+  assert.equal(calls.filter(([name]) => name === 'qsFileSource').length, 1);
+  assert.equal(
+    calls.some(([name]) => name === 'preview'),
+    false,
+  );
   await inspect('syncQuickStartPreview([{ id: "result", type: "assistant", catId: "maker" }])');
   await inspect('syncQuickStartPreview([{ id: "later", type: "assistant", catId: "maker" }])');
   const source = calls.filter(([name]) => name === 'qsFileSource');
   const preview = calls.filter(([name]) => name === 'preview');
-  assert.equal(source.length, 1);
+  assert.equal(source.length, 2);
+  assert.deepEqual(source[0], source[1]);
   assert.equal(source[0][1].project, 'G:/isolated');
   assert.equal(preview.length, 1);
   assert.equal(preview[0][1].w, 'durable');
