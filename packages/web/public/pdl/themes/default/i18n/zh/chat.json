@@ -1262,8 +1262,7 @@
       "meta": "{0} · {1} 做的 · 第 {2} 版 · {3}{4}",
       "rendered": "渲染",
       "source": "源码",
-      "note": "图片预览（示意）",
-      "previewExample": "页面预览（示意）"
+      "note": "图片预览（示意）"
     },
     "widgetGone": "这个小组件已经读不到了",
     "widgetFailed": "小组件没读出来",

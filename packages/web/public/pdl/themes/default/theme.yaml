@@ -20009,23 +20009,6 @@ pdl:
               when:
                 - $.media
                 - "!$.review"
-            - type: frame
-              icon: globe
-              title: $.title
-              note: t:work.view.previewExample
-              when:
-                of: $.kind
-                map:
-                  html: false
-                  text: false
-                  image: false
-                  video: false
-                  audio: false
-                  pr: false
-                  bin: false
-                  nosrc: false
-                  widget: false
-                  _: true
             - type: view
               id: media.review
               when: $.review

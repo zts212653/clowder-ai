@@ -2235,6 +2235,21 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('shows the actual text work without an extra sample preview', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      for (const kind of ['markdown', 'text', 'jsx']) {
+        host.innerHTML = w.eval(
+          `pdlViewOf('work.body', { kind:'${kind}', title:'example', text:{ mode:'src', md:'Actual content' }, htmlPreview:null })`,
+        );
+        expect(host.textContent).toContain('Actual content');
+        expect(host.textContent).not.toContain('页面预览（示意）');
+      }
+    } finally {
+      dom.window.close();
+    }
+  });
   it('isolates standalone document URLs from the host and omits the referrer', async () => {
     const { dom, w } = await boot();
     try {
