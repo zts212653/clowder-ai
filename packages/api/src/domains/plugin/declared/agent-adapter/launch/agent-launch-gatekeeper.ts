@@ -388,6 +388,7 @@ export async function verifyPlanExecutable(
   selection: AgentAdapterLaunchPlan['executable'],
   packageRoot?: string,
   selectedPath?: string,
+  purpose: 'process' | 'nativeInput' = 'process',
 ) {
   if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
     refuse('Agent discovery command is outside its admitted executable path');
@@ -395,22 +396,23 @@ export async function verifyPlanExecutable(
   // whole PATH and physical package tree for each of them costs more than the probe itself, so a
   // just-verified identity is reused briefly. A cache hit still re-stats every admitted path so
   // the caller's fingerprint sees a replacement instead of a stale stamp.
-  const cacheKey = JSON.stringify([selection, packageRoot, selectedPath]);
+  const cacheKey = JSON.stringify([selection, packageRoot, selectedPath, purpose]);
   const cached = verifiedExecutables.get(cacheKey);
   if (cached && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
     const refreshed = await refreshVerifiedExecutable(cached.value);
     if (refreshed !== undefined) return refreshed;
     verifiedExecutables.delete(cacheKey);
   }
-  const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath);
+  const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath, purpose);
   verifiedExecutables.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
 async function verifyPlanExecutableUncached(
   selection: AgentAdapterLaunchPlan['executable'],
-  packageRoot?: string,
-  selectedPath?: string,
+  packageRoot: string | undefined,
+  selectedPath: string | undefined,
+  purpose: 'process' | 'nativeInput',
 ): Promise<PlanExecutableVerification | undefined> {
   const candidate = selectedPath ?? (await resolvePlanCandidate(selection, packageRoot));
   if (!candidate) return;
@@ -424,6 +426,17 @@ async function verifyPlanExecutableUncached(
   const windows = process.platform === 'win32';
   const shimPath =
     windows && selection.source === 'path' && /\.(?:cmd|bat|ps1)$/i.test(declared.path) ? parseShimFile(declared.path) : null;
+  // A version-selecting batch launcher cannot always be reduced to a static target.
+  // Preserve its pinned file identity as package helper input only. The Host still launches an executable.
+  if (
+    purpose === 'nativeInput' &&
+    windows &&
+    selection.source === 'path' &&
+    !shimPath &&
+    /\.(cmd|bat)$/i.test(declared.path)
+  ) {
+    return { declared, executable: declared };
+  }
   const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;
@@ -496,7 +509,7 @@ export async function captureAgentLaunchInput(
           script: undefined,
         }
       : nativeInput.command
-        ? await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand)
+        ? await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand, 'nativeInput')
         : undefined;
   if ((nativeInput?.registeredAcp || nativeInput?.command) && !helperCommand)
     refuse('Agent helper native executable is unavailable');

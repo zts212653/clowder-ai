@@ -513,9 +513,20 @@ test('Windows adapter discovery resolves static npm and batch targets without ru
     assert.equal(selected?.executable.path, await realpath(process.execPath));
     if (command === 'fixture-pair') assert.match(selected.declared.path, /\.cmd$/i);
   }
+  // The installer selects its active entry at run time. Only a package helper may receive the file as data.
+  const batch = join(bin, 'fixture-versioned.cmd');
+  await writeFile(batch, '@set /p "ENTRY="<"%~dp0active.txt"\r\n@node "%~dp0%ENTRY%" %*\r\n');
+  const target = { source: 'path' as const, command: 'fixture-versioned' };
+  await assert.rejects(verifyPlanExecutable(target), /direct executable/);
+  const helper = await verifyPlanExecutable(target, undefined, undefined, 'nativeInput');
+  assert.equal(helper?.declared.path, batch);
+  assert.equal(helper?.executable.path, batch);
+  assert.equal(helper?.script, undefined);
+  await assert.rejects(verifyPlanExecutable(target), /direct executable/);
   const unknown = join(bin, 'other.ps1');
   await writeFile(unknown, 'Write-Output "not a launcher"');
   await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown));
+  await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown, 'nativeInput'));
 });
 
 test('external PATH executables pin through an administrator symlink while package scripts stay symlink-strict', async (t) => {

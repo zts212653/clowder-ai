@@ -27,7 +27,7 @@ export async function declaredDiscoveryProcess(input: {
   if (input.action === 'detect') {
     const launch = await resolveDeclaredReadonlyLaunch(plan, input.model, input.packageRoot).catch(() => null);
     input.signal.throwIfAborted();
-    if (launch === null) return { status: 'unavailable' };
+    if (launch === null) return { status: 'unavailable', reason: 'native_executable_unavailable' };
     if (!launch) return { status: 'not-installed' };
     resolvedLaunch = launch;
   }
