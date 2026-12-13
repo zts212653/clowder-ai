@@ -37,8 +37,16 @@
   Allow a diagnostic build from a dirty checkout. The generated manifest keeps
   the dirty-input evidence, but this mode must not be used for a release EXE.
 
+.PARAMETER FeedbackVariant
+  Bundled feedback package to ship: public (the default) or intern. The value is
+  normalized to lowercase and exported as CLOWDER_FEEDBACK_VARIANT for the
+  API/Web build and frozen deployment, then restored before packaging.
+
 .EXAMPLE
   .\desktop\scripts\build-desktop.ps1
+
+.EXAMPLE
+  .\desktop\scripts\build-desktop.ps1 -FeedbackVariant intern
 #>
 
 param(
@@ -48,10 +56,14 @@ param(
     [switch]$SkipInstaller,
     [switch]$SkipPortableZip,
     [switch]$NoManifest,
-    [switch]$AllowDirtyInputs
+    [switch]$AllowDirtyInputs,
+    [ValidateSet('public', 'intern')]
+    [string]$FeedbackVariant = 'public'
 )
 
 $ErrorActionPreference = "Stop"
+
+$FeedbackVariant = $FeedbackVariant.ToLowerInvariant()
 
 function Write-Step  { param([string]$msg) Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-Ok    { param([string]$msg) Write-Host "  [OK] $msg" -ForegroundColor Green }
@@ -147,6 +159,12 @@ function Assert-ApiDesktopBundle {
 
 # Step 1: Build web app
 Write-Step "Step 1/9 - Build web application"
+# The selected feedback package must drive the API build that bakes the dist
+# selection and the frozen deployment that reuses it. Restore the caller's
+# environment before any packaging step can observe a different mode.
+$previousFeedbackVariant = $env:CLOWDER_FEEDBACK_VARIANT
+try {
+    $env:CLOWDER_FEEDBACK_VARIANT = $FeedbackVariant
 if (-not $SkipWebBuild) {
     Push-Location $ProjectRoot
     $buildRevision = (git rev-parse HEAD).Trim()
@@ -183,6 +201,17 @@ if (-not $SkipWebBuild) {
 } else {
     Write-Ok "Skipped (existing artifacts)"
 }
+# The compiled dist receipt must agree with the selected source archives. This
+# also rejects a stale -SkipWebBuild reuse that was built for another variant.
+$bundledSelectionTool = Join-Path $ProjectRoot 'packages/api/scripts/copy-bundled-plugin-packages.mjs'
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'packages/api/dist/domains/plugin/bundled-plugin-definitions.js'))) {
+    throw "API dist is missing. Build without -SkipWebBuild so -FeedbackVariant '$FeedbackVariant' is baked into the deployment."
+}
+& node $bundledSelectionTool --check
+if ($LASTEXITCODE -ne 0) {
+    throw "Bundled plugin selection does not match -FeedbackVariant '$FeedbackVariant'. Rebuild API and Web together for this variant."
+}
+Write-Ok "Bundled plugin selection matches -FeedbackVariant '$FeedbackVariant'"
 Assert-WebBuildIdentity (Join-Path $ProjectRoot 'packages/web')
 
 # Step 2: ordinary frozen install, then materialize portable runtime trees.
@@ -219,6 +248,23 @@ if (-not $SkipBundleDeps) {
 } else { Write-Ok "Skipped (-SkipBundleDeps)" }
 Assert-WebBuildIdentity (Join-Path $deployRoot 'web')
 Assert-ApiDesktopBundle (Join-Path $deployRoot 'api')
+# Verify the materialized deployment itself: exactly 8 Agent + 7 Feature
+# packages, exactly one feedback archive for this variant, no RSI, no stale
+# source archive, and exact archive bytes/SRI. Runs for fresh and -SkipBundleDeps
+# reuse so a reused deployment cannot bypass the selection gate.
+$feedbackVerifier = Join-Path $ProjectRoot 'desktop/scripts/verify-bundled-feedback.mjs'
+& node $feedbackVerifier (Join-Path $deployRoot 'api') $FeedbackVariant
+if ($LASTEXITCODE -ne 0) {
+    throw "Deployed bundled feedback does not match -FeedbackVariant '$FeedbackVariant'; no installer may be compiled."
+}
+Write-Ok "Deployed feedback selection verified (${FeedbackVariant}: 8 Agent + 7 Feature, one feedback)"
+} finally {
+    if ($null -eq $previousFeedbackVariant) {
+        Remove-Item Env:CLOWDER_FEEDBACK_VARIANT -ErrorAction SilentlyContinue
+    } else {
+        $env:CLOWDER_FEEDBACK_VARIANT = $previousFeedbackVariant
+    }
+}
 
 # Step 3: Bundle Redis portable + Node.js runtime
 Write-Step "Step 3/9 - Bundle Redis portable + Node.js"
@@ -850,7 +896,6 @@ if (-not $NoManifest) {
         } else {
             (Get-Content (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') -Raw | ConvertFrom-Json).version
         }
-
         # Artifact identities stamped by the paired API/Web build.
         $buildIdentity = [ordered]@{}
         foreach ($stamp in @(
@@ -932,6 +977,7 @@ if (-not $NoManifest) {
             sourceBranch  = (git -C $ProjectRoot rev-parse --abbrev-ref HEAD).Trim()
             generatedAt   = [DateTime]::UtcNow.ToString('o')
             version       = $manifestVersion
+            feedbackVariant = $FeedbackVariant
             diagnosticOnly = [bool]$AllowDirtyInputs
             skippedElectronBuild = [bool]$SkipElectronBuild
             installer     = $setupRecord

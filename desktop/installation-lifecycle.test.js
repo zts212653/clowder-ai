@@ -163,10 +163,36 @@ test('post-install launch runs as the original user after an elevated installati
   assert.match(launch[0], /Flags: postinstall nowait skipifsilent runasoriginaluser/);
 });
 
-test('installer uses the Windows Program Files default and does not bake a truncated path', () => {
+test('installer prefers a fixed local D: drive for new installs and falls back to Program Files', () => {
   const installer = fs.readFileSync(path.join(__dirname, 'installer/cat-cafe.iss'), 'utf8');
-  assert.match(installer, /DefaultDirName=\{autopf\}\\ClowderAI/);
-  assert.doesNotMatch(installer, /DefaultDirName=.*C:\\Program(?:\\|$)/i);
+  assert.match(installer, /^DefaultDirName=\{code:GetDefaultInstallDir\}$/m);
+  assert.match(installer, /external 'GetDriveTypeW@kernel32\.dll stdcall setuponly'/);
+  assert.match(installer, /\bDRIVE_FIXED\s*=\s*3;/);
+  const policy = installer.split('function GetDefaultInstallDir(')[1].split('end;')[0];
+  assert.match(
+    policy,
+    /if \(GetDriveTypeW\('D:\\'\) = DRIVE_FIXED\) and DirExists\('D:\\'\) then\s+Result := 'D:\\ClowderAI'/,
+  );
+  assert.match(policy, /else\s+Result := ExpandConstant\('\{autopf\}\\ClowderAI'\);/);
+});
+
+test('installer upgrades an existing installation in place and explains the retained data directory', () => {
+  const installer = fs.readFileSync(path.join(__dirname, 'installer/cat-cafe.iss'), 'utf8');
+  const installDirectory = fs.readFileSync(path.join(__dirname, 'installer/install-directory.iss'), 'utf8');
+  const setup = installer.split('[Setup]')[1].split(/\r?\n\[/)[0];
+  assert.match(installer, /^#include "install-directory\.iss"$/m);
+  assert.match(setup, /^\s*UsePreviousAppDir\s*=\s*yes\s*$/im);
+  assert.match(setup, /^\s*DisableDirPage\s*=\s*no\s*$/im);
+  assert.match(installDirectory, /ExistingInstallDir\s*:=\s*WizardForm\.PrevAppDir/);
+  assert.match(installDirectory, /DirExists\s*\(\s*ExistingInstallDir\s*\)/);
+  assert.match(installDirectory, /WizardForm\.DirEdit\.Text\s*:=\s*ExistingInstallDir/);
+  assert.match(
+    installDirectory,
+    /\(PageID\s*=\s*wpSelectDir\)\s*and\s*\(ExistingInstallDir\s*<>\s*''\)/,
+    'the directory page may be skipped only for an existing installation',
+  );
+  assert.match(installDirectory, /CustomMessage\('SetupExistingInstallation'\)/);
+  assert.match(installDirectory, /Pos\(Explanation,\s*WizardForm\.ReadyMemo\.Text\)\s*=\s*0/);
 });
 
 test('isolated install records host client homes without copying credentials', () => {

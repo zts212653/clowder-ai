@@ -37,7 +37,10 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-DefaultDirName={autopf}\ClowderAI
+DefaultDirName={code:GetDefaultInstallDir}
+; Keep an existing installation directory on upgrade (also the Inno default,
+; stated explicitly so the in-place upgrade contract is part of this script).
+UsePreviousAppDir=yes
 DisableDirPage=no
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
@@ -291,6 +294,21 @@ Type: filesandordirs; Name: "{app}\scripts\node_modules"
 ; PrepareToInstall kills ONLY processes whose executable path is under {app} —
 ; no risk of killing the user's own node/redis instances running elsewhere.
 [Code]
+// Only ready, local fixed drives are eligible on a fresh install.
+const
+  DRIVE_FIXED = 3; // GetDriveTypeW: local fixed disk
+
+function GetDriveTypeW(lpRootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall setuponly';
+
+function GetDefaultInstallDir(Param: String): String;
+begin
+  if (GetDriveTypeW('D:\') = DRIVE_FIXED) and DirExists('D:\') then
+    Result := 'D:\ClowderAI'
+  else
+    Result := ExpandConstant('{autopf}\ClowderAI');
+end;
+
 #include "install-directory.iss"
 #include "runtime-failure.iss"
 procedure ExtractionOutput(const S: String; const Error, FirstLine: Boolean);
