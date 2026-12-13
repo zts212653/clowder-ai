@@ -8,6 +8,29 @@ import { SqliteHostBrokerStore, SqlitePluginInventoryStore } from '../dist/domai
 
 import { candidate, digest, fixture, manifest } from './helpers/plugin-state-worker-fixture.js';
 
+test(
+  'Windows idle inventory workers exit normally before reopening the same database',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const { PluginStateClient } = await import('../dist/domains/plugin/state-worker/client.js');
+    const f = await fixture(t);
+    for (let i = 0; i < 2; i++) {
+      const client = new PluginStateClient();
+      const store = new SqlitePluginInventoryStore(f.file, { client });
+      assert.equal((await store.snapshot()).instances.length, 0);
+      let exitCode;
+      client.worker.once('exit', (code) => {
+        exitCode = code;
+      });
+      await Promise.all([store.close(), client.close()]);
+      assert.equal(exitCode, 0);
+      assert.equal(client.running, false);
+    }
+  },
+);
+
 test('current authority reflects revocation without scanning broker call history', async (t) => {
   const f = await fixture(t);
   const inventory = f.open();
