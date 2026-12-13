@@ -144,6 +144,9 @@ export interface MessageMetadata {
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
   model: string;
+  /** Public client and carrier selected by the Host for this turn, independent of usage or model attestation. */
+  clientId?: string;
+  carrier?: string;
   /** Host-observed carrier for the invocation that reported usage. */
   usageCarrier?: string;
   sessionId?: string;

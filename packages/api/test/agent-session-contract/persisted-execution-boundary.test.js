@@ -126,6 +126,7 @@ function fixture(t) {
     store,
     calls,
     deps,
+    service,
     invoke,
     reload,
     legacySession,
@@ -154,6 +155,32 @@ function assertKeptSession(f, original, messages, nativeId) {
     'no seal is announced',
   );
 }
+
+test('a completed turn reports its own client and carrier without publishing private execution data', async (t) => {
+  const f = fixture(t);
+  f.recordedSession('native-1');
+  f.reload({ clientId: 'openai' });
+  f.service.freshnessCarrierCapability = () => ({ provider: 'openai', carrier: 'app_server' });
+  f.service.invoke = async function* () {
+    yield {
+      type: 'done',
+      catId: f.catId,
+      timestamp: Date.now(),
+      metadata: { provider: 'adapter', model: 'observed', clientId: 'wrong', carrier: 'wrong' },
+    };
+  };
+  const messages = await f.invoke();
+  const { metadata } = messages.find((msg) => msg.type === 'done');
+  assert.equal(metadata.clientId, 'openai');
+  assert.equal(metadata.carrier, 'app_server');
+  assert.equal(metadata.model, 'observed');
+  assert.equal(metadata.provider, 'adapter');
+  assert.equal(metadata.usageCarrier, undefined);
+  assert.equal(metadata.servedModel, undefined);
+  for (const key of Object.keys(STALE_BOUNDARY).filter((key) => !['clientId', 'carrier'].includes(key))) {
+    assert.equal(Object.hasOwn(metadata, key), false, key);
+  }
+});
 
 test('a stable Host environment resumes the same logical and native session', async (t) => {
   const f = fixture(t);
