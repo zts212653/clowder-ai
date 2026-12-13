@@ -1141,6 +1141,7 @@
   },
   "inboxRefresh": {
     "reviewMemory": "Review memory change",
+    "approveMemory": "Approve and save",
     "cardUnavailable": "The original memory change could not be verified. Refresh the inbox and try again.",
     "retained": "Refresh unconfirmed; retained content is display-only"
   },

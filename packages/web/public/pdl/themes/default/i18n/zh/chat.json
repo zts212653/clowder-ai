@@ -1594,6 +1594,7 @@
   },
   "inboxRefresh": {
     "reviewMemory": "查看并决定记忆变更",
+    "approveMemory": "批准并写入",
     "cardUnavailable": "暂时无法核对这条记忆的原始变更，请刷新待办后再试。",
     "retained": "刷新尚未确认，保留内容仅供查看"
   },

@@ -4463,6 +4463,9 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.document.body.textContent).toContain('After: tea');
       expect(w.document.body.textContent).toContain('taste');
       expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      expect(w.document.querySelector('[data-act="cafeIbVerdict"][data-res="accept"]')?.textContent).toContain(
+        '批准并写入',
+      );
       await w.eval('dialogSubmit()');
       expect(action).not.toHaveBeenCalled();
       await w.eval("A.cafeIbVerdict({res:'reject'})");

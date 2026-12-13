@@ -380,7 +380,7 @@ function bindInbox() {
       acts: [
         ['cancel', 'dialog'],
         [tc('common.reject'), { act: 'cafeIbVerdict', data: ' data-res="reject"' }],
-        [tc('common.approve'), { act: 'cafeIbVerdict', primary: true, data: ' data-res="accept"' }],
+        [tc('inboxRefresh.approveMemory'), { act: 'cafeIbVerdict', primary: true, data: ' data-res="accept"' }],
       ],
       reviewDecision: async function (res) {
         requireCurrent();
@@ -544,7 +544,9 @@ function bindInbox() {
                   vAp: 'approvals',
                 },
                 act: review ? 'cafeIbReview' : ref ? 'msgJump' : '',
-                args: review ? { id: r.decisionRef, t: ref?.threadId, mid: ref?.messageId } : ref ? { t: ref.threadId, mid: ref.messageId } : {},
+                args: review
+                  ? { id: r.decisionRef, t: ref?.threadId, mid: ref?.messageId, block: r.originalApprovalCard?.block?.id }
+                  : ref ? { t: ref.threadId, mid: ref.messageId } : {},
               };
             })
         : [],

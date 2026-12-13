@@ -9188,6 +9188,11 @@ pdl:
               of: "@card.okLabel"
               map:
                 "": t:common.approve
+                approve:
+                  of: "@card.titleType"
+                  map:
+                    profile: t:inboxRefresh.approveMemory
+                    _: t:common.approve
                 _: "@card.okLabel"
             act: cardDecide
             args:
