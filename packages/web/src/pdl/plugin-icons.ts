@@ -7,6 +7,8 @@ import { request } from './owner-api';
  */
 const MAX_ICON_BATCH = 32;
 const DATA_ICON_SRC = /^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Host's per-package artwork route; uninstalled candidates cannot be read from the batch. */
+const HOST_ICON_SRC = /^\/api\/plugin-manager\/plugins\/[^/?#]+\/icon$/;
 
 interface IconOwner {
   pluginId: string;
@@ -37,6 +39,11 @@ function isInlineIcon(src: unknown): src is string {
   return typeof src === 'string' && DATA_ICON_SRC.test(src);
 }
 
+function isHostIconSrc(icon: IconOwner['icon']): boolean {
+  const src = typeof icon === 'string' ? icon : icon?.src;
+  return typeof src === 'string' && HOST_ICON_SRC.test(src);
+}
+
 function isPlaceholder(plugin: IconOwner): boolean {
   return (
     plugin.artifact === 'installed' &&
@@ -53,13 +60,19 @@ function needsIcon(plugin: IconOwner): boolean {
 
 /**
  * Keep the list usable while artwork is still being read: an installed object icon becomes the
- * built-in plugin placeholder until its data URL is known. String icons, custom artwork and every
- * uninstalled row keep their existing value (and their existing per-icon behavior).
+ * built-in plugin placeholder until its data URL is known. Uninstalled rows cannot use the installed
+ * batch, so artwork still pointing at the Host's per-package `/icon` route becomes the same
+ * placeholder instead of triggering a browser request per row. Custom artwork, data URLs, string
+ * icons and every other uninstalled value keep their existing behavior.
  */
 export function withInstalledPluginIcons<T extends IconOwner>(plugins: T[]): T[] {
   let changed = false;
   const next = plugins.map((plugin) => {
-    if (plugin.artifact !== 'installed') return plugin;
+    if (plugin.artifact !== 'installed') {
+      if (!isHostIconSrc(plugin.icon)) return plugin;
+      changed = true;
+      return { ...plugin, icon: 'puzzle' };
+    }
     const key = iconKey(plugin.pluginId, plugin.packageDigest);
     if (plugin.icon && typeof plugin.icon === 'object' && !isInlineIcon(plugin.icon.src)) {
       placeholderTypes.set(key, plugin.icon.type);

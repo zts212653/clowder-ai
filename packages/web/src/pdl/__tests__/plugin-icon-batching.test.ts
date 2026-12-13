@@ -145,11 +145,16 @@ it('replaces artwork after an upgrade and ignores a late response for the previo
   expect(calls.filter((path) => path.startsWith(iconsPath))).toHaveLength(2);
 });
 
-it('leaves string, custom and uninstalled icons on their existing path', async () => {
+it('keeps custom, inline and named icons while replacing uninstalled Host artwork', async () => {
   const custom = { ...installed('fixture.batch.custom', 'digest-custom'), icon: 'puzzle' };
   const inline = {
     ...installed('fixture.batch.inline', 'digest-inline'),
     icon: { type: 'png', src: inlineIcon('inline') },
+  };
+  const asset = {
+    pluginId: 'fixture.batch.asset',
+    artifact: 'absent',
+    icon: { type: 'svg', src: '/images/plugin-fixtures/asset.svg' },
   };
   const absent = {
     pluginId: 'fixture.batch.absent',
@@ -159,7 +164,7 @@ it('leaves string, custom and uninstalled icons on their existing path', async (
   const calls: string[] = [];
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     calls.push(String(path));
-    if (path === listPath) return Response.json({ plugins: [custom, inline, absent] });
+    if (path === listPath) return Response.json({ plugins: [custom, inline, asset, absent] });
     throw new Error('Unexpected request ' + String(path));
   });
   const { result } = renderHook(useSettingsBindings);
@@ -167,9 +172,80 @@ it('leaves string, custom and uninstalled icons on their existing path', async (
   expect(result.current.data.plugins?.plugins.map(({ icon }) => icon)).toEqual([
     'puzzle',
     { type: 'png', src: inlineIcon('inline') },
-    absent.icon,
+    asset.icon,
+    'puzzle',
   ]);
   expect(calls).toEqual([listPath]);
+});
+
+it('gives every uninstalled candidate the placeholder without one icon request per row', async () => {
+  const states = ['absent', 'staged', 'verified', 'quarantined'] as const;
+  const candidates = Array.from({ length: 52 }, (_, index) => ({
+    pluginId: 'fixture.candidate.' + index,
+    displayName: 'Candidate ' + index,
+    artifact: states[index % states.length],
+    packageDigest: 'digest-candidate-' + index,
+    icon: {
+      type: index % 2 ? ('png' as const) : ('svg' as const),
+      src: `/api/plugin-manager/plugins/fixture.candidate.${index}/icon`,
+    },
+  }));
+  const named = { ...candidates[0], pluginId: 'fixture.candidate.named', icon: 'github' };
+  const custom = { ...candidates[1], pluginId: 'fixture.candidate.custom', icon: '/images/custom.svg' };
+  const inline = {
+    ...candidates[2],
+    pluginId: 'fixture.candidate.inline',
+    icon: { type: 'svg' as const, src: inlineIcon('candidate') },
+  };
+  const unnamed = { ...candidates[3], pluginId: 'fixture.candidate.unnamed', icon: undefined };
+  const calls: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    calls.push(String(path));
+    if (path === listPath) return Response.json({ plugins: [...candidates, named, custom, inline, unnamed] });
+    throw new Error('Unexpected request ' + String(path));
+  });
+  const { result } = renderHook(useSettingsBindings);
+  await act(() => readInventory(result));
+  const plugins = result.current.data.plugins?.plugins ?? [];
+  expect(plugins).toHaveLength(56);
+  expect(plugins.slice(0, 52).map(({ icon }) => icon)).toEqual(Array(52).fill('puzzle'));
+  expect(plugins.slice(52).map(({ icon }) => icon)).toEqual(['github', '/images/custom.svg', inline.icon, undefined]);
+  expect(calls).toEqual([listPath]);
+  expect(calls.filter((path) => path.endsWith('/icon'))).toHaveLength(0);
+  expect(calls.filter((path) => path.startsWith(iconsPath))).toHaveLength(0);
+});
+
+it('still batches an installed row mixed with many uninstalled candidates', async () => {
+  const plugin = installed('fixture.batch.mixed', 'digest-mixed');
+  const candidates = Array.from({ length: 51 }, (_, index) => ({
+    pluginId: 'fixture.mixed.' + index,
+    artifact: 'absent',
+    icon: { type: 'svg', src: `/api/plugin-manager/plugins/fixture.mixed.${index}/icon` },
+  }));
+  const iconRead = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    calls.push(String(path));
+    if (path === listPath) return Response.json({ plugins: [plugin, ...candidates] });
+    if (String(path).startsWith(iconsPath)) return iconRead.promise;
+    throw new Error('Unexpected request ' + String(path));
+  });
+  const { result } = renderHook(useSettingsBindings);
+  await act(() => readInventory(result));
+  expect(result.current.data.plugins?.plugins.slice(0, 1)[0].icon).toBe('puzzle');
+  expect(result.current.data.plugins?.plugins.slice(1).map(({ icon }) => icon)).toEqual(Array(51).fill('puzzle'));
+  expect(calls).toEqual([listPath, iconsPath + 'ids=' + plugin.pluginId]);
+  iconRead.resolve(
+    Response.json({
+      icons: [{ pluginId: plugin.pluginId, packageDigest: plugin.packageDigest, src: inlineIcon('mixed') }],
+    }),
+  );
+  await waitFor(() =>
+    expect(result.current.data.plugins?.plugins[0].icon).toEqual({ type: 'svg', src: inlineIcon('mixed') }),
+  );
+  expect(result.current.data.plugins?.plugins.slice(1).map(({ icon }) => icon)).toEqual(Array(51).fill('puzzle'));
+  expect(calls.filter((path) => path.endsWith('/icon'))).toHaveLength(0);
+  expect(calls.filter((path) => path.startsWith(iconsPath))).toHaveLength(1);
 });
 
 it('settles installed detail artwork without delaying the detail read', async () => {
