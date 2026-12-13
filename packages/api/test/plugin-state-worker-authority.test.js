@@ -41,7 +41,7 @@ test('current authority reflects revocation without scanning broker call history
     await tx.instances.put({ ...i, activationState: 'enabled', configReadiness: 'ready' });
   });
   const brokerStore = new SqliteHostBrokerStore(join(f.directory, 'broker.json'));
-  t.after(() => brokerStore.close());
+  f.onClose(() => brokerStore.close());
   const broker = new HostBrokerControlPlane({ inventory, store: brokerStore });
   brokerStore.snapshot = () => {
     throw new Error('Authority must not export call history');
@@ -66,7 +66,7 @@ test('SQLite broker settles once, restores current state after restart, and does
   const inventory = f.open();
   const path = join(f.directory, 'broker.json');
   let store = new SqliteHostBrokerStore(path);
-  t.after(() => store.close());
+  f.onClose(() => store.close());
   let effects = 0;
   let settled = null;
   const handler = {
@@ -136,10 +136,10 @@ test('unversioned custom rules stay fresh and actual manifest bytes invalidate r
         allowed ? DEFAULT_PLUGIN_CONTRACT_RUNTIME.validateManifest(value) : { valid: false, errors: [] },
     },
   });
-  t.after(() => store.close());
+  f.onClose(() => store.close());
   await new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_worker' }).installPackage(candidate);
   const brokerStore = new SqliteHostBrokerStore(join(f.directory, 'broker.json'));
-  t.after(() => brokerStore.close());
+  f.onClose(() => brokerStore.close());
   const broker = new HostBrokerControlPlane({ inventory: store, store: brokerStore });
   await store.transaction(async (tx) => {
     const i = await tx.instances.get('pi_worker');
@@ -164,7 +164,7 @@ test('SQLite feature effects keep revocation ordered while ordinary committed re
   await writeFile(f.file, JSON.stringify(await (await readyInventory()).snapshot()));
   const inventory = f.open();
   const store = new SqliteHostBrokerStore(join(f.directory, 'broker.json'));
-  t.after(() => store.close());
+  f.onClose(() => store.close());
   const broker = new HostBrokerControlPlane({ inventory, store, now: () => 5000 });
   const connection = await broker.openBuiltinConnection(INSTANCE_ID);
   const binding = await connection.hello(candidateHello());
@@ -267,7 +267,7 @@ test('static feature lifecycle never requests a complete feature history ledger'
   const client = new PluginStateClient();
   const inventory = new SqlitePluginInventoryStore(f.file, { client });
   const store = new SqliteHostBrokerStore(join(f.directory, 'broker.json'), client);
-  t.after(() => client.close());
+  f.onClose(() => client.close());
   let historyReads = 0;
   let historyRewrites = 0;
   const request = client.request.bind(client);
