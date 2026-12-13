@@ -60,7 +60,7 @@ describe('chat Markdown defects (DEF-021)', () => {
     'rejected',
   ])('puts an accessible copy button on a code block and copies the raw code text (%s)', async (outcome) => {
     const write = Promise.withResolvers<void>();
-    const writeText = vi.fn((_text: string) => write.promise);
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => write.promise);
     ctx.navigator = { clipboard: { writeText } };
     const copy = vi.spyOn(ctx, 'copyText');
     const host = document.createElement('div');
