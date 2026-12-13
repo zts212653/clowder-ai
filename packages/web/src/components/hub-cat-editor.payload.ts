@@ -1,3 +1,4 @@
+import { genericAcpPatchDefaultsMcpOn } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { buildAgyProfilePatch, usesAgyAcp } from './hub-cat-editor.agy';
 import {
@@ -13,6 +14,7 @@ import {
   splitStrengthTags,
   usesCliCarrier,
 } from './hub-cat-editor.model';
+import { defaultMcpSupportForClient } from './hub-cat-editor.protocols';
 
 function trimText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -189,8 +191,11 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
       : cat?.accountRef
         ? { accountRef: null as null }
         : {};
-  // #712: always send the form's mcpSupport value so the user can toggle it explicitly
-  const mcpSupportPatch = { mcpSupport: form.mcpSupport };
+  // The API treats a supplied boolean as a decision, even when it matches
+  // the default. Only omit an untouched create default.
+  const useCreateDefault =
+    !cat && form.mcpSupportExplicit === false && form.mcpSupport === defaultMcpSupportForClient(form.clientId);
+  const mcpSupportPatch = useCreateDefault ? {} : { mcpSupport: form.mcpSupport };
   const cliCarrier = usesCliCarrier(form);
   const trimmedCliEffort = trimText(form.cliEffort);
   const cliFields: Record<string, unknown> = {};
@@ -273,7 +278,14 @@ function normalizeOptionalText(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export function buildCatPatchPayload(form: HubCatEditorFormState, cat: CatData, context: CatPayloadContext = {}) {
+// The API enables generic ACP on a client switch or a nonempty whitelist
+// when MCP is omitted. Check the outgoing patch, not the original binding.
+function acpDefaultsToOn(form: HubCatEditorFormState, payload: Record<string, unknown>): boolean {
+  const acp = payload.acp as CatData['acp'];
+  return form.clientId === 'acp' && genericAcpPatchDefaultsMcpOn(payload.clientId === 'acp', acp);
+}
+
+function buildBasePatchPayload(form: HubCatEditorFormState, cat: CatData, context: CatPayloadContext = {}) {
   const payload = buildCatPayload(form, cat, context) as Record<string, unknown>;
   if (form.accountBindingMode && form.accountBindingMode !== cat.accountBindingMode)
     payload.accountBindingMode = form.accountBindingMode;
@@ -300,8 +312,15 @@ export function buildCatPatchPayload(form: HubCatEditorFormState, cat: CatData, 
     delete payload.provider;
   }
 
-  // #712: skip mcpSupport when it hasn't changed
-  if (form.mcpSupport === (cat.mcpSupport ?? true)) {
+  // Do not resend an unchanged whitelist on a profile-only edit.
+  if (cat.clientId === 'acp' && cat.acp?.mcpWhitelist?.length && acpDefaultsToOn(form, payload)) {
+    if (JSON.stringify(payload.acp) === JSON.stringify(buildAcpTransportConfig(initialState(cat), cat))) {
+      delete payload.acp;
+    }
+  }
+  const acpDefault = acpDefaultsToOn(form, payload);
+  const unchanged = form.mcpSupport === (cat.mcpSupport ?? true);
+  if (acpDefault ? form.mcpSupport && form.mcpSupportExplicit !== true : unchanged) {
     delete payload.mcpSupport;
   }
 
@@ -323,8 +342,19 @@ export function buildCatPatchPayload(form: HubCatEditorFormState, cat: CatData, 
   return payload;
 }
 
+// Add provenance after diffing. Never send a flag without the corresponding
+// switch, and keep plain booleans for deliberate choices and older callers.
+function withMcpIntent(payload: Record<string, unknown>, form: HubCatEditorFormState) {
+  if (payload.mcpSupport !== undefined && form.mcpSupportExplicit === false) payload.mcpSupportExplicit = false;
+  return payload;
+}
+
+export function buildCatPatchPayload(form: HubCatEditorFormState, cat: CatData, context: CatPayloadContext = {}) {
+  return withMcpIntent(buildBasePatchPayload(form, cat, context), form);
+}
+
 export function buildMemberPatchPayload(form: HubCatEditorFormState, cat: CatData, context: CatPayloadContext = {}) {
-  const payload = buildCatPatchPayload(form, cat, context);
+  const payload = buildBasePatchPayload(form, cat, context);
   if (cat.visualAssets && cat.visualAssets.state !== 'unlinked') delete payload.avatar;
   // Compare form projections, not normalized persisted objects: a name-only save
   // must not round ACP TTLs, rewrite voice extensions or persist inferred defaults.
@@ -342,5 +372,11 @@ export function buildMemberPatchPayload(form: HubCatEditorFormState, cat: CatDat
       delete payload[key];
     }
   }
-  return payload;
+  // Diffing can remove an unchanged boolean. Keep it when recording a new
+  // decision or when omission would turn the displayed off back on.
+  const newlyConfirmed = form.mcpSupportExplicit === true && cat.mcpSupportExplicit !== true;
+  if (newlyConfirmed || (!form.mcpSupport && acpDefaultsToOn(form, payload))) {
+    payload.mcpSupport = form.mcpSupport;
+  }
+  return withMcpIntent(payload, form);
 }

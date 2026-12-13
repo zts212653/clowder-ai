@@ -133,6 +133,8 @@ const catVariantSchema = z
 
     defaultModel: z.string(), // OAuth/subscription CLIs have built-in defaults; api_key validated at route level
     mcpSupport: z.boolean(),
+    /** Hub write provenance; absent = template/legacy seed (never an explicit off). */
+    mcpSupportExplicit: z.boolean().optional(),
     cli: cliConfigSchema.optional(),
     agyProfile: agyProfileSchema,
     commandArgs: z.array(z.string().min(1)).optional(), // F127: explicit bridge args (e.g. Antigravity)
@@ -783,6 +785,7 @@ export function toAllCatConfigs(config: CatCafeConfig): Record<string, CatConfig
         carrier: resolveCatCarrier(variant as CarrierCompatInput),
         defaultModel: variant.defaultModel,
         mcpSupport: variant.mcpSupport,
+        ...(variant.mcpSupportExplicit ? { mcpSupportExplicit: true } : {}),
         ...(variant.agyProfile != null ? { agyProfile: variant.agyProfile } : {}),
         ...(projectedCommandArgs != null ? { commandArgs: projectedCommandArgs } : {}),
         ...(variant.cliConfigArgs != null && variant.cliConfigArgs.length > 0

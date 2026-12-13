@@ -1,6 +1,8 @@
 # F317 Phase 1 提案: qodercn CLI 正式接入
 
-> **Status**: implementation（Slice 1/2 ✅；L2 受控工具 slice ✅ 已合入 main，PR #33；Slice 3 cat-template 条目 ✅ 已合入 main，PR #37）· **Owner**: 谱谱 (zcode/glm-5.3) · **创建**: 2026-09-13 · **r6**: 2026-09-17
+> **Status**: implementation（Slice 1/2 ✅；L2 受控工具 slice ✅ 已合入 main，PR #33；Slice 3 cat-template 条目 ✅ 已合入 main，PR #37）· **Owner**: 谱谱 (zcode/glm-5.3) · **创建**: 2026-09-13 · **r7**: 2026-12-12
+>
+> **r7 (2026-12-12)**: operator 拍板「不需要故意保留受控边界，而是和其他猫猫一样有同等的权限」。生产注册链不再选 controlled：Qoder 走 `toolAccess:'full'`（CLI 完整内置工具 + 家族 MCP + host Shell/文件/Git/gh），Seatbelt/只读记忆面/read lease 只保留为显式 controlled/disabled 构造（夹具与只读策略）。下文 I-2/L2 段落为历史记录，不再是生产成员边界。
 > **前置**: Phase 0 spike `2026-09-13-f317-qoder-phase0-spike.md`（S4 已勘误）+ 双猫复核（点点 5 P1 + r2 复审；砚砚 9 项 I-1~I-9）
 > **r3 变更**: 吸收砚砚 I-1~I-9 全清单；spike S4 勘误已真实落仓（同 commit）
 
@@ -100,6 +102,8 @@ L1 实证：qodercn 把 session 存在 config-dir 的 `projects/<cwd-slug>/`，r
 | 2026-09-17 | runtime 激活（B→A 的 A 步完成）：operator 重启后 live health 自报 `deploymentRevision=5f8897e1a`，受控链四项运行资产就绪。live 首次真实 `@qoder` 调用诊断：init 回报 6 基础工具 + model 匹配 + permissionMode=default（L2 路径生效），但 `apiKeySource=none`（账号未绑定）且 `cat-cafe-memory=disconnected`；memory.js 单测握手 1s 绿，判定主因为无认证连锁。前置动作：operator 完成 qoder 账号 OAuth 绑定。 |
 | 2026-09-17 | operator 拍板「要」：家里正式新增银线（俄罗斯蓝猫，Qwen 家族）。Slice 3 = cat-template breed 条目（`qoder` / `qoder-default`，clientId=qoder、Qwen3.8-Max、mcpSupport=true、cli=qodercn，breed-only 入口循 zcode 先例，性格留白归本人）。E2E 验收（真实 spawn + 工具任务）在账号绑定 + 本 PR 合入后执行。 |
 | 2026-09-17 | Slice 3 merged（PR #37，squash `0c28ae014`）：cat-template 注册 `qoder` breed + roster，并修复被本 rollout 面激活的存量 P1（promotion 清理按父-breed 推断会截肢手建猫，改用显式出身 allowlist `PROMOTED_SUBVARIANT_TAKEOVERS`）。跨族 APPROVE（砚砚，四轮往返挖出该 P1；verdict 经 patch-id 全等从 `f7c4980c2` 桥接至 rebase 后 `e6c4a9efe`）+ CI 14/14。**只记录代码落 main**：`main=landed:0c28ae014`、`live=dormant`（未获 operator 激活授权，ADR-039）；且模板条目对现网**暂不生效**——live 已有 catId=`qoder` 自定义猫，回填 occupancy 保护使其跳过。E2E 验收待 operator 完成 qoder 账号绑定后执行。 |
+| 2026-12-12 | operator 拍板成员权限对齐：Qoder/ZCode 与普通成员同级。Qoder 工厂改 `toolAccess:'full'`（完整 CLI 工具面 + 家庭 MCP + host 环境），ZCode 恢复 session MCP 家族面、去掉 8 命令 read-only gh 载体、host gh/git 凭据经隔离 HOME 的 Keychains 链接可用；两成员均不再拿 read lease。逐点验收待银线/谱谱在隔离环境用真实入口完成。 |
+| 2026-12-12 | Astra 6.3 review rework（`changes_requested` 后）：full argv 恢复 `--setting-sources user`（真实 qodercn 1.1.51：项目 hook marker 未生效，对照无 flag 时生效）；init 门对每个启用的家庭 server 要求至少一个实际 MCP 工具并补负例；普通运行不再把 `toolExecutionPolicy` 记成 `workspace_write`；新增 `mcpSupportExplicit` 来源字段 + 旧 controlled `mcpSupport=false` 升级检查（无显式来源→拒注册，显式关闭→正常注册）；ZCode Git/gh 跟随宿主 XDG，隔离 HOME 只链 login keychain 单文件并处理已有目录/旧整目录链接。激活与回读步骤见 [2026-12-12-member-parity-activation](./2026-12-12-member-parity-activation.md)。 |
 | 2026-10-19 | 上游合并后 Qoder 启动 fail closed 的根因修复（分支独有适配未跟随上游新增工具）：Qoder 只读记忆面不再手抄，改由 canonical registry 生成静态投影 `packages/api/src/generated/fork-memory-tools.ts`，新鲜度由跨包测试锁住。投影按挂载真实能力 `buildMemoryTools({readonly:true, callbackCredentials:false})` 计算——Qoder shim 只收身份变量、不收 callback 凭据，因此 `cat_cafe_get_recall_metrics` 与 `cat_cafe_read_meeting_artifact` 不广告；`cat_cafe_search_evidence` 保留本地 document 模式，message 模式在无凭据时明确报告不可用。数量由 registry 派生（当前 11），不写死。新增唯一 fork 兼容入口 `test:fork-compat`，同一选择源接 CI 与本地 gate，覆盖 Qoder/ZCode/DSH 启动契约及 origin↔upstream 组合缝。 |
 
 ## 边界
@@ -109,6 +113,8 @@ L1 实证：qodercn 把 session 存在 config-dir 的 `projects/<cwd-slug>/`，r
 
 ## 修订日志
 
+- **r8**: Astra 6.3 review rework——恢复 `--setting-sources user`、init 门校验家庭工具实际可用、审计口径对齐普通成员、`mcpSupportExplicit` 升级检查与显式关闭区分；ZCode 支持自定义 XDG 且只链 login keychain 单文件；激活步骤见 2026-12-12-member-parity-activation
+- **r7**: operator 拍板去掉受控边界；Qoder full 模式 + ZCode 家庭 MCP/host gh 恢复；read lease 不再接线
 - **r6**: runtime 激活 + operator 拍板银线转正；Slice 3 落地 cat-template breed 条目（I-9 rollout 收官），live 首调诊断结论（无账号绑定为主因）入档
 - **r5**: PR #33 review rework 收窄 memory/Git metadata policy，补 operator-home、运行资产与逐轮 sandbox canary 的 fail-closed 回归
 - **r4**: operator 放行 L2 六个基础工具；三门状态按 durable receipts 校正为 green；补 split memory 12-tool 真相、shell-prefix/Seatbelt 与 credential-stripping 执行边界

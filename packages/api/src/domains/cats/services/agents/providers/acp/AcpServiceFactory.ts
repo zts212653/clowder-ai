@@ -50,12 +50,7 @@ import {
   retainAcpServicePool,
   retireAcpServicePool,
 } from './pool/acp-service-pool-lease.js';
-import {
-  applyZcodeHarnessSpawn,
-  isZcodeHarnessCommand,
-  zcodeOmitsAcpSessionMcp,
-  zcodeUnreadyMessage,
-} from './zcode/zcode-acp-bootstrap.js';
+import { applyZcodeHarnessSpawn, isZcodeHarnessCommand, zcodeUnreadyMessage } from './zcode/zcode-acp-bootstrap.js';
 
 export type AcpPoolRegistry = Map<string, AcpProcessPool>;
 
@@ -248,7 +243,6 @@ async function ensureAcpPool(
   spawn: AcpSpawnContext,
 ): Promise<{ pool: AcpProcessPool; lease: AcpServicePoolLease }> {
   const { profileId, acpConfig, poolRegistry } = input;
-  const supportsMultiplexing = resolveEffectiveAcpSupportsMultiplexing(acpConfig);
   const spawnSignature = createAcpPoolSpawnSignature({
     command: bootstrap.command,
     args: bootstrap.args,
@@ -511,8 +505,9 @@ export async function createAcpServiceForConfig(
         source: 'service_spawn',
       },
       mcpSupport: config.mcpSupport,
-      omitSessionMcpServers: dshOmitsAcpSessionMcp(acpConfig.command) || zcodeOmitsAcpSessionMcp(acpConfig.command),
-      isolatedGitHubRead: isZcodeHarnessCommand(acpConfig.command),
+      // ZCode is an ordinary member (2026-12-12 parity): session MCP carries
+      // the same family servers every other ACP cat receives.
+      omitSessionMcpServers: dshOmitsAcpSessionMcp(acpConfig.command),
       // #1186: Thread the member's configured idle TTL to AcpAgentService so
       // promptStream uses it as the authoritative no-event termination threshold.
       idleTtlMs: acpConfig.pool?.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS,

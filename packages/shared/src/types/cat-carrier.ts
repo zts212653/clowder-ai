@@ -34,3 +34,12 @@ export function getCatCarrierOptions(clientId: ClientId | string): readonly CatC
 export function catClientSupportsCarrier(clientId: ClientId | string, carrier: CatCarrier): boolean {
   return getCatCarrierOptions(clientId).includes(carrier);
 }
+
+/** A generic ACP PATCH with no MCP decision enables tools on client change
+ * (even when reusing the saved connection) or on a nonempty whitelist. */
+export function genericAcpPatchDefaultsMcpOn(
+  switchingClient: boolean,
+  acp?: { mcpWhitelist?: readonly string[] } | null,
+): boolean {
+  return switchingClient || !!acp?.mcpWhitelist?.length;
+}

@@ -34,7 +34,7 @@ const accountResolver = await import(join(here, '..', 'dist', 'config', 'account
 const factory = await import(
   join(here, '..', 'dist', 'domains', 'cats', 'services', 'agents', 'providers', 'qoder-service-factory.js')
 );
-const { createQoderAgentService } = factory;
+const { createQoderAgentService, resolveQoderFamilyMcpState } = factory;
 const authSourceMod = await import(join(here, '..', 'dist', 'config', 'qoder-auth-source.js'));
 const { resolveQoderAuthSourceDir } = authSourceMod;
 
@@ -146,7 +146,7 @@ test('runtime config: factory passes cat cli.effort + contextWindow into the ser
   }
 });
 
-test('L2: factory rejects missing or non-executable controlled runtime assets', () => {
+test('parity: factory requires only the family MCP entrypoint, never the sandbox wrapper', () => {
   const root = mkdtempSync(join(tmpdir(), 'qoder-l2-assets-'));
   const auth = makeAuthSource(root, 'token-A');
   const warnings = [];
@@ -155,28 +155,116 @@ test('L2: factory rejects missing or non-executable controlled runtime assets', 
     config: { defaultModel: 'Auto', clientId: 'qoder' },
     dataRoot: join(root, 'missing-data'),
     authSourceDir: auth,
-    memoryMcpServerPath: join(root, 'missing-memory.js'),
-    shellSandboxWrapperPath: join(root, 'missing-wrapper'),
+    mcpServerPath: join(root, 'missing-memory.js'),
     log: { warn: (message) => warnings.push(message) },
     modelResolver: () => 'Auto',
   });
-  assert.equal(missing, null);
-  assert.ok(warnings.some((message) => message.includes('runtime sandbox asset unavailable')));
+  assert.equal(missing, null, 'missing family MCP dist must fail closed (no half member)');
+  assert.ok(warnings.some((message) => message.includes('family MCP entrypoint unavailable')));
 
   const assets = writeControlledRuntimeAssets(root);
   chmodSync(assets.wrapperPath, 0o600);
-  const nonExecutable = createQoderAgentService({
+  const full = createQoderAgentService({
     catId: 'cat_qoder_s2',
     config: { defaultModel: 'Auto', clientId: 'qoder' },
-    dataRoot: join(root, 'nonexec-data'),
+    dataRoot: join(root, 'full-data'),
     authSourceDir: auth,
-    memoryMcpServerPath: assets.memoryPath,
-    shellSandboxWrapperPath: assets.wrapperPath,
+    mcpServerPath: assets.memoryPath,
     log: { warn: (message) => warnings.push(message) },
     modelResolver: () => 'Auto',
   });
-  assert.equal(nonExecutable, null);
+  assert.ok(full, 'a non-executable sandbox wrapper is irrelevant to the ordinary member surface');
+  assert.equal(full.config.toolAccess, 'full');
+  assert.equal(full.config.mcpServerPath, assets.memoryPath);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('parity upgrade check: legacy mcpSupport=false fails closed; an explicit off is honored', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qoder-mcp-upgrade-'));
+  const auth = makeAuthSource(root, 'token-A');
+  const assets = writeControlledRuntimeAssets(root);
+  const warnings = [];
+  const construct = (suffix, config) =>
+    createQoderAgentService({
+      catId: 'cat_qoder_s2',
+      config: { defaultModel: 'Auto', clientId: 'qoder', ...config },
+      dataRoot: join(root, `data-${suffix}`),
+      authSourceDir: auth,
+      mcpServerPath: assets.memoryPath,
+      log: { warn: (message) => warnings.push(message) },
+      modelResolver: () => 'Auto',
+    });
+  try {
+    assert.equal(resolveQoderFamilyMcpState({ mcpSupport: false }), 'legacy_controlled');
+    assert.equal(resolveQoderFamilyMcpState({ mcpSupport: false, mcpSupportExplicit: true }), 'disabled_explicit');
+    assert.equal(resolveQoderFamilyMcpState({ mcpSupport: true }), 'enabled');
+
+    const legacy = construct('legacy', { mcpSupport: false });
+    assert.equal(legacy, null, 'the pre-parity seed must not register with family tools silently dropped');
+    assert.ok(
+      warnings.some((message) => /legacy controlled mcpSupport=false/.test(message)),
+      JSON.stringify(warnings),
+    );
+
+    const explicitOff = construct('explicit-off', { mcpSupport: false, mcpSupportExplicit: true });
+    assert.ok(explicitOff, 'a member that explicitly turned MCP off still registers');
+    assert.equal(explicitOff.config.mcpSupport, false);
+    assert.equal(explicitOff.config.toolAccess, 'full', 'MCP off never narrows Shell/file/Git tools');
+
+    const enabled = construct('enabled', { mcpSupport: true });
+    assert.ok(enabled);
+    assert.equal(enabled.config.mcpSupport, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('parity upgrade chain: legacy false rejects, a Hub enable registers the same member', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'qoder-mcp-upgrade-chain-'));
+  const auth = makeAuthSource(root, 'token-A');
+  const assets = writeControlledRuntimeAssets(root);
+  const templatePath = join(root, 'cat-template.json');
+  const template = JSON.parse(readFileSync(join(REPO_ROOT, 'cat-template.json'), 'utf8'));
+  writeFileSync(templatePath, JSON.stringify(template, null, 2));
+  const store = await import(join(here, '..', 'dist', 'config', 'cat-catalog-store.js'));
+  const catalog = await import(join(here, '..', 'dist', 'config', 'runtime-cat-catalog.js'));
+  const loader = await import(join(here, '..', 'dist', 'config', 'cat-config-loader.js'));
+  try {
+    store.writeCatCatalog(root, template);
+    store.bootstrapCatCatalog(root, templatePath);
+    // Simulate the live pre-parity seed: false with no explicit provenance.
+    const catalogPath = join(root, '.cat-cafe', 'cat-catalog.json');
+    const raw = JSON.parse(readFileSync(catalogPath, 'utf8'));
+    const qoder = raw.breeds.flatMap((breed) => breed.variants ?? []).find((entry) => entry.catId === 'qoder');
+    qoder.mcpSupport = false;
+    delete qoder.mcpSupportExplicit;
+    writeFileSync(catalogPath, JSON.stringify(raw, null, 2));
+
+    const construct = () =>
+      createQoderAgentService({
+        catId: 'qoder',
+        config: loader.toAllCatConfigs(catalog.readRuntimeCatCatalog(root)).qoder,
+        dataRoot: join(root, 'data'),
+        authSourceDir: auth,
+        mcpServerPath: assets.memoryPath,
+        binaryRoot: REPO_ROOT,
+        log: { warn: () => {} },
+        modelResolver: () => 'Qwen4-Max',
+      });
+    assert.equal(construct(), null, 'the legacy stored false must not register with family tools dropped');
+
+    catalog.updateRuntimeCat(root, 'qoder', { mcpSupport: true });
+    const enabled = construct();
+    assert.ok(enabled, 'enabling the switch in Hub is the activation step that restores the member');
+    assert.equal(enabled.config.mcpSupport, true);
+
+    catalog.updateRuntimeCat(root, 'qoder', { mcpSupport: false });
+    const explicitOff = construct();
+    assert.ok(explicitOff, 'a later explicit off is a real decision and registers');
+    assert.equal(explicitOff.config.mcpSupport, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('slice2 P2: custody-red profile → factory returns null (cat NOT registered; string-cache would be fail-open)', async () => {
@@ -488,5 +576,31 @@ test('slice2 r4: registerQoderAgentService seeds the WORKSPACE profile; runtime 
     }
     rmSync(workspace, { recursive: true, force: true });
     rmSync(runtime, { recursive: true, force: true });
+  }
+});
+
+test('parity upgrade check: an explicit MCP off does not depend on the family MCP dist', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qoder-mcp-off-no-dist-'));
+  const auth = makeAuthSource(root, 'token-A');
+  const missingDist = join(root, 'missing-packages', 'mcp-server', 'dist', 'memory.js');
+  const construct = (suffix, config) =>
+    createQoderAgentService({
+      catId: 'cat_qoder_s2',
+      config: { defaultModel: 'Auto', clientId: 'qoder', ...config },
+      dataRoot: join(root, `data-${suffix}`),
+      authSourceDir: auth,
+      mcpServerPath: missingDist,
+      modelResolver: () => 'Auto',
+    });
+  try {
+    const explicitOff = construct('explicit-off', { mcpSupport: false, mcpSupportExplicit: true });
+    assert.ok(explicitOff, 'an explicit off mounts no family MCP, so the dist is not a registration dependency');
+    assert.equal(explicitOff.config.mcpSupport, false);
+    assert.equal(explicitOff.config.toolAccess, 'full', 'MCP off never narrows Shell/file/Git tools');
+
+    const enabled = construct('enabled', { mcpSupport: true });
+    assert.equal(enabled, null, 'enabled still fails closed when the family MCP dist is missing');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

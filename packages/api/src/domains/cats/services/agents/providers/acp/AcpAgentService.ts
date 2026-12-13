@@ -76,7 +76,6 @@ import type {
   AcpPromptCapabilities,
   AcpSessionUpdate,
 } from './types.js';
-import { zcodeReadMcp } from './zcode/zcode-github-read.js';
 
 const log = createModuleLogger('acp-agent');
 
@@ -149,8 +148,6 @@ type PromptPhase =
   | 'busy_backoff';
 
 export interface AcpAgentServiceConfig {
-  /** Native ZCode receives only the host read descriptor, over its private ACP pipe. */
-  isolatedGitHubRead?: boolean;
   antigravity?: AgyAcpConfig;
   catId: CatId;
   pool: AcpProcessPool;
@@ -229,7 +226,6 @@ export class AcpAgentService implements AgentService {
   private readonly appliedContextBinding?: import('../../../types.js').AgentContextBinding;
   private readonly mcpSupportEnabled: boolean;
   private readonly omitSessionMcpServers: boolean;
-  private readonly isolatedGitHubRead: boolean;
   /**
    * #1186: Resolved ACP idle TTL — authoritative threshold for all no-event termination.
    * Always concrete: defaults to DEFAULT_ACP_IDLE_TTL_MS (30m) when config omits it,
@@ -260,7 +256,6 @@ export class AcpAgentService implements AgentService {
     this.appliedContextBinding = config.contextBinding;
     this.mcpSupportEnabled = config.mcpSupport !== false;
     this.omitSessionMcpServers = config.omitSessionMcpServers === true;
-    this.isolatedGitHubRead = config.isolatedGitHubRead === true;
     this.idleTtlMs = config.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS;
     this.agentBusyRetryDelaysMs = config.agentBusyRetryDelaysMs ?? DEFAULT_AGENT_BUSY_RETRY_DELAYS_MS;
   }
@@ -551,7 +546,6 @@ export class AcpAgentService implements AgentService {
     // If they exceed the threshold, OpenCode is in a compaction → auto-continue loop.
     let scratchpadSuppressedEvents = 0;
     const MAX_SCRATCHPAD_SUPPRESSED_EVENTS = 50;
-    let githubReadLease: Awaited<ReturnType<NonNullable<AgentServiceOptions['openGitHubReadLease']>>> = null;
 
     try {
       const agy = this.antigravity
@@ -566,8 +560,6 @@ export class AcpAgentService implements AgentService {
         : undefined;
       if (agy && options?.sessionId && lease.canResumeRequestedSession === false)
         throw new Error('AGY ACP session is sealed; start a new session explicitly');
-      if (this.isolatedGitHubRead && options?.openGitHubReadLease)
-        githubReadLease = await options.openGitHubReadLease();
       // Read once before any session/prompt. All retries reuse the same complete image bytes.
       const imageBlocks = await readAcpImageBlocks(
         options?.contentBlocks,
@@ -625,8 +617,6 @@ export class AcpAgentService implements AgentService {
       const prepareInvokeCredentials = (resumeSessionId?: string): PreparedCredentialEnv | null => {
         // Upstream: turn-bound launches carry credentials on the MCP server env — no file.
         if (isInvocationBoundMcpLaunch(options?.callbackEnv)) return null;
-        // Fork (ZCode): isolated GitHub read uses only the host read descriptor.
-        if (this.isolatedGitHubRead) return null;
         // Upstream (AGY): a resumed AGY session needs a freshly minted file bound to it.
         if (agy) return prepareSessionCredentialFile(options?.callbackEnv, resumeSessionId);
         // Fork (DSH/ZCode): spawn-frozen credential file for harnesses that omit session MCP.
@@ -670,15 +660,13 @@ export class AcpAgentService implements AgentService {
             envDiag: callbackEnvDiagnostic(sessionCallbackEnv),
           };
         }
-        // Fork: ZCode isolated GitHub read replaces the session MCP list with the
-        // host read descriptor; DeepSeek harnesses omit session MCP entirely.
+        // DeepSeek harnesses omit session MCP entirely and receive the family
+        // tool surface through their spawn-time overlay; every other ACP member
+        // (including ZCode since the 2026-12-12 parity decision) receives the
+        // ordinary materialized family servers on session/new + session/load.
         const materialized = materializeSessionMcpServers(invokeServers, sessionCallbackEnv, Boolean(agy));
-        // The descriptor is pure lease transport now: the zcode adapter
-        // consumes it into the member process's own lease file for the guarded
-        // gh carrier and strips it, so the native session never attaches the
-        // retired repository-read MCP.
         return {
-          mcpServers: githubReadLease ? zcodeReadMcp(githubReadLease) : this.omitSessionMcpServers ? [] : materialized,
+          mcpServers: this.omitSessionMcpServers ? [] : materialized,
           envDiag: callbackEnvDiagnostic(sessionCallbackEnv),
         };
       };
@@ -1354,11 +1342,6 @@ export class AcpAgentService implements AgentService {
       };
       yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
     } finally {
-      // Fork (ZCode): the isolated GitHub read descriptor must be revoked first —
-      // it is the only resource that outlives a failed provider-shutdown cleanup.
-      // The member process's lease file dies with its process; the broker
-      // token dies here.
-      githubReadLease?.revoke();
       agyActive = false;
       if (this.antigravity && sessionId) client.setSessionPermissionHandler(sessionId);
       if (this.antigravity && requiresProviderShutdown()) await client.close?.();

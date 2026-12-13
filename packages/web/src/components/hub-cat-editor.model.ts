@@ -70,6 +70,12 @@ export interface HubCatEditorFormState {
   acpMaxLiveProcesses: string;
   acpIdleTtlMinutes: string;
   mcpSupport: boolean;
+  /**
+   * True once a human explicitly recorded the MCP on/off decision for an
+   * existing member. Optional so hand-built test forms and pre-upgrade stored
+   * drafts keep their shape; absence means "no recorded decision".
+   */
+  mcpSupportExplicit?: boolean;
   sessionChain: SessionChainValue;
   /** clowder-ai#1208: single context window cap; empty = Auto. */
   contextWindow: string;
@@ -80,6 +86,18 @@ export interface HubCatEditorFormState {
   voiceRefText: string;
   voiceInstruct: string;
   voiceTemperature: string;
+}
+
+/**
+ * The MCP switch and its provenance are one human decision, so two forms hold
+ * the same decision only when both halves match. Comparing the halves separately
+ * split one choice into two changes and let one half move without the other.
+ */
+export function sameMcpDecision(
+  a: Pick<HubCatEditorFormState, 'mcpSupport' | 'mcpSupportExplicit'>,
+  b: Pick<HubCatEditorFormState, 'mcpSupport' | 'mcpSupportExplicit'>,
+): boolean {
+  return a.mcpSupport === b.mcpSupport && (a.mcpSupportExplicit === true) === (b.mcpSupportExplicit === true);
 }
 
 export interface HubCatEditorDraft {
@@ -450,6 +468,8 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
+    // A product default seeds the switch, never a human confirmation.
+    mcpSupportExplicit: cat?.mcpSupportExplicit === true,
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',
     voiceVoice: voiceStr(voiceConfig?.voice),

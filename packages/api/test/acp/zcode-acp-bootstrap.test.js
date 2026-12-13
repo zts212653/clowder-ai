@@ -11,7 +11,6 @@ const { flattenAcpPrompt, zcodeLaunchPlan } = await import(
 );
 const {
   isZcodeHarnessCommand,
-  zcodeOmitsAcpSessionMcp,
   prepareZcodeAcpSpawn,
   resolveZcodeAcpAdapterPath,
   resolveZcodeBin,
@@ -19,12 +18,10 @@ const {
 } = await import('../../dist/domains/cats/services/agents/providers/acp/zcode/zcode-acp-bootstrap.js');
 
 describe('ZCode ACP bootstrap', () => {
-  it('treats zcode as a harness that omits session MCP', () => {
+  it('treats zcode as a harness command (session MCP is no longer omitted)', () => {
     assert.equal(isZcodeHarnessCommand('zcode'), true);
     assert.equal(isZcodeHarnessCommand('/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs'), true);
     assert.equal(isZcodeHarnessCommand('dsh'), false);
-    assert.equal(zcodeOmitsAcpSessionMcp('zcode'), true);
-    assert.equal(zcodeOmitsAcpSessionMcp('grok'), false);
   });
 
   it('skips when the ZCode binary is missing', () => {

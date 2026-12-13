@@ -4,6 +4,7 @@
  */
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { toZcodeNativeMcpServers } from './zcode-acp-mcp.js';
 import { NativeAppServer } from './zcode-acp-native.js';
 import {
   extractZcodeFailure,
@@ -19,8 +20,6 @@ import {
   zcodeModelSupportsImages,
   zcodeWorkspace,
 } from './zcode-acp-protocol.js';
-import { parseZcodeReadMcp } from './zcode-github-read.js';
-import { clearZcodeGhReadLeaseFile, writeZcodeGhReadLeaseFile } from './zcode-github-read-lease-file.js';
 import { assertZcodeImagesMaterialized, prepareZcodePrompt, zcodeImageMessageCursor } from './zcode-image-input.js';
 
 export { flattenAcpPrompt, zcodeLaunchPlan };
@@ -160,26 +159,6 @@ async function handleAcp(
   }
 }
 
-/**
- * The read descriptor never reaches the native session: it is the transport
- * that hands this attempt's GitHub read lease to the member process's own
- * runtime directory, where the guarded gh carrier reads it. No descriptor
- * means no lease this attempt: drop any file an earlier session on this
- * process left behind. The native always receives an empty MCP list.
- */
-function consumeZcodeReadLease(native: NativeAppServer, servers: ReturnType<typeof parseZcodeReadMcp>): never[] {
-  const descriptor = servers.at(0);
-  if (descriptor) {
-    writeZcodeGhReadLeaseFile(native.ghReadLeaseFile, {
-      url: descriptor.url.slice(0, -'/mcp'.length),
-      token: descriptor.headers[0].value.slice('Bearer '.length),
-    });
-  } else {
-    clearZcodeGhReadLeaseFile(native.ghReadLeaseFile);
-  }
-  return [];
-}
-
 async function handleSessionNew(
   native: NativeAppServer,
   sessions: Map<string, string>,
@@ -194,7 +173,7 @@ async function handleSessionNew(
       workspace: zcodeWorkspace(cwd),
       mode: 'yolo',
       persistence: 'immediate',
-      mcpServers: consumeZcodeReadLease(native, parseZcodeReadMcp(params.mcpServers)),
+      mcpServers: toZcodeNativeMcpServers(params.mcpServers),
     },
     timeoutMs,
   );
@@ -231,7 +210,7 @@ async function handleSessionLoad(
     {
       sessionId,
       workspace: zcodeWorkspace(cwd),
-      mcpServers: consumeZcodeReadLease(native, parseZcodeReadMcp(params.mcpServers)),
+      mcpServers: toZcodeNativeMcpServers(params.mcpServers),
     },
     timeoutMs,
   );

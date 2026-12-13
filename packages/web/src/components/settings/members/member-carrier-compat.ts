@@ -40,5 +40,11 @@ export function normalizeMemberDraftForm(form: HubCatEditorFormState): HubCatEdi
   const canonical = { ...form };
   Reflect.deleteProperty(canonical, 'acpEnabled');
   Reflect.deleteProperty(canonical, 'codexCarrier');
-  return { ...canonical, carrier: resolveDraftCarrier(form) };
+  // Drafts written before the explicit MCP provenance existed must not look
+  // dirty against the new baseline key; absence means "no recorded decision".
+  return {
+    ...canonical,
+    carrier: resolveDraftCarrier(form),
+    mcpSupportExplicit: form.mcpSupportExplicit === true,
+  };
 }

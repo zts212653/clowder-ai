@@ -231,6 +231,11 @@ export function MemberSettingsPage({
                   patch={editor.patch}
                   t={t}
                   editing={Boolean(cat)}
+                  // The pending legacy seed belongs to the draft, not the old
+                  // catalog row: switching the runtime to another tool shows
+                  // that tool's own pair instead of the previous binding's
+                  // undecided off (Astra 6.3 review round 4, 2026-12-12).
+                  mcpDecisionPending={form.mcpSupport === false && form.mcpSupportExplicit !== true}
                   strategy={draft.strategy}
                   patchStrategy={editor.patchStrategy}
                   onUploadingChange={setUploading}

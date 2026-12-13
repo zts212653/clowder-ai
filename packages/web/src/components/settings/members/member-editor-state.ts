@@ -6,6 +6,7 @@ import {
   type HubCatEditorFormState,
   initialState,
   type StrategyFormState,
+  sameMcpDecision,
 } from '../../hub-cat-editor.model';
 import { normalizeMemberDraftBaseline, normalizeMemberDraftForm } from './member-carrier-compat';
 import type { RuntimeDrafts } from './member-runtime-draft';
@@ -27,18 +28,31 @@ export function changedFields(form: HubCatEditorFormState, baseline: CatData | n
   const original = initialState(baseline);
   return Object.keys(form).filter((key) => {
     const field = key as keyof HubCatEditorFormState;
+    // One MCP decision is one change, however many of its two halves moved.
+    if (field === 'mcpSupportExplicit') return false;
+    if (field === 'mcpSupport') return !sameMcpDecision(form, original);
     return JSON.stringify(form[field]) !== JSON.stringify(original[field]);
   }).length;
 }
 
-/** Preserve only local edits; concurrent changes to untouched fields come from the server. */
+/**
+ * Preserve only local edits; concurrent changes to untouched fields come from
+ * the server. The MCP value and its provenance are one human decision, so they
+ * are rebased as a pair: combining the server's new value with the local
+ * "explicit" marker claimed a choice the human never made for that value.
+ */
 export function rebaseMemberDraft(draft: MemberDraft, latest: CatData): MemberDraft {
   const before = initialState(draft.baseline);
   const form = initialState(latest);
   for (const key of Object.keys(draft.form) as (keyof HubCatEditorFormState)[]) {
+    if (key === 'mcpSupport' || key === 'mcpSupportExplicit') continue;
     if (JSON.stringify(draft.form[key]) !== JSON.stringify(before[key])) {
       Object.assign(form, { [key]: draft.form[key] });
     }
+  }
+  if (!sameMcpDecision(draft.form, before)) {
+    form.mcpSupport = draft.form.mcpSupport;
+    form.mcpSupportExplicit = draft.form.mcpSupportExplicit;
   }
   return { ...draft, baseline: latest, form, runtimeDrafts: undefined };
 }

@@ -1269,16 +1269,16 @@ describe('F32-b P4c: Sonnet variant in project config', () => {
     assert.ok(all['grok-build']); // Grok Build harness ACP member
     assert.ok(all.dsh); // DeepSeek Harness ACP member (not OpenCode 渊渊)
     assert.ok(all.zcode); // ZCode ADE harness ACP member (not OpenCode 橘猫)
-    assert.ok(all.qoder); // F317 Slice 3: Qoder CN member (俄罗斯蓝猫 银线, L2 controlled tools)
+    assert.ok(all.qoder); // F317 Slice 3: Qoder CN member (俄罗斯蓝猫 银线, ordinary member surface)
     assert.equal(all.deepseek.clientId, 'opencode', '渊渊 stays on OpenCode');
     assert.equal(all.dsh.clientId, 'acp', 'DeepSeek Harness is a separate ACP member');
     assert.equal(all.glm.clientId, 'opencode', '橘猫 stays on OpenCode');
     assert.equal(all.zcode.clientId, 'acp', 'ZCode is a separate ACP member');
-    assert.equal(all.zcode.mcpSupport, false, 'ZCode family MCP is omitted this round');
+    assert.equal(all.zcode.mcpSupport, true, 'ZCode now receives the same family MCP surface as every member');
     assert.deepEqual(all.zcode.mentionPatterns, ['@zcode']);
     assert.equal(all.qoder.clientId, 'qoder', 'Qoder is its own client family (not OpenCode/ACP)');
     assert.equal(all.qoder.defaultModel, 'Qwen3.8-Max');
-    assert.equal(all.qoder.mcpSupport, true, 'Qoder carries the readonly cat-cafe-memory MCP face');
+    assert.equal(all.qoder.mcpSupport, true, 'Qoder carries the ordinary family MCP surface');
     assert.equal(all.qoder.cli?.command, 'qodercn', 'Qoder spawns the qodercn CLI');
     assert.deepEqual(all.qoder.mentionPatterns, ['@qoder', '@银线']);
   });

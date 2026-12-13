@@ -293,7 +293,16 @@ describe('ZCode ACP adapter contract (fake app-server)', () => {
       '/tmp/zcode-isolated',
     );
     assert.equal(spawned.ANTHROPIC_BASE_URL, 'https://api.z.ai/api/anthropic/v1');
+    // 2026-12-12 parity: the app-server HOME stays isolated, because that is
+    // the only thing keeping it out of the host `~/.zcode/cli/config.json` (the
+    // CLI resolves it from `homedir()`; no env var redirects it), and that host
+    // file holds the operator's desktop MCP servers. git/gh still run with the
+    // host HOME through PATH shims, so credentials match every other member.
     assert.equal(spawned.HOME, '/tmp/zcode-isolated');
+    assert.equal(spawned.USERPROFILE, '/tmp/zcode-isolated');
+    assert.equal(spawned.PATH, '/tmp/zcode-isolated/host-home-bin');
+    assert.equal(spawned.ZCODE_DATA_BASE_DIR, '/tmp/zcode-isolated');
+    assert.equal(spawned.ZCODE_HOME, '/tmp/zcode-isolated/.zcode');
 
     const leaked = formatZcodeTurnFailure({
       code: 'MISSING_CREDENTIAL',
@@ -487,39 +496,45 @@ describe('ZCode ACP adapter contract (fake app-server)', () => {
     }
   });
 
-  it('consumes the read-descriptor lease transport into the process lease file and strips MCP from the native session', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'zcode-acp-gh-lease-'));
+  it('forwards the ordinary family MCP surface into the native session schema', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcode-acp-family-mcp-'));
     const acp = startAdapter(dir);
     try {
       await acp.request('initialize', { protocolVersion: 1 });
-      const token = 'a'.repeat(43);
       const created = await acp.request('session/new', {
         cwd: dir,
         mcpServers: [
           {
-            name: 'clowder-repository-read',
+            name: 'cat-cafe-collab',
+            command: '/usr/bin/node',
+            args: ['/dist/collab.js'],
+            env: [{ name: 'CAT_CAFE_CAT_ID', value: 'zcode' }],
+          },
+          {
+            name: 'cat-cafe-external',
             type: 'http',
-            url: 'http://127.0.0.1:43210/api/agent-github-read/mcp',
-            headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
+            url: 'https://example.invalid/mcp',
+            headers: [{ name: 'Authorization', value: 'Bearer synthetic' }],
           },
         ],
       });
       assert.equal(created.error, undefined, JSON.stringify(created.error));
       const create = acp.rpcLog().find((row) => row.method === 'session/create');
       assert.ok(create, 'native session/create must have been called');
-      assert.deepEqual(create.mcpServers, [], 'the read descriptor must never reach the native session');
-      const runtimeEntry = readdirSync(acp.isolatedHome).find((entry) => entry.startsWith('.provider-runtime-'));
-      assert.ok(runtimeEntry, 'adapter process must own a provider runtime directory');
-      const leasePath = join(acp.isolatedHome, runtimeEntry, 'gh-read-lease.json');
-      const lease = JSON.parse(readFileSync(leasePath, 'utf8'));
-      assert.deepEqual(lease, { url: 'http://127.0.0.1:43210/api/agent-github-read', token });
-      assert.equal(statSync(leasePath).mode & 0o777, 0o600);
-      // A later session without a descriptor drops the lease; overlapping
-      // processes each own a disjoint runtime directory, so only this
-      // process's file is affected.
-      const second = await acp.request('session/new', { cwd: dir, mcpServers: [] });
-      assert.equal(second.error, undefined, JSON.stringify(second.error));
-      assert.equal(existsSync(leasePath), false, 'no descriptor means no active lease file');
+      assert.deepEqual(create.mcpServers, [
+        {
+          name: 'cat-cafe-collab',
+          command: '/usr/bin/node',
+          args: ['/dist/collab.js'],
+          env: [{ name: 'CAT_CAFE_CAT_ID', value: 'zcode' }],
+        },
+        {
+          name: 'cat-cafe-external',
+          type: 'http',
+          url: 'https://example.invalid/mcp',
+          headers: [{ name: 'Authorization', value: 'Bearer synthetic' }],
+        },
+      ]);
     } finally {
       acp.child.kill('SIGTERM');
       rmSync(dir, { recursive: true, force: true });

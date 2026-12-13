@@ -14,7 +14,12 @@ import {
   sessionSnapshot,
 } from './zcode-0.16.3-fixtures.mjs';
 
-const isolatedHome = process.env.HOME;
+// Real ZCode roots its CLI user config and session DB at `$HOME/.zcode/cli`
+// and resolves that from `homedir()` alone — ZCODE_DATA_BASE_DIR does not
+// redirect it. The fake must follow the same rule, so the isolation canary
+// proves the app-server HOME itself is isolated; otherwise the test would
+// write artifacts into the developer's own ~/.zcode and still look green.
+const isolatedHome = process.env.HOME?.trim();
 const storePath = process.env.ZCODE_FAKE_STORE ?? join(isolatedHome ?? '', '.zcode', 'cli', 'sessions.json');
 const logPath = process.env.ZCODE_FAKE_LOG;
 const envModel = process.env.ZCODE_MODEL?.trim();

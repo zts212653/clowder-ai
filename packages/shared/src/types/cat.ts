@@ -82,6 +82,8 @@ export interface CatConfig {
   readonly carrier: CatCarrier;
   readonly defaultModel: string;
   readonly mcpSupport: boolean;
+  /** True only when a human/Hub explicitly saved `mcpSupport`; absent = legacy seed. */
+  readonly mcpSupportExplicit?: boolean;
   readonly cli?: CliConfig;
   readonly agyProfile?: AgyProfileConfig;
   readonly commandArgs?: readonly string[];

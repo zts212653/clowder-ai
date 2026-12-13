@@ -36,6 +36,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const behavior = ${JSON.stringify(behavior)};
 const expectedBuiltin = ${JSON.stringify(builtin)};
+const expectedHostHome = ${JSON.stringify(process.env.HOME)};
 fs.writeFileSync(${JSON.stringify(join(dir, 'native-env.json'))}, JSON.stringify({
   builtin: process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE,
   personal: process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE,
@@ -66,8 +67,15 @@ if (behavior === 'exit') {
     if (behavior === 'hang') return;
     if (behavior === 'error') return reply({error:{code:-32000,message:'provider registry unavailable api_key=secret-value'}});
     if (behavior === 'malformed') return reply({result:{unexpected:true}});
+    // HOME is the app-server's own isolated home, so the CLI user config and
+    // session DB under $HOME/.zcode/cli stay out of the host store; the
+    // per-child provider input lives under ZCODE_DATA_BASE_DIR.
+    if (process.env.HOME === expectedHostHome) {
+      return reply({error:{code:-32000,message:'app-server HOME leaked to the host store'}});
+    }
     if (process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE !== expectedBuiltin ||
-        !process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE.startsWith(path.join(process.env.HOME, '.provider-runtime-'))) {
+        !process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE.startsWith(
+          path.join(process.env.ZCODE_DATA_BASE_DIR, '.provider-runtime-'))) {
       return reply({error:{code:-32000,message:'provider paths were not isolated and resolved'}});
     }
     if (behavior === 'delay') return setTimeout(() => reply({result:{sessions:[]}}), 100);
@@ -130,6 +138,11 @@ describe('ZCode native startup readiness', () => {
         assert.equal(acp.rpcLog()[0]?.method, 'session/list', 'ready requires a successful native RPC');
         const nativeEnv = JSON.parse(readFileSync(join(dir, 'native-env.json'), 'utf8'));
         assert.equal(nativeEnv.builtin, builtin);
+        assert.equal(
+          nativeEnv.home,
+          acp.isolatedHome,
+          'the CLI resolves $HOME/.zcode itself, so HOME must be the isolated home',
+        );
         assert.ok(nativeEnv.personal.startsWith(join(acp.isolatedHome, '.provider-runtime-')));
         assert.equal(readFileSync(builtin, 'utf8'), '{"fixture":"official-builtin"}\n');
       } finally {

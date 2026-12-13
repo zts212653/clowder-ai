@@ -22,7 +22,7 @@ const { getAcpConfig, loadCatConfig, toAllCatConfigs, _resetCachedConfig } = awa
 const { dshOmitsAcpSessionMcp } = await import(
   '../../dist/domains/cats/services/agents/providers/acp/dsh-acp-bootstrap.js'
 );
-const { resolveZcodeAcpAdapterPath, zcodeOmitsAcpSessionMcp } = await import(
+const { resolveZcodeAcpAdapterPath } = await import(
   '../../dist/domains/cats/services/agents/providers/acp/zcode/zcode-acp-bootstrap.js'
 );
 
@@ -118,8 +118,7 @@ describe('Grok Build and DeepSeek Harness member assembly', () => {
         assert.deepEqual(dshAcp.mcpWhitelist, SLIM_MCP);
         assert.equal(dshOmitsAcpSessionMcp(dshAcp.command), true);
         assert.equal(dshOmitsAcpSessionMcp(grokAcp.command), false);
-        assert.equal(zcodeOmitsAcpSessionMcp(zcodeAcp.command), true);
-        assert.equal(zcode.mcpSupport, false);
+        assert.equal(zcode.mcpSupport, true, 'parity: zcode receives the family MCP surface like every member');
         assert.deepEqual(zcodeAcp.mcpWhitelist ?? [], []);
 
         const zcodeBinDir = mkdtempSync(join(tmpdir(), 'zcode-bin-'));

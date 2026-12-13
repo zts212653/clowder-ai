@@ -59,7 +59,22 @@ export async function resolveProviderMcpConfigResolution(input: {
   childEnv: Readonly<Record<string, string | undefined>>;
   /** Native clients may inherit a Git-root MCP file while executing in a child directory. */
   projectMcpRoot?: string;
-}): Promise<{ servers: Record<string, Record<string, unknown>>; source: 'capabilities.json' | 'fallback' }> {
+}): Promise<{
+  servers: Record<string, Record<string, unknown>>;
+  source: 'capabilities.json' | 'fallback';
+  /**
+   * Managed cat-cafe family servers the member/project policy enabled for this
+   * invocation. Capabilities mode derives this from the same `resolveServersForCat`
+   * pass that produced `servers` (a project `blockedCats` entry removes the
+   * server here too). Fallback mode reports the shared default family set from
+   * `CAT_CAFE_SPLIT_ENTRYPOINTS`, the same constant
+   * `resolveConfiguredMemberMcpFamilies` expects, while `servers` only carries
+   * the entrypoints that exist. Callers reconcile the two instead of guessing
+   * from name prefixes — a missing dist entrypoint must stay visible, never
+   * silently shrink both sides.
+   */
+  familyServerNames: string[];
+}> {
   const distDir = dirname(input.mcpServerPath);
   const binaryProjectRoot = resolve(distDir, '../../..');
   const capabilitiesProjectRoot = await resolveInvokeCapabilityRoot(binaryProjectRoot);
@@ -85,6 +100,7 @@ export async function resolveProviderMcpConfigResolution(input: {
 
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const managedMcpServerNames = new Set<string>();
+  const familyServerNames = new Set<string>();
   let resolved = false;
   try {
     // F249: Project config is the single truth source for MCP resolution.
@@ -106,6 +122,9 @@ export async function resolveProviderMcpConfigResolution(input: {
         managedMcpServerNames.add(s.name);
         if (!s.enabled) continue;
         if (isManagedCatCafeSplit(s)) {
+          // Policy-enabled managed family server. Record it before the dist
+          // existence check so a missing entrypoint stays visible to the caller.
+          familyServerNames.add(s.name);
           const ep = CAT_CAFE_SPLIT_ENTRYPOINTS.get(s.name)!;
           const epPath = join(distDir, ep);
           if (existsSync(epPath)) {
@@ -148,6 +167,12 @@ export async function resolveProviderMcpConfigResolution(input: {
   assertMappedCapabilitySource(resolved, binaryProjectRoot, capabilitiesProjectRoot);
   if (!resolved) {
     for (const [name, ep] of CAT_CAFE_SPLIT_ENTRYPOINTS) {
+      // The expected set comes from the shared constant, not from what happens
+      // to be compiled. `resolveConfiguredMemberMcpFamilies` falls back to the
+      // same constant, so recording only existing files here would hide a
+      // missing entrypoint from the reconciliation and the member would start
+      // silently short one collaboration tool.
+      familyServerNames.add(name);
       const epPath = join(distDir, ep);
       if (existsSync(epPath)) {
         mcpServers[name] = {
@@ -217,6 +242,7 @@ export async function resolveProviderMcpConfigResolution(input: {
       { ...input.callbackEnv, ...(input.credentialFile ? { CAT_CAFE_CREDENTIAL_FILE: input.credentialFile } : {}) },
     ),
     source: resolved ? 'capabilities.json' : 'fallback',
+    familyServerNames: [...familyServerNames],
   };
 }
 

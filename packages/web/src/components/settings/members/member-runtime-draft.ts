@@ -33,6 +33,7 @@ const runtimeFields = [
   'codexSpeed',
   'provider',
   'mcpSupport',
+  'mcpSupportExplicit',
   'acpCommand',
   'acpAgentProvider',
   'acpStartupArgs',
@@ -168,5 +169,11 @@ export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): Me
   const restored = runtimeDrafts[nextKey];
   // Fill every key, including optional undefined values omitted by JSON draft storage.
   const fields = restored ? pickRuntime(restored) : defaults;
-  return { ...draft, runtimeDrafts, form: { ...draft.form, ...fields } };
+  // A first visit inherits the current choice, including one made before saving.
+  // A revisited binding owns its saved draft, even if it was still undecided.
+  const inheritMcpDecision = !restored && draft.form.mcpSupportExplicit === true;
+  const mcpDecision = inheritMcpDecision
+    ? { mcpSupport: draft.form.mcpSupport, mcpSupportExplicit: draft.form.mcpSupportExplicit }
+    : {};
+  return { ...draft, runtimeDrafts, form: { ...draft.form, ...fields, ...mcpDecision } };
 }

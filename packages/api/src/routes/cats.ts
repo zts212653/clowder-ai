@@ -28,6 +28,7 @@ import {
   catClientSupportsNativeTool,
   catRegistry,
   type FreshnessCarrierCapability,
+  genericAcpPatchDefaultsMcpOn,
   getCliEffortOptionsForProvider,
   getDefaultCliEffortForProvider,
   hasBuiltinGptProCanonicalMention,
@@ -170,20 +171,6 @@ function resolveGenericAcpMcpSupport(
   return acpConfig ? true : undefined;
 }
 
-function resolveGenericAcpMcpSupportForPatch(
-  explicitMcpSupport: boolean | undefined,
-  acpConfig: AcpRouteConfig | null | undefined,
-  isClientSwitchToGenericAcp: boolean,
-): boolean | undefined {
-  if (explicitMcpSupport !== undefined) return explicitMcpSupport;
-  if (acpConfig !== undefined && acpConfig !== null) {
-    if (acpConfig.mcpWhitelist !== undefined && acpConfig.mcpWhitelist.length > 0) return true;
-    if (isClientSwitchToGenericAcp) return true;
-    return undefined;
-  }
-  return isClientSwitchToGenericAcp ? true : undefined;
-}
-
 function resolveRequestedCarrier(clientId: ClientId, requested?: CatCarrier): CatCarrier {
   const carrier = clientId === 'acp' ? 'acp' : (requested ?? 'cli');
   if (!catClientSupportsCarrier(clientId, carrier)) {
@@ -320,6 +307,8 @@ const updateCatSchema = z.object({
   carrier: catCarrierSchema.optional(),
   defaultModel: modelSchema.optional(),
   mcpSupport: z.boolean().optional(),
+  // PATCH only. A supplied switch is a decision unless the editor is just forwarding a default.
+  mcpSupportExplicit: z.boolean().optional(),
   // F247 KD-17: nullable to allow removing cli (cloud-only Remote MCP cats skip local dispatch).
   cli: cliSchema.nullable().optional(),
   commandArgs: z.array(z.string().min(1)).optional(),
@@ -861,6 +850,11 @@ async function toCatResponse(
         isDefaultVariant: cat.isDefaultVariant ?? undefined,
         breedDisplayName: cat.breedDisplayName ?? undefined,
         mcpSupport: cat.mcpSupport,
+        // Upgrade provenance for the pre-parity `mcpSupport: false` seed. The
+        // activation runbook needs to read back whether a human recorded the
+        // decision, and the member editor must show the explicit choice instead
+        // of silently treating the legacy default as an opt-out.
+        ...(cat.mcpSupportExplicit === true ? { mcpSupportExplicit: true } : {}),
         ...(acpConfig ? { acp: acpConfig } : {}),
         ...(cat.agyProfile ? { agyProfile: publicAgyProfile(cat.agyProfile) } : {}),
         ...(identityProtection ? { identityProtection } : {}),
@@ -1132,15 +1126,20 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
     try {
       const createRuntimeCatSerialized = async (input: Parameters<typeof createRuntimeCat>[1]) => {
         const result = await withRuntimeCatMutationLock(projectRoot, () =>
-          createOwnedRuntimeCat(projectRoot, { ...input, agentProvider: body.agentProvider }, receipt, () => {
-            if (
-              body.configurationSource === 'native_tool' &&
-              'acp' in body &&
-              body.acp &&
-              dshLauncherProfileState(body.acp.command, body.acp.startupArgs, projectRoot) === 'acp_profile_invalid'
-            )
-              throw new InvalidDshProfile('DSH 的现有 ACP profile 无效，请先在客户端修复配置。');
-          }),
+          createOwnedRuntimeCat(
+            projectRoot,
+            { ...input, agentProvider: body.agentProvider, mcpSupportExplicit: body.mcpSupport !== undefined },
+            receipt,
+            () => {
+              if (
+                body.configurationSource === 'native_tool' &&
+                'acp' in body &&
+                body.acp &&
+                dshLauncherProfileState(body.acp.command, body.acp.startupArgs, projectRoot) === 'acp_profile_invalid'
+              )
+                throw new InvalidDshProfile('DSH 的现有 ACP profile 无效，请先在客户端修复配置。');
+            },
+          ),
         );
         body.catId = result.id;
         replayed = result.replayed;
@@ -1295,7 +1294,11 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
               body.clientId === 'openai' ||
               body.clientId === 'google' ||
               body.clientId === 'kimi' ||
-              body.clientId === 'opencode'),
+              body.clientId === 'opencode' ||
+              // Parity (2026-12-12): Qoder is an ordinary member whose template
+              // enables family MCP. An omitted field must not seed `false`, which
+              // the catalog would then persist as an explicit human opt-out.
+              body.clientId === 'qoder'),
           // F247 KD-17: cli omitted when cloud-only (Remote MCP) provider.
           ...(resolvedCli ? { cli: resolvedCli } : {}),
           ...(!usesAcpTransport && body.cliConfigArgs ? { cliConfigArgs: body.cliConfigArgs } : {}),
@@ -1652,10 +1655,9 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         hasCommandArgsPatch,
         nextCommandArgs,
       });
-      const nextGenericAcpMcpSupport =
-        effectiveClient === 'acp'
-          ? resolveGenericAcpMcpSupportForPatch(body.mcpSupport, body.acp, isClientSwitch)
-          : body.mcpSupport;
+      const nextMcpSupport =
+        body.mcpSupport ??
+        (effectiveClient === 'acp' && genericAcpPatchDefaultsMcpOn(isClientSwitch, body.acp) ? true : undefined);
       // #1208 P2: canonicalize legacy cli.contextWindow to top-level on every save.
       const canonicalContextWindow = canonicalizeContextWindow(currentCat, body.contextWindow);
       const leavesGenericAcpClient =
@@ -1706,7 +1708,12 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         // selection converges to the canonical field on the next edit.
         carrier: effectiveCarrier,
         ...(body.defaultModel !== undefined ? { defaultModel: body.defaultModel } : {}),
-        ...(nextGenericAcpMcpSupport !== undefined ? { mcpSupport: nextGenericAcpMcpSupport } : {}),
+        ...(nextMcpSupport !== undefined
+          ? {
+              mcpSupport: nextMcpSupport,
+              mcpSupportExplicit: body.mcpSupport !== undefined && body.mcpSupportExplicit !== false,
+            }
+          : {}),
         ...(hasCommandArgsPatch
           ? {
               commandArgs: body.commandArgs,
@@ -1751,6 +1758,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
               defaultModel: BUILTIN_GPT_PRO_IDENTITY.defaultModel,
               provider: BUILTIN_GPT_PRO_IDENTITY.provider,
               mcpSupport: BUILTIN_GPT_PRO_IDENTITY.mcpSupport,
+              mcpSupportExplicit: false,
               accountRef: null,
               cli: null,
               commandArgs: [],

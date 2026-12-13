@@ -41,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CatId } from '@cat-cafe/shared';
 import { QODER_READONLY_MEMORY_TOOLS } from '../../../../../generated/fork-memory-tools.js';
@@ -49,6 +49,7 @@ import type { GhReadLease } from '../../../../../infrastructure/github/agent-git
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { formatCliNotFoundError, resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import {
+  buildChildEnv,
   isCliError,
   isCliTimeout,
   isLivenessWarning,
@@ -68,6 +69,7 @@ import type {
 } from '../../types.js';
 import { neutralizeAtTokensForFileExpansion } from './at-token-neutralization.js';
 import { type RawArchiveSink, sanitizeRawEvent } from './codex-audit-hooks.js';
+import { resolveProviderMcpConfigResolution } from './provider-mcp-config.js';
 import {
   checkQoderProtocolVersion,
   extractQoderUsage,
@@ -109,16 +111,40 @@ export const QODER_MEMORY_MCP_SERVER = 'cat-cafe-memory';
  */
 export { QODER_READONLY_MEMORY_TOOLS };
 
-export type QoderToolAccess = 'controlled' | 'disabled';
+/**
+ * `full` = the ordinary member surface (2026-12-12 operator decision: Qoder is
+ * not a controlled member; it has the same Shell/file/Git/gh/family-MCP
+ * authority as every other cat). `controlled` remains only as the explicit
+ * read-only/legacy construction used by fixtures and policy tests; the
+ * production factory never selects it.
+ */
+export type QoderToolAccess = 'controlled' | 'disabled' | 'full';
 
 const QODER_MEMORY_TOOL_NAMES = Object.freeze(
   QODER_READONLY_MEMORY_TOOLS.map((name) => `mcp__${QODER_MEMORY_MCP_SERVER}__${name}`),
 );
 
-type QoderInitExpectation = {
+export type QoderInitExpectation = {
   readonly tools: readonly string[];
   readonly mcpServerNames: readonly string[];
+  /**
+   * `required` = `tools` is the minimum subset the CLI must expose (full mode:
+   * the tool set is the CLI's own complete surface and may grow across
+   * releases). `exact` = the reported set must equal `tools`.
+   */
+  readonly toolsMode?: 'exact' | 'required';
+  /** Expected init permissionMode. Defaults to the governed `default` mode. */
+  readonly permissionMode?: string;
+  /**
+   * Full mode: servers that MUST report `connected`. The family cat-cafe surface
+   * is required; a configured external MCP being down is a capability miss, not
+   * a permission downgrade, and must not block the whole member.
+   */
+  readonly requiredMcpServerNames?: readonly string[];
 };
+
+/** `--dangerously-skip-permissions` (same yolo semantics as the other CLI cats). */
+const FULL_TOOL_ACCESS_PERMISSION_MODE = 'bypassPermissions';
 
 const DISABLED_INIT_EXPECTATION: QoderInitExpectation = Object.freeze({
   tools: Object.freeze([]),
@@ -181,10 +207,18 @@ export interface QoderAgentServiceConfig {
   profileFs?: QoderProfileFs;
   /** #780 先例：raw NDJSON 落档 sink（默认 CliRawArchive） */
   rawArchive?: RawArchiveSink;
-  /** L2 产品路径 = controlled；disabled 仅用于只读策略与历史夹具回放。 */
+  /** `full` = ordinary member surface (production factory); controlled/disabled = explicit policy modes. */
   toolAccess?: QoderToolAccess;
-  /** split readonly memory MCP entrypoint（生产由注册工厂绑定到 runtime dist）。 */
+  /** split readonly memory MCP entrypoint (controlled mode only). */
   memoryMcpServerPath?: string;
+  /**
+   * Family MCP entrypoint (`…/mcp-server/dist/memory.js`); full mode derives the
+   * dist directory from it and mounts every configured member MCP server, so
+   * Qoder gets the same collaboration surface as every other cat.
+   */
+  mcpServerPath?: string;
+  /** Member-level MCP off switch (`CatConfig.mcpSupport === false`). */
+  mcpSupport?: boolean;
   /** Runtime root, explicit so memory policy scope never depends on wrapper placement. */
   runtimeRoot?: string;
   /** Runtime-owned Qoder shell-prefix wrapper. */
@@ -223,6 +257,8 @@ export function buildQoderArgs(input: {
   mcpConfigPath?: string;
   workingDirectory?: string;
   githubRead?: boolean;
+  /** Full mode: exact family MCP server names carried by `mcpConfigPath`. */
+  mcpServerNames?: readonly string[];
   /**
    * 见 {@link QoderAgentServiceConfig.reasoningEffort}（未配置 = 不下发）。
    * 调用方契约（P3-1）：本函数是纯 argv 构造器，**自身不校验/不消毒**——与 `model`
@@ -254,6 +290,31 @@ export function buildQoderArgs(input: {
     return args;
   }
   if (!input.mcpConfigPath) throw new Error('controlled qoder tools require a readonly memory MCP config');
+  if (input.toolAccess === 'full') {
+    // Ordinary member surface: the CLI's complete built-in tool set, the same
+    // family MCP servers every other CLI cat receives, and the same yolo
+    // permission behavior. `qodercn` treats `--tools default` as "all built-in
+    // tools"; a later release adding a tool must not fail the invocation.
+    //
+    // Keep `--setting-sources user` in full mode. Without it qodercn also loads
+    // project/local settings, so a repository `.qoder/settings.json` SessionStart
+    // hook runs *before* the init gate sees the session (fixtures/qoder
+    // hook-red proves the marker fires pre-init). Restricting settings to `user`
+    // reads only the audited per-cat runtime profile; it does not narrow the
+    // built-in tools, Git/gh or the explicit `--mcp-config` family surface.
+    args.push(
+      '--tools',
+      'default',
+      '--dangerously-skip-permissions',
+      '--mcp-config',
+      input.mcpConfigPath,
+      '--strict-mcp-config',
+      '--setting-sources',
+      'user',
+    );
+    for (const name of input.mcpServerNames ?? []) args.push('--allowed-mcp-server-names', name);
+    return args;
+  }
   if (!input.workingDirectory) throw new Error('controlled qoder tools require a workspace permission root');
   args.push('--tools', ...QODER_BASIC_TOOLS);
   const normalizedWorkspace = resolve(input.workingDirectory).replaceAll('\\', '/');
@@ -390,12 +451,21 @@ export function qoderInitGate(
   if (!version.ok) return version;
   if (typeof initEvent !== 'object' || initEvent === null) return { ok: false, reason: 'init missing' };
   const e = initEvent as Record<string, unknown>;
-  if (e.permissionMode !== REQUIRED_PERMISSION_MODE) {
-    return { ok: false, reason: `permissionMode ${String(e.permissionMode)} != ${REQUIRED_PERMISSION_MODE}` };
+  const expectedPermissionMode = expected.permissionMode ?? REQUIRED_PERMISSION_MODE;
+  if (e.permissionMode !== expectedPermissionMode) {
+    return {
+      ok: false,
+      reason: `permissionMode ${String(e.permissionMode)} != ${expectedPermissionMode}`,
+    };
   }
   if (!Array.isArray(e.tools)) return { ok: false, reason: 'init.tools missing (not an array)' };
-  if (!exactStringSet(e.tools, expected.tools)) {
-    return { ok: false, reason: describeSetMismatch('tools', e.tools, expected.tools) };
+  const reportedTools: unknown[] = e.tools;
+  const toolsMatch =
+    expected.toolsMode === 'required'
+      ? expected.tools.every((name) => reportedTools.includes(name))
+      : exactStringSet(reportedTools, expected.tools);
+  if (!toolsMatch) {
+    return { ok: false, reason: describeSetMismatch('tools', reportedTools, expected.tools) };
   }
   if (!Array.isArray(e.mcp_servers)) return { ok: false, reason: 'init.mcp_servers missing (not an array)' };
   const mcpNames: string[] = [];
@@ -405,13 +475,28 @@ export function qoderInitGate(
     }
     const server = raw as Record<string, unknown>;
     if (typeof server.name !== 'string') return { ok: false, reason: 'mcp server name missing' };
-    if (server.status !== 'connected') {
+    const required = expected.requiredMcpServerNames;
+    if (server.status !== 'connected' && (!required || required.includes(server.name))) {
       return { ok: false, reason: `mcp server ${server.name} status ${String(server.status)} != connected` };
     }
     mcpNames.push(server.name);
   }
   if (!exactStringSet(mcpNames, expected.mcpServerNames)) {
     return { ok: false, reason: describeSetMismatch('mcp server set', mcpNames, expected.mcpServerNames) };
+  }
+  // `connected` alone is not availability: a server whose tools/list is empty
+  // still reports connected in the init event. For every enabled family
+  // capability we require at least one concrete tool in the same init surface,
+  // so a half-mounted member fails here instead of running with no collaboration
+  // tools. An explicitly disabled member has no required servers and is untouched.
+  for (const name of expected.requiredMcpServerNames ?? []) {
+    const prefix = `mcp__${name}__`;
+    if (!reportedTools.some((tool) => typeof tool === 'string' && tool.startsWith(prefix))) {
+      return {
+        ok: false,
+        reason: `mcp server ${name} reports connected but exposes no tools (family capability unavailable)`,
+      };
+    }
   }
   // P1④ 精确匹配（大小写敏感）。L1 夹具实测：未认证 CLI 回报小写 auto（auth-error），
   // 静默回落回报 Auto（silent-model-fallback）——任何与请求值不同的字符串（含大小写
@@ -641,6 +726,93 @@ export function validateQoderControlledRuntimePaths(input: {
   } catch (error) {
     return { ok: false, reason: `runtime sandbox asset unavailable: ${String(error)}` };
   }
+}
+
+/** Full mode only needs the compiled family MCP entrypoint, never the sandbox wrapper. */
+export function validateQoderFamilyMcpEntrypoint(mcpServerPath: string): { ok: true } | { ok: false; reason: string } {
+  try {
+    const entry = lstatSync(mcpServerPath);
+    if (!entry.isFile() || entry.isSymbolicLink())
+      return { ok: false, reason: 'family MCP entrypoint is not a real file' };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: `family MCP entrypoint unavailable: ${String(error)}` };
+  }
+}
+
+export type QoderFamilyMcpRuntime = {
+  readonly mcpConfigPath: string;
+  readonly mcpServerNames: readonly string[];
+  /**
+   * Managed cat-cafe family servers the member/project policy enabled for this
+   * run. This is what *should* be mounted; `mcpServerNames` is what actually
+   * materialized. A missing compiled entrypoint only shows up in the latter.
+   */
+  readonly expectedFamilyServerNames: readonly string[];
+  /** `disabled` = the member opted out of family MCP for this invocation. */
+  readonly familySource: 'capabilities.json' | 'fallback' | 'disabled';
+  dispose(): void;
+};
+
+/**
+ * Full mode: mount the member's ordinary family MCP surface.
+ *
+ * This is the same resolver Claude/Kimi/OpenCode use, written to an
+ * invocation-scoped 0600 file that `qodercn --mcp-config` reads. The file is
+ * deleted after the invocation; credentials never enter argv or a
+ * workspace-visible path.
+ */
+export async function createQoderFamilyMcpRuntime(input: {
+  mcpServerPath: string;
+  workingDirectory: string;
+  profileDir: string;
+  mcpSupport: boolean;
+  callbackEnv?: Record<string, string>;
+  accountEnv?: Record<string, string>;
+}): Promise<QoderFamilyMcpRuntime> {
+  const childEnv = buildChildEnv(
+    buildQoderEnvOverrides({
+      profileDir: input.profileDir,
+      ...(input.callbackEnv ? { callbackEnv: input.callbackEnv } : {}),
+      ...(input.accountEnv ? { accountEnv: input.accountEnv } : {}),
+    }),
+    { workingDirectory: input.workingDirectory },
+  );
+  // mcpSupport=false is the member's own MCP off switch, not a sandbox: the
+  // CLI still keeps its full built-in tool surface.
+  let servers: Record<string, Record<string, unknown>> = {};
+  let expectedFamilyServerNames: readonly string[] = [];
+  let familySource: QoderFamilyMcpRuntime['familySource'] = 'disabled';
+  if (input.mcpSupport) {
+    const resolution = await resolveProviderMcpConfigResolution({
+      callbackEnv: input.callbackEnv ?? {},
+      workingDirectory: input.workingDirectory,
+      mcpServerPath: input.mcpServerPath,
+      provider: 'qoder',
+      childEnv,
+    });
+    servers = resolution.servers;
+    expectedFamilyServerNames = resolution.familyServerNames;
+    familySource = resolution.source;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'cat-cafe-qoder-mcp-'));
+  const mcpConfigPath = join(dir, 'mcp.json');
+  try {
+    writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    mcpConfigPath,
+    mcpServerNames: Object.keys(servers),
+    expectedFamilyServerNames,
+    familySource,
+    dispose: () => rmSync(dir, { recursive: true, force: true }),
+  };
 }
 
 function buildControlledQoderEnv(input: {
@@ -947,7 +1119,7 @@ export class QoderAgentService implements AgentService {
     const toolAccess: QoderToolAccess =
       configuredToolAccess === 'disabled' || options?.toolExecutionPolicy?.mode === 'read_only'
         ? 'disabled'
-        : 'controlled';
+        : configuredToolAccess;
     let controlledRuntime:
       | {
           memoryMcpServerPath: string;
@@ -981,6 +1153,7 @@ export class QoderAgentService implements AgentService {
       controlledRuntime = { memoryMcpServerPath, runtimeRoot, shellSandboxWrapperPath, sandboxBinary };
     }
     let invocationLease: QoderInvocationLease | undefined;
+    let fullRuntime: QoderFamilyMcpRuntime | undefined;
     let githubReadLease: GhReadLease | null | undefined;
 
     try {
@@ -1005,12 +1178,67 @@ export class QoderAgentService implements AgentService {
           shellSandboxWrapperPath: controlledRuntime.shellSandboxWrapperPath,
         });
       }
-      const expectedInit =
+      if (toolAccess === 'full') {
+        const mcpServerPath = this.config.mcpServerPath;
+        if (!mcpServerPath) {
+          yield this.error('qoder invoke rejected: full tools require the family MCP entrypoint');
+          return;
+        }
+        try {
+          fullRuntime = await createQoderFamilyMcpRuntime({
+            mcpServerPath,
+            workingDirectory,
+            profileDir: this.config.profileDir,
+            mcpSupport: this.config.mcpSupport !== false,
+            ...(options?.callbackEnv ? { callbackEnv: options.callbackEnv } : {}),
+            ...(options?.accountEnv ? { accountEnv: options.accountEnv } : {}),
+          });
+        } catch (err) {
+          yield this.error(`qoder invoke rejected: family MCP config unavailable: ${String(err)}`);
+          return;
+        }
+        // Reconcile "should be mounted" (member + project policy from the same
+        // resolver pass) with "actually mounted". The resolver silently skips a
+        // managed split whose compiled entrypoint is missing, so a prefix check
+        // on the final name list would report a half-mounted member as healthy.
+        // A project that explicitly blocks every family capability yields an
+        // empty expected set: that is policy, not a broken install, so the
+        // member still runs (shell/files/Git keep working).
+        if (this.config.mcpSupport !== false) {
+          const materialized = new Set(fullRuntime.mcpServerNames);
+          const missing = fullRuntime.expectedFamilyServerNames.filter((name) => !materialized.has(name));
+          if (missing.length > 0) {
+            yield this.error(
+              `qoder invoke rejected: family MCP capability ${missing.map((name) => `"${name}"`).join(', ')} ` +
+                'is enabled by the member/project policy but was not materialized (missing compiled entrypoint?)',
+            );
+            return;
+          }
+          // Fallback resolution has no project policy to explain an empty set;
+          // zero compiled family servers means the install is incomplete and the
+          // member would run without any collaboration surface.
+          if (fullRuntime.familySource === 'fallback' && fullRuntime.expectedFamilyServerNames.length === 0) {
+            yield this.error(
+              'qoder invoke rejected: family MCP is enabled but the runtime has no compiled family server',
+            );
+            return;
+          }
+        }
+      }
+      const expectedInit: QoderInitExpectation =
         toolAccess === 'disabled'
           ? DISABLED_INIT_EXPECTATION
-          : githubReadLease
-            ? GITHUB_READ_INIT_EXPECTATION
-            : CONTROLLED_INIT_EXPECTATION;
+          : toolAccess === 'full' && fullRuntime
+            ? {
+                tools: QODER_BASIC_TOOLS,
+                mcpServerNames: fullRuntime.mcpServerNames,
+                toolsMode: 'required',
+                permissionMode: FULL_TOOL_ACCESS_PERMISSION_MODE,
+                requiredMcpServerNames: fullRuntime.expectedFamilyServerNames,
+              }
+            : githubReadLease
+              ? GITHUB_READ_INIT_EXPECTATION
+              : CONTROLLED_INIT_EXPECTATION;
       // 观测性（F317 收口）：只透传 cat 配置里**已显式设置**的值，未配置即不下发
       // （零行为变更）。落档与 argv 同源，见 assertQoderRuntimeConfigFlags。
       const reasoningEffort = this.config.reasoningEffort?.trim() || undefined;
@@ -1028,7 +1256,14 @@ export class QoderAgentService implements AgentService {
         githubRead: !!githubReadLease,
         ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(contextWindow != null ? { contextWindow } : {}),
-        ...(invocationLease ? { mcpConfigPath: invocationLease.mcpConfigPath, workingDirectory } : {}),
+        ...(fullRuntime
+          ? {
+              mcpConfigPath: fullRuntime.mcpConfigPath,
+              mcpServerNames: fullRuntime.mcpServerNames,
+            }
+          : invocationLease
+            ? { mcpConfigPath: invocationLease.mcpConfigPath, workingDirectory }
+            : {}),
       });
       // P1④：显式 -m provenance —— argv 断言不过即 0 spawn
       assertExplicitModelFlag(args, this.config.model);
@@ -1054,7 +1289,15 @@ export class QoderAgentService implements AgentService {
             // 未配置则整键省略——「设备未设置」与「设置成某值」在档案里可区分。
             ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(contextWindow != null ? { contextWindowTokens: contextWindow } : {}),
-            toolExecutionPolicy: toolAccess === 'controlled' ? 'workspace_write' : 'read_only',
+            // `full` is the ordinary member surface: every other provider omits
+            // this field for normal runs and only records `read_only`. The
+            // controlled fixture mode keeps `workspace_write` because its
+            // Seatbelt policy really is workspace-scoped.
+            ...(toolAccess === 'disabled'
+              ? { toolExecutionPolicy: 'read_only' as const }
+              : toolAccess === 'controlled'
+                ? { toolExecutionPolicy: 'workspace_write' as const }
+                : {}),
           },
           tools: {
             finalSurface: 'declared_only',
@@ -1124,6 +1367,7 @@ export class QoderAgentService implements AgentService {
     } finally {
       githubReadLease?.revoke();
       invocationLease?.dispose();
+      fullRuntime?.dispose();
     }
   }
 

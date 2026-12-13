@@ -8,6 +8,8 @@ tips_exempt: Repair of the existing isolated repository-read capability; no new 
 
 # 隔离载体 GitHub 只读查询 Implementation Plan
 
+> **Superseded for member wiring (2026-12-12)**: 本计划的 read carrier 已不再由 Qoder/ZCode 消费（成员改走普通 guarded gh + 家庭 MCP）；`/api/agent-github-read` broker 保留但无生产成员接线。以下 F317 边界描述为历史记录。
+
 **Feature:** F317 / F032 接入补齐；既有授权线见 `docs/plans/2026-09-13-f317-qoder-phase1-proposal.md`，不新分配 F 号。
 **Goal:** 谱谱（zcode）与银闪（qoder-flash）在自己的真实会话中，经宿主受控入口自主读取获准仓库的 PR、Issue、差异和 CI 状态，GitHub 凭据继续由宿主持有。
 **Acceptance Criteria:** 本计划 AC1–AC7 是新增查询能力的验收；F317 原有 HOME、凭据、Seatbelt、readonly memory 边界继续成立，不把本计划当作原授权线已被修改。

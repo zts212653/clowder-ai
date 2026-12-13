@@ -43,6 +43,7 @@ export function MemberAdditionalFields({
   patch,
   t,
   editing,
+  mcpDecisionPending,
   strategy,
   patchStrategy,
   visualAssets,
@@ -56,6 +57,8 @@ export function MemberAdditionalFields({
   patch: (change: Partial<HubCatEditorFormState>) => void;
   t: MemberText;
   editing: boolean;
+  /** A legacy member stores MCP off without a recorded human decision. */
+  mcpDecisionPending?: boolean;
   strategy: StrategyFormState | null | undefined;
   patchStrategy: (change: Partial<StrategyFormState>) => void;
   onUploadingChange?(uploading: boolean): void;
@@ -288,5 +291,13 @@ export function MemberAdditionalFields({
       />
     );
 
-  return <MemberAdvancedFields form={form} patch={patch} t={t} fields={fields} />;
+  return (
+    <MemberAdvancedFields
+      form={form}
+      patch={patch}
+      t={t}
+      fields={fields}
+      mcpDecisionPending={mcpDecisionPending === true}
+    />
+  );
 }

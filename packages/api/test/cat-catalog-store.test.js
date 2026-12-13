@@ -653,6 +653,32 @@ describe('cat-catalog-store', () => {
     );
   });
 
+  it('records mcpSupport provenance on an explicit Hub update and keeps it on later edits', async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), 'cat-catalog-mcp-provenance-'));
+    const templatePath = join(projectRoot, 'cat-template.json');
+    const template = JSON.parse(readFileSync(REPO_TEMPLATE_PATH, 'utf-8'));
+    writeFileSync(templatePath, JSON.stringify(template, null, 2));
+    writeCatCatalog(projectRoot, template);
+    bootstrapCatCatalog(projectRoot, templatePath);
+
+    updateRuntimeCat(projectRoot, 'qoder', { mcpSupport: false });
+    const raw = JSON.parse(readFileSync(resolveCatCatalogPath(projectRoot), 'utf-8'));
+    const variant = raw.breeds.flatMap((breed) => breed.variants ?? []).find((entry) => entry.catId === 'qoder');
+    assert.equal(variant.mcpSupport, false, 'the switch value itself is unchanged');
+    assert.equal(variant.mcpSupportExplicit, true, 'a Hub save records the explicit decision');
+    assert.equal(
+      toAllCatConfigs(readRuntimeCatCatalog(projectRoot)).qoder.mcpSupportExplicit,
+      true,
+      'the loader projects the provenance for the upgrade check',
+    );
+
+    // Saving unrelated fields must not erase the recorded decision.
+    updateRuntimeCat(projectRoot, 'qoder', { roleDescription: '银线' });
+    const after = JSON.parse(readFileSync(resolveCatCatalogPath(projectRoot), 'utf-8'));
+    const afterVariant = after.breeds.flatMap((breed) => breed.variants ?? []).find((entry) => entry.catId === 'qoder');
+    assert.equal(afterVariant.mcpSupportExplicit, true, 'unrelated saves preserve provenance');
+  });
+
   it('keeps a hand-built qoder member nested under a template breed id (promotion provenance required)', async () => {
     // Reviewer repro (F317 Slice 3 r3): the editor accepts template breed ids
     // via createRuntimeCat({ breedId: 'ragdoll' }); parent-breed template

@@ -15,11 +15,14 @@ export function MemberAdvancedFields({
   patch,
   t,
   fields,
+  mcpDecisionPending,
 }: {
   form: HubCatEditorFormState;
   patch: (change: Partial<HubCatEditorFormState>) => void;
   t: MemberText;
   fields: (items: MemberField[]) => ReactNode;
+  /** The legacy member's stored MCP off has no recorded human decision yet. */
+  mcpDecisionPending: boolean;
 }) {
   const agy = usesAgyNative(form) || usesAgyAcp(form);
   const language = t('zh', 'en') === 'en' ? 'en' : 'zh';
@@ -98,14 +101,49 @@ export function MemberAdvancedFields({
       )}
       {form.clientId === 'opencode' && fields([['provider', '供应商标识', 'Provider ID']])}
       {form.clientId === 'antigravity' && fields([['commandArgs', '启动参数', 'Arguments']])}
-      <label className="flex min-h-11 items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          checked={form.mcpSupport}
-          onChange={(event) => patch({ mcpSupport: event.target.checked })}
-        />
-        MCP
-      </label>
+      {mcpDecisionPending ? (
+        // The stored value alone is not a human decision: before parity
+        // `mcpSupport: false` was the seeded default. Saving this member for an
+        // unrelated edit must not silently record "off", so the choice is an
+        // explicit, visible action (Astra 6.3 review, 2026-12-12).
+        <div
+          data-testid="member-mcp-legacy-decision"
+          className="rounded-xl border border-[var(--console-border-soft)] p-4 text-sm"
+        >
+          <p className="font-medium">{t('家庭 MCP 工具：尚未明确选择', 'Family MCP tools: no decision recorded')}</p>
+          <p className="mt-1 text-cafe-secondary">
+            {t(
+              '这个成员沿用旧版默认（关闭），还没有记录过明确选择。只改名字不会改变它；记录选择前，成员不会以家庭工具启动。',
+              'This member carries the pre-parity default (off) with no recorded decision. A name-only save will not change it; until a decision is recorded the member does not start with family tools.',
+            )}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <button
+              type="button"
+              className="min-h-11 rounded-lg bg-cafe-accent px-4 font-semibold text-[var(--cafe-surface)]"
+              onClick={() => patch({ mcpSupport: true, mcpSupportExplicit: true })}
+            >
+              {t('启用家庭工具', 'Enable family tools')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border px-4"
+              onClick={() => patch({ mcpSupport: false, mcpSupportExplicit: true })}
+            >
+              {t('确认保持关闭', 'Keep tools off')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <label className="flex min-h-11 items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            checked={form.mcpSupport}
+            onChange={(event) => patch({ mcpSupport: event.target.checked, mcpSupportExplicit: true })}
+          />
+          MCP
+        </label>
+      )}
       <p className="text-sm text-cafe-secondary">
         {agy
           ? t(

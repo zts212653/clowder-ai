@@ -1342,7 +1342,7 @@
       "mentionPatterns": ["@zcode"],
       "roleDescription": "智谱 ZCode 本地 ADE harness，Hub 经 ACP adapter 派发 app-server",
       "teamStrengths": "Z.AI/GLM 官方 agent、app-server 长会话、本地凭证",
-      "caution": "走 zcode app-server，不是 ZCode TUI/Desktop。官方没有 ACP stdio。@glm/@谱谱 仍是 OpenCode 橘猫，不要改绑。需要 Hub API-key 账号或启动前 ANTHROPIC_API_KEY；ZCODE_MODEL 来自 catalog。不读用户 ~/.zcode，不写用户配置。本轮不接家庭 MCP。",
+      "caution": "走 zcode app-server，不是 ZCode TUI/Desktop。官方没有 ACP stdio。@glm/@谱谱 仍是 OpenCode 橘猫，不要改绑。需要 Hub API-key 账号或启动前 ANTHROPIC_API_KEY；ZCODE_MODEL 来自 catalog。不读用户 ~/.zcode，不写用户配置。工具环境（Shell/文件/Git/gh）与家庭 MCP 跟其他成员一致，模型账号与会话仍在隔离 HOME。",
       "defaultVariantId": "zcode-default",
       "variants": [
         {
@@ -1350,7 +1350,7 @@
           "catId": "zcode",
           "clientId": "acp",
           "defaultModel": "GLM-5.2",
-          "mcpSupport": false,
+          "mcpSupport": true,
           "personality": "桌面 ADE 的无头入口，官方工具面和 OAuth 跟 ZCode 走",
           "strengths": ["coding", "review", "tool-use"],
           "acp": {
@@ -1382,9 +1382,9 @@
         "secondary": "#E4EAF2"
       },
       "mentionPatterns": ["@qoder", "@银线"],
-      "roleDescription": "Qoder CN CLI（qoderclicn）Qwen 家族成员；家里首个 L2 受控工具面",
-      "teamStrengths": "Qwen 系 coding、六基础工具沙箱执行、只读记忆面",
-      "caution": "L2 受控面：仅 Bash/Edit/Glob/Grep/Read/Write 经 Seatbelt 沙箱 + 只读 cat-cafe-memory 12 工具；无 Agent/Cron/Task/Image/Video/Workflow/Skill。沙箱 darwin-only，缺 sandbox-exec/运行资产/canary 均 fail closed。账号须先绑定（clientId=qoder OAuth）——未登录时 apiKeySource=none 必失败。CLI 验证面版本 1.1.51。",
+      "roleDescription": "Qoder CN CLI（qoderclicn）Qwen 家族成员；与普通成员同等工具权限",
+      "teamStrengths": "Qwen 系 coding、完整 CLI 工具面、家庭协作 MCP",
+      "caution": "普通成员工具面：CLI 自带全部工具 + 家庭 MCP（collab/memory/signals/limb/audio），Shell/文件/Git/gh 与 Claude/Codex/Kimi 同级；不再走 Seatbelt 沙箱与只读记忆面。账号须先绑定（clientId=qoder OAuth）——未登录时 apiKeySource=none 必失败。CLI 验证面版本 1.1.51。",
       "defaultVariantId": "qoder-default",
       "variants": [
         {

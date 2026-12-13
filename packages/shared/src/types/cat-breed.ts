@@ -72,6 +72,13 @@ export interface CatVariant {
   readonly carrier?: CatCarrier;
   readonly defaultModel: string;
   readonly mcpSupport: boolean;
+  /**
+   * Provenance for `mcpSupport`: true only when a human/Hub explicitly saved
+   * the switch. Absent = template/legacy seed and must not be read as an
+   * explicit opt-out (pre-parity Qoder seeds used false while still mounting
+   * the readonly memory MCP).
+   */
+  readonly mcpSupportExplicit?: boolean;
   readonly cli: CliConfig;
   /** F210 Phase G: optional isolated Antigravity CLI profile binding. */
   /** null explicitly clears a template profile in a runtime catalog overlay. */

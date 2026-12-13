@@ -100,6 +100,8 @@ export interface CatData {
   sessionChain?: boolean;
   /** #712: MCP support toggle — when false, disables all MCP for this cat. */
   mcpSupport?: boolean;
+  /** Catalog provenance: true only when a human explicitly recorded the MCP decision. */
+  mcpSupportExplicit?: boolean;
   /** F247: immutable transport identity for the built-in ChatGPT Pro cloud member. */
   identityProtection?: BuiltinCloudIdentityProtection;
   /** F32-b P4: Human-readable variant label (e.g. "4.5", "Sonnet") */

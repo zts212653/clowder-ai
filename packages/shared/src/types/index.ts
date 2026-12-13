@@ -296,6 +296,7 @@ export {
   type CatCarrier,
   catClientSupportsCarrier,
   catClientSupportsNativeTool,
+  genericAcpPatchDefaultsMcpOn,
   getCatCarrierOptions,
   NATIVE_TOOL_CLIENTS,
 } from './cat-carrier.js';
