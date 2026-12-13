@@ -74,6 +74,7 @@ import {
   requirePrivateLaunchDirectory,
 } from './agent-launch-gatekeeper.js';
 import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
+import type { NativeProfileAuthority } from './native-profile-authority.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
@@ -82,8 +83,8 @@ type Invoke = (
   ports?: AgentAdapterNativeRuntime,
   context?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
-type LaunchAuthority = {
-  instance: Pick<PluginInstanceRecord, 'packageDigest' | 'lifecycleRevision'>;
+type LaunchAuthority = NativeProfileAuthority & {
+  instance: NativeProfileAuthority['instance'] & Pick<PluginInstanceRecord, 'lifecycleRevision'>;
   lifetime: AbortSignal;
 };
 
@@ -155,12 +156,12 @@ export function createAgentLaunchTransport({
     { once: true },
   );
 
-  async function currentRevision() {
+  async function currentAuthority() {
     const authority = await readAuthority();
     activation.throwIfAborted();
     if (authority?.lifetime !== activation || authority.instance.packageDigest !== packageDigest)
       throw new HostProviderLaunchRejected('Agent launch activation changed');
-    return authority.instance.lifecycleRevision;
+    return authority;
   }
 
   return async (
@@ -215,7 +216,8 @@ export function createAgentLaunchTransport({
     if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
       throw new HostProviderLaunchRejected('Agent launch session scope is unavailable');
-    const revision = await currentRevision();
+    const authority = await currentAuthority();
+    const revision = authority.instance.lifecycleRevision;
     const workspace = await validateProjectPath(context.cwd);
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
@@ -244,7 +246,7 @@ export function createAgentLaunchTransport({
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
     const configuredProfile = launchInput?.configuredProfile;
     async function assertCurrent() {
-      if ((await currentRevision()) !== revision)
+      if ((await currentAuthority()).instance.lifecycleRevision !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
       assertMember(context);
       if (useFrozenAccount) context?.nativeAccountHome?.assertCurrent?.();
@@ -489,6 +491,10 @@ export function createAgentLaunchTransport({
       });
     }
     const sessionHome = await profile;
+    // A real member home is the only launch that may project Host identity and network keys; an
+    // isolated or session-scoped profile keeps the neutral launch environment.
+    const nativeProfileAuthority =
+      managedProfile?.scope === 'member' && !isolatedProfile ? authority : undefined;
     const filePorts =
       fileResources &&
       createAgentFilePorts(
@@ -598,6 +604,7 @@ export function createAgentLaunchTransport({
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
+      nativeProfileAuthority,
       accountEnv: managedProfile ? (accountLaunch?.env ?? context.accountEnv) : undefined,
       accountSlots:
         savedAccount?.authType === 'api_key'

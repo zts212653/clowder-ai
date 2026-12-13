@@ -1,9 +1,14 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 
+import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
-import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
+import type {
+  PluginInstanceRecord,
+  PluginInventorySnapshot,
+  PluginPackageRecord,
+} from '../host-inventory/types.js';
 import { type OfficialPluginCatalogEntry, WITHDRAWN_BUNDLED_DEFAULTS } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
@@ -88,6 +93,12 @@ export interface InitialPluginInstallationOptions {
     entry: OfficialPluginCatalogEntry,
     inventory: PluginInventorySnapshot,
   ) => Promise<void>;
+  /** Digest-addressed package root used to prove an explicitly absent bundled archive. */
+  readonly packagesRoot?: string;
+  /** Rebuilds an absent digest-addressed archive from the Host-registered bundled source. */
+  readonly restoreBundledArchive?: (entry: OfficialPluginCatalogEntry) => Promise<void>;
+  /** Host quarantine authority: quarantined plugins are never repaired automatically. */
+  readonly isQuarantined?: (pluginId: string) => Promise<boolean>;
   readonly reconcile?: (pluginId: string, instanceId: string) => Promise<void>;
   readonly activate: (
     pluginId: string,
@@ -390,6 +401,101 @@ export function isBundledArchivePromotion(
   );
 }
 
+function isMissingPath(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
+/** Only an absent digest directory is explicit entity loss; replaced bytes are never overwritten. */
+async function bundledArchiveRootMissing(packagesRoot: string, packageDigest: string): Promise<boolean> {
+  try {
+    await lstat(resolve(packagesRoot, packageDirectoryName(packageDigest)));
+    return false;
+  } catch (error) {
+    return isMissingPath(error);
+  }
+}
+
+/**
+ * A completed receipt is not permission to skip a missing installation forever. Repair
+ * only the receipt's exact current bundled release, and only when the owner still wants
+ * it enabled, no later install/uninstall tombstone exists, quarantine is clear, and the
+ * Host can re-admit the same verified archive. Everything else stays owner state.
+ */
+async function reconcileCompletedBundledReceipt(
+  options: InitialPluginInstallationOptions,
+  journal: Journal,
+  entry: OfficialPluginCatalogEntry,
+  record: InitialPluginRecord,
+  promotion: PluginInventorySnapshot | undefined,
+): Promise<'ok' | 'failed'> {
+  if (!record.done || promotion) return 'ok';
+  if (
+    entry.distribution !== 'bundled' ||
+    entry.bundledFormat !== 'archive' ||
+    !record.enabled ||
+    record.version !== entry.version ||
+    record.packageDigest !== entry.packageDigest
+  )
+    return 'ok';
+  if (options.isQuarantined) {
+    // Quarantine is Host authority; an unreadable answer never authorizes a repair.
+    const quarantined = await options.isQuarantined(entry.pluginId).catch(() => true);
+    if (quarantined) return 'ok';
+  }
+
+  let instance: PluginInstanceRecord | undefined;
+  if (record.instanceId) {
+    try {
+      instance = await options.inventory.read.instances.get(record.instanceId);
+    } catch {
+      // A failed read is not evidence of absence; ambiguity never authorizes a repair.
+      return 'ok';
+    }
+  }
+  if (instance) {
+    // Only a currently enabled installation is repaired. Disabled, retired, upgraded
+    // or otherwise owner-changed instances keep their state.
+    if (
+      instance.lifecycleState !== 'installed' ||
+      instance.activationState !== 'enabled' ||
+      instance.packageDigest !== record.packageDigest
+    )
+      return 'ok';
+    if (!options.packagesRoot || !options.restoreBundledArchive) return 'ok';
+    if (!(await bundledArchiveRootMissing(options.packagesRoot, record.packageDigest))) return 'ok';
+    options.signal?.throwIfAborted();
+    try {
+      await options.restoreBundledArchive(entry);
+      options.signal?.throwIfAborted();
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      options.progress?.failed(entry.pluginId, 'install-failed');
+      options.onFailure(entry.pluginId, error);
+      return 'failed';
+    }
+    return 'ok';
+  }
+  // A receipt without an owned instance was closed by an owner install; never invent one.
+  if (!record.instanceId) return 'ok';
+  // Any other instance, including a retired uninstall tombstone or a newer upgrade, wins.
+  let remaining: readonly PluginInstanceRecord[];
+  try {
+    remaining = await options.inventory.read.instances.list(entry.pluginId);
+  } catch {
+    // Silence here keeps a broken inventory from turning a read into an install.
+    return 'ok';
+  }
+  if (remaining.length) return 'ok';
+
+  record.done = false;
+  record.prepared = false;
+  record.instanceId = undefined;
+  record.revision = undefined;
+  options.progress?.planned([entry.pluginId]);
+  await saveJournal(options.statePath, journal);
+  return 'ok';
+}
+
 async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   journal: Journal,
@@ -398,6 +504,7 @@ async function prepareWithBundledDefaults(
   activateAsPrepared = false,
 ) {
   let migrationFailed = false;
+  let healFailed = false;
   const entryIds = new Set(entries.map(({ pluginId }) => pluginId));
   const newDefaults = new Set<string>();
   const concurrency = options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY;
@@ -416,6 +523,13 @@ async function prepareWithBundledDefaults(
     }
     if (!entryIds.has(entry.pluginId)) return;
     const pending = journal.plugins.find((p) => p.pluginId === entry.pluginId);
+    if (
+      pending &&
+      (await reconcileCompletedBundledReceipt(options, journal, entry, pending, promotion)) === 'failed'
+    ) {
+      healFailed = true;
+      return;
+    }
     if (!pending && !(await options.inventory.read.instances.list(entry.pluginId)).length) {
       newDefaults.add(entry.pluginId);
     } else if (!pending || (pending.done && promotion)) {
@@ -448,7 +562,7 @@ async function prepareWithBundledDefaults(
     catalogSnapshot: { entries, status: 'fresh', checkedAt: null },
   };
   if (activateAsPrepared) {
-    let failed = migrationFailed;
+    let failed = migrationFailed || healFailed;
     await forEachWithConcurrency(
       bundled.records.filter((record) => !record.done),
       concurrency,
@@ -461,7 +575,7 @@ async function prepareWithBundledDefaults(
     return { plan: bundled, failed };
   }
   const installFailed = await installPending(options, bundled);
-  return { plan: bundled, failed: migrationFailed || installFailed };
+  return { plan: bundled, failed: migrationFailed || healFailed || installFailed };
 }
 
 /** Installation uses the current selection and activates only after the caller permits it. */
@@ -581,6 +695,19 @@ export async function prepareHostInitialPlugins(options: {
         options.signal,
       );
     },
+    packagesRoot: runtime.paths.packagesRoot,
+    // Re-publish only the Host-registered bundled bytes. Digest verification stays
+    // in the existing source and archive helpers; no catalog download is introduced.
+    restoreBundledArchive: async (entry) => {
+      const [{ fetchOfficialPackageArchive }, { publishPluginPackageArchive }] = await Promise.all([
+        import('../bundled-package-source.js'),
+        import('../official-package-archive.js'),
+      ]);
+      const bytes = await fetchOfficialPackageArchive(entry);
+      await publishPluginPackageArchive(runtime.paths.packagesRoot, entry.packageDigest, bytes);
+    },
+    isQuarantined: async (pluginId) =>
+      (await managerRuntime.quarantines.list()).some((record) => record.pluginId === pluginId),
     loadSelection:
       options.loadSelection ??
       (() =>

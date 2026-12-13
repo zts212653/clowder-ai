@@ -65,16 +65,21 @@ function rtHomeRecent(r) {
 }
 POPUPS['ws.pop'] = function () { return ctVisible('panel') && navTabs('panel').menu ? rtOverflow('panel') : ''; };   /* 全部标签：区域这一次画出来了才有（触发它的按钮在区域的头上） */
 function wsSnippet(body, q) { const i = body.toLowerCase().indexOf(q); const s = Math.max(0, i - 18); return (s ? '…' : '') + body.slice(s, i + q.length + 30).replace(/\n/g, ' ') + '…'; }
+/* 铺满的工作台盖住了标题行：开关统一在画完的头（含主题自己的头）闭合前放一次，别处不再画第二个 */
+function wsHeadWithWideToggle(html) {
+  const t = S.panelWide ? integratedPanelToggles() : null;
+  if (!html || !t || !t.workbenchExpanded || !t.workbench) return html;
+  const at = html.lastIndexOf('</div>');
+  return at < 0 ? html : html.slice(0, at) + t.workbench + html.slice(at);
+}
 function panelHtml() {
   const r = 'panel', b = REGION_TABS[r], ts = navTabs(r);
   if (!b.exists(navTabCur(r))) rtShow(r, rtHome(r));
   rtSplitSync(r);
   const cur = navTabCur(r); rtEnsure(r, cur);
   if (b.before) b.before();
-  const toggles = integratedPanelToggles(), head = wsHeadHtml();
-  const header = toggles?.workbenchExpanded ? head.replace(/<\/div>$/, function () { return toggles.workbench + '</div>'; }) : head;
   return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
-    header + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
+    wsHeadWithWideToggle(wsHeadHtml()) + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
 }
 /* 区域的框架提示（绑定方给 { tone, text, act }）：组件库的提示条，“知道了”执行 act */
 function rtNotice(n) { return n ? '<div class="ws-fnotice">' + notice({ tone: n.tone, text: n.text, action: btn(tc('common.gotIt'), { sm: true, act: n.act, data: ' data-v=""' }) }) + '</div>' : '';

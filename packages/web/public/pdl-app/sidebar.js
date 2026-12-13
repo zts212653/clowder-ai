@@ -674,9 +674,15 @@ function bindSidebar() {
     if (CS.navHidden) pathSet('cs.navHidden', false);
     if (window.innerWidth <= 960) S.navOpen = true;
     if (space() !== 'cafe') go(chatPort.threadId === 'default' ? 'home' : 'chat', { address: true });
+    /* 折叠入口（侧栏收起时的搜索图标 / Ctrl+K）会随侧栏展开一起消失：先正常展开重画，再把 navFind
+       锚到展开后真正的搜索按钮上，最后才打开弹窗。否则 popPush 会按 at: trigger 锚到正在消失的入口，
+       重画后弹窗被连带收起，nav-q 也随之消失、焦点落空。 */
+    if (!el || el.closest?.('[data-nav-collapsed-search]')) {
+      if (!document.querySelector('.nav [data-act="searchOpen"]')) render(true);
+      popAnchorAt('navFind', '.nav [data-act="searchOpen"]');
+    }
     CS.navFind = true;
     render(true);
-    if (!el?.isConnected) popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
     focusField('nav-q');
   };
   VM.navFind = function () {

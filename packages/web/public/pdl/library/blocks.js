@@ -661,22 +661,25 @@ Object.assign(PDL_BLOCKS, {
   },
   /* 一排控件：items；或 left / right（右边的推到末尾），可以带片段 parts。角色见 PDL_ROLES.toolbar；什么都没有就不画 */
   toolbar: function (b, sc, root) {
-    const v = b.variant || '';
+    const v = b.variant || '', headToggles = v === 'head' && typeof integratedChatHeadControls === 'function' ? integratedChatHeadControls() : null;
+    /* integrated 的标题行自己带着两个面板开关：主题里原来的抽屉入口由这一行代替，不再画第二份 */
+    const items = !headToggles ? b.items : (b.items || []).filter(function (c) { return !(c && (c.variant === 'drawer' || c.variant === 'reveal')); });
     let inner;
     if ((b.ordered || b.kind === 'actions') && b.key) {   /* 操作组（kind: 'actions'）默认就是一排格子，用户可以在组内编排（不用逐个开启）。grow 之前的项默认从起始端排，之后的从结束端排；每项按种类占 span 个格子；固定的（locked，比如发送）不动 */
       let anchor = 'start';
       const bk = v === 'head' ? backTake('page') : '';   /* 作为容器头的工具条：返回是它最前面固定的一格 */
-      const items = (bk ? [{ key: 'back', html: bk, span: 's', anchor: 'start', locked: true }] : []).concat((b.items || []).map(function (c) {
+      const cells = (bk ? [{ key: 'back', html: bk, span: 's', anchor: 'start', locked: true }] : []).concat(headToggles ? headToggles.left.map(function (html, i) { return { key: 'panelHead' + i, html: html, span: 's', anchor: 'start', locked: true }; }) : []).concat((items || []).map(function (c) {
         if (c.type === 'grow') { anchor = 'end'; return null; }
         const html = pvControl(c, sc, root); if (!html) return null;
         return { key: c.key || c.variant || c.act || c.type, html: html, span: c.span || 's', anchor: anchor, locked: !!c.locked };   /* 没写 key 的项按它的动作认 */
-      })).filter(Boolean);
-      return cellsHtml({ key: b.key, axis: 'row', items: items, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
+      })).concat(headToggles ? headToggles.right.map(function (html, i) { return { key: 'panelWorkbench' + i, html: html, span: 's', anchor: 'end', locked: true }; }) : []).filter(Boolean);
+      return cellsHtml({ key: b.key, axis: 'row', items: cells, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
     }
     const hidden = b.hidden != null && pvOk(b.hidden, sc, root);
     const bk = v === 'head' && !b.key && !hidden ? backTake('page') : '';
-    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : ''); }
-    else inner = bk + pvControls(b.items, sc, root) + pvParts(b.parts, sc, root);
+    const leftToggles = headToggles ? headToggles.left.join('') : '', rightToggles = headToggles ? headToggles.right.join('') : '';
+    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + leftToggles + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : '') + rightToggles; }
+    else inner = bk + leftToggles + pvControls(items, sc, root) + pvParts(b.parts, sc, root) + rightToggles;
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */

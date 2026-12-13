@@ -14,12 +14,20 @@
 .app:has(> .app-topbar) .chat-head:has(> .nav-toggle):not(:has(> :not(.nav-toggle, .cafe-expand, .grow))) { display: none; }
 .app-integrated :is(.nav-toggle, .cafe-expand, .rt-handle, .btn[data-act="wsReopen"]),
 .app-integrated .chat-head:has(> .nav-toggle):not(:has(> :not(.nav-toggle, .cafe-expand, .grow))) { display: none; }
-.app-integrated :is(.main-col, .main):has(> .panel-toggle-head) { display: flex; flex-direction: column; }
+:is(.main-col, .main):has(> .panel-toggle-head) { display: flex; flex-direction: column; min-height: 0; }
 .panel-toggle-head { position: relative; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; height: calc(var(--ctl-m) + 2 * var(--sp-hair)); flex: none; padding-inline: var(--sp-s); pointer-events: none; }
 .panel-toggle-head > .panel-toggle { pointer-events: auto; }
 .panel-toggle-head > [data-panel-toggle="workbench"] { margin-inline-start: auto; }
+.panel-toggle-head { position: sticky; inset-block-start: 0; background: var(--bg-page); }   /* 没有标题行的长页：兜底的一条跟着滚动留在顶上 */
+:is(.main-col, .main):has(> .panel-toggle-head) .chat { flex: 1 1 0; min-height: 0; height: auto; }   /* 独立的一条占了高度：会话按剩下的一格排，不再多出 36px 滚动 */
 .app-integrated .nav-head > [data-panel-toggle="nav"], .app-integrated .panel-head.ws-head > [data-panel-toggle="workbench"] { align-self: center; }
 .app-integrated .nav-head > [data-panel-toggle="nav"] { margin-inline-start: auto; }
+.app-integrated .chat-head > [data-panel-toggle="workbench"] { margin-inline-start: auto; }   /* 标题行最右：和会话图标同一行，分栏打开也不搬家 */
+.app-integrated :is(.chat-head, .nav-head, .panel-toggle-head) > .btn.panel-toggle[aria-pressed="true"] { background: var(--bg-selected); color: var(--fg-strong); }   /* 已展开：和导航项的选中态同一档 */
+.app-integrated .main-col.chat-host { display: flex; flex-direction: column; min-height: 0; overflow: clip; }   /* 会话：外层不再滚，只有 #stream 滚 */
+.app-integrated .main-col.chat-host .chat { flex: 1 1 0; min-height: 0; height: auto; }
+.app-integrated .main-col.chat-host .chat > .chat-head { position: sticky; inset-block-start: 0; z-index: var(--z-raised); background: var(--bg-page); flex: none; }   /* 标题始终在视口顶 */
+.app-integrated .main-col.scroll .chat-head { position: sticky; inset-block-start: 0; z-index: var(--z-raised); background: var(--bg-page); }   /* 首页这类还有外层滚动的标题行，同样不跟着滚走 */
 .rail { background: var(--bg-rail); display: flex; flex-direction: column; align-items: center; gap: var(--sp-xs); padding-block: var(--sp-m); min-height: 0; }
 .rail-btn { width: var(--ctl-l); height: var(--ctl-l); border-radius: var(--r-m); display: grid; place-items: center; color: var(--fg-muted); border: 0; background: none; cursor: pointer; position: relative; --badge-in: var(--sp-xs); --badge-in-count: calc(var(--sp-xs) * -.5); }   /* 窄栏按钮只给徽标的摆放 token（徽标用自己的 corner 选项） */
 .rail-btn:hover { background: var(--bg-hover); color: var(--fg-strong); }

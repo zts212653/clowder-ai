@@ -466,6 +466,28 @@ function statefulAdapters(entries) {
   };
 }
 
+function trustedBundledLoginEntry(overrides = {}) {
+  const found = BUNDLED_AGENT_DEFINITIONS.flatMap(({ manifest, producer }) =>
+    producer.adapterDeclaration.adapters.map((adapter) => ({ manifest, adapter })),
+  ).find(({ adapter }) =>
+    adapter.launchPlan?.some(
+      ({ action, executable }) =>
+        action === 'detect' &&
+        executable.source === 'packageNode' &&
+        executable.nativeInput?.command === adapter.clientId,
+    ),
+  );
+  assert.ok(found, 'a bundled client must declare the same client id and native CLI');
+  return {
+    pluginId: found.manifest.pluginId,
+    contributionId: found.adapter.id,
+    clientId: found.adapter.clientId,
+    carrier: found.adapter.carriers[0],
+    launchPlan: found.adapter.launchPlan,
+    ...overrides,
+  };
+}
+
 test('aborting during the bounded startup wait returns a clean retry response', async (t) => {
   const f = await fixture(t, { list: async () => [] }, undefined, () => [], { initialPluginsStarting: () => true });
   const requestRaw = new EventEmitter();
@@ -589,6 +611,76 @@ test('expected adapter states stay candidates while timeouts and probe errors de
     { id: 'plugin:fixture.slow/slow', reason: 'timeout' },
     { id: 'plugin:fixture.broken/broken', reason: 'probe_error' },
   ]);
+});
+
+test('a trusted bundled login-required probe exposes the fixed copyable login command', async (t) => {
+  const entry = trustedBundledLoginEntry({ state: { status: 'login-required', reason: 'auth_login_required' } });
+  const adapters = statefulAdapters([entry]);
+  const f = await fixture(t, adapters.runtime);
+  for (const [pluginId, value] of adapters.authorities) f.setSplitAuthority(pluginId, value);
+  const command = entry.clientId + ' auth login';
+  const projection = (await f.request()).json();
+  assert.deepEqual(projection.readiness, { state: 'ready' });
+  assert.equal(projection.candidates.length, 1);
+  const candidate = projection.candidates[0];
+  assert.equal(candidate.installed, true);
+  assert.equal(candidate.readiness.status, 'login_required');
+  assert.equal(candidate.readiness.loginCommand, command);
+  assert.ok(candidate.readiness.checkedAt > 0);
+  const refreshed = (await f.request({ refresh: true })).json();
+  assert.equal(refreshed.candidates[0].readiness.status, 'login_required');
+  assert.equal(refreshed.candidates[0].readiness.loginCommand, command);
+  assert.ok(refreshed.candidates[0].readiness.checkedAt > 0);
+});
+
+test('trusted bundled probes without the standard login reason expose no login command', async (t) => {
+  for (const [scenario, state] of [
+    ['ready with the login reason', { status: 'ready', reason: 'auth_login_required' }],
+    ['unavailable with the login reason', { status: 'unavailable', reason: 'auth_login_required' }],
+    ['login-required with another reason', { status: 'login-required', reason: 'other_reason' }],
+    ['login-required without a reason', { status: 'login-required' }],
+  ]) {
+    const entry = trustedBundledLoginEntry({ state });
+    const adapters = statefulAdapters([entry]);
+    const f = await fixture(t, adapters.runtime);
+    for (const [pluginId, value] of adapters.authorities) f.setSplitAuthority(pluginId, value);
+    const candidate = (await f.request()).json().candidates[0];
+    assert.equal(candidate.readiness?.loginCommand, undefined, scenario);
+  }
+});
+
+test('a stranger plugin cannot forge a login command from its declaration or reason', async (t) => {
+  const trusted = trustedBundledLoginEntry();
+  const stranger = statefulAdapters([
+    {
+      pluginId: 'fixture.login',
+      contributionId: 'login',
+      clientId: trusted.clientId,
+      carrier: 'cli',
+      launchPlan: trusted.launchPlan,
+      state: { status: 'login-required', reason: 'auth_login_required' },
+    },
+  ]);
+  const forged = await fixture(t, stranger.runtime);
+  for (const [pluginId, value] of stranger.authorities) forged.setSplitAuthority(pluginId, value);
+  const strangerCandidate = (await forged.request()).json().candidates[0];
+  assert.equal(strangerCandidate.readiness.status, 'login_required');
+  assert.equal(strangerCandidate.readiness.loginCommand, undefined);
+
+  const tamperedPlan = structuredClone(trusted.launchPlan);
+  const detectPlan = tamperedPlan.find(({ action }) => action === 'detect');
+  detectPlan.executable.nativeInput.command = 'forged-cli';
+  const tampered = statefulAdapters([
+    trustedBundledLoginEntry({
+      state: { status: 'login-required', reason: 'auth_login_required' },
+      launchPlan: tamperedPlan,
+    }),
+  ]);
+  const g = await fixture(t, tampered.runtime);
+  for (const [pluginId, value] of tampered.authorities) g.setSplitAuthority(pluginId, value);
+  const trustedCandidate = (await g.request()).json().candidates[0];
+  assert.equal(trustedCandidate.readiness.status, 'login_required');
+  assert.equal(trustedCandidate.readiness.loginCommand, undefined);
 });
 
 test('structured probe and summary logs expose only bounded timings and identifiers', async (t) => {
