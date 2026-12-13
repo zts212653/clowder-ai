@@ -1,6 +1,7 @@
 /* @layer: visual
  * @host-contract: PDL chatpage, composer, projectChatData, inbox locators and msgJump
  * @shim-until: Host exposes a pre-composer slot and complete per-thread decision anchors. */
+.chat[data-ocontainer="main.chat"]:has(> .dsh-pending-bar > .dsh-pending-steps:not([hidden])) .yn-pending-bar,
 .chat[data-ocontainer="main.chat"]:has(> .dsh-pending-bar) > .composer-wrap [data-act="streamLatest"] {
   display: none;
 }

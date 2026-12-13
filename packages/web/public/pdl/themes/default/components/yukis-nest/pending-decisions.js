@@ -182,7 +182,7 @@ function copyMessageProjection(item, changes) {
     if (curTid !== tid && typeof A.thread === 'function') {
       await A.thread({ id: tid });
     }
-    if (typeof A.inboxToggle === 'function') return A.inboxToggle({}, el);
+    if (typeof A.inboxToggle === 'function') return A.inboxToggle({ view: 'main' }, el);
   }
 
   if (typeof A === 'object' && A) {
@@ -341,7 +341,7 @@ function copyMessageProjection(item, changes) {
         '>' +
         h(goLabel) +
         '</button>' +
-        (item?.mid ? '<button type="button" class="yn-decide-btn" data-act="inboxToggle">' + h(tr('待办', 'Inbox')) + '</button>' : '') +
+        (item?.mid ? '<button type="button" class="yn-decide-btn" data-act="inboxToggle" data-view="main">' + h(tr('待办', 'Inbox')) + '</button>' : '') +
         '</div>' +
         backHtml +
         '</div>';
