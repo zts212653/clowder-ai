@@ -2484,9 +2484,9 @@ function bindMembers() {
           setup.occupiedAliases = result.occupiedAliases || (starting && previous?.occupiedAliases) || [];
           setup.partialFailures = result.partialFailures || [];
           setup.singleClientReuseMode = result.singleClientReuseMode;
-          // On the first scan, keep provisional clients visible without turning their
-          // temporary assignments into durable choices for the completed recommendation.
-          if (setup.firstRun && setup.readiness?.state === 'starting' && !setup.rows.length) return chatDataRender();
+          // On a provisional scan, answered clients are progress, not a final team: keep the
+          // builder empty (or the previous rows) until the host finishes, on every run.
+          if (setup.readiness?.state === 'starting' && !setup.rows.length) return chatDataRender();
           const hasSelectableRuntime = setup.detectedRuntimes.some(function (runtime) {
             return runtime.selectable;
           });
@@ -2608,9 +2608,11 @@ function bindMembers() {
             return runtime.selectable;
           });
           const incompleteProbe = !hasSelectableRuntime && partialFailures.length > 0;
-          // A fresh team needs the full recommendation. Editing an existing team can
-          // keep the usable rows when only individual probes timed out.
-          const waitingForBundled = setup.readiness?.state === 'starting' && (setup.firstRun || !partialFailures.length);
+          // Creation stays locked whenever the host reports 'starting', so the bounded
+          // recheck must follow that same lock. Answered clients and partial failures are
+          // progress, not a reason to stop rechecking; only a ready team with partial
+          // failures is a usable final state.
+          const waitingForBundled = setup.readiness?.state === 'starting';
           const retryableProbe =
             waitingForBundled ||
             setup.readiness?.action === 'retry' ||
@@ -2640,6 +2642,9 @@ function bindMembers() {
     const g = S.nativeSetup;
     if (!g) return null;
     const readyRuntimes = g.detectedRuntimes.filter((runtime) => runtime.selectable);
+    // A starting host answers with partial clients; they may be shown as progress but must not
+    // become selectable rows or unlock creation before the final scan arrives.
+    const provisional = g.readiness?.state === 'starting';
     // Three orthogonal async states: detecting (nativeDetect), creating (nativeCreate), and each row's
     // own model catalog load. `anyBusy` is only the re-entry lock; it never drives copy or progress.
     const anyBusy = !!(g.detecting || g.creating || g.rows.some((row) => row.loading));
@@ -2729,7 +2734,7 @@ function bindMembers() {
       const form = p.form;
       const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
       // Keep pending edits and created receipts during a retry, without offering a stale catalog.
-      const unconfirmed = !row.created && !readyRuntimes.length;
+      const unconfirmed = !row.created && (!readyRuntimes.length || provisional);
       const caps = switching || unconfirmed ? undefined : row.capabilities;
       const modelInput = switching ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
@@ -2897,7 +2902,7 @@ function bindMembers() {
       guide,
       createDisabled:
         anyBusy ||
-        (g.firstRun && g.readiness?.state === 'starting') ||
+        provisional ||
         !selected.length ||
         selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
       canEnter: !selected.length && hasCreated,

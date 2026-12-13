@@ -1,0 +1,158 @@
+// @vitest-environment node
+
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { expect, it, vi } from 'vitest';
+
+type Catalog = { defaultModel: string; defaultModelLabel: string };
+
+function build(id: string) {
+  const runtime = { id, label: id, selectable: true };
+  return {
+    runtime,
+    slot: {
+      id,
+      roleLabel: id,
+      selected: true,
+      selectable: true,
+      runtime,
+      form: { displayName: id, mentionPatterns: `@${id}`, defaultModel: '', carrier: 'cli' },
+    },
+  };
+}
+
+function openBuilder() {
+  const roles = ['a', 'b', 'c'].map(build);
+  const partial = {
+    readiness: { state: 'starting', action: 'retry' },
+    detectedRuntimes: roles.map(({ runtime }) => runtime),
+    roleSlots: roles.map(({ slot }) => slot),
+    // member-actions.ts maps partial failures to ids before the VM sees them.
+    partialFailures: ['slow'],
+  };
+  const complete = {
+    readiness: { state: 'ready' },
+    detectedRuntimes: roles.map(({ runtime }) => runtime),
+    roleSlots: roles.map(({ slot }) => slot),
+  };
+  const action = vi.fn(async (name: string, args: { value: string }) => {
+    if (name === 'nativeDetect') return action.detection;
+    if (name !== 'qsRuntimeModels') throw Error(name);
+    const { slot } = JSON.parse(args.value);
+    return { slot, capabilities: action.models() };
+  }) as ReturnType<typeof vi.fn> & { detection: typeof partial | typeof complete; models: ReturnType<typeof vi.fn> };
+  action.detection = partial;
+  action.models = vi.fn((): Catalog => ({ defaultModel: 'current', defaultModelLabel: 'current' }));
+  const paint = vi.fn();
+  const ctx = createContext({
+    VM: {},
+    A: {},
+    CHANGES: {},
+    INPUTS: {},
+    SET_AFTER: {},
+    PAGES: {},
+    ENT: {},
+    FORMS: {},
+    S: { route: 'home', popOn: { nativeSetup: true } },
+    CS: { voice: {} },
+    PLATFORM: { uuid: () => 'cold-start' },
+    document: { addEventListener() {} },
+    on() {},
+    formDraft() {},
+    beforeRender() {},
+    settleHold: <T>(p: T) => p,
+    render: paint,
+    chatDataRender: paint,
+    tc: (key: string, value?: string) => value || key,
+    // One saved cat makes this a cold re-open, not a first-run team.
+    chatRead: () => ({ cats: [{ id: 'saved-cat' }] }),
+    chatPort: { action },
+    api: { on() {} },
+    memberFields: {},
+    setTimeout: vi.fn(() => 1),
+    clearTimeout: vi.fn(),
+  });
+  runInContext(`${readFileSync('public/pdl-app/members.js', 'utf8')}\nbindMembers();`, ctx);
+  return { A: ctx.A, S: ctx.S, view: ctx.VM.nativeSetup, action, timer: ctx.setTimeout };
+}
+
+it('never presents a partial cold scan as the final team', async () => {
+  const { A, S, view, action } = openBuilder();
+  await A.nativeDetect({ refresh: false });
+
+  // The host is still starting: answered clients are useful progress but not a final team.
+  expect(view()).toMatchObject({
+    readiness: { state: 'starting' },
+    items: [],
+    totalCount: 3,
+    createDisabled: true,
+  });
+  expect(S.nativeSetup.rows).toHaveLength(0);
+  expect(action.models).not.toHaveBeenCalled();
+
+  // A later complete scan produces the rows once, including the clients it added.
+  action.detection = {
+    readiness: { state: 'ready' },
+    detectedRuntimes: action.detection.detectedRuntimes.concat(
+      ['d', 'e', 'f'].map((id) => ({ id, label: id, selectable: true })),
+    ),
+    roleSlots: action.detection.roleSlots,
+  };
+  await A.nativeDetect({ refresh: true });
+  expect(view()).toMatchObject({ items: [{}, {}, {}], totalCount: 6, createDisabled: false });
+});
+
+it('locks a previous ready team while a later scan is still starting', async () => {
+  const { A, view, action } = openBuilder();
+  action.detection = {
+    readiness: { state: 'ready' },
+    detectedRuntimes: ['a', 'b', 'c'].map((id) => ({ id, label: id, selectable: true })),
+    roleSlots: ['a', 'b', 'c'].map((id) => build(id).slot),
+  };
+  await A.nativeDetect({ refresh: false });
+  expect(view().items).toHaveLength(3);
+  action.detection = {
+    readiness: { state: 'starting', action: 'retry' },
+    detectedRuntimes: [{ id: 'a', label: 'a', selectable: true }],
+    roleSlots: [build('a').slot],
+  };
+  await A.nativeDetect({ refresh: true });
+  expect(view()).toMatchObject({
+    readiness: { state: 'starting' },
+    createDisabled: true,
+    items: [{ selectable: false, runtimeDisabled: true }, { selectable: false }, { selectable: false }],
+  });
+});
+
+it('rechecks a starting host that already has usable answers and partial failures', async () => {
+  const { A, S, view, action, timer } = openBuilder();
+  action.detection = { ...action.detection, partialFailures: ['slow'] };
+  await A.nativeDetect({ refresh: false });
+
+  // Creation is locked by the starting state, so the bounded recheck must follow that same lock.
+  expect(view()).toMatchObject({ readiness: { state: 'starting' }, createDisabled: true, retrying: true });
+  expect(timer).toHaveBeenCalledTimes(1);
+  await A.nativeCreate();
+  expect(action.mock.calls.map(([name]) => name)).toEqual(['nativeDetect']);
+
+  // The bounded retry settles on the host's final team instead of staying locked.
+  action.detection = { ...action.detection, readiness: { state: 'ready' } };
+  await timer.mock.calls.at(-1)![0]();
+  expect(S.nativeSetup.rows).toHaveLength(3);
+  expect(view()).toMatchObject({ createDisabled: false, retrying: false });
+  expect(timer).toHaveBeenCalledTimes(1);
+});
+
+it('does not poll a ready team that only has partial failures', async () => {
+  const { A, view, action, timer } = openBuilder();
+  action.detection = { ...action.detection, readiness: { state: 'ready' }, partialFailures: ['slow'] };
+  await A.nativeDetect({ refresh: false });
+
+  expect(view()).toMatchObject({
+    createDisabled: false,
+    retrying: false,
+    partialFailureCount: 1,
+    items: [{}, {}, {}],
+  });
+  expect(timer).not.toHaveBeenCalled();
+});
