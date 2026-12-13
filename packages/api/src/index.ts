@@ -2141,7 +2141,7 @@ async function initializeApi(
   const portDiscovery = new PortDiscoveryService();
   if (PREVIEW_GATEWAY_ENABLED) {
     try {
-      await previewGateway.start();
+      await previewGateway.start({ allowPortFallback: process.env.PREVIEW_GATEWAY_PORT === undefined });
       app.log.info(`[preview] Gateway started on port ${previewGateway.actualPort}`);
     } catch (err) {
       app.log.warn(`[preview] Gateway failed to start: ${(err as Error).message}`);
@@ -6122,7 +6122,7 @@ async function initializeApi(
   });
   await app.register(previewRoutes, {
     portDiscovery,
-    gatewayPort: PREVIEW_GATEWAY_ENABLED ? previewGateway.actualPort || PREVIEW_GATEWAY_PORT : 0,
+    gatewayPort: previewGateway.actualPort,
     runtimePorts,
     socketEmit: (event, data, room) => {
       socketManager?.broadcastToRoom(room, event, data);
