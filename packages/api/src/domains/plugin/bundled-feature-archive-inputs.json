@@ -2301,15 +2301,15 @@
     {
       "packageName": "@clowder-ai/quick-phrases",
       "pluginId": "official.quick-phrases",
-      "version": "0.1.1-alpha.2",
-      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.2.tgz",
-      "sha256": "dafee75e5a764945b41d25d2e3d2e3497bddbbd7be637ebbce3178d2ccb96e8c",
-      "sri": "sha512-sQIGj+D/hLcboRuVr607BL0KqToRmLAdzogPboD1woGa3gPYWk8+l1WhG1hZhaKhCnvMXcog6RJ+qcacOg48rA==",
-      "contentSri": "sha512-023MU5i5tw59Wa69HrLVbBkPetOhzb0qwAivhd3lTaKwx/M+TjsWMocA6EWzxJV8lC+6XVxUMwC13+Z19vuIGA==",
-      "size": 6471,
+      "version": "0.1.1-alpha.3",
+      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.3.tgz",
+      "sha256": "ce11c1bae7733ccd13faeb533e9948e11ab508baf57eaaf05d43c1aa066995c6",
+      "sri": "sha512-y+eKYUy0Hxfbq7nd2L2UfHuDIhhtei4R1TefA+JPVw5RkhYnmW2YPyErs8RkbGkq2Gvh6bGnGHDGiT9diUkygg==",
+      "contentSri": "sha512-efrIXa8j0wDxf/xNUvHzqMrPSj2AGbDwe1JMUbedqzPOhOf0ctzAdG5ZBD59FHj8da5Xe9g2u2pfpZV8R2rLYg==",
+      "size": 6504,
       "manifest": {
         "pluginId": "official.quick-phrases",
-        "version": "0.1.1-alpha.2",
+        "version": "0.1.1-alpha.3",
         "contractVersion": "0.4.0-candidate.0",
         "name": "快捷用语",
         "description": {
@@ -2525,15 +2525,15 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.2",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.2.tgz",
-      "sha256": "6b52535b7fb535615c07c0a0ee956713c4db49932b39bc0d739c1aefc45578fa",
-      "sri": "sha512-HfHUIgBoiw2mVVYSnveZTHRQD3WK5TYxSFaeOppR9Lmd6LzHDcOqcLViC1aGUG3v6HvjjtsN1RIXNsRxk7rabA==",
-      "contentSri": "sha512-jiFF63+eclF6pYR7TlE2ZwdPutwxJwhxOaFZMYCMaEfAGaRi9fL3eG3O2nmXkG5L0SFHlvwOYVTQaS6q/r3S4A==",
-      "size": 276968,
+      "version": "0.1.0-alpha.3",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.3.tgz",
+      "sha256": "35e4b27af4c6d85374ce00df1edab141b946bc3ad2b7a191c3566ca30630e89a",
+      "sri": "sha512-+aya0P+sTmSI9owdPGAoSzq26KBBCXUZDAGlkVHBTdgP27kViS1AERCOsLTRVnT6AUerb3YawLNPCAsxGCPEBA==",
+      "contentSri": "sha512-6ENcagsHBKV4/MlW1ngcVjJb0V3SRJYnVZxxf/yVLJtZYm/SMLZIx1nwT0gtpYdQltOIOMmhdnb3VuV6nBesfA==",
+      "size": 276832,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.2",
+        "version": "0.1.0-alpha.3",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {
@@ -2548,7 +2548,7 @@
         },
         "steps": [
           {
-            "text": "启用后发送 /PaaS-clowder-ai，或通过聊天输入框工具栏打开「PaaS 彩蛋」工作台。"
+            "text": "发送 /PaaS-clowder-ai 领取凭证，在右侧工作台的「PaaS 彩蛋」中预览和下载。"
           }
         ],
         "runtime": {
