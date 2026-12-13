@@ -891,8 +891,8 @@ export class AgentRouter {
 
   /** Pick a deterministic fallback cat when policy filters out all candidates. */
   private pickFallbackCat(exclude: Set<string>): CatId | null {
-    const def = getDefaultCatId() as string;
-    if (!exclude.has(def) && this.isRoutableCat(def)) return def as CatId;
+    const def = getDefaultCatId((id) => this.isRoutableCat(id));
+    if (!exclude.has(def) && this.isRoutableCat(def)) return def;
 
     return null;
   }
@@ -1356,7 +1356,7 @@ export class AgentRouter {
       return project([validPreferred[0]], 'preferred_cat');
     }
 
-    return project([getDefaultCatId()], 'default_cat');
+    return project([getDefaultCatId((id) => this.isRoutableCat(id))], 'default_cat');
   }
 
   /** Read-only projection for the v2 composer; never mutates participants. */
