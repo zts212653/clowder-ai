@@ -17,8 +17,28 @@ vm.runInContext(defOf(/Object\.assign\(PDL_SCHEMA, \{[\s\S]*?\n\}\);\n/)[0], ctx
 /* 文案：视图里用 tr() 取的字在这里换成 't:键' 记号，这样能看出哪些字是文案键、哪些还是写死的字面量 */
 vm.runInContext("this.I18N = {}; this.defineI18nPack = function (ns, p) { this.I18N[ns] = p; return p; }; this.tc = function (k) { return 't:' + k; };", ctx);
 /* 主题的页面定义：每个主题的数据（构建从 pdl/*.yaml 合成的 pdl.js）里的视图、行模板、节点模板；片段引用（$frag）照加载时一样换成片段 */
-ctx.pdlThemeLoad = function (pdl) {
-  const expand = x => Array.isArray(x) ? x.flatMap(y => (y && y.$frag && Array.isArray(pdl.frags[y.$frag]) ? expand(pdl.frags[y.$frag]) : [expand(y)])) : !x || typeof x !== 'object' ? x : x.$frag ? expand(pdl.frags[x.$frag]) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expand(v)]));
+ctx.pdlThemeLoad = function (pdl, manifest) {
+  const packId = (manifest && manifest.id) || 'unknown';
+  const ownFrags = pdl && pdl.frags && typeof pdl.frags === 'object' ? pdl.frags : null;
+  const frags = Object.create(null);
+  const resolveFrag = name => {
+    if (Object.prototype.hasOwnProperty.call(frags, name)) return frags[name];
+    if (ownFrags && Object.prototype.hasOwnProperty.call(ownFrags, name)) {
+      frags[name] = {};
+      frags[name] = expand(ownFrags[name]);
+      return frags[name];
+    }
+    if (Object.prototype.hasOwnProperty.call(ctx.PDL_FRAGS, name)) return ctx.PDL_FRAGS[name];
+    throw new Error('Unknown PDL fragment "' + name + '" in theme package "' + packId + '"');
+  };
+  const expand = x => Array.isArray(x)
+    ? x.flatMap(y => { const e = expand(y); return y && y.$frag && Array.isArray(e) ? e : [e]; })
+    : !x || typeof x !== 'object'
+      ? x
+      : x.$frag
+        ? resolveFrag(String(x.$frag))
+        : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expand(v)]));
+  Object.keys(ownFrags || {}).forEach(n => { ctx.PDL_FRAGS[n] = resolveFrag(n); });
   ctx.PDL_POPUPS = Object.assign(ctx.PDL_POPUPS || {}, expand(pdl.popups || {}));
   Object.assign(ctx.PDL_VIEWS, expand(pdl.views || {})); Object.assign(ctx.PDL_ROWS, expand(pdl.rows || {})); Object.assign(ctx.PDL_NODES, expand(pdl.nodes || {}));
 };

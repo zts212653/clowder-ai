@@ -477,4 +477,66 @@ describe('owner console theme packages', () => {
     );
     assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401);
   });
+
+  it('allows delta packages to reference default fragments and rejects unknown fragments with package and fragment names', async () => {
+    const baseDir = join(builtinRoot, 'default');
+    await mkdir(baseDir, { recursive: true });
+    await writeFile(
+      join(baseDir, 'theme.yaml'),
+      manifest({
+        id: 'default',
+        name: 'Default',
+        version: '1',
+        contractVersion: '0.4.0',
+        pdl: { frags: { MAIN: { anchor: 'main', as: 'cover' } }, views: {} },
+      }),
+    );
+
+    // Delta package with no frags section referencing default's MAIN
+    const noFragsDelta = {
+      id: 'frag-delta',
+      name: 'Frag Delta',
+      version: '1',
+      contractVersion: '0.4.0',
+      pdl: { slots: { 'nav.settings': { opens: { $frag: 'MAIN' } } } },
+    };
+    const installed = await install({ 'theme.yaml': manifest(noFragsDelta) });
+    assert.equal(installed.statusCode, 200, installed.payload);
+    const read = await get('/frag-delta');
+    assert.equal(read.statusCode, 200, read.payload);
+    assert.deepEqual(read.json().pdl.slots['nav.settings'].opens, { $frag: 'MAIN' });
+
+    // Delta package referencing an unknown fragment is rejected at install (400)
+    const badZip = writeZip({
+      'theme.yaml': manifest({
+        id: 'bad-frag',
+        name: 'Bad Frag',
+        version: '1',
+        contractVersion: '0.4.0',
+        pdl: { slots: { 'nav.settings': { opens: { $frag: 'MISSING_FRAG' } } } },
+      }),
+    });
+    const badInstall = await upload(badZip);
+    assert.equal(badInstall.statusCode, 400, badInstall.payload);
+    assert.match(badInstall.json().error, /MISSING_FRAG/);
+    assert.match(badInstall.json().error, /bad-frag/);
+
+    // Built-in or on-disk delta package referencing an unknown fragment fails at read (422)
+    const badDir = join(builtinRoot, 'bad-builtin');
+    await mkdir(badDir, { recursive: true });
+    await writeFile(
+      join(badDir, 'theme.yaml'),
+      manifest({
+        id: 'bad-builtin',
+        name: 'Bad Builtin',
+        version: '1',
+        contractVersion: '0.4.0',
+        pdl: { frags: {}, slots: { 'nav.settings': { opens: { $frag: 'NO_SUCH_FRAG' } } } },
+      }),
+    );
+    const badRead = await get('/bad-builtin');
+    assert.equal(badRead.statusCode, 422, badRead.payload);
+    assert.match(badRead.json().error, /NO_SUCH_FRAG/);
+    assert.match(badRead.json().error, /bad-builtin/);
+  });
 });

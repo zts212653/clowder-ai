@@ -19,17 +19,22 @@ function bootTheme(
   list: (options: { signal: AbortSignal }) => Promise<unknown[]> = waitingCatalog,
   read = vi.fn(async () => pack(dsh)),
   readScope?: ThemeReadScope,
+  overrides?: Record<string, unknown>,
 ) {
   const start = { boot: [] as Array<() => void>, doc: [] as Array<() => void> };
   const write = vi.fn();
+  const reload = vi.fn();
   const context = createContext({
     A: {},
     AbortController,
     ASSETS: {},
     ENT: {},
+    PDL_THEME_SYNC: [],
+    S: { tweaks: { skin: 'default' } },
     START: start,
     THEME_SRC: { packs: () => [] },
     clearTimeout,
+    location: { reload },
     onStart: (phase: 'doc' | 'boot', hook: () => void) => start[phase].push(hook),
     pdlBaseTake: () => {},
     pdlClone: structuredClone,
@@ -37,21 +42,31 @@ function bootTheme(
     pdlThemeLoad: () => {},
     render: () => {},
     setTimeout,
+    store: { get: () => null, set: () => {} },
     themeDefault: () => 'default',
     window: new EventTarget(),
     preference: { read: async () => themes, write },
     packages: { list, read, readScope, readDefault: async () => pack('default') },
+    ...overrides,
   });
   runInContext(engine, context);
-  runInContext("PDL_SYS_THEMES.push({ id: 'sys:1' }); THEME_DOCS = preference; THEME_PACKS = packages;", context);
+  runInContext(
+    "PDL_SYS_THEMES.push({ id: 'sys:1', skin: 'default', palette: 'default' }); THEME_DOCS = preference; THEME_PACKS = packages;",
+    context,
+  );
   return {
     boot: () => runInContext('pdlPackBoot()', context) as Promise<void>,
+    sync: () => runInContext('pdlThemeSync()', context),
+    useTheme: (id: string) => runInContext(`A.pdlThemeUse({ id: ${JSON.stringify(id)} })`, context),
     loaded: () => runInContext('PACK_LOADED', context),
+    failed: () => runInContext('PACK_FAILED', context),
+    degraded: () => runInContext('THEME_DEGRADED', context),
     active: () => runInContext('pdlThemes().active', context),
     catalog: () => runInContext('PACK_LIST.map((p) => p.id)', context),
     recovery: () => start.boot.at(-1)?.(),
     read,
     write,
+    reload,
   };
 }
 
@@ -144,4 +159,49 @@ it('aborts the background catalog when the owner changes after the selected pack
 
   expect(theme.catalog()).not.toContain('stale-catalog');
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {
+    name: 'an invalid package HTTP 422',
+    setup: () => ({
+      read: vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('Unknown PDL fragment "X" in theme package "dsh-system"'), { status: 422 }),
+        ),
+      overrides: undefined,
+    }),
+  },
+  {
+    name: 'a runtime failure during pdlPackApply',
+    setup: () => ({
+      read: vi.fn(async () => pack(dsh)),
+      overrides: {
+        pdlThemeLoad: (_pdl: unknown, manifest: { id: string }) => {
+          if (manifest.id === dsh) throw new Error('Unknown PDL fragment "X" in theme package "dsh-system"');
+        },
+      },
+    }),
+  },
+])('falls back to the default theme on $name without blocking theme switching', async ({ setup }) => {
+  const { read, overrides } = setup();
+  const theme = bootTheme(selected, async () => [pack(dsh)], read, undefined, overrides);
+  await theme.boot();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(theme.loaded()).toBeNull();
+  expect(theme.failed()).toBe(dsh);
+  expect(theme.degraded()).toBe(false);
+
+  // Syncing with the failed package active must not reload-loop.
+  theme.sync();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(theme.reload).not.toHaveBeenCalled();
+
+  // The user can still switch back to the system default theme in Settings.
+  theme.useTheme('sys:1');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(theme.write).toHaveBeenCalledWith(expect.objectContaining({ active: 'sys:1' }));
+  expect(theme.reload).toHaveBeenCalledOnce();
 });
