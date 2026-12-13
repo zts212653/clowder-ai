@@ -1276,7 +1276,11 @@ function bindMembers() {
           ...(client?.carriers ?? []).map(([carrier]) => carrier),
           ...(state.id && state.original.clientId === f.clientId ? [state.original.carrier] : []),
         ]),
-      ].map((carrier) => ({ value: carrier, name: carrier, type: 'name', why: '' })),
+      ].map((carrier) => {
+        const verified = client?.carriers.some(([value]) => value === carrier);
+        const why = verified ? '' : tc('runtime.savedCarrierUnavailable');
+        return { value: carrier, name: why || carrier, type: 'name', why };
+      }),
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {

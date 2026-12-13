@@ -1462,6 +1462,7 @@
     }
   },
   "runtime": {
+    "savedCarrierUnavailable": "上次保存的载体未通过本次探测",
     "sourceUnavailable": "原消息不可读取",
     "downloadProgress": "下载进度",
     "chooseConversation": "选择云端会话",

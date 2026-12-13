@@ -455,6 +455,63 @@ it.each([true, false])('does not re-add an unavailable transport from the plugin
   expect(settings.runtimes.some((runtime) => runtime.id === service)).toBe(false);
 });
 
+it.each([
+  'starting',
+  'failed',
+  'skipped',
+])('keeps the client directory read-only while discovery is %s', async (state) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const client = {
+    ref: 'plugin:example.local/server',
+    name: 'Local',
+    available: true,
+    clientId: 'openai',
+    carriers: ['app_server'],
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect') return Response.json({ readiness: { state }, candidates: [] });
+    if (path === '/api/agent-providers')
+      return Response.json({ windowsPluginOnlyRouting: true, libraries: [{ clients: [client] }] });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings({ includeRuntimeDetection: state !== 'skipped' });
+  expect(settings.clients.find(({ id }) => id === client.clientId)).toMatchObject({
+    carriers: [],
+    historicalOnly: true,
+  });
+  expect(settings.libraries[0]?.clients).toEqual([client]);
+});
+
+it('intersects transports of a single library ref with the live probe without dropping its usable transport', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:example.local/combined';
+  const client = { ref, name: 'Local', available: true, clientId: 'openai', carriers: ['app_server', 'cli'] };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [
+          {
+            id: ref,
+            clientId: client.clientId,
+            label: client.name,
+            installed: true,
+            models: [],
+            memberCarriers: client.carriers,
+            supportedCarriers: ['cli'],
+            carrierRefs: { cli: ref, app_server: ref },
+          },
+        ],
+      });
+    if (path === '/api/agent-providers')
+      return Response.json({ windowsPluginOnlyRouting: true, libraries: [{ clients: [client] }] });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  expect(settings.clients.find(({ id }) => id === client.clientId)?.carriers).toEqual([['cli', 'CLI']]);
+  expect(settings.runtimes.find(({ id }) => id === ref)?.memberCarriers).toEqual(['cli']);
+});
+
 it('does not promote a timed out sibling of a discovered client from the static library', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const cli = 'plugin:local.multiple/cli';

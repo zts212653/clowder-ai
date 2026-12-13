@@ -1030,6 +1030,7 @@
     }
   },
   "runtime": {
+    "savedCarrierUnavailable": "Saved carrier not confirmed by this scan",
     "sourceUnavailable": "Original message unavailable",
     "noConversationSource": "No cloud conversation source available",
     "sourceReplied": "The original message has a reply; this delivery is still unconfirmed",

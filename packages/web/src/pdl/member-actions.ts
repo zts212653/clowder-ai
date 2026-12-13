@@ -198,18 +198,29 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   // Keep the library from recreating those siblings as separate available tools.
   const discovered = discovery?.candidates ?? [];
   const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
+  const observed = new Map<string, Set<string>>();
   for (const candidate of discovered) {
     if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
-    if (!candidate.carrierRefs) continue;
     const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
     const allowed = new Set<string>(candidate.installed ? live : []);
-    for (const [carrier, ref] of Object.entries(candidate.carrierRefs)) {
-      if (ref && !allowed.has(carrier)) excluded.add(ref);
+    if (!candidate.carrierRefs && candidate.installed && live) observed.set(candidate.id, allowed);
+    for (const [carrier, ref] of Object.entries(candidate.carrierRefs ?? {})) {
+      if (!ref) continue;
+      const choices = observed.get(ref) ?? new Set<string>();
+      if (allowed.has(carrier)) choices.add(carrier);
+      observed.set(ref, choices);
     }
   }
   const usableLibraries = libraries.libraries.map((library) => ({
     ...library,
-    clients: library.clients.filter((client) => !excluded.has(client.ref)),
+    clients: library.clients.flatMap((client) => {
+      if (!discovery || excluded.has(client.ref)) return [];
+      const allowed = observed.get(client.ref);
+      if (!allowed) return [client];
+      if (!allowed.size) return [];
+      const carriers = client.carriers?.filter((carrier) => allowed.has(carrier));
+      return carriers ? (carriers.length ? [{ ...client, carriers }] : []) : [client];
+    }),
   }));
   const runtimes = memberRuntimeTools(discovered, usableLibraries).map((runtime) => ({
     ...runtime,
