@@ -30,6 +30,19 @@ it('an implicit new conversation uses the only available member when the templat
   assert.deepEqual(await h.router.resolveSendTargets([], h.threadId, 'work'), []);
 });
 
+it('a stale saved template id cannot keep a new single-member team unassigned', async (t) => {
+  const h = successorFixture(t);
+  const member = catRegistry.getAllConfigs().codex;
+  catRegistry.reset();
+  catRegistry.register('codex', member);
+  for (const stale of ['opus', '__none__']) {
+    process.env.DEFAULT_CAT_ID = stale;
+    const preview = await h.router.previewTargets('', { threadId: h.threadId, prospectivePreferredCats: [] });
+    assert.deepEqual(preview.targetCats, ['codex']);
+    assert.deepEqual(await h.router.resolveConversationTargetsAtAdmission([], h.threadId, 'hello'), ['codex']);
+  }
+});
+
 it('a new team can use its active lead before an explicit default is saved', async (t) => {
   const h = successorFixture(t, { opus: { successor: undefined }, codex: { lead: true } });
   delete process.env.DEFAULT_CAT_ID;
