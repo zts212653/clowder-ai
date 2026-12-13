@@ -27,6 +27,7 @@ const execFileAsync = promisify(execFile);
 const PACKAGE_ARCHIVE_FILENAME = 'package.tgz';
 const PACKAGE_MANIFEST_FILENAMES = ['plugin.yaml', 'manifest.json'] as const;
 const NPM_ARCHIVE_ROOT = 'package';
+const TREE_INSPECTION_BATCH_SIZE = 8;
 const log = createModuleLogger('plugin/package-staging');
 const RETIRED_NATIVE_PREFIX = '.native-retired-';
 const RETIRED_BY_THIS_HOST = `${RETIRED_NATIVE_PREFIX}${randomUUID()}-`;
@@ -215,18 +216,24 @@ async function snapshotPackageTree(rootDir: string, size?: PackageTreeSize): Pro
     if (!directory) break;
     const entries = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
     if (size) size.directoriesVisited++;
-    for (const entry of entries) {
-      const path = resolve(directory, entry);
-      const inspected = await inspectPackageTreePath(rootDir, path);
-      if (inspected.directory) {
-        directories.push(inspected.directory);
-        pending.push(path);
-      }
-      if (inspected.file) {
-        files.push(inspected.file);
-        if (size) {
-          size.filesHashed++;
-          size.bytesHashed += inspected.file.size;
+    for (let i = 0; i < entries.length; i += TREE_INSPECTION_BATCH_SIZE) {
+      const checks = entries
+        .slice(i, i + TREE_INSPECTION_BATCH_SIZE)
+        .map((entry) => inspectPackageTreePath(rootDir, resolve(directory, entry)));
+      // Drain all open reads before cleanup, then consume results in the original sorted order.
+      for (const result of await Promise.allSettled(checks)) {
+        if (result.status === 'rejected') throw result.reason;
+        const inspected = result.value;
+        if (inspected.directory) {
+          directories.push(inspected.directory);
+          pending.push(resolve(rootDir, inspected.directory));
+        }
+        if (inspected.file) {
+          files.push(inspected.file);
+          if (size) {
+            size.filesHashed++;
+            size.bytesHashed += inspected.file.size;
+          }
         }
       }
     }

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -137,6 +138,39 @@ test('verified package staging keeps digest, layout and manifest rejection autho
   assert.equal(failed.activationState, 'error');
   assert.equal(failed.runtimeState, 'stopped');
   assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 0);
+});
+
+test('tree verification overlaps bounded sibling reads and drains them before returning an error', async (context) => {
+  const staged = await stageVerifiedPackageArchive(await archiveFixture(context));
+  const paths = Array.from({ length: 18 }, (_, i) => join(staged.rootDir, `extra-${i}.txt`));
+  await Promise.all(paths.map((path) => writeFile(path, 'added after staging')));
+  const original = fs.lstat;
+  let active = 0;
+  let peak = 0;
+  let fail = false;
+  const failure = new Error('unreadable sibling');
+  const spy = context.mock.method(fs, 'lstat', async (path, ...args) => {
+    if (!paths.includes(path)) return original(path, ...args);
+    if (fail && path === paths[0]) throw failure;
+    active++;
+    peak = Math.max(peak, active);
+    try {
+      return await original(path, ...args);
+    } finally {
+      active--;
+    }
+  });
+  syncBuiltinESMExports();
+  context.after(() => {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(staged.verifyIntegrity(), /bytes changed/);
+  assert.ok(peak > 1 && peak <= 8, `bounded file inspections: ${peak}`);
+  fail = true;
+  await assert.rejects(staged.verifyIntegrity(), failure);
+  assert.equal(active, 0);
+  await staged.release();
 });
 
 test('cancelling a started Worker waits for its exit before removing the private archive', async (context) => {
