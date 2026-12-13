@@ -16,8 +16,10 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
 
 import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
 import { catIdSchema, projectThreadWorks } from '@cat-cafe/shared';
+import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { resolveDefaultThreadWorkspace } from '../domains/cats/services/agents/invocation/default-thread-workspace.js';
 import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 import type { InvocationTracker } from '../domains/cats/services/agents/invocation/InvocationTracker.js';
 import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
@@ -79,7 +81,11 @@ import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { CHATGPT_CHAT_URL_REGEX } from '../utils/chatgpt-chat-url.js';
-import { migrateStoredProjectPath, validateNewProjectPath } from '../utils/persistent-project-path.js';
+import {
+  migrateStoredProjectPath,
+  resolvePersistentProjectPath,
+  validateNewProjectPath,
+} from '../utils/persistent-project-path.js';
 import {
   resolveDirectLocalAuthorizationUserId,
   resolveSessionUserId,
@@ -576,12 +582,24 @@ function withoutWorkLineage(artifacts: readonly GlobalArtifactDTO[]) {
 }
 
 // Accepted-file availability is independent of the F138 work-lineage contract.
-function workspaceLinkReader(request: FastifyRequest, userId: string) {
+function workspaceLinkReader(request: FastifyRequest, userId: string, threadStore: IThreadStore) {
   const workspaceUser = workspaceDirectHuman(
     request,
     (current) => resolveSessionUserId(current) ?? resolveDirectLocalAuthorizationUserId(current),
   );
-  return workspaceUser === userId ? createWorkspaceLinkArtifactReader(userId) : undefined;
+  if (workspaceUser !== userId) return;
+  return createWorkspaceLinkArtifactReader(userId, async (threadId) => {
+    const thread = await threadStore.get(threadId);
+    if (!thread || thread.createdBy !== userId || thread.deletedAt || thread.systemKind || thread.bootcampState)
+      return null;
+    if (thread.projectPath === 'default') {
+      const workspace = await resolveDefaultThreadWorkspace();
+      return workspace.ok ? workspace.path : null;
+    }
+    return thread.projectPath && isAbsoluteFilesystemPath(thread.projectPath)
+      ? resolvePersistentProjectPath(thread.projectPath)
+      : null;
+  });
 }
 
 async function readAcceptedWorkspaceArtifacts(
@@ -1832,7 +1850,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     return observeThreadArtifactRead(request.log, async (measure, recordWorkRead) => {
       // Scan complete publication history, retiring raw message pages after both projections.
-      const readLinked = worksView ? workspaceLinkReader(request, userId) : undefined;
+      const readLinked = worksView ? workspaceLinkReader(request, userId, threadStore) : undefined;
       const readMessages = async () => {
         const receipts: AppliedWorkspaceReceiptMessage[] = [];
         const artifacts = messageStore
@@ -2027,7 +2045,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
-        readLinked: workspaceLinkReader(request, userId),
+        readLinked: workspaceLinkReader(request, userId, threadStore),
         onHistoryReady: () =>
           opts.socketManager?.emitToUser(userId, 'entrusted_work_projection_invalidated', {
             ownerUserId: userId,
@@ -2056,7 +2074,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
             threads: await threadStore.list(userId),
             messages: messageStore,
             tasks: taskStore,
-            readLinked: workspaceLinkReader(request, userId),
+            readLinked: workspaceLinkReader(request, userId, threadStore),
             accepted: async (threadId, messages) => {
               const result = await readAcceptedWorkspaceArtifacts(
                 opts.acceptedWorkspaceArtifacts,
@@ -2098,7 +2116,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         return reply.code(400).send({ error: 'Invalid works view query' });
 
       const userThreads = await threadStore.list(userId);
-      const readLinked = worksView ? workspaceLinkReader(request, userId) : undefined;
+      const readLinked = worksView ? workspaceLinkReader(request, userId, threadStore) : undefined;
 
       // Bound raw-message reads while retaining the original thread order for equal-time ties.
       const perThread = new Array<GlobalArtifactDTO[]>(userThreads.length);

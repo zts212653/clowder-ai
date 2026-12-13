@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -155,6 +155,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       timestamp: 2,
       content: [
         `[PDF delivery](${workspaceUrl('cited.pdf')})`,
+        `[same as attached report](${workspaceUrl('report.md')})`,
         `[same PDF](<${join(root, 'cited.pdf').replaceAll('\\', '/')}>)`,
         `[external destination](https://elsewhere.invalid${workspaceUrl('cited.pdf')})`,
         `[line reference](<${join(root, 'cited.pdf').replaceAll('\\', '/')}:7>)`,
@@ -187,6 +188,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       const works = response.json().artifacts;
       assert.deepEqual(works.map((work) => work.name).sort(), ['cited.pdf', 'example.ts', 'report.md']);
       assert.ok(works.every((work) => work.sourceMessageId === delivery.id));
+      assert.equal(works.find((work) => work.name === 'report.md').publicationItem.blockId, 'report');
     }
     for (const path of [
       '/api/artifacts?view=works&read=pages',
@@ -220,6 +222,102 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     for (const sourceMessageId of ['human-material', 'human-image']) {
       assert.ok(classic.json().artifacts.some((artifact) => artifact.sourceMessageId === sourceMessageId));
     }
+  });
+
+  it('resolves relative delivery links only against the owning thread’s registered project', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'works-project-'));
+    const other = await mkdtemp(join(tmpdir(), 'works-other-'));
+    t.after(() => Promise.all([root, other].map((dir) => rm(dir, { recursive: true, force: true }))));
+    registerWorktrees([
+      { id: 'published-project', root, branch: 'test', head: 'test' },
+      { id: 'other-project', root: other, branch: 'test', head: 'test' },
+    ]);
+    await mkdir(join(root, 'docs'));
+    await writeFile(join(root, 'docs', 'README.md'), 'not a publication');
+    await writeFile(join(root, 'docs', 'export.md'), 'owner export.md');
+    const names = ['page.html', 'note one.md', 'chart.png', 'spec.docx'];
+    await Promise.all(names.map((name) => writeFile(join(root, name), 'owner ' + name)));
+    names.push('export.md');
+    await writeFile(join(root, 'only-mentioned.md'), 'not a publication');
+    await writeFile(join(other, 'page.html'), 'second owner');
+    const delivery = {
+      id: 'production',
+      catId: 'codex',
+      timestamp: 3,
+      content: [
+        '[page](./page.html) [same](page.html) [note](note%20one.md)',
+        '![chart](chart.png) [doc](./spec.docx)',
+        '[docs](docs/README.md) [export](./docs/export.md)',
+        'only-mentioned.md `[example](only-mentioned.md)` [external](https://invalid.example/only-mentioned.md)',
+        '[escape](%2E%2E/only-mentioned.md) [line](only-mentioned.md:3) [missing](missing.md)',
+        '> [quote](only-mentioned.md)',
+      ].join('\n\n'),
+    };
+    app = await makeApp({
+      workspace: true,
+      threads: [
+        { ...T1, projectPath: root },
+        { ...T2, projectPath: other },
+      ],
+      threadMessages: {
+        T1: [delivery, { ...delivery, id: 'human', catId: null, content: '[human](only-mentioned.md)', timestamp: 4 }],
+        T2: [{ ...delivery, id: 'handoff', catId: 'opus', timestamp: 2 }],
+      },
+    });
+    for (const path of [
+      '/api/threads/T1/artifacts?view=works',
+      '/api/artifacts?view=works',
+      '/api/artifacts?view=works&read=pages',
+    ]) {
+      const response = await app.inject({ url: path, headers: AUTH });
+      assert.equal(response.statusCode, 200, response.body);
+      const { artifacts } = response.json();
+      const local = artifacts.filter((a) => !a.threadId || a.threadId === T1.id);
+      assert.deepEqual(local.map((a) => a.name).sort(), [...names].sort(), path);
+      for (const item of local) {
+        assert.equal(item.sourceMessageId, delivery.id);
+        assert.equal(item.catId, delivery.catId);
+        assert.equal((await app.inject({ url: item.url, headers: AUTH })).body, 'owner ' + item.name);
+      }
+      if (path.startsWith('/api/artifacts')) {
+        const secondary = artifacts.filter((a) => a.threadId === T2.id);
+        assert.deepEqual(
+          secondary.map((a) => a.name),
+          ['page.html'],
+        );
+        assert.equal((await app.inject({ url: secondary[0].url, headers: AUTH })).body, 'second owner');
+      }
+    }
+    const recent = await app.inject({ url: '/api/artifacts?view=recent-works&limit=3', headers: AUTH });
+    assert.equal(recent.json().artifacts.length, 3);
+    assert.ok(recent.json().artifacts.every((a) => names.includes(a.name) && a.sourceMessageId === delivery.id));
+    const classic = await app.inject({ url: '/api/threads/T1/artifacts', headers: AUTH });
+    assert.deepEqual(classic.json().artifacts, []);
+  });
+
+  it('uses the configured default workspace for an ordinary thread, without guessing for an unbound thread', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'works-default-'));
+    const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    process.env.CAT_CAFE_WORKSPACE_ROOT = root;
+    t.after(async () => {
+      if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+      await rm(root, { recursive: true, force: true });
+    });
+    await writeFile(join(root, 'sunrise.html'), '<title>Sunrise</title>');
+    const delivery = { id: 'default-work', timestamp: 2, content: '[sunrise](./sunrise.html)', catId: 'opus' };
+    app = await makeApp({
+      workspace: true,
+      threads: [{ ...T1, projectPath: 'default' }, T2],
+      threadMessages: { T1: [delivery], T2: [{ ...delivery, id: 'unbound' }] },
+    });
+    const list = await app.inject({ url: '/api/artifacts?view=works', headers: AUTH });
+    const { artifacts } = list.json();
+    assert.equal(artifacts.length, 1);
+    assert.equal(artifacts[0].sourceMessageId, delivery.id);
+    const file = await app.inject({ url: artifacts[0].url, headers: AUTH });
+    assert.equal(file.statusCode, 200);
+    assert.equal(file.body, '<title>Sunrise</title>');
   });
 
   it('admits a delivered HTML page like a file or image and skips approval widgets', async () => {

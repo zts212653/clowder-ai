@@ -241,6 +241,32 @@ describe('Recent works history pagination', () => {
   });
 });
 
+it('hydrates relative deliveries without filling the candidate window with prose links', async (t) => {
+  const redis = owned.client('recent-works-relative:');
+  await redis.connect();
+  t.after(() => redis.quit());
+  const store = new RedisMessageStore(redis, { ttlSeconds: 0 });
+  const append = (content) =>
+    store.append({
+      userId: owner,
+      threadId: thread.id,
+      from: { kind: 'agent', catId: 'codex61-sol' },
+      content,
+      mentions: [],
+      timestamp: Date.now(),
+    });
+  const report = await append('[report](report.html)');
+  const note = await append('[note](./exports/note%20one.md)');
+  await append('[docs](docs/README.md) [external](https://example.invalid/page.html) [up](../report.html)');
+  const ready = Promise.withResolvers();
+  assert.equal(store.getRecentOwnerWorkCandidates(owner, ready.resolve), 'pending');
+  await ready.promise;
+  const history = await store.getRecentOwnerWorkCandidates(owner);
+  const ids = [];
+  for await (const batch of history.batches(new Set())) ids.push(...batch.messages.map((message) => message.id));
+  assert.deepEqual(ids.sort(), [report.id, note.id].sort());
+});
+
 it('scopes historical candidate hydration to authorized project threads', async (t) => {
   const redis = owned.client('recent-works-scoped:');
   await redis.connect();

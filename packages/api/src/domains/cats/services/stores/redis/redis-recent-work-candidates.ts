@@ -30,6 +30,10 @@ local function isDeliverableTarget(target)
   if target:find('?', 1, true) or target:find(':%d+$') then return false end
   if target:find('^[Ff][Ii][Ll][Ee]://') then return true end
   local prefix = target:sub(1, 10):gsub('%%(%x%x)', function(hex) return string.char(tonumber(hex, 16)) end)
+  -- Explicit project paths and filenames. Ordinary nested documentation links
+  -- must not crowd real publications out of the bounded candidate window.
+  if prefix:find('^%.[/\\]') then return true end
+  if not target:find('[:/\\]') and (target:find('%.[%w_%-]+$') or target:find('%%')) then return true end
   return prefix:find('^%a:[/\\]') ~= nil or prefix:find('^[/\\][^/\\]') ~= nil
 end
 local function hasWorkLink(content)
