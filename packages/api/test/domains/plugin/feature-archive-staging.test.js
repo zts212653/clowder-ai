@@ -53,7 +53,7 @@ function featureFixture(index) {
   return { receipt, bytes };
 }
 
-test('source builds seven Agents and feature staging verifies both digests before building thirteen offline archives', async (t) => {
+test('eight Agents and eight staged features verify both digests before building offline archives', async (t) => {
   const source = new URL('../../../src/domains/plugin/', import.meta.url);
   const dist = new URL('../../../dist/domains/plugin/', import.meta.url);
   const fixture = await bundledBuildFixture(t);
@@ -63,8 +63,9 @@ test('source builds seven Agents and feature staging verifies both digests befor
   const agentReceipt = JSON.parse(await readFile(new URL(agentInput, source), 'utf8'));
   await cp(new URL('bundled-plugin-definitions.js', dist), join(fixture.pluginRoot, 'bundled-plugin-definitions.js'));
   await cp(new URL(agentInput, source), join(fixture.pluginRoot, agentInput));
-  await cp(new URL(featureInput, source), join(fixture.pluginRoot, featureInput));
-  await cp(new URL(featureInput, source), join(stagedSource, featureInput));
+  // Start with only the Agent inputs so the staged feature receipts and archives must agree.
+  await writeFile(join(fixture.pluginRoot, featureInput), JSON.stringify({ packages: [] }));
+  await writeFile(join(stagedSource, featureInput), JSON.stringify({ packages: [] }));
   const { packages: agents } = agentReceipt;
   for (const { pluginId, version } of agents) {
     const relative = `bundled-packages/${pluginId}/${version}`;
@@ -78,11 +79,11 @@ test('source builds seven Agents and feature staging verifies both digests befor
   const bundled = async () => JSON.parse(await readFile(indexPath, 'utf8'));
   build();
   assert.deepEqual(Object.keys(await bundled()).sort(), agents.map(({ pluginId }) => pluginId).sort());
-  assert.equal(agents.length, 7);
+  assert.equal(agents.length, 8);
 
   const incoming = join(fixture.root, 'incoming');
   await mkdir(incoming);
-  const features = Array.from({ length: 6 }, (_, i) => featureFixture(i));
+  const features = Array.from({ length: 8 }, (_, i) => featureFixture(i));
   for (const { receipt, bytes } of features) await writeFile(join(incoming, receipt.filename), bytes);
   const receipts = features.map(({ receipt }) => receipt);
   const receiptPath = join(incoming, 'feature-archives.json');
@@ -112,7 +113,7 @@ test('source builds seven Agents and feature staging verifies both digests befor
   await cp(join(stagedSource, featureInput), join(fixture.pluginRoot, featureInput));
   build();
   const index = await bundled();
-  assert.equal(Object.keys(index).length, 13);
+  assert.equal(Object.keys(index).length, 16);
   for (const { receipt, bytes } of features) {
     const entry = index[receipt.pluginId];
     assert.equal(entry.packageDigest, receipt.sri);
@@ -180,9 +181,9 @@ test('source builds seven Agents and feature staging verifies both digests befor
       onFailure: (_id, error) => assert.fail(error),
     });
     await ready.activate();
-    assert.equal(installedFrom.local.length, mode === 'source' ? 7 : 13);
-    assert.equal(installedFrom.remote.length, mode === 'source' ? 6 : 0);
-    assert.equal(enabled.length, 13);
+    assert.equal(installedFrom.local.length, mode === 'source' ? 8 : 16);
+    assert.equal(installedFrom.remote.length, mode === 'source' ? 8 : 0);
+    assert.equal(enabled.length, 16);
   }
 
   const [feature] = features;

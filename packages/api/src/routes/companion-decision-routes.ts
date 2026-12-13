@@ -24,6 +24,7 @@ const pageSchema = z
 export const companionDecisionRoutes: FastifyPluginAsync<{
   ownerUserId: string;
   collectiveAccountability?: CollectiveAccountabilitySource;
+  isMemoryPublisher?: (instanceId: string) => boolean;
   messageStore?: UserMentionInboxStore & Pick<IMessageStore, 'getById'>;
   now?: () => number;
   threadStore?: MentionReadOptions['threads'];
@@ -55,6 +56,7 @@ export const companionDecisionRoutes: FastifyPluginAsync<{
       personalView ? { mode: personalView, read: options.readIgnoredItemPreferences } : undefined,
       options.messageStore,
       options.collectiveAccountability,
+      options.isMemoryPublisher,
     );
     const response = companionDecisionWireResponse(result, view);
     return reply.code(response.statusCode).send(response.body);

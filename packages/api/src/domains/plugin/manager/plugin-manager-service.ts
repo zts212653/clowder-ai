@@ -358,7 +358,10 @@ export class PluginManagerService {
     return { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
   }
 
-  async pdlSubtree(pluginId: string): Promise<PluginPdlSubtree> {
+  async pdlSubtree(pluginId: string, beforeRequests?: () => Promise<void>): Promise<PluginPdlSubtree> {
+    // The projected index is only a scheduling hint. Read the current package after any wait.
+    const requests = this.pdlFragments.get(pluginId)?.fragment.requests;
+    if (requests && Object.keys(requests).length) await beforeRequests?.();
     const fragment = (await this.installedFragments(pluginId)).get(pluginId);
     if (!fragment) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', `Unknown plugin ${pluginId}`);
     return pluginPdlSplit(fragment).subtree;

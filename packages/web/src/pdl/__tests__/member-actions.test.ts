@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialState, type StrategyFormState } from '@/components/hub-cat-editor.model';
+import { dshSetupRequest } from '@/components/settings/members/dsh-setup-client';
 import { refreshCatsNow, saveCatOrder } from '@/hooks/useCatData';
 import { primeCoCreatorConfigCache } from '@/hooks/useCoCreatorConfig';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import {
   createNativeMember,
   detectNativeMembers,
@@ -372,6 +374,56 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   });
 });
 
+it('waits for automatic Desktop preparation before a connection test and releases the next request on failure', async () => {
+  const preparing = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch)
+    .mockReturnValueOnce(preparing.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'dsh_setup_changed' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ revision: 'next' }));
+  const automatic = dshSetupRequest('prepare', { runtimeId: 'dsh', useCurrentDesktop: true });
+  const testing = runMemberProviderSetup('test', '{"id":"receipt"}');
+  const read = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+  await Promise.resolve();
+  const whilePreparing = vi.mocked(apiFetch).mock.calls.length;
+  preparing.resolve(Response.json({ id: 'saved' }));
+  await expect(automatic).resolves.toEqual({ id: 'saved' });
+  await expect(testing).rejects.toThrow('dsh_setup_changed');
+  await expect(read).resolves.toEqual({ revision: 'next' });
+  expect(whilePreparing).toBe(1);
+  expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([
+    '/api/cats/dsh-setup/prepare',
+    '/api/cats/dsh-setup/test',
+    '/api/cats/dsh-setup/inspect',
+  ]);
+});
+
+it('isolates queued Desktop writes and shared inspections when the active session changes', async () => {
+  const firstRead = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch)
+    .mockReturnValueOnce(firstRead.promise)
+    .mockResolvedValueOnce(Response.json({ revision: 'current' }));
+  observeApiSessionOwner('first');
+  try {
+    const first = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+    await Promise.resolve();
+    const queued = dshSetupRequest('prepare', { runtimeId: 'dsh', useCurrentDesktop: true });
+    observeApiSessionOwner('second');
+    const current = dshSetupRequest('inspect', { runtimeId: 'dsh' });
+    firstRead.resolve(Response.json({ revision: 'previous' }));
+    const [read, write, next] = await Promise.allSettled([first, queued, current]);
+    expect(read).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    expect(write).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    expect(next).toEqual({ status: 'fulfilled', value: { revision: 'current' } });
+    expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([
+      '/api/cats/dsh-setup/inspect',
+      '/api/cats/dsh-setup/inspect',
+    ]);
+    expect(vi.mocked(apiFetch).mock.calls[1][2]?.sessionIdentity).toBe(apiSessionIdentity.getSnapshot());
+  } finally {
+    observeApiSessionOwner(null);
+  }
+});
+
 it('reuses a single ready client and sends each model lookup and new member to its selected carrier', async () => {
   const carrierRefs = {
     app_server: 'plugin:official.agent-codeagent/codeagent',
@@ -515,6 +567,36 @@ it('uses native readiness and preserves the original create body and idempotency
   });
   expect(JSON.parse(String(calls[1][1]?.body)).accountRef).toBeUndefined();
   expect(refreshCatsNow).toHaveBeenCalledOnce();
+});
+
+it('shares only the in-flight adapter directory within one team submission and rechecks on retry', async () => {
+  const create = (role: string, journeyId: string) =>
+    createNativeMember(
+      {
+        creationRequestKey: role,
+        form: {
+          ...initialState(),
+          name: role,
+          displayName: role,
+          mentionPatterns: '@' + role,
+          clientId: 'acp',
+          carrier: 'acp',
+          acpCommand: 'plugin-agent',
+          acpAgentProvider: 'plugin:fixture.runner/' + role,
+        },
+      },
+      journeyId,
+    );
+  const directories = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/agent-providers');
+  await Promise.all([create('one', 'team'), create('two', 'team'), create('other', 'another-team')]);
+  expect(directories()).toHaveLength(2);
+  expect(writes.map(({ body }) => body.agentProvider).sort()).toEqual([
+    'plugin:fixture.runner/one',
+    'plugin:fixture.runner/other',
+    'plugin:fixture.runner/two',
+  ]);
+  await create('one', 'team');
+  expect(directories()).toHaveLength(3);
 });
 
 it('renders ready candidates and role slots when three other probes time out', async () => {
@@ -806,6 +888,14 @@ it('recommends the usable native carrier and retains explicit authenticated choi
     }),
   );
   expect(native.slot).toMatchObject({ form: { carrier: 'cli', defaultModel: 'ready' }, selectable: true });
+  const changed = await readQuickStartRoleModels(
+    JSON.stringify({
+      slot: { ...native.slot, selected: false },
+      runtime: { ...runtime, id: 'second', requiresExplicitModel: true, configuredModel: 'next', models: ['old', 'next'] },
+    }),
+  );
+  expect(changed.slot).toMatchObject({ selected: false, form: { defaultModel: 'next' }, selectable: true });
+  expect((await readBinding({ slot: changed.slot, runtime: changed.slot.runtime, model: '' })).slot.selectable).toBe(false);
 });
 
 it('uses catalog service tiers for custom models and hides Fast controls for managed accounts', async () => {
@@ -893,6 +983,142 @@ it('prefers runtime.defaultCarrier and exposes the catalog default service tier 
   expect(result.capabilities.defaultServiceTierLabel).toBe('极速');
   const catalogCall = vi.mocked(apiFetch).mock.calls.find(([path]) => path === '/api/agent-providers/models');
   expect(JSON.parse(String(catalogCall?.[1]?.body))).toMatchObject({ ref });
+});
+
+it('keeps the signed AGY plugin launcher and chosen model on a native member create and alias edit', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref, available: true, clientId: 'google', carriers: ['acp'], isFirstParty: true }] }],
+      });
+    return read(path, init);
+  });
+  const { blank } = await readMemberSettings();
+  const saved = await saveMember(
+    {
+      ...blank,
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: ref,
+      acpCommand: 'plugin-agent',
+      acpStartupArgs: '',
+      defaultModel: 'gemini-4-neon-high',
+      name: 'Notes',
+      roleDescription: 'notes',
+      mentionPatterns: '@notes',
+    },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    agentProvider: ref,
+    configurationSource: 'native_tool',
+    acp: { command: 'plugin-agent', startupArgs: [] },
+    defaultModel: 'gemini-4-neon-high',
+  });
+  expect(writes.at(-1)?.body).not.toHaveProperty('agyProfile');
+  expect(writes.at(-1)?.body).not.toHaveProperty('accountRef');
+  const cat = { ...saved, accountRef: undefined };
+  await saveMember({ ...initialState(cat), mentionPatterns: '@alias' }, cat, cat.configurationRevision);
+  expect(writes.at(-1)?.body).toMatchObject({ mentionPatterns: ['@alias'] });
+  for (const key of ['agyProfile', 'accountRef', 'acp', 'agentProvider', 'defaultModel'])
+    expect(writes.at(-1)?.body).not.toHaveProperty(key);
+});
+
+it('requires a replacement personal OAuth before saving an AGY profile whose account was cleared', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const google = { ...profiles[0], id: 'personal', clientId: 'google', builtin: false };
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/accounts') return Response.json({ providers: [google], projectPath: '/test/project' });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: [{ ref, available: true, clientId: 'google', carriers: ['acp'], isFirstParty: true }] }],
+      });
+    return read(path, init);
+  });
+  const cat = {
+    ...cats[0],
+    clientId: 'google',
+    carrier: 'acp' as const,
+    agentProvider: ref,
+    configurationSource: 'managed_account' as const,
+    accountRef: google.id,
+    defaultModel: 'gemini-4-neon-high',
+    acp: { command: 'G:/custom/agy.exe', startupArgs: ['acp'] },
+    agyProfile: {
+      enabled: true,
+      carrier: 'acp' as const,
+      profileId: 'existing',
+      model: 'gemini-4-neon-high',
+      trustedWorkspaces: ['G:/explicit'],
+    },
+  };
+  const form = {
+    ...initialState(cat),
+    nickname: 'Edited',
+    accountRef: '',
+    configurationSource: 'native_tool' as const,
+  };
+  await expect(saveMember(form, cat, cat.configurationRevision)).rejects.toThrow(/个人 OAuth.*选择账号/);
+  await expect(saveMember(form, null, undefined)).rejects.toThrow(/个人 OAuth.*选择账号/);
+  expect(writes).toHaveLength(0);
+  await saveMember(
+    { ...form, accountRef: google.id, configurationSource: 'managed_account' },
+    cat,
+    cat.configurationRevision,
+  );
+  expect(writes.at(-1)?.body).toEqual({ nickname: 'Edited', expectedRevision: cat.configurationRevision });
+  const legacy = { ...cat, accountRef: undefined, configurationSource: 'native_tool' as const };
+  await saveMember({ ...initialState(legacy), nickname: 'Legacy' }, legacy, legacy.configurationRevision);
+  expect(writes.at(-1)?.body).toEqual({ nickname: 'Legacy', expectedRevision: legacy.configurationRevision });
+});
+
+it('resolves the personal OAuth model and current workspace for an explicitly enabled AGY profile', async () => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const google = { ...profiles[0], id: 'personal', clientId: 'google', builtin: false };
+  const read = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/accounts') return Response.json({ providers: [google], projectPath: '/test/project' });
+    if (path === '/api/agent-providers/models') {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ ref, accountRef: google.id });
+      return Response.json({ defaultModel: 'gemini-native-high', models: [{ value: 'gemini-native-high' }] });
+    }
+    return read(path, init);
+  });
+  const { blank } = await readMemberSettings();
+  await saveMember(
+    {
+      ...blank,
+      clientId: 'google',
+      carrier: 'acp',
+      acpAgentProvider: ref,
+      agyAcpEnabled: true,
+      acpCommand: 'agy',
+      acpStartupArgs: 'acp',
+      accountRef: google.id,
+      configurationSource: 'managed_account',
+      name: 'Project helper',
+      roleDescription: 'notes',
+      mentionPatterns: '@helper',
+    },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    agentProvider: ref,
+    accountRef: google.id,
+    acp: { command: 'agy', startupArgs: ['acp'] },
+    mentionPatterns: ['@helper'],
+    agyProfile: {
+      carrier: 'acp',
+      model: 'gemini-native-high',
+      autoApprove: false,
+      trustedWorkspaces: ['/test/project'],
+    },
+  });
 });
 
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {

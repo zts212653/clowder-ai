@@ -61,7 +61,7 @@ export class ExternalPluginLifecycleService {
   private readonly queue = new InstanceOperationQueue();
   private readonly now: () => number;
   private restartRecoveryStopped = false;
-  private readonly pendingRestartResumes = new Set<Promise<void>>();
+  private readonly pendingRestartResumes = new Map<string, Promise<void>>();
 
   constructor(private readonly options: ExternalPluginLifecycleServiceOptions) {
     this.now = options.now ?? Date.now;
@@ -72,8 +72,13 @@ export class ExternalPluginLifecycleService {
   }
 
   async drainRestartRecovery(): Promise<void> {
-    await Promise.all([...this.pendingRestartResumes]);
+    await Promise.all(this.pendingRestartResumes.values());
   }
+
+  pendingRestartResume(pluginId: string) {
+    return this.pendingRestartResumes.get(pluginId);
+  }
+
   prepare(instanceId: string, expectedRevision: number): Promise<PluginInstanceRecord> {
     return this.queue.run(instanceId, async () => {
       const current = await this.readCurrent(instanceId);
@@ -310,9 +315,12 @@ export class ExternalPluginLifecycleService {
       resumeRequested += 1;
       const resume = () => {
         if (this.restartRecoveryStopped) return;
-        const pending = this.resumeAfterRestart(instance.pluginInstanceId).catch(() => undefined);
-        this.pendingRestartResumes.add(pending);
-        void pending.then(() => this.pendingRestartResumes.delete(pending));
+        const { pluginId, pluginInstanceId } = instance;
+        const pending = this.resumeAfterRestart(pluginInstanceId).catch(() => undefined);
+        this.pendingRestartResumes.set(pluginId, pending);
+        void pending.then(() => {
+          if (this.pendingRestartResumes.get(pluginId) === pending) this.pendingRestartResumes.delete(pluginId);
+        });
       };
       if (gate === undefined) void resume();
       else void Promise.resolve(gate).then(resume, () => undefined);

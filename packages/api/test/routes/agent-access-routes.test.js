@@ -565,7 +565,7 @@ test('expected adapter states stay candidates while timeouts and probe errors de
       contributionId: 'slow',
       clientId: 'kimi',
       detect: async () => {
-        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+        throw new DOMException('fixture-secret', 'TimeoutError');
       },
     },
     {
@@ -585,9 +585,9 @@ test('expected adapter states stay candidates while timeouts and probe errors de
     result.candidates.map(({ id }) => id),
     ['plugin:fixture.ready/ready'],
   );
-  assert.deepEqual(result.partialFailures.map(({ id }) => id).sort(), [
-    'plugin:fixture.broken/broken',
-    'plugin:fixture.slow/slow',
+  assert.deepEqual(result.partialFailures, [
+    { id: 'plugin:fixture.slow/slow', reason: 'timeout' },
+    { id: 'plugin:fixture.broken/broken', reason: 'probe_error' },
   ]);
 });
 
@@ -613,7 +613,7 @@ test('structured probe and summary logs expose only bounded timings and identifi
       contributionId: 'slow',
       clientId: 'kimi',
       detect: async () => {
-        throw new DOMException('Agent adapter call timed out', 'TimeoutError');
+        throw new DOMException('fixture-secret', 'TimeoutError');
       },
     },
   ]);
@@ -638,7 +638,11 @@ test('structured probe and summary logs expose only bounded timings and identifi
   assert.equal(typeof summary.totalDurationMs, 'number');
   assert.equal(typeof summary.readyCount, 'number');
   assert.equal(typeof summary.failureCount, 'number');
+  assert.equal(summary.totalCount, 2);
+  assert.equal(summary.readyCount, 1);
   assert.equal(summary.failureCount, 1);
+  assert.equal(summary.candidateCount, 1);
+  assert.equal(summary.readinessState, 'ready');
   const serialized = JSON.stringify(logs);
   assert.ok(!serialized.includes('fixture-model'));
   assert.ok(!serialized.includes('fixture-secret'));
@@ -882,7 +886,7 @@ test('initial plugin startup only holds detection for the bounded startup window
   const pending = (await f.request()).json();
   const elapsedMs = performance.now() - startedAt;
   assert.deepEqual(pending, { readiness: { state: 'starting', action: 'retry' }, candidates: [] });
-  assert.ok(elapsedMs >= 400 && elapsedMs < 1_500, `the bounded startup poll took ${elapsedMs}ms`);
+  assert.ok(elapsedMs >= 400 && elapsedMs < 1_000, `the bounded startup poll took ${elapsedMs}ms`);
   assert.ok(listCalls > 0, 'the active adapter list is read while startup is still settling');
   starting = false;
   assert.deepEqual((await f.request()).json(), { readiness: { state: 'ready' }, candidates: [] });
@@ -902,12 +906,17 @@ test('active bundled adapters bypass unrelated initial plugin startup', async (t
   const response = await f.request();
   const elapsed = performance.now() - startedAt;
   assert.equal(response.statusCode, 200, response.payload);
-  assert.ok(elapsed < 1_000, `all-active discovery took ${elapsed}ms`);
+  assert.ok(elapsed < 200, `all-active discovery took ${elapsed}ms`);
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'ready' });
   // A Desktop adapter that the Host cannot project stays a skip, not a false candidate.
   assert.equal(body.candidates.length, bundled.authorities.size - 1);
-  assert.equal(body.candidates.filter(({ clientId }) => clientId === 'codeagent').length, 1);
+  const codeAgent = body.candidates.filter(({ clientId }) => clientId === 'codeagent');
+  assert.equal(codeAgent.length, 1);
+  assert.deepEqual(codeAgent[0].carrierRefs, {
+    app_server: 'plugin:official.agent-codeagent/codeagent',
+    cli: 'plugin:official.agent-codeagent/codeagent-cli',
+  });
   assert.ok(startingCalls > 0);
 });
 
@@ -955,7 +964,7 @@ test('partial active bundled adapters are probed during startup instead of clear
   const response = await f.request();
   const elapsed = performance.now() - startedAt;
   assert.equal(response.statusCode, 200, response.payload);
-  assert.ok(elapsed < 1_000, `partial-active discovery took ${elapsed}ms`);
+  assert.ok(elapsed < 150, `partial-active discovery took ${elapsed}ms`);
   const body = response.json();
   assert.deepEqual(body.readiness, { state: 'starting', action: 'retry' });
   assert.deepEqual(

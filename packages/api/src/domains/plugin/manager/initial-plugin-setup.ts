@@ -16,6 +16,8 @@ export function createInitialPluginSetup(options: {
   readonly run: (progress: InitialPluginProgress) => Promise<void>;
   readonly onFailure: (error: unknown) => void;
   readonly retryDelays?: readonly number[];
+  /** Already-installed plugins resume outside the first-install plan. */
+  readonly pendingRestartResume?: (pluginId: string) => Promise<void> | undefined;
 }) {
   const delays = options.retryDelays ?? [10_000, 30_000, 90_000];
   const completed = new Set<string>();
@@ -117,9 +119,14 @@ export function createInitialPluginSetup(options: {
     async waitForActive() {
       await active;
     },
-    async waitForPlugin(pluginId: string) {
-      const settlement = pluginSettlements.get(pluginId);
-      if (settlement) await Promise.race([settlement.promise, delay(15_000, undefined, { ref: false })]);
+    isPluginPending(pluginId: string) {
+      return pluginSettlements.has(pluginId) || options.pendingRestartResume?.(pluginId) !== undefined;
+    },
+    async waitForPlugin(pluginId: string, timeoutMs = 15_000) {
+      const install = pluginSettlements.get(pluginId)?.promise;
+      const resume = options.pendingRestartResume?.(pluginId);
+      if (!install && !resume) return;
+      await Promise.race([Promise.all([install, resume]), delay(timeoutMs, undefined, { ref: false })]);
     },
   };
 }

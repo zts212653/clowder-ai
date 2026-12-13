@@ -53,6 +53,7 @@ describe('F279 TTS listen routes', () => {
 
   after(async () => {
     await app.close();
+    repository.close();
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -503,6 +504,15 @@ describe('F279 TTS listen routes', () => {
       responses.map((response) => response.statusCode),
       [401, 401, 401, 401, 401],
     );
+  });
+
+  it('returns no content for an optional progress lookup without exposing other users or missing auth', async () => {
+    const url = '/api/tts/listen/document?projectPath=%2Frepo&relativePath=paper.md&optional=1';
+    const empty = await app.inject({ method: 'GET', url, headers: { 'x-cat-cafe-user': 'intruder' } });
+    assert.equal(empty.statusCode, 204);
+    assert.equal(empty.body, '');
+    const anonymous = await app.inject({ method: 'GET', url });
+    assert.equal(anonymous.statusCode, 401);
   });
 
   it("does not expose one user's listen state to another explicit identity", async () => {

@@ -35,7 +35,8 @@ test('declared local history can be read without enabling the legacy import oper
   catRegistry.register(catId, { ...codex.config, id: catId, clientId: 'openai', cli: undefined });
   const threads = new ThreadStore();
   const thread = threads.create('owner', undefined, process.cwd());
-  const row = { ...metadata(4), projectPath: process.cwd() };
+  const importIssue = 'Requires a managed account';
+  const row = { ...metadata(4), projectPath: process.cwd(), importIssue };
   const app = Fastify();
   t.after(() => app.close());
   const headers = { 'x-cat-cafe-user': 'owner' };
@@ -43,16 +44,18 @@ test('declared local history can be read without enabling the legacy import oper
     threadStore: threads,
     sessionChainStore: new SessionChainStore(),
     supportsLocalSessionRead: (id) => id === catId,
-    listLocalSessions: async () => ({ sessions: [{ ...row, lastActivityAt: undefined }], limited: false }),
+    listLocalSessions: async () => ({ sessions: [{ ...row, lastActivityAt: undefined }], limited: false, importIssue }),
     inspectLocalSession: async () => row,
   });
   const list = await app.inject({ url: `/api/local-sessions/${catId}`, headers });
   assert.equal(list.statusCode, 200);
   assert.equal(list.json().sessions[0].sessionId, row.sessionId);
   assert.equal(list.json().sessions[0].lastActivityAt, undefined);
+  assert.equal(list.json().importIssue, importIssue);
   const inspect = await app.inject({ url: `/api/local-sessions/${catId}/${row.sessionId}`, headers });
   assert.equal(inspect.statusCode, 200);
   assert.equal(inspect.json().session.lastActivityAt, row.lastActivityAt);
+  assert.equal(inspect.json().session.importIssue, importIssue);
   const bind = await app.inject({
     method: 'PATCH',
     url: `/api/threads/${thread.id}/sessions/${catId}/bind`,

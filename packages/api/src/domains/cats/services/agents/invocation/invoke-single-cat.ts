@@ -12,6 +12,7 @@ import {
   codexV2OAuthRoleRef,
   kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
+  officialAgentBindings,
   openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
@@ -346,6 +347,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { projectTextUploads } from '../routing/context-attachment-prompt.js';
 import { HostProviderLaunchRejected } from '../session-contract/types.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
@@ -3504,6 +3506,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // (independent of injectSystemPrompt). Staging content goes to runtime
     // prompt path, NOT compiled native L0 (砚砚 PR #2221 R1 P2 boundary).
     const stagingPrepend = isScopedMember ? '' : buildStagingPrepend(catId);
+    const adapter = officialAgentBindings.metadata(frozenExecutionBinding.implementation?.key);
+    const uploads =
+      !isScopedMember && adapter && !adapter.remoteHttp
+        ? projectTextUploads(params.contentBlocks)
+        : { blocks: params.contentBlocks, text: '' };
     let promptWithInvocationAdditions = '';
     let effectivePrompt = '';
     let projectionDeltaSize: 'small' | 'large' | undefined;
@@ -3526,6 +3533,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // F070-P2: missionPrefix (dispatch context) is prepended for external projects.
       const composedPrompt = [
         prompt,
+        uploads.text,
         firstReplyNamingInstruction,
         ...invocationPromptAdditions,
         ...presentationSegments,
@@ -3947,7 +3955,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         : {}),
       ...(workingDirectory ? { workingDirectory } : {}),
-      ...(params.contentBlocks ? { contentBlocks: params.contentBlocks } : {}),
+      ...(uploads.blocks?.length ? { contentBlocks: uploads.blocks } : {}),
       ...(params.uploadDir ? { uploadDir: params.uploadDir } : {}),
       ...(deps.resolveTrustedImagePath ? { resolveTrustedImagePath: deps.resolveTrustedImagePath } : {}),
       ...(signal ? { signal } : {}),
@@ -4065,6 +4073,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         msg = { ...msg, metadata: { ...msg.metadata, usageCarrier: hostExecutionBoundary.carrier } };
       }
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);
+      if (
+        msg.type === 'error' &&
+        msg.errorCode === 'resume_unavailable' &&
+        sessionId &&
+        activeSessionRecordForResume?.cliSessionId === sessionId &&
+        deps.sessionSealer
+      ) {
+        const guidance =
+          '无法续接原生会话。请核对原客户端的登录授权和项目目录后重试。如需改用新会话，请在工作台为该成员选择「封存会话」，再重新发送。';
+        msg = { ...msg, error: msg.error ? `${guidance}（${msg.error}）` : guidance };
+      }
       if (executionAccount && msg.metadata)
         msg = {
           ...msg,

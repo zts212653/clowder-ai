@@ -54,6 +54,8 @@ export interface PluginWebhookForwardingPort {
 
 export interface PluginWebhookForwardingRoutesOptions {
   readonly webhooks: PluginWebhookForwardingPort;
+  readonly waitForPlugin?: (pluginId: string) => Promise<void>;
+  readonly isPluginPending?: (pluginId: string) => boolean;
   readonly timeoutMs?: number;
 }
 
@@ -125,13 +127,18 @@ async function forwardPluginWebhook(
   reply: FastifyReply,
   options: PluginWebhookForwardingRoutesOptions,
 ): Promise<unknown> {
+  // A bundled panel can mount while its first activation is still publishing routes.
+  if (request.method === 'GET') await options.waitForPlugin?.(request.params.pluginId);
   const target = resolveTarget(request, options.webhooks);
   if (!target.ok) {
     // An enabled plugin whose admission is still starting has not registered its webhook yet.
     // A retryable 503 is truthful; a 404 would make the console report a permanent read failure.
     if (target.status === 404 && options.webhooks.pluginWebhookState) {
       const state = await options.webhooks.pluginWebhookState(request.params.pluginId).catch(() => 'unavailable');
-      if (state === 'starting') {
+      // Restart recovery can still own this read while the persisted runtime is stopped.
+      const pending =
+        state === 'unavailable' && request.method === 'GET' && options.isPluginPending?.(request.params.pluginId);
+      if (state === 'starting' || pending) {
         reply.header('retry-after', '1');
         return reply.status(503).send({ error: 'PLUGIN_STARTING', code: 'PLUGIN_STARTING', retryable: true });
       }
@@ -142,6 +149,13 @@ async function forwardPluginWebhook(
   const principal = authorizeRequest(request, reply, target.declared, target.method);
   // Await the response already started by authorization, including async onSend hooks.
   if (principal === false) return reply;
+  if (principal && target.method === 'GET') {
+    try {
+      request.assertSessionCurrent?.();
+    } catch {
+      return reply.code(401).send({ error: 'Plugin read endpoint requires an authenticated owner session' });
+    }
+  }
 
   const requestIdentity = captureOwnerHttpRequest(request, target);
   const lifetime = requestLifetime(request, reply);

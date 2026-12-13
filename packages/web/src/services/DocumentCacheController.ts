@@ -131,6 +131,7 @@ export class DocumentCacheController {
   }
 
   async refresh(descriptor: ListenDocumentDescriptor): Promise<void> {
+    if (descriptor.sentences.length === 0) return;
     try {
       const document = await this.dependencies.api.load(descriptor.identity);
       this.apply(descriptor, document);

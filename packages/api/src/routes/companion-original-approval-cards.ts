@@ -1,5 +1,7 @@
 import type { ApprovalHubItem, RichBlock, RichCardBlock, UnifiedAttentionOriginalApprovalCard } from '@cat-cafe/shared';
-import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
+import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
+import { readPluginMessageExtra } from '../domains/messaging/envelope.js';
+import { pluginSentMessageStorageKey } from '../domains/plugin/host-surface/plugin-sent-message-read.js';
 import { isExactInformationalApprovalCard } from './companion-informational-approval-card.js';
 
 type OriginalCardProducerId = 'F225' | 'F231' | 'F193' | 'F221' | 'F260';
@@ -30,7 +32,8 @@ export interface OriginalApprovalCardRead {
   reasons: readonly string[];
 }
 
-export type OriginalApprovalCardMessageStore = Pick<IMessageStore, 'getById'>;
+export type OriginalApprovalCardMessageStore = Pick<IMessageStore, 'getById'> &
+  Partial<Pick<IMessageStore, 'getByIdempotencyKey'>>;
 
 export function originalApprovalCardKey(item: Pick<ApprovalHubItem, 'sourceFeatureId' | 'proposalId'>): string {
   return `${item.sourceFeatureId}:${item.proposalId}`;
@@ -45,6 +48,7 @@ export async function readOriginalApprovalCards(
   items: ApprovalHubItem[],
   ownerUserId: string,
   messageStore?: OriginalApprovalCardMessageStore,
+  isMemoryPublisher?: (instanceId: string) => boolean,
 ): Promise<OriginalApprovalCardRead> {
   const candidates = items.filter(isOriginalCardProducer);
   if (candidates.length === 0) return { proofs: new Map(), reasons: [] };
@@ -57,7 +61,7 @@ export async function readOriginalApprovalCards(
   await Promise.all(
     candidates.map(async (item) => {
       try {
-        const proof = await readOneOriginalApprovalCard(item, ownerUserId, messageStore);
+        const proof = await readOneOriginalApprovalCard(item, ownerUserId, messageStore, isMemoryPublisher);
         if (proof) proofs.set(originalApprovalCardKey(item), proof);
         else incomplete = true;
       } catch {
@@ -81,12 +85,45 @@ async function readOneOriginalApprovalCard(
   item: ApprovalHubItem & { sourceFeatureId: OriginalCardProducerId },
   ownerUserId: string,
   messageStore: OriginalApprovalCardMessageStore,
+  isMemoryPublisher?: (instanceId: string) => boolean,
 ): Promise<UnifiedAttentionOriginalApprovalCard | null> {
-  if (item.navigation.state !== 'anchored') return null;
+  if (item.navigation.state !== 'anchored' || item.ownerUserId !== ownerUserId) return null;
   const { approvalCardRef } = item.navigation;
   const message = await messageStore.getById(approvalCardRef.messageId);
-  if (message?.id !== approvalCardRef.messageId) return null;
-  if (!liveMessageMatches(message, item, ownerUserId, approvalCardRef.threadId)) return null;
+  if (
+    message?.id !== approvalCardRef.messageId ||
+    message.deletedAt ||
+    message._tombstone ||
+    message.recall ||
+    message.userId !== ownerUserId ||
+    message.threadId !== approvalCardRef.threadId
+  )
+    return null;
+
+  if (message.from?.kind === 'plugin') {
+    // Memory publishes on behalf of the requesting cat. Only its authenticated, immutable
+    // original send for this proposal can replace the legacy cat-sender check.
+    const { instanceId } = message.from;
+    if (
+      (item.sourceFeatureId !== 'F221' && item.sourceFeatureId !== 'F231' && item.sourceFeatureId !== 'F260') ||
+      !item.requesterCatId ||
+      message.catId !== null ||
+      !isMemoryPublisher?.(instanceId) ||
+      !messageStore.getByIdempotencyKey
+    )
+      return null;
+    const published = readPluginMessageExtra(message);
+    if (
+      published?.instanceId !== instanceId ||
+      published.revision !== 1 ||
+      published.provenance.origin?.kind !== 'plugin' ||
+      published.provenance.origin.instanceId !== instanceId
+    )
+      return null;
+    const key = pluginSentMessageStorageKey(instanceId, `approval:${item.sourceFeatureId}:${item.proposalId}`);
+    const original = await messageStore.getByIdempotencyKey(ownerUserId, message.threadId, key);
+    if (original?.id !== message.id || !isMemoryPublisher(instanceId)) return null;
+  } else if (message.catId !== item.requesterCatId) return null;
 
   const blocks = message.extra?.rich?.blocks ?? [];
   const validator = ORIGINAL_CARD_VALIDATORS[item.sourceFeatureId];
@@ -104,22 +141,6 @@ async function readOneOriginalApprovalCard(
     },
     block: structuredClone(block),
   };
-}
-
-function liveMessageMatches(
-  message: StoredMessage | null,
-  item: ApprovalHubItem,
-  ownerUserId: string,
-  cardThreadId: string,
-): message is StoredMessage {
-  return Boolean(
-    message &&
-      !message.deletedAt &&
-      !message._tombstone &&
-      message.userId === ownerUserId &&
-      message.threadId === cardThreadId &&
-      message.catId === item.requesterCatId,
-  );
 }
 
 function hasIngressApprovalStamp(block: RichBlock): block is RichCardBlock {

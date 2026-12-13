@@ -28,7 +28,7 @@ export default function ChatLayout({ children }: { children: React.ReactNode }) 
         <AppShell>{children}</AppShell>
       </Suspense>
       {/*
-        The console engine is ~65 classic scripts, 27 stylesheets and a 1.3 MB theme document.
+        The production build groups the classic scripts and styles and preloads the theme document.
         These links start every fetch from the first bytes of the HTML, while the Next client chunks
         are still loading; the splash above is already painted. The scripts are only preloaded and
         never rendered as <script>: React-managed script elements can be in the document before they

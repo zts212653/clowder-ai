@@ -5,7 +5,7 @@ import loadOrder from '../../public/pdl/load-order.json';
  * render (so the browser starts fetching before hydration) and the client runtime (so it adopts
  * what is already in the document, never loading twice) read this one manifest.
  */
-export const pdlScriptSources = [
+const scripts = [
   ...loadOrder.scripts.map((path) => `/pdl/${path}`),
   '/pdl-app/api.js',
   '/pdl-app/appearance.js',
@@ -36,7 +36,15 @@ export const pdlScriptSources = [
   '/pdl-app/chat.js',
 ] as const;
 
-export const pdlStyleSources = loadOrder.styles.map((path) => `/pdl/${path}`) as readonly string[];
+const styles = loadOrder.styles.map((path) => `/pdl/${path}`);
+export const pdlBundles = {
+  script: { path: '/vendor/pdl/console.js', files: scripts, separator: '\n;\n' },
+  style: { path: '/vendor/pdl/console.css', files: styles, separator: '\n' },
+};
+
+const production = process.env.NODE_ENV === 'production';
+export const pdlScriptSources: readonly string[] = production ? [pdlBundles.script.path] : scripts;
+export const pdlStyleSources: readonly string[] = production ? [pdlBundles.style.path] : styles;
 
 /** The built-in theme document. The layout preloads it and the runtime fetches it. */
 export const pdlDefaultThemePath = '/vendor/pdl/default-theme.json';

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import { pushThreadRouteWithHistory } from '@/components/ThreadSidebar/thread-navigation';
 
 /**
  * DEF-023: the sidebar click used to wait for the host thread action (and the heavy read it starts) before showing the
@@ -30,7 +31,7 @@ function loadThreadSwitch() {
   ) as (...args: unknown[]) => { A: Record<string, (args: unknown, el?: HTMLElement) => Promise<boolean>>; chatThreadHeader: (b: object) => object };
 }
 
-function harness(action: () => Promise<boolean>) {
+function harness(action: (name: string, args: { id: string }) => Promise<boolean>) {
   document.body.innerHTML =
     '<div id="cafe-nav-scroll">' +
     '<button type="button" data-act="thread" data-id="old" aria-current="page">Old conversation</button>' +
@@ -88,9 +89,8 @@ it('shows the selected conversation and its title before the heavy thread read s
   });
   // The old conversation is still the one on screen; no full render and no loading state is entered yet.
   expect(h.chatAction).not.toHaveBeenCalled();
-  expect(h.frames).toHaveLength(1);
-
-  h.frames[0]();
+  await Promise.resolve();
+  expect(h.frames).toHaveLength(0);
   expect(h.chatAction).toHaveBeenCalledWith('thread', { id: 'heavy' });
   // The fetch is still pending: the shell stays on the selected conversation instead of a skeleton.
   expect(h.sidebar.threadId).toBe('heavy');
@@ -105,10 +105,35 @@ it('puts the previous selection and title back when the host refuses the switch'
   const h = harness(async () => false);
   const switched = h.A.thread({ id: 'heavy' }, h.heavyRow);
   expect(h.heavyRow.getAttribute('aria-current')).toBe('page');
-  h.frames[0]();
+  expect(h.frames).toHaveLength(0);
   await expect(switched).resolves.toBe(false);
   expect(h.sidebar.threadId).toBe('old');
   expect(h.oldRow.getAttribute('aria-current')).toBe('page');
   expect(h.heavyRow.getAttribute('aria-current')).toBeNull();
   expect(h.title.textContent).toBe('Old conversation');
+});
+
+it('keeps the latest route and selection when an earlier click on the same thread is refused late', async () => {
+  window.history.replaceState({}, '', '/thread/old');
+  let refuse: (value: boolean) => void = () => {};
+  const first = new Promise<boolean>((resolve) => {
+    refuse = resolve;
+  });
+  const h = harness(async (_, args) => {
+    pushThreadRouteWithHistory(args.id, window);
+    return true;
+  });
+  h.chatAction.mockImplementationOnce(() => first);
+  const earlier = h.A.thread({ id: 'heavy' }, h.heavyRow);
+  const back = h.A.thread({ id: 'old' }, h.oldRow);
+  const latest = h.A.thread({ id: 'heavy' }, h.heavyRow);
+  await Promise.resolve();
+  expect(h.chatAction.mock.calls.map(([, args]) => args.id)).toEqual(['heavy', 'old', 'heavy']);
+  await Promise.all([back, latest]);
+  expect(window.location.pathname).toBe('/thread/heavy');
+  refuse(false);
+  await expect(earlier).resolves.toBe(false);
+  expect(h.sidebar.threadId).toBe('heavy');
+  expect(h.heavyRow.getAttribute('aria-current')).toBe('page');
+  expect(h.title.textContent).toBe('Heavy conversation');
 });

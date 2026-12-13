@@ -117,7 +117,7 @@ import {
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall';
 import { getUserId } from '@/utils/userId';
-import { type ChatData, composerTrigger } from './chat-models';
+import { type ChatData, composerTrigger, isQueueRetryWaiting } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
@@ -1738,24 +1738,20 @@ function ChatBinding({
             (!args.executionId || e.executionId === args.executionId) &&
             e.cancelability.state === 'cancelable',
         );
+        // Snapshot the composer's waits before cancellation. A per-run stop must leave other waits alone.
+        const retrying =
+          name === 'stop' && !args.id && !args.executionId
+            ? current.current.queue.filter((entry) => entry.threadId === threadId && isQueueRetryWaiting(entry))
+            : [];
         await Promise.all(runs.map((run) => cancelProjectedExecution(run)));
-        // A retry-backoff entry has no live execution to cancel: stop must also withdraw the queue
-        // retries it is waiting on, otherwise the error loop keeps replaying after the click.
-        const retrying = current.current.queue.filter(
-          (entry) =>
-            entry.threadId === threadId &&
-            !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'),
-        );
         if (retrying.length) {
           await Promise.all(
             retrying.map((entry) =>
-              request(
-                `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`,
-                { method: 'DELETE' },
-              ).catch(() => undefined),
+              request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`, {
+                method: 'DELETE',
+              }),
             ),
-          );
-          await reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop');
+          ).finally(() => reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop'));
         }
         return;
       }
@@ -2611,9 +2607,17 @@ function ChatBinding({
       if (
         old &&
         value &&
-        Object.keys(value).every((field) =>
-          Object.is((old as Record<string, unknown>)[field], (value as Record<string, unknown>)[field]),
-        )
+        Object.keys(value).every((field) => {
+          const before = (old as Record<string, unknown>)[field];
+          const after = (value as Record<string, unknown>)[field];
+          if (Object.is(before, after)) return true;
+          // The admission snapshot recreates its small state record and ordered list of member IDs.
+          return (
+            key === 'admission' &&
+            (field === 'homeState' || field === 'preferredCats') &&
+            JSON.stringify(before) === JSON.stringify(after)
+          );
+        })
       )
         next[key] = old;
     }
@@ -2767,6 +2771,7 @@ function ChatBinding({
         changed={routingPreviewChanged}
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
         firstMessageChanged={firstMessageChanged}
+        restoreFirstFiles={setImages}
       />
       {exportMids === undefined && <WorkspaceXlsxPreviews ref={xlsxPreviews} />}
       {exportMids === undefined ? (
@@ -2861,6 +2866,7 @@ export function ComposerInputBinding({
   changed,
   firstMessage,
   firstMessageChanged,
+  restoreFirstFiles,
 }: {
   threadId: string;
   enabled: boolean;
@@ -2878,6 +2884,7 @@ export function ComposerInputBinding({
   changed: (preview: RoutingPreviewState) => void;
   firstMessage: boolean;
   firstMessageChanged: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFirstFiles?: (files: File[]) => void;
 }) {
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -2922,7 +2929,9 @@ export function ComposerInputBinding({
   useLayoutEffect(() => {
     if (threadId !== 'default') changed(preview);
   }, [threadId, changed, preview]);
-  return firstMessage ? <FirstMessageBinding content={input} onChange={firstMessageChanged} /> : null;
+  return firstMessage ? (
+    <FirstMessageBinding content={input} onChange={firstMessageChanged} restoreFiles={restoreFirstFiles} />
+  ) : null;
 }
 
 function CloudRecoveryOwnerBinding({
@@ -2968,9 +2977,11 @@ const openCreatedThread = (id: string) => pushThreadRouteWithHistory(id, window)
 export const FirstMessageBinding = memo(function FirstMessageBinding({
   content,
   onChange,
+  restoreFiles,
 }: {
   content: string;
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFiles?: (files: File[]) => void;
 }) {
   const admission = useNewConversationAdmission(openCreatedThread, confirmRouting);
   const session = useSyncExternalStore(
@@ -2978,8 +2989,15 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     apiSessionIdentity.getSnapshot,
     apiSessionIdentity.getSnapshot,
   );
+  const ready = admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId;
+  // The owner-scoped file cache is hydrated from IndexedDB after the composer has mounted.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const files = threadImageDrafts.get('default');
+    if (files?.length) restoreFiles?.(files);
+  }, [ready, restoreFiles]);
   const preview = useRoutingPreview({
-    enabled: admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId,
+    enabled: ready,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
     refreshKey: admission.intent?.projectPath,

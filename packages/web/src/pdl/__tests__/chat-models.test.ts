@@ -110,10 +110,15 @@ describe('chat contract projections', () => {
       locked: false,
       input: { locked: false },
       send: { disabled: false, reason: 'send' },
+      notices: [expect.objectContaining({ text: expect.stringMatching(/发送未成功.*草稿已保留.*重试/) })],
     });
+    expect(
+      chatModels({ ...data, threadId: 'another' }, ui, { admission: admission({ busy: false, state: 'send_failed' }) })
+        .chatComposer.notices,
+    ).toEqual([]);
     // A reload re-hydrates the same intent and resets the phase: the draft must not reopen locked.
     const reloaded = chatModels(data, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer;
-    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false } });
+    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false }, notices: [] });
     // An admission that is genuinely creating or sending still locks the composer.
     for (const state of ['creating', 'sending'])
       expect(
@@ -495,6 +500,37 @@ describe('chat contract projections', () => {
       createdAt: 1793664002000,
     } as QueueEntry);
     expect(chatModels(data, fixtureUi()).chatComposer.queue).toBeNull();
+  });
+
+  it('shows only the retrying input in Queue while an identical delivered input stays in History', () => {
+    const data = fixtureData();
+    data.executions = [];
+    data.input = '';
+    const delivered = data.messages[0];
+    const pending = { ...delivered, id: 'pending-copy', deliveredAt: undefined, lifecycle: undefined };
+    data.messages.push(pending);
+    const entry = {
+      id: 'retry-2',
+      threadId: data.threadId,
+      messageId: pending.id,
+      content: delivered.content,
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      retryAt: 1000,
+      createdAt: 900,
+    } as QueueEntry;
+    data.queue.push(entry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatStream.items.map((m) => m.mid)).toEqual(['user-1', 'reply-1']);
+    expect(vm.chatComposer.queue?.items).toMatchObject([{ key: entry.id, retryWaiting: true }]);
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    data.input = 'another message';
+    expect(vm.chatComposer.send.stop).toBe(false);
+    data.input = '';
+    data.queue = [];
+    expect(vm.chatComposer.send.stop).toBe(false);
+    expect(vm.chatStream.items.map((m) => m.mid)).toContain(pending.id);
   });
 
   it('uses exact message ids for streamed replacements and reply references', () => {

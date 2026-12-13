@@ -336,7 +336,13 @@ async function ordinaryPluginFixture(t, fault = '') {
       },
     },
   };
-  const entry = { capabilityId, pluginId, sharedHttpPath, server: launch, isCurrent: () => true };
+  const entry = {
+    capabilityId,
+    pluginId,
+    ...(fault === 'factory' ? { sharedHttpUnavailableReason: 'shared_factory_load_failed' } : { sharedHttpPath }),
+    server: launch,
+    isCurrent: () => true,
+  };
   const plan = (signal = new AbortController().signal) =>
     withInvocationPluginMcpView(
       async () => ({
@@ -424,6 +430,21 @@ test('optional plugin inventory failures disable only that plugin while the memb
       );
     });
   }
+});
+
+test('ordinary Codex disables a verified optional plugin without a shared factory, retaining the member gateway', async (t) => {
+  const fixture = await ordinaryPluginFixture(t, 'factory');
+  const { launch, issues } = await fixture.plan();
+  assert.deepEqual(launch.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
+  assert.deepEqual(launch.recipe.memberMcp?.servers[fixture.name], {
+    command: 'echo',
+    args: ['disabled-shim'],
+    enabled: false,
+  });
+  assert.deepEqual(issues, [
+    { pluginId: fixture.pluginId, capabilityId: fixture.capabilityId, reasonCode: 'plugin_activation_unavailable' },
+  ]);
+  assert.equal(fixture.calls.some(({ path }) => path.startsWith('/api/plugin-mcp/')), false);
 });
 
 test('the core member gateway remains fail-closed when its inventory fails', async (t) => {

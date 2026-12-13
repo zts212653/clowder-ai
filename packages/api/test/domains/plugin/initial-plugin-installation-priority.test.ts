@@ -362,6 +362,7 @@ test('a prepared bundled feature starts while an unrelated archive is still inst
   await withTempDir(async (directory) => {
     const entries = Array.from({ length: 3 }, (_, index) => catalogEntry(index));
     const [agent, slow, fast] = entries;
+    const planned = new Set<string>();
     let releaseInstall!: () => void;
     let completeFeature!: () => void;
     const hold = new Promise<void>((resolve) => {
@@ -379,7 +380,9 @@ test('a prepared bundled feature starts while an unrelated archive is still inst
       installDelayMs: 5,
       activateDelayMs: 5,
       onProgress: {
-        planned() {},
+        planned(pluginIds) {
+          for (const id of pluginIds) planned.add(id);
+        },
         failed() {},
         completed(pluginId) {
           if (pluginId === fast.pluginId) completeFeature();
@@ -387,6 +390,9 @@ test('a prepared bundled feature starts while an unrelated archive is still inst
       },
     });
     const prepared = await harness.installation;
+    // Owner reads can arrive as soon as the priority agent opens the chat.
+    assert.ok(planned.has(fast.pluginId));
+    assert.equal(harness.installs.has(fast.pluginId), false);
     const finished = prepared.activate();
     try {
       await Promise.race([

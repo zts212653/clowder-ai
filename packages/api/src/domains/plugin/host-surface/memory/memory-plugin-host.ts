@@ -473,6 +473,10 @@ export class MemoryPluginHost {
     return this.#binding?.ready === true;
   }
 
+  isCurrentPublisher(instanceId: string) {
+    return this.#binding?.ready === true && this.#binding.identity.pluginInstanceId === instanceId;
+  }
+
   /**
    * Truthful route-surface state. `starting` is a live admission that has not finished
    * activating; it is the only state a client may safely retry.

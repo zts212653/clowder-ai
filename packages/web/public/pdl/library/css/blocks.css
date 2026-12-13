@@ -98,6 +98,8 @@
   pointer-events: auto;
 }
 [data-pop="nativeSetup"] [data-note="native-probe-status"] {
+  margin: 0;
+  padding: 0;
   gap: 4px;
 }
 [data-pop="nativeSetup"] [data-note="native-client"] {

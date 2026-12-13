@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { freshIntent } from '@/components/new-conversation/new-conversation-hydration';
+import { loadNewConversationIntent } from '@/components/new-conversation/new-conversation-intent-store';
+import type { NewConversationAdmission } from '@/components/new-conversation/useNewConversationAdmission';
 import { getThreadDraft } from '@/components/thread-drafts';
 import type { useWorkspace } from '@/hooks/useWorkspace';
 import { useChatStore } from '@/stores/chatStore';
@@ -188,6 +191,53 @@ it('hydrates the first-message admission once across 30 parent commits', async (
   expect(changed).toHaveBeenCalledTimes(notifications);
   expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/session')).toHaveLength(1);
   expect(changed.mock.lastCall?.[0].intent.projectPath).toBeUndefined();
+});
+
+it.each([409, 503])('restores the first attachment and only retries on submit after HTTP %i', async (status) => {
+  const ownerUserId = `draft-owner-${status}`;
+  observeApiSessionOwner(ownerUserId);
+  const intent = { ...freshIntent(), creationStarted: true, createdThreadId: 'created-before-refresh' };
+  const attachment = new File(['first draft'], 'sample.txt', { type: 'text/plain' });
+  vi.mocked(loadNewConversationIntent).mockResolvedValueOnce({
+    ownerUserId,
+    intent,
+    files: [attachment],
+    contextAttachments: [],
+    updatedAt: Date.now(),
+  });
+  const attempts: FormData[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/session') return Response.json({ userId: ownerUserId });
+    if (path === '/api/routing/preview') return Response.json({ targetCats: [], reason: { kind: 'default_cat' } });
+    if (path === '/api/messages' && init?.body instanceof FormData) {
+      attempts.push(init.body);
+      return Response.json({ error: 'send rejected' }, { status });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const restoreFiles = vi.fn<(files: File[]) => void>();
+  let admission!: NewConversationAdmission;
+  renderHook(
+    () => null,
+    () => (
+      <FirstMessageBinding content="draft text" onChange={(value) => (admission = value)} restoreFiles={restoreFiles} />
+    ),
+  );
+  await waitFor(() => expect(admission.ready).toBe(true));
+  expect(restoreFiles).toHaveBeenCalledExactlyOnceWith([attachment]);
+  expect(attempts).toHaveLength(0);
+  await act(() => admission.send({ content: 'draft text', images: restoreFiles.mock.calls[0][0] }));
+  expect(admission.phase).toBe('send_failed');
+  expect(attempts).toHaveLength(1);
+  expect(attempts[0].get('threadId')).toBe(intent.createdThreadId);
+  expect(attempts[0].get('idempotencyKey')).toBe(intent.messageIdempotencyKey);
+  expect(attempts[0].get('content')).toBe('draft text');
+  expect(attempts[0].getAll('images')).toHaveLength(1);
+  expect(attempts[0].get('images')).toBe(attachment);
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/threads')).toBe(false);
+  await act(() => observeApiSessionOwner('another-owner'));
+  expect(restoreFiles).toHaveBeenCalledOnce();
+  expect(attempts).toHaveLength(1);
 });
 
 it('keeps draft typing in its leaf, persists it, and publishes only a changed routing result', async () => {

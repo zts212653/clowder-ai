@@ -123,6 +123,7 @@ import {
   actionSuccessorInvocationKeyForTarget,
   type InvocationQueue,
   isOrdinaryQueueTargetEligible,
+  isSystemPinnedQueueEntry,
   type QueueEntry,
   queueEntryCallerCatId,
   queueEntryMessageIds,
@@ -343,6 +344,7 @@ type ProcessingSlotReservation = PrestartRetirementReservation & {
   automaticAdmission?: AutomaticAdmission;
   producerInFlight?: true;
   providerTeardownUnconfirmed?: true;
+  deferredSteer?: () => void;
 };
 
 export type PrestartRetirementOutcome = 'retired' | 'state_changed' | 'terminalization_failed';
@@ -753,6 +755,7 @@ export class QueueProcessor {
    *  F194: the reservation object is the exact pre-start owner; invocationId is
    *  bound immediately after durable record creation. */
   private processingSlots = new Map<string, ProcessingSlotReservation>();
+  private readonly restoredTargetStarts = new Map<string, Set<string>>();
   /** Suppress automatic admission per slot while cancelAll/force-reset settles.
    *  Observers use the slot fence; only a canceled execution named by the owning
    *  cancel action may consume it. TTL bounds lock-only/missing-terminal cases. */
@@ -839,6 +842,7 @@ export class QueueProcessor {
 
   /** Record a committed whole-entry withdrawal without a post-commit History read. */
   registerCallerDispatchQueueWithdrawal(entry: QueueEntry): void {
+    this.retryDeferrals.forget(entry.id);
     const sourceMessageId = entry.payload.messageId;
     if (!isPublicQueueEntry(entry) || entry.from.kind !== 'agent' || !sourceMessageId) return;
     this.callerDispatchObservations.registerQueueWithdrawalByIdentity({
@@ -910,6 +914,27 @@ export class QueueProcessor {
   /** F122B B6: Remove a completion hook (e.g. on abort before execution). */
   unregisterEntryCompleteHook(entryId: string): void {
     this.entryCompleteHooks.delete(entryId);
+  }
+
+  readonly queueRetryAt = (entryId: string) => this.retryDeferrals.retryAt(entryId);
+
+  private deferQueueEntry(threadId: string, entryId: string, reason?: QueueRetryReason) {
+    const retryAt = this.retryDeferrals.defer(threadId, entryId, undefined, reason);
+    if (retryAt === undefined) return undefined;
+    const { queue, socketManager, log } = this.deps;
+    const entry = queue.getEntrySnapshotAcrossUsers(threadId, entryId);
+    if (entry && isPublicQueueEntry(entry)) {
+      const userId = queueEntryOwnerId(entry);
+      void emitQueueUpdated(
+        socketManager,
+        userId,
+        threadId,
+        queue.list(threadId, userId),
+        'retry_waiting',
+        this.queueRetryAt,
+      ).catch((err) => log.warn({ err, threadId, entryId }, '[QueueProcessor] retry notification failed'));
+    }
+    return retryAt;
   }
 
   /**
@@ -1294,11 +1319,10 @@ export class QueueProcessor {
       // attachments): a quote-only comment keeps its words in contentBlocks and
       // leaves Queue text empty. A body that is still empty reaches no carrier;
       // its source goes back to the Queue for a fresh turn to project.
-      const appendBody = appendContextAttachmentsToPrompt(
-        claimed.payload.content,
-        sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []),
-      );
-      if (!appendBody.trim() && imagePaths.length === 0) {
+      const blocks = sourceMessagesBeforeAdmission.flatMap((message) => message.contentBlocks ?? []);
+      const appendBody = appendContextAttachmentsToPrompt(claimed.payload.content, blocks);
+      // Live Append has no file channel. Leave the original input for a complete fresh turn.
+      if (blocks.some((block) => block.type === 'file') || (!appendBody.trim() && imagePaths.length === 0)) {
         await queue.restoreClaimedEntries(input.threadId, [input.entryId]);
         return { outcome: 'rejected', reason: 'append_unavailable' };
       }
@@ -1584,7 +1608,7 @@ export class QueueProcessor {
         { err, threadId: input.threadId, entryId: input.entryId },
         '[QueueProcessor] explicit lifecycle Append failed closed',
       );
-      this.retryDeferrals.defer(input.threadId, input.entryId);
+      this.deferQueueEntry(input.threadId, input.entryId);
       return { outcome: 'rejected', reason: 'lifecycle_conflict' };
     } finally {
       for (const id of handoffIds) this.appendHandoffsInFlight.delete(id);
@@ -1997,6 +2021,7 @@ export class QueueProcessor {
   private releaseProcessingSlot(key: string, reservation: ProcessingSlotReservation): boolean {
     if (this.processingSlots.get(key) !== reservation) return false;
     this.processingSlots.delete(key);
+    reservation.deferredSteer?.();
     return true;
   }
 
@@ -3554,7 +3579,7 @@ export class QueueProcessor {
         await this.retireTerminalAttempt(threadId, catId, status, entryId, retryReason, []);
         continue;
       }
-      const retryAt = this.retryDeferrals.defer(threadId, entryId, undefined, retryReason);
+      const retryAt = this.deferQueueEntry(threadId, entryId, retryReason);
       if (retryAt === undefined) {
         await this.retireTerminalAttempt(threadId, catId, status, entryId, 'retry_exhausted', retryTargets);
         continue;
@@ -3585,7 +3610,7 @@ export class QueueProcessor {
     catId: string,
     status: string,
     entryId: string,
-    retryReason: QueueRetryReason | 'retry_exhausted',
+    retryReason: 'permanent_failure' | 'retry_exhausted',
     failedTargets: readonly string[],
   ): Promise<void> {
     const retryAttempts = this.retryDeferrals.attempts(entryId);
@@ -3614,6 +3639,17 @@ export class QueueProcessor {
         return;
       }
       this.retryDeferrals.forget(entryId);
+      if (
+        entry.kind === 'conversation_input' &&
+        entry.from.kind === 'user' &&
+        entry.status === 'queued' &&
+        entry.payload.messageId &&
+        !entry.execution.liveSessionId &&
+        !entry.execution.actionSuccessorFence
+      ) {
+        await this.terminalizeUnavailableConversationEntry(entry, retryReason);
+        return;
+      }
       const removed = await this.deps.queue.terminalizeEntryDurable(
         threadId,
         userId,
@@ -3820,6 +3856,40 @@ export class QueueProcessor {
     if (!durable || durable.status === 'terminal') return 'terminal_owned';
     if (durable.status === 'claimed' || durable.status === 'processing') return 'already_processing';
     return 'owned_deferred_busy';
+  }
+
+  /** Wait before claiming restored work, without holding a slot or delaying other recipients. */
+  holdRestoredTargets(
+    scopes: readonly { threadId: string; userId: string }[],
+    pendingStart: (catId: string) => Promise<void> | undefined,
+    signal: AbortSignal,
+  ): void {
+    for (const { threadId, userId } of scopes) {
+      const restored = this.deps.queue
+        .list(threadId, userId)
+        .filter((entry) => entry.status === 'queued' && !entry.execution.liveSessionId);
+      for (const { id, targets } of restored) {
+        const waiting = new Set<string>();
+        const release = (catId: string) => {
+          waiting.delete(catId);
+          if (!waiting.size) this.restoredTargetStarts.delete(id);
+          if (signal.aborted) return;
+          const current = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, id);
+          if (current?.status === 'queued' && current.targets.includes(catId)) return this.requestDrain(threadId);
+        };
+        for (const catId of targets) {
+          const pending = pendingStart(catId);
+          if (!pending) continue;
+          waiting.add(catId);
+          void pending
+            .finally(() => release(catId))
+            .catch((err: unknown) =>
+              this.deps.log.warn({ err, threadId, entryId: id, catId }, '[QueueProcessor] restored target wake failed'),
+            );
+        }
+        if (waiting.size) this.restoredTargetStarts.set(id, waiting);
+      }
+    }
   }
 
   /**
@@ -4176,12 +4246,53 @@ export class QueueProcessor {
     }
   }
 
+  /** Leave the row withdrawable during teardown, then claim only the requested recipient ahead of FIFO. */
+  async deferClaimedSteer(
+    threadId: string,
+    userId: string,
+    entryId: string,
+    targetCatId: string,
+    executionId: string,
+  ): Promise<boolean> {
+    const key = QueueProcessor.slotKey(threadId, targetCatId);
+    const producer = this.processingSlots.get(key);
+    if (producer?.invocationId !== executionId || producer.userId !== userId || producer.deferredSteer) return false;
+    const restored = this.deps.queue.requeueDeferredSteer(threadId, userId, entryId, targetCatId);
+    const resume = async () => {
+      // Observe a later Stop before the old completion consumes its execution fence.
+      if (this.isAutoResumeSuppressed(threadId, targetCatId)) return;
+      // Reserve synchronously, before completion or another enqueue can start an older row.
+      const handoff = this.reserveProcessingSlot(key, entryId, userId);
+      let claimId: string | undefined;
+      try {
+        if (!(await restored) || this.processingSlots.get(key) !== handoff) return;
+        const claim = await this.deps.queue.claimExactSteerEntryDurable(threadId, userId, entryId, targetCatId);
+        if (claim.outcome !== 'claimed') return;
+        claimId = claim.entries[0]?.claimId;
+        await this.processClaimedSteerEntries(threadId, userId, [entryId], targetCatId, handoff);
+      } finally {
+        const unstarted = this.releaseProcessingSlot(key, handoff);
+        if (claimId && this.deps.queue.getEntrySnapshot(threadId, userId, entryId)?.claimId === claimId) {
+          await this.deps.queue.restoreClaimedEntries(threadId, [entryId]);
+        }
+        if (unstarted) await this.requestDrain(threadId);
+      }
+    };
+    producer.deferredSteer = () => {
+      void resume().catch((err) =>
+        this.deps.log.error({ err, threadId, entryId, targetCatId }, '[QueueProcessor] deferred Steer handoff failed'),
+      );
+    };
+    return restored;
+  }
+
   /** Start the exact ledger rows already claimed by a Steer request. */
   async processClaimedSteerEntries(
     threadId: string,
     userId: string,
     entryIds: readonly string[],
     targetCatId: string,
+    handoff?: ProcessingSlotReservation,
   ): Promise<{ started: boolean; entry?: QueueEntry }> {
     const entries = entryIds
       .map((entryId) => this.deps.queue.getEntrySnapshot(threadId, userId, entryId))
@@ -4203,7 +4314,7 @@ export class QueueProcessor {
       return { started: false };
     }
     const slotKey = QueueProcessor.slotKey(threadId, targetCatId);
-    if (this.processingSlots.has(slotKey) || this.deps.invocationTracker.has(threadId, targetCatId)) {
+    if (this.processingSlots.get(slotKey) !== handoff || this.deps.invocationTracker.has(threadId, targetCatId)) {
       await this.deps.queue.restoreClaimedEntries(threadId, entryIds);
       return { started: false };
     }
@@ -4228,6 +4339,9 @@ export class QueueProcessor {
         undefined,
         batchMembers,
         reportAdmission,
+        undefined,
+        undefined,
+        handoff,
       )) !== true
     ) {
       return { started: false };
@@ -4259,6 +4373,7 @@ export class QueueProcessor {
     reportAdmission?: (admitted: boolean) => void,
     routingOwnerRetryTarget?: string,
     automaticAdmission?: AutomaticAdmission,
+    handoff?: ProcessingSlotReservation,
   ): Promise<boolean | WaitingTaskHandoff> {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
@@ -4319,6 +4434,11 @@ export class QueueProcessor {
       if (entry.claimId) await this.deps.queue.rollbackProcessingDurable(entry.threadId, entry.id, entry.claimId);
       return false;
     }
+    if (
+      handoff &&
+      (this.processingSlots.get(slotKey) !== handoff || !this.isSlotAdmissible(entry.threadId, catId, entry, handoff))
+    )
+      return false;
     const reservation = this.reserveProcessingSlot(slotKey, entry.id, queueEntryOwnerId(entry));
     reservation.automaticAdmission = automaticAdmission;
     let liveCall: import('../../../../concierge/live/LiveCompanionCall.js').LiveCompanionCall | undefined;
@@ -4644,6 +4764,7 @@ export class QueueProcessor {
           const availableTargets = targets.filter(
             (catId) =>
               !heldTargets.has(catId) &&
+              !this.restoredTargetStarts.get(candidate.id)?.has(catId) &&
               !automaticAdmission.stoppedTargets.has(catId) &&
               this.isSlotAdmissible(threadId, catId, candidate),
           );
@@ -4684,7 +4805,7 @@ export class QueueProcessor {
           pending.status === 'queued' &&
           !this.retryDeferrals.isDeferred(pending.id)
         ) {
-          const retryAt = this.retryDeferrals.defer(threadId, pending.id);
+          const retryAt = this.deferQueueEntry(threadId, pending.id);
           // Preserve this caller's error, then let the existing coordinator scan
           // independent targets while this exact source waits for its timer.
           if (!state.dirty) state.continuationAdmission = automaticAdmission;
@@ -4732,7 +4853,7 @@ export class QueueProcessor {
       !entry.targets.some((catId) => this.deps.router.isRetryableTargetUnavailable?.(catId))
     )
       return false;
-    if (!this.retryDeferrals.isDeferred(entry.id)) this.retryDeferrals.defer(entry.threadId, entry.id);
+    if (!this.retryDeferrals.isDeferred(entry.id)) this.deferQueueEntry(entry.threadId, entry.id);
     return true;
   }
 
@@ -4776,7 +4897,7 @@ export class QueueProcessor {
         // A restored source can outlive the producer's last completion wake.
         // Retry source/target reads, while durable settlement errors still propagate.
         if (!this.retryDeferrals.isDeferred(entry.id)) {
-          const retryAt = this.retryDeferrals.defer(threadId, entry.id);
+          const retryAt = this.deferQueueEntry(threadId, entry.id);
           this.deps.log.warn(
             { err, threadId, entryId: entry.id, retryAt },
             '[QueueProcessor] queued source/target resolution failed; the exact entry keeps its retry',
@@ -5115,7 +5236,7 @@ export class QueueProcessor {
    */
   private async terminalizeUnavailableConversationEntry(
     expected: QueueEntry,
-    routingClass: ConversationBatchResolution['routingClass'],
+    routingClass: ConversationBatchResolution['routingClass'] | 'permanent_failure' | 'retry_exhausted',
     alreadyClaimed = false,
   ): Promise<QueueEntry | null> {
     const claimed = alreadyClaimed
@@ -5136,22 +5257,26 @@ export class QueueProcessor {
       if (!source) {
         throw new Error(`public Queue head source message is missing: ${claimed.id}`);
       }
-      const reason = claimed.execution.liveSessionId
-        ? 'control_carrier_missing'
-        : routingClass === 'targetless'
-          ? 'no_available_target'
-          : 'invalid_explicit_target';
       const failedTargets = [...queueEntryTargetCats(claimed)];
       const knownPlugins = (await this.addressedDelivery?.options.targets.known()) ?? [];
       const wakeTargetLabel =
         failedTargets.length > 0
           ? failedTargets.map((id) => knownPlugins.find((p) => p.id === id)?.alias ?? id).join('、')
           : '处理成员';
-      const content = claimed.execution.liveSessionId
-        ? '语音交流未投递：成员或语音窗口当前不可用。'
-        : reason === 'no_available_target'
-          ? `唤起${wakeTargetLabel}失败：当前没有可用的接收对象。`
-          : `唤起${wakeTargetLabel}失败：指定的接收对象当前无效。`;
+      const failures = {
+        live: ['control_carrier_missing', '语音交流未投递：成员或语音窗口当前不可用。'],
+        permanent_failure: [
+          'execution_binding_unavailable',
+          `消息未送达，${wakeTargetLabel} 的执行配置不可用。请检查成员配置后重新发送。`,
+        ],
+        retry_exhausted: [
+          'control_plane_unavailable',
+          `消息未送达，${wakeTargetLabel} 多次重试后仍不可用。请稍后重新发送。`,
+        ],
+        targetless: ['no_available_target', `唤起${wakeTargetLabel}失败：当前没有可用的接收对象。`],
+        explicit: ['invalid_explicit_target', `唤起${wakeTargetLabel}失败：指定的接收对象当前无效。`],
+      } as const;
+      const [reason, content] = failures[claimed.execution.liveSessionId ? 'live' : routingClass];
       const committedFailure = await this.deps.messageStore.getByIdempotencyKey(
         'system',
         source.threadId,
@@ -7026,6 +7151,31 @@ export class QueueProcessor {
             if (!release) {
               throw new Error(`Agent Client ActiveRun dispatcher owner mismatch: ${dispatcher.invocationId}`);
             }
+            // A queued follow-up can reach the browser before the provider accepts the turn.
+            // Invalidate that projection once. Only GET /queue issues the exact-run Append fences.
+            if (dispatcher.capabilities.append && invocationTracker.getUserId?.(threadId, catId) === userId) {
+              const pending = queue.list(threadId, userId);
+              const canRefresh = pending.some(
+                (row) =>
+                  row.status === 'queued' &&
+                  isPublicQueueEntry(row) &&
+                  !isSystemPinnedQueueEntry(row) &&
+                  row.targets.length > 0 &&
+                  isOrdinaryQueueTargetEligible(row, catId),
+              );
+              if (canRefresh) {
+                void emitQueueUpdated(
+                  socketManager,
+                  userId,
+                  threadId,
+                  pending,
+                  'append_ready',
+                  this.queueRetryAt,
+                ).catch((err) =>
+                  log.warn({ err, threadId, catId }, '[QueueProcessor] Append readiness notification failed'),
+                );
+              }
+            }
             const responseMessageId = lifecycleResponseMessageIdByCat.get(catId);
             const evidence = dispatcher.initialInputRead;
             const submittedMessageIds = invocationTracker
@@ -7816,7 +7966,21 @@ export class QueueProcessor {
       executionError = err;
       finalStatus = 'failed';
       if (invocationId) this.routeChainTracker.fail(invocationId);
-      log.error({ threadId, entryId: entry.id, err }, '[QueueProcessor] executeEntry failed');
+      // Until admission, the Queue owns retry and the final user-visible delivery receipt.
+      const pendingHandoff =
+        lifecycleTransferStarted &&
+        !lifecycleReceiverPersisted &&
+        !preAdmissionSettlementAttempted &&
+        !lifecycleAdmissionUnknown &&
+        entry.kind === 'conversation_input' &&
+        entry.from.kind === 'user' &&
+        !entry.execution.liveSessionId &&
+        !entry.execution.actionSuccessorFence;
+      if (pendingHandoff) {
+        log.warn({ threadId, entryId: entry.id, err }, '[QueueProcessor] attempt failed before admission');
+      } else {
+        log.error({ threadId, entryId: entry.id, err }, '[QueueProcessor] executeEntry failed');
+      }
       if (processingReservationReplaced) return executionResult('failed');
       // F148 fix: ack cursors for cats that completed before the exception
       if (cursorBoundaries.size > 0) {
@@ -7829,7 +7993,7 @@ export class QueueProcessor {
       const errMsg = err instanceof Error ? err.message : String(err);
       const exposeFailure = entry.execution.actionSuccessorFence
         ? await finalizeActionFenceOutcome('failed', false, targetCats)
-        : true;
+        : !pendingHandoff;
       // Best-effort: mark record failed + broadcast error
       try {
         if (invocationId) {

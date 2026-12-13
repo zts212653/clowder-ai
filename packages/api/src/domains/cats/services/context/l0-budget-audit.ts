@@ -4,6 +4,7 @@ import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { readCatCatalogRaw } from '../../../../config/cat-catalog-store.js';
 import { isCatAvailable, loadResolvedCatConfig } from '../../../../config/cat-config-loader.js';
 import { resolveProjectTemplatePath } from '../../../../config/project-template-path.js';
+import { prepareOrdinaryTokenCounter } from '../../../../utils/ordinary-token-counter.js';
 import { estimateTokens } from '../../../../utils/token-counter.js';
 import { captureInvocationL0Input, type OpeningIdentityReader } from '../agents/providers/l0-input-capture.js';
 
@@ -38,6 +39,7 @@ export async function auditL0Budget(input: {
   const configs = Object.entries(catRegistry.getAllConfigs()).filter(([id]) => isCatAvailable(id, catalog));
   const profileDir = input.profileDir;
   const members: { catId: string; tokens: number }[] = [];
+  if (configs.length) await prepareOrdinaryTokenCounter();
   for (const [catId, catConfig] of configs) {
     const openingIdentity = profileDir ? undefined : await input.readOpeningIdentity?.(input.userId, catId);
     if (catRegistry.getRevision() !== revision) throw new Error('member registry changed during L0 audit');

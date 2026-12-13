@@ -1,4 +1,5 @@
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 
 // Native Desktop inspection and preparation can exceed the shared mutation deadline.
 export const DSH_SETUP_TIMEOUT_MS = 90_000;
@@ -23,27 +24,43 @@ export interface PreparedDshConnection {
 }
 // The automatic panel and save action may overlap; share only the unfinished read.
 const pendingInspections = new Map<string, Promise<unknown>>();
-export async function dshSetupRequest<T>(action: 'inspect' | 'prepare', body: Record<string, unknown>): Promise<T> {
-  const key = action === 'inspect' ? JSON.stringify(body) : undefined;
+// The Host has one Desktop setup slot across inspect, prepare and test. Every write needs its own receipt.
+let setupReady = Promise.resolve();
+export async function dshSetupRequest<T>(
+  action: 'inspect' | 'prepare' | 'test',
+  payload: Record<string, unknown> | string,
+): Promise<T> {
+  const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const session = apiSessionIdentity.getSnapshot();
+  const key = action === 'inspect' ? `${session.generation}:${body}` : undefined;
   const reading = key ? pendingInspections.get(key) : undefined;
   if (reading) return reading as Promise<T>;
-  const request = (async () => {
+  const request = setupReady.then(async () => {
+    const checkSession = () => {
+      if (apiSessionIdentity.getSnapshot() !== session)
+        throw new DOMException('The browser session changed.', 'AbortError');
+    };
+    checkSession();
+    const timeout = action === 'test' ? undefined : { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS };
     const response = await apiFetch(
       `/api/cats/dsh-setup/${action}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-      { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS },
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
+      session.ownerUserId ? { ...timeout, sessionIdentity: session } : timeout,
     );
     const data = await response.json();
-    if (!response.ok) throw Error(data.error || 'dsh_setup_unavailable');
+    checkSession();
+    if (!response.ok)
+      throw Object.assign(new Error(data.error || 'dsh_setup_unavailable'), { profiles: data.profiles });
     return data as T;
-  })();
+  });
+  setupReady = request.then(
+    () => undefined,
+    () => undefined,
+  );
   if (!key) return request;
-  pendingInspections.set(key, request);
-  return request.finally(() => pendingInspections.delete(key));
+  const inspection = request.finally(() => pendingInspections.delete(key));
+  pendingInspections.set(key, inspection);
+  return inspection;
 }
 export function dshSetupError(reason: unknown) {
   const code = reason instanceof Error ? reason.message : '';

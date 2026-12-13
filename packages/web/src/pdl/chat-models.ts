@@ -487,6 +487,13 @@ export function memberRunners(rows: ReturnType<typeof activeExecutionRows>) {
     return { ...ordered[0], entries: ordered.length > 1 ? ordered : null };
   });
 }
+export function isQueueRetryWaiting(entry: QueueEntry) {
+  return (
+    entry.status === 'queued' &&
+    (entry.retryAt !== undefined || !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'))
+  );
+}
+
 export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjectionInput) {
   const raw = data,
     project = input?.project;
@@ -659,10 +666,18 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           selected: selected.includes(member.id),
         };
       });
+  // A restored input can already be in local History. Only the same undelivered source belongs in Queue.
+  const pendingRetry = (message: ChatMessage) =>
+    message.type === 'user' &&
+    !message.lifecycle?.dispatchRefs?.length &&
+    data.queue.some(
+      (q) =>
+        q.threadId === data.threadId && q.messageId === message.id && q.status === 'queued' && q.retryAt !== undefined,
+    );
   // A plugin's reply carrier is the reply's typing row until the reply arrives; a result without content shows nothing.
   const sourceMessages = (timeline = messages()) =>
     timeline
-      .filter((m) => !m.queuedEntryId && m.extra?.systemKind !== 'context_briefing')
+      .filter((m) => !m.queuedEntryId && !pendingRetry(m) && m.extra?.systemKind !== 'context_briefing')
       .filter((m) => !(m.from?.kind === 'plugin' && m.extra?.targetResponseResult && !hasAssistantBody(m)))
       .filter((m) => !pluginDeliveryReceipt(m) || isPluginReplying(m, timeline))
       .filter((m) => !viewCat() || m.type === 'user' || m.catId === viewCat());
@@ -1131,6 +1146,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
   const notices = () => [
+    ...(data.threadId === 'default' && input?.admission?.homeState?.state === 'send_failed'
+      ? [{ id: 'first-send', text: '发送未成功，草稿已保留。请手动重试。' }]
+      : []),
     ...(data.legacyDraft &&
     !locked() &&
     !data.input.trim() &&
@@ -1506,8 +1524,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const names = targets.map((member) => member.name);
       const single = targets.length === 1 ? targets[0] : undefined;
       const status = preview.status === 'idle' ? 'loading' : preview.status;
-      const retryWaiting = (q: QueueEntry) =>
-        q.status === 'processing' || !!q.recoveryActions?.some((action) => action.kind === 'retry_target');
       const queueDelivery = (q: QueueEntry) => {
         const source = data.messages.find((message) => message.id === q.messageId);
         const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;
@@ -1537,9 +1553,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const queueItems = data.queue
         .filter((q) => {
           const source = q.messageId ? data.messages.find((message) => message.id === q.messageId) : undefined;
-          if (source && !source.queuedEntryId) return false;
+          if (source && !source.queuedEntryId && !pendingRetry(source)) return false;
           const lifecycle = source?.lifecycle as { kind?: string; status?: string } | undefined;
-          const retrying = !!q.recoveryActions?.some((action) => action.kind === 'retry_target');
+          const retrying = isQueueRetryWaiting(q);
           const terminal = !retrying && (lifecycle?.kind === 'delivery_failure' || lifecycle?.status === 'failed');
           return !terminal;
         })
@@ -1559,7 +1575,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             : undefined,
           delivery: queueDelivery(q),
           processing: q.status === 'processing',
-          retryWaiting: !!q.recoveryActions?.some((action) => action.kind === 'retry_target'),
+          retryWaiting: isQueueRetryWaiting(q),
           queued: q.status === 'queued',
           recallable: q.status === 'queued' && (!q.from || q.from.kind === 'user'),
           orderable: q.status === 'queued',
@@ -1644,7 +1660,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
               empty &&
               !attachments().length &&
               (data.executions.some((e) => e.threadId === data.threadId) ||
-                data.queue.some((q) => q.threadId === data.threadId && retryWaiting(q)));
+                data.queue.some(
+                  (q) => q.threadId === data.threadId && (q.status === 'processing' || isQueueRetryWaiting(q)),
+                ));
           return {
             stop,
             stopping: false,

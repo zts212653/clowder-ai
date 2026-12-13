@@ -1,9 +1,12 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Script } from 'node:vm';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import ChatLayout from '../(chat)/layout';
 import { pdlScriptSources, pdlStyleSources } from '@/pdl/pdl-assets';
+import ChatLayout from '../(chat)/layout';
 
 vi.mock('@/components/AppShell', () => ({
   AppShell: () => {
@@ -13,6 +16,23 @@ vi.mock('@/components/AppShell', () => ({
 vi.mock('@/components/SessionBootstrap', () => ({ SessionBootstrap: () => null }));
 
 Object.assign(globalThis, { React });
+
+it('preloads one classic script and one stylesheet from the same ordered PDL sources in production', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.resetModules();
+  try {
+    const assets = await import('@/pdl/pdl-assets');
+    expect(assets.pdlScriptSources).toEqual(['/vendor/pdl/console.js']);
+    expect(assets.pdlStyleSources).toEqual(['/vendor/pdl/console.css']);
+    const read = (path: string) => readFileSync(join('public', path), 'utf8');
+    const script = pdlScriptSources.map(read).join('\n;\n');
+    expect(() => new Script(script)).not.toThrow();
+    expect(pdlStyleSources.map(read).join('\n')).not.toMatch(/@import|url\(\s*["']?\.\.?\//iu);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
 
 it('offers a way to reload the current page while the chat shell suspends', () => {
   const html = renderToStaticMarkup(

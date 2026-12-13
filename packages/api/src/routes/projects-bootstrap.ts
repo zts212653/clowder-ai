@@ -16,6 +16,7 @@ export interface BootstrapRoutesOptions {
   stateManager: ProjectIndexProvider;
   bootstrapService: { bootstrap: ProjectBootstrapStarter };
   isMemoryReady?: () => boolean;
+  waitForMemory?: () => Promise<void>;
   socketManager: SocketManagerLike;
   getFingerprint?: (projectPath: string) => string | Promise<string>;
 }
@@ -46,6 +47,12 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
       }
 
       const fingerprint = request.query.fingerprint ?? (await opts.getFingerprint?.(validated));
+      await opts.waitForMemory?.();
+      try {
+        request.assertSessionCurrent?.();
+      } catch {
+        return reply.code(401).send({ error: 'Identity required', code: 'AUTHENTICATION_REQUIRED' });
+      }
       try {
         return await stateManager.getState(validated, fingerprint, userId);
       } catch (error) {

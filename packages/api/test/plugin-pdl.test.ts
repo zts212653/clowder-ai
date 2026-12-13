@@ -9,6 +9,7 @@ import {
   MemoryPluginInventoryStore,
   parsePluginInventorySnapshot,
 } from '../src/domains/plugin/host-inventory/index.js';
+import { createInitialPluginSetup } from '../src/domains/plugin/manager/initial-plugin-setup.js';
 import { PluginManagerService } from '../src/domains/plugin/manager/plugin-manager-service.js';
 import { registerPluginManagerRoutes } from '../src/routes/plugin-manager-routes.js';
 
@@ -133,6 +134,73 @@ it('exposes only current admitted installed fragments through the authenticated 
   } finally {
     await app.close();
   }
+});
+
+it('only a request-bearing subtree waits for restart, leaving the index and static views available', async (t) => {
+  const inventory = new MemoryPluginInventoryStore();
+  const control = new HostInventoryControlPlane(inventory);
+  const dynamicId = manifest.pluginId;
+  const staticId = 'dev.clowder.static';
+  for (const pluginId of [dynamicId, staticId]) {
+    const digest = `sha512-${createHash('sha512').update(pluginId).digest('base64')}`;
+    await control.installPackage({
+      manifest: { ...manifest, pluginId },
+      packagePluginId: pluginId,
+      computedPackageDigest: digest,
+      expectedPackageDigest: digest,
+    });
+  }
+  const requests = { status: { path: 'status' } };
+  const manager = new PluginManagerService({
+    inventory,
+    catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 1 }) },
+    consoleFiles: async (id) => ({ pdl: id === dynamicId ? { ...pdl, requests } : pdl }),
+  });
+  const activation = Promise.withResolvers<void>();
+  const setup = createInitialPluginSetup({
+    signal: new AbortController().signal,
+    async run() {},
+    onFailure: (error) => assert.fail(String(error)),
+    pendingRestartResume: () => activation.promise,
+  });
+  const waiting = Promise.withResolvers<void>();
+  const waits: string[] = [];
+  const app = Fastify();
+  t.after(() => {
+    activation.resolve();
+    return app.close();
+  });
+  app.addHook('onRequest', async (request) => {
+    request.sessionUserId = 'owner';
+    request.assertSessionCurrent = () => {
+      if (request.headers['x-expire']) throw new Error('Session revoked');
+    };
+  });
+  registerPluginManagerRoutes(app, {
+    manager,
+    initialSetup: {
+      ...setup,
+      async waitForPlugin(id, timeoutMs) {
+        waits.push(id);
+        waiting.resolve();
+        assert.ok(timeoutMs && timeoutMs > 0 && timeoutMs <= 20_000);
+        await setup.waitForPlugin(id, timeoutMs);
+      },
+    },
+  });
+  const path = '/api/plugin-manager/pdl/';
+  for (const id of [dynamicId, staticId]) assert.equal((await app.inject(path + id + '/index')).statusCode, 200);
+  assert.deepEqual(waits, []);
+  const pending = app.inject(path + dynamicId).then((response) => response);
+  await Promise.race([waiting.promise, pending]);
+  assert.deepEqual(waits, [dynamicId]);
+  assert.equal((await app.inject(path + staticId)).statusCode, 200);
+  assert.equal((await app.inject(path + dynamicId + '/index')).statusCode, 200);
+  assert.deepEqual(waits, [dynamicId]);
+  activation.resolve();
+  assert.deepEqual((await pending).json().requests, requests);
+  const revoked = await app.inject({ url: path + dynamicId, headers: { 'x-expire': '1' } });
+  assert.equal(revoked.statusCode, 401);
 });
 
 it('reuses an unchanged installed console fragment and invalidates it on a lifecycle revision change', async () => {

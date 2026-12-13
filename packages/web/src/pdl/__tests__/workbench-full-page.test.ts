@@ -4,6 +4,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  CHAT_THREAD_ROUTE_EVENT,
+  getThreadIdFromPathname,
+  pushThreadRouteWithHistory,
+} from '@/components/ThreadSidebar/thread-navigation';
+import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
 import type { ChatPort } from '../types';
@@ -119,7 +125,152 @@ async function bootTheme() {
   return { w, evalIn, triggerResize, port, data };
 }
 
+describe('returning from settings to the conversation space', () => {
+  it.each([
+    'kept',
+    'logout',
+    'switched',
+    'reauthenticated',
+    'deleted',
+    'removed',
+    'new',
+  ])('respects the current route and owner (%s)', async (scenario) => {
+    const { w, evalIn, data, port } = await bootTheme();
+    const id = data.threadId;
+    const path = `/thread/${id}#chat-${id}`;
+    let identity: ApiSessionIdentity = { ownerUserId: 'test-owner', generation: 1 };
+    port.themeReadScope = { snapshot: () => identity, ensure: async () => {}, subscribe: () => () => {} };
+    const thread = vi.fn((next: string) =>
+      pushThreadRouteWithHistory(next, {
+        history: w.history,
+        location: w.location,
+        dispatchEvent: (event) => w.dispatchEvent(new w.Event(event.type)),
+      }),
+    );
+    port.action = async (name, args) => {
+      if (name === 'thread') thread(args.id);
+    };
+    w.history.replaceState({}, '', path);
+    w.addEventListener(CHAT_THREAD_ROUTE_EVENT, () => {
+      data.threadId = getThreadIdFromPathname(w.location.pathname);
+      port.data = fixtureInput(data);
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.update(port);
+    });
+    try {
+      evalIn("spaceOpen('settings'); go('appearance');");
+      expect(data.threadId).toBe('default');
+      expect(w.location.hash).toBe('#appearance');
+      const owners: Record<string, string | null> = {
+        logout: null,
+        switched: 'other-owner',
+        reauthenticated: 'test-owner',
+      };
+      if (scenario in owners) identity = { ownerUserId: owners[scenario], generation: 2 };
+      if (scenario === 'deleted' || scenario === 'removed') {
+        data.threads = scenario === 'removed' ? [] : [{ ...data.threads[0], deletedAt: Date.now() }];
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      }
+      if (scenario === 'new') await evalIn('A.newConversation()');
+      else evalIn("spaceOpen('cafe')");
+      await w.__settled();
+      const kept = scenario === 'kept';
+      expect(thread).toHaveBeenCalledTimes(kept ? 1 : 0);
+      expect(data.threadId).toBe(kept ? id : 'default');
+      expect(w.location.pathname + w.location.hash).toBe(kept ? path : '/#home');
+    } finally {
+      w.close();
+    }
+  });
+});
+
 describe('generic page: full layout contract across all PDL containers', () => {
+  it('paints late first history in small batches without deferring older pages or an explicit jump', async () => {
+    const { w, evalIn, data, port } = await bootTheme();
+    try {
+      const publish = (messages: typeof data.messages) => {
+        data.messages = messages;
+        port.data = fixtureInput(data);
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      };
+      const history = Array.from({ length: 32 }, (_, i) => ({
+        ...data.messages[0],
+        id: 'late-' + i,
+        content: 'Late history ' + i,
+        timestamp: data.messages[0].timestamp + i,
+      }));
+      data.threadId = 'late';
+      data.threads = [{ ...data.threads[0], id: data.threadId }];
+      publish([]);
+      await w.__settled();
+      evalIn(`
+        window.sizes = [];
+        onRender(() => window.sizes.push(document.querySelectorAll('#stream .cafe-m[data-mid]').length));
+      `);
+      publish(history);
+      await w.__settled();
+      expect(w.sizes).toEqual([6, 18, 30, 32]);
+      const stream = w.document.getElementById('stream');
+      expect(stream.querySelector('[data-mid="late-0"]')).toBeTruthy();
+      const older = history
+        .slice(0, 16)
+        .map((row) => ({ ...row, id: 'older-' + row.id, timestamp: row.timestamp - 32 }));
+      w.sizes = [];
+      publish([...older, ...history]);
+      await w.__settled();
+      expect(w.sizes).toEqual([32, 48]);
+      expect(w.document.getElementById('stream') === stream).toBe(true);
+      data.threadId = 'jump';
+      data.threads = [{ ...data.threads[0], id: data.threadId }];
+      publish([]);
+      await w.__settled();
+      publish(history.map((row) => ({ ...row, id: 'jump-' + row.id })));
+      await new Promise((resolve) => w.requestAnimationFrame(resolve));
+      expect(w.document.querySelectorAll('#stream .cafe-m[data-mid]')).toHaveLength(6);
+      evalIn("scrollToMessage('jump-late-0', () => {})");
+      expect(w.clowderChat.messageJumpPending).toBe(true);
+      expect(w.document.querySelectorAll('#stream .cafe-m[data-mid]')).toHaveLength(32);
+      await w.__settled();
+      expect(w.clowderChat.messageJumpTarget).toBe('jump-late-0');
+    } finally {
+      w.close();
+    }
+  });
+
+  it('skips floating toolbar layout reads on ordinary chat renders without a full page', async () => {
+    const { w, evalIn } = await bootTheme();
+    expect(w.document.querySelector('.vw-page-full.page')).toBeNull();
+    const styles = vi.spyOn(w, 'getComputedStyle');
+    evalIn('restoreFullFloatPos()');
+    expect(styles).not.toHaveBeenCalled();
+    w.close();
+  });
+
+  it('keeps the natural edge of a reused scroll pane without forcing layout and restores off-edge positions', async () => {
+    const { w, evalIn } = await bootTheme();
+    const scroll = w.document.querySelector('#cafe-nav-scroll.scroll');
+    expect(scroll).toBeTruthy();
+    let top = 0;
+    const read = vi.fn(() => top);
+    const write = vi.fn((value: number) => {
+      top = value;
+    });
+    Object.defineProperty(scroll, 'scrollTop', { configurable: true, get: read, set: write });
+    evalIn('anchorKeep(document.getElementById("cafe-nav-scroll"), new Set())');
+    expect(read).not.toHaveBeenCalled();
+    evalIn('STATE_SNAP = null; render(true)');
+    expect(w.document.querySelector('#cafe-nav-scroll')).toBe(scroll);
+    expect(write).not.toHaveBeenCalled();
+    evalIn('anchorPin(document.querySelector("#cafe-nav-scroll [data-id]")); STATE_SNAP = null; render(true)');
+    expect(write).toHaveBeenCalledWith(0);
+    top = 32;
+    evalIn('STATE_SNAP = null; render(true)');
+    expect(write).toHaveBeenCalledWith(32);
+    w.close();
+  });
+
   it('declares universal edge-to-edge flex fill for .vw-page-full while preserving #2170 v2 dialog sizing', () => {
     const pub = path.join(process.cwd(), 'public', 'pdl');
     const workbenchCss = readFileSync(path.join(pub, 'library/css/workbench.css'), 'utf8');

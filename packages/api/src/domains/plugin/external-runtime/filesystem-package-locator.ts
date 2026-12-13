@@ -15,6 +15,7 @@ import {
 
 export interface FilesystemVerifiedPluginPackageLocatorOptions {
   readonly tarBin?: string;
+  readonly temporaryEditorStage?: boolean;
   readonly validateManifest?: PluginManifestValidator;
 }
 
@@ -25,12 +26,14 @@ export function packageDirectoryName(packageDigest: string): string {
 export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPackageLocator {
   readonly packagesRoot: string;
   private readonly tarBin: string;
+  private readonly temporaryEditorStage: boolean;
   private readonly validateManifest: PluginManifestValidator | undefined;
   private readonly retainedStages = new RetainedPackageStageCache<VerifiedPluginPackage>();
 
   constructor(packagesRoot: string, options: FilesystemVerifiedPluginPackageLocatorOptions = {}) {
     this.packagesRoot = resolve(packagesRoot);
     this.tarBin = options.tarBin?.trim() || 'tar';
+    this.temporaryEditorStage = options.temporaryEditorStage === true;
     this.validateManifest = options.validateManifest;
   }
 
@@ -49,6 +52,7 @@ export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPac
       stageVerifiedPackageArchive({
         artifactRoot: this.packageRoot(packageDigest),
         packagesRoot: this.packagesRoot,
+        temporaryEditorStage: this.temporaryEditorStage,
         packageDigest,
         tarBin: this.tarBin,
         ...(signal ? { signal } : {}),

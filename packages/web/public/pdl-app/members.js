@@ -21,45 +21,50 @@ function bindMembers() {
   let recipientClients = new Map();
   VM.chatPop = function () {
     const pop = chatPop?.();
-    if (pop?.kind !== 'target' || !pop.members.length) return pop;
-    if (projectionNeeded) projectionNeeded.add('memberRecipientClients');
+    const rows = pop?.kind === 'target' ? pop.members : pop?.kind === 'mention' ? pop.mentions : null;
+    if (!rows?.length) return pop;
+    if (pop.kind === 'target' && projectionNeeded) projectionNeeded.add('memberRecipientClients');
     const roster = new Map(cats().map((cat) => [cat.id, cat]));
-    return {
-      ...pop,
-      members: pop.members.map(function (member) {
-        const cat = roster.get(member.id);
-        if (!cat) return member;
-        const form = cat.form;
-        const ref = form.acpAgentProvider;
-        const state = ref
-          ? catalogReadState({
-              ref,
-              catId: cat.id,
-              accountRef: form.accountRef || undefined,
-              model: form.defaultModel || undefined,
-              customStartup: !!form.cliConfigArgs.length,
-              refresh: false,
-            })
-          : meta && runtimeCatalogState(form, cat.id);
-        const preferences = memberPreferences(form, state);
-        const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
-        const client = recipientClients.get(ref) || cat.clientId;
-        const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
-        const modelStatus = state?.load === 'loading'
-          ? 'loading'
-          : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
-            ? 'unavailable'
-            : 'unreported';
-        const label =
-          preferences.modelLabel ||
-          preferences.model ||
-          tc('composerPop.memberModel.' + (preferences.catalog?.message === 'model_catalog_not_configured' ? 'notConfigured' : modelStatus));
-        return {
-          ...member,
-          full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label, preferences.effortLabel || preferences.effort].filter(Boolean).join(' · '),
-        };
-      }),
-    };
+    const items = rows.map(function (member) {
+      const cat = roster.get(member.id);
+      if (!cat) return member;
+      const form = cat.form;
+      const ref = form.acpAgentProvider;
+      const state = ref
+        ? catalogReadState({
+            ref,
+            catId: cat.id,
+            accountRef: form.accountRef || undefined,
+            model: form.defaultModel || undefined,
+            customStartup: !!form.cliConfigArgs.length,
+            refresh: false,
+          })
+        : meta && runtimeCatalogState(form, cat.id);
+      const preferences = memberDisplayPreferences(form, state);
+      const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
+      const modelStatus = state?.load === 'loading'
+        ? 'loading'
+        : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
+          ? 'unavailable'
+          : 'unreported';
+      const label = modelCaption(
+        preferences.model,
+        preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + (preferences.catalog?.message === 'model_catalog_not_configured' ? 'notConfigured' : modelStatus)),
+        preferences.effortLabel || preferences.effort,
+      );
+      if (pop.kind === 'mention') return { ...member, meta: [breed, label] };
+      const client = recipientClients.get(ref) || cat.clientId;
+      const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
+      return {
+        ...member,
+        full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    });
+    return pop.kind === 'mention'
+      ? { ...pop, mentions: items, mention: { ...pop.mention, items } }
+      : { ...pop, members: items };
   };
   async function act(name, args, element) {
     try {
@@ -235,6 +240,35 @@ function bindMembers() {
       }
     },
   };
+  // A reload can interrupt the hand-off after the API has already saved the first members.
+  // Reopen the welcome flow from the committed roster without replaying any member writes.
+  let enteringWelcome = false;
+  A.nativeWelcome = async function () {
+    if (enteringWelcome) return;
+    const members = cats().filter((cat) => !cat.roster || cat.roster.available);
+    if (!members.length) return;
+    enteringWelcome = true;
+    render(true);
+    try {
+      await A.qsEnter({
+        firstRun: true,
+        from: 'members',
+        cats: members.map((cat) => ({
+          id: cat.id,
+          name: cat.nickname || cat.displayName || cat.name,
+          handle: cat.mentionPatterns?.[0],
+          model: readableMemberModelLabel(cat.defaultModel),
+          effort: cat.cli?.effort,
+          speed: cat.cli?.serviceTier,
+          carrier: cat.carrier,
+          roleLabel: cat.roleDescription,
+        })),
+      });
+    } finally {
+      enteringWelcome = false;
+      render(true);
+    }
+  };
   VM.members = function () {
     if (projectionNeeded) projectionNeeded.add('members:list');
     const source = model();
@@ -255,6 +289,8 @@ function bindMembers() {
         return p.lifecycle === 'active';
       });
     return {
+      showWelcome: !!on.length && !projectChatData().threads.some((thread) => thread.id !== 'default'),
+      enteringWelcome,
       onOpts: on.map(function (c) {
         return c.id;
       }),
@@ -314,7 +350,8 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+          const preferences = memberDisplayPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+            breed = c.breedDisplayName === (c.nickname || c.displayName) ? c.name : c.breedDisplayName,
             dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
@@ -337,9 +374,9 @@ function bindMembers() {
             modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : readableMemberModelLabel(preferences.modelLabel),
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
-            modelLine: memberDisplayLine(preferences, c.form),
+            modelLine: [breed, memberDisplayLine(preferences, c.form)].filter(Boolean).join(' · '),
             full: memberFullLabel(
-              c.breedDisplayName,
+              breed,
               c.nickname || c.displayName,
               memberDisplayLine(preferences, c.form),
             ),
@@ -477,7 +514,7 @@ function bindMembers() {
   // A stored DSH route is an opaque ACP [provider, model] tuple. The page reads `模型 · provider` — the order the
   // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
   // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
-  function dshRouteLabel(value) {
+  function dshRouteLabel(value, showPath = false) {
     if (value == null || value === '') return '';
     let route = value;
     if (typeof value === 'string') {
@@ -492,8 +529,26 @@ function bindMembers() {
     return Array.isArray(route) &&
       route.length === 2 &&
       route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
-      ? route[1] + ' · ' + route[0]
+      ? (showPath ? route.join('/') : route[1] + ' · ' + route[0])
       : tc('memberForm.runtime.savedModel');
+  }
+  // Keep the catalog name and the actual route together. Never print an opaque ACP tuple.
+  function modelCaption(id, label, effort) {
+    const route = dshRouteLabel(id, true);
+    const name = dshRouteLabel(label) || route;
+    return [name, effort, route && !name.includes(route) && route].filter(Boolean).join(' · ');
+  }
+  // A catalog can group several native IDs under one display family. Show the actual local
+  // variant in the caption and keep the selector's stored value unchanged.
+  function nativeDefaultLabel(catalog, showRoute = false) {
+    const id = catalog.defaultModel || '';
+    const label = dshRouteLabel(catalog.defaultModelLabel || id);
+    const effort = catalog.defaultEffortLabel;
+    if (id.startsWith('[')) return modelCaption(id, label);
+    if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
+      return label + ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+    }
+    return showRoute ? modelCaption(id, label) : label;
   }
   // One display formatter for every member surface: `品种 · 名字 · 模型 思考强度`. A native_tool
   // member that stores no model still shows the resolved local default (or "follows local" when the
@@ -505,9 +560,47 @@ function bindMembers() {
       ? projectMemberModelLabel(value)
       : dshRouteLabel(value) || value || '';
   }
+  // A reload can land between the first write and its response. Keep only the team's reported
+  // local defaults while the fresh catalog is loading. Never feed this caption into the editor or a save.
+  function usesLocalDefaults(form) {
+    return form.configurationSource === 'native_tool' && !form.accountRef && (!form.defaultModel || !form.cliEffort) &&
+      !form.cliConfigArgs?.length && !Object.keys(form.env || {}).length &&
+      (form.carrier !== 'acp' || (!form.acpStartupArgs && form.acpCommand === 'plugin-agent'));
+  }
+  function memberDisplayPreferences(form, state) {
+    const preferences = memberPreferences(form, state);
+    const loading = state ? state.load === 'loading' : !meta && !failed;
+    if (!loading || preferences.catalog || !usesLocalDefaults(form)) return preferences;
+    let snapshot;
+    try {
+      snapshot = JSON.parse(sessionStorage.getItem('clowder:team-models'));
+    } catch {
+      return preferences;
+    }
+    if (!Array.isArray(snapshot?.models) || typeof snapshot.at !== 'number' ||
+        snapshot.owner !== chatPort.themeReadScope?.snapshot().ownerUserId) return preferences;
+    const age = Date.now() - snapshot.at;
+    if (age < 0 || age >= NATIVE_MODEL_CACHE_TTL) return preferences;
+    const hint = snapshot.models.find((item) =>
+      item?.catId === form.catId && item.ref === (form.acpAgentProvider || form.clientId) && item.carrier === form.carrier,
+    );
+    if (!hint || typeof hint.defaultModel !== 'string' || typeof hint.defaultModelLabel !== 'string' ||
+        typeof hint.defaultEffortLabel !== 'string') return preferences;
+    // Some clients require a saved model ID even when the user follows that model's local effort.
+    if (form.defaultModel)
+      return form.defaultModel === hint.defaultModel && hint.defaultEffortLabel
+        ? { ...preferences, effortLabel: hint.defaultEffortLabel }
+        : preferences;
+    return {
+      ...preferences,
+      model: hint.defaultModel,
+      modelLabel: nativeDefaultLabel(hint),
+      effortLabel: preferences.effortLabel || hint.defaultEffortLabel,
+    };
+  }
   function memberDisplayLine(preferences, f) {
     const follows = f?.configurationSource === 'native_tool' && !f?.defaultModel;
-    const model = preferences?.modelLabel || preferences?.model || '';
+    const model = modelCaption(preferences?.model, preferences?.modelLabel);
     const effort = preferences?.effortLabel || preferences?.effort || '';
     const line = [model || (follows ? tc('nativeSetup.followNative') : ''), effort].filter(Boolean).join(' ');
     return line && follows && model ? line + ' · ' + tc('nativeSetup.followsLocal') : line;
@@ -600,6 +693,16 @@ function bindMembers() {
         f.acpAgentProvider = ref;
     }
     if (f.clientId === 'google' && f.carrier === 'acp' && f.acpAgentProvider === officialAgyAdapter) {
+      // The native plugin owns its read-only launcher. A personal profile requires a bound OAuth account.
+      if (
+        !f.agyAcpEnabled &&
+        f.configurationSource === 'native_tool' &&
+        !f.accountRef &&
+        (!f.acpCommand || f.acpCommand === 'plugin-agent')
+      ) {
+        f.acpCommand = 'plugin-agent';
+        return;
+      }
       f.agyAcpEnabled = true;
       if (!f.acpCommand || f.acpCommand === 'plugin-agent') {
         f.acpCommand = 'agy';
@@ -803,7 +906,7 @@ function bindMembers() {
         ? selected.label
         : f.defaultModel
           ? dshRouteLabel(f.defaultModel)
-          : catalog.defaultModelLabel || dshRouteLabel(catalog.defaultModel),
+          : nativeDefaultLabel(catalog),
       effortLabel: effortOption
         ? effortOption.label
         : f.cliEffort ||
@@ -1403,9 +1506,21 @@ function bindMembers() {
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
+      if (state.form.acpAgentProvider === officialAgyAdapter) bindPreferredPlugin(state.form);
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
     } else if (key === 'accountRef') {
-      state.form.configurationSource = 'native_tool';
+      const f = state.form;
+      f.configurationSource = 'native_tool';
+      // Undo the launcher generated for a temporary account selection, never a saved profile or a custom command.
+      if (
+        f.acpAgentProvider === officialAgyAdapter &&
+        f.carrier === 'acp' &&
+        f.agyAcpEnabled &&
+        !state.original.agyAcpEnabled &&
+        f.acpCommand === 'agy' &&
+        f.acpStartupArgs === 'acp'
+      )
+        Object.assign(f, { agyAcpEnabled: false, acpCommand: 'plugin-agent', acpStartupArgs: '' });
     }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
@@ -2136,7 +2251,7 @@ function bindMembers() {
       }
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
-      if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') {
+      if (S.nativeSetup.creating) {
         S.popOn.nativeSetup = true;
         return;
       }
@@ -2176,7 +2291,7 @@ function bindMembers() {
     // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
     // model/effort) must always revalidate, so its request and revision semantics stay unchanged.
     // Only the capability catalog is cached, never the slot: row identity (catId/name/...) stays local.
-    const cacheable = !force && (!changes || Object.keys(changes).length === 0);
+    const cacheable = !force && row.slot.initialModelIndex === undefined && !Object.keys(changes).length;
     const key = cacheable ? nativeModelCacheKey(runtime, row.slot.form, changes) : '';
     const cached = key ? nativeModelCache.get(key) : null;
     row.error = '';
@@ -2188,6 +2303,7 @@ function bindMembers() {
       return;
     }
     row.loading = true;
+    row.pendingRuntime = runtime;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
@@ -2201,6 +2317,7 @@ function bindMembers() {
       row.error = error.message;
     } finally {
       row.loading = false;
+      row.pendingRuntime = undefined;
     }
   }
 
@@ -2217,12 +2334,13 @@ function bindMembers() {
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
       firstRun: previous?.firstRun ?? nativeFirstRun(),
-      detectedRuntimes: retrying ? previous.detectedRuntimes : [],
-      readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
-      partialFailures: retrying ? previous.partialFailures : [],
+      detectedRuntimes: previous?.detectedRuntimes || [],
+      readiness: previous?.readiness || null,
+      partialFailures: previous?.partialFailures || [],
+      occupiedAliases: previous?.occupiedAliases,
+      singleClientReuseMode: previous?.singleClientReuseMode,
       detecting: true,
       creating: false,
-      creatingRowId: '',
       createdProgress: { done: 0, total: 0 },
       submitError: '',
       failedPartner: null,
@@ -2261,6 +2379,8 @@ function bindMembers() {
             if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
             return chatDataRender();
           }
+          // The Host has answered. Model catalogs can still take seconds, so paint the confirmed count first.
+          if (!setup.rows.length && setup.readiness?.state === 'ready') chatDataRender();
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
@@ -2322,23 +2442,17 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
-          const preserved =
-            starting && previous?.rows?.length
-              ? previous.rows.filter(
-                  (row) =>
-                    !row.created &&
-                    !row.slot.creationForm &&
-                    !refreshedIds.has(row.slot.id) &&
-                    row.slot.runtime &&
-                    setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime.id),
-                )
-              : [];
-          setup.rows = refreshed.concat(
-            preserved,
-            setup.rows.filter((row) => (row.created || row.slot.creationForm) && !refreshedIds.has(row.slot.id)),
+          // Background paints must not expose clickable rows while detection still rejects edits.
+          const rows = refreshed.concat(
+            setup.rows.filter(
+              (row) =>
+                !refreshedIds.has(row.slot.id) &&
+                (row.created || row.slot.creationForm ||
+                  (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
+            ),
           );
           await Promise.all(
-            setup.rows
+            rows
               .filter(
                 (row) =>
                   row.runtime &&
@@ -2347,6 +2461,7 @@ function bindMembers() {
               )
               .map((row) => nativeRuntimePreferences(row, row.runtime)),
           );
+          setup.rows = rows;
         })
         .catch(function (error) {
           if (S.nativeSetup === setup) setup.submitError = error.message;
@@ -2362,8 +2477,10 @@ function bindMembers() {
           const hasSelectableRuntime = detectedRuntimes.some(function (runtime) {
             return runtime.selectable;
           });
-          const incompleteProbe = detectedRuntimes.length === 0 && partialFailures.length > 0;
-          const waitingForBundled = setup.firstRun && setup.readiness?.state === 'starting';
+          const incompleteProbe = !hasSelectableRuntime && partialFailures.length > 0;
+          // A fresh team needs the full recommendation. Editing an existing team can
+          // keep the usable rows when only individual probes timed out.
+          const waitingForBundled = setup.readiness?.state === 'starting' && (setup.firstRun || !partialFailures.length);
           const retryableProbe =
             waitingForBundled ||
             setup.readiness?.action === 'retry' ||
@@ -2395,7 +2512,7 @@ function bindMembers() {
     const readyRuntimes = g.detectedRuntimes.filter((runtime) => runtime.selectable);
     // Three orthogonal async states: detecting (nativeDetect), creating (nativeCreate), and each row's
     // own model catalog load. `anyBusy` is only the re-entry lock; it never drives copy or progress.
-    const anyBusy = !!(g.detecting || g.creating);
+    const anyBusy = !!(g.detecting || g.creating || g.rows.some((row) => row.loading));
     // Where "configure this client" can actually go, from generic contract fields only (never a named
     // plugin/vendor). `inline` means there is no page to send the user to: the row itself carries the
     // model picker / login command, so we show guidance instead of a dead-end button.
@@ -2478,13 +2595,15 @@ function bindMembers() {
     const rows = g.rows.map(function (row, index) {
       const p = row.slot;
       const form = p.form;
-      const caps = row.capabilities;
+      const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
+      const caps = switching ? undefined : row.capabilities;
+      const modelInput = switching ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
       const selectable = p.selectable && !existingId && !p.identityConflict;
       // A row is locked only while its own POST is in flight, or after that POST returned 200.
       // A failed request (any 4xx/5xx) leaves no snapshot lock: the row is editable and retryable.
-      const creating = !!(g.creating && g.creatingRowId === p.id);
-      const locked = creating || !!existingId;
+      const creating = !!row.creating;
+      const locked = !!(g.detecting || row.loading || creating || existingId);
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2506,7 +2625,7 @@ function bindMembers() {
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
       const followModel = caps?.defaultModelLabel
-        ? tc('nativeSetup.followNativeModel', caps.defaultModelLabel)
+        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps, true))
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
@@ -2553,13 +2672,13 @@ function bindMembers() {
         form,
         handle: form.mentionPatterns,
         runtimeOptions,
-        modelInput: row.modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
-        modelValue: row.modelInput ?? form.defaultModel,
+        modelInput: modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelValue: modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
         effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],
         effortManaged,
-        effortDisplay: caps ? followEffort : unavailable,
+        effortDisplay: switching ? '' : caps ? followEffort : unavailable,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
@@ -2579,7 +2698,7 @@ function bindMembers() {
           caps?.defaultEffortLabel
         ),
         carrier: form.carrier,
-        carrierDisabled: locked || row.loading || !p.runtime?.selectable,
+        carrierDisabled: locked || !p.runtime?.selectable,
         carrierOptions,
         currentCarrier,
         identityConflict: p.identityConflict,
@@ -2592,7 +2711,7 @@ function bindMembers() {
           rows: key === 'personality' ? 3 : 0,
           disabled,
         })),
-        runtime: p.runtime,
+        runtime: row.pendingRuntime || p.runtime,
         selected: p.selected,
         existingId,
         selectable,
@@ -2609,11 +2728,13 @@ function bindMembers() {
     const selected = rows.filter((row) => row.selected && !row.existingId);
     const guide = S.nativeSetupFrom === 'guide';
     const hasCreated = g.rows.some((row) => row.created);
+    const initialScan = g.detecting && !rows.length && !(g.readiness?.state === 'ready' && detectedRuntimes.length);
     return {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
-      showDetectionSummary: !g.detecting && (!g.readiness || g.readiness.state === 'ready'),
+      showDetectionSummary: !initialScan && (!g.readiness || g.readiness.state === 'ready'),
+      initialScan,
       noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
@@ -2634,7 +2755,6 @@ function bindMembers() {
       anyBusy,
       detecting: !!g.detecting,
       creating: !!g.creating,
-      creatingRowId: g.creatingRowId || '',
       retrying: !!nativeRetryTimer,
       detectLabel: g.detecting ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
       guide,
@@ -2659,10 +2779,9 @@ function bindMembers() {
   A.nativeSelect = async function (data) {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
-    const rowCreating = setup.creatingRowId === row.slot.id;
     if (
       setup.detecting ||
-      rowCreating ||
+      row.creating ||
       row.loading ||
       row.created ||
       (!row.slot.selected && !row.slot.selectable)
@@ -2686,7 +2805,7 @@ function bindMembers() {
   INPUTS.nativeIdentity = function (e) {
     const { id, k } = e.target.dataset;
     const row = S.nativeSetup.rows.find((item) => item.slot.id === id);
-    if (S.nativeSetup.detecting || S.nativeSetup.creatingRowId === id || row.loading || row.created) return;
+    if (S.nativeSetup.detecting || row.creating || row.loading || row.created) return;
     row.slot.form[k] = e.target.value;
     if (k === 'nickname') row.slot.form.displayName = e.target.value;
   };
@@ -2708,7 +2827,7 @@ function bindMembers() {
     const value = picked ?? e.target.value;
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === id);
-    if (setup.detecting || setup.creatingRowId === id || row.loading || row.created) return;
+    if (setup.detecting || row.creating || row.loading || row.created) return;
     if (k === 'effort') {
       row.slot.form.cliEffort = value;
     } else if (k === 'speed') {
@@ -2739,32 +2858,83 @@ function bindMembers() {
         slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
     );
     setup.createdProgress = { done: 0, total: targets.length };
-    setup.creatingRowId = '';
+    targets.forEach((row) => {
+      row.creating = true;
+    });
     render(true);
-    let active;
     try {
-      for (const row of targets) {
-        active = row.slot;
-        setup.creatingRowId = active.id;
-        render(true);
-        const input = JSON.stringify(active);
-        if (row.prepared?.input !== input) {
-          const form = await act('nativePrepare', { value: input });
-          row.prepared = { input, value: JSON.stringify({ ...active, form }) };
+      // Complete slow client preparation before any successful write can prompt a reload.
+      const prepared = await Promise.allSettled(
+        targets.map(async (row) => {
+          const { slot, capabilities } = row;
+          const { form } = slot;
+          // Desktop freezes a route in the member patch. Validate the displayed native tuple through
+          // the same inspection as an explicit choice, keeping the editor's follow-local value empty.
+          const followDesktop =
+            slot.runtime?.id === officialDshAdapter &&
+            form.configurationSource === 'native_tool' &&
+            !form.accountRef &&
+            !form.defaultModel &&
+            capabilities?.defaultModelStatus === 'reported' &&
+            capabilities.defaultModel?.startsWith('[');
+          const input = JSON.stringify(
+            followDesktop ? { ...slot, form: { ...form, defaultModel: capabilities.defaultModel } } : slot,
+          );
+          if (row.prepared?.input !== input) {
+            const preparedForm = await act('nativePrepare', { value: input });
+            row.prepared = { input, value: JSON.stringify({ ...slot, form: preparedForm }) };
+          }
+          return row.prepared.value;
+        }),
+      );
+      const models = targets.flatMap(({ slot: { form }, capabilities }, index) => {
+        if (prepared[index].status !== 'fulfilled' || !usesLocalDefaults(form) || !capabilities?.defaultModel ||
+            capabilities.defaultModelStatus === 'unavailable') return [];
+        if (form.defaultModel && (form.defaultModel !== capabilities.defaultModel || !capabilities.defaultEffortLabel))
+          return [];
+        return [{
+          catId: form.catId,
+          ref: form.acpAgentProvider || form.clientId,
+          carrier: form.carrier,
+          defaultModel: capabilities.defaultModel,
+          defaultModelLabel: capabilities.defaultModelLabel || capabilities.defaultModel,
+          defaultEffortLabel: capabilities.defaultEffortLabel || '',
+        }];
+      });
+      if (models.length) {
+        try {
+          const owner = chatPort.themeReadScope?.snapshot().ownerUserId;
+          sessionStorage.setItem('clowder:team-models', JSON.stringify({ at: Date.now(), owner, models }));
+        } catch {
+          // Storage may be disabled. The normal live read remains authoritative.
         }
-        row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: row.prepared.value });
-        setup.createdProgress.done += 1;
-        setup.creatingRowId = '';
-        render(true);
+      }
+      // Submit all prepared roles together and keep successful receipts independent of sibling failures.
+      const results = await Promise.allSettled(
+        prepared.map(async (result, index) => {
+          if (result.status === 'rejected') throw result.reason;
+          const row = targets[index];
+          row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: result.value });
+          setup.createdProgress.done += 1;
+          row.creating = false;
+          render(true);
+        }),
+      );
+      const failed = results.findIndex((result) => result.status === 'rejected');
+      if (failed !== -1) {
+        const active = targets[failed].slot;
+        setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
+        setup.submitError = results[failed].reason.message;
+        return;
       }
       await finishNativeSetup(setup);
     } catch (error) {
       setup.submitError = error.message;
-      setup.creatingRowId = '';
-      if (active) setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
     } finally {
       setup.creating = false;
-      setup.creatingRowId = '';
+      targets.forEach((row) => {
+        row.creating = false;
+      });
       render(true);
     }
   };
@@ -2809,7 +2979,7 @@ function bindMembers() {
           id: created.id,
           name: created.nickname || created.displayName || created.name || slot.form.displayName,
           handle: created.mentionPatterns?.[0] || slot.form.mentionPatterns,
-          model: created.defaultModel || capabilities?.defaultModelLabel,
+          model: dshRouteLabel(created.defaultModel, true) || (capabilities && nativeDefaultLabel(capabilities)),
           effort: created.cli?.effort || capabilities?.defaultEffortLabel,
           speed: created.cli?.serviceTier,
           carrier: slot.form.carrier,
@@ -2833,7 +3003,7 @@ function bindMembers() {
   }
 
   A.nativeSetupSkip = function () {
-    if ((S.nativeSetup.detecting || S.nativeSetup.creating) && S.nativeSetup.readiness?.state !== 'starting') return;
+    if (S.nativeSetup.creating) return;
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
     const from = S.nativeSetupFrom;

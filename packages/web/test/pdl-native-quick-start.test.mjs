@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
+import { parse } from 'yaml';
 
 const source = await readFile(new URL('../public/pdl-app/members.js', import.meta.url), 'utf8');
 
-function setup() {
+function setup(sessionStorage) {
   const A = {};
   const VM = {};
   const CHANGES = {};
@@ -62,6 +63,7 @@ function setup() {
   }));
 
   const ctx = createContext({
+    sessionStorage,
     A,
     VM,
     setTimeout(callback, ms) {
@@ -91,7 +93,12 @@ function setup() {
     chatRead: () => ({ cats: Array.from({ length: scenario.existingCats }, (_, i) => ({ id: 'cat-' + i })) }),
     pdlClone: (value) => JSON.parse(JSON.stringify(value)),
     render() {},
-    chatDataRender() {},
+    chatDataRender() {
+      scenario.onPaint?.(VM.nativeSetup());
+    },
+    async chatAction(action) {
+      calls.push({ action });
+    },
     settleHold: (promise) => promise,
     tc: (key, ...args) =>
       key === 'nativeSetup.followNativeModel' ||
@@ -107,6 +114,7 @@ function setup() {
       async action(action, args) {
         calls.push({ action, args });
         if (action === 'nativeDetect') {
+          if (scenario.detectPending) await scenario.detectPending;
           if (scenario.starting)
             return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'starting', action: 'retry' } };
           if (scenario.partialEmpty)
@@ -127,19 +135,26 @@ function setup() {
             roleSlots: scenario.requireInitialModel
               ? roleSlots.map((slot) => ({ ...slot, selected: false, form: { ...slot.form, defaultModel: '' } }))
               : roleSlots,
+            readiness: { state: 'ready' },
             detectedRuntimes: [runtime, blocked, ...scenario.extraRuntimes],
             singleClientReuseMode: !scenario.extraRuntimes.length,
           };
         }
-        if (action === 'nativePrepare') return JSON.parse(args.value).form;
+        if (action === 'nativePrepare') {
+          const { id, form } = JSON.parse(args.value);
+          if (id === 'architect' && scenario.slowPreparation) await scenario.slowPreparation;
+          return form;
+        }
         if (action === 'nativeCreate') {
           const { id } = JSON.parse(args.value);
+          if (scenario.firstResponse && id === 'architect') await scenario.firstResponse;
           if (scenario.rejectArchitect && id === 'architect') throw new Error('bad request (400)');
           if (scenario.rejectSecond && id === 'reviewer') throw new Error('owner rejected');
-          return { id: 'saved-' + id };
+          return { id: 'saved-' + id, defaultModel: scenario.savedModel };
         }
         if (action === 'membersRead') return {};
         if (action === 'qsRuntimeModels') {
+          if (scenario.modelsPending) await scenario.modelsPending;
           const { slot, runtime, model, carrier } = JSON.parse(args.value);
           const form = {
             ...slot.form,
@@ -155,9 +170,10 @@ function setup() {
               form,
             },
             capabilities: {
+              defaultModel: scenario.defaultModel,
               defaultModelLabel: scenario.defaultModelStatus ? undefined : runtime.label + ' default',
               defaultModelStatus: scenario.defaultModelStatus,
-              defaultEffortLabel: 'auto',
+              defaultEffortLabel: scenario.defaultEffortLabel || 'auto',
               defaultServiceTier: scenario.defaultServiceTier,
               defaultServiceTierLabel: scenario.defaultServiceTierLabel,
               serviceTiers: scenario.defaultServiceTier ? ['standard', 'fast'] : undefined,
@@ -204,6 +220,87 @@ function setup() {
     },
   };
 }
+
+test('only exposes actionable initial roles and waits for a client switch before saving', async () => {
+  const { A, VM, CHANGES, scenario, calls } = setup();
+  scenario.extraRuntimes = [{ id: 'two', label: 'Two', selectable: true, form: { clientId: 'two' } }];
+  const pending = Promise.withResolvers();
+  scenario.modelsPending = pending.promise;
+  const first = A.nativeDetect({ refresh: false });
+  await new Promise(setImmediate);
+  assert.equal(VM.nativeSetup().items.length, 0);
+  pending.resolve();
+  await first;
+  await A.nativeSelect({ id: 'reviewer' });
+  const change = Promise.withResolvers();
+  scenario.modelsPending = change.promise;
+  const switching = CHANGES.nativePreference({ target: { value: 'two', dataset: { id: 'architect', k: 'runtime' } } });
+  const busy = VM.nativeSetup();
+  assert.equal(busy.items[0].runtimeDisabled, true);
+  assert.equal(busy.items[0].runtime.id, 'two');
+  assert.equal(busy.items[0].modelInput, '');
+  assert.equal(busy.items[0].modelValue, '');
+  assert.equal(busy.items[0].modelPlaceholder, 'nativeSetup.loadingModels');
+  assert.equal(busy.items[0].capabilities, undefined);
+  assert.equal(busy.items[1].capabilities.defaultModelLabel, 'One CLI default');
+  assert.equal(busy.items[1].runtimeDisabled, false);
+  assert.equal(busy.createDisabled, true);
+  await A.nativeCreate();
+  assert.equal(calls.some(({ action }) => action === 'nativeCreate'), false);
+  change.resolve();
+  await switching;
+  assert.equal(VM.nativeSetup().items[0].capabilities.defaultModelLabel, 'Two default');
+  await A.nativeCreate();
+  const created = calls.filter(({ action }) => action === 'nativeCreate').map(({ args }) => JSON.parse(args.value));
+  assert.deepEqual(created.map(({ id }) => id), ['architect', 'creative']);
+  assert.equal(created[0].form.clientId, 'two');
+});
+
+test('publishes confirmed client counts while cold model catalogs are pending without enabling role actions', async () => {
+  const { A, VM, scenario, calls, advanceRetry } = setup();
+  scenario.starting = true;
+  await A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().showDetectionSummary, false);
+  scenario.starting = false;
+  const catalog = Promise.withResolvers();
+  scenario.modelsPending = catalog.promise;
+  const frames = [];
+  scenario.onPaint = (vm) => frames.push(vm);
+  const retry = advanceRetry();
+  await new Promise(setImmediate);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].showDetectionSummary, true);
+  assert.equal(frames[0].initialScan, false);
+  assert.equal(frames[0].readyCount, 1);
+  assert.equal(frames[0].totalCount, 2);
+  assert.equal(frames[0].items.length, 0);
+  assert.equal(frames[0].anyBusy, true);
+  assert.equal(frames[0].createDisabled, true);
+  await A.nativeCreate();
+  assert.equal(calls.some(({ action }) => action === 'nativeCreate'), false);
+  catalog.resolve();
+  await retry;
+  assert.equal(VM.nativeSetup().readyCount, 1);
+  assert.equal(VM.nativeSetup().items.length, 3);
+  assert.equal(VM.nativeSetup().createDisabled, false);
+});
+
+test('a manual refresh keeps the previous summary and rows until the next snapshot is ready', async () => {
+  const { A, VM, scenario } = setup();
+  await A.nativeDetect({ refresh: false });
+  const before = VM.nativeSetup();
+  const pending = Promise.withResolvers();
+  scenario.modelsPending = pending.promise;
+  const scanning = A.nativeDetect({ refresh: true });
+  const busy = VM.nativeSetup();
+  assert.equal(busy.showDetectionSummary, true);
+  assert.equal(busy.totalCount, before.totalCount);
+  assert.equal(busy.readyCount, before.readyCount);
+  assert.equal(busy.items.length, before.items.length);
+  assert.equal(busy.items[0].runtimeDisabled, true);
+  pending.resolve();
+  await scanning;
+});
 
 test('native setup presents independent role rows even when a single client is ready', async () => {
   const { A, VM } = setup();
@@ -333,6 +430,165 @@ test('allows another client or manual model input when a required model is missi
   assert.equal(VM.nativeSetup().createDisabled, true);
 });
 
+test('the first team can reload during submission without losing inherited model captions or storing credentials', async () => {
+  const store = new Map();
+  const { A, S, scenario } = setup({ setItem: (k, v) => store.set(k, v), getItem: (k) => store.get(k) });
+  await A.nativeDetect({ refresh: false });
+  const [local, managed, custom] = S.nativeSetup.rows;
+  for (const row of [local, managed, custom]) {
+    Object.assign(row.slot.form, {
+      catId: row.slot.id,
+      configurationSource: 'native_tool',
+      defaultModel: '',
+      acpAgentProvider: 'plugin:sample/tool',
+    });
+    row.capabilities = {
+      defaultModel: 'neon-high',
+      defaultModelLabel: 'Neon',
+      defaultEffortLabel: 'high',
+      accountOptions: ['private'],
+    };
+  }
+  managed.slot.form.accountRef = 'private';
+  custom.slot.form.env = { SCOPE: 'private' };
+  const first = Promise.withResolvers();
+  scenario.firstResponse = first.promise;
+  const creating = A.nativeCreate();
+  await new Promise(setImmediate);
+  const snapshot = JSON.parse(store.get('clowder:team-models') || 'null');
+  first.resolve();
+  await creating;
+  assert.deepEqual(snapshot?.models, [
+    {
+      catId: 'architect',
+      ref: 'plugin:sample/tool',
+      carrier: 'cli',
+      defaultModel: 'neon-high',
+      defaultModelLabel: 'Neon',
+      defaultEffortLabel: 'high',
+    },
+  ]);
+});
+
+test('only a matching native model without its own effort inherits the reported effort during reload', async () => {
+  const store = new Map();
+  const { A, S, calls } = setup({ setItem: (k, v) => store.set(k, v), getItem: (k) => store.get(k) });
+  await A.nativeDetect({ refresh: false });
+  const [matching, other, explicit] = S.nativeSetup.rows;
+  for (const row of [matching, other, explicit]) {
+    Object.assign(row.slot.form, { catId: row.slot.id, configurationSource: 'native_tool' });
+    row.capabilities = { defaultModel: 'model', defaultModelLabel: 'Reported model', defaultEffortLabel: 'xhigh' };
+  }
+  other.slot.form.defaultModel = 'another-model';
+  explicit.slot.form.cliEffort = 'medium';
+  await A.nativeCreate();
+  const snapshot = JSON.parse(store.get('clowder:team-models') || 'null');
+  assert.deepEqual(snapshot?.models.map(({ catId, defaultEffortLabel }) => [catId, defaultEffortLabel]), [
+    ['architect', 'xhigh'],
+  ]);
+  const submitted = calls.filter(({ action }) => action === 'nativeCreate').map(({ args }) => JSON.parse(args.value));
+  assert.deepEqual(submitted.map(({ form }) => [form.defaultModel, form.cliEffort]), [
+    ['model', ''],
+    ['another-model', ''],
+    ['model', 'medium'],
+  ]);
+});
+
+test('the showcase shows the saved provider and model instead of exposing an ACP tuple', async () => {
+  const { A, scenario, calls } = setup();
+  scenario.savedModel = '["deepseek-official","deepseek-flash"]';
+  await A.nativeDetect({ refresh: false });
+  await A.nativeCreate();
+  assert.equal(calls.find(({ action }) => action === 'qsEnter').args.cats[0].model, 'deepseek-official/deepseek-flash');
+});
+
+test('DSH prepares the reported follow-local route and preserves explicit model choices', async () => {
+  const { A, S, VM, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const reported = '["gateway","provider/flash"]';
+  const explicit = '["another","provider/flash"]';
+  const [inherited, chosen, unknown] = S.nativeSetup.rows;
+  for (const row of [inherited, chosen, unknown]) {
+    row.slot.runtime = { id: ref, selectable: true, dshDesktop: true };
+    Object.assign(row.slot.form, {
+      acpAgentProvider: ref,
+      configurationSource: 'native_tool',
+      carrier: 'acp',
+      defaultModel: row === chosen ? explicit : '',
+    });
+    row.capabilities = {
+      defaultModel: row === unknown ? undefined : reported,
+      defaultModelLabel: row === unknown ? undefined : 'Flash',
+      defaultModelStatus: row === unknown ? 'unreported' : 'reported',
+      modelOptions: [reported, explicit].map((value) => ({ value, label: 'Flash' })),
+    };
+  }
+  const first = VM.nativeSetup().items[0];
+  assert.match(first.modelInput, /gateway\/provider\/flash（跟随本机）/);
+  assert.equal(first.modelValue, '');
+  await A.nativeCreate();
+  for (const action of ['nativePrepare', 'nativeCreate']) {
+    const models = calls
+      .filter((call) => call.action === action)
+      .map(({ args }) => JSON.parse(args.value).form.defaultModel);
+    assert.deepEqual(models, [reported, explicit, '']);
+  }
+  assert.equal(inherited.slot.form.defaultModel, '');
+});
+
+test('a slow DSH preparation finishes before the first create receipt can be interrupted by reload', async () => {
+  const { A, VM, scenario, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const slow = Promise.withResolvers();
+  scenario.slowPreparation = slow.promise;
+  const creating = A.nativeCreate();
+  await new Promise(setImmediate);
+  assert.equal(calls.filter(({ action }) => action === 'nativePrepare').length, 3);
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 0);
+  assert.equal(VM.nativeSetup().creating, true);
+  A.nativeSetupSkip();
+  assert.equal(VM.nativeSetup().creating, true);
+  slow.resolve();
+  await creating;
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 3);
+  assert.equal(calls.filter(({ action }) => action === 'qsEnter').length, 1);
+});
+
+test('a failed preparation leaves other members saved and only prepares and creates the failed row on retry', async () => {
+  const { A, VM, scenario, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const slow = Promise.withResolvers();
+  scenario.slowPreparation = slow.promise;
+  const creating = A.nativeCreate();
+  slow.reject(new Error('DSH setup failed'));
+  await creating;
+  const ids = (action) => calls.filter((call) => call.action === action).map((call) => JSON.parse(call.args.value).id);
+  assert.deepEqual(ids('nativeCreate'), ['reviewer', 'creative']);
+  assert.equal(VM.nativeSetup().submitError, 'DSH setup failed');
+  assert.equal(VM.nativeSetup().createDisabled, false);
+  scenario.slowPreparation = null;
+  await A.nativeCreate();
+  assert.deepEqual(ids('nativePrepare'), ['architect', 'reviewer', 'creative', 'architect']);
+  assert.deepEqual(ids('nativeCreate'), ['reviewer', 'creative', 'architect']);
+});
+
+test('a delayed first response does not block the other selected member writes', async () => {
+  const { A, VM, scenario, calls } = setup();
+  await A.nativeDetect({ refresh: false });
+  const first = Promise.withResolvers();
+  scenario.firstResponse = first.promise;
+  const creating = A.nativeCreate();
+  await new Promise(setImmediate);
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 3);
+  assert.equal(VM.nativeSetup().items[0].creating, true);
+  assert.equal(VM.nativeSetup().items[1].existingId, 'saved-reviewer');
+  assert.equal(calls.some(({ action }) => action === 'qsEnter'), false);
+  first.resolve();
+  await creating;
+  assert.equal(calls.filter(({ action }) => action === 'qsEnter').length, 1);
+});
+
 test('a failed POST unlocks the row so the owner can change the client/carrier/model and retry', async () => {
   const { A, VM, CHANGES, calls, scenario } = setup();
   await A.nativeDetect({ refresh: false });
@@ -385,7 +641,37 @@ test('a failed redetection retains saved roles and the exact pending request', a
   scenario.rejectSecond = false;
   await A.nativeCreate();
   const requests = calls.filter((call) => call.action === 'nativeCreate').map((call) => call.args);
-  assert.deepEqual(requests[1], requests[2]);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[1], requests[3]);
+});
+
+test('closing the first-run popup during detection stays dismissed and allows an explicit reopen', async () => {
+  const { A, S, VM, calls, scenario, beforePaint, timers } = setup();
+  const pending = Promise.withResolvers();
+  scenario.detectPending = pending.promise;
+  scenario.starting = true;
+  S.nativeSetupFrom = 'guide';
+  const detecting = A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().initialScan, true);
+  S.popOn.nativeSetup = false;
+  beforePaint();
+  assert.equal(S.popOn.nativeSetup, false);
+  assert.equal(S.nativeSetup, null);
+  pending.resolve();
+  await detecting;
+  beforePaint();
+  assert.equal(timers.size, 0);
+  assert.equal(S.popOn.nativeSetup, false);
+  assert.equal(VM.nativeSetup(), null);
+  assert.equal(calls.filter(({ action }) => action === 'guideEntryDismiss').length, 1);
+  scenario.starting = false;
+  S.route = 'members';
+  S.popOn.nativeSetup = true;
+  beforePaint();
+  await new Promise(setImmediate);
+  assert.equal(S.nativeSetupFrom, 'members');
+  assert.equal(VM.nativeSetup().createDisabled, false);
+  assert.equal(calls.filter(({ action }) => action === 'nativeDetect').length, 2);
 });
 
 test('closing the popup keeps the creation receipt available until the request settles', async () => {
@@ -436,6 +722,25 @@ test('waits for startup and automatically detects the ready team without showing
   assert.equal(timers.size, 0);
 });
 
+test('the default theme lets users skip during detection but not during creation', async () => {
+  const theme = parse(await readFile(new URL('../public/pdl/themes/default/theme.yaml', import.meta.url), 'utf8'));
+  const module = theme.pdl.modules.find(({ id }) => id === 'member-setup');
+  const dialog = module.views['members.setup.window'].blocks[0];
+  const skip = dialog.footer.find(({ act }) => act === 'nativeSetupSkip');
+  assert.equal(skip.disabled, '$.creating');
+  const { A, S, VM, scenario } = setup();
+  const pending = Promise.withResolvers();
+  scenario.detectPending = pending.promise;
+  const detecting = A.nativeDetect({ refresh: false });
+  assert.equal(VM.nativeSetup().detecting, true);
+  assert.equal(VM.nativeSetup().creating, false);
+  A.nativeSetupSkip();
+  pending.resolve();
+  await detecting;
+  assert.equal(S.nativeSetup, null);
+  assert.equal(S.popOn.nativeSetup, false);
+});
+
 test('bounds startup retries and cancels them when leaving the popup', async () => {
   const pending = setup();
   pending.scenario.starting = true;
@@ -462,6 +767,22 @@ test('shows the resolved default model and effort in the control value itself', 
   assert.equal(row.modelOptions[0].v, '');
   assert.equal(row.modelOptions[0].label, 'One CLI default（跟随本机）');
   assert.equal(row.effortOptions[0].label, 'auto（跟随本机）');
+});
+
+test('identifies the active model variant and route while keeping the follow-local value empty', async () => {
+  const { A, VM, S, scenario } = setup();
+  scenario.defaultModel = 'family-high';
+  scenario.defaultEffortLabel = 'high';
+  await A.nativeDetect({ refresh: false });
+  S.nativeSetup.rows[0].slot.form.defaultModel = '';
+  const read = () => VM.nativeSetup().items[0];
+  assert.equal(read().modelInput, 'One CLI default (High)（跟随本机）');
+  assert.equal(read().modelValue, '');
+  scenario.defaultModel = '["gateway","provider/model"]';
+  await A.nativeDetect({ refresh: true });
+  assert.match(read().modelInput, /gateway\/provider\/model/);
+  assert.equal(read().modelInput.includes('['), false);
+  assert.equal(read().modelValue, '');
 });
 
 test('the speed default option names the catalog tier instead of a vague follow-local label', async () => {
@@ -516,6 +837,15 @@ test('a first-run team reached through Settings → Members still enters the wel
   assert.ok(welcome);
   assert.equal(welcome.args.firstRun, true);
   assert.equal(welcome.args.cats.length, 3);
+});
+
+test('a reload after team writes can enter welcome from the committed roster without resubmitting', async () => {
+  const { A, calls, scenario } = setup();
+  scenario.existingCats = 2;
+  await A.nativeWelcome();
+  assert.equal(calls.filter(({ action }) => action === 'nativeCreate').length, 0);
+  const welcome = calls.find(({ action }) => action === 'qsEnter');
+  assert.deepEqual(Array.from(welcome.args.cats, ({ id }) => id), ['cat-0', 'cat-1']);
 });
 
 test('adding cats to an existing roster stays on the members page', async () => {

@@ -14,7 +14,19 @@ function bindSetup() {
   };
   const form = FORMS.cafeModal,
     select = CHANGES.cafeSel,
+    listQuery = INPUTS.listQ,
     pop = VM.chatPop;
+  let verification = 0;
+  function resetImportSelection(m) {
+    m.sel = null;
+    m.verify = null;
+    m.error = '';
+    return ++verification;
+  }
+  INPUTS.listQ = function (e) {
+    if (CS.modal?.kind === 'import' && e.target.id === 'lq-im-sess') resetImportSelection(CS.modal);
+    return listQuery(e);
+  };
   const cats = function (m) {
     return chatRead('memberSettings').cats.filter(function (c) {
       return m.catIds.includes(c.id) && !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud');
@@ -50,10 +62,10 @@ function bindSetup() {
       m.catIds = catIds;
       if (!m.cat || !catIds.includes(m.cat)) {
         const first = cats(m)[0];
+        if (first && !m.cat) popLoadDefaults('chat.modal');
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
-        m.sel = null;
-        m.verify = null;
+        resetImportSelection(m);
         m.sessions = [];
         await A.cafeImRefresh();
       }
@@ -72,6 +84,7 @@ function bindSetup() {
     const m = CS.modal,
       cat = m.cat;
     m.sessLoad = 'loading';
+    m.error = '';
     render(true);
     if (!m.cat || !m.catIds.includes(m.cat)) {
       m.sessLoad = '';
@@ -81,13 +94,13 @@ function bindSetup() {
       return;
     }
     try {
-      const { sessions } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
+      const { sessions, importIssue } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessions = sessions;
+      m.importIssue = importIssue;
       // Do not use load:'empty' here: that short-circuits the list header and
       // its search field, which is the only way to verify a session by id.
       m.sessLoad = '';
-      m.error = '';
     } catch (error) {
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessLoad = 'error';
@@ -101,17 +114,19 @@ function bindSetup() {
       cat = m.cat,
       id = String(d.v || '').trim();
     if (!id || !m.cat || !m.catIds.includes(m.cat)) return;
+    const attempt = resetImportSelection(m);
+    render(true);
     try {
       const { session } = await api.get(
         '/api/local-sessions/' + encodeURIComponent(cat) + '/' + encodeURIComponent(id),
       );
-      if (CS.modal !== m || m.cat !== cat) return;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.verify = session;
+      m.importIssue = session.importIssue;
       m.sel = m.verify.sessionId;
       m.error = '';
     } catch (error) {
-      if (CS.modal !== m || m.cat !== cat) return;
-      m.verify = null;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.error = error.message;
     }
     render(true);
@@ -124,8 +139,8 @@ function bindSetup() {
       const options = members(m);
       m.cat = options.length ? options[0].id : '';
     } else m.cat = e.target.value;
-    m.sel = null;
-    m.verify = null;
+    resetImportSelection(m);
+    m.importIssue = '';
     await A.cafeImRefresh();
   };
   MODALS.import = function (m) {
@@ -157,23 +172,24 @@ function bindSetup() {
           };
         }),
         verifyTool: m.tool,
-        err: m.error,
+        err: m.error || m.importIssue,
         pin: m.pin,
       },
-      submitDisabled: !m.cat || !m.sel,
+      submitDisabled: !m.cat || !m.sel || !!m.importIssue,
       submit: true,
     };
   };
   FORMS.cafeModal = async function () {
     const m = CS.modal;
     if (!m || m.kind !== 'import') return form();
+    const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
+      return s.sessionId === m.sel;
+    });
+    if (!s || m.busy || m.importIssue) return false;
     m.busy = true;
     m.error = '';
     render(true);
     try {
-      const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
-        return s.sessionId === m.sel;
-      });
       await chatPort.action('sessionImport', {
         value: JSON.stringify({
           catId: m.cat,

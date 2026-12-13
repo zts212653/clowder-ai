@@ -30,6 +30,8 @@ export interface PreparedEditorSessionV1 {
   readonly sessionRef: string;
   readonly state: EditorSessionState;
   readonly contentRef: string;
+  /** Display-only basename from a workspace import. The content reference stays opaque. */
+  readonly workspaceFileName?: string;
   readonly actor: ContentActorV1;
   readonly ownerRevision: number;
   readonly bindingRevision: number;

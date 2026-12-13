@@ -61,7 +61,12 @@ function bindPluginSpaces() {
     return initialSetupRead;
   }
 
+  let viewingCatalog = false,
+    catalogLoaded = false;
   onRender(function () {
+    const needsCatalog = ['ext', 'extItem', 'market', 'marketItem'].includes(S.route);
+    if (needsCatalog && !viewingCatalog && !catalogLoaded && !inventoryRefreshPromise) settleHold(read());
+    viewingCatalog = needsCatalog;
     if (S.route !== 'ext' && S.route !== 'extItem') {
       watchingInitialSetup = false;
       clearTimeout(initialSetupTimer);
@@ -402,7 +407,11 @@ function bindPluginSpaces() {
   async function readInventory(startupAttempt) {
     let current;
     try {
-      current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true' });
+      // Installed entries are authoritative locally. Discovery is only needed when browsing or refreshing.
+      current = await chatPort.action('settingsPluginsRead', {
+        inventoryOnly: 'true',
+        local: startupAttempt === undefined ? 'false' : 'true',
+      });
       if (current === false) return;
     } catch (error) {
       if (loaded) return;
@@ -442,12 +451,13 @@ function bindPluginSpaces() {
         changed = true;
     }
     loaded = true;
+    if (startupAttempt === undefined) catalogLoaded = true;
     load = '';
     readIndexes();
     if (started && (register() || changed)) void chatDataRender();
   }
-  onStart('data', function () {
-    // Optional plugin contributions may arrive after the conversation shell.
+  onStart('theme', function () {
+    // Read inventory alongside the theme. Registration still waits for the PDL phase.
     settleHold(loadInventory(0));
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
@@ -497,6 +507,7 @@ function bindPluginSpaces() {
     register();
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
+  ENGINE_PARTS.pluginRender = chatDataRender;
   ENGINE_PARTS.pluginLoad = function (id) {
     const signal = indexes.get(id)?.controller.signal;
     if (!signal || !plugOn(id)) return Promise.resolve({});

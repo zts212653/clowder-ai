@@ -422,6 +422,7 @@ async function guardThreadOwnership(
 
 export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, opts) => {
   const { threadStore, invocationQueue, queueProcessor, invocationTracker, socketManager, messageStore } = opts;
+  const enrichQueue = (entries: QueueEntry[]) => enrichQueueEntries(entries, messageStore, queueProcessor.queueRetryAt);
   registerCollectiveReplyRecovery(app, opts, (request, reply, threadId) =>
     guardThreadOwnership(request, reply, threadStore, threadId),
   );
@@ -562,9 +563,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       if (!cancelResult.cancelled && invocationTracker.has(threadId, steerCatId)) {
         return { ok: false, status: 409, error: '当前调用无法取消，无法立即执行', code: 'INVOCATION_CANCEL_FAILED' };
       }
-      // The old Queue producer releases its own reservation after teardown and
-      // drains the saved replacement. Other owners keep the existing path.
-      if (waitForProducer) return { ok: true, deferred: true };
+      if (waitForProducer) {
+        // Register before yielding, so the exact producer hands off even during the durable restore.
+        const deferred = await queueProcessor.deferClaimedSteer(
+          threadId,
+          userId,
+          reservedEntryId,
+          steerCatId,
+          previousExecutionId,
+        );
+        return { ok: true, deferred };
+      }
       queueProcessor.releaseSlot(threadId, steerCatId);
       return { ok: true, deferred: false };
     }
@@ -1555,7 +1564,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     }));
     const queueEntries = invocationQueue.list(threadId, guard.userId);
     const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
-    const enrichedQueue = await enrichQueueEntries(queueEntries, messageStore);
+    const enrichedQueue = await enrichQueue(queueEntries);
     return {
       queue: await Promise.all(
         enrichedQueue.map(async (entry) => {
@@ -1606,7 +1615,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
         return {
           ...result,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision,
         };
       }
@@ -1615,7 +1624,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           outcome: 'recovered',
           recovery: result.recovery,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision: invocationQueue.snapshotRevision(threadId, guard.userId),
         };
       }
@@ -1736,7 +1745,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           error: '撤出未完成，消息仍保留在待处理队列中',
           code: 'QUEUE_WITHDRAWAL_FAILED',
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
         };
       }
       if (removed) {
@@ -1914,7 +1923,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { status: preemption.status, result: { error: preemption.error, code: preemption.code } };
       }
 
-      if (preemption.deferred && (await invocationQueue.restoreClaimedEntries(threadId, [entryId]))) {
+      if (preemption.deferred) {
         handedOff = true;
         await emitQueueUpdated(
           socketManager,
@@ -1923,7 +1932,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           invocationQueue.list(threadId, userId),
           'steer_deferred_prior_turn',
         );
-        // Completion can have drained while this exact source was still claimed.
+        // Other recipients of the restored row can still run during teardown.
         void queueProcessor
           .requestDrain(threadId)
           .catch((error) =>
@@ -2529,7 +2538,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               : '撤出未完成，消息仍保留在待处理队列中',
           code: cleared.length > 0 ? 'QUEUE_WITHDRAWAL_PARTIAL' : 'QUEUE_WITHDRAWAL_FAILED',
           cleared: cleared.map(projectPublicQueueEntry),
-          queue: await enrichQueueEntries(remaining, messageStore),
+          queue: await enrichQueue(remaining),
         };
       }
 
@@ -2548,7 +2557,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       cleared.push(claimed);
     }
     const remaining = invocationQueue.list(threadId, guard.userId);
-    const queue = await enrichQueueEntries(remaining, messageStore);
+    const queue = await enrichQueue(remaining);
     await emitQueueUpdated(
       socketManager,
       guard.userId,

@@ -39,6 +39,7 @@ test('one workspace file model keeps the same local actions through HTML, source
   const file = { path: 'design/My File%20.html', content: '<h1>Document</h1>', binary: false, mime: 'text/html' };
   const snapshot = {
     opened: { worktreeId: 'tree', file },
+    htmlPreview: { load: '', document: '/api/workspace/html-preview/grant/document.html' },
     workspace: { worktrees: [{ id: 'tree' }] },
     fileEdits: {},
     editing: {},
@@ -59,7 +60,7 @@ test('one workspace file model keeps the same local actions through HTML, source
   const model = new Function('projectData', 'S', 'api', scripts + '\nreturn workbenchModels();')(() => snapshot, root, {
     file: (path: string) => path,
   });
-  const expected = '/workspace-html?worktreeId=tree&path=design%2FMy+File%2520.html';
+  const expected = snapshot.htmlPreview.document;
   expect(model.filePage).toMatchObject({
     documentFrame: expected,
     htmlPreview: true,

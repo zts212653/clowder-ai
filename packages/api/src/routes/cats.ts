@@ -77,6 +77,7 @@ import {
 } from '../config/capabilities/capability-orchestrator.js';
 import { resolveBoundAccountRefForCat } from '../config/cat-account-binding.js';
 import {
+  type AcpVariantConfig,
   getAcpConfig,
   getDefaultCatId,
   getRegisteredAcpConfig,
@@ -549,6 +550,16 @@ function defaultCliForClient(client: ClientId): { command: string; outputFormat:
 }
 
 type CliPatch = z.infer<typeof cliSchema>;
+
+function isDefaultAgyAcpLaunch(acp: AcpVariantConfig) {
+  return (
+    (!acp.agentProvider || acp.agentProvider === agyAdapterRef) &&
+    acp.command === 'plugin-agent' &&
+    acp.startupArgs.length === 0 &&
+    (acp.transport === undefined || acp.transport === 'stdio') &&
+    Object.keys(acp).every((key) => ['agentProvider', 'command', 'startupArgs', 'transport', 'pool'].includes(key))
+  );
+}
 
 function usesOfficialAgyAcp(
   client: ClientId,
@@ -1785,6 +1796,15 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       const effectiveAgentProviderPatch = chosen.provider;
       const effectiveAgentProvider =
         effectiveAgentProviderPatch === undefined ? currentCat.agentProvider : effectiveAgentProviderPatch;
+      const nativeAgyAcp =
+        nativeTool &&
+        effectiveClient === 'google' &&
+        effectiveCarrier === 'acp' &&
+        effectiveAgentProvider === agyAdapterRef &&
+        !currentEffectiveAccountRef &&
+        !effectiveAccountRef &&
+        !currentCat.agyProfile &&
+        !body.agyProfile;
       const providerConfigTouched =
         chosen.provider !== undefined ||
         body.configurationSource !== undefined ||
@@ -1792,7 +1812,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         body.defaultModel !== undefined ||
         targetAccountRef !== undefined ||
         body.accountBindingMode !== undefined ||
-        body.provider !== undefined;
+        body.provider !== undefined ||
+        (nativeAgyAcp && (body.acp !== undefined || body.env !== undefined || body.agyProfile !== undefined));
 
       if (providerConfigTouched && !restoringBuiltinCloudIdentity) {
         try {
@@ -1902,11 +1923,27 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         resolveSavedAgentProvider(effectiveAgentProvider, effectiveAcpConfig.agentProvider) === agyAdapterRef
       ) {
         const profile = body.agyProfile === undefined ? currentCat.agyProfile : body.agyProfile;
+        // A ready native adapter owns this read-only launch. Never reinterpret a saved personal profile.
+        const pluginOwned =
+          nativeAgyAcp &&
+          opts.isAgentProviderRegistered?.(agyAdapterRef) &&
+          (!currentAcpConfig || isDefaultAgyAcpLaunch(currentAcpConfig)) &&
+          isDefaultAgyAcpLaunch(effectiveAcpConfig) &&
+          !Object.keys(currentCat.env ?? {}).length &&
+          !Object.keys(effectiveEnvironment ?? {}).length &&
+          (!currentCat.cli || currentCat.cli.command === defaultCliForClient(currentCat.clientId).command) &&
+          !currentCat.cli?.defaultArgs?.length &&
+          !currentCat.cliConfigArgs?.length &&
+          !body.cliConfigArgs?.length &&
+          !body.commandArgs?.length &&
+          !body.cli?.command &&
+          !body.cli?.defaultArgs?.length;
         if (
-          !profile?.enabled ||
-          profile.carrier !== 'acp' ||
-          !isSavedAgyAcpTransport(effectiveAcpConfig, effectiveEnvironment) ||
-          !(await resolveSavedAgyAcpCommand(effectiveAcpConfig.command))
+          !pluginOwned &&
+          (!profile?.enabled ||
+            profile.carrier !== 'acp' ||
+            !isSavedAgyAcpTransport(effectiveAcpConfig, effectiveEnvironment) ||
+            !(await resolveSavedAgyAcpCommand(effectiveAcpConfig.command)))
         )
           return reply.code(409).send({
             code: 'agy_acp_launch_unsupported',

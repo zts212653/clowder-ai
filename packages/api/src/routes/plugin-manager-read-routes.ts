@@ -41,7 +41,18 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const parsedId = pluginIdSchema.safeParse(request.params.pluginId);
     if (!parsedId.success) return invalidRequest(reply);
     try {
-      return await options.manager.pdlSubtree(parsedId.data);
+      const subtree = await options.manager.pdlSubtree(parsedId.data, async () => {
+        // Projecting a request-bearing subtree immediately starts its webhook reads.
+        // Leave at least 10s of the console's 30s GET deadline for the actual package read.
+        const remaining = 20_000 - reply.elapsedTime;
+        if (remaining > 0) await options.initialSetup?.waitForPlugin?.(parsedId.data, remaining);
+      });
+      try {
+        request.assertSessionCurrent?.();
+      } catch {
+        return reply.code(401).send({ error: 'Plugin read endpoint requires an authenticated session' });
+      }
+      return subtree;
     } catch (error) {
       return sendManagerError(reply, error);
     }

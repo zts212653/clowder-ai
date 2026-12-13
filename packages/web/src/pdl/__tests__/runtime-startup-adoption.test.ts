@@ -77,6 +77,29 @@ it(
   30_000,
 );
 
+it('starts the production engine during shell loading, then waits for that same script before boot', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  const start = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('clowderChat', { start });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
+  try {
+    await import('@/components/AppShell');
+    const scripts = document.querySelectorAll<HTMLScriptElement>('script[data-pdl-asset="script"]');
+    expect(scripts).toHaveLength(1);
+    expect(new URL(scripts[0].src).pathname).toBe('/vendor/pdl/console.js');
+    const { mountChat } = await import('../runtime');
+    const mounted = mountChat({} as never);
+    settleStyles();
+    expect(document.querySelectorAll('script[data-pdl-asset="script"]')).toHaveLength(1);
+    expect(start).not.toHaveBeenCalled();
+    scripts[0].dispatchEvent(new Event('load'));
+    await mounted;
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('creates styles and scripts together rather than waiting for styles first', async () => {
   const start = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('clowderChat', { start });

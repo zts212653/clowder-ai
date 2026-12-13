@@ -661,7 +661,13 @@ export function useReviewBindings(
             };
           }
         }
-        if (stamp !== ownerEpoch.current) return true;
+        if (!current()) return false;
+        if (name === 'workOpen' && content.kind === 'office' && resolution?.kind === 'ready' && resolution.target) {
+          setWorkResolution(null);
+          setOpenedWork(null);
+          ui.lb = null;
+          return { kind: 'workspace-office', ...resolution.target, allowOpen: current };
+        }
         setWorkMetadata(metadata);
         setWorkResolution(resolution ? { ...resolution, key: workKey(found), busy: false } : null);
         setRenderHtml(false);

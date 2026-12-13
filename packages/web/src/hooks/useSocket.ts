@@ -920,6 +920,7 @@ export function useSocket(
         return sameSource
           ? {
               ...entry,
+              retryAt: entry.status === 'queued' ? (entry.retryAt ?? previous.retryAt) : undefined,
               messagePreview: entry.messagePreview ?? previous.messagePreview,
               taskHandoff: entry.taskHandoff ?? previous.taskHandoff,
               taskHandoffWait:

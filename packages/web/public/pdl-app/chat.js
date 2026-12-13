@@ -688,16 +688,7 @@ function chatUpdate(port) {
       chatDataRender();
       return;
     }
-    const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat')
-      ENGINE_PARTS.deferUnitsFill = function (id) {
-        return id === 'stream:chat' || id === 'stream:theater';
-      };
-    try {
-      go(target, openNewConversation ? { address: true } : undefined);
-    } finally {
-      ENGINE_PARTS.deferUnitsFill = priorFill;
-    }
+    go(target, openNewConversation ? { address: true } : undefined);
     const timing = sidebarThreadRouteChanged();
     if (timing && timing.id === S.thread && S.route === target) {
       requestAnimationFrame(function () {
@@ -746,6 +737,9 @@ window.clowderChat = {
     });
   },
   start: async function (port, projections, readDefaultTheme) {
+    // The preloaded engine can run before React commits the chat host.
+    root = document.getElementById('app');
+    if (!root) throw new Error('Chat host is not mounted');
     projectChat = projections;
     chatPort = port;
     THEME_PACKS.readDefault = readDefaultTheme;
@@ -754,6 +748,15 @@ window.clowderChat = {
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);
     receiveChatData(port.data);
+    // A thread can open with an empty shell. Defer the first history batch even if it arrives after navigation.
+    let paintedHistoryThread;
+    ENGINE_PARTS.deferUnitsFill = function (id) {
+      return (
+        (id === 'stream:chat' || id === 'stream:theater') &&
+        paintedHistoryThread !== chatPort.threadId &&
+        !window.clowderChat.messageJumpPending
+      );
+    };
     // Register first: beforeRender runs last, onRender runs first, so only the
     // projection is recorded, not the other bindings' post-render effects.
     beforeRender(function () {
@@ -776,6 +779,7 @@ window.clowderChat = {
         });
         return;
       }
+      paintedHistoryThread = chatMessageIndex.size ? chatPort.threadId : undefined;
       const added = Array.from(next).filter(function (key) {
           return !heldNeeded.has(key);
         }),
@@ -892,10 +896,14 @@ window.clowderChat = {
     };
     VM.chatHeader = function () {
       const held = {};
+      const layout = pdlLayout();
+      const shellToggle =
+        (layout.panelToggles === 'integrated' || layout.shellHeader === 'panels.topbar') && VM.panelToggles().shown;
       return chatThreadHeader({
         ...chatRead('chatHeader'),
         editing: !!S.renaming,
         panelOpen: !!S.panel,
+        showWorkbenchButton: !S.panel && !shellToggle,
         get tasksOpen() {
           if (!('tasksOpen' in held)) {
             const source = projectData('workbench');
@@ -1018,6 +1026,26 @@ window.clowderChat = {
     };
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
+    };
+    // Settings release the host's current thread. Retain only the return target for this signed-in session.
+    let settingsThread;
+    ENGINE_PARTS.switchSpace = function (next, target) {
+      const session = chatPort.themeReadScope?.snapshot();
+      const previous = settingsThread;
+      settingsThread = undefined;
+      if (next === 'settings' && S.route === 'chat' && chatPort.threadId !== 'default' && session?.ownerUserId) {
+        settingsThread = { id: chatPort.threadId, session };
+      } else if (
+        S.space === 'settings' &&
+        target === 'chat' &&
+        chatPort.threadId === 'default' &&
+        previous &&
+        previous.session === session &&
+        sidebarData().threads.some((thread) => thread.id === previous.id && !thread.deletedAt)
+      ) {
+        void A.thread({ id: previous.id });
+        return true;
+      }
     };
     ENGINE_PARTS.normalizePage = function (route, id) {
       return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
@@ -1248,15 +1276,17 @@ window.clowderChat = {
       });
       return thread ? { id: id, thread: thread, previous: data.threadId } : null;
     }
+    let threadSelectionVersion = 0;
     function chatSelectThread(pending) {
       const data = typeof sidebarData === 'function' ? sidebarData() : null;
       if (!data || !pending || data.threadId !== pending.previous) return false;
+      pending.version = ++threadSelectionVersion;
       data.threadId = pending.id;
       return true;
     }
     function chatRestoreThread(pending) {
       const data = typeof sidebarData === 'function' ? sidebarData() : null;
-      if (!data || !pending || data.threadId !== pending.id) return false;
+      if (!data || !pending || pending.version !== threadSelectionVersion || data.threadId !== pending.id) return false;
       data.threadId = pending.previous;
       return true;
     }
@@ -1334,11 +1364,8 @@ window.clowderChat = {
           },
         );
       };
-      return new Promise(function (resolve, reject) {
-        requestAnimationFrame(function () {
-          run().then(resolve, reject);
-        });
-      });
+      // The selected row and title are already in place. Notify the host before the next frame can be busy painting history.
+      return Promise.resolve().then(run);
     };
     A.threadOpen = A.thread;
     A.newConversation = function () {

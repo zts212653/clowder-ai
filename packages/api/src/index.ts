@@ -5,7 +5,6 @@ import {
   kimiScopedAcpMemberPreparation,
 } from './config/native-accounts/kimi-member-preparation.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
-import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
@@ -325,7 +324,6 @@ import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/r
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
-import { invalidateWorkspaceLinkArtifactCache } from './domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { createApiServer } from './infrastructure/api-server.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';
@@ -467,7 +465,7 @@ import { resolveMessageStickerDirectories } from './routes/message-sticker-runti
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
-import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
+import { observeRecentWorkPublication } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -989,11 +987,7 @@ async function initializeApi(
     readDiagnostics: messageReadDiagnostics,
     onAppend: (msg) => {
       appendListener?.(msg);
-      const worksChanged = hasRecentWorkPublication(msg);
-      if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
-        if (worksChanged) invalidateWorkspaceLinkArtifactCache();
-        invalidateRecentWorksViewCache(msg.userId);
-      }
+      const worksChanged = observeRecentWorkPublication(msg);
       if (
         rawMessageStore instanceof RedisMessageStore &&
         (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
@@ -1503,7 +1497,7 @@ async function initializeApi(
   const priorTimelineListener = messageStore.onTimelineChanged;
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
-    const worksChanged = hasRecentWorkPublication(message);
+    const worksChanged = observeRecentWorkPublication(message);
     if (
       rawMessageStore instanceof RedisMessageStore &&
       (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
@@ -2283,7 +2277,9 @@ async function initializeApi(
     catalogLog: app.log,
     async reconcileCats() {
       app.log.info('[api] F136: Cat catalog changed, syncing agent registry...');
-      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()));
+      // Reconcile routes before acknowledging the save. Prompt compilation is lazy at admission,
+      // so each new member need not recompile the entire roster during team creation.
+      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()), false);
     },
     cats: catRegistry,
     ingestService: new CloudAssistantReturnIngestService({
@@ -3538,6 +3534,7 @@ async function initializeApi(
     (userId) => collectiveAttentionReader?.(userId) ?? Promise.resolve({ status: 503, body: {} });
   await app.register(companionDecisionRoutes, {
     collectiveAccountability: readCollectiveAttention,
+    isMemoryPublisher: (instanceId) => memoryProvider.isCurrentPublisher(instanceId),
     ownerUserId: privateUserId,
     messageStore,
     threadStore,
@@ -3834,6 +3831,7 @@ async function initializeApi(
     app.log.info('[api] F167: hold quota store using SQLite :memory: (MEMORY_STORE=1 degraded)');
   }
 
+  const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   const callbackOpts = {
     ordinaryTaskHandoffs,
     taskRecovery: taskRecoveryReadModel,
@@ -3892,6 +3890,7 @@ async function initializeApi(
     proposalStore,
     handoffProposalStore,
     profileProposalProvider: memoryProvider,
+    waitForMemory,
 
     namedCatContentHolder,
     memoryCueProvider: memoryProvider,
@@ -4827,6 +4826,7 @@ async function initializeApi(
   };
   const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
+    pendingRestartResume: (pluginId) => pluginRuntime.lifecycle.pendingRestartResume(pluginId),
     async run(progress) {
       try {
         const prepared = await prepareHostInitialPlugins({
@@ -5015,7 +5015,11 @@ async function initializeApi(
     mediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
   });
   const { pluginWebhookForwardingRoutes } = await import('./routes/plugin/plugin-webhook-forwarding-routes.js');
-  await app.register(pluginWebhookForwardingRoutes, { webhooks: pluginRuntime.supervisor });
+  await app.register(pluginWebhookForwardingRoutes, {
+    webhooks: pluginRuntime.supervisor,
+    waitForPlugin: initialPluginSetup.waitForPlugin,
+    isPluginPending: initialPluginSetup.isPluginPending,
+  });
 
   // F246: Approval Hub — unified operator approval center.
   const approvalProducerRegistry = new ApprovalProducerRegistry({
@@ -5676,6 +5680,7 @@ async function initializeApi(
   });
   await app.register(tasteProposalPluginRoutes, {
     provider: memoryProvider,
+    waitForMemory,
     registry,
     notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
   });
@@ -5965,10 +5970,12 @@ async function initializeApi(
     memoryBootstrapService: expeditionBootstrapService,
     socketManager: socketManager ?? undefined,
   });
+  // A cold install can span several status reads. Each wait stays below the 30s GET budget.
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
     bootstrapService: expeditionBootstrapService,
     isMemoryReady,
+    waitForMemory,
     socketManager: socketManager!,
     getFingerprint,
   });
@@ -6525,6 +6532,8 @@ async function initializeApi(
     ownerUserId: privateUserId,
     readLibrary,
     memoryStatus: () => memoryProvider.state(),
+    initialMemoryPending: () => initialPluginSetup.isPluginPending(MEMORY_PLUGIN_ID),
+    waitForMemory,
     searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
     recallProvider: memoryProvider,
     recallSources: { threadStore },
@@ -6795,6 +6804,19 @@ async function initializeApi(
             '[api] Preserved prior running TurnExecutions because external process liveness was unknown',
           );
         }
+        // A restored member can be routable before its declared adapter finishes restarting.
+        const adapterStarts = new Map<string, Promise<void>>();
+        queueProcessor.holdRestoredTargets(
+          startupRecovery.queueResumeScopes,
+          (catId) => {
+            const ref = parsePluginAgentRef(registeredSessionServices.get(catId)?.implementationKey);
+            if (!ref || sessionImplementations.has(ref) || !initialPluginSetup.isPluginPending(ref.pluginId)) return;
+            const pending = adapterStarts.get(ref.pluginId) ?? initialPluginSetup.waitForPlugin(ref.pluginId);
+            adapterStarts.set(ref.pluginId, pending);
+            return pending;
+          },
+          initialPluginController.signal,
+        );
         // History-only Append outcomes must recover even when no Queue row remains.
         for (const threadId of await messageStore.listUnresolvedAppendThreadIds()) {
           void queueProcessor.reconcileAppendDeliveries(threadId);

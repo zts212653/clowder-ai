@@ -514,6 +514,19 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
+it('binds to the current chat root when the engine loads before the host mounts', async () => {
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (_, win) => {
+    const mount = win.document.createElement('div');
+    mount.id = 'app';
+    win.document.getElementById('app')?.replaceWith(mount);
+  });
+  try {
+    expect(w.document.getElementById('app').childElementCount).toBeGreaterThan(0);
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each(['sys:1', 'pkg:test-overlay'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
   const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
     const get = fixture.get;
@@ -3425,6 +3438,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens a resolved Office work in the workspace preview on the first activation', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval('CS.lb=null');
+      action.mockResolvedValueOnce({
+        kind: 'workspace-office',
+        worktreeId: 'w1',
+        path: 'report.docx',
+        allowOpen: () => true,
+      });
+      await w.eval("A.workOpen({id:'report'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'w1', p: 'report.docx' }, undefined);
+      expect(w.eval('CS.lb')).toBeNull();
+      expect(w.eval("rtTab('panel',rtCur('panel')).preview")).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('opens a resolved Office work only while the authorized request still owns the preview', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      const preview = { kind: 'workspace-office', worktreeId: 'w1', path: 'report.docx' };
+      action.mockResolvedValueOnce({ ...preview, allowOpen: () => false });
+      w.eval("CS.lb={kind:'denied'}");
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(w.eval('CS.lb.kind')).toBe('denied');
+      expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), undefined);
+      const allowOpen = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+      action.mockResolvedValueOnce({ ...preview, allowOpen });
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(allowOpen).toHaveBeenCalledTimes(2);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('dispatches the copied discovered-service row and story annotation input with r141 coordinates', async () => {
     const preview = {
       gateway: { load: '', port: 4111 },
@@ -3952,6 +4002,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(document.querySelector('.app > .app-topbar')).toBeNull();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
       expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelectorAll('#main [data-act="wsReopen"]:not(.rt-handle)')).toHaveLength(0);
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
       expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
 
@@ -5637,6 +5688,13 @@ describe('unmodified runtime and project chat bindings', () => {
       id: 'pdl-insert',
       inserts: [
         { id: 'beside-send', anchor: 'bar.send', at: 'before', node: button },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: 'action-' + i, anchor: 'bar.send', at: 'after', node: button })),
+        {
+          id: 'dependent',
+          anchor: 'missing',
+          fallback: { anchor: 'plugin:dev.pdl-insert/beside-send', at: 'before' },
+          node: button,
+        },
         { id: 'nowhere', anchor: 'no.such.leaf', at: 'after', node: button },
       ],
     };
@@ -5655,10 +5713,52 @@ describe('unmodified runtime and project chat bindings', () => {
           "(function () { var e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0], i = e.list.indexOf(e.node); return e.list[i - 1].ins; })()",
         ),
       ).toBe('plugin:dev.pdl-insert/beside-send');
+      // Independent actions can reuse the same theme traversal. A later action can still target an inserted node.
+      expect(
+        w.eval(`(() => {
+          const index = pdlTreeIndex;
+          let scans = 0;
+          pdlTreeIndex = (...args) => { if (!args.length) scans++; return index(...args); };
+          try { pdlInsertsApply(); } finally { pdlTreeIndex = index; }
+          return scans;
+        })()`),
+      ).toBeLessThanOrEqual(3);
+      expect(
+        w.eval(`(() => {
+          const e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0];
+          return e.list[e.list.indexOf(e.node) - 2].ins;
+        })()`),
+      ).toBe('plugin:dev.pdl-insert/dependent');
       expect(w.eval('JSON.stringify(PDL_INSERT_SKIPS["dev.pdl-insert"])')).toBe(
         JSON.stringify([{ id: 'nowhere', anchor: 'no.such.leaf', reason: 'missing' }]),
       );
       expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('skips unrelated plugin anchor names while preserving literals, registry ids and with conditions', async () => {
+    const { dom, w } = await boot();
+    try {
+      expect(
+        w.eval(`(() => {
+          const tree = pdlTreeIndex({ kids: [
+            { key: 'target', kids: [{ act: 'child' }] }, { id: 'target' }, { act: 'target' },
+            { key: '@value', act: '$action' }
+          ] });
+          tree[0].rid = 'target';
+          const names = pdlEName;
+          let misses = 0;
+          pdlEName = e => { misses++; return names(e); };
+          try { pdlAnchorFind(pdlTreeIndex(), { anchor: 'no.such.leaf' }); } finally { pdlEName = names; }
+          return [
+            pdlAnchorFind(tree, { anchor: 'target' }).length,
+            pdlAnchorFind(tree, { anchor: 'target', with: [{ anchors: ['child'], direction: 'down' }] }).length,
+            pdlAnchorFind(tree, { anchor: '@value' }).length, pdlAnchorFind(tree, { anchor: '$action' }).length,
+            misses
+          ];
+        })()`),
+      ).toEqual([4, 1, 0, 0, 0]);
     } finally {
       dom.window.close();
     }
@@ -9243,6 +9343,16 @@ it.each([
     expect(model().value).toBe('Alternate · other-provider');
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'committing typed input keeps the route').toBe(route);
+    if (adapterReady) {
+      // A committed model opens a new plugin catalog. Wait for its choices before opening the menu.
+      await w.__settled();
+      const catalogs = vi
+        .mocked(apiFetch)
+        .mock.calls.flatMap(([path, init]) =>
+          path === '/api/agent-providers/models' ? [JSON.parse(String(init?.body))] : [],
+        );
+      expect(catalogs).toContainEqual(expect.objectContaining({ ref: adapter, model: route }));
+    }
     model().value = '';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'typing can clear the previous choice').toBe('');
@@ -9523,6 +9633,9 @@ it('uses the first-show launch readiness boolean to enable or disable its button
     const content = w.document.createElement('template') as HTMLTemplateElement;
     for (const startDisabled of [false, true]) {
       content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { startDisabled: ${startDisabled} })`);
+      const heading = content.content.querySelector('h1[data-title]');
+      expect(heading?.getAttribute('aria-label')).toBe('一起做出第一个 HTML 作品');
+      expect(heading?.querySelector('.help-q')?.getAttribute('aria-label')).toBeTruthy();
       const launch = content.content.querySelector<HTMLButtonElement>('[data-act="qsStartCollab"]');
       expect(launch?.disabled).toBe(startDisabled);
     }
@@ -9645,6 +9758,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(false);
     expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
+    expect(account().disabled).toBe(false);
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
@@ -9699,6 +9813,8 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(model().value).toBe('my/custom-model');
     expect(account().value).toBe('saved');
     expect(w.document.querySelector('button[data-for="native-architect-account"]').disabled).toBe(true);
+    expect(account().disabled).toBe(true);
+    expect(w.eval('val("native-architect-account")')).toBe('saved');
 
     w.eval('A.comboPick({for:"native-architect-model",v:""})');
     await w.__settled();
@@ -9830,14 +9946,16 @@ it('creates only pending selected native partners and retains adjusted preferenc
     await w.eval('A.nativeCreate()');
     expect(w.document.body.textContent).toContain('native owner rejected');
     expect(w.eval('VM.nativeSetup().failedPartner')).toEqual({ name: 'second', client: 'second' });
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second']);
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third']);
+    expect(w.eval('VM.nativeSetup().items.map(row => row.existingId)')).toEqual(['first', undefined, 'third']);
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
     reject = false;
     await w.eval('A.nativeCreate()');
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'second', 'third']);
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third', 'second']);
     expect(preparations).toEqual(['first', 'second', 'third']);
-    expect(creates[2]).toEqual(creates[1]);
-    expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
-    expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');
+    expect(creates[3]).toEqual(creates[1]);
+    expect(JSON.parse(creates[3].value).form.defaultModel).toBe('chosen-model');
+    expect(JSON.parse(creates[3].value).form.cliEffort).toBe('high');
     expect(w.eval('S.popOn.nativeSetup')).toBe(false);
   } finally {
     dom.window.close();
@@ -10928,6 +11046,8 @@ describe('Agent Access detection readiness', () => {
         second,
       ]);
       expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      const summary = w.document.querySelector('[data-note="native-probe"] .toolbar .val');
+      expect(summary?.textContent).toContain('3');
       expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
@@ -11185,6 +11305,10 @@ describe('Agent Access detection readiness', () => {
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       const probe = w.document.querySelector('[data-note="native-probe"]');
+      const clients = probe?.querySelectorAll('ul[data-note="native-probe-status"] > li[data-note="native-client"]');
+      expect(clients).toHaveLength(2);
+      expect(clients?.[0]?.textContent).toContain('Local Agent');
+      expect(clients?.[1]?.textContent).toContain('Unknown');
       expect(probe?.textContent).toContain('sample-cli');
       expect(probe?.textContent).toContain('PATH');
       expect(probe?.textContent).toContain('探测失败');
@@ -13154,6 +13278,18 @@ describe('declared plugin ACP runtime picker', () => {
       await w.__settled();
       expect(w.eval('VM.memberNew().form.fromPlugin')).toBe('plugin:acme/agent');
       const handleInput = w.document.querySelector('#mc-aliases-in') as HTMLInputElement;
+      (w.document.querySelector('[data-act="fieldAddToggle"][data-field="mc-aliases-in"]') as HTMLButtonElement).click();
+      handleInput.value = 'first-alias';
+      handleInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+      w.eval('render(true)');
+      await w.__settled();
+      expect(handleInput.value).toBe('first-alias');
+      expect(w.document.activeElement).toBe(handleInput);
+      const enter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      handleInput.dispatchEvent(enter);
+      await w.__settled();
+      expect(enter.defaultPrevented).toBe(true);
+      expect(w.eval('VM.memberNew().form.d.aliases')).toContain('@first-alias');
       handleInput.value = 'declared-agent';
       const addHandle = w.document.querySelector('[data-for="mc-aliases"] [data-act="fieldGo"]') as HTMLButtonElement;
       addHandle.click();
@@ -13868,6 +14004,42 @@ describe('first-run detection and local session import feedback', () => {
     }
   });
 
+  it('accepts asynchronous import defaults on Escape but still protects a typed name', async () => {
+    const { dom, w, ui } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      const pressEscape = () => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.eval('A.importOpen()');
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      pressEscape();
+      expect(ui.modal).toBeNull();
+      const loading = w.eval('A.importOpen()');
+      const title = w.document.getElementById('im-title') as HTMLInputElement;
+      title.value = 'Keep this name';
+      title.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await loading;
+      pressEscape();
+      expect(ui.modal).not.toBeNull();
+      expect(w.document.querySelector('[data-pop="confirm"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('keeps the session-id verifier available when a member has zero recent sessions', async () => {
     const verified: string[] = [];
     const { dom, w } = await boot(
@@ -13920,6 +14092,118 @@ describe('first-run detection and local session import feedback', () => {
       await w.__settled();
       expect(verified).toEqual(['abc']);
       expect(w.document.body.textContent).toContain('Verified by id');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows native import requirements on recent and verified sessions without creating a thread', async () => {
+    const issue = '请改选使用托管 API Key 且已关闭 MCP 的成员';
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'anthropic', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }], importIssue: issue };
+          if (path === '/api/local-sessions/codex/check')
+            return { session: { sessionId: 'check', importIssue: issue } };
+          if (path === '/api/local-sessions/other') return { sessions: [{ sessionId: 'allowed' }] };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      expect(w.document.body.textContent).toContain(issue);
+      w.eval("CS.modal.sel='recent'");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      await w.eval("A.cafeImVerify({v:'check'})");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      w.eval("CS.modal.sel='allowed'");
+      expect(w.document.body.textContent).not.toContain(issue);
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('imports only the latest verified session for the selected member after an unavailable project', async () => {
+    const denied = Promise.withResolvers<unknown>();
+    const previousId = Promise.withResolvers<unknown>();
+    const previousMember = Promise.withResolvers<unknown>();
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'openai', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }] };
+          if (path === '/api/local-sessions/other') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/denied') return denied.promise;
+          if (path === '/api/local-sessions/codex/slow') return previousId.promise;
+          if (path === '/api/local-sessions/codex/switch') return previousMember.promise;
+          if (path === '/api/local-sessions/other/new') return { session: { sessionId: 'new', projectPath: '/work' } };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      w.eval("CS.modal.sel='recent'");
+      const disabled = () => w.eval('VM.chatModal().submission.disabled');
+      expect(disabled()).toBe(false);
+      const check = w.eval("A.cafeImVerify({v:'denied'})");
+      expect(disabled()).toBe(true);
+      denied.reject(new Error('Project not authorized'));
+      await check;
+      expect(w.document.body.textContent).toContain('Project not authorized');
+      expect(disabled()).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      const slow = w.eval("A.cafeImVerify({v:'slow'})");
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement;
+      filter.value = 'switch';
+      filter.dispatchEvent(new w.Event('input', { bubbles: true }));
+      previousId.resolve({ session: { sessionId: 'slow' } });
+      await slow;
+      expect(disabled()).toBe(true);
+      const switching = w.eval("A.cafeImVerify({v:'switch'})");
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      await w.eval("A.cafeImVerify({v:'new'})");
+      previousMember.reject(new Error('Old member'));
+      await switching;
+      expect(disabled()).toBe(false);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported.map((value) => JSON.parse(value))).toEqual([
+        { catId: 'other', sessionId: 'new', projectPath: '/work' },
+      ]);
     } finally {
       dom.window.close();
     }

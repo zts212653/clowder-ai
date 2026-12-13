@@ -2,6 +2,7 @@
   "quickStart": {
     "showcase": {
       "threadTitle": "猫猫小队的首秀",
+      "welcome": "欢迎群聊",
       "title": "一起做出第一个 HTML 作品",
       "subtitle": "选一个任务或改写提示词。猫猫会在本会话接力，作品就绪后在右侧工作台预览。",
       "joined": "已加入本会话",

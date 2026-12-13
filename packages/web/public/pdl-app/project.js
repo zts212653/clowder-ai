@@ -2035,6 +2035,10 @@ function bindProject() {
     });
     return chatAction('workOpen', d).then(function (result) {
       if (result === false) return result;
+      if (result?.kind === 'workspace-office') {
+        if (!result.allowOpen()) return false;
+        return A.wsFile({ p: result.path, w: result.worktreeId, preview: true, allowOpen: result.allowOpen });
+      }
       // The owner may resolve a fixed chat reference that is absent from the current catalogue.
       const opened = result && result.kind === 'widget' ? result : widget;
       if (!opened) return result;

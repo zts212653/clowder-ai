@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import {
   ContentOwnerConflictError,
   ContentOwnerNotFoundError,
@@ -105,7 +106,11 @@ export class WorkspaceEditorService {
         if (!(conflict instanceof OfficeProviderBindingConflictError)) throw conflict;
       }
     }
-    const session = await this.options.sessions.issue({ contentRef, principal: input.principal });
+    const session = await this.options.sessions.issue({
+      contentRef,
+      principal: input.principal,
+      workspaceFileName: posix.basename(input.path),
+    });
     return {
       contentRef,
       sessionRef: session.sessionRef,

@@ -51,13 +51,13 @@ async function routeFixture(t, { ref, admission, runtime }) {
     agentAdaptersV2: access ?? runtime,
     projectRoot: () => root,
   });
-  const models = (options = {}) =>
+  const models = (params = {}) =>
     app.inject({
       method: 'POST',
       url: '/api/agent-providers/models',
       headers,
       remoteAddress: '127.0.0.1',
-      payload: { ref, ...options },
+      payload: { ref, ...params },
     });
   return { instance, inventory, registry, app, models, root };
 }
@@ -215,6 +215,7 @@ test('options with one configured model upgrades to catalog and preserves option
   const options = {
     models: [{ value: 'configured-model', label: 'Configured' }],
     configuredModel: 'configured-model',
+    configuredEffort: 'xhigh',
     defaultServiceTier: 'fast',
     defaultServiceTierLabel: '极速',
     serviceTiers: ['standard', 'fast'],
@@ -233,6 +234,7 @@ test('options with one configured model upgrades to catalog and preserves option
       if (catalogOutcome === 'large-options') return options;
       return {
         status: 'live',
+        ...(catalogOutcome === 'own-effort' && { defaultEffort: 'high', defaultEffortLabel: 'High' }),
         models: [
           { value: 'model-a', label: 'A' },
           { value: 'model-b', label: 'B' },
@@ -274,7 +276,15 @@ test('options with one configured model upgrades to catalog and preserves option
   assert.deepEqual(upgraded.json().serviceTiers, ['standard', 'fast']);
   assert.deepEqual(upgraded.json().effortOptions, [{ value: 'high', label: 'High' }]);
   assert.equal(upgraded.json().defaultModel, 'configured-model');
+  assert.equal(upgraded.json().defaultEffort, 'xhigh');
+  assert.equal(upgraded.json().defaultEffortLabel, 'xhigh');
+  assert.equal(upgraded.json().defaultEffortSource, 'tool_config');
   assert.equal(catalogCalls, 1);
+  catalogOutcome = 'own-effort';
+  const reported = (await f.models()).json();
+  assert.equal(reported.defaultEffort, 'high');
+  assert.equal(reported.defaultEffortLabel, 'High');
+  assert.equal(reported.defaultEffortSource, undefined);
 
   catalogOutcome = 'throw';
   const thrown = await f.models();
@@ -282,6 +292,9 @@ test('options with one configured model upgrades to catalog and preserves option
   assert.deepEqual(thrown.json().models, [{ value: 'configured-model', label: 'Configured' }]);
   assert.equal(thrown.json().status, 'live');
   assert.equal(thrown.json().defaultServiceTier, 'fast');
+  assert.equal((await f.models({ model: 'configured-model' })).json().defaultEffort, 'xhigh');
+  assert.equal((await f.models({ model: 'other-model' })).json().defaultEffort, undefined);
+  assert.equal((await f.models({ accountRef: 'managed' })).json().defaultEffort, undefined);
 
   catalogOutcome = 'unavailable';
   const unavailable = await f.models();

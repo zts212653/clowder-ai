@@ -24,6 +24,7 @@ import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
 import { useExecutionBindings } from './useExecutionBindings';
 import { useRecallBindings } from './useRecallBindings';
+import { useWorkspaceHtmlPreview } from './useWorkspaceHtmlPreview';
 
 interface WorkspacePatch {
   changedFiles: { path: string; status: string }[];
@@ -410,6 +411,11 @@ export function useWorkbenchBindings(
     );
     return () => abort.abort();
   }, [needed.git, workspace.worktreeId, patchTarget, generation]);
+  const htmlTarget =
+    needed.file && opened && !opened.file.binary && !opened.file.truncated && /\.html?$/i.test(opened.file.path)
+      ? { worktreeId: opened.worktreeId, path: opened.file.path }
+      : null;
+  const htmlPreview = useWorkspaceHtmlPreview(htmlTarget, opened?.file.content ?? null);
   const fileScope = JSON.stringify([opened?.worktreeId, opened?.file.path]);
   useEffect(() => {
     const file = opened?.file,
@@ -454,6 +460,7 @@ export function useWorkbenchBindings(
         !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path)) return false;
       return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
         selectedRoot: project,
+        probe: true,
         path: args.path,
       }).then(
         (result) => (result.kind === 'file' ? result : false),
@@ -803,6 +810,7 @@ export function useWorkbenchBindings(
       projectPicker: picker.current,
       opened,
       openFailed,
+      htmlPreview,
       fileInfo,
       fileEdits: fileEdits.current,
       editing: {
@@ -833,6 +841,7 @@ export function useWorkbenchBindings(
       picker.current,
       opened,
       openFailed,
+      htmlPreview,
       fileInfo,
       fileEdits.current,
       editing.editMode,

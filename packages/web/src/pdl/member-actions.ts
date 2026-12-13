@@ -21,6 +21,7 @@ import {
 import type { TemplateCard } from '@/components/first-run-quest/TemplateStep';
 import type { AccountsResponse } from '@/components/hub-accounts.types';
 import { serializeCommandArgs } from '@/components/hub-cat-editor.acp';
+import { usesAgyAcp } from '@/components/hub-cat-editor.agy';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
   agyAdapterRef,
@@ -38,7 +39,7 @@ import {
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
 import { readAgentAccessDetection } from '@/components/settings/members/agent-access-discovery';
-import { DSH_SETUP_TIMEOUT_MS } from '@/components/settings/members/dsh-setup-client';
+import { dshSetupRequest, type PreparedDshConnection } from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -222,7 +223,7 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     accounts: accounts.providers,
     l0,
     templates: templates.templates,
-    blank: initialState(),
+    blank: { ...initialState(), agyTrustedWorkspaces: accounts.projectPath },
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
@@ -266,24 +267,18 @@ export async function saveMemberStrategy(catId: string, form: StrategyFormState)
 }
 
 export async function runMemberProviderSetup(op: string, body: string) {
-  const response = await apiFetch(
-    `/api/cats/dsh-setup/${op}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
-    op === 'inspect' || op === 'prepare' ? { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS } : undefined,
-  );
-  const receipt = await response.json();
-  if (!response.ok) throw Object.assign(new Error(receipt.error), { profiles: receipt.profiles });
-  return op === 'prepare'
-    ? {
-        ...receipt,
-        launch: {
-          acpCommand: receipt.command,
-          acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
-          defaultModel: '',
-          cliEffort: '',
-        },
-      }
-    : receipt;
+  if (op === 'inspect' || op === 'test') return dshSetupRequest(op, body);
+  if (op !== 'prepare') throw new Error('dsh_setup_unavailable');
+  const receipt = await dshSetupRequest<PreparedDshConnection>(op, body);
+  return {
+    ...receipt,
+    launch: {
+      acpCommand: receipt.command,
+      acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
+      defaultModel: '',
+      cliEffort: '',
+    },
+  };
 }
 
 /**
@@ -353,7 +348,7 @@ export async function readQuickStartRoleModels(body: string) {
   return (
     await resolveQuickStartRoleModels({
       ...input,
-      slot: { ...result.selection.slot, selected: true },
+      slot: { ...result.selection.slot, selected: input.slot.selected || input.slot.initialModelIndex !== undefined },
       model: result.initialModel,
     })
   ).selection;
@@ -409,18 +404,19 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
   const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
   let initialModel: string | undefined;
-  if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+  const recommendation = initialModelIndex ?? (!sameRuntime && requiresModel ? 0 : undefined);
+  if (recommendation !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
     const reportedModel = managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel;
     if (requiresModel) {
       initialModel =
-        initialModelIndex === 0 && reportedModel && modelValues.includes(reportedModel)
+        recommendation === 0 && reportedModel && modelValues.includes(reportedModel)
           ? reportedModel
-          : modelValues[initialModelIndex % modelValues.length];
-    } else if (initialModelIndex > 0 && modelValues.length > 1) {
+          : modelValues[recommendation % modelValues.length];
+    } else if (recommendation > 0 && modelValues.length > 1) {
       const defaultModel = reportedModel || modelValues[0];
       const alternatives = modelValues.filter((value) => value !== defaultModel);
       if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
-      initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
+      initialModel = alternatives[(recommendation - 1) % alternatives.length];
     }
   }
   const modelId = form.defaultModel || catalog?.defaultModel || runtime.configuredModel;
@@ -468,6 +464,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),
       ],
+      defaultModel: catalog?.defaultModel || (!managed ? runtime.configuredModel : undefined),
       defaultModelLabel: catalog?.defaultModelLabel || (!managed ? runtime.configuredModel : undefined),
       defaultModelStatus:
         catalog?.defaultModelStatus ??
@@ -488,9 +485,19 @@ export function prepareNativePartner(partner: NativePartner) {
   return prepareNativeMember(partner.form, undefined, partner.runtime);
 }
 
-async function readMemberAdapter(ref?: string | null) {
+const pendingTeamDirectories = new Map<string, Promise<AgentClientDirectory>>();
+
+async function readMemberAdapter(ref?: string | null, journeyId?: string) {
   if (!ref) return undefined;
-  const { libraries } = await request<AgentClientDirectory>('/api/agent-providers');
+  let directory = journeyId ? pendingTeamDirectories.get(journeyId) : undefined;
+  if (!directory) {
+    directory = request<AgentClientDirectory>('/api/agent-providers');
+    if (journeyId) {
+      directory = directory.finally(() => pendingTeamDirectories.delete(journeyId));
+      pendingTeamDirectories.set(journeyId, directory);
+    }
+  }
+  const { libraries } = await directory;
   return libraries.flatMap((library) => library.clients).find((client) => client.ref === ref && client.available);
 }
 
@@ -499,7 +506,7 @@ export async function createNativeMember(
   journeyId: string,
 ) {
   const form = partner.form;
-  const adapter = await readMemberAdapter(form.acpAgentProvider);
+  const adapter = await readMemberAdapter(form.acpAgentProvider, journeyId);
   const payload = buildNativeCreationPayload(form, { adapter });
   if (partner.serviceTier) payload.cli = { ...(payload.cli as object | undefined), serviceTier: partner.serviceTier };
   const receipt = await request<{ cat: CatData }>(
@@ -584,10 +591,20 @@ export async function saveMember(
     form.carrier === 'acp' ? form.acpAgentProvider : null,
   ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
+  const personalAgy = form.acpAgentProvider === agyAdapterRef && usesAgyAcp(form);
+  if (personalAgy && !account && (!baseline || (baseline.accountRef && baseline.agyProfile?.carrier === 'acp')))
+    throw new Error('此 AGY 隔离配置需要个人 OAuth，请重新选择账号后保存。');
   const context = { accountAuthType: account?.authType ?? null, adapter };
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };
+  // An isolated profile needs the selected account's model ID even when following its default.
+  if (!baseline && personalAgy && account && !value.defaultModel) {
+    const catalog = await readMemberRuntimeModels(
+      JSON.stringify({ ref: agyAdapterRef, accountRef: account.id, refresh: false }),
+    );
+    value.defaultModel = catalog.defaultModel ?? '';
+  }
   const prefix = `member-draft:v1:${API_URL}:${apiSessionIdentity.getSnapshot().ownerUserId}:${accounts.projectPath}:`;
   const sourceKey = baseline?.id ?? 'new';
   let key = prefix + sourceKey;

@@ -25,6 +25,8 @@ export interface MemoryPageReadOptions {
   recallProvider?: Pick<MemoryPluginHost, 'attempt'>;
   /** Never guessed: routes report a retryable 503 only while a live plugin is activating. */
   memoryStatus?: () => MemoryProviderState;
+  initialMemoryPending?: () => boolean;
+  waitForMemory?: () => Promise<void>;
   recallSources?: { threadStore: Parameters<typeof readMemoryRecallStats>[1] };
   readRecallStats?: RecallStatsReader;
   searchSources?: MemorySearchSources;
@@ -42,6 +44,14 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     if (!user) return reply.code(401).send({ error: 'Session required' });
     if (user !== opts.ownerUserId) return reply.code(403).send({ error: 'Owner required' });
   });
+  const waitForMemory = async (request: FastifyRequest, reply: FastifyReply) => {
+    await opts.waitForMemory?.();
+    try {
+      request.assertSessionCurrent?.();
+    } catch {
+      return reply.code(401).send({ error: 'Session required' });
+    }
+  };
   const ownerScope = (request: FastifyRequest, reply: FastifyReply) => ({
     userId: opts.ownerUserId,
     catId: 'user',
@@ -58,15 +68,24 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
     ...opts.searchSources,
   });
 
-  app.get('/api/memory/status', (_request, reply) => {
+  app.get<{ Querystring: { wait?: string } }>('/api/memory/status', async (request, reply) => {
+    if (request.query.wait === 'initial') {
+      await waitForMemory(request, reply);
+      if (reply.sent) return;
+    }
     const state = opts.memoryStatus?.() ?? 'unavailable';
     reply.header('Cache-Control', 'no-store');
+    // Before admission the provider has no binding. An outstanding install or
+    // restart distinguishes that window from a disabled, missing or failed plugin.
+    if (request.query.wait === 'initial' && state === 'unavailable' && opts.initialMemoryPending?.()) {
+      return { state: 'starting', retryable: true };
+    }
     return { state, retryable: state === 'starting' };
   });
 
   const cursors = recallPageCursors();
   const recallProvider = opts.recallProvider;
-  app.get('/api/memory/recall', async (request, reply) => {
+  app.get('/api/memory/recall', { preHandler: waitForMemory }, async (request, reply) => {
     const parsed = recallPageQuery.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid recall query' });
     const cursor = cursors.decode(opts.ownerUserId, parsed.data);
@@ -119,6 +138,7 @@ export const memoryPageReadRoutes: FastifyPluginAsync<MemoryPageReadOptions> = a
 
   app.get(
     '/api/memory/catalog',
+    { preHandler: waitForMemory },
     (request, reply) =>
       opts.readLibrary?.({ operation: 'library.page_overview', input: {} }, request, reply) ?? unavailableReply(reply),
   );

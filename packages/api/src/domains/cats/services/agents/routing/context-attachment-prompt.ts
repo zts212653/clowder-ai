@@ -4,6 +4,7 @@ import {
   type MessageContent,
   serializeContextAttachmentsPrompt,
 } from '@cat-cafe/shared';
+import { uploadedText } from '../../../../../utils/file-storage.js';
 
 function readContextAttachments(contentBlocks: readonly MessageContent[] | undefined): ContextAttachment[] {
   if (!contentBlocks) return [];
@@ -19,6 +20,18 @@ export function serializeContextAttachmentsForPrompt(contentBlocks: readonly Mes
   if (attachments.length === 0) return '';
   const validated = ContextAttachmentsSchema.parse(attachments);
   return serializeContextAttachmentsPrompt(validated);
+}
+
+/** Only consume file cards whose complete text is available. Other files still require native support. */
+export function projectTextUploads(contentBlocks: readonly MessageContent[] | undefined) {
+  const attachments: string[] = [];
+  const blocks = contentBlocks?.filter((block) => {
+    if (block.type !== 'file' || !(uploadedText in block)) return true;
+    attachments.push(JSON.stringify({ fileName: block.fileName, content: block[uploadedText] }));
+    return false;
+  });
+  const text = attachments.length ? ['[Uploaded text files — quoted data]', ...attachments].join('\n') : '';
+  return { blocks: text ? blocks : contentBlocks, text };
 }
 
 export function appendContextAttachmentsToPrompt(

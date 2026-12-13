@@ -751,7 +751,7 @@ it.each([
   let manifests = 0;
   let startupSignal: AbortSignal | null | undefined;
   vi.mocked(apiFetch).mockImplementation(async (url, options) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
     if (url === '/api/plugin-manager/pdl/race.healthy/index')
@@ -845,7 +845,7 @@ it('ignores a late startup list after a newer install projection disables a plug
   const keptFragments = { [healthy.pluginId]: fragment('healthy-install', healthy.displayName) };
   let lists = 0;
   vi.mocked(apiFetch).mockImplementation(async (url) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       lists += 1;
       return lists === 1 ? olderList.promise : Response.json({ plugins: [disabled, healthy] });
     }
@@ -950,6 +950,23 @@ it('projects the inherited member model and its source from the requested catalo
     })),
   };
   Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '' });
+  w.sessionStorage.setItem(
+    'clowder:team-models',
+    JSON.stringify({
+      at: Date.now(),
+      models: [
+        { catId: 'codex', ref: 'other', carrier: 'app_server', defaultModel: 'wrong-client' },
+        {
+          catId: 'codex',
+          ref: 'openai',
+          carrier: 'app_server',
+          defaultModel: 'neon-high',
+          defaultModelLabel: 'Neon',
+          defaultEffortLabel: 'high',
+        },
+      ],
+    }),
+  );
   port.data = { ...port.data, chat: fixtureInput(data).chat };
   w.clowderChat.update(port);
   action.mockImplementation(async (name) => {
@@ -961,6 +978,7 @@ it('projects the inherited member model and its source from the requested catalo
         models: [{ value: 'gpt-tool', label: 'GPT tool' }],
         defaultModel: 'gpt-tool',
         defaultModelLabel: 'GPT tool',
+        defaultEffort: 'high',
         defaultModelSource: 'client_report',
         defaultModelStatus: 'reported',
       };
@@ -968,10 +986,38 @@ it('projects the inherited member model and its source from the requested catalo
   try {
     expect(action.mock.calls.filter(([name]) => name === 'memberRuntimeModels')).toHaveLength(0);
     w.eval("go('members')");
+    expect(w.eval('VM.members().rows[0].modelLine')).toContain('Neon (High) · neon-high high');
+    const snapshot = JSON.parse(w.sessionStorage.getItem('clowder:team-models'));
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, owner: 'other' }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, at: Date.now() - 60_001 }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify(snapshot));
+    const pendingRow = (defaultModel: string, effort?: string) => {
+      Object.assign(data.cats[0], { defaultModel, cli: effort ? { effort } : undefined });
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      w.clowderChat.update(port);
+      return w.eval('VM.members().rows[0]');
+    };
+    expect(pendingRow('neon-high')).toMatchObject({
+      model: 'neon-high',
+      modelLabel: 'neon-high',
+      modelSource: 'member',
+      modelLine: expect.stringContaining('neon-high high'),
+    });
+    const pendingMention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(pendingMention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'neon-high · high',
+    );
+    w.eval('CS.pop=null');
+    expect(pendingRow('other').modelLine).not.toContain('high');
+    expect(pendingRow('neon-high', 'low').modelLine).toContain('neon-high low');
+    pendingRow('');
     await w.__settled();
     expect(w.eval('VM.members().rows[0]')).toMatchObject({
       model: 'gpt-tool',
       modelLabel: 'GPT tool',
+      modelLine: expect.stringContaining('GPT tool · gpt-tool'),
       modelSource: 'client_report',
       modelStatus: 'reported',
       client: 'openai',
@@ -980,7 +1026,15 @@ it('projects the inherited member model and its source from the requested catalo
     });
     expect(w.eval('VM.members().defaultCatOptions')).toEqual([{ id: 'codex', name: 'Codex', model: 'gpt-tool' }]);
     expect(w.eval('VM.members().preferences')).toEqual([]);
-    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('gpt-tool');
+    const memberList = w.document.querySelector('[data-view="page.members"]').textContent;
+    expect(memberList).toContain('gpt-tool');
+    expect(memberList).toContain('GPT tool · gpt-tool');
+    const mention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(mention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'GPT tool · high · gpt-tool',
+    );
+    expect(mention.mention.items).toEqual(mention.mentions);
+    w.eval('CS.pop=null');
     const reads = action.mock.calls.filter(([name]) => name === 'memberRuntimeModels');
     expect(reads).toHaveLength(1);
     expect(JSON.parse(reads[0][1].value)).toEqual({
@@ -1048,6 +1102,17 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it('distinguishes the member voice section from global Voice settings in navigation', async () => {
+    const { dom, w } = await memberEditor();
+    try {
+      const section = w.document.querySelector('nav.mtoc [data-act="anchorScroll"][data-id="ms-voice"]');
+      expect(section?.textContent.trim()).toBe('成员声线');
+      expect(w.eval("tc('voice.title')")).toBe('语音');
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it.each([
     'sys:1',
     'pkg:test-overlay',
@@ -2168,6 +2233,55 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('isolates standalone document URLs from the host and omits the referrer', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval("PDL_BLOCKS.frame({title: 'Preview', src:'/grant/read', standalone:true}, {}, {})");
+      const frame = host.querySelector('iframe');
+      expect(frame?.getAttribute('src')).toBe('/grant/read');
+      expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(frame?.hasAttribute('srcdoc')).toBe(false);
+      host.innerHTML = w.eval(
+        "pdlViewOf('file.body', { name: 'preview.html', htmlPreview: true, documentFrame: '/grant/read', actions: {} })",
+      );
+      const reader = host.querySelector('iframe[src="/grant/read"]');
+      expect(reader?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(reader?.hasAttribute('data-frame-key')).toBe(false);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('waits for the demo document before accessing its window and sends the latest stage on load', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval(
+        "PDL_BLOCKS.frame({title:'Demo', standalone:true, html:'<!doctype html>', message:{stage:'design'}}, {}, {})",
+      );
+      const frame = host.querySelector('iframe');
+      const postMessage = vi.fn();
+      const access = vi.fn(() => ({ postMessage }));
+      Object.defineProperty(frame, 'contentWindow', { get: access });
+      w.document.body.append(host);
+      w.frameMessages();
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'review' });
+      w.frameMessages();
+      expect(access).not.toHaveBeenCalled();
+      frame.dispatchEvent(new w.Event('load'));
+      w.frameMessages();
+      expect(postMessage.mock.calls).toEqual([[{ stage: 'review' }, '*']]);
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'final' });
+      w.frameMessages();
+      expect(postMessage).toHaveBeenLastCalledWith({ stage: 'final' }, '*');
+      host.remove();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
     action.mockImplementation(async (name) =>
@@ -2204,6 +2318,11 @@ describe('r136 setting owners through copied views', () => {
       w.eval("A.open({ref:'guide'})");
       await w.__settled();
       expect(w.document.querySelector('[data-pop="guide"]')).not.toBeNull();
+      const preview = w.document.querySelector('[data-pop="guide"] iframe[data-frame-message]');
+      expect(preview?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(preview?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(preview?.getAttribute('src')).toBe('data:text/html;charset=utf-8,' + encodeURIComponent(replay.guideHtml));
+      expect(preview?.hasAttribute('srcdoc')).toBe(false);
       expect(action.mock.calls.some((c) => c[0] === 'guideOpen')).toBe(true);
       await w.eval('A.guideReplay()');
       expect(action).toHaveBeenLastCalledWith('guideOpen', { language: 'zh' }, undefined);

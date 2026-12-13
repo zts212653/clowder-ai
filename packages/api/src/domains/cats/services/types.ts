@@ -1052,6 +1052,7 @@ export type ClaudeCompactionHooksFactory = (identity: {
 
 export interface LocalSessionMetadata {
   sessionId: string;
+  importIssue?: string;
   clientId: import('@clowder-ai/agent-contract').AgentAdapterLocalSession['clientId'];
   firstPrompt: string;
   projectPath: string;
@@ -1062,6 +1063,7 @@ export interface LocalSessionMetadata {
 export interface LocalSessionList {
   sessions: import('@clowder-ai/agent-contract').AgentAdapterLocalSessionList['sessions'];
   limited: boolean;
+  importIssue?: string;
 }
 
 export interface LocalSessionReadInput {

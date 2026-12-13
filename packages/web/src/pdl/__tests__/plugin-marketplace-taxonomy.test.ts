@@ -112,7 +112,76 @@ async function boot(
 }
 
 describe('plugin marketplace', () => {
-  it('renders all seven Agent engines from fallback taxonomy rows', async () => {
+  it('opens a static entry while the activity source still awaits its plugin subtree', async () => {
+    const { dom, w } = await boot();
+    try {
+      w.eval(`
+        window.subtree = Promise.withResolvers();
+        ENGINE_PARTS.pluginLoad = () => subtree.promise;
+        S.plugins.probe = { installed: true, on: true };
+        pdlRegister({
+          inserts: ['static', 'dynamic'].map(id => ({
+            id, anchor: 'nav.cafe', at: 'inside',
+            node: {
+              title: id, icon: 'box', sources: { status: 'check' }, activity: '@status.activity',
+              open: { node: 'probe.page', anchor: 'shell', as: 'cover',
+                args: id === 'dynamic' ? { id: '$.status.id' } : { mode: 'read' } },
+            },
+          })),
+          views: { 'probe.page': {} },
+        }, 'probe', S.plugins.probe);
+      `);
+      expect(w.eval("pdlEntry('plugin:probe/static').plugin")).toBe('probe');
+      w.eval("A.open({ ref: 'plugin:probe/static' })");
+      expect(w.eval("navFrameAt('node:probe.page')")).toBeTruthy();
+      expect(w.eval("pdlOpenOf('plugin:probe/dynamic', null, true)")).toBeNull();
+      w.subtree.resolve({
+        requests: { check: { path: 'scan' } },
+        views: { 'probe.page': { blocks: [{ type: 'text', text: 'Ready panel' }] } },
+      });
+      await w.eval('PDL_PLUGIN_LOADED.probe');
+      expect(w.document.body.textContent).toContain('Ready panel');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('registers each lazy subtree immediately and paints the ready plugins with the pending index frame', async () => {
+    const { dom, w } = await boot();
+    try {
+      w.eval(`
+        window.paints = [];
+        beforeRender(() => window.paints.push(PDL_PLUGINS.filter(id => PDL_PLUGIN_FRAGS[id].loaded)));
+        window.later = Promise.withResolvers();
+        ENGINE_PARTS.pluginLoad = id => id === 'third' ? later.promise : Promise.resolve({
+          views: { [id + '.panel']: { blocks: [] } },
+        });
+        for (const id of ['first', 'second', 'third']) {
+          S.plugins[id] = { installed: true, on: true };
+          pdlRegister({ views: { [id + '.panel']: {} } }, id, S.plugins[id]);
+          chatDataRender();
+          pdlPluginNeed(id);
+        }
+      `);
+      await Promise.resolve();
+      expect(w.eval("PDL_VIEWS['first.panel'].blocks")).toEqual([]);
+      expect(w.eval("PDL_VIEWS['second.panel'].blocks")).toEqual([]);
+      expect(w.paints).toEqual([]);
+      await w.__settled();
+      expect(w.paints).toEqual([['first', 'second']]);
+      w.later.resolve({ views: { 'third.panel': { blocks: [] } } });
+      await Promise.resolve();
+      await w.__settled();
+      expect(w.paints).toEqual([
+        ['first', 'second'],
+        ['first', 'second', 'third'],
+      ]);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('renders all eight Agent engines from fallback taxonomy rows', async () => {
     const taxonomy: Record<string, { category: string }> = fallbackTaxonomy.plugins;
     const plugins = bundledAgents.packages.map<PluginManagerListItem>(
       ({ pluginId, packageName, version, manifest }) => ({
@@ -148,11 +217,13 @@ describe('plugin marketplace', () => {
       agent?.click();
       expect(w.eval('VM.ext().category')).toBe('agent');
       const engines = plugins.filter((plugin) => plugin.category === 'agent');
-      expect(engines).toHaveLength(7);
+      expect(engines).toHaveLength(8);
+      expect(engines.map((plugin) => plugin.pluginId)).toEqual(bundledAgents.packages.map((entry) => entry.pluginId));
+      expect(engines.some((plugin) => plugin.pluginId === 'official.agent-codeagent')).toBe(true);
       for (const plugin of engines) {
         expect(w.document.querySelector('[data-view="page.ext"]')?.textContent).toContain(plugin.displayName);
       }
-      expect(w.eval('VM.ext().groups.flatMap((group) => group.items).length')).toBe(7);
+      expect(w.eval('VM.ext().groups.flatMap((group) => group.items).length')).toBe(8);
     } finally {
       dom.window.close();
     }

@@ -7,6 +7,8 @@ import Fastify from 'fastify';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
 
 const { threadsRoutes } = await import('../dist/routes/threads.js');
+const { observeRecentWorkPublication, recentWorkReadGeneration } = await import('../dist/routes/recent-works-view.js');
+const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
 const { TranscriptWriter } = await import('../dist/domains/cats/services/session/TranscriptWriter.js');
 
@@ -49,6 +51,65 @@ describe('GET /api/threads/:threadId/artifacts (F232)', () => {
   }
 
   const AUTH = { 'x-cat-cafe-user': 'alice' };
+
+  it('refreshes a cached empty Works list when a response publishes a PPTX in place', async () => {
+    const store = new MessageStore();
+    const published = [];
+    store.onTimelineChanged = (message) => {
+      if (observeRecentWorkPublication(message)) published.push(message.id);
+    };
+    const response = store.append({
+      userId: 'alice',
+      threadId: 'T1',
+      from: { kind: 'agent', catId: 'opus' },
+      content: '',
+      mentions: [],
+      timestamp: 100,
+      lifecycle: {
+        kind: 'response',
+        invocationId: 'inv-1',
+        orderKey: '0000000000100:response',
+        targetId: 'opus',
+        inputEntryIds: ['entry-1'],
+        inputMessageIds: ['input-1'],
+        status: 'processing',
+        startedAt: 100,
+      },
+    });
+    app = Fastify();
+    await app.register(threadsRoutes, {
+      threadStore: { get: async () => ({ id: 'T1', createdBy: 'alice', lastActiveAt: 100 }) },
+      messageStore: store,
+    });
+    const url = '/api/threads/T1/artifacts?view=works';
+    const read = async () => (await app.inject({ url, headers: AUTH })).json().artifacts;
+    assert.deepEqual(await read(), []);
+    const generation = recentWorkReadGeneration();
+    assert.equal(observeRecentWorkPublication({ ...response, content: 'Still preparing slides' }), false);
+    assert.equal(recentWorkReadGeneration(), generation);
+    const file = {
+      kind: 'file',
+      v: 1,
+      id: 'slides',
+      fileName: 'slides.pptx',
+      url: '/api/workspace/file/raw?worktreeId=project&path=slides.pptx',
+    };
+    const result = store.commitLifecycleResponseTerminal(response.id, {
+      invocationId: 'inv-1',
+      status: 'completed',
+      completedAt: 200,
+      content: 'Slides ready',
+      mentions: [],
+      extra: { rich: { v: 1, blocks: [file] } },
+    });
+    assert.equal(result.kind, 'applied');
+    assert.deepEqual(published, [response.id]);
+    const [artifact] = await read();
+    assert.equal(artifact?.name, file.fileName);
+    assert.equal(artifact.sourceMessageId, response.id);
+    assert.deepEqual(artifact.publicationItem, { kind: 'rich-file', blockId: file.id });
+    assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'bob' } })).statusCode, 403);
+  });
 
   it('resolves real PR titles only after thread and Task owner visibility are checked', async () => {
     const refs = [];

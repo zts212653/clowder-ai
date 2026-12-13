@@ -112,6 +112,7 @@ pdl:
                   right:
                     - type: frame
                       html: $.preview.html
+                      standalone: true
                       message: $.preview.message
                       title: t:guide.preview
                       tall: true
@@ -149,7 +150,7 @@ pdl:
                 - type: button
                   label: t:nativeSetup.skip
                   act: nativeSetupSkip
-                  disabled: $.anyBusy
+                  disabled: $.creating
                 - type: button
                   primary: true
                   label: $.createLabel
@@ -180,7 +181,7 @@ pdl:
                         - type: text
                           id: native-probe-live
                           variant: meta
-                          when: $.detecting
+                          when: $.initialScan
                           text: t:nativeSetup.detectingDetail
                       right:
                         - type: button
@@ -202,6 +203,7 @@ pdl:
                       when: $.retrying
                     - type: box
                       variant: inline
+                      tag: ul
                       note: native-probe-status
                       blocks:
                         - type: each
@@ -209,6 +211,7 @@ pdl:
                           blocks:
                             - type: box
                               variant: inline
+                              tag: li
                               note: native-client
                               blocks:
                                 - type: text
@@ -432,6 +435,9 @@ pdl:
                       grow: true
                       value: $.modelInput
                       placeholder: $.modelPlaceholder
+                      input: nativeModelInput
+                      args:
+                        id: $.id
                       disabled: true
                       when: $.modelDisabled
                     - type: select
@@ -6889,7 +6895,7 @@ pdl:
       voice:
         type: section
         id: ms-voice
-        title: t:voice.title
+        title: t:memberForm.voiceSection
         keep: true
         blocks:
           - type: settings
@@ -14647,7 +14653,7 @@ pdl:
               icon: panel
               label: 工作台
               act: wsReopen
-              when: "!$.panelOpen"
+              when: $.showWorkbenchButton
     memory.matters:
       vm: memoryMatters
       error: t:memoryOwners.matter.readError
@@ -19936,7 +19942,8 @@ pdl:
                     _: true
             - type: frame
               title: $.title
-              html: $.htmlPreview.document
+              src: $.htmlPreview.document
+              standalone: true
               tall: true
               when: $.htmlPreview.document
             - type: notice
@@ -22228,6 +22235,11 @@ pdl:
           actions:
             - type: slot
               slot: members.actions
+            - type: button
+              label: t:quickStart.showcase.welcome
+              act: nativeWelcome
+              when: $.showWelcome
+              disabled: $.enteringWelcome
         - type: section
           title: t:members.defaults
           note: "3"
@@ -26325,10 +26337,35 @@ pdl:
                   when: $.documentEditing
             - type: frame
               title: $.name
+              src: $.documentFrame
+              standalone: true
+              tall: true
+              when:
+                - $.htmlPreview
+                - $.documentFrame
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  loading: true
+                  _: false
+              text: t:common.loading
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  error: true
+                  _: false
+              tone: warn
+              text: t:work.htmlPreviewFailed
+            - type: frame
+              title: $.name
               key: $.documentFrame
               src: $.documentFrame
               tall: true
-              when: $.documentFrame
+              when:
+                - "!$.htmlPreview"
+                - $.documentFrame
             - type: component
               use: workspaceXlsxPreview
               props:
