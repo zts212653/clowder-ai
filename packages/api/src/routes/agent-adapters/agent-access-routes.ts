@@ -217,8 +217,10 @@ function aggregateCandidateGroups(
   return slots.map(({ rows }) => {
     if (rows.length === 1) return rows[0];
     const preferred = [...rows].sort((left, right) => candidateRank(left) - candidateRank(right))[0];
-    const carriers = [...new Set(rows.flatMap((row) => row.memberCarriers ?? []))];
-    const supported = [...new Set(rows.flatMap((row) => row.supportedCarriers ?? []))];
+    // Retain the declaration refs for matching, but never offer an unverified sibling.
+    const installed = rows.filter((row) => row.installed);
+    const carriers = [...new Set(installed.flatMap((row) => row.memberCarriers ?? []))];
+    const supported = [...new Set(installed.flatMap((row) => row.supportedCarriers ?? []))];
     const carrierRefs = Object.fromEntries(
       rows.flatMap((row) => (row.memberCarriers ?? []).map((carrier) => [carrier, row.id])),
     );
