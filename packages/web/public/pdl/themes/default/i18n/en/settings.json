@@ -114,6 +114,7 @@
     "quotaLeft": "{0}% left",
     "quotaOut": "Exhausted",
     "notifications": {
+      "nameRequired": "Name is required.",
       "pushSaved": "Push configuration saved; key input cleared."
     }
   },

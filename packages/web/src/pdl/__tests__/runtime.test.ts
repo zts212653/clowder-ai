@@ -9401,6 +9401,42 @@ it.each([
   }
 });
 
+it('keeps an empty member name in the editor until a real name is supplied', async () => {
+  const meta = advancedMemberMetadata();
+  const { dom, w, action } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const previous = port.action;
+    port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+  });
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const editName = (value: string) => {
+      const name = w.document.querySelector('input[data-k="breed"]');
+      name.value = value;
+      name.dispatchEvent(new w.Event('input', { bubbles: true }));
+      expect(w.eval('VM.member().form.d.breed')).toBe(value);
+    };
+    for (const value of ['', '   ']) {
+      editName(value);
+      await w.eval('FORMS.member()');
+      expect(action).not.toHaveBeenCalledWith('memberSave', expect.anything(), undefined);
+      expect(w.document.getElementById('savebar')?.textContent).toContain(
+        w.eval("tc('settings.notifications.nameRequired')"),
+      );
+    }
+    editName('New name');
+    expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+    await w.eval('FORMS.member()');
+    expect(action).toHaveBeenCalledWith(
+      'memberSave',
+      expect.objectContaining({ value: expect.stringContaining('"name":"New name"') }),
+      undefined,
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('keeps the member save error and uncertain write in the declared save bar and checks before retrying', async () => {
   const meta = advancedMemberMetadata(),
     form = initialState(fixtureData().cats[0]);

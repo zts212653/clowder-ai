@@ -1352,7 +1352,7 @@ function bindMembers() {
       routing: null,
       save: {
         state: state.saveState,
-        error: state.saveError,
+        error: state.saveError === 'member_name_required' ? tc('settings.notifications.nameRequired') : state.saveError,
         pendingWrite: state.pendingWrite,
         n: n,
         missing: missing.map(function (k) {
@@ -1406,6 +1406,7 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    if (key === 'name' && state.saveError === 'member_name_required') state.saveError = '';
     const changesRuntime = key === 'clientId' || key === 'carrier';
     if (changesRuntime || key === 'accountRef') delete state.form.nativeClaudeSdkApproval;
     if (changesRuntime) {
@@ -2061,6 +2062,11 @@ function bindMembers() {
   FORMS.member = async function () {
     const state = draft();
     if (state.saveState !== 'idle') return;
+    if (!state.pendingWrite && !state.form.name?.trim()) {
+      state.saveError = 'member_name_required';
+      render(true);
+      return;
+    }
     if (form().preferences && form().preferences.invalidEffort) return;
     if (
       !state.pendingWrite &&
