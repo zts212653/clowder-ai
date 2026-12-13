@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const PDL_DIR = path.resolve(process.cwd(), 'public/pdl');
 
@@ -40,13 +41,12 @@ function bootPdlLibrary() {
 }
 
 describe('chat Markdown defects (DEF-021)', () => {
+  // The library installs delegated click handlers on the shared document.
+  const ctx = bootPdlLibrary();
+
   it('renders GFM strikethrough but keeps single and numeric ranges literal', () => {
-    const ctx = bootPdlLibrary();
     const host = document.createElement('div');
-    host.innerHTML = vm.runInContext(
-      `mdLite('删除线 ~~strike~~ 与区间 10~20、600~900，单个 ~ 不动。')`,
-      ctx,
-    ) as string;
+    host.innerHTML = vm.runInContext(`mdLite('删除线 ~~strike~~ 与区间 10~20、600~900，单个 ~ 不动。')`, ctx) as string;
     const del = Array.from(host.querySelectorAll('del'));
     expect(del.map((node) => node.textContent)).toEqual(['strike']);
     const text = host.textContent ?? '';
@@ -55,33 +55,52 @@ describe('chat Markdown defects (DEF-021)', () => {
     expect(text).toContain('单个 ~ 不动');
   });
 
-  it('puts an accessible copy button on a code block and copies the raw code text', () => {
-    const ctx = bootPdlLibrary();
+  it.each([
+    'fulfilled',
+    'rejected',
+  ])('puts an accessible copy button on a code block and copies the raw code text (%s)', async (outcome) => {
+    const write = Promise.withResolvers<void>();
+    const writeText = vi.fn((_text: string) => write.promise);
+    ctx.navigator = { clipboard: { writeText } };
+    const copy = vi.spyOn(ctx, 'copyText');
     const host = document.createElement('div');
     document.body.appendChild(host);
     try {
       host.innerHTML = vm.runInContext(
-        "mdLite('```js\\nconst UAT_OK = 1;\\nconsole.log(\"markdown block\");\\n```')",
+        'mdLite(\'```js\\nconst UAT_OK = 1;\\nconsole.log("markdown block");\\n```\')',
         ctx,
       ) as string;
       const code = host.querySelector('.md > pre code');
       const button = host.querySelector<HTMLButtonElement>('.md > pre button[data-act="copyCode"]');
       expect(code?.textContent).toBe('const UAT_OK = 1;\nconsole.log("markdown block");');
-      expect(button).not.toBeNull();
+      assert(button instanceof HTMLButtonElement);
       expect(host.querySelector('.md > pre button[data-act="copyCode"]')).toBe(button);
-      expect(button?.getAttribute('aria-label')).toBeTruthy();
+      expect(button.getAttribute('aria-label')).toBeTruthy();
 
-      vm.runInContext("PLATFORM.clipboard = function (text) { window.__def021Copied = text; };", ctx);
-      button!.click();
-      expect((window as Window & { __def021Copied?: string }).__def021Copied).toBe(code?.textContent);
-      expect(button!.hasAttribute('data-copied')).toBe(true);
+      button.click();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(code?.textContent);
+      expect(copy).toHaveBeenCalledTimes(1);
+      expect(button.hasAttribute('data-copied')).toBe(false);
+      const completion = copy.mock.results[0].value;
+      if (outcome === 'fulfilled') {
+        write.resolve();
+        await expect(completion).resolves.toBe(true);
+        expect(button.hasAttribute('data-copied')).toBe(true);
+      } else {
+        write.reject(new Error('Clipboard access denied'));
+        await expect(completion).resolves.toBe(false);
+        expect(button.hasAttribute('data-copied')).toBe(false);
+        expect(vm.runInContext('S.toast', ctx)).toBe(vm.runInContext("tc('platform.clipboardFailed')", ctx));
+        expect(vm.runInContext('S.toastTone', ctx)).toBe('danger');
+      }
     } finally {
+      copy.mockRestore();
+      delete ctx.navigator;
       host.remove();
     }
   });
 
   it('normalizes Windows file:// links and carries their line fragment into the path', () => {
-    const ctx = bootPdlLibrary();
     const host = document.createElement('div');
     host.innerHTML = vm.runInContext(
       `mdLite('[readme](file:///G:/AIwork/clowder-ai/docs/README.md#L12-L14) [encoded](file:///G:/AIwork/My%20File.md#L3) [plain](file:///G:/AIwork/clowder-ai/docs/README.md)')`,
