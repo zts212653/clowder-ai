@@ -873,7 +873,7 @@ Object.assign(A, {
   },
   back: function (d) { navBack(d.c); },
   forward: function (d) { navForward(d.c); },
-  copy: function (d, el) { copyText(d.v, el); },
+  copy: async function (d, el) { if (await copyText(d.v, el)) toast(tc('platform.clipboardCopied'), null, 'ok'); },
   download: function (d) { PLATFORM.download(d.name, d.text != null ? d.text : { url: d.source }); },   /* 下载 / 导出：唯一的一处。source 是视图模型给的真实地址，或 text 是要导出的内容；name 是保存的文件名；怎么存由平台层决定 */
   /* 改名：实体声明 name（字段名，默认 name）和 title（对话框标题）；inline 时在原处变成输入框（S.renaming），提交带 v */
   rename: function (d) {
