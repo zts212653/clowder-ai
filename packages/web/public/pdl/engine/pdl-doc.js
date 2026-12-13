@@ -292,6 +292,8 @@ const pdlPackBoot = async function (appendScript) {
           const added = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.slice(phases[phase])]));
           added.doc.unshift(function () { if (current(read)) pdlDocBoot(); });
           await pdlStart(added);
+          // Let the newly installed hooks publish their composer state before repainting the fallback shell.
+          if (late.pack) await new Promise(requestAnimationFrame);
           if (current(read)) render(true);
         }).catch(console.error);
       }
