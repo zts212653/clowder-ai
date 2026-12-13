@@ -51,3 +51,19 @@ for (const source of ['uploads', 'connector-media'] as const) {
     }
   });
 }
+
+test('the first connector attachment can be written and read after clean startup', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'connector-attachment-'));
+  const mediaDir = join(root, 'data', 'connector-media');
+  const app = Fastify();
+  t.after(async () => {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await app.register(storedAttachmentMediaRoutes, { mediaDir });
+  assert.equal((await app.inject('/api/connector-media/example.md')).statusCode, 404);
+  await writeFile(join(mediaDir, 'example.md'), 'fixture');
+  const result = await app.inject('/api/connector-media/example.md');
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.body, 'fixture');
+});
