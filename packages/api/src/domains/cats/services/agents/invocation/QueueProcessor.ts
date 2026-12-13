@@ -4820,13 +4820,15 @@ export class QueueProcessor {
           !this.retryDeferrals.isDeferred(pending.id)
         ) {
           const retryAt = this.deferQueueEntry(threadId, pending.id);
-          // Preserve this caller's error, then let the existing coordinator scan
-          // independent targets while this exact source waits for its timer.
-          if (!state.dirty) state.continuationAdmission = automaticAdmission;
-          state.dirty = true;
+          // Only a deferred source will be skipped on the next pass. With no
+          // timer the same failed durable claim would immediately run again.
+          if (retryAt !== undefined) {
+            if (!state.dirty) state.continuationAdmission = automaticAdmission;
+            state.dirty = true;
+          }
           this.deps.log.warn(
             { err: error, threadId, entryId: pending.id, retryAt },
-            '[QueueProcessor] queued conversation admission failed; the exact entry keeps its retry',
+            '[QueueProcessor] queued conversation admission failed',
           );
         }
         throw error;
@@ -5268,7 +5270,16 @@ export class QueueProcessor {
         throw new Error(`public Queue head source message is missing: ${claimed.id}`);
       }
       const failedTargets = [...queueEntryTargetCats(claimed)];
-      const knownPlugins = (await this.addressedDelivery?.options.targets.known()) ?? [];
+      // Failure receipts must still commit when the inventory that failed
+      // recipient resolution cannot supply a display alias either.
+      const knownPlugins =
+        (await this.addressedDelivery?.options.targets.known().catch((err: unknown) => {
+          this.deps.log.warn(
+            { err, threadId: claimed.threadId, entryId: claimed.id },
+            '[QueueProcessor] target labels unavailable, using original ids',
+          );
+          return [];
+        })) ?? [];
       const wakeTargetLabel =
         failedTargets.length > 0
           ? failedTargets.map((id) => knownPlugins.find((p) => p.id === id)?.alias ?? id).join('、')
