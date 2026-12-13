@@ -28,6 +28,10 @@ import {
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import { openDeclaredAgentConnection } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
+import {
+  captureDeclaredReadonlyOutput,
+  resolveDeclaredReadonlyLaunch,
+} from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-readonly-process.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { readWindowsJobNamesLinkedToSync } from '../../../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../../dist/utils/windows-job-owner.js';
@@ -528,6 +532,64 @@ test('Windows shim and batch input checks', { skip: process.platform !== 'win32'
   await writeFile(unknown, 'Write-Output "not a launcher"');
   await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown));
   await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown, 'nativeInput'));
+});
+
+test('Windows CLI-only discovery and turns use the same flags', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'adapter launch flags ')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const previous = process.env.PATH;
+  process.env.PATH = [root, dirname(process.execPath), previous].join(delimiter);
+  t.after(() => {
+    process.env.PATH = previous;
+  });
+  const script = join(root, 'client.mjs');
+  await writeFile(script, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  await writeFile(join(root, 'helper.mjs'), '');
+  for (const extension of ['cmd', 'bat']) {
+    const command = `fixture-cli-${extension}`;
+    const wrapper = join(root, `${command}.${extension}`);
+    await writeFile(join(root, command), '#!/bin/sh\nexit 1\n');
+    const entry = extension === 'cmd' ? '@node "%~dp0client.mjs"' : '@pushd "%~dp0" && node client.mjs';
+    await writeFile(wrapper, `${entry} --launcher-mode "two words" %*`);
+    const flags = ['--launcher-mode', 'two words'];
+    const helper = { source: 'packageNode', command: 'helper.mjs', nativeInput: { command } };
+    for (const args of [['--version'], ['--help'], ['models', '-v']]) {
+      const output = await captureDeclaredReadonlyOutput({ command: wrapper, args }, AbortSignal.timeout(15_000));
+      assert.deepEqual(JSON.parse(output), [...flags, ...args]);
+    }
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      action: 'catalog',
+      cwd: 'privateHome',
+      args: [],
+      executable: helper,
+    });
+    const catalog = await resolveDeclaredReadonlyLaunch(plan, undefined, root);
+    assert.deepEqual(catalog?.helper?.args, [script, ...flags]);
+    const turn = agentAdapterLaunchPlanSchema.parse({ ...plan, action: 'startTurn' });
+    const scope = {
+      plans: [turn],
+      action: turn.action,
+      workspace: root,
+      packageRoot: root,
+      sessionId: 'local',
+      activation: new AbortController().signal,
+      assertCurrent: async () => {},
+    };
+    const frozen = await captureAgentLaunchInput(turn, scope);
+    assert.deepEqual(frozen.helperCommand?.args, catalog?.helper?.args);
+    assert.equal(frozen.helperCommand?.script?.path, script);
+    const direct = await captureAgentLaunchInput(
+      { ...turn, executable: { source: 'path', command }, args: ['--print'] },
+      scope,
+    );
+    assert.equal(direct.script, script);
+    assert.deepEqual(direct.args, [...flags, '--print']);
+    await writeFile(wrapper, `${entry} --new-flag %*`);
+    const refreshed = await captureAgentLaunchInput(turn, scope);
+    assert.deepEqual(refreshed.helperCommand?.args, [script, '--new-flag']);
+    assert.notEqual(refreshed.fingerprint, frozen.fingerprint);
+  }
 });
 
 test('external PATH executables pin through an administrator symlink while package scripts stay symlink-strict', async (t) => {

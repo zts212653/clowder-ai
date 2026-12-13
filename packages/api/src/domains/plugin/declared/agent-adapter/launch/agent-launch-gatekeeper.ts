@@ -14,7 +14,7 @@ import {
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
-import { parseShimFile } from '../../../../../utils/cli-spawn-win.js';
+import { parseShimTarget } from '../../../../../utils/cli-spawn-win.js';
 import { startCliSessionSpan } from '../../../../../utils/native-cli/cli-session-span.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
@@ -349,7 +349,16 @@ type PlanExecutableVerification = {
   readonly declared: VerifiedExecutable;
   readonly executable: VerifiedExecutable;
   readonly script?: VerifiedExecutable;
+  readonly fixedArgs?: readonly string[];
 };
+
+export function verifiedLaunchArguments({
+  script,
+  fixedArgs = [],
+}: Pick<PlanExecutableVerification, 'script' | 'fixedArgs'>) {
+  return script ? [script.path, ...fixedArgs] : fixedArgs;
+}
+
 const VERIFIED_EXECUTABLE_TTL_MS = 2_000;
 const verifiedExecutables = new Map<string, { at: number; value: PlanExecutableVerification | undefined }>();
 
@@ -376,12 +385,12 @@ async function restampVerifiedExecutable(entry: VerifiedExecutable) {
 async function refreshVerifiedExecutable(value: PlanExecutableVerification | undefined) {
   if (!value) return value;
   const declared = await restampVerifiedExecutable(value.declared);
-  if (!declared) return undefined;
+  if (!declared || declared.stamp !== value.declared.stamp) return undefined;
   const executable = await restampVerifiedExecutable(value.executable);
   if (!executable) return undefined;
   const script = value.script ? await restampVerifiedExecutable(value.script) : undefined;
   if (value.script && !script) return undefined;
-  return { declared, executable, ...(script ? { script } : {}) };
+  return { ...value, declared, executable, ...(script ? { script } : {}) };
 }
 
 export async function verifyPlanExecutable(
@@ -424,15 +433,17 @@ async function verifyPlanExecutableUncached(
     return { declared, executable, script: declared };
   }
   const windows = process.platform === 'win32';
-  const shimPath =
-    windows && selection.source === 'path' && /\.(?:cmd|bat|ps1)$/i.test(declared.path) ? parseShimFile(declared.path) : null;
+  const target =
+    windows && selection.source === 'path' && /\.(?:cmd|bat|ps1)$/i.test(declared.path)
+      ? parseShimTarget(declared.path)
+      : null;
   // A version-selecting batch launcher cannot always be reduced to a static target.
   // Preserve its pinned file identity as package helper input only. The Host still launches an executable.
   if (
     purpose === 'nativeInput' &&
     windows &&
     selection.source === 'path' &&
-    !shimPath &&
+    !target &&
     /\.(cmd|bat)$/i.test(declared.path)
   ) {
     const batch = await readFile(declared.path, 'utf8');
@@ -445,13 +456,13 @@ async function verifyPlanExecutableUncached(
     });
     if (forwards) return { declared, executable: declared };
   }
-  const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
+  const shim = target ? await resolvePhysicalExecutable(target.path) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;
   if (script && !node) refuse('Agent launch shim requires a host Node executable');
   const executable = node ? await resolvePhysicalExecutable(node) : (shim ?? declared);
   if (windows && !/\.exe$/i.test(executable.path)) refuse('Agent launch requires a direct executable');
-  return { declared, executable, script };
+  return { declared, executable, script, fixedArgs: target?.args };
 }
 
 export function createAgentLaunchInspection(
@@ -535,6 +546,7 @@ export async function captureAgentLaunchInput(
     workspace: directory,
     prompt,
   });
+  if (candidate.fixedArgs) args.unshift(...candidate.fixedArgs);
   const frozenInput = plan.frozenStdin && (plan.frozenStdin.input === 'prompt' ? prompt : instructions);
   if (plan.frozenStdin && frozenInput === undefined) refuse('Agent launch frozen input is unavailable');
   const stdin =
@@ -566,7 +578,10 @@ export async function captureAgentLaunchInput(
     args,
     stdin,
     fingerprint,
-    helperCommand,
+    helperCommand: helperCommand && {
+      ...helperCommand,
+      args: registeredAcpLaunch?.args ?? verifiedLaunchArguments(helperCommand),
+    },
   };
 }
 
@@ -738,9 +753,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           JSON.stringify({
             ...preparedHelper.metadata,
             command: frozen.helperCommand?.executable.path,
-            args:
-              scope.registeredAcpLaunch?.args ??
-              (frozen.helperCommand?.script ? [frozen.helperCommand.script.path] : []),
+            args: frozen.helperCommand?.args ?? [],
             ...(scope.registeredAcpLaunch && {
               registeredAcp: {
                 cwd: scope.registeredAcpLaunch.cwd,

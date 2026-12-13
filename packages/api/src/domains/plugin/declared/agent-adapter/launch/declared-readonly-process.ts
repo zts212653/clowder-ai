@@ -10,7 +10,7 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
-import { verifyPlanExecutable } from './agent-launch-gatekeeper.js';
+import { verifiedLaunchArguments, verifyPlanExecutable } from './agent-launch-gatekeeper.js';
 
 export type DeclaredDiscoveryAction = 'detect' | 'catalog';
 
@@ -283,7 +283,7 @@ export async function resolveDeclaredReadonlyLaunch(
   return {
     helper,
     command: resolved.executable.path,
-    args: [...(resolved.script ? [resolved.script.path] : []), ...materializeDiscoveryArguments(plan, model)],
+    args: [...verifiedLaunchArguments(resolved), ...materializeDiscoveryArguments(plan, model)],
   };
 }
 
@@ -299,7 +299,7 @@ async function resolveNativeHelper(nativeInput: NativeInput | undefined, selecte
   if (!resolved) return;
   return {
     command: resolved.executable.path,
-    args: resolved.script ? [resolved.script.path] : [],
+    args: verifiedLaunchArguments(resolved),
   };
 }
 
@@ -387,7 +387,7 @@ export async function captureDeclaredReadonlyOutput(
   const process = await startReadonlyChild(
     {
       command: resolved.executable.path,
-      args: [...(resolved.script ? [resolved.script.path] : []), ...target.args],
+      args: [...verifiedLaunchArguments(resolved), ...target.args],
       cwd: target.cwd ?? neutralDir,
       env,
       maxOutputBytes: OUTPUT_LIMIT_BYTES.catalog,
