@@ -13,6 +13,7 @@ import { buildNativeCreationPayload } from '@/components/first-run-quest/native-
 import type { NativePartner } from '@/components/first-run-quest/native-onboarding';
 import {
   buildQuickStartTeam,
+  detectedCarriers,
   type QuickStartRoleSlot,
   type QuickStartRuntime,
   type QuickStartServiceTier,
@@ -194,32 +195,29 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       refreshCatsNow().catch(() => ({ cats: [] })),
     ],
   );
-  // A loaded plugin can declare more transports than the local client supports.
-  // Keep the library from recreating those siblings as separate available tools.
+  // The library authorizes adapter references. A live probe can narrow each
+  // declaration, including a single adapter that implements multiple modes.
   const discovered = discovery?.candidates ?? [];
   const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
-  const observed = new Map<string, Set<string>>();
+  const probedCarriers = new Map<string, readonly CatCarrier[]>();
   for (const candidate of discovered) {
     if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
-    const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
-    const allowed = new Set<string>(candidate.installed ? live : []);
-    if (!candidate.carrierRefs && candidate.installed && live) observed.set(candidate.id, allowed);
-    for (const [carrier, ref] of Object.entries(candidate.carrierRefs ?? {})) {
-      if (!ref) continue;
-      const choices = observed.get(ref) ?? new Set<string>();
-      if (allowed.has(carrier)) choices.add(carrier);
-      observed.set(ref, choices);
-    }
+    const live = detectedCarriers(candidate);
+    const refs = candidate.carrierRefs;
+    if (refs) {
+      for (const ref of new Set(Object.values(refs))) {
+        if (ref) probedCarriers.set(ref, candidate.installed && live ? live.filter((mode) => refs[mode] === ref) : []);
+      }
+    } else if (candidate.installed && live) probedCarriers.set(candidate.id, live);
   }
   const usableLibraries = libraries.libraries.map((library) => ({
     ...library,
     clients: library.clients.flatMap((client) => {
       if (!discovery || excluded.has(client.ref)) return [];
-      const allowed = observed.get(client.ref);
-      if (!allowed) return [client];
-      if (!allowed.size) return [];
-      const carriers = client.carriers?.filter((carrier) => allowed.has(carrier));
-      return carriers ? (carriers.length ? [{ ...client, carriers }] : []) : [client];
+      const live = probedCarriers.get(client.ref);
+      if (!live) return [client];
+      const carriers = client.carriers?.filter((mode) => live.includes(mode)) ?? live;
+      return carriers.length ? [{ ...client, carriers }] : [];
     }),
   }));
   const runtimes = memberRuntimeTools(discovered, usableLibraries).map((runtime) => ({

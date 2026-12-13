@@ -2,32 +2,35 @@
 'use strict';
 const MODAL_INIT = {};
 const MODALS = {};
-let inboxPendingCounts = {};
+let inboxPendingByThread = Object.create(null);
+function inboxDecisionCardRef(r) {
+  const nav = r.approval?.navigation;
+  return (
+    r.originalApprovalCard?.cardRef ||
+    r.runtimeInteraction?.cardRef ||
+    r.choiceRequest?.cardRef ||
+    (nav?.state === 'anchored' ? nav.approvalCardRef || nav.originRef : null)
+  );
+}
 function inboxDecisionThreadId(r) {
   if (!r || r.userMention) return '';
   if (r.approval?.resolution && r.approval.resolution !== 'open') return '';
   const nav = r.approval?.navigation;
-  return (
-    r.originalApprovalCard?.cardRef?.threadId ||
-    r.runtimeInteraction?.cardRef?.threadId ||
-    r.choiceRequest?.cardRef?.threadId ||
-    (nav?.state === 'anchored'
-      ? nav.approvalCardRef?.threadId || nav.originRef?.threadId || ''
-      : nav?.state === 'legacy_unanchored'
-        ? nav.legacyThreadId || ''
-        : '')
-  );
+  return inboxDecisionCardRef(r)?.threadId || (nav?.state === 'legacy_unanchored' ? nav.legacyThreadId || '' : '');
+}
+function inboxPendingItems(threadId) {
+  if (projectionNeeded) projectionNeeded.add('inbox');
+  return inboxPendingByThread[threadId] || [];
 }
 function inboxPendingCount(threadId) {
-  if (projectionNeeded) projectionNeeded.add('inbox');
-  return (threadId && inboxPendingCounts[threadId]) || 0;
+  return inboxPendingItems(threadId).length;
 }
 function inboxApprovalType(feature) {
   if (feature === 'F128') return 'thread';
   return ['F221', 'F231', 'F260', 'F276', 'F321'].includes(feature) ? 'memory' : 'proposal';
 }
 function bindInbox() {
-  inboxPendingCounts = {};
+  inboxPendingByThread = Object.create(null);
   CS.ib = {
     view: 'main',
     time: 'week',
@@ -54,19 +57,38 @@ function bindInbox() {
     waitingForSidebar = false,
     sequence = 0,
     owner;
-  function rebuildPendingCounts() {
-    const next = {};
+  function confirmationTitle(c) {
+    return c.action.title || c.action.summary || c.action.originalText || tc('inbox.approvals');
+  }
+  function rebuildPendingItems() {
+    const next = Object.create(null);
     allDecisions.forEach(function (r) {
       const tid = inboxDecisionThreadId(r);
-      if (tid) next[tid] = (next[tid] || 0) + 1;
+      if (!tid) return;
+      (next[tid] ??= []).push({
+        ref: inboxDecisionCardRef(r),
+        review: r.approval?.sourceFeatureId === 'F231',
+        decisionRef: r.decisionRef,
+        title: r.originalApprovalCard?.block?.title,
+        summary: r.summary || r.runtimeInteraction?.title,
+        createdAt: r.approval?.createdAt || r.runtimeInteraction?.createdAt || 0,
+        expiresAt: r.approval?.expiresAt,
+      });
     });
-    if (conciergeThread && Array.isArray(confirmations)) {
+    if (conciergeThread) {
       confirmations.forEach(function (c) {
-        if (c && c.status === 'rendered') next[conciergeThread] = (next[conciergeThread] || 0) + 1;
+        if (c.status !== 'rendered') return;
+        (next[conciergeThread] ??= []).push({
+          ref: { threadId: conciergeThread, messageId: c.messageId },
+          decisionRef: c.id,
+          summary: confirmationTitle(c),
+          createdAt: c.createdAt,
+        });
       });
     }
-    const changed = !chatDataEqual(inboxPendingCounts, next);
-    inboxPendingCounts = next;
+    Object.values(next).forEach((items) => items.sort((a, b) => b.createdAt - a.createdAt));
+    const changed = !chatDataEqual(inboxPendingByThread, next);
+    inboxPendingByThread = next;
     return changed;
   }
   async function loadAllDecisionItems(ticket, currentPage, currentOffset, opt) {
@@ -186,7 +208,7 @@ function bindInbox() {
     }
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
-    if (rebuildPendingCounts()) navStale();
+    if (rebuildPendingItems()) navStale();
     if (confirmed && CS.ib.view === 'approvals' && CS.ib.apTab === 'history') return loadHistory();
     await chatDataRender();
   }
@@ -621,11 +643,7 @@ function bindInbox() {
     const row =
       read &&
       allDecisions.find(function (r) {
-        const ref = r.originalApprovalCard
-          ? r.originalApprovalCard.cardRef
-          : r.approval && r.approval.navigation.state === 'anchored'
-            ? r.approval.navigation.approvalCardRef
-            : null;
+        const ref = inboxDecisionCardRef(r);
         return d.id === (ref ? ref.messageId : r.decisionRef);
       });
     if (d.kind === 'mention') {
@@ -708,13 +726,7 @@ function bindInbox() {
               return !r.userMention;
             })
             .map(function (r) {
-              const ref = r.originalApprovalCard
-                  ? r.originalApprovalCard.cardRef
-                  : r.runtimeInteraction
-                    ? r.runtimeInteraction.cardRef
-                    : r.approval && r.approval.navigation.state === 'anchored'
-                      ? r.approval.navigation.approvalCardRef
-                      : null,
+              const ref = inboxDecisionCardRef(r),
                 id = ref ? ref.messageId : r.decisionRef,
                 actions = decisionActions(r, id);
               return {
@@ -767,7 +779,7 @@ function bindInbox() {
           ['propose_thread', 'concierge_propose_thread'].includes(c.action.kind);
         return {
           id: c.id,
-          title: c.action.title || c.action.summary || c.action.originalText || tc('inbox.approvals'),
+          title: confirmationTitle(c),
           from: c.from,
           timestamp: true,
           time: c.status === 'rendered' ? c.createdAt : c.updatedAt,
@@ -778,11 +790,11 @@ function bindInbox() {
             decisionRef: c.id,
             id: c.messageId,
             thread: conciergeThread,
-            noLoc: !conciergeThread,
+            noLoc: !conciergeThread || !c.messageId,
             kView: 'view',
             vAp: 'approvals',
           },
-          act: triage ? 'cafeIbTriage' : conciergeThread ? 'msgJump' : '',
+          act: triage ? 'cafeIbTriage' : conciergeThread && c.messageId ? 'msgJump' : '',
           args: triage ? { id: c.id } : { t: conciergeThread, mid: c.messageId },
         };
       },

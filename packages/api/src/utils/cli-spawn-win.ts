@@ -197,8 +197,9 @@ export function parseShimTarget(cmdPath: string): ShimTarget | null {
   // Resolve local literal path aliases in order. Do not select a SET target
   // that never reaches the launch line, or run the wrapper to discover it.
   const paths = new Map<string, string>();
+  const lines = shimContent.split(/\r?\n/).filter((line) => !/^\s*@?(?:rem\b|::|echo\b)/i.test(line));
   let workingDir = '';
-  for (const line of shimContent.split(/\r?\n/)) {
+  for (const line of lines) {
     let expanded = line.replace(/%([a-z_]\w*)%/gi, (token, key: string) => paths.get(key.toUpperCase()) ?? token);
     const assignment = expanded.match(/^\s*@?set\s+"?(\w+)=([^"]*)"?\s*$/i);
     if (assignment) {

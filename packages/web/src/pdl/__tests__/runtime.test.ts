@@ -4515,6 +4515,74 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('keeps the pending bar and Inbox aligned as proposals and concierge confirmations leave the same thread', async () => {
+    const threadId = 'pdl-test';
+    const pending = new Set(['taste', 'entity']);
+    let rendered = true;
+    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/concierge/thread') return { threadId };
+        if (path === '/api/concierge/confirmations') {
+          const confirmation = {
+            id: 'receipt',
+            messageId: 'guard-mid',
+            status: 'rendered',
+            action: { title: 'Guard proposal', kind: 'propose_thread' },
+            from: { kind: 'agent', catId: 'codex' },
+            createdAt: 1,
+          };
+          return { confirmations: rendered ? [confirmation] : [] };
+        }
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const items = [...pending].map((id) => ({
+          decisionRef: id,
+          summary: id,
+          approval: {
+            proposalId: id,
+            sourceFeatureId: id === 'taste' ? 'F221' : 'F260',
+            requesterCatId: 'codex',
+            createdAt: 2,
+            resolution: 'open',
+            inlineApprovable: true,
+            detail: {},
+            navigation: { state: 'anchored', approvalCardRef: { threadId, messageId: id + '-mid' } },
+          },
+        }));
+        return {
+          status: 'available',
+          identity: { ownerUserId: 'owner' },
+          page: { hasMore: false },
+          items: params?.mentionPeriod === 'handled' ? [] : items,
+        };
+      };
+    });
+    try {
+      const bar = () => w.document.querySelector('.yn-pending-bar')?.textContent;
+      expect.soft(bar()).toContain('1/3');
+      expect.soft(w.eval('VM.cafeInbox().main.decide[2]')).toMatchObject({
+        args: { t: threadId, mid: 'guard-mid' },
+        ctx: { thread: threadId, id: 'guard-mid', noLoc: false },
+      });
+      action.mockImplementation((name, args) => name === 'inboxDecide' && pending.delete(args.id));
+      await w.eval("A.cafeIbDone({id:'taste-mid',res:'accept'})");
+      await w.__settled();
+      expect.soft(bar()).toContain('entity');
+      expect.soft(bar()).not.toContain('taste');
+      await w.eval("A.cafeIbDone({id:'entity-mid',res:'reject'})");
+      await w.__settled();
+      expect.soft(bar()).toContain('Guard proposal');
+      expect(w.eval('VM.cafeInbox().main.decide')).toHaveLength(1);
+      rendered = false;
+      await w.eval("A.refresh({k:'ib-approvals'})");
+      await w.__settled();
+      expect(bar()).toBeUndefined();
+      expect(w.eval('VM.cafeInbox().main.decide')).toHaveLength(0);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('uses inbox producer coordinates for selected approvals that are outside the current message stream', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const previous = vi.mocked(port.get).getMockImplementation()!;
@@ -9995,6 +10063,7 @@ it('renders an inherited model as an active value and persists carrier, account 
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
     const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
     expect(role?.textContent).not.toContain('当前接入载体');
+    expect(carrier().getAttribute('aria-label')).toBe('接入载体 · Local CLI');
     for (const expanded of [true, false, true]) {
       carrier().click();
       expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
