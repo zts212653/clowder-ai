@@ -1128,7 +1128,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         throw error;
       }
     };
-    const resolveListProjectPath = createThreadProjectPathResolver();
+    // Keep historical paths intact, but share this read's failed validation with the sidebar.
+    const unavailableProjects = new Set<string>();
+    const resolveListProjectPath = createThreadProjectPathResolver((path) =>
+      migrateStoredProjectPath(path, { onUnavailable: (raw) => unavailableProjects.add(raw) }),
+    );
 
     // F095 Phase D: Return soft-deleted threads when deleted=true
     if (showDeleted) {
@@ -1212,10 +1216,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     threads = await trackStage(sidebarStages, 'sidebar_path_migration', () =>
       mapThreadList(threadsToMigrate, async (thread) => {
         if (sidebarSignal?.aborted) return thread;
-        return sanitizeThreadForResponse(
+        const summary = sanitizeThreadForResponse(
           await migrateRuntimeProjectPath(thread, threadStore, resolveListProjectPath),
           userId,
         );
+        return isCanonicalSidebarSnapshot && unavailableProjects.has(summary.projectPath)
+          ? { ...summary, projectUnavailable: true }
+          : summary;
       }),
     );
     sidebarTiming?.mark('pathMigrationMs');

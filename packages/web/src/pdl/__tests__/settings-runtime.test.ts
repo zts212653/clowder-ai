@@ -2397,6 +2397,39 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('keeps a disconnected history project visible and checks it again only on user retry', async () => {
+    const { dom, w, data, port, action } = await boot();
+    const path = '/unavailable-history';
+    try {
+      Object.assign(data.threads[0], { projectPath: path, projectUnavailable: true });
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.pushSidebar(port.sidebarData);
+      await w.__settled();
+      expect(w.eval('VM.chatComposer().preflight')).toMatchObject({ path, load: 'error' });
+      expect(action.mock.calls.some(([name]) => name === 'cafeProjectPrepare')).toBe(false);
+      const retry = w.document.querySelector('[data-act="cafeProjectPrepare"][data-op="refresh"]');
+      expect(retry.textContent).toContain('原文件或目录未连接');
+      retry.click();
+      await w.__settled();
+      expect(action).toHaveBeenCalledWith(
+        'cafeProjectPrepare',
+        expect.objectContaining({ path, op: 'refresh' }),
+        undefined,
+      );
+      expect(action.mock.calls.filter(([name]) => name === 'cafeProjectPrepare')).toHaveLength(1);
+      const workbench = fixtureWorkbenchSource();
+      workbench.projectPicker.setup = {
+        [path]: { load: '', directory: { isEmptyDir: false }, index: { status: 'ready' } },
+      };
+      w.clowderChat.pushProject({ workbench });
+      await w.__settled();
+      expect(w.eval('VM.chatComposer().preflight')).toBeNull();
+      expect(w.document.querySelector('[data-act="cafeProjectPrepare"][data-op="refresh"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('browses actual directory entries and drive roots and creates a folder only on explicit confirmation', async () => {
     const { dom, w, get, post, action, errors } = await boot(),
       original = get.getMockImplementation()!;

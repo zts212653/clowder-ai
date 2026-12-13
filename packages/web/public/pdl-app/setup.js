@@ -212,10 +212,11 @@ function bindSetup() {
     const source = projectData('workbench');
     return source && source.projectPicker;
   }
-  function cafeProjectVM(path) {
-    if (projectionNeeded) projectionNeeded.add('projectSetup:' + path);
+  function cafeProjectVM(path, unavailable) {
+    if (projectionNeeded && !unavailable) projectionNeeded.add('projectSetup:' + path);
     const picker = pickerData(),
       reading = picker && picker.setup[path];
+    if (unavailable && (!reading || reading.load === 'error')) return { path: path, load: 'error', unavailable: true };
     if (!reading) return { path: path, load: 'loading' };
     if (reading.load) return { path: path, load: reading.load };
     const setup = reading.directory,
@@ -368,13 +369,11 @@ function bindSetup() {
             })
           : base,
       data = projectChatData(),
-      path =
-        data.threadId === 'default'
-          ? data.newProjectId
-          : data.threads.find(function (t) {
-              return t.id === data.threadId;
-            })?.projectPath;
-    return Object.assign({}, model, { preflight: path && path !== 'default' ? cafeProjectVM(path) : null });
+      current = data.threadId === 'default' ? null : data.threads.find((thread) => thread.id === data.threadId),
+      path = data.threadId === 'default' ? data.newProjectId : current?.projectPath;
+    return Object.assign({}, model, {
+      preflight: path && path !== 'default' ? cafeProjectVM(path, current?.projectUnavailable) : null,
+    });
   };
   A.cafeUseFolder = async function () {
     if (CS.pop?.mode === 'showcase-workspace') {

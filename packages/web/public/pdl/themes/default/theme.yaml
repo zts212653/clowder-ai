@@ -15558,6 +15558,16 @@ pdl:
                     up: "1"
                   disabled: $.locked
                 - type: button
+                  key: bar.projectRetry
+                  when: $.preflight.unavailable
+                  icon: refresh
+                  label: t:work.sourceNotFound
+                  tip: t:common.retry
+                  act: cafeProjectPrepare
+                  args:
+                    path: $.preflight.path
+                    op: refresh
+                - type: button
                   key: bar.git
                   when: $.preflight.git
                   parts:
