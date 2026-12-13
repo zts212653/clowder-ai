@@ -475,6 +475,11 @@ test('continuity retains historical digest bindings across upgrades and temporar
   assert.equal((await provider.snapshot()).errorCode, 'CATALOG_ROLLBACK_REJECTED');
 });
 
+// An overlay upgrade must outrank the Windows bundle as well as its base release.
+const baseMemoryVersion = '1.0.0-candidate.1';
+const overlayMemoryVersion = '1.0.0-candidate.2';
+const nextMemoryVersion = '1.0.0-candidate.3';
+
 function memoryCatalog(version, contractVersion, fill) {
   const plugin = rawCatalog().plugins[0];
   plugin.pluginId = 'official.memory';
@@ -493,24 +498,27 @@ function memoryCatalog(version, contractVersion, fill) {
 
 test('selects the compatible overlay release without changing the base view or unrelated plugins', async () => {
   const base = rawCatalog();
-  base.plugins.push(...memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4).plugins);
+  base.plugins.push(...memoryCatalog(baseMemoryVersion, '0.3.2-candidate.0', 4).plugins);
   const before = structuredClone(base);
-  const oldProvider = createHostOfficialPluginCatalog(async () => base);
+  const oldProvider = createHostOfficialPluginCatalog(
+    async () => base,
+    async () => ({}),
+  );
   const oldView = await oldProvider.snapshot();
   assert.equal(oldView.status, 'fresh');
-  assert.equal(oldView.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.44');
+  assert.equal(oldView.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, baseMemoryVersion);
 
-  const overlay = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  const overlay = memoryCatalog(overlayMemoryVersion, '0.4.0-candidate.3', 6);
   const provider = createHostOfficialPluginCatalog(
     async () => base,
-    undefined,
+    async () => ({}),
     undefined,
     async () => overlay,
   );
   const snapshot = await new OfficialPluginManagerCatalogAdapter(provider, OFFICIAL_BUNDLED_MANIFESTS).snapshot();
   assert.equal(snapshot.status, 'fresh');
   const memory = snapshot.candidates.find(({ pluginId }) => pluginId === 'official.memory');
-  assert.equal(memory?.version, '0.1.0-candidate.64');
+  assert.equal(memory?.version, overlayMemoryVersion);
   assert.equal(memory?.packageDigest, overlay.plugins[0].versions[0].artifact.integrity);
   assert.equal(memory?.updateRequiresValidation, true);
   assert.deepEqual(
@@ -521,36 +529,34 @@ test('selects the compatible overlay release without changing the base view or u
 });
 
 test('a missing or altered contract overlay preserves the last jointly accepted snapshot', async () => {
-  const base = memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4);
-  const release = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  const base = memoryCatalog(baseMemoryVersion, '0.3.2-candidate.0', 4);
+  const release = memoryCatalog(overlayMemoryVersion, '0.4.0-candidate.3', 6);
   let overlay;
   const provider = createHostOfficialPluginCatalog(
     async () => base,
-    undefined,
+    async () => ({}),
     undefined,
     async () => {
       if (!overlay) throw new Error('overlay is unavailable');
       return overlay;
     },
   );
+  const bootstrap = provider.localSnapshot();
   const cold = await provider.snapshot();
   assert.equal(cold.status, 'degraded');
   assert.equal(cold.errorCode, 'CATALOG_FETCH_FAILED');
-  assert.equal(
-    cold.entries.some(({ pluginId }) => pluginId === 'official.memory'),
-    false,
-  );
+  assert.deepEqual(cold.entries, bootstrap.entries);
 
   overlay = release;
   const accepted = await provider.snapshot();
   assert.equal(accepted.status, 'fresh');
-  assert.equal(accepted.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.64');
+  assert.equal(accepted.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, overlayMemoryVersion);
 
   for (const [incoming, errorCode] of [
     [undefined, 'CATALOG_FETCH_FAILED'],
     [{ schemaVersion: '2', plugins: [] }, 'CATALOG_CONTRACT_INVALID'],
-    [memoryCatalog('0.1.0-candidate.65', '0.4.0-candidate.4', 7), 'CATALOG_CONTRACT_INVALID'],
-    [memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 7), 'CATALOG_EQUIVOCATION_REJECTED'],
+    [memoryCatalog(nextMemoryVersion, '0.4.0-candidate.4', 7), 'CATALOG_CONTRACT_INVALID'],
+    [memoryCatalog(overlayMemoryVersion, '0.4.0-candidate.3', 7), 'CATALOG_EQUIVOCATION_REJECTED'],
     [{ schemaVersion: '1', plugins: [] }, 'CATALOG_ROLLBACK_REJECTED'],
   ]) {
     overlay = incoming;
@@ -560,8 +566,8 @@ test('a missing or altered contract overlay preserves the last jointly accepted 
     assert.deepEqual(declined.entries, accepted.entries);
   }
 
-  const higher = memoryCatalog('0.1.0-candidate.65', '0.4.0-candidate.3', 7);
-  const rewritten = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 8);
+  const higher = memoryCatalog(nextMemoryVersion, '0.4.0-candidate.3', 7);
+  const rewritten = memoryCatalog(overlayMemoryVersion, '0.4.0-candidate.3', 8);
   overlay = structuredClone(higher);
   overlay.plugins[0].versions.push(...rewritten.plugins[0].versions);
   const tamperedHistory = await provider.snapshot();
@@ -571,14 +577,14 @@ test('a missing or altered contract overlay preserves the last jointly accepted 
   overlay = higher;
   assert.equal(
     (await provider.snapshot()).entries.find(({ pluginId }) => pluginId === 'official.memory')?.version,
-    '0.1.0-candidate.65',
+    nextMemoryVersion,
   );
 });
 
 test('loads the canonical catalog and the built-in contract path together', { timeout: 2_000 }, async (t) => {
   const baseUrl = 'https://raw.githubusercontent.com/zts212653/clowder-ai-plugins/main/catalog/';
-  const base = memoryCatalog('0.1.0-candidate.44', '0.3.2-candidate.0', 4);
-  const overlay = memoryCatalog('0.1.0-candidate.64', '0.4.0-candidate.3', 6);
+  const base = memoryCatalog(baseMemoryVersion, '0.3.2-candidate.0', 4);
+  const overlay = memoryCatalog(overlayMemoryVersion, '0.4.0-candidate.3', 6);
   const urls = [];
   const ready = Promise.withResolvers();
   t.mock.method(globalThis, 'fetch', async (input, options) => {
@@ -594,5 +600,5 @@ test('loads the canonical catalog and the built-in contract path together', { ti
   const snapshot = await createHostOfficialPluginCatalog(undefined, async () => ({})).snapshot();
   assert.deepEqual(urls, [`${baseUrl}catalog.json`, `${baseUrl}host-contracts/0.4.0-candidate.3.json`]);
   assert.equal(snapshot.status, 'fresh');
-  assert.equal(snapshot.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, '0.1.0-candidate.64');
+  assert.equal(snapshot.entries.find(({ pluginId }) => pluginId === 'official.memory')?.version, overlayMemoryVersion);
 });
