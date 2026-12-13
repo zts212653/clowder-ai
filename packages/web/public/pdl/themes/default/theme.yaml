@@ -1582,6 +1582,16 @@ pdl:
           args:
             id: id
           need: canDecide
+        - id: ib.review
+          scope: row
+          move: cafe.inbox.decide
+          title: t:inboxRefresh.reviewMemory
+          icon: eye
+          open:
+            action: cafeIbReview
+          args:
+            id: decisionRef
+          need: canReview
         - id: ib.readback
           scope: row
           move: cafe.inbox.decide
@@ -2936,8 +2946,13 @@ pdl:
                 _: "@usageError"
         _: "@field"
     INBOX_DECISION:
-      act: fold
+      act:
+        of: "@ctx.canReview"
+        map:
+          "true": cafeIbReview
+          _: fold
       args:
+        id: "@ctx.decisionRef"
         path: cs.ib.open
         v: "@id"
       titleKind: decision

@@ -1140,6 +1140,8 @@
     "blocked": "Read current status first"
   },
   "inboxRefresh": {
+    "reviewMemory": "Review memory change",
+    "cardUnavailable": "The original memory change could not be verified. Refresh the inbox and try again.",
     "retained": "Refresh unconfirmed; retained content is display-only"
   },
   "holdNotice": {

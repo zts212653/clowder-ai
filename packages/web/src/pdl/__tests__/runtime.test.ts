@@ -396,7 +396,12 @@ async function boot(
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
           : path === '/api/concierge/work/decisions'
-            ? { status: 'available', items: [], page: { offset: 0, limit: 20, hasMore: false } }
+            ? {
+                status: 'available',
+                identity: { ownerUserId: 'owner' },
+                items: [],
+                page: { offset: 0, limit: 20, hasMore: false },
+              }
             : path === '/api/concierge/confirmations'
               ? { confirmations: [] }
               : path === '/api/concierge/thread'
@@ -4339,6 +4344,7 @@ describe('unmodified runtime and project chat bindings', () => {
         path === '/api/concierge/work/decisions'
           ? {
               status: 'available',
+              identity: { ownerUserId: 'owner' },
               attentionCount: 2,
               page: { hasMore: false },
               items:
@@ -4398,6 +4404,84 @@ describe('unmodified runtime and project chat bindings', () => {
         expectedPersonRevision: 'person-r0',
         confirmed: true,
       });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reviews a pending profile card outside chat before an explicit decision and fails closed without proof', async () => {
+    const cardRef = { threadId: 'pdl-test', messageId: 'old-card', blockId: 'profile-update-corpus' };
+    const block = {
+      id: cardRef.blockId,
+      kind: 'card',
+      v: 1,
+      title: 'Corpus update',
+      bodyMarkdown: 'Before: —\nAfter: tea',
+      fields: [{ label: 'Profile', value: 'taste' }],
+      meta: { approval: { producerId: 'F231', canonicalProposalId: 'corpus' } },
+    };
+    let proof = true;
+    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) =>
+        path === '/api/concierge/work/decisions'
+          ? {
+              status: 'available',
+              identity: { ownerUserId: 'owner' },
+              page: { offset: 0, limit: 20, hasMore: false },
+              items:
+                params?.mentionPeriod === 'handled'
+                  ? []
+                  : [
+                      {
+                        decisionRef: 'approval:corpus',
+                        summary: 'Corpus update',
+                        approval: {
+                          proposalId: 'corpus',
+                          requesterCatId: 'codex',
+                          createdAt: 1797101401000,
+                          sourceFeatureId: 'F231',
+                          resolution: 'open',
+                          inlineApprovable: false,
+                          navigation: { state: 'anchored', approvalCardRef: cardRef },
+                        },
+                        originalApprovalCard: proof ? { cardRef, block } : undefined,
+                      },
+                    ],
+            }
+          : get(path, params);
+    });
+    try {
+      action.mockClear();
+      expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({
+        act: 'cafeIbReview',
+        args: { id: 'approval:corpus' },
+        ctx: { canDecide: false, canReview: true, decisionRef: 'approval:corpus' },
+      });
+      await w.eval("A.ynPendingGo({t:'pdl-test'})");
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('After: tea');
+      expect(w.document.body.textContent).toContain('taste');
+      expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      await w.eval('dialogSubmit()');
+      expect(action).not.toHaveBeenCalled();
+      await w.eval("A.cafeIbVerdict({res:'reject'})");
+      expect(action).toHaveBeenCalledExactlyOnceWith('inboxReviewDecision', {
+        id: 'corpus',
+        owner: 'owner',
+        res: 'reject',
+        block: JSON.stringify(block),
+      });
+      w.document.querySelector('[data-act="open"][aria-label="待办"]').click();
+      await w.__settled();
+      await vi.waitFor(() => expect(w.document.querySelector('.lr-head[data-act="cafeIbReview"]')).not.toBeNull());
+      const review = w.document.querySelector('.lr-head[data-act="cafeIbReview"]');
+      expect(review?.getAttribute('data-id')).toBe('approval:corpus');
+      proof = false;
+      review.click();
+      await w.__settled();
+      expect(w.document.querySelector('[data-act="cafeIbVerdict"]')).toBeNull();
+      expect(action).toHaveBeenCalledTimes(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -10869,6 +10953,7 @@ it('reads inbox confirmations and uses native mention revision coordinates for r
       if (path === '/api/concierge/work/decisions')
         return {
           status: 'available',
+          identity: { ownerUserId: 'owner' },
           observedAt: 1793664000000,
           page: { offset: 0, limit: 20, hasMore: false },
           items:

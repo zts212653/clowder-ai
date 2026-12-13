@@ -122,6 +122,7 @@ function copyMessageProjection(item, changes) {
     const expiresAt = (r.approval && r.approval.expiresAt) || 0;
     const now = typeof api !== 'undefined' && typeof api.now === 'function' ? api.now() : Date.now();
     return {
+      review: r.approval?.sourceFeatureId === 'F231',
       decisionRef: r.decisionRef || (ref && ref.messageId) || '',
       threadId: tid,
       mid: (ref && ref.messageId) || '',
@@ -305,6 +306,7 @@ function copyMessageProjection(item, changes) {
         cursorByThread[tid] = ((cur + stepDelta) % list.length + list.length) % list.length;
       }
       const state = currentDecision(tid);
+      if (state.item?.review && typeof A.cafeIbReview === 'function') return A.cafeIbReview({ id: state.item.decisionRef });
       if (state.item && state.item.mid && typeof A.msgJump === 'function') {
         jumpedByThread[tid] = true;
         bumpRevision();
