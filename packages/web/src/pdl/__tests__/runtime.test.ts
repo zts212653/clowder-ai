@@ -2857,6 +2857,24 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('keeps a declared required dialog argument open until it contains text', async () => {
+    const { dom, w } = await boot();
+    try {
+      const submit = vi.fn();
+      w.eval("dialog({ title: 'Add', ok: 'Save', fields: [{ id: 'entry', arg: 'text', req: true }] })");
+      w.eval('S.dialog').on = submit;
+      const field = w.document.getElementById('entry');
+      field.value = '   ';
+      await w.eval('dialogSubmit()');
+      expect(submit).not.toHaveBeenCalled();
+      expect(w.eval('S.dialog.error')).toBeTruthy();
+      w.document.getElementById('entry').value = 'sample';
+      await w.eval('dialogSubmit()');
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.window.close();
+    }
+  });
   it('copies the sidebar conversation ID from the chosen row without switching conversations', async () => {
     const { dom, w } = await boot(undefined, (data) => {
       data.threads = [...data.threads, { ...data.threads[0], id: 'other-thread', title: 'Other thread' }];
