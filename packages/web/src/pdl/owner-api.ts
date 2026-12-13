@@ -30,6 +30,7 @@ export async function recoverPluginIcon(image: HTMLImageElement) {
     URL.revokeObjectURL(url);
     if (decoded || image.getAttribute('src') !== url) return;
   }
+  image.parentElement?.querySelector(':scope > .img-fallback')?.remove();
   image.replaceWith((id.split(/[.-]/).at(-1) || id)[0].toUpperCase());
 }
 

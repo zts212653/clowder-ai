@@ -15533,24 +15533,21 @@ pdl:
                   span: l
                   icon: folder
                   label:
-                    of: $.proj.name
+                    of: $.proj.isDefault
                     map:
-                      "":
-                        of: $.proj.home
+                      "true":
+                        t: chat.defaultWorkspace
+                        args:
+                          - $.proj.name
+                      _:
+                        of: $.proj.name
                         map:
-                          "true": t:chat.projectEmpty.true
-                          "false": t:chat.projectPath.
-                          _: $.proj.home
-                      _: $.proj.name
+                          "": t:chat.projectEmpty.true
+                          _: $.proj.name
                   tip:
                     t: composer.actions.projectTip
                     args:
-                      - t: chat.projectPath
-                        args:
-                          - of: $.home
-                            map:
-                              "true": $.proj.path
-                              _: $.proj.name
+                      - $.proj.path
                   act: popOpen
                   args:
                     pop:
@@ -16346,7 +16343,11 @@ pdl:
                       path: ""
                       icon: home
                       sub:
-                        - text: t:composerPop.options.unboundDirectory
+                        - text:
+                            of: $.workspace.path
+                            map:
+                              "": t:composerPop.options.unboundDirectory
+                              _: $.workspace.path
                       cur: $.noHomeProject
                       act: set
                       args:
@@ -17442,6 +17443,14 @@ pdl:
       retry:
         act: sidebarRetry
       blocks:
+        - type: notice
+          note: default-workspace
+          when: $.workspace.path
+          text:
+            t: chat.workspaceLocation
+            args:
+              - $.workspace.name
+              - $.workspace.path
         - type: empty
           when: $.readEmpty
           text: t:sidebarHistory.empty
@@ -17882,6 +17891,11 @@ pdl:
                   args:
                     v: org
                     id: "@id"
+                - label: t:wsStatus.copySessionId
+                  act: copy
+                  when: "@id"
+                  args:
+                    v: "@id"
                 - label: 导出对话…
                   act: dialog
                   args:
@@ -22254,6 +22268,7 @@ pdl:
                       id: um-default
                       options: $.onOpts
                       value: $.defaultCat
+                      none: $.defaultHint
                       label: t:members.defaultCat
                       change: umDefault
                 - label: t:members.dispatchPrefs

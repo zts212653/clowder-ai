@@ -54,7 +54,11 @@ export function useRoutingPreview({
   useEffect(() => {
     const changed = () => refresh((n) => n + 1);
     window.addEventListener('plugin-addresses-refreshed', changed);
-    return () => window.removeEventListener('plugin-addresses-refreshed', changed);
+    window.addEventListener('default-responder-changed', changed);
+    return () => {
+      window.removeEventListener('plugin-addresses-refreshed', changed);
+      window.removeEventListener('default-responder-changed', changed);
+    };
   }, []);
   const [state, setState] = useState<RoutingPreviewState>({ status: 'idle', targetCats: [], reason: null });
   const scopeKind = scope?.scope;

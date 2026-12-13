@@ -2840,6 +2840,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the default workspace in a new conversation and the sidebar without binding it as a selected project', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threadId = 'default';
+      data.defaultWorkspace = { path: '/workspace/example', name: 'example' };
+    });
+    try {
+      expect(w.eval('VM.chatComposer().proj')).toMatchObject({ name: 'example', path: '/workspace/example', isDefault: true });
+      expect(w.eval('VM.navThreads().workspace.path')).toBe('/workspace/example');
+      expect(w.document.body.textContent).toContain('默认工作区 · example');
+      expect(w.document.body.textContent).toContain('/workspace/example');
+      w.eval("CS.pop={kind:'projPick'};render(true)");
+      expect(w.eval('VM.chatPop().noHomeProject')).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('copies the sidebar conversation ID from the chosen row without switching conversations', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threads = [...data.threads, { ...data.threads[0], id: 'other-thread', title: 'Other thread' }];
+    });
+    try {
+      const writeText = vi.fn();
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } });
+      for (const id of ['other-thread', 'pdl-test']) {
+        declaredMenu(w, 'copy', '[data-tid="' + id + '"] ');
+        const copy = w.document.querySelector('#menu [data-act="copy"]');
+        expect(copy.textContent).toContain('复制会话 ID');
+        copy.click();
+        await w.__settled();
+        expect(writeText).toHaveBeenLastCalledWith(id);
+        expect(w.eval('chatPort.threadId')).toBe('pdl-test');
+      }
+    } finally {
+      dom.window.close();
+    }
+  });
   it('the message toolbar quote names the message it quotes', async () => {
     const { dom, w, action } = await boot();
     try {

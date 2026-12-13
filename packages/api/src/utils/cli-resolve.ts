@@ -207,7 +207,13 @@ export function resolveCliPathEntry(command: string, { absoluteOnly = false, npm
   const directories = hasPath ? [''] : searchPath.split(delimiter);
   const extensions =
     IS_WINDOWS && !/\.[^\\/]+$/.test(command)
-      ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';'), ...(npmShim ? ['.ps1'] : [])]
+      ? [
+          ...new Set([
+            '',
+            ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';'),
+            ...(npmShim ? ['.cmd', '.exe', '.bat', '.ps1'] : []),
+          ]),
+        ]
       : [''];
   for (const directory of directories) {
     const path = directory.replace(/^"|"$/g, '');

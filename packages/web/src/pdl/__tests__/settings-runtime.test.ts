@@ -949,7 +949,7 @@ it('projects the inherited member model and its source from the requested catalo
       accounts: [],
     })),
   };
-  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '' });
+  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '', isDefaultResponder: false });
   w.sessionStorage.setItem(
     'clowder:team-models',
     JSON.stringify({
@@ -1024,6 +1024,8 @@ it('projects the inherited member model and its source from the requested catalo
       via: 'app_server',
       accountName: '',
     });
+    expect(w.eval('VM.members().defaultCat')).toBe('');
+    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('未生效');
     expect(w.eval('VM.members().defaultCatOptions')).toEqual([{ id: 'codex', name: 'Codex', model: 'gpt-tool' }]);
     expect(w.eval('VM.members().preferences')).toEqual([]);
     const memberList = w.document.querySelector('[data-view="page.members"]').textContent;

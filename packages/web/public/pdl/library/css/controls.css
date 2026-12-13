@@ -89,6 +89,7 @@ button.chip:hover { color: var(--fg-strong); }
 .status[data-tone] b { color: var(--tone-c); font-weight: 500; }
 .notice { display: flex; gap: var(--notice-gap); align-items: first baseline; padding: var(--notice-pad); border-radius: var(--r-l); background: var(--bg-group); flex-wrap: wrap; }
 .notice .grow { flex: 1; min-width: calc(50 * var(--unit)); }
+.notice[data-note="default-workspace"] .grow { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; font-size: var(--fs-s); }
 .notice[data-tone] { background: var(--tone-soft); }
 .notice .ic { color: var(--fg-muted); }
 .notice[data-tone] .ic { color: var(--tone-c); }

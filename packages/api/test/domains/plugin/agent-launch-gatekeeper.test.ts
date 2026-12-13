@@ -492,6 +492,12 @@ test('Windows adapter discovery resolves static npm and batch targets without ru
   const previous = process.env.PATH;
   process.env.PATH = [bin, dirname(process.execPath), previous].join(delimiter);
   t.after(() => { process.env.PATH = previous; });
+  const previousExtensions = process.env.PATHEXT;
+  process.env.PATHEXT = '.EXE';
+  t.after(() => {
+    if (previousExtensions === undefined) delete process.env.PATHEXT;
+    else process.env.PATHEXT = previousExtensions;
+  });
   const script = join(bin, 'node_modules', 'example', 'cli.mjs');
   await mkdir(dirname(script), { recursive: true });
   await writeFile(script, '');

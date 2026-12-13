@@ -82,6 +82,7 @@ export interface SidebarSnapshot extends SidebarSource {
   executions: import('./chat-models').ChatData['executions'];
   projectPins: string[];
   projectNames: [string, string][];
+  defaultWorkspace?: import('./chat-models').ChatData['defaultWorkspace'];
   timeZone?: string;
 }
 export interface SidebarDiff {

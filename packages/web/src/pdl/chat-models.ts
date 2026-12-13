@@ -53,6 +53,7 @@ function watcherSentence(content: string, target: string | undefined, threadId: 
 export interface ChatData {
   threadId: string;
   newProjectId?: string;
+  defaultWorkspace?: { name: string; path: string };
   threads: Thread[];
   /** The thread list's first read is still running. */
   threadsLoading?: boolean;
@@ -1517,6 +1518,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     get chatComposer() {
       const draftReply = reply();
       const home = data.threadId === 'default';
+      const project = home ? data.newProjectId : thread()?.projectPath;
+      const bound = project && project !== 'default' ? project : '';
       const auto = !ui.target && !ui.whisper;
       const preview = data.routingPreview;
       const requiresConfirmation = home && auto && preview.status === 'ready' && preview.requiresConfirmation;
@@ -1631,12 +1634,10 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           },
         },
         proj: {
-          home: data.threadId === 'default',
-          name: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)
-            ? (data.projectNames?.get((data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)!) ??
-              projectDisplayName((data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)!))
-            : '',
-          path: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath) ?? '',
+          home,
+          isDefault: !bound && !!data.defaultWorkspace,
+          name: bound ? (data.projectNames?.get(bound) ?? projectDisplayName(bound)) : (data.defaultWorkspace?.name ?? ''),
+          path: bound || data.defaultWorkspace?.path || '',
         },
         target: {
           who: single ? target() : null,
@@ -1784,16 +1785,20 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           attachments: attachments(),
           sendScope: ui.sendScope,
         };
-      if (kind === 'projView')
-        return { ...base, noProject: !thread()?.projectPath, pathCopy: thread()?.projectPath ?? '' };
+      if (kind === 'projView') {
+        const project = thread()?.projectPath;
+        const path = project && project !== 'default' ? project : data.defaultWorkspace?.path;
+        return { ...base, noProject: !path, pathCopy: path ?? '' };
+      }
       if (kind === 'projPick')
         return {
           ...base,
           noHomeProject: !data.newProjectId,
+          workspace: data.defaultWorkspace,
           projects: [
             ...new Set([...data.threads.map((t) => t.projectPath), ...(data.newProjectId ? [data.newProjectId] : [])]),
           ]
-            .filter(Boolean)
+            .filter((path) => !!path && path !== 'default')
             .map((path) => ({
               id: path,
               path,

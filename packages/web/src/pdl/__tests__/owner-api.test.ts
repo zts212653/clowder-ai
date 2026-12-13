@@ -30,6 +30,7 @@ it('recovers a failed plugin glyph through the owner API without accepting arbit
     await recoverPluginIcon(image);
     expect(apiFetch).toHaveBeenCalledTimes(1);
     image.src = path;
+    glyph.insertAdjacentHTML('afterbegin', '<span class="img-fallback">?</span>');
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response('not an icon', { status: 404 }));
     await recoverPluginIcon(image);
     expect(glyph.textContent).toBe('A');

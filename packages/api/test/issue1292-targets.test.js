@@ -15,6 +15,21 @@ import { resolveCatTarget } from '../dist/domains/cats/services/agents/routing/c
 import { createActorResolver } from '../dist/infrastructure/scheduler/ActorResolver.js';
 import { successorFixture } from './helpers/successor-routing-fixture.js';
 
+it('an implicit new conversation uses the only available member when the template default is absent', async (t) => {
+  const h = successorFixture(t, { opus: { successor: undefined } });
+  delete process.env.DEFAULT_CAT_ID;
+  const codex = catRegistry.getAllConfigs().codex;
+  catRegistry.reset();
+  catRegistry.register('codex', codex);
+  const preview = await h.router.previewTargets('work', { threadId: h.threadId, prospectivePreferredCats: [] });
+  assert.deepEqual(preview.targetCats, ['codex']);
+  assert.equal(getDefaultCatId(), 'codex');
+  assert.deepEqual(await h.router.resolveSendTargets([], h.threadId, 'work'), ['codex']);
+  setRuntimeDefaultCatId('opus');
+  assert.equal(getDefaultCatId(), '__none__');
+  assert.deepEqual(await h.router.resolveSendTargets([], h.threadId, 'work'), []);
+});
+
 it('explicit disabled mention warns with canonical successor first, without redirect or participants', async (t) => {
   const h = successorFixture(t);
   const result = await h.router.resolveTargetsAndIntent('@opus work', h.threadId, { persist: true });

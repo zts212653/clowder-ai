@@ -960,7 +960,12 @@ export function getDefaultCatId(): CatId {
       _defaultCatId = createCatId(variant?.catId ?? firstBreed.catId);
     }
   }
-  return (_defaultCatId && resolveCatSuccessor(_defaultCatId)) || createCatId('__none__');
+  const preferred = _defaultCatId && resolveCatSuccessor(_defaultCatId);
+  if (preferred) return preferred;
+  // A newly created single-member roster may not contain the template's first breed.
+  // Never replace an explicit default or guess between multiple possible recipients.
+  const available = catRegistry.getAllIds().filter((id) => isCatAvailable(id));
+  return available.length === 1 ? available[0]! : createCatId('__none__');
 }
 
 /** F154 AC-A4: Set runtime default cat override. Owner-gated at the API layer. */

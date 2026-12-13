@@ -96,7 +96,7 @@ A.selPick = function (d) {
 function memberLead(id) { return id ? whoAva(id, { size: 's', tip: false }) : ''; }   /* 空值是“不选”那一项：没有前导 */
 function memberLabel(id) { const m = WHO_DATA.member(id); const line = [m.modelLabel || m.model, m.effortLabel || m.effort].filter(Boolean).join(' '); return [m.breed, m.name, line].filter(Boolean).join(' · ') || m.handle || id; }
 function memberPick(o) {
-  const ps = (o.none != null && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
+  const ps = (o.none && !o.multi ? [['', o.none]] : []).concat(o.pool.map(function (id) { return { v: id, label: memberLabel(id), short: WHO_DATA.member(id).name }; }));
   const current = !o.multi && o.value ? memberLabel(o.value) : '';
   return sel(o.id, ps, o.multi ? o.value || [] : o.value || '', { lead: memberLead, change: o.change, data: o.data, label: o.label, multi: !!o.multi, act: o.act, args: o.args, key: 'id', none: o.none, tip: current || undefined });   /* 单选、多选都是下拉本身（multi 模式），前导是头像；悬停看完整全称 */
 }

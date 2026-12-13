@@ -67,6 +67,7 @@ export function fixtureSidebar(data: ChatData, source: Partial<SidebarSource> = 
     executions: data.executions,
     projectPins: [...(data.projectPins ?? [])],
     projectNames: [...(data.projectNames ?? [])],
+    defaultWorkspace: data.defaultWorkspace,
     timeZone: data.me.timeZone,
     load: '',
   };

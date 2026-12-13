@@ -278,6 +278,7 @@ function bindMembers() {
         return !c.roster || c.roster.available;
       },
       on = all.filter(enabled),
+      defaultCat = on.find((c) => c.isDefaultResponder)?.id || '',
       carrier = function (c) {
         return c.identityProtection && c.identityProtection.kind === 'builtin-cloud'
           ? 'cloud'
@@ -329,11 +330,8 @@ function bindMembers() {
           stale: p.reviewAfter != null && p.reviewAfter <= Date.now(),
         };
       }),
-      defaultCat: (
-        all.find(function (c) {
-          return c.isDefaultResponder;
-        }) || {}
-      ).id,
+      defaultCat,
+      defaultHint: defaultCat ? '' : tc('members.defaultMissing'),
       counts: { all: all.length, on: on.length, off: all.length - on.length },
       filter: S.memberFilter,
       owner: { name: source.owner.name, tags: source.owner.mentionPatterns },
@@ -393,6 +391,7 @@ function bindMembers() {
     render(true);
   };
   CHANGES.umDefault = async function (e) {
+    if (!e.target.value) return;
     try {
       await act('memberDefault', { id: e.target.value });
       render(true);

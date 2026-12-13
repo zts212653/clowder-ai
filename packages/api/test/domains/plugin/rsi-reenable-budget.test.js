@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { tarArchive } from '../../../scripts/bundled-plugin-artifacts.mjs';
 import { ModulePluginRuntime } from '../../../dist/domains/plugin/builtin-runtime/carriers/module-plugin-runtime.js';
 import { BundledPluginRuntimeCarrier } from '../../../dist/domains/plugin/builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { PluginRuntimeCarrierRouter } from '../../../dist/domains/plugin/carrier/runtime-carrier.js';
@@ -17,16 +18,41 @@ import {
 } from '../../../dist/domains/plugin/index.js';
 import { fileBasedMcpIO } from '../../../dist/config/capabilities/capability-mcp-service.js';
 
-const RSI_ARCHIVE = fileURLToPath(
-  new URL(
-    '../../../src/domains/plugin/bundled-packages/official.rsi-lab-portal/0.1.0-alpha.0/package.tgz',
-    import.meta.url,
-  ),
-);
+// A locally installed portal still contributes both an MCP server and a skill.
+async function portalFixture(root) {
+  const archive = join(root, 'portal.tgz');
+  const version = '1.0.0';
+  const contributions = [
+    { type: 'mcp', id: 'portal', runtime: { transport: 'stdio', entrypoint: 'dist/mcp.js' } },
+    { type: 'skill', id: 'portal', path: 'skills/portal' },
+  ];
+  const manifest = {
+    pluginId: 'test.portal',
+    name: 'Portal fixture',
+    version,
+    contractVersion: '0.4.0-candidate.0',
+    runtime: { transport: 'builtin', entrypoint: 'dist/index.js' },
+    features: [{
+      id: 'portal', name: 'Portal', resources: [],
+      contributions: contributions.map(({ type, id }) => ({ type, id })),
+    }],
+    contributions,
+  };
+  const files = {
+    'plugin.yaml': JSON.stringify(manifest),
+    'package.json': JSON.stringify({ name: '@clowder-ai/fixture-portal', version, type: 'module' }),
+    'dist/index.js': 'export default { create() { return { start() { return { actions: {}, stop() {} }; } }; } };',
+    'dist/mcp.js': 'export {};',
+    'skills/portal/SKILL.md': '# Portal fixture\n',
+  };
+  const entries = Object.entries(files).map(([name, data]) => ({ name: 'package/' + name, bytes: Buffer.from(data) }));
+  await writeFile(archive, gzipSync(tarArchive(entries)));
+  return archive;
+}
 const REENABLE_BUDGET_MS = 5_000;
 
 test(
-  'disable -> re-enable of the bundled RSI Lab portal converges under the 5s budget',
+  'disable -> re-enable of a locally installed portal converges under the 5s budget',
   { timeout: 180_000 },
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'rsi-reenable-budget-'));
@@ -37,7 +63,7 @@ test(
       const inventory = new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_rsi_reenable' });
       const installed = await new LocalPluginPackageAdmission({ inventory, packagesRoot }).install({
         kind: 'local-archive',
-        path: RSI_ARCHIVE,
+        path: await portalFixture(root),
       });
       const id = installed.pluginInstanceId;
       await store.transaction(async (transaction) => {
@@ -84,7 +110,7 @@ test(
       );
 
       await router.start(id);
-      const resourceRoot = pluginResourceRoot({ projectRoot, resourcesRoot: resources.resourcesRoot }, 'official.rsi-lab-portal');
+      const resourceRoot = pluginResourceRoot({ projectRoot, resourcesRoot: resources.resourcesRoot }, 'test.portal');
       assert.equal(existsSync(resourceRoot), true, 'enable must materialize the declared resources');
 
       const stopStarted = performance.now();

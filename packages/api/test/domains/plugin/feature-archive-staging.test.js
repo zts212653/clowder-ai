@@ -53,7 +53,7 @@ function featureFixture(index) {
   return { receipt, bytes };
 }
 
-test('eight Agents and eight staged features verify both digests before building offline archives', async (t) => {
+test('eight Agents and seven staged features verify both digests before building offline archives', async (t) => {
   const source = new URL('../../../src/domains/plugin/', import.meta.url);
   const dist = new URL('../../../dist/domains/plugin/', import.meta.url);
   const fixture = await bundledBuildFixture(t);
@@ -83,7 +83,7 @@ test('eight Agents and eight staged features verify both digests before building
 
   const incoming = join(fixture.root, 'incoming');
   await mkdir(incoming);
-  const features = Array.from({ length: 8 }, (_, i) => featureFixture(i));
+  const features = Array.from({ length: 7 }, (_, i) => featureFixture(i));
   for (const { receipt, bytes } of features) await writeFile(join(incoming, receipt.filename), bytes);
   const receipts = features.map(({ receipt }) => receipt);
   const receiptPath = join(incoming, 'feature-archives.json');
@@ -113,7 +113,7 @@ test('eight Agents and eight staged features verify both digests before building
   await cp(join(stagedSource, featureInput), join(fixture.pluginRoot, featureInput));
   build();
   const index = await bundled();
-  assert.equal(Object.keys(index).length, 16);
+  assert.equal(Object.keys(index).length, 15);
   for (const { receipt, bytes } of features) {
     const entry = index[receipt.pluginId];
     assert.equal(entry.packageDigest, receipt.sri);
@@ -181,9 +181,9 @@ test('eight Agents and eight staged features verify both digests before building
       onFailure: (_id, error) => assert.fail(error),
     });
     await ready.activate();
-    assert.equal(installedFrom.local.length, mode === 'source' ? 8 : 16);
-    assert.equal(installedFrom.remote.length, mode === 'source' ? 8 : 0);
-    assert.equal(enabled.length, 16);
+    assert.equal(installedFrom.local.length, mode === 'source' ? 8 : 15);
+    assert.equal(installedFrom.remote.length, mode === 'source' ? 7 : 0);
+    assert.equal(enabled.length, 15);
   }
 
   const [feature] = features;

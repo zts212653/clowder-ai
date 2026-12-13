@@ -80,6 +80,8 @@
     "l0Title": "L0 system prompt template"
   },
   "members": {
+    "defaultCat": "Default responder",
+    "defaultMissing": "No active default. Choose a responder.",
     "avatarCorrection": {
       "open": "Canonical avatar",
       "upload": "Upload new version"
