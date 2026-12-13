@@ -1669,6 +1669,47 @@ it('recovers an unconfirmed legacy draft without replaying its lost plugin refer
   expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
 });
 
+it.each([
+  { fields: { roleDescription: '' }, message: '角色描述不能为空' },
+  { fields: { roleDescription: ' \n ' }, message: '角色描述不能为空' },
+  { fields: { name: ' ', displayName: '' }, message: '成员名称不能为空' },
+  { fields: { mentionPatterns: ' , \n, ' }, message: '至少添加 1 个 @ 名字。' },
+  { fields: { colorPrimary: ' ' }, message: '代表色不能为空' },
+  { fields: { colorSecondary: '' }, message: '代表色不能为空' },
+])('blocks empty required member fields $fields before PATCH or POST', async ({ fields, message }) => {
+  const cat = cats[0];
+  const form = { ...initialState(cat), ...fields };
+  const updates: MemberSaveUpdate[] = [];
+  await expect(
+    saveMember(form, cat, cat.configurationRevision, undefined, (update) => updates.push(update)),
+  ).rejects.toThrow(message);
+  expect(updates.at(-1)).toMatchObject({ state: 'idle', error: message });
+  expect(updates.at(-1)?.draft.pendingWrite).toBeUndefined();
+  await expect(saveMember({ ...form, catId: 'new-member' }, null, undefined)).rejects.toThrow(message);
+  expect(writes).toEqual([]);
+  expect(refreshCatsNow).not.toHaveBeenCalled();
+});
+
+it('allows the default avatar on create but blocks an explicit empty avatar on edit', async () => {
+  const cat = { ...cats[0], avatar: '/avatars/original.png' };
+  const form = { ...initialState(cat), avatar: ' ', displayName: '' };
+  await expect(saveMember(form, cat, cat.configurationRevision)).rejects.toThrow('头像路径不能为空');
+  expect(writes).toEqual([]);
+  await saveMember({ ...form, catId: 'new-member' }, null, undefined);
+  expect(writes).toMatchObject([{ path: '/api/cats', body: { displayName: cat.name, avatar: '' } }]);
+});
+
+it('can clear optional profile text without resubmitting missing legacy role or handles', async () => {
+  const cat = { ...cats[0], roleDescription: '', mentionPatterns: [], personality: 'quiet', nickname: 'C' };
+  await saveMember({ ...initialState(cat), nickname: '', personality: '' }, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: `/api/cats/${cat.id}`,
+      body: { nickname: '', personality: '', expectedRevision: cat.configurationRevision },
+    },
+  ]);
+});
+
 it('keeps failed owner writes failed without publishing success, and creates via the real endpoint', async () => {
   const form = { ...initialState(cats[0]), catId: 'new-member' };
   rejectWrite = true;
