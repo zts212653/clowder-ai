@@ -11,7 +11,7 @@ function button(label: string, o: Record<string, unknown> = {}) {
   }">${o.icon ? `<i data-icon="${o.icon}"></i>` : ''}${o.iconOnly ? '' : label}</button>`;
 }
 
-function shellContext(options: { navExpanded?: boolean; hiddenPlugin?: boolean } = {}) {
+function shellContext(options: { navExpanded?: boolean; hiddenPlugin?: boolean; route?: string } = {}) {
   const memoryPage = function memoryPage() {};
   const entry = (id: string) => {
     if (String(id).startsWith('plugin:'))
@@ -43,7 +43,14 @@ function shellContext(options: { navExpanded?: boolean; hiddenPlugin?: boolean }
     beforeRender() {},
     A: {},
     STATE_ROOTS: {},
-    S: { navOpen: false, layout: 'three', editLayout: false, popOn: {}, popOrder: [] },
+    S: {
+      navOpen: false,
+      layout: 'three',
+      editLayout: false,
+      popOn: {},
+      popOrder: [],
+      ...(options.route ? { route: options.route } : {}),
+    },
     APP_CLASS: [],
     NAV_RESET: [],
     KEY_FNS: [],
@@ -85,7 +92,12 @@ function shellContext(options: { navExpanded?: boolean; hiddenPlugin?: boolean }
       navExpanded: !!options.navExpanded,
       workbenchExpanded: false,
       nav: button('list', { act: 'topbarToggleNav', data: ' data-panel-toggle="nav"' }),
-      workbench: '',
+      workbench: button('workbench', {
+        iconOnly: true,
+        icon: 'panelRight',
+        act: 'topbarToggleWorkbench',
+        data: ' data-panel-toggle="workbench"',
+      }),
     }),
     nodeId: (node: HTMLElement) => node.id,
     pdlLayout: () => ({ panelToggles: 'integrated', order: ['rail', 'nav', 'main'] }),
@@ -119,7 +131,12 @@ function shellContext(options: { navExpanded?: boolean; hiddenPlugin?: boolean }
         navExpanded: !!options.navExpanded,
         workbenchExpanded: false,
         nav: button('list', { act: 'topbarToggleNav', data: ' data-panel-toggle="nav"' }),
-        workbench: '',
+        workbench: button('workbench', {
+          iconOnly: true,
+          icon: 'panelRight',
+          act: 'topbarToggleWorkbench',
+          data: ' data-panel-toggle="workbench"',
+        }),
       }),
     },
     pdlLayoutPanelToggles: null,
@@ -139,16 +156,76 @@ describe('collapsed sidebar search', () => {
     expect(html).toContain('aria-keyshortcuts="Control+K Meta+K"');
   });
 
+  it('puts the collapsed nav and search directly in the chat head with the workbench switch at the right', () => {
+    const { context } = shellContext({ navExpanded: false, route: 'chat' });
+    const controls = runInContext('integratedChatHeadControls()', context) as {
+      left: string[];
+      right: string[];
+    };
+    expect(controls.left).toHaveLength(2);
+    expect(controls.left[0]).toContain('data-panel-toggle="nav"');
+    expect(controls.left[1]).toContain('data-nav-collapsed-search="1"');
+    expect(controls.left[1]).toContain('data-act="searchOpen"');
+    expect(controls.left[1]).toContain('aria-label="搜索"');
+    expect(controls.left[1]).toContain('aria-keyshortcuts="Control+K Meta+K"');
+    expect(controls.right).toHaveLength(1);
+    expect(controls.right[0]).toContain('data-panel-toggle="workbench"');
+    expect(controls.right[0]).toContain('data-act="topbarToggleWorkbench"');
+  });
+
+  it('does not add a second controls row to chat and home, and keeps one fallback row elsewhere', () => {
+    for (const route of ['chat', 'home']) {
+      const { context } = shellContext({ navExpanded: false, route });
+      expect(runInContext('collapsedPanelControls()', context)).toBe('');
+    }
+    const { context } = shellContext({ navExpanded: false, route: 'works' });
+    const html = runInContext('collapsedPanelControls()', context) as string;
+    expect(html.match(/data-panel-toggle="nav"/g)).toHaveLength(1);
+    expect(html.match(/data-nav-collapsed-search/g)).toHaveLength(1);
+    expect(html.match(/data-panel-toggle="workbench"/g)).toHaveLength(1);
+  });
+
+  it('moves the nav switch to the expanded sidebar head without a duplicate search entry', () => {
+    const { context } = shellContext({ navExpanded: true, route: 'chat' });
+    const controls = runInContext('integratedChatHeadControls()', context) as {
+      left: string[];
+      right: string[];
+    };
+    expect(controls.left).toEqual([]);
+    expect(controls.right).toHaveLength(1);
+    expect(controls.right[0]).toContain('data-panel-toggle="workbench"');
+    expect(runInContext('collapsedPanelControls()', context)).toBe('');
+  });
+
   it('does not duplicate the search entry while the sidebar is expanded', () => {
     const { context } = shellContext({ navExpanded: true });
     const html = runInContext('collapsedPanelControls()', context) as string;
     expect(html).not.toContain('data-nav-collapsed-search');
   });
 
-  it('expands the sidebar and focuses the search field when the entry is activated', () => {
-    const focused: string[] = [];
+  it.each(['button', 'shortcut'])('expands and anchors sidebar search before focusing via %s', (trigger) => {
+    document.body.replaceChildren();
+    const shell = shellContext({ navExpanded: false, route: 'works' });
+    const collapsedHtml = runInContext('collapsedPanelControls()', shell.context) as string;
+    expect(collapsedHtml).toContain('data-nav-collapsed-search="1"');
+    const head = document.createElement('div');
+    head.className = 'main-col';
+    head.innerHTML = collapsedHtml;
+    const collapsedEntry = head.querySelector<HTMLButtonElement>('[data-nav-collapsed-search]');
+    expect(collapsedEntry).not.toBeNull();
+    const nav = document.createElement('div');
+    nav.className = 'nav';
+    document.body.append(head, nav);
+
     const CS = { navHidden: true, navFind: false };
-    const anchored: string[] = [];
+    const events: string[] = [];
+    const anchors: {
+      key: string;
+      selector: string;
+      target: Element | null;
+      collapsedGone: boolean;
+    }[] = [];
+    let expandedSearch: HTMLButtonElement | null = null;
     const context = createContext({
       document,
       window,
@@ -171,10 +248,26 @@ describe('collapsed sidebar search', () => {
       space: () => 'cafe',
       chatPort: { threadId: 'thread-1' },
       go() {},
-      render() {},
-      popAnchorAt: (key: string) => anchored.push(key),
+      render() {
+        events.push('render');
+        if (expandedSearch) return;
+        collapsedEntry?.remove();
+        expandedSearch = document.createElement('button');
+        expandedSearch.dataset.act = 'searchOpen';
+        expandedSearch.setAttribute('aria-label', '搜索');
+        nav.append(expandedSearch);
+      },
+      popAnchorAt: (key: string, selector: string) => {
+        events.push('anchor');
+        anchors.push({
+          key,
+          selector,
+          target: document.querySelector(selector),
+          collapsedGone: !document.body.contains(collapsedEntry),
+        });
+      },
       focusField: (id: string) => {
-        focused.push(id);
+        events.push('focus');
         const input = document.createElement('input');
         input.id = id;
         document.body.append(input);
@@ -186,12 +279,21 @@ describe('collapsed sidebar search', () => {
     });
     runInContext(sidebarSource, context, { filename: 'pdl-app/sidebar.js' });
     runInContext('bindSidebar()', context);
-    runInContext('A.searchOpen({}, null)', context);
+    if (trigger === 'button') collapsedEntry?.focus();
+    context.__entry = trigger === 'button' ? collapsedEntry : null;
+    runInContext('A.searchOpen({}, __entry)', context);
+
     expect(CS.navHidden).toBe(false);
     expect(CS.navFind).toBe(true);
-    expect(focused).toEqual(['nav-q']);
-    expect(anchored).toEqual(['navFind']);
+    expect(events).toEqual(['render', 'anchor', 'render', 'focus']);
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].key).toBe('navFind');
+    expect(anchors[0].selector).toBe('.nav [data-act="searchOpen"]');
+    expect(anchors[0].target).toBe(expandedSearch);
+    expect(anchors[0].collapsedGone).toBe(true);
+    expect(collapsedEntry?.isConnected).toBe(false);
     expect(document.activeElement?.id).toBe('nav-q');
+    document.body.replaceChildren();
   });
 });
 

@@ -114,7 +114,7 @@
 .cafe-tints button { width: var(--ctl-xs); height: var(--ctl-xs); border-radius: 50%; border: 0; cursor: pointer; padding: 0; }
 .cafe-tints button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 3.5px var(--fg-strong); }
 /* ── 对话页 ── */
-.chat { display: flex; flex-direction: column; height: 100%; position: relative; }   /* relative：工作台收起时的菜单条、把手是对话主窗口的子节点，贴着它的右边缘 */
+.chat { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; height: 100%; position: relative; }   /* relative：工作台收起时的菜单条、把手是对话主窗口的子节点，贴着它的右边缘 */
 .msg-head .cafe-tagt { margin-left: var(--sp-hair); }
 .user-msg .chips { justify-content: flex-end; }
 .cafe-checks li.done { color: var(--fg-muted); }

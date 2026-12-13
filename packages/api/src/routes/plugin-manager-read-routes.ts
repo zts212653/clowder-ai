@@ -13,6 +13,99 @@ import {
 } from './plugin-manager-route-contract.js';
 import type { PluginManagerRouteOptions } from './plugin-manager-routes.js';
 
+/**
+ * The list route may wait this long for the full online-backed projection. The
+ * remaining slice of the console's 1s interaction budget is reserved for the
+ * local projection that is served when remote discovery is slow.
+ */
+export const PLUGIN_LIST_ONLINE_BUDGET_MS = 600;
+
+type PluginManagerRouteService = PluginManagerRouteOptions['manager'];
+type PluginListResponse = Awaited<ReturnType<PluginManagerRouteService['list']>>;
+
+const LIST_BUDGET_EXPIRED = Symbol('plugin-list-budget-expired');
+
+/**
+ * One local projection may be in flight for one manager at a time. This is
+ * coalescing, not caching: the promise is dropped as soon as it settles, so a
+ * later request always observes current inventory and cannot receive an older
+ * request's response.
+ */
+const pendingLocalLists = new WeakMap<object, Promise<PluginListResponse>>();
+
+function readLocalList(manager: PluginManagerRouteService): Promise<PluginListResponse> {
+  const pending = pendingLocalLists.get(manager);
+  if (pending) return pending;
+  const read = Promise.resolve()
+    .then(() => manager.listLocal())
+    .finally(() => {
+      pendingLocalLists.delete(manager);
+    });
+  pendingLocalLists.set(manager, read);
+  return read;
+}
+
+function startListBudget(ms: number): { readonly expired: Promise<typeof LIST_BUDGET_EXPIRED>; cancel(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<typeof LIST_BUDGET_EXPIRED>((resolve) => {
+    timer = setTimeout(() => resolve(LIST_BUDGET_EXPIRED), ms);
+  });
+  return {
+    expired,
+    cancel() {
+      if (timer !== undefined) clearTimeout(timer);
+    },
+  };
+}
+
+const LOCAL_FALLBACK_CATALOG_MESSAGE = 'Online plugin discovery is still running; showing the local inventory.';
+
+/**
+ * A local projection can reuse the last fresh catalog snapshot. Returning that
+ * status would claim the online discovery completed, so an over-budget fallback
+ * reports loading instead while keeping a real degraded/unavailable outcome.
+ */
+function localFallbackList(response: PluginListResponse): PluginListResponse {
+  if (response.catalog.status !== 'fresh') return response;
+  return {
+    ...response,
+    catalog: {
+      ...response.catalog,
+      status: 'loading',
+      message: response.catalog.message ?? LOCAL_FALLBACK_CATALOG_MESSAGE,
+    },
+  };
+}
+
+/**
+ * Prefer the complete online-backed list. When discovery outlives the budget,
+ * serve the local projection instead (installed, bundled and last-good registry
+ * entries) while the manager's single-flight refresh keeps running for later
+ * requests. A real online failure still reaches sendManagerError; it is never
+ * reported as a successful full list.
+ */
+async function readListWithinBudget(manager: PluginManagerRouteService): Promise<PluginListResponse> {
+  const online = Promise.resolve().then(() => manager.list());
+  // The refresh may settle after this request has already chosen the local
+  // projection. Consume that outcome so a late rejection cannot go unhandled.
+  void online.catch(() => undefined);
+  const budget = startListBudget(PLUGIN_LIST_ONLINE_BUDGET_MS);
+  let winner: PluginListResponse | typeof LIST_BUDGET_EXPIRED;
+  try {
+    winner = await Promise.race([online, budget.expired]);
+  } finally {
+    budget.cancel();
+  }
+  if (winner !== LIST_BUDGET_EXPIRED) return winner;
+  try {
+    return localFallbackList(await readLocalList(manager));
+  } catch {
+    // A broken local projection is not a reason to discard a refresh that is
+    // still in flight; surface its real outcome (success or failure) instead.
+    return online;
+  }
+}
+
 const MAX_BATCH_ICON_IDS = 32;
 const batchIconIdsSchema = z
   .object({
@@ -92,7 +185,13 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const access = requirePluginReadAccess(request, accessOptions);
     if ('error' in access) return pluginAccessError(reply, access);
     try {
-      return await options.manager.list();
+      const response = await readListWithinBudget(options.manager);
+      try {
+        request.assertSessionCurrent?.();
+      } catch {
+        return reply.code(401).send({ error: 'Plugin read endpoint requires an authenticated session' });
+      }
+      return response;
     } catch (error) {
       return sendManagerError(reply, error);
     }

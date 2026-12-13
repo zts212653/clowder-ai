@@ -1,3 +1,5 @@
+import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
+
 /** Absolute paths reported by a successful native file tool, never model arguments or session cwd. */
 export interface NativeFileResultEvidence {
   readonly kind: 'claude-post-tool-result';
@@ -11,7 +13,8 @@ export function readNativeFileResultEvidence(value: unknown): NativeFileResultEv
   if (
     evidence.kind !== 'claude-post-tool-result' ||
     typeof path !== 'string' ||
-    !path.startsWith('/') ||
+    // A real Windows drive/UNC path is absolute evidence too; the Host runs on both families.
+    !isAbsoluteFilesystemPath(path) ||
     path.length > 4096 ||
     path.includes('\0')
   )

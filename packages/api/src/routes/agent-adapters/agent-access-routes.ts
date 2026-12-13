@@ -426,6 +426,20 @@ export function registerAgentAccessRoutes(
     const probeCommand = command && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(command)
       ? command + (versionCheck ? ' --version' : '')
       : undefined;
+    // A copyable login command is projected only for the standard login reason and only when
+    // the installed declaration still names the exact bundled client on both public fields.
+    // Plugin arguments, paths and reason text are never interpolated into this fixed text.
+    const bundledClientId = bundledClientIds.get(listed.ref);
+    const declaredClientId = 'clientId' in entry ? entry.clientId : undefined;
+    const declaredNativeCommand = detection?.source === 'packageNode' ? detection.nativeInput?.command : undefined;
+    const loginCommand =
+      status === 'login-required' &&
+      reason === 'auth_login_required' &&
+      bundledClientId !== undefined &&
+      declaredClientId === bundledClientId &&
+      declaredNativeCommand === bundledClientId
+        ? `${bundledClientId} auth login`
+        : undefined;
     const readinessStatus = status === 'not-installed' && probeCommand ? 'not_installed'
       : status === 'unavailable' ? 'unknown'
       : status === 'login-required' ? 'login_required'
@@ -447,7 +461,15 @@ export function registerAgentAccessRoutes(
       ...(probeCommand && (status === 'not-installed' || status === 'unavailable')
         ? { setupTarget: 'inline' as const, setupHint: probeCommand }
         : {}),
-      ...(readinessStatus ? { readiness: { status: readinessStatus, checkedAt: Date.now() } } : {}),
+      ...(readinessStatus
+        ? {
+            readiness: {
+              status: readinessStatus,
+              checkedAt: Date.now(),
+              ...(loginCommand ? { loginCommand } : {}),
+            },
+          }
+        : {}),
     };
     return {
       kind: 'candidate',

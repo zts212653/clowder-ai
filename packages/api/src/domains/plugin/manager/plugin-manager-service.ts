@@ -22,6 +22,7 @@ import {
   type PluginMessageDelivery,
 } from '@clowder-ai/plugin-contract';
 import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
+import { BUNDLED_FEEDBACK_PLUGIN_ID, isSupersededBundledFeedbackPlugin } from '../bundled-plugin-definitions.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
 import { MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
@@ -328,11 +329,10 @@ export class PluginManagerService {
     const read = this.options.consolePdl;
     if (!read) return response;
     const plugins = await Promise.all(
-      response.plugins.map(async (plugin) =>
-        plugin.artifact === 'installed' && plugin.packageDigest
-          ? { ...plugin, consolePdl: await read(plugin.packageDigest) }
-          : plugin,
-      ),
+      response.plugins.map(async (plugin) => {
+        if (plugin.artifact !== 'installed' || !plugin.packageDigest) return plugin;
+        return { ...plugin, consolePdl: await read(plugin.packageDigest) };
+      }),
     );
     return { ...response, plugins };
   }
@@ -377,6 +377,8 @@ export class PluginManagerService {
     const eligible = inventory.instances.flatMap((instance) => {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
         return [];
+      // The baked variant is the only feedback console this distribution registers.
+      if (isSupersededBundledFeedbackPlugin(instance.pluginId, BUNDLED_FEEDBACK_PLUGIN_ID)) return [];
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
       return pkg?.packageState === 'installed' && pkg.manifest ? [instance] : [];
     });
@@ -835,9 +837,12 @@ export class PluginManagerService {
       .sort((left, right) => left.plugin.displayName.localeCompare(right.plugin.displayName));
     return {
       response: {
-        plugins: entries.map(({ plugin }) => {
+        // A display list shows only the feedback variant baked into this build.
+        // Details and entries keep the superseded install so its state stays intact.
+        plugins: entries.flatMap(({ plugin }) => {
+          if (isSupersededBundledFeedbackPlugin(plugin.pluginId, BUNDLED_FEEDBACK_PLUGIN_ID)) return [];
           const operation = this.operations.get(plugin.pluginId);
-          return operation ? { ...plugin, operation } : plugin;
+          return [operation ? { ...plugin, operation } : plugin];
         }),
         catalog: catalogProjection(catalog),
       },

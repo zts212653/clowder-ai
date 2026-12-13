@@ -101,7 +101,9 @@ function navSlot(slot) {
 
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
-  const cls = o.hidden ? 'cafe-hidden' : o.cls;
+  /* 设置空间没有自己的 hidden 绑定：和会话侧栏用同一个 cs.navHidden，开关才能真正收展 */
+  const hidden = o.hidden != null ? o.hidden : integratedLayout() && space() === 'settings' ? !!CS.navHidden : false;
+  const cls = hidden ? 'cafe-hidden' : o.cls;
   const toggles = integratedPanelToggles();
   const head = (o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '')) + (toggles?.navExpanded ? toggles.nav : '');
   const cafe = o.scrollId === 'cafe-nav-scroll';
@@ -155,18 +157,42 @@ function popX(k) { return popExits(k, 'x') ? btn(tc('common.close'), { iconOnly:
 /* 内置容器的画法（区域引擎）：窄栏、侧栏、身体（主区 + 工作台的分栏）、主区（页面容器的栈顶）、工作台（标签式容器） */
 CT_DRAW.rail = function () { return { key: 'rail', html: rail(), col: 'var(--rail-w)' }; };
 CT_DRAW.nav = function () { const sp = space(), html = NAV_OVERRIDE[sp] ? NAV_OVERRIDE[sp]() : ''; return html ? { key: 'nav', html: html, col: 'var(--nav-w, var(--nav-w0))', drawer: true } : null; };
+function integratedLayout() {
+  return typeof pdlLayout === 'function' && pdlLayout().panelToggles === 'integrated';
+}
 function integratedPanelToggles() {
-  const toggles = pdlLayout().panelToggles === 'integrated' && ENGINE_PARTS.panelToggles?.();
+  const toggles = integratedLayout() && ENGINE_PARTS.panelToggles?.();
   return toggles?.shown ? toggles : null;
 }
-function collapsedPanelControls() {
-  const t = integratedPanelToggles(), label = tc('common.search');
-  /* 侧栏收起后标题行整块不画（.nav.cafe-hidden），入口里的搜索也就点不到了：在主区顶上留一个同义的搜索图标，
+/* 铺满的工作台真的盖住主区时，开关只留在工作台头上（别处不再画第二个） */
+function widePanelShown() { return !!S.panelWide && !!CT_DRAW.panel?.open?.(); }
+/* 会话和首页自己带标题行：integrated 的开关就在这一行里，不再另占一行 */
+function chatHeadRoute() { return S.route === 'home' || S.route === 'chat'; }
+function chatHostMain() { return integratedLayout() && S.route === 'chat'; }
+function collapsedSearchControl() {
+  if (space() !== 'cafe') return '';
+  const label = tc('common.search');
+  /* 侧栏收起后标题行整块不画（.nav.cafe-hidden），入口里的搜索也就点不到了：留一个同义的搜索图标，
      点了走同一个动作（展开侧栏并聚焦搜索框）；快捷键（Ctrl/Cmd+K）不变 */
-  const search = space() === 'cafe' && (!t || !t.navExpanded)
-    ? btn(label, { iconOnly: true, icon: 'search', cls: 'panel-toggle', aria: label, tip: label, act: 'searchOpen', data: ' data-nav-collapsed-search="1" aria-keyshortcuts="Control+K Meta+K"' })
-    : '';
-  const controls = (t ? (t.navExpanded ? '' : t.nav) + (t.workbenchExpanded ? '' : t.workbench) : '');
+  return btn(label, { iconOnly: true, icon: 'search', cls: 'panel-toggle', aria: label, tip: label, act: 'searchOpen', data: ' data-nav-collapsed-search="1" aria-keyshortcuts="Control+K Meta+K"' });
+}
+/* 标题行里的开关：收起时导航和搜索挨着标题，工作台开关固定在行尾；展开时导航只在 .nav-head */
+function integratedChatHeadControls() {
+  const t = integratedPanelToggles();
+  if (!t || !chatHeadRoute()) return null;
+  const left = [];
+  if (!t.navExpanded) {
+    left.push(t.nav);
+    const search = collapsedSearchControl();
+    if (search) left.push(search);
+  }
+  return { left: left, right: !widePanelShown() && t.workbench ? [t.workbench] : [] };
+}
+function collapsedPanelControls() {
+  const t = integratedPanelToggles();
+  if (t && chatHeadRoute()) return '';   /* 会话和首页的开关在 .chat-head 里 */
+  const search = space() === 'cafe' && (!t || !t.navExpanded) ? collapsedSearchControl() : '';
+  const controls = (t ? (t.navExpanded ? '' : t.nav) + (widePanelShown() ? '' : t.workbench) : '');
   const all = search + controls;
   return all ? '<div class="panel-toggle-head">' + all + '</div>' : '';
 }
@@ -175,8 +201,9 @@ CT_DRAW.main = function () {
   if (CT_DRAW.main.hidden()) return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + projSlots(s.concat(navKeptLayers(c))).map(projTag).join('') + '</div>', col: 'minmax(0, 1fr)' };   /* 铺开的工作台盖住主区：主区的层整个按盖住的层留着，不画也不读 */
   if (focus) PROJ_FOCUS = true;   /* 声明了 focus 的插件界面框：遮罩在它下面 */
   const html = '<div class="layer' + (focus ? ' occ' : '') + '" data-layer="' + top.id + '" data-lc="' + c + '">' + navWith(c, top, function () { const bk = navBackOf(c); return backIn(bk ? bk.role : 'page', bk, function () { return layerExit(c, top) + projFrame(c, top); }); }) + '</div>' + projSlots(s.slice(0, -1).concat(navKeptLayers(c))).map(projTag).join('');   /* 被盖住的层 + 切走的兄弟（别的页面、别的空间的页面）：隐藏着留在页面容器里 */
-  if (space() !== panelSpace()) return { key: 'main', html: html, col: 'minmax(0, 1fr)', bare: true };
-  return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + collapsedPanelControls() + html + '</div>', col: 'minmax(0, 1fr)' };
+  if (space() !== panelSpace() && !integratedLayout()) return { key: 'main', html: html, col: 'minmax(0, 1fr)', bare: true };
+  if (space() !== panelSpace()) return { key: 'main', html: '<div class="main-col' + (chatHostMain() ? ' chat-host' : ' scroll') + '" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + html + '</div>', col: 'minmax(0, 1fr)' };
+  return { key: 'main', html: '<div class="main-col' + (chatHostMain() ? ' chat-host' : ' scroll') + '" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + collapsedPanelControls() + html + '</div>', col: 'minmax(0, 1fr)' };
 };
 CT_DRAW.main.hidden = function () { return !!S.panelWide && CT_DRAW.panel.open(); };
 /* 区域的宽窄（分栏按它收起）：工作台没放大、或者里面两项并排时是窄的；主区跟着窗口（VIEWPORT.narrow） */

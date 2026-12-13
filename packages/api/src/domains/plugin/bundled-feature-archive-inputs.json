@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/feedback",
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.10",
-      "filename": "clowder-ai-feedback-0.1.1-alpha.10.tgz",
-      "sha256": "ee3e3ac268c404730151c3474d4767a9bdba1682029836541cad0042bd3a3399",
-      "sri": "sha512-XlNPj8+e6Ei+1zL/hNctC/ImXKFojyXsSMiMRWMNbn5uNPPogDsQDHoloMauu0FPfv5bbQQjoh8orTaB64lxRA==",
-      "contentSri": "sha512-7W/8egrUuUaj/Rupe2be4yd8tVn9h9+thR04wD4oQoYt0emNK8fWa0uo9FtBkSJtcvV0ZoZvFCP3Y6zpGK54Uw==",
-      "size": 106845,
+      "version": "0.1.1-alpha.11",
+      "filename": "clowder-ai-feedback-0.1.1-alpha.11.tgz",
+      "sha256": "4b89774ec9a7fb3d46d0c964094db0d9cec043ff1f04769958867737cdeea69d",
+      "sri": "sha512-hVUsE4RvRXjk8UA5uMDTIgM63eOUvjTocciYwUDPzAI/VoiL8qAbOw6vW1eIax34YFGayPItL0X/wlOgVx+CIQ==",
+      "contentSri": "sha512-Te/4sDnotHtzjxZcTStUpL/wJwnSXvcDyOpUigHLydPDVTQKWGyduym4BrcpXFY8u/FBbGYmnaZ3n5Cpbq8LeA==",
+      "size": 109220,
       "manifest": {
         "pluginId": "official.feedback",
-        "version": "0.1.1-alpha.10",
+        "version": "0.1.1-alpha.11",
         "contractVersion": "0.4.0-candidate.0",
         "name": "问题反馈",
         "description": {
@@ -2535,21 +2535,21 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.6",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.6.tgz",
-      "sha256": "efebdedafc8e4084af3d43358c028cc5f466ace40b89eff96fdb72427aac3026",
-      "sri": "sha512-Dg0P4K8GmcBmAGwp5FkLjbTtjYPjSvN6V9rBcz17LoKKTDxQaJmzrgAU1XGF/6b1VAASqd1MP7ZlGM8oeEBoWQ==",
-      "contentSri": "sha512-qKIfW5y+R1riUP12C3Ex+tZsh2IJy00jWwNI5yEisILiJ4nQmUoNV7qy7La58Qrxh1h+YpBqqgzGILBLKjoYAA==",
-      "size": 280319,
+      "version": "0.1.0-alpha.7",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.7.tgz",
+      "sha256": "6b35278507911fee5883ad8322434773941e7a6ffd8d190e85f9456270ce5006",
+      "sri": "sha512-jiIet2Rb/uP12g0cTf+zbikcC2vKzp24MvfnGT7diViz3cAoIJojBs6MquG3hkbDpop6t99YMD3iJQI/+g1ChQ==",
+      "contentSri": "sha512-j8dlMFQTcgw+FzFAyoyaqATv/5F+kQgcztjsuVjL8KHsQll//KHzfiwlfEAJNG/Uny3eSAKydmB1TnA2WAI3wg==",
+      "size": 291573,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.6",
+        "version": "0.1.0-alpha.7",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {
-          "default": "发送 /PaaS-clowder-ai，领取多猫联签凭证并探索 20 个可选实战场景。",
+          "default": "发送 /PaaS-clowder-ai，领取按真实到场成员（1–3 位）签发的彩蛋凭证，并探索 20 个可选实战场景。",
           "translations": {
-            "en": "Send /PaaS-clowder-ai to receive a co-signed voucher and explore 20 optional project ideas."
+            "en": "Send /PaaS-clowder-ai to receive a voucher signed by the real members present (1–3) and explore 20 optional project ideas."
           }
         },
         "icon": {
@@ -2558,7 +2558,7 @@
         },
         "steps": [
           {
-            "text": "发送 /PaaS-clowder-ai 领取凭证，在右侧工作台的「PaaS 彩蛋」中预览和下载。"
+            "text": "发送 /PaaS-clowder-ai 领取凭证（单人即 1/1 位成员签发），在右侧工作台的「PaaS 彩蛋」中预览和下载。"
           }
         ],
         "runtime": {
@@ -2574,6 +2574,11 @@
           }
         ],
         "contributions": [
+          {
+            "type": "identity",
+            "id": "paas-easter-egg",
+            "displayName": "PaaS 彩蛋凭证"
+          },
           {
             "type": "skill",
             "id": "paas-easter-egg",
@@ -2741,6 +2746,10 @@
             "resources": [],
             "contributions": [
               {
+                "type": "identity",
+                "id": "paas-easter-egg"
+              },
+              {
                 "type": "skill",
                 "id": "paas-easter-egg"
               },
@@ -2789,15 +2798,15 @@
   "feedbackIntern": {
     "packageName": "@clowder-ai/feedback-intern",
     "pluginId": "official.feedback-intern",
-    "version": "0.1.0-alpha.2",
-    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.2.tgz",
-    "sha256": "c9d9fd10c2af0c40b4d81c83b9151d2c26bf846dd82f6c91ac5a2ba057a8606b",
-    "sri": "sha512-D3VjXSCXM2hT8QfuC+kQXHyHy3WBK3cZRkBMroTAlDhJFbU99VTlLP7Ufp42CB9C3BRJ+/fTXKdZAYdoL09zpA==",
-    "contentSri": "sha512-Ge2mgcWwsu7Jf/PXScvDp/D/e+6ZmCR5jakGtHhfVZFY361BNYiNKMM/kEad3Lu/lxU8cLq7BpvHXsw7DJGWTg==",
-    "size": 64924,
+    "version": "0.1.0-alpha.3",
+    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.3.tgz",
+    "sha256": "bc951cdae5b10e2c12459136a6116fe83460ac475e5f76a2414b1d8eaa16b1e2",
+    "sri": "sha512-IwWQjPEpM+1Lpfg3NrlTO5ghmd5XptJJaKIbT05h/QdArD5gTWYi8q4aCL9SMCxi4z1yJoRdpj74zdlb+3LFQA==",
+    "contentSri": "sha512-6UNRS2ltDV89Ywk1JZO9fYQ9NdfnXtOzn0sbeDN8R5IIn+dEnUbP0enFxsMJMzyvANH9g4b1dIzxoNbyRU2r6A==",
+    "size": 67505,
     "manifest": {
       "pluginId": "official.feedback-intern",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
       "contractVersion": "0.4.0-candidate.0",
       "name": "CodeHub 问题反馈",
       "description": {

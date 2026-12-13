@@ -11,6 +11,7 @@ import type {
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { verifiedLaunchArguments, verifyPlanExecutable } from './agent-launch-gatekeeper.js';
+import { windowsHomeEnvironment } from './host-launch-environment.js';
 
 export type DeclaredDiscoveryAction = 'detect' | 'catalog';
 
@@ -143,6 +144,11 @@ function discoveryEnvironment(
     env[name] = value;
   }
   Object.assign(env, {
+    // Windows derives some profile variables from the parent block even under an explicit env.
+    // Project the neutral home and blank the identity so a probe never discovers the real profile.
+    ...(process.platform === 'win32'
+      ? { ...windowsHomeEnvironment(homeDir), USERNAME: '', USERDOMAIN: '' }
+      : {}),
     GIT_TERMINAL_PROMPT: '0',
     HOME: homeDir,
     USERPROFILE: homeDir,

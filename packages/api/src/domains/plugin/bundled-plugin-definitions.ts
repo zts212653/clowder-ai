@@ -83,8 +83,8 @@ export type BundledFeedbackVariant = 'public' | 'intern';
 
 const PUBLIC_FEEDBACK_PACKAGE = '@clowder-ai/feedback';
 const INTERN_FEEDBACK_PACKAGE = '@clowder-ai/feedback-intern';
-const PUBLIC_FEEDBACK_PLUGIN = 'official.feedback';
-const INTERN_FEEDBACK_PLUGIN = 'official.feedback-intern';
+export const PUBLIC_FEEDBACK_PLUGIN = 'official.feedback';
+export const INTERN_FEEDBACK_PLUGIN = 'official.feedback-intern';
 
 function isPublicFeedback(input: BundledFeatureArchiveInput): boolean {
   return input.packageName === PUBLIC_FEEDBACK_PACKAGE || input.pluginId === PUBLIC_FEEDBACK_PLUGIN;
@@ -168,6 +168,37 @@ export const BUNDLED_AGENT_BINDINGS = BUNDLED_AGENT_DEFINITIONS.map(({ manifest,
 
 /** A distribution selects packages here; generic admission never selects client names. */
 export const BUNDLED_PLUGIN_DEFINITIONS = [...BUNDLED_AGENT_DEFINITIONS, ...BUNDLED_FEATURE_DEFINITIONS];
+
+/** Only the feedback packages are opposed by variant; other plugins never match. */
+function isBundledFeedbackPlugin(pluginId: string): boolean {
+  return pluginId === PUBLIC_FEEDBACK_PLUGIN || pluginId === INTERN_FEEDBACK_PLUGIN;
+}
+
+function selectBundledFeedbackPluginId(pluginIds: readonly string[]): string | undefined {
+  return pluginIds.find(isBundledFeedbackPlugin);
+}
+
+/** The feedback plugin this build baked into its receipts, if it carries one. */
+export const BUNDLED_FEEDBACK_PLUGIN_ID = selectBundledFeedbackPluginId(
+  BUNDLED_PLUGIN_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
+);
+
+/**
+ * An upgrade can leave the other feedback variant installed. That old console
+ * must not register a second entry beside the one this distribution baked in.
+ * Without a baked feedback plugin nothing is suppressed, so independent and
+ * third-party installs keep their registrations.
+ */
+export function isSupersededBundledFeedbackPlugin(
+  pluginId: string,
+  bundledFeedbackPluginId: string | undefined,
+): boolean {
+  return (
+    bundledFeedbackPluginId !== undefined &&
+    isBundledFeedbackPlugin(pluginId) &&
+    pluginId !== bundledFeedbackPluginId
+  );
+}
 
 export const PLATFORM_BUNDLED_PLUGIN_DEFINITIONS = [
   ...BUNDLED_AGENT_DEFINITIONS,

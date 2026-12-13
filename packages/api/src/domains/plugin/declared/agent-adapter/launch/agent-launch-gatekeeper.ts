@@ -36,6 +36,8 @@ import {
   isPrivateDirectorySecureAsync,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
+import { readHostNativeEnvironment } from './host-launch-environment.js';
+import { admitsNativeProfileHelper, type NativeProfileAuthority } from './native-profile-authority.js';
 
 type Source = Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest' | 'lifecycleState'>;
 type PackageRecord = Pick<
@@ -82,6 +84,11 @@ type LaunchScope = {
   prompt?: string;
   instructions?: string;
   sessionHome?: string;
+  /**
+   * The verified bundled admission for this contribution. The transport supplies it only when the
+   * launch owns a real member profile; it is never derived from a plan or a plugin-provided value.
+   */
+  nativeProfileAuthority?: NativeProfileAuthority;
   accountEnv?: Readonly<Record<string, string | null>>;
   accountSlots?: { apiKey?: string; endpoint?: string };
   registeredAcpLaunch?: {
@@ -812,6 +819,19 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         ...Object.values(preparedHelper?.credentialSlots ?? {}),
       ];
       const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
+      // Only a real member startTurn helper whose admission still matches the bundled archive may
+      // receive Windows identity plus credential-free proxy/CA values. The authority comes from the
+      // verified inventory, not from a plan flag or a plugin-provided name. Isolated probes and
+      // unbound launches keep the empty result, so no boundary is widened implicitly.
+      const hostNativeEnvironment = readHostNativeEnvironment(process.env, {
+        platform: process.platform,
+        home,
+        authorized:
+          scope.sessionHome !== undefined &&
+          frozen.helperCommand !== undefined &&
+          scope.nativeProfileAuthority !== undefined &&
+          admitsNativeProfileHelper(scope.nativeProfileAuthority, plan),
+      });
       const env = buildChildEnv(
         {
           ...Object.fromEntries(systemKeys.map((key) => [key, process.env[key] ?? null])),
@@ -819,6 +839,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           ...accountEnv,
           ...scope.diagnosticEnv,
           ...preparedHelper?.credentialSlots,
+          ...hostNativeEnvironment,
           GIT_TERMINAL_PROMPT: '0',
           ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
           HOME: home,

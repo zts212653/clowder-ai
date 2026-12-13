@@ -243,12 +243,17 @@ function bindProject() {
         if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
           S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
+        S.panelWide = false;
         return;
       }
       rtEnsure('panel', value);
       rtShow('panel', value);
     },
   });
+  /* 工作台在这里真的显示着（不在工作台空间、或者这一页根本不显示它时都不算） */
+  const workbenchShown = function () {
+    return !!(CT_DRAW.panel && CT_DRAW.panel.open && CT_DRAW.panel.open());
+  };
   A.workbench = function () {
     if (S.panel && !panelScoped(S.panel)) {
       S.panel = null;
@@ -257,9 +262,9 @@ function bindProject() {
   };
   VM.panelToggles = function () {
     return {
-      shown: space() === 'cafe' && chatPort.exportMids === undefined,
+      shown: (space() === 'cafe' || space() === 'settings') && chatPort.exportMids === undefined,
       navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
-      workbenchExpanded: !!rtCur('panel'),
+      workbenchExpanded: workbenchShown(),
     };
   };
   ENGINE_PARTS.panelToggles = function () {
@@ -298,7 +303,11 @@ function bindProject() {
     render(true);
   };
   A.topbarToggleWorkbench = function () {
-    if (!rtCur('panel')) return A.wsReopen();
+    if (!workbenchShown()) {
+      if (space() !== panelSpace()) S.panelWide = false;   /* 全屏不跨空间带走 */
+      return A.wsReopen();
+    }
+    S.panelWide = false;
     navTabs('panel').open = false;
     render(true);
   };

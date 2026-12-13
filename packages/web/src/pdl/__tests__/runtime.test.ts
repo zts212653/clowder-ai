@@ -1215,7 +1215,7 @@ describe('unmodified runtime and project chat bindings', () => {
         w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
       );
       const updated = () =>
-        Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')).find(
+        (Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')) as Element[]).find(
           (label) => label.textContent === w.eval("tc('memory.updatedAt')"),
         )?.previousElementSibling?.textContent;
       expect(updated()).toBe('—');
@@ -3081,7 +3081,7 @@ describe('unmodified runtime and project chat bindings', () => {
         connectedDuringCopy = connected;
       });
       const interfered = vi.fn();
-      w.document.addEventListener('copy', (event) => {
+      w.document.addEventListener('copy', (event: ClipboardEvent) => {
         interfered();
         event.clipboardData?.setData('text/plain', 'interfered');
       });
@@ -4307,7 +4307,7 @@ describe('unmodified runtime and project chat bindings', () => {
     };
   };
 
-  it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
+  it('keeps integrated panel toggles on the chat header row and only fullscreen moves the workspace switch', async () => {
     const { dom, w } = await boot(
       undefined,
       undefined,
@@ -4320,28 +4320,145 @@ describe('unmodified runtime and project chat bindings', () => {
     );
     try {
       const document: Document = w.document;
+      const visible = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (element) => !element.closest('.layer-covered, [inert]'),
+        );
+      const chatHead = () =>
+        document.querySelector<HTMLElement>('.chat-head[data-cells="chat.header.bar"]');
+      const homeHead = () => document.querySelector<HTMLElement>('[data-view="cafe.home"] .chat-head');
+      const toggle = (head: HTMLElement, kind: 'nav' | 'workbench') =>
+        head.querySelector<HTMLButtonElement>(`[data-panel-toggle="${kind}"]`);
+      const workbenchToggle = () => {
+        const head = chatHead();
+        expect(head).not.toBeNull();
+        return toggle(head!, 'workbench');
+      };
+      // The works page repaints continuously in this environment, so the engine's global
+      // settle signal never observes a quiet frame; a bounded frame wait is enough for its DOM.
+      const nextFrame = () =>
+        new Promise<void>((resolve) => w.requestAnimationFrame(() => w.requestAnimationFrame(() => resolve())));
+
       expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
       expect(document.querySelector('.app > .app-topbar')).toBeNull();
-      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
-      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelectorAll('#main [data-act="wsReopen"]:not(.rt-handle)')).toHaveLength(0);
-      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
-      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(document.querySelector('.main-col > .panel-toggle-head')).toBeNull();
 
-      document
-        .querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!
-        .click();
+      const head = chatHead();
+      expect(head).not.toBeNull();
+      // Expanded sidebar: the nav switch stays in .nav-head; the chat row already owns the workspace switch.
+      expect(toggle(head!, 'nav')).toBeNull();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
-      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelector('.panel-toggle-head')).toBeNull();
+      expect(document.querySelectorAll('.chat-head [data-nav-collapsed-search]')).toHaveLength(0);
 
+      const workbench = toggle(head!, 'workbench');
+      expect(workbench).not.toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      // The workspace switch is the rightmost action on the chat header row.
+      expect(Array.from(head!.querySelectorAll<HTMLButtonElement>('button')).at(-1)).toBe(workbench);
+      expect(workbench!.getAttribute('aria-pressed')).toBe('false');
+
+      // Collapsed sidebar: the nav switch and the same search entry share the chat row, once each.
       document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
-      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
-      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      await w.__settled();
+      const collapsedNav = chatHead()!.querySelector<HTMLButtonElement>('[data-panel-toggle="nav"]');
+      const collapsedSearch = chatHead()!.querySelector<HTMLButtonElement>('[data-nav-collapsed-search="1"]');
+      expect(collapsedNav).not.toBeNull();
+      expect(collapsedSearch).not.toBeNull();
+      expect(chatHead()!.contains(collapsedNav!)).toBe(true);
+      expect(chatHead()!.contains(collapsedSearch!)).toBe(true);
+      expect(
+        collapsedNav!.compareDocumentPosition(collapsedSearch!) & w.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(collapsedNav!.getAttribute('aria-pressed')).toBe('false');
+      expect(collapsedSearch!.getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
-      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
-      expect(document.querySelector('.panel-head.ws-head [data-path="s.panel"]')).toBeNull();
+      expect(document.querySelectorAll('[data-nav-collapsed-search]')).toHaveLength(1);
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
+
+      // Split open: the switch stays on the chat row and the workbench head does not get a second one.
+      workbenchToggle()!.click();
+      await w.__settled();
+      expect(document.querySelector('.split.has-panel')).not.toBeNull();
+      expect(document.querySelector('.panel.ws')).not.toBeNull();
+      expect(chatHead()!.querySelector('[data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('true');
+
+      // Fullscreen through the declared toggle: only now does the workbench head carry the switch.
+      document
+        .querySelector<HTMLButtonElement>('.panel-head.ws-head [data-act="toggle"][data-path="s.panelWide"]')!
+        .click();
+      await w.__settled();
+      expect(w.eval('S.panelWide')).toBe(true);
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(visible('.chat-head [data-panel-toggle="workbench"]')).toHaveLength(0);
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // Leaving fullscreen restores it to the chat row, still pressed, without a duplicate.
+      document
+        .querySelector<HTMLButtonElement>('.panel-head.ws-head [data-act="toggle"][data-path="s.panelWide"]')!
+        .click();
+      await w.__settled();
+      expect(w.eval('S.panelWide')).toBe(false);
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('true');
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // Expanding again returns the nav switch to .nav-head and drops the collapsed search entry.
+      chatHead()!.querySelector<HTMLButtonElement>('[data-panel-toggle="nav"]')!.click();
+      await w.__settled();
+      expect(
+        document.querySelector('.nav-head > [data-panel-toggle="nav"]')?.getAttribute('aria-pressed'),
+      ).toBe('true');
+      expect(chatHead()!.querySelector('[data-panel-toggle="nav"]')).toBeNull();
+      expect(document.querySelectorAll('[data-nav-collapsed-search]')).toHaveLength(0);
+      expect(visible('[data-panel-toggle="nav"]')).toHaveLength(1);
+
+      // Collapse again and close the split before checking the other header rows.
+      document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
+      await w.__settled();
+      workbenchToggle()!.click();
+      await w.__settled();
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('false');
+
+      // The home page keeps the same controls on its own head row.
+      w.eval("go('home')");
+      await w.__settled();
+      const home = homeHead();
+      expect(home).not.toBeNull();
+      expect(toggle(home!, 'nav')).not.toBeNull();
+      expect(home!.querySelector('[data-nav-collapsed-search="1"]')).not.toBeNull();
+      const homeWorkbench = toggle(home!, 'workbench');
+      expect(homeWorkbench).not.toBeNull();
+      expect(Array.from(home!.querySelectorAll<HTMLButtonElement>('button')).at(-1)).toBe(homeWorkbench);
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // A headerless long page still gets the single shared fallback row.
+      w.eval("go('works')");
+      await nextFrame();
+      const fallback = document.querySelector<HTMLElement>('.main-col > .panel-toggle-head');
+      expect(fallback).not.toBeNull();
+      expect(fallback!.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(fallback!.querySelectorAll('[data-nav-collapsed-search="1"]')).toHaveLength(1);
+      expect(fallback!.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(visible('.chat-head')).toHaveLength(0);
+
+      // Opening the split on the long page keeps the single workspace switch on its fallback row.
+      fallback!.querySelector<HTMLButtonElement>('[data-panel-toggle="workbench"]')!.click();
+      await nextFrame();
+      expect(document.querySelector('.split.has-panel')).not.toBeNull();
+      expect(document.querySelector('.panel.ws')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(
+        document.querySelector('.main-col > .panel-toggle-head [data-panel-toggle="workbench"]'),
+      ).not.toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(
+        document
+          .querySelector('.main-col > .panel-toggle-head [data-panel-toggle="workbench"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
     } finally {
       await closeUxFixture(dom);
     }
