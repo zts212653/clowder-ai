@@ -1509,6 +1509,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     get cafeHome() {
       return {
         navHidden: ui.navHidden,
+        showWelcome:
+          !data.readonly &&
+          !data.threadsLoading &&
+          data.cats.some((cat) => cat.roster?.available !== false) &&
+          !data.threads.some((thread) => thread.id !== 'default'),
         state: data.connected === false ? 'disconnected' : '',
       };
     },

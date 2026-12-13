@@ -527,8 +527,8 @@ pdl:
                       text:
                         t: nativeSetup.modelDefaultHint
                         args:
-                          - $.capabilities.defaultModelLabel
-                      when: $.capabilities.defaultModelLabel
+                          - $.modelDefaultLabel
+                      when: $.modelDefaultLabel
                     - type: text
                       variant: meta
                       text:
@@ -9395,6 +9395,10 @@ pdl:
               items:
                 - type: slot
                   slot: home.actions
+                - type: button
+                  label: t:quickStart.showcase.welcome
+                  act: nativeWelcome
+                  when: $.showWelcome
                 - type: button
                   icon: link
                   label: t:home.importSession
@@ -27403,7 +27407,10 @@ pdl:
           items:
             - type: picker
               icon: folder
-              label: $.rootLabel
+              label:
+                t: wsFiles.folderRoot
+                args:
+                  - $.rootLabel
               tip: $.rootTip
               items:
                 - scope: t:wsGit.worktrees

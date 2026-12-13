@@ -290,7 +290,7 @@ function bindMembers() {
         return p.lifecycle === 'active';
       });
     return {
-      showWelcome: !!on.length && !projectChatData().threads.some((thread) => thread.id !== 'default'),
+      showWelcome: chatRead('cafeHome').showWelcome,
       enteringWelcome,
       onOpts: on.map(function (c) {
         return c.id;
@@ -541,11 +541,12 @@ function bindMembers() {
   // variant in the caption and keep the selector's stored value unchanged.
   function nativeDefaultLabel(catalog, showRoute = false) {
     const id = catalog.defaultModel || '';
-    const label = dshRouteLabel(catalog.defaultModelLabel || id);
+    let label = dshRouteLabel(catalog.defaultModelLabel || id);
     const effort = catalog.defaultEffortLabel;
     if (id.startsWith('[')) return modelCaption(id, label);
     if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
-      return label + ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+      const variant = ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+      if (!label.toLowerCase().endsWith(variant.toLowerCase())) label += variant;
     }
     return showRoute ? modelCaption(id, label) : label;
   }
@@ -2301,12 +2302,14 @@ function bindMembers() {
       row.loading = false;
       return;
     }
+    const setup = S.nativeSetup;
     row.loading = true;
     row.pendingRuntime = runtime;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
       });
+      if (S.nativeSetup !== setup) return;
       row.slot = reply.slot;
       row.runtime = reply.slot.runtime;
       row.capabilities = reply.capabilities;
@@ -2378,8 +2381,6 @@ function bindMembers() {
             if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
             return chatDataRender();
           }
-          // The Host has answered. Model catalogs can still take seconds, so paint the confirmed count first.
-          if (!setup.rows.length && setup.readiness?.state === 'ready') chatDataRender();
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
@@ -2441,7 +2442,6 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
-          // Background paints must not expose clickable rows while detection still rejects edits.
           const rows = refreshed.concat(
             setup.rows.filter(
               (row) =>
@@ -2450,22 +2450,32 @@ function bindMembers() {
                   (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
             ),
           );
-          await Promise.all(
-            rows
-              .filter(
-                (row) =>
-                  row.runtime &&
-                  !row.created &&
-                  (row.slot.selected || !row.slot.supplemental),
-              )
-              .map((row) => nativeRuntimePreferences(row, row.runtime)),
-          );
-          setup.rows = rows;
+          const initialReady = !setup.rows.length && setup.readiness?.state === 'ready';
+          const firstReady = setup.firstRun && initialReady;
+          const catalogs = rows
+            .filter((row) => row.runtime && !row.created && (row.slot.selected || !row.slot.supplemental))
+            .map((row) => {
+              const catalog = nativeRuntimePreferences(row, row.runtime);
+              if (!firstReady || !row.loading) return catalog;
+              return catalog.then(() => {
+                if (S.nativeSetup === setup && rows.some((item) => item.loading)) chatDataRender();
+              });
+            });
+          // The first confirmed team can be shown once pending rows have their own loading locks.
+          // A re-detect keeps the previous choices locked until the entire replacement is ready.
+          if (firstReady) {
+            setup.rows = rows;
+            setup.detecting = false;
+          }
+          if (initialReady) chatDataRender();
+          await Promise.all(catalogs);
+          if (!firstReady) setup.rows = rows;
         })
         .catch(function (error) {
           if (S.nativeSetup === setup) setup.submitError = error.message;
         })
         .finally(function () {
+          if (S.nativeSetup !== setup) return;
           setup.detecting = false;
           // Readiness alone is not trustworthy: older hosts still report
           // "ready" after every probe timed out. Keep retrying while the
@@ -2542,6 +2552,8 @@ function bindMembers() {
         setupHint = tc('nativeSetup.missingCommand', command || runtime.label);
       } else if (state === 'partialFailure') {
         setupHint = tc('nativeSetup.probeFailed', runtime.setupHint || runtime.label);
+      } else if (state === 'loginRequired' && !loginCommand && destination.target === 'inline') {
+        setupHint = tc('nativeSetup.signInHint', setupHint || runtime.label);
       } else if (state === 'needsConfig' && !setupHint && destination.target === 'inline') {
         setupHint = tc('nativeSetup.inlineSetupHint');
       }
@@ -2623,8 +2635,9 @@ function bindMembers() {
       // The default row keeps the empty value ('' means "follow the local default") but says which
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
-      const followModel = caps?.defaultModelLabel
-        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps, true))
+      const modelDefaultLabel = caps?.defaultModelLabel ? nativeDefaultLabel(caps, true) : '';
+      const followModel = modelDefaultLabel
+        ? tc('nativeSetup.followNativeModel', modelDefaultLabel)
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
@@ -2673,6 +2686,7 @@ function bindMembers() {
         handle: form.mentionPatterns,
         runtimeOptions,
         modelInput: modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelDefaultLabel,
         modelValue: modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,

@@ -386,6 +386,21 @@ describe('chat contract projections', () => {
     data.connected = false;
     expect(chatModels(data, fixtureUi()).cafeHome.state).toBe('disconnected');
   });
+  it('offers a welcome handoff only for a committed roster with no saved conversation', () => {
+    const data = fixtureData();
+    const welcome = () => chatModels(data, fixtureUi()).cafeHome.showWelcome;
+    expect(welcome()).toBe(false);
+    data.threads = [{ ...data.threads[0], id: 'default' }];
+    data.threadsLoading = true;
+    expect(welcome()).toBe(false);
+    data.threadsLoading = false;
+    expect(welcome()).toBe(true);
+    data.readonly = true;
+    expect(welcome()).toBe(false);
+    data.readonly = false;
+    data.cats = [];
+    expect(welcome()).toBe(false);
+  });
   it('exposes only the current home routing receipt or its actual pending, failure and empty state', () => {
     const data = fixtureData(),
       ui = fixtureUi();
