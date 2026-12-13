@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ApprovalItem } from '@cat-cafe/shared';
 import {
   type MemoryApprovalReadInput,
   type MemoryApprovalSourceFailure,
@@ -20,6 +21,7 @@ export function createMemoryApprovalAdapter(
   featureId: MemoryApprovalReadInput['featureId'],
   provider: Pick<MemoryPluginHost, 'attempt' | 'isReady'>,
 ): IApprovalAdapter {
+  const pendingByOwner = new Map<string, { started: boolean; result: Promise<ApprovalItem[]> }>();
   async function read(userId: string, input: MemoryApprovalReadInput) {
     const outcome = await provider.attempt(
       { operation: 'approvals.read', input },
@@ -43,8 +45,23 @@ export function createMemoryApprovalAdapter(
     featureId,
     async listPending(userId) {
       if (!provider.isReady()) return [];
-      const value = await read(userId, { kind: 'pending', featureId });
-      return requireResult(memoryApprovalPendingResultSchema.parse(value)).records;
+      // Inbox and needs-me read the same producers concurrently. Share only a batch
+      // that has not started yet: a later caller may already have made a decision.
+      const previous = pendingByOwner.get(userId);
+      if (previous && !previous.started) return previous.result;
+      const run = async (): Promise<ApprovalItem[]> => {
+        batch.started = true;
+        try {
+          const value = await read(userId, { kind: 'pending', featureId });
+          return requireResult(memoryApprovalPendingResultSchema.parse(value)).records;
+        } finally {
+          if (pendingByOwner.get(userId) === batch) pendingByOwner.delete(userId);
+        }
+      };
+      // A failed read rejects its own callers, but must not block the next fresh read.
+      const batch = { started: false, result: (previous?.result ?? Promise.resolve()).then(run, run) };
+      pendingByOwner.set(userId, batch);
+      return batch.result;
     },
     async listSettled(userId, options) {
       if (!provider.isReady()) return [];
