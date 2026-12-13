@@ -53,6 +53,7 @@ const mockGetThreadState = vi.fn(() => ({
 
 const mockStoreState = {
   currentThreadId: 'thread-1',
+  queue: [] as Array<{ from: { kind: string }; messageId: string }>,
   hasActiveInvocation: true,
   intentMode: null as 'execute' | 'ideate' | null,
   targetCats: [] as string[],
@@ -165,6 +166,7 @@ describe('useSocket stale-invocation watchdog', () => {
     configureDebug({ enabled: false });
     mockStoreState.hasActiveInvocation = true;
     mockStoreState.messages = [];
+    mockStoreState.queue = [];
     mockStoreState.activeInvocations = {};
     mockStoreState.threadStates = {};
     mockStoreState.currentThreadId = 'thread-1';
@@ -263,6 +265,23 @@ describe('useSocket stale-invocation watchdog', () => {
     });
 
     expect(queueProbeCalls()).toHaveLength(0);
+  });
+
+  it.each([false, true])('recovers a queued first input after missed delivery events (active=%s)', async (active) => {
+    const threadId = `first-send-no-events-${active}`;
+    mockStoreState.currentThreadId = threadId;
+    mockStoreState.hasActiveInvocation = active;
+    if (active) mockStoreState.activeInvocations = { one: { catId: 'opus', mode: 'execute', startedAt: Date.now() } };
+    mockStoreState.queue = [{ from: { kind: 'user' }, messageId: 'pending-first' }];
+    mockApiFetch.mockResolvedValue({ ok: true, json: async () => ({ queue: [], activeInvocations: [] }) });
+    act(() => root.render(React.createElement(HookWrapper, { callbacks: { onMessage: vi.fn() }, threadId })));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000);
+    });
+
+    expect(mockApiFetch).toHaveBeenCalledWith(`/api/threads/${threadId}/queue`);
+    expect(mockRequestStreamCatchUp).toHaveBeenCalledWith(threadId);
   });
 
   it('direction 2: hydrates current thread when server has a slot the UI missed', async () => {

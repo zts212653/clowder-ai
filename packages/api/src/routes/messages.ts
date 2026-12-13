@@ -688,8 +688,6 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     // succeeds, so validation/queue-capacity failures leave no false sidebar state.
     // Participants follow the winning committed targets, including a conversation fallback.
 
-    log.debug({ threadId: resolvedThreadId, targetCats, intent: intent.intent }, 'Queue ingress accepted');
-
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
       if (opts.inputAdmissions?.active()) sourceMessageInput.recordAdmission = true;
@@ -783,6 +781,17 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);
+          // A preview may be targetless until Queue resolves the conversation default.
+          // Log the committed receipt, separately from the later 'Delivery admission timing'.
+          request.log.info(
+            {
+              event: 'message_queue_admitted',
+              entryId: enqueueResult.entry?.id,
+              targetCount: admittedEntries.reduce((count, entry) => count + queueEntryTargetCats(entry).length, 0),
+              deduped: !!enqueueResult.deduped,
+            },
+            'Message queue admission',
+          );
           if (sourceMessageInput.recordAdmission && !enqueueResult.deduped && storedUserMessageId) {
             const winner = admittedEntries[0];
             opts.inputAdmissions?.committed({

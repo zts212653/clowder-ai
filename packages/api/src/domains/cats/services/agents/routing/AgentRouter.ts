@@ -829,6 +829,15 @@ export class AgentRouter {
   ): Promise<CatId[]> {
     const pluginIds = new Set((await this.addressedPlugins?.list(true))?.map((plugin) => plugin.id) ?? []);
     const requestedMemberIds = requestedCatIds.filter((id) => !pluginIds.has(id));
+    // A queued recipient can lose its service before the first dispatch. Rebuild
+    // through the existing admission writer before filtering that exact member out.
+    if (
+      options?.bound &&
+      this.refreshServices &&
+      requestedMemberIds.some((id) => this.isRetryableTargetUnavailable(id))
+    ) {
+      await this.refreshServices().catch(() => log.warn('Queued member service refresh failed'));
+    }
     // First admission validates the whole explicit request. A bound Queue row
     // instead settles each recipient, so an invalid sibling cannot cancel healthy work.
     const resolvedMembers = options?.bound

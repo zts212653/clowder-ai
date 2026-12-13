@@ -4861,14 +4861,22 @@ export class QueueProcessor {
     );
   }
 
-  private deferRetryableUnavailableTargets(entry: QueueEntry): boolean {
+  private async settleUnavailableEntry(
+    entry: QueueEntry,
+    routingClass: ConversationBatchResolution['routingClass'] | 'retry_exhausted' = 'explicit',
+  ): Promise<QueueEntry | null> {
+    if (entry.delivery.routingHeldTargetIds?.length || this.retryDeferrals.isDeferred(entry.id)) return null;
     if (
-      entry.execution.liveSessionId ||
-      !entry.targets.some((catId) => this.deps.router.isRetryableTargetUnavailable?.(catId))
-    )
-      return false;
-    if (!this.retryDeferrals.isDeferred(entry.id)) this.deferQueueEntry(entry.threadId, entry.id);
-    return true;
+      routingClass !== 'retry_exhausted' &&
+      !entry.execution.liveSessionId &&
+      entry.targets.some((catId) => this.deps.router.isRetryableTargetUnavailable?.(catId))
+    ) {
+      if (this.deferQueueEntry(entry.threadId, entry.id) !== undefined) return null;
+      if (entry.kind === 'conversation_input' && entry.from.kind === 'user') routingClass = 'retry_exhausted';
+    }
+    return entry.kind === 'private_input'
+      ? this.terminalizeUnavailablePrivateEntry(entry)
+      : this.terminalizeUnavailableConversationEntry(entry, routingClass);
   }
 
   /**
@@ -4914,13 +4922,12 @@ export class QueueProcessor {
           const retryAt = this.deferQueueEntry(threadId, entry.id);
           this.deps.log.warn(
             { err, threadId, entryId: entry.id, retryAt },
-            '[QueueProcessor] queued source/target resolution failed; the exact entry keeps its retry',
+            '[QueueProcessor] queued source/target resolution failed',
           );
         }
         return null;
       });
-      if (targets === null) return { kind: 'unresolved' };
-      if (targets.length > 0) {
+      if (targets?.length) {
         return {
           kind: 'resolved',
           targets,
@@ -4931,21 +4938,17 @@ export class QueueProcessor {
           },
         };
       }
-      if (entry.delivery.routingHeldTargetIds?.length || this.deferRetryableUnavailableTargets(entry))
-        return { kind: 'unresolved' };
-      const terminalized = await this.terminalizeUnavailableConversationEntry(entry, routingClass);
+      const terminalized = await this.settleUnavailableEntry(
+        entry,
+        targets === null ? 'retry_exhausted' : routingClass,
+      );
       return terminalized
         ? { kind: 'settled', attempt: QueueProcessor.terminalizedEntryAttempt(terminalized) }
         : { kind: 'unresolved' };
     }
     const targets = await this.deps.router.resolveExplicitTargets(requestedTargets, threadId, { bound: true });
     if (targets.length > 0) return { kind: 'resolved', targets };
-    if (entry.delivery.routingHeldTargetIds?.length || this.deferRetryableUnavailableTargets(entry))
-      return { kind: 'unresolved' };
-    const terminalized =
-      entry.kind === 'private_input'
-        ? await this.terminalizeUnavailablePrivateEntry(entry)
-        : await this.terminalizeUnavailableConversationEntry(entry, 'explicit');
+    const terminalized = await this.settleUnavailableEntry(entry);
     return terminalized
       ? { kind: 'settled', attempt: QueueProcessor.terminalizedEntryAttempt(terminalized) }
       : { kind: 'unresolved' };
@@ -5166,9 +5169,7 @@ export class QueueProcessor {
       }
       resolvedTargetCats = await this.resolveQueuedConversationTargets(nextEntry);
       if (resolvedTargetCats.length === 0) {
-        if (this.deferRetryableUnavailableTargets(nextEntry)) return { started: false };
-        const terminalized = await this.terminalizeUnavailableConversationEntry(nextEntry, routingClass);
-        return { started: false, progressed: terminalized !== null, ...(terminalized ? { entry: terminalized } : {}) };
+        return QueueProcessor.terminalizedEntryAttempt(await this.settleUnavailableEntry(nextEntry, routingClass));
       }
       conversationBatchResolution = {
         routingClass,
@@ -5180,12 +5181,7 @@ export class QueueProcessor {
         bound: true,
       });
       if (resolvedTargetCats.length === 0) {
-        if (this.deferRetryableUnavailableTargets(nextEntry)) return { started: false };
-        const terminalized =
-          nextEntry.kind === 'private_input'
-            ? await this.terminalizeUnavailablePrivateEntry(nextEntry)
-            : await this.terminalizeUnavailableConversationEntry(nextEntry, 'explicit');
-        return { started: false, progressed: terminalized !== null, ...(terminalized ? { entry: terminalized } : {}) };
+        return QueueProcessor.terminalizedEntryAttempt(await this.settleUnavailableEntry(nextEntry));
       }
     }
 
