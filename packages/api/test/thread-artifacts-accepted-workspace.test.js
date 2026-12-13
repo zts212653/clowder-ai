@@ -108,6 +108,13 @@ test('the original thread access guard runs before the accepted-result reader', 
 });
 
 test('historical applied receipts reach thread and full global Works after owner reopen without a new message', async (t) => {
+  // Test hooks run in registration order. Close the reopened SQLite handles before the fixture releases its root.
+  const reopenedStores = [];
+  t.after(() => {
+    reopenedStores.forEach((store) => {
+      store.close();
+    });
+  });
   const f = await acceptedFileFixture(t);
   assert.equal((await f.accept()).statusCode, 200);
   for (let i = 0; i < 205; i++)
@@ -124,9 +131,9 @@ test('historical applied receipts reach thread and full global Works after owner
     databasePath: join(f.root, 'workspace/writebacks.sqlite'),
     proofDirectory: join(f.root, 'workspace/writeback-proofs'),
   });
+  reopenedStores.push(writer);
   const store = new ArtifactReviewStore(join(f.root, 'collaborative-content/artifact-reviews.sqlite'));
-  t.after(() => writer.close());
-  t.after(() => store.close());
+  reopenedStores.push(store);
   f.holder.current = new AcceptedWorkspaceArtifactReader({ store, messages: f.messages, writer });
   const before = structuredClone(await f.messages.getByThread(f.thread.id, 1000, 'operator'));
   const reopened = await f.holder.current.read({

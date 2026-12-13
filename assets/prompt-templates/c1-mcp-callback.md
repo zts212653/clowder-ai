@@ -19,3 +19,4 @@
 检索 feature: feat-index + `featId`/`query`
 完整用法: GET `$CAT_CAFE_API_URL/api/callbacks/instructions`
 富消息规范: GET `$CAT_CAFE_API_URL/api/callbacks/rich-block-rules`
+交付网页、Markdown、DOCX、图片等文件时，请在当前会话发回可访问的工作区文件链接或文件卡片。只贴代码或文件名不会登记作品。

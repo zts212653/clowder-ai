@@ -20,7 +20,8 @@
       '<div class="dsh-pending-steps" hidden>' + step('prev', '-1', tr('上一个待决策', 'Previous decision')) +
       '<button type="button" id="dsh-pending-jump" data-act="dshDecisionJump" aria-controls="stream">' +
       '<span aria-live="polite" aria-atomic="true"></span></button>' +
-      step('next', '1', tr('下一个待决策', 'Next decision')) + '</div>' +
+      step('next', '1', tr('下一个待决策', 'Next decision')) +
+      '<button type="button" data-act="inboxToggle">' + h(tr('待办', 'Inbox')) + '</button></div>' +
       '<button type="button" id="dsh-pending-latest" data-act="dshStreamLatest" aria-controls="stream" hidden>' +
       icon('latest', 14) + '<span>' + h(tr('回到最新', 'Latest')) + '</span></button></div>';
     return html.replace('<div class="composer-wrap"', composer => bar + composer);
@@ -50,11 +51,13 @@
       if (current && proposal) add(mid, blockId, proposal.status);
     });
     // The inbox can point to cards outside the held message history.
-    if (inboxPendingCount(chat.threadId) > pending.size) {
+    if (inboxPendingCount(chat.threadId) > 0) {
       const inbox = VM.cafeInbox();
       (inbox.main?.decide ?? inbox.ap?.pendingItems ?? []).forEach(({ act, args }) => {
-        if ((act === 'msgJump' || act === 'cafeIbReview') && args.t === chat.threadId && args.mid && !known.has(args.mid)) {
-          pending.set(cardKey(args), act === 'cafeIbReview' ? { ...args, review: true } : args);
+        if ((act !== 'msgJump' && act !== 'cafeIbReview') || args.t !== chat.threadId || !args.mid) return;
+        const key = cardKey(args);
+        if (!known.has(args.mid) || (act === 'cafeIbReview' && pending.has(key))) {
+          pending.set(key, act === 'cafeIbReview' ? { ...args, review: true } : args);
         }
       });
     }
@@ -79,7 +82,7 @@
   }
 
   function showIndex(index) {
-    const label = tr('等你决定', 'Needs decision') + ' ' + (index + 1) + '/' + cards.length;
+    const label = (cards[index]?.review ? tr('查看并决定', 'Review') : tr('等你决定', 'Needs decision')) + ' ' + (index + 1) + '/' + cards.length;
     const text = mounted.jump.firstElementChild;
     if (text.textContent !== label) text.textContent = label;
   }

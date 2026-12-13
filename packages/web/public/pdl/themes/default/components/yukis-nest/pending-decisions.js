@@ -465,7 +465,7 @@ function copyMessageProjection(item, changes) {
             ' aria-label="' + h(tr('下一项待决定', 'Next pending decision')) + '">›</button>' +
             '</span>'
           : '';
-      const goLabel = item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
+      const goLabel = item?.review ? tr('查看并决定', 'Review') : item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
       const backHtml = jumpedByThread[tid]
         ? '<button type="button" class="yn-back-latest"' +
           actAttrs('ynBackLatest', { t: tid }) +
@@ -486,6 +486,7 @@ function copyMessageProjection(item, changes) {
         '>' +
         h(goLabel) +
         '</button>' +
+        (item?.mid ? '<button type="button" class="yn-decide-btn" data-act="inboxToggle">' + h(tr('待办', 'Inbox')) + '</button>' : '') +
         '</div>' +
         backHtml +
         '</div>';

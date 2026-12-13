@@ -33,6 +33,7 @@ const workspace = {
   fetchSubtree: vi.fn(),
 } as unknown as ReturnType<typeof useWorkspace>;
 beforeEach(() => {
+  vi.mocked(apiFetch).mockClear();
   window.clowderChat = {} as unknown as typeof window.clowderChat;
   recallNext = null;
   recallMoreFailed = false;
