@@ -36,11 +36,30 @@ local function isDeliverableTarget(target)
   if not target:find('[:/\\]') and (target:find('%.[%w_%-]+$') or target:find('%%')) then return true end
   return prefix:find('^%a:[/\\]') ~= nil or prefix:find('^[/\\][^/\\]') ~= nil
 end
+local function linkTarget(content, start)
+  -- Literal destinations can contain spaces and unbalanced parentheses.
+  if content:sub(start, start) == '<' then return content:match('^<([^<>\r\n]+)>', start) end
+  -- Match micromark's 32-level limit. Jump between delimiters rather than
+  -- scanning every byte in Lua or rescanning an unbounded malformed suffix.
+  local pos, depth = start, 0
+  while depth <= 32 do
+    local stop = content:find('[%s()]', pos)
+    if not stop then return end
+    local ch = content:sub(stop, stop)
+    if ch ~= '(' and ch ~= ')' then return depth == 0 and content:sub(start, stop - 1) end
+    if content:sub(stop - 1, stop - 1) ~= '\\' then
+      depth = depth + (ch == '(' and 1 or -1)
+      if depth < 0 then return content:sub(start, stop - 1) end
+    end
+    pos = stop + 1
+  end
+end
 local function hasWorkLink(content)
   if not content:find('](', 1, true) then return false end
   if content:find('![', 1, true) then return true end
-  for target in content:gmatch('%]%(%s*<?([^%s>%)]+)') do
-    if isDeliverableTarget(target) then return true end
+  for start in content:gmatch('%]%(%s*()') do
+    local target = linkTarget(content, start)
+    if target and isDeliverableTarget(target:gsub('\\([()])', '%1')) then return true end
   end
   return false
 end

@@ -255,16 +255,30 @@ it('hydrates relative deliveries without filling the candidate window with prose
       mentions: [],
       timestamp: Date.now(),
     });
-  const report = await append('[report](report.html)');
-  const note = await append('[note](./exports/note%20one.md)');
+  const deliveries = [
+    '[report](report.html)',
+    '[note](./exports/note%20one.md)',
+    '[report](<项目 总结.html>)',
+    '[document](<报告 中文.docx> "final")',
+    '[note](plan(1).md)',
+    '[plot](plot(1).png)',
+    '[nested](plot((2)).png)',
+    '[escaped](plan\\(2\\).md)',
+    '[docs](docs/README.md)[report](report(2).html).',
+  ];
+  const expectedIds = [];
+  for (const content of deliveries) expectedIds.push((await append(content)).id);
   await append('[docs](docs/README.md) [external](https://example.invalid/page.html) [up](../report.html)');
+  await append('[docs](<docs/报告 中文.docx>) [docs](docs/README(1).md) [up](../plot(1).png)');
+  await append('[line](plan(1).md:3) [ref](<报告 中文.docx#page>) [url](report(1).html?x=1)');
+  await append('[external](https://example.invalid/plot(1).png) [invalid](报告 中文.docx)');
   const ready = Promise.withResolvers();
   assert.equal(store.getRecentOwnerWorkCandidates(owner, ready.resolve), 'pending');
   await ready.promise;
   const history = await store.getRecentOwnerWorkCandidates(owner);
   const ids = [];
   for await (const batch of history.batches(new Set())) ids.push(...batch.messages.map((message) => message.id));
-  assert.deepEqual(ids.sort(), [report.id, note.id].sort());
+  assert.deepEqual(ids.sort(), expectedIds.sort());
 });
 
 it('scopes historical candidate hydration to authorized project threads', async (t) => {
