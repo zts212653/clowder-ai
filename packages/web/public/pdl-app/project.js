@@ -1714,7 +1714,7 @@ function bindProject() {
   A.wsFile = function (d) {
     editingOfficeFile = null;
     const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
-    if (data.p && data.p.startsWith('/')) {
+    if (/^(?:\/|[A-Za-z]:[\\/])/.test(data.p)) {
       const owner = workbenchModels()
         .worktrees.filter(function (w) {
           return data.p.startsWith(w.root + '/');
@@ -1752,7 +1752,17 @@ function bindProject() {
                 ack: true,
               });
             } else {
-              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+              const reason = {
+                connection_required: 'needsConnection',
+                not_found: 'missing',
+                access_denied: 'denied',
+                file_required: 'noPreview',
+                unsupported_text: 'noPreview',
+                unsupported_media: 'noPreview',
+                too_large: 'noPreview',
+                source_resolution_unavailable: 'inventoryRetry',
+              }[result?.code];
+              toast(tc('workbench.file.' + (reason || 'unreadable')));
             }
             return false;
           }

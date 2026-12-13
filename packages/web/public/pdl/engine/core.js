@@ -674,13 +674,15 @@ const MS_CACHE = {};
 function ms(name) { if (MS_CACHE[name] == null) { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); if (!v) return 0;   /* 样式表在脚本之前加载（脚本等样式表），这里总能读到 */ MS_CACHE[name] = (parseFloat(v) || 0) * (/ms$/.test(v) ? 1 : 1000); } return MS_CACHE[name]; }
 let toastTimer = null;
 /* 提示条；act 可选：一个文字操作（比如转发后的“查看”） */
-/* 复制：唯一的一处。真的写进剪贴板（不可用时静默），不弹提示：点的那个图标原地变成勾，--hold-copied 后变回（菜单里的复制项随菜单关掉，闪的是打开菜单的 ⋯） */
-function copyText(text, el) {
-  PLATFORM.clipboard(String(text == null ? '' : text));   /* 平台口（engine/platform.js）：剪贴板不可用时静默 */
+/* 复制成功后再将按钮切换为勾。菜单关闭前记住打开菜单的按钮。 */
+async function copyText(text, el) {
   el = el && el.nodeType ? el : ACT_FROM;
   const host = el && el.closest && el.closest(popHostSel()), closes = host && popExits(host.dataset.pop, 'pick') && !el.closest('[data-stay]');   /* 只有选了就关的弹窗才闪它的触发元素 */
   const trig = closes && POP_TRIG[host.dataset.pop] ? anchorEl(POP_TRIG[host.dataset.pop]) : null;
+  try { await PLATFORM.clipboard(String(text ?? '')); }
+  catch { toast(tc('platform.clipboardFailed'), null, 'danger'); return false; }
   ENGINE_PARTS.copied(trig || el);
+  return true;
 }
 /* 弹过的提示条按顺序记下（检查用：代表性的操作之后这里不该有新的） */
 const TOAST_LOG = [];

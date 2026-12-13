@@ -65,7 +65,28 @@ platformProvide({
   richRender: webRichRender,
   terminal: webTerminal,
   assets: { get: webAssetGet, put: webAssetPut, remove: webAssetRemove },
-  clipboard: function (text) { try { navigator.clipboard.writeText(text); } catch (e) { /* 剪贴板不可用时忽略 */ } },
+  clipboard: async function (text) {
+    if (typeof text !== 'string' || !text) throw new Error(tc('platform.clipboardFailed'));
+    if (navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); return; }
+      catch { /* Some WebViews only support selection-based copying. */ }
+    }
+    const previous = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
+    document.body.appendChild(field);
+    try {
+      field.select();
+      if (document.execCommand?.('copy')) return;
+    } catch { /* Report the same error if the selection API is unavailable. */ }
+    finally {
+      field.remove();
+      previous?.focus?.({ preventScroll: true });
+    }
+    throw new Error(tc('platform.clipboardFailed'));
+  },
   /* PNG 图片（base64）写进剪贴板：内容来自插件面板，这里校验一次（PNG、不超过 8 MB） */
   clipboardImage: function (base64) {
     const bytes = /^[A-Za-z0-9+/]*={0,2}$/.test(base64 || '') ? Uint8Array.from(atob(base64), function (c) { return c.charCodeAt(0); }) : new Uint8Array(0);

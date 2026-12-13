@@ -621,6 +621,7 @@ function chatAction(name, d, el) {
       });
     })
     .catch(function (error) {
+      if (name === 'fileOpenPath') return { code: error.code };
       if (error.name !== 'PdlReadError') toast(error.message);
       return false;
     });
