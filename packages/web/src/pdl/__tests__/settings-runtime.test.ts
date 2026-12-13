@@ -2728,6 +2728,28 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('preserves each inline field length limit without turning a range maximum into a text limit', async () => {
+    const { dom, w } = await boot();
+    try {
+      const fields = w.document.createElement('div') as HTMLDivElement;
+      fields.innerHTML = w.eval(`pvControls([
+        { type: 'input', id: 'primary', go: 'rename', max: 120,
+          more: [{ id: 'detail', max: 32 }, { id: 'unlimited' }] },
+        { type: 'input', id: 'optional', go: 'add', add: true, max: 50 },
+        { type: 'range', id: 'span', min: 0, max: 90, value: 5 }
+      ], {}, {})`);
+      expect(Array.from(fields.querySelectorAll('input'), (field) => field.getAttribute('maxlength'))).toEqual([
+        '120',
+        '32',
+        null,
+        '50',
+        null,
+      ]);
+      expect(fields.querySelector('#span')?.getAttribute('max')).toBe('90');
+    } finally {
+      dom.window.close();
+    }
+  });
   it('projects native and goal observations, and targets effort/speed writes at the opened thread', async () => {
     const { dom, w, get, post, action, data, errors } = await boot(),
       original = get.getMockImplementation()!;
@@ -2794,6 +2816,7 @@ describe('r136 setting owners through copied views', () => {
       declaredMenu(w, 'modal', '[data-view="nav.threads"] ');
       w.document.querySelector('[data-pop="menu"] [data-v="tset"]').click();
       await w.__settled();
+      expect(w.document.getElementById('ts-name').maxLength).toBe(200);
       for (const endpoint of ['goal', 'native-status', 'members/effort', 'members/speed'])
         expect(get).toHaveBeenCalledWith('/api/threads/' + id + '/' + endpoint, undefined);
       expect(action).not.toHaveBeenCalled();
