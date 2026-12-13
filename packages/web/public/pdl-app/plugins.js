@@ -613,7 +613,8 @@ function bindPluginSpaces() {
       return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', category, browserGroups: [], setup };
     const query = S.extQuery || '';
     const needle = query.trim().toLowerCase();
-    const matches = pluginRows().filter(function (plugin) {
+    const plugins = pluginRows();
+    const matches = plugins.filter(function (plugin) {
       if (category !== 'all' && (category === 'bundled' ? !plugin.bundled : plugin.category !== category)) return false;
       if (!needle) return true;
       const desc = description(plugin);
@@ -629,7 +630,7 @@ function bindPluginSpaces() {
     const chosen = choose(matches),
       selected = chosen && row(chosen);
     const scope = S.extScope || 'all',
-      catalog = pluginRows().map(row),
+      catalog = plugins.map(row),
       rows = matches.map(row);
     const groups = [
       { kind: 'attention', items: rows.filter((p) => p.attentionReason || p.hasUpdate) },
@@ -643,6 +644,7 @@ function bindPluginSpaces() {
       setup,
       counts: {
         all: catalog.length,
+        bundled: plugins.filter((plugin) => plugin.bundled).length,
         attention: catalog.filter((p) => p.attentionReason || p.hasUpdate).length,
         installed: catalog.filter((p) => p.installed).length,
         available: catalog.filter((p) => p.artifact === 'absent').length,
@@ -889,6 +891,7 @@ function bindPluginSpaces() {
           ? tc('pluginTaxonomy.onlyPlatform', names[0])
           : names.join(' · ');
     const taxonomyBadges = [
+      installed && !plugin.bundled && tc('pluginTaxonomy.notBundled'),
       plugin.category && tcOf('pluginTaxonomy.category', plugin.category),
       plugin.setupLevel && tcOf('pluginTaxonomy.setup', plugin.setupLevel),
       ...(plugin.capabilityTags || []).map((tag) => tcOr('pluginTaxonomy.capability.' + tag, tag)),

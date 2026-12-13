@@ -29959,6 +29959,7 @@ pdl:
                   label: t:pluginTaxonomy.category.all
                 - v: bundled
                   label: t:pluginTaxonomy.category.bundled
+                  count: $.counts.bundled
                 - v: core
                   label: t:pluginTaxonomy.category.core
                 - v: workspace

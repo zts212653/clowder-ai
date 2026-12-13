@@ -140,6 +140,11 @@ export const OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS: ReadonlySet<string> = ne
   PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
 );
 
+/** Retired automatic installations only. Manually installed or upgraded instances keep their own lifecycle. */
+export const WITHDRAWN_BUNDLED_DEFAULTS: ReadonlyMap<string, string> = new Map([
+  ['official.rsi-lab-portal', '0.1.0-alpha.0'],
+]);
+
 export const OFFICIAL_BUNDLED_DEFAULTS = OFFICIAL_BUNDLED_CATALOG_ENTRIES.filter((entry) =>
   OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(entry.pluginId),
 );

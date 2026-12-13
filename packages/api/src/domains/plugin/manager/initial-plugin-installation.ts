@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
-import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
+import { type OfficialPluginCatalogEntry, WITHDRAWN_BUNDLED_DEFAULTS } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
 import { saveInitialPluginJournal } from './initial-plugin-journal.js';
@@ -77,6 +77,8 @@ export interface InitialPluginInstallationOptions {
   readonly loadSelection: () => Promise<unknown>;
   readonly progress?: InitialPluginProgress;
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
+  readonly withdrawnDefaults?: ReadonlyMap<string, string>;
+  readonly retireDefault?: (instanceId: string, revision: number) => Promise<unknown>;
   readonly priorityBundledIds?: ReadonlySet<string>;
   readonly onPriorityBundledSettled?: (outcome: 'ready' | 'failed') => void;
   /** Bounded parallelism for independent priority bundled installs/activations. */
@@ -477,6 +479,21 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
       },
     };
   }
+  // A withdrawal applies only to the original automatic admission. A later
+  // installation has a different instance, and an in-place upgrade a different digest.
+  if (options.withdrawnDefaults && options.retireDefault) {
+    for (const record of journal.plugins) {
+      const { pluginId, instanceId } = record;
+      if (!instanceId || record.catalogId !== pluginId || bundledIds.has(pluginId)) continue;
+      if (options.withdrawnDefaults.get(pluginId) !== record.version) continue;
+      const instance = await options.inventory.read.instances.get(instanceId);
+      if (instance?.lifecycleState !== 'installed' || instance.pluginId !== pluginId) continue;
+      if (instance.packageDigest !== record.packageDigest) continue;
+      options.signal?.throwIfAborted();
+      await options.retireDefault(instanceId, instance.lifecycleRevision);
+      record.done = true;
+    }
+  }
   // Owner reads can start as soon as the priority adapters settle, before the other
   // archives have been inspected. Register their individual waits before that handoff.
   const completed = new Set(journal.plugins.filter(({ done }) => done).map(({ pluginId }) => pluginId));
@@ -544,6 +561,8 @@ export async function prepareHostInitialPlugins(options: {
     installer: managerRuntime.officialInstaller,
     progress: options.progress,
     bundledDefaults: options.bundledDefaults,
+    withdrawnDefaults: WITHDRAWN_BUNDLED_DEFAULTS,
+    retireDefault: (instanceId, revision) => runtime.lifecycle.uninstall(instanceId, revision),
     priorityBundledIds: options.priorityBundledIds,
     onPriorityBundledSettled: options.onPriorityBundledSettled,
     priorityConcurrency: options.priorityConcurrency,
