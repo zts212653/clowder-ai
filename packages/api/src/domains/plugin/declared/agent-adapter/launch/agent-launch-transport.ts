@@ -1188,6 +1188,7 @@ export function createAgentLaunchTransport({
                 model: executionPreferences.model,
                 effort: context.nativeSettings?.nativeReasoningEffort,
               },
+              acceptsRuntimeModelEvidence: true,
             }
           : params,
         signal,

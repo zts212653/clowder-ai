@@ -581,6 +581,15 @@ export function createAgentAdapterSessionProvider(
         if (event.messageUsage || authoritativeUsage)
           event = { ...event, messageUsage: { ...usage, ...authoritativeUsage } };
       }
+      if (completed && currentEvidence && 'runtimeModel' in currentEvidence) {
+        yield {
+          type: 'context',
+          model: currentEvidence.runtimeModel,
+          scope: 'session',
+          sessionId,
+          seq: ++seq,
+        };
+      }
       const nativeServedModel = completed
         ? currentEvidence && 'servedModel' in currentEvidence
           ? currentEvidence.servedModel
