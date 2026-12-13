@@ -19,6 +19,11 @@ function bindMembers() {
   };
   const chatPop = VM.chatPop;
   let recipientClients = new Map();
+  // `heldNeeded` belongs to the shared PDL chat scope; an isolated members context (a unit test or a
+  // page that never loaded chat.js) has no demand set, so nothing is held there.
+  function catalogHeld(source) {
+    return typeof heldNeeded !== 'undefined' && heldNeeded.has(source);
+  }
   // A model catalog is a Host probe, so only a surface that prints a model may demand one. The settings
   // pages keep the previously shown member page (and the composer's member picker) alive in the
   // projection; evaluating such a retained surface on an unrelated route must not ask the Host for
@@ -54,9 +59,9 @@ function bindMembers() {
             catId: cat.id,
             accountRef: form.accountRef || undefined,
             model: form.defaultModel || undefined,
-            customStartup: !!form.cliConfigArgs.length,
+            customStartup: !!(form.cliConfigArgs || []).length,
             refresh: false,
-          }, showsModels)
+          }, showsModels, catalogLaunch(form))
         : meta && runtimeCatalogState(form, cat.id, undefined, showsModels);
       const preferences = memberDisplayPreferences(form, state);
       const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
@@ -154,6 +159,7 @@ function bindMembers() {
   });
   api.on('cat-cafe:plugin-operation-changed', function (event) {
     if (!event?.pluginId) return;
+    invalidatePluginCatalogs(event.pluginId);
     if (CS.pop?.kind === 'target') readRecipientClients();
     if (!page) return;
     if (pending) {
@@ -291,9 +297,14 @@ function bindMembers() {
     if (projectionNeeded) projectionNeeded.add('members:list');
     const source = model();
     if (!source) return null;
-    // Only the visible member list prints model lines; an identity-only projection (or a retained
-    // page evaluated off-route) reads no catalog and asks the Host for none.
+    // The member list is the settings landing screen. A plugin-backed catalog is one Host probe per
+    // member, so the landing list names those members from stored data (or a catalog already in hand)
+    // and never starts the probe; only the editor reads it. A runtime-backed row keeps its lightweight
+    // runtime read. Off-route retained projections demand nothing.
     const showsModels = memberModelsShown();
+    const projectsCatalog = function (form) {
+      return showsModels && !form.acpAgentProvider;
+    };
     const all = source.cats,
       enabled = function (c) {
         return !c.roster || c.roster.available;
@@ -311,14 +322,17 @@ function bindMembers() {
         return p.lifecycle === 'active';
       });
     return {
-      showWelcome: !!on.length && !projectChatData().threads.some((thread) => thread.id !== 'default'),
+      showWelcome: chatRead('cafeHome').showWelcome,
       enteringWelcome,
       onOpts: on.map(function (c) {
         return c.id;
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
-        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id, undefined, showsModels) : null);
+        const { model } = memberPreferences(
+          c.form,
+          meta ? runtimeCatalogState(c.form, c.id, undefined, projectsCatalog(c.form)) : null,
+        );
         return {
           id: c.id,
           name: c.nickname || c.displayName,
@@ -369,7 +383,10 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberDisplayPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id, undefined, showsModels) : null),
+          const preferences = memberDisplayPreferences(
+            c.form,
+            meta ? runtimeCatalogState(c.form, c.id, undefined, projectsCatalog(c.form)) : null,
+          ),
             breed = c.breedDisplayName === (c.nickname || c.displayName) ? c.name : c.breedDisplayName,
             dsh = savedDshMember(c.form, c.id),
             account =
@@ -562,11 +579,12 @@ function bindMembers() {
   // variant in the caption and keep the selector's stored value unchanged.
   function nativeDefaultLabel(catalog, showRoute = false) {
     const id = catalog.defaultModel || '';
-    const label = dshRouteLabel(catalog.defaultModelLabel || id);
+    let label = dshRouteLabel(catalog.defaultModelLabel || id);
     const effort = catalog.defaultEffortLabel;
     if (id.startsWith('[')) return modelCaption(id, label);
     if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
-      return label + ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+      const variant = ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+      if (!label.toLowerCase().endsWith(variant.toLowerCase())) label += variant;
     }
     return showRoute ? modelCaption(id, label) : label;
   }
@@ -805,17 +823,99 @@ function bindMembers() {
             accountRef: f.accountRef || undefined,
             model: catalogModels.get(f) || undefined,
             // A DSH member's launch args are managed by the Desktop patch, not typed by hand: never "custom".
-            customStartup: memberDsh ? false : !!f.cliConfigArgs.length,
+            customStartup: memberDsh ? false : !!(f.cliConfigArgs || []).length,
             refresh: false,
           },
         );
-    return catalogReadState(request, project);
+    return catalogReadState(request, project, catalogLaunch(f));
   }
-  function catalogReadState(request, project) {
-    const key = JSON.stringify(request);
-    if (!catalogs.has(key)) catalogs.set(key, { request: request, load: 'loading', value: null });
+  // A catalog answer belongs to one owner, adapter, account, member, model and launch context. A
+  // recent success is reused while switching surfaces; any context change, an explicit recheck or a
+  // plugin operation on that adapter is a new Host probe. Failures are never cached and the map is
+  // bounded, so a long-lived page cannot accumulate catalog states.
+  const CATALOG_TTL_MS = 30_000;
+  const CATALOG_LIMIT = 32;
+  let catalogOwner = null;
+  function catalogLaunch(f) {
+    return [f.carrier || '', f.acpCommand || '', f.acpStartupArgs || '', (f.cliConfigArgs || []).join('\u0000')].join(
+      '\u0001',
+    );
+  }
+  // The owner and launch args are local scope only: they are not part of the Host request body.
+  function catalogKey(request, launch) {
+    return JSON.stringify([catalogOwner, launch || '', request]);
+  }
+  function pruneCatalogs() {
+    // A visible row may be waiting for sources:needed even before its request starts.
+    const now = Date.now();
+    catalogs.forEach(function (state, key) {
+      const source = 'memberCatalog:' + key;
+      if (state.pending || catalogHeld(source) || projectionNeeded?.has(source)) return;
+      if (catalogs.size >= CATALOG_LIMIT || now - state.at >= CATALOG_TTL_MS) catalogs.delete(key);
+    });
+  }
+  function readCatalog(state, refresh) {
+    // An explicit recheck always reaches the Host, even past a plain read still in flight.
+    if (state.pending && !refresh) return;
+    const seq = ++state.seq;
+    state.pending = true;
+    if (refresh || !state.value) state.load = 'loading';
+    settleHold(
+      act('memberRuntimeModels', {
+        value: JSON.stringify(refresh ? Object.assign({}, state.request, { refresh: true }) : state.request),
+      })
+        .then(
+          function (value) {
+            // A late plain read must not overwrite a newer explicit recheck.
+            if (state.seq !== seq) return;
+            state.value = value;
+            state.at = Date.now();
+            state.load = '';
+          },
+          function () {
+            if (state.seq !== seq) return;
+            // A failed probe is never a cached answer; a previous success stays on screen.
+            state.load = state.value ? '' : 'error';
+          },
+        )
+        .finally(function () {
+          if (state.seq === seq) state.pending = false;
+          return chatDataRender();
+        }),
+    );
+  }
+  function catalogReadState(request, project, launch) {
+    const owner =
+      typeof chatPort === 'undefined' ? '' : chatPort.themeReadScope?.snapshot?.()?.ownerUserId || '';
+    if (owner !== catalogOwner) {
+      catalogOwner = owner;
+      catalogs.clear();
+    }
+    const key = catalogKey(request, launch);
+    if (!catalogs.has(key)) {
+      if (project === false) return null;
+      pruneCatalogs();
+      catalogs.set(key, {
+        request: request,
+        load: 'loading',
+        value: null,
+        at: 0,
+        seq: 0,
+        pending: false,
+      });
+    }
     if (project !== false && projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
     return catalogs.get(key);
+  }
+  // A changed/installed plugin invalidates only the catalogs read for that adapter.
+  function invalidatePluginCatalogs(pluginId) {
+    catalogs.forEach(function (state, key) {
+      const ref = state.request && state.request.ref;
+      if (typeof ref === 'string' && (ref === 'plugin:' + pluginId || ref.indexOf('plugin:' + pluginId + '/') === 0)) {
+        catalogs.delete(key);
+        if (typeof heldNeeded !== 'undefined') heldNeeded.delete('memberCatalog:' + key);
+      }
+    });
   }
   function readRecipientClients() {
     settleHold(api.get('/api/agent-providers').then(function ({ libraries }) {
@@ -828,21 +928,8 @@ function bindMembers() {
   A.memberCatalogRefresh = function () {
     const state = runtimeCatalogState();
     if (!state) return read();
-    state.load = 'loading';
+    readCatalog(state, true);
     render(true);
-    settleHold(
-      act('memberRuntimeModels', { value: JSON.stringify(Object.assign({}, state.request, { refresh: true })) })
-        .then(
-          function (value) {
-            state.value = value;
-            state.load = '';
-          },
-          function () {
-            state.load = 'error';
-          },
-        )
-        .finally(chatDataRender),
-    );
   };
   api.on('sources:needed', function (diff) {
     if (diff.added.includes('memberRecipientClients')) readRecipientClients();
@@ -852,20 +939,10 @@ function bindMembers() {
       })
       .forEach(function (key) {
         const state = catalogs.get(key.slice('memberCatalog:'.length));
-        settleHold(
-          act('memberRuntimeModels', { value: JSON.stringify(state.request) })
-            .then(
-              function (value) {
-                if (!heldNeeded.has(key)) return;
-                state.value = value;
-                state.load = '';
-              },
-              function () {
-                state.load = 'error';
-              },
-            )
-            .finally(chatDataRender),
-        );
+        if (!state || state.pending) return;
+        // A recent success is reused; a different context or an explicit recheck still reaches the Host.
+        if (state.value && state.load === '' && Date.now() - state.at < CATALOG_TTL_MS) return;
+        readCatalog(state, false);
       });
   });
   function memberPreferences(f, catalogState, poolDefault) {
@@ -1296,7 +1373,11 @@ function bindMembers() {
           ...(client?.carriers ?? []).map(([carrier]) => carrier),
           ...(state.id && state.original.clientId === f.clientId ? [state.original.carrier] : []),
         ]),
-      ].map((carrier) => ({ value: carrier, name: carrier, type: 'name', why: '' })),
+      ].map((carrier) => {
+        const verified = client?.carriers.some(([value]) => value === carrier);
+        const why = verified ? '' : tc('runtime.savedCarrierUnavailable');
+        return { value: carrier, name: why || carrier, type: 'name', why };
+      }),
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
@@ -1368,7 +1449,7 @@ function bindMembers() {
       routing: null,
       save: {
         state: state.saveState,
-        error: state.saveError,
+        error: state.saveError === 'member_name_required' ? tc('settings.notifications.nameRequired') : state.saveError,
         pendingWrite: state.pendingWrite,
         n: n,
         missing: missing.map(function (k) {
@@ -1422,6 +1503,7 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    if (key === 'name' && state.saveError === 'member_name_required') state.saveError = '';
     const changesRuntime = key === 'clientId' || key === 'carrier';
     if (changesRuntime || key === 'accountRef') delete state.form.nativeClaudeSdkApproval;
     if (changesRuntime) {
@@ -1876,7 +1958,7 @@ function bindMembers() {
         settleHold(
           act('memberPluginRead', { id: key })
             .then(function (plugin) {
-              if (!heldNeeded.has(source) || editor !== state) return;
+              if (!catalogHeld(source) || editor !== state) return;
               const field = plugin.configFields.find(function (row) {
                 return row.key === library.configurationKey;
               });
@@ -2077,6 +2159,11 @@ function bindMembers() {
   FORMS.member = async function () {
     const state = draft();
     if (state.saveState !== 'idle') return;
+    if (state.id && !state.pendingWrite && !state.form.name?.trim()) {
+      state.saveError = 'member_name_required';
+      render(true);
+      return;
+    }
     if (form().preferences && form().preferences.invalidEffort) return;
     if (
       !state.pendingWrite &&
@@ -2298,14 +2385,23 @@ function bindMembers() {
     return 'needsConfig';
   }
 
-  // Same client + carrier + account returns the same catalog; a short conversation-level cache keeps
-  // switching back and forth instant. A manual re-detect clears it so an explicit refresh still re-reads.
+  // The model catalog includes selectable carriers. A new probe can narrow them under the same client id.
   const nativeModelCache = new Map();
   const NATIVE_MODEL_CACHE_TTL = 60_000;
   function nativeModelCacheKey(runtime, form, changes) {
     const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
     const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
-    return [runtime?.id || '', carrier || '', account || '', form.defaultModel || ''].join('\u0001');
+    return JSON.stringify([
+      runtime.id,
+      carrier,
+      account,
+      form.defaultModel,
+      runtime.capabilities?.carriers,
+      runtime.supportedCarriers,
+      runtime.memberCarriers,
+      runtime.carrierRefs,
+      runtime.selectable,
+    ]);
   }
   async function nativeRuntimePreferences(row, runtime, changes = {}, force = false) {
     // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
@@ -2322,12 +2418,14 @@ function bindMembers() {
       row.loading = false;
       return;
     }
+    const setup = S.nativeSetup;
     row.loading = true;
     row.pendingRuntime = runtime;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
       });
+      if (S.nativeSetup !== setup) return;
       row.slot = reply.slot;
       row.runtime = reply.slot.runtime;
       row.capabilities = reply.capabilities;
@@ -2377,7 +2475,9 @@ function bindMembers() {
           setup.detectedRuntimes =
             starting && previous?.detectedRuntimes?.length
               ? answered.concat(
-                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                  previous.detectedRuntimes
+                    .filter((runtime) => !answered.some((next) => next.id === runtime.id))
+                    .map((runtime) => ({ ...runtime, selectable: false })),
                 )
               : answered;
           setup.readiness = result.readiness;
@@ -2396,11 +2496,9 @@ function bindMembers() {
             // A failed re-detect must not throw away cats that were already created (their receipts
             // are what "continue creating" resumes from); only an empty workspace truly resets.
             const hasSaved = (previous?.rows || []).some((row) => row.created);
-            if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
+            if (!hasSelectableRuntime && !hasSaved && !starting) setup.rows = [];
             return chatDataRender();
           }
-          // The Host has answered. Model catalogs can still take seconds, so paint the confirmed count first.
-          if (!setup.rows.length && setup.readiness?.state === 'ready') chatDataRender();
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
@@ -2462,7 +2560,6 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
-          // Background paints must not expose clickable rows while detection still rejects edits.
           const rows = refreshed.concat(
             setup.rows.filter(
               (row) =>
@@ -2471,22 +2568,35 @@ function bindMembers() {
                   (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
             ),
           );
-          await Promise.all(
-            rows
-              .filter(
-                (row) =>
-                  row.runtime &&
-                  !row.created &&
-                  (row.slot.selected || !row.slot.supplemental),
-              )
-              .map((row) => nativeRuntimePreferences(row, row.runtime)),
-          );
-          setup.rows = rows;
+          const initialReady = !setup.rows.length && setup.readiness?.state === 'ready';
+          const firstReady = setup.firstRun && initialReady;
+          const catalogs = rows
+            .filter((row) => row.runtime && !row.created && (row.slot.selected || !row.slot.supplemental))
+            .map((row) => {
+              const catalog = nativeRuntimePreferences(row, row.runtime);
+              if (!firstReady || !row.loading) return catalog;
+              return catalog.then(() => {
+                if (S.nativeSetup === setup && rows.some((item) => item.loading)) chatDataRender();
+              });
+            });
+          // The first confirmed team can be shown once pending rows have their own loading locks.
+          // A re-detect keeps the previous choices locked until the entire replacement is ready.
+          if (firstReady) {
+            setup.rows = rows;
+            setup.detecting = false;
+          }
+          if (initialReady) chatDataRender();
+          await Promise.all(catalogs);
+          if (!firstReady) setup.rows = rows;
         })
         .catch(function (error) {
-          if (S.nativeSetup === setup) setup.submitError = error.message;
+          if (S.nativeSetup !== setup) return;
+          setup.detectedRuntimes = [];
+          setup.readiness = { state: 'failed', action: 'retry' };
+          setup.submitError = error.message;
         })
         .finally(function () {
+          if (S.nativeSetup !== setup) return;
           setup.detecting = false;
           // Readiness alone is not trustworthy: older hosts still report
           // "ready" after every probe timed out. Keep retrying while the
@@ -2563,6 +2673,8 @@ function bindMembers() {
         setupHint = tc('nativeSetup.missingCommand', command || runtime.label);
       } else if (state === 'partialFailure') {
         setupHint = tc('nativeSetup.probeFailed', runtime.setupHint || runtime.label);
+      } else if (state === 'loginRequired' && !loginCommand && destination.target === 'inline') {
+        setupHint = tc('nativeSetup.signInHint', setupHint || runtime.label);
       } else if (state === 'needsConfig' && !setupHint && destination.target === 'inline') {
         setupHint = tc('nativeSetup.inlineSetupHint');
       }
@@ -2616,14 +2728,15 @@ function bindMembers() {
       const p = row.slot;
       const form = p.form;
       const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
-      const caps = switching ? undefined : row.capabilities;
+      // Keep pending edits and created receipts during a retry, without offering a stale catalog.
+      const unconfirmed = !row.created && !readyRuntimes.length;
+      const caps = switching || unconfirmed ? undefined : row.capabilities;
       const modelInput = switching ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
-      const selectable = p.selectable && !existingId && !p.identityConflict;
-      // A row is locked only while its own POST is in flight, or after that POST returned 200.
-      // A failed request (any 4xx/5xx) leaves no snapshot lock: the row is editable and retryable.
+      const selectable = !unconfirmed && p.selectable && !existingId && !p.identityConflict;
+      // A failed creation request leaves no snapshot lock. A failed probe needs a live catalog before retry.
       const creating = !!row.creating;
-      const locked = !!(g.detecting || row.loading || creating || existingId);
+      const locked = !!(g.detecting || row.loading || creating || existingId || unconfirmed);
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2644,8 +2757,9 @@ function bindMembers() {
       // The default row keeps the empty value ('' means "follow the local default") but says which
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
-      const followModel = caps?.defaultModelLabel
-        ? tc('nativeSetup.followNativeModel', nativeDefaultLabel(caps, true))
+      const modelDefaultLabel = caps?.defaultModelLabel ? nativeDefaultLabel(caps, true) : '';
+      const followModel = modelDefaultLabel
+        ? tc('nativeSetup.followNativeModel', modelDefaultLabel)
         : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
@@ -2694,6 +2808,7 @@ function bindMembers() {
         handle: form.mentionPatterns,
         runtimeOptions,
         modelInput: modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelDefaultLabel,
         modelValue: modelInput ?? form.defaultModel,
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,

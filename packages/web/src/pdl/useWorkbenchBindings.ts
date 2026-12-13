@@ -340,7 +340,11 @@ export function useWorkbenchBindings(
     if (!needed.git || !worktree) return;
     const id = worktree.id;
     if (worktree.head === 'nogit') {
-      setGit({ id, load: '' });
+      setGit({
+        id,
+        load: '',
+        errors: { status: 'git_unavailable', log: 'git_unavailable', health: 'git_unavailable' },
+      });
       return;
     }
     setGit({ id, load: 'loading', loads: { status: 'loading', log: 'loading', health: 'loading' } });
@@ -609,17 +613,18 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpen': {
-        const worktreeId = args.w || workspace.worktreeId,
-          path = args.p;
+        const path = args.p;
         if (!path) throw new Error('缺少文件路径');
+        let worktreeId = args.w || workspace.worktreeId;
+        // Chat links can be the first interaction that needs the conversation's workspace.
+        if (!worktreeId && (await workspace.fetchWorktrees())) worktreeId = useChatStore.getState().workspaceWorktreeId;
         if (!worktreeId) throw new Error('请先选择工作区');
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
-          const { useChatStore } = await import('@/stores/chatStore');
           useChatStore.getState().setWorkspaceWorktreeId(worktreeId);
         }
         setFileTarget({ worktreeId, path });
-        return true;
+        return { w: worktreeId };
       }
       case 'fileOpenPath': {
         if (args.p.startsWith('/api/workspace/file/')) {
@@ -805,6 +810,9 @@ export function useWorkbenchBindings(
           return true;
         }
         if (args.k === 'git') {
+          if (workspace.worktrees.some((entry) => entry.id === workspace.worktreeId && entry.head === 'nogit')) {
+            return workspace.fetchWorktrees();
+          }
           refresh();
           return true;
         }

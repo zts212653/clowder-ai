@@ -237,7 +237,7 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
 });
 
-test('official cold start and failed catalog refresh classify all fifteen bundled entries after taxonomy returns 404', async () => {
+test('official cold start and failed catalog refresh classify all platform bundles after taxonomy returns 404', async () => {
   const catalog = createHostOfficialPluginCatalog(
     async () => {
       throw new Error('Offline catalog');
@@ -250,11 +250,9 @@ test('official cold start and failed catalog refresh classify all fifteen bundle
   const cold = catalog.localSnapshot();
   assert.equal(cold.status, 'bootstrap');
   const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
-  assert.equal(bundled.length, 15);
-  assert.equal(
-    bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'),
-    false,
-  );
+  const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  assert.equal(bundled.length, windowsX64 ? 15 : 8);
+  assert.equal(bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'), false);
   assert.deepEqual(
     bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId),
     [],
@@ -262,20 +260,22 @@ test('official cold start and failed catalog refresh classify all fifteen bundle
   const engines = bundled.filter((entry) => entry.taxonomy?.category === 'agent');
   assert.equal(engines.length, 8);
   assert.deepEqual(engines.map((entry) => entry.pluginId).sort(), [...bundledAgentIds].sort());
-  assert.equal(bundled.length - engines.length, 7);
-  const intern = featureReceipt.packages.some(({ pluginId }) => pluginId === 'official.feedback-intern');
-  const expected = intern ? 'official.feedback-intern' : 'official.feedback';
-  const feedback = bundled.find((entry) => entry.pluginId === expected);
-  assert.ok(feedback);
-  assert.equal(feedback.distribution, 'bundled');
-  assert.deepEqual(feedback.taxonomy, {
-    category: 'core',
-    setupLevel: 'zero-config',
-    capabilityTags: ['panel'],
-    platforms: ['win32', 'darwin', 'linux'],
-    summaryZh: intern ? '整理脱敏报告并打开 CodeHub 建议单' : '整理截图与诊断信息并生成脱敏反馈',
-  });
-  assert.equal(bundled.filter((entry) => entry.pluginId.startsWith('official.feedback')).length, 1);
+  assert.equal(bundled.length - engines.length, windowsX64 ? 7 : 0);
+  if (windowsX64) {
+    const intern = featureReceipt.packages.some(({ pluginId }) => pluginId === 'official.feedback-intern');
+    const expected = intern ? 'official.feedback-intern' : 'official.feedback';
+    const feedback = bundled.find((entry) => entry.pluginId === expected);
+    assert.ok(feedback);
+    assert.equal(feedback.distribution, 'bundled');
+    assert.deepEqual(feedback.taxonomy, {
+      category: 'core',
+      setupLevel: 'zero-config',
+      capabilityTags: ['panel'],
+      platforms: ['win32', 'darwin', 'linux'],
+      summaryZh: intern ? '整理脱敏报告并打开 CodeHub 建议单' : '整理截图与诊断信息并生成脱敏反馈',
+    });
+    assert.equal(bundled.filter((entry) => entry.pluginId.startsWith('official.feedback')).length, 1);
+  }
   const offline = await catalog.snapshot();
   assert.equal(offline.status, 'degraded');
   assert.deepEqual(offline.entries, cold.entries);

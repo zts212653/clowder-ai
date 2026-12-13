@@ -505,31 +505,40 @@ export function registerAgentAccessRoutes(
       return { readiness: { state: 'starting', action: 'retry' } as const, candidates: [] };
     };
     try {
-      // Evaluate the already-active adapters first: unrelated initial plugins must not hide the
-      // built-in agent adapters behind a multi-second startup wait. Only an empty list briefly
-      // polls the bounded startup window so an about-to-settle installation can still answer.
       let active = (await agentAdaptersV2?.list()) ?? [];
-      const startupDeadline = performance.now() + 500;
-      while (initialPluginsStarting?.() && active.length === 0 && performance.now() < startupDeadline) {
-        try {
-          await delay(50, undefined, { signal: lifetime.signal });
-        } catch (error) {
-          if (!lifetime.signal.aborted) throw error;
-          break;
-        }
-        active = (await agentAdaptersV2?.list()) ?? [];
-      }
-      if (lifetime.signal.aborted) return interrupted(active.length);
+      const candidates: CandidateRow[] = [...readCustomAcp(projectRoot)];
       let state: AgentAccessReadiness['state'];
-      if (initialPluginsStarting?.()) {
-        state = 'starting';
+      // Only an empty automatic scan waits for the agent priority group. Manual scans and
+      // already visible adapters must remain responsive during an unrelated installation.
+      if (
+        !active.length &&
+        !candidates.length &&
+        input.refresh === false &&
+        initialPluginsStarting?.() &&
+        waitForInitialPlugins
+      ) {
+        state = await waitForInitialPlugins(AbortSignal.any([lifetime.signal, AbortSignal.timeout(3_000)]));
       } else {
-        const startup = waitForInitialPlugins?.(lifetime.signal) ?? 'ready';
-        state = typeof startup === 'string' ? startup : await startup;
+        const startupDeadline = performance.now() + 500;
+        while (
+          !active.length &&
+          !candidates.length &&
+          initialPluginsStarting?.() &&
+          performance.now() < startupDeadline
+        ) {
+          try {
+            await delay(50, undefined, { signal: lifetime.signal });
+          } catch (error) {
+            if (!lifetime.signal.aborted) throw error;
+            break;
+          }
+          active = (await agentAdaptersV2?.list()) ?? [];
+        }
+        if (lifetime.signal.aborted) return interrupted(active.length);
+        state = initialPluginsStarting?.() ? 'starting' : await (waitForInitialPlugins?.(lifetime.signal) ?? 'ready');
       }
       if (lifetime.signal.aborted) return interrupted(active.length);
       active = (await agentAdaptersV2?.list()) ?? [];
-      const candidates: CandidateRow[] = [...readCustomAcp(projectRoot)];
       const probes = await Promise.all(
         active.map((listed) => observeListedAdapter(request, listed, lifetime.signal, input.refresh)),
       );

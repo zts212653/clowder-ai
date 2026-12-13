@@ -426,7 +426,7 @@ function pvControl(c, sc, root) {
     }
     case 'input': {
       if (c.go) {   /* 表单里的一个输入（组件库的 goField）：回车提交、Esc / 失焦取消，提交是框里唯一的图标 */
-        const one = function (x) { return { id: P(x.id), value: P(x.value), placeholder: pvText(x.placeholder, sc, root), label: pvText(x.label || x.placeholder, sc, root), mono: !!P(x.mono) }; };
+        const one = function (x) { return { id: P(x.id), value: P(x.value), max: P(x.max), placeholder: pvText(x.placeholder, sc, root), label: pvText(x.label || x.placeholder, sc, root), mono: !!P(x.mono) }; };
         return goField(Object.assign(one(c), { go: c.go, add: !!P(c.add), data: data, icon: c.icon, goLabel: pvText(c.goLabel, sc, root), cancel: c.cancel, list: c.list ? P(c.list) : '', listFrom: pvList(c.listFrom, sc, root), input: c.input,
           more: (c.more || []).map(one), extra: c.tint ? colorCtl({ id: P(c.tint.id), value: P(c.tint.value), default: P(c.tint.default), input: c.tint.input, label: pvText(c.tint.label, sc, root) }) : '' }));   /* 框里的选色：组件库统一的取色器，值是固定的颜色 */
       }

@@ -176,7 +176,7 @@ function dialogOf(d) {
   if (v.blocks) out.body = v.vm ? { type: 'view', id: 'dlg.' + d.kind } : { type: 'view', id: 'dlg.' + d.kind, data: '$.args' };   /* 没有自己的 VM 的对话框视图：数据就是打开时的参数 */
   /* okAct / okArgs：确定就执行这个动作（打开时没给 on 的时候），返回值照 on 处理（false 留着、promise 等着）；
      打开时给了 on 而主题声明了 okArgs（默认名字这类）：确定时把解析好的 okArgs 交给 on */
-  const okArgs = function () { const o = pvArgsObj(v.okArgs || {}, root, root); (out.fields || []).forEach(function (f) { if (f.arg) o[f.arg] = val(f.id); }); return o; }, given = d.on;   /* 字段写了 arg 的：确定时按这个名字带上它的值（字段每次打开都是新的） */
+  const okArgs = function () { const o = pvArgsObj(v.okArgs || {}, root, root); (out.fields || []).forEach(function (f) { if (f.arg) o[f.arg] = val(f.id, f.area === true); }); return o; }, given = d.on;   /* 字段写了 arg 的：确定时按这个名字带上它的值（字段每次打开都是新的） */
   if (v.okAct && !given) out.on = function () { return A[v.okAct](okArgs()); };
   else if (v.okArgs && given) out.on = function () { return given(okArgs()); };
   return out;
@@ -873,7 +873,13 @@ Object.assign(A, {
   },
   back: function (d) { navBack(d.c); },
   forward: function (d) { navForward(d.c); },
-  copy: function (d, el) { return settleHold(copyText(d.v, el)); },
+  copy: function (d, el) {
+    const result = copyText(d.v, el).then(function (ok) {
+      if (ok) toast(tc('platform.clipboardCopied'), null, 'ok');
+      return ok;
+    });
+    return typeof settleHold === 'function' ? settleHold(result) : result;
+  },
   download: function (d) { PLATFORM.download(d.name, d.text != null ? d.text : { url: d.source }); },   /* 下载 / 导出：唯一的一处。source 是视图模型给的真实地址，或 text 是要导出的内容；name 是保存的文件名；怎么存由平台层决定 */
   /* 改名：实体声明 name（字段名，默认 name）和 title（对话框标题）；inline 时在原处变成输入框（S.renaming），提交带 v */
   rename: function (d) {

@@ -50,7 +50,15 @@ export function buildPwaRetirementScript({ enabled }: { enabled: boolean }): str
       return false;
     }
   };
-  const serviceWorker = navigator.serviceWorker;
+  let serviceWorker;
+  try {
+    serviceWorker = navigator.serviceWorker;
+  } catch (error) {
+    // An opaque frame can expose the property but deny the getter itself.
+    if (error?.name === 'SecurityError') publish('unavailable', 'none', [], []);
+    else publish('failed', 'none', [], ['failed to access service worker: ' + failureText(error)]);
+    return;
+  }
   if (!serviceWorker || typeof serviceWorker.getRegistrations !== 'function' ||
       typeof caches === 'undefined' || typeof caches.keys !== 'function' || typeof caches.delete !== 'function') {
     publish('failed', serviceWorker?.controller ? 'present' : 'none', [], ['PWA cleanup APIs unavailable']);

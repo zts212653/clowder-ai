@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 // The production PDL app, default theme, and dsh-system package are real; only the Host is a fixture.
-// This proves that a member model catalog (one POST per member) is demanded only by a surface that
-// prints a model, not by the retained member page/picker while settings/ext list and detail switch.
+// This proves that only the member editor demands a model catalog: the settings landing list, ext
+// list/detail switching and a plugin console reading host.members demand none, and returning to the
+// same editor context reuses the fresh success until an explicit recheck.
 const web = fileURLToPath(new URL('../../', import.meta.url));
 const publicRoot = join(web, 'public');
 const require = createRequire(import.meta.url);
@@ -58,7 +59,7 @@ async function serveBrowserFixture(route, responses) {
 }
 
 test(
-  'member model catalogs are demanded only by model-displaying routes and pickers, not settings/ext switching',
+  'member model catalogs are demanded only by the member editor, not settings/ext switching',
   { timeout: 180_000 },
   async (t) => {
     const apiRequire = createRequire(new URL('../../../api/package.json', import.meta.url));
@@ -252,21 +253,36 @@ test(
       assert.equal(await page.evaluate('window.themeError'), undefined);
       const bodies = () => page.evaluate('window.__memberModelBodies.length');
 
-      // The member list prints model lines, so it may read catalogs (one demand per member).
+      // Startup and the settings landing (the member list) never start a plugin catalog probe: the
+      // list is an identity surface, only the member editor reads a catalog. Settings -> plugin
+      // extension is the reported cold-open path.
+      assert.equal(await bodies(), 0, 'startup must not probe member catalogs');
       await page.evaluate("go('members')");
-      await page.waitForFunction('window.__memberModelBodies.length >= 3');
       await page.waitForFunction('VM.members()?.rows?.length === 4');
+      assert.equal(await bodies(), 0, 'the settings landing must not probe plugin member catalogs');
+      await page.evaluate('VM.members(); VM.members(); render(true)');
       await page.waitForTimeout(100);
-      const visibleMemberReads = await bodies();
-      assert.ok(visibleMemberReads >= 3, 'the visible member list reads its model catalogs');
+      assert.equal(await bodies(), 0, 'repeated renders of the settings landing demand no catalog');
 
-      // Settings -> ext list/detail is a screen that shows member identities, not member models.
+      const openedAt = Date.now();
       await page.evaluate("go('ext')");
-      await page.waitForFunction("VM.ext()?.load === ''");
+      await page.waitForFunction('VM.ext()?.picked === false');
       await page.evaluate("go('extItem-" + plugin.pluginId + "')");
       await page.waitForFunction('VM.ext()?.sel?.key === ' + JSON.stringify(plugin.pluginId));
+      assert.ok(Date.now() - openedAt < 2_000, 'opening the plugin extension from settings stays under 2s');
+
+      // Three serial settings -> ext list/detail switches still demand no member model catalog.
+      for (let i = 0; i < 3; i++) {
+        await page.evaluate("go('members')");
+        await page.waitForFunction('VM.members()?.rows?.length === 4');
+        await page.evaluate("go('ext')");
+        await page.waitForFunction('VM.ext()?.picked === false');
+        await page.evaluate("go('extItem-" + plugin.pluginId + "')");
+        await page.waitForFunction('VM.ext()?.sel?.key === ' + JSON.stringify(plugin.pluginId));
+      }
       await page.waitForTimeout(100);
       const onExt = await bodies();
+      assert.equal(onExt, 0, 'switching settings/ext must not demand plugin member catalogs');
 
       for (let i = 0; i < 3; i++) {
         await page.evaluate("go('ext')");
@@ -293,18 +309,38 @@ test(
       assert.equal(await bodies(), onExt, 'ext switching with a retained picker must not demand member catalogs');
       await page.evaluate('CS.pop=null; render(true)');
 
-      // Returning to a model-displaying member screen still reads what it shows.
-      await page.evaluate("go('members')");
-      await page.waitForFunction(`window.__memberModelBodies.length > ${onExt}`);
-      await page.waitForFunction('VM.members()?.rows?.length === 4');
+      // A plugin console may read host.members on its own page; that identity projection still must
+      // not probe a catalog.
+      await page.evaluate('VM.members()');
+      await page.waitForTimeout(150);
+      assert.equal(await bodies(), onExt, 'a plugin console reading host.members must not demand catalogs');
 
-      // An explicit recheck still reaches the Host even though the same catalog is in hand.
+      // The member editor is the model-displaying surface: it demands exactly its own catalog.
       await page.evaluate("go('member-one')");
       await page.waitForFunction('VM.member()?.form?.preferences?.catalogRead === true');
-      await page.waitForTimeout(100);
-      const beforeRefresh = await bodies();
+      await page.waitForFunction(`window.__memberModelBodies.length === ${onExt + 1}`);
+      const onMember = await bodies();
+      assert.equal(
+        (await page.evaluate('window.__memberModelBodies.at(-1)')).ref,
+        'plugin:fixture.one/local',
+        'the member editor reads only its own adapter catalog',
+      );
+
+      // Three serial member/plugin switches reuse the fresh success instead of probing again.
+      for (let i = 0; i < 3; i++) {
+        await page.evaluate("go('ext')");
+        await page.waitForFunction('VM.ext()?.picked === false');
+        await page.evaluate("go('extItem-" + plugin.pluginId + "')");
+        await page.waitForFunction('VM.ext()?.sel?.key === ' + JSON.stringify(plugin.pluginId));
+        await page.evaluate("go('member-one')");
+        await page.waitForFunction('VM.member()?.form?.preferences?.catalogRead === true');
+      }
+      await page.waitForTimeout(150);
+      assert.equal(await bodies(), onMember, 'three serial member/ext switches reuse the fresh catalog');
+
+      // An explicit recheck still reaches the Host even though the same catalog is in hand.
       await page.evaluate('A.memberCatalogRefresh()');
-      await page.waitForFunction(`window.__memberModelBodies.length > ${beforeRefresh}`);
+      await page.waitForFunction(`window.__memberModelBodies.length === ${onMember + 1}`);
       const last = await page.evaluate('window.__memberModelBodies.at(-1)');
       assert.equal(last.refresh, true, 'an explicit model recheck must still reach the Host');
       await page.waitForTimeout(100);

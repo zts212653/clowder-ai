@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ApprovalItem } from '@cat-cafe/shared';
 import {
   type MemoryApprovalReadInput,
   type MemoryApprovalSourceFailure,
@@ -105,6 +106,8 @@ export function createMemoryApprovalAdapter(
   provider: Pick<MemoryPluginHost, 'attempt' | 'isReady'> & { canReadApprovals?: () => boolean },
   isDefinitivelyAbsent?: MemoryApprovalAbsenceProbe,
 ): IApprovalAdapter {
+  const pendingByOwner = new Map<string, { started: boolean; result: Promise<ApprovalItem[]> }>();
+
   /**
    * `isReady()` describes the activation, not this operation. The adapter must still refuse
    * safely when the admitted package never advertised `approvals.read`, instead of letting a
@@ -159,10 +162,27 @@ export function createMemoryApprovalAdapter(
   return {
     featureId,
     async listPending(userId) {
-      if (await omitFromList()) return [];
-      requireReady();
-      const value = await read(userId, { kind: 'pending', featureId });
-      return requireResult(parseResult(memoryApprovalPendingResultSchema, value, featureId), featureId).records;
+      // Inbox and needs-me read the same producers concurrently. Share only a batch
+      // that has not started yet: a later caller may already have made a decision.
+      const previous = pendingByOwner.get(userId);
+      if (previous && !previous.started) return previous.result;
+      const run = async (): Promise<ApprovalItem[]> => {
+        batch.started = true;
+        try {
+          // Absence and readiness are resolved inside the batch, so coalesced callers share
+          // one decision and no `await` can let a same-batch caller slip past the grouping.
+          if (await omitFromList()) return [];
+          requireReady();
+          const value = await read(userId, { kind: 'pending', featureId });
+          return requireResult(parseResult(memoryApprovalPendingResultSchema, value, featureId), featureId).records;
+        } finally {
+          if (pendingByOwner.get(userId) === batch) pendingByOwner.delete(userId);
+        }
+      };
+      // A failed read rejects its own callers, but must not block the next fresh read.
+      const batch = { started: false, result: (previous?.result ?? Promise.resolve()).then(run, run) };
+      pendingByOwner.set(userId, batch);
+      return batch.result;
     },
     async listSettled(userId, options) {
       if (await omitFromList()) return [];

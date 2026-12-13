@@ -157,6 +157,35 @@ async function ready() {
   await waitFor(() => expect(hook.result.current.project().git.gitLoading).toBe(false));
   return hook;
 }
+it('resolves a relative chat file before the first workbench visit', async () => {
+  useChatStore.setState({ workspaceWorktreeId: null });
+  const lazy = {
+    ...workspace,
+    worktreeId: null,
+    worktrees: [],
+    fetchWorktrees: vi.fn(async () => {
+      useChatStore.getState().setWorkspaceWorktreeId('project');
+      return true;
+    }),
+  };
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), lazy, { git: false, native: false, execution: false, recall: false, file: true }),
+  );
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpen', { p: 'note.md' })).toEqual({ w: 'project' });
+  });
+  expect(lazy.fetchWorktrees).toHaveBeenCalledOnce();
+  await waitFor(() => expect(hook.result.current.data.opened?.worktreeId).toBe('project'));
+});
+
+it('does not open a stale worktree after the conversation changes during discovery', async () => {
+  const lazy = { ...workspace, worktreeId: null, worktrees: [], fetchWorktrees: vi.fn().mockResolvedValue(false) };
+  const hook = renderHook(() => useWorkbenchBindings(fixtureData(), lazy));
+  await expect(hook.result.current.action('fileOpen', { p: 'note.md' })).rejects.toThrow('请先选择工作区');
+  expect(lazy.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(hook.result.current.data.opened).toBeNull();
+});
+
 it('pulls an opened file only when projected and holds its full base while a reappearance pull is pending', async () => {
   let needed: boolean | number = false,
     commit!: () => void;

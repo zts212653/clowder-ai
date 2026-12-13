@@ -25,6 +25,10 @@ function inboxPendingItems(threadId) {
 function inboxPendingCount(threadId) {
   return inboxPendingItems(threadId).length;
 }
+function inboxApprovalType(feature) {
+  if (feature === 'F128') return 'thread';
+  return ['F221', 'F231', 'F260', 'F276', 'F321'].includes(feature) ? 'memory' : 'proposal';
+}
 function bindInbox() {
   inboxPendingByThread = Object.create(null);
   CS.ib = {
@@ -41,7 +45,11 @@ function bindInbox() {
   let read = null,
     handled = null,
     allDecisions = [],
+    settled = [],
+    historyCursor = null,
+    historyUnavailable = false,
     confirmations = [],
+    confirmationsCurrent = false,
     conciergeThread = null,
     lastHandling = null,
     confirmed = false,
@@ -50,7 +58,7 @@ function bindInbox() {
     sequence = 0,
     owner;
   function confirmationTitle(c) {
-    return c.action.title || c.action.summary || c.action.originalText;
+    return c.action.title || c.action.summary || c.action.originalText || tc('inbox.approvals');
   }
   function rebuildPendingItems() {
     const next = Object.create(null);
@@ -73,6 +81,7 @@ function bindInbox() {
         (next[conciergeThread] ??= []).push({
           ref: { threadId: conciergeThread, messageId: c.messageId },
           decisionRef: c.id,
+          triage: isPendingPlan(c),
           summary: confirmationTitle(c),
           createdAt: c.createdAt,
         });
@@ -117,11 +126,35 @@ function bindInbox() {
   function requireCurrent() {
     if (!confirmed) throw new Error(tc('inboxRefresh.retained'));
   }
+  async function loadHistory(cursor) {
+    const ticket = sequence;
+    const params = cursor ? { limit: 30, cursor: cursor } : { limit: 30 };
+    const page = await api.get('/api/approval-hub/settled/page', params, { afterCurrentGet: true }).catch(function () {
+      return null;
+    });
+    if (ticket !== sequence || (cursor && cursor !== historyCursor)) return;
+    const user = read.identity.ownerUserId;
+    historyUnavailable =
+      page?.identity?.ownerUserId !== user ||
+      page.coverage?.state !== 'complete' ||
+      page.items.some(function (item) {
+        return item.ownerUserId !== user;
+      });
+    if (!historyUnavailable) {
+      settled = cursor ? settled.concat(page.items) : page.items;
+      historyCursor = page.page.nextCursor;
+    }
+    await chatDataRender();
+  }
+  A.cafeIbMoreHistory = function () {
+    if (confirmed && historyCursor && !historyUnavailable) return loadHistory(historyCursor);
+  };
   async function load() {
     started = true;
     waitingForSidebar = false;
     const ticket = ++sequence;
     confirmed = false;
+    confirmationsCurrent = false;
     chatDataRender();
     const opt = { afterCurrentGet: true },
       // The two decision pages are checked together (same owner); the rest are read on their own and a failure there
@@ -167,11 +200,17 @@ function bindInbox() {
         confirmed = true;
       }
     }
-    if (extra.status === 'fulfilled')
-      confirmations = receiveProjectValue(confirmations, extra.value.confirmations, 'inbox.confirmations', diff);
+    if (extra.status === 'fulfilled' && confirmed) {
+      const rows = extra.value.confirmations.filter(function (c) {
+        return !c.userId || c.userId === read.identity.ownerUserId;
+      });
+      confirmations = receiveProjectValue(confirmations, rows, 'inbox.confirmations', diff);
+      confirmationsCurrent = true;
+    }
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
     if (rebuildPendingItems()) navStale();
+    if (confirmed && CS.ib.view === 'approvals' && CS.ib.apTab === 'history') return loadHistory();
     await chatDataRender();
   }
   function sidebarFirst() {
@@ -196,6 +235,14 @@ function bindInbox() {
     owner = identity && identity.ownerUserId;
     ++sequence;
     confirmed = false;
+    settled = [];
+    historyCursor = null;
+    historyUnavailable = false;
+    if (owner !== read?.identity.ownerUserId) {
+      confirmations = [];
+      conciergeThread = null;
+      CS.ib.apPick = {};
+    }
     chatDataRender();
     if (heldNeeded.has('inbox')) return loadDemanded();
   });
@@ -275,11 +322,20 @@ function bindInbox() {
   };
   BADGES.inbox = function () {
     if (projectionNeeded) projectionNeeded.add('inbox');
-    return read && typeof read.attentionCount === 'number' ? read.attentionCount : '';
+    if (!read || typeof read.attentionCount !== 'number') return '';
+    return (
+      read.attentionCount +
+      confirmations.filter(function (c) {
+        return c.status === 'rendered';
+      }).length
+    );
   };
   ['time', 'page'].forEach(function (k) {
     SET_AFTER['cs.ib.' + k] = load;
   });
+  SET_AFTER['cs.ib.view'] = SET_AFTER['cs.ib.apTab'] = function () {
+    if (CS.ib.view === 'approvals' && CS.ib.apTab === 'history') return load();
+  };
   const selected = CHANGES.cafeSel,
     refreshed = A.refresh;
   CHANGES.cafeSel = function (e) {
@@ -406,11 +462,40 @@ function bindInbox() {
       });
     return (binding && binding.recovery) || (source && source.inboxRecoveries && source.inboxRecoveries[proposalId]);
   }
+  function decisionActions(row, id) {
+    const approval = row.approval;
+    const review = approval?.sourceFeatureId === 'F231';
+    const recovery = approval && recoveryFor(approval.proposalId);
+    const writable =
+      confirmed && (!recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable')));
+    const card = chatRead('chatStream').items.find(function (m) {
+      return m.mid === id;
+    });
+    const canDecide =
+      writable &&
+      (approval
+        ? !review &&
+          approval.resolution === 'open' &&
+          approval.inlineApprovable &&
+          approval.decisionMode !== 'claim-select' &&
+          !(approval.sourceFeatureId === 'F260' && approval.detail.conflict)
+        : !!(card?.card?.canApprove || card?.card?.canApproveSchedule));
+    return {
+      from: card?.from,
+      review: review,
+      canReview: review && writable && approval.resolution === 'open',
+      canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
+      canBatch: canDecide && !!(approval || row.originalApprovalCard),
+      canDecide: canDecide,
+    };
+  }
   A.cafeIbReview = async function (d) {
     await load();
-    const row = confirmed && allDecisions.find(function (r) {
-      return r.decisionRef === d.id && r.approval?.sourceFeatureId === 'F231' && r.approval.resolution === 'open';
-    });
+    const row =
+      confirmed &&
+      allDecisions.find(function (r) {
+        return r.decisionRef === d.id && r.approval?.sourceFeatureId === 'F231' && r.approval.resolution === 'open';
+      });
     const block = row && row.originalApprovalCard?.block;
     if (!block?.bodyMarkdown) {
       return dialog({ title: tc('proposalRecovery.readback'), text: tc('inboxRefresh.cardUnavailable') });
@@ -419,7 +504,11 @@ function bindInbox() {
     S.inboxOpen = false;
     dialog({
       title: block.title || row.summary,
-      text: (block.fields || []).map(function (field) { return field.label + ' · ' + field.value; }).join('\n'),
+      text: (block.fields || [])
+        .map(function (field) {
+          return field.label + ' · ' + field.value;
+        })
+        .join('\n'),
       doc: { text: block.bodyMarkdown },
       acts: [
         ['cancel', 'dialog'],
@@ -430,6 +519,134 @@ function bindInbox() {
         requireCurrent();
         await chatPort.action('inboxReviewDecision', { ...request, res: res });
         await load();
+        return true;
+      },
+    });
+  };
+  A.cafeIbDuty = async function () {
+    if (!confirmed) await load();
+    requireCurrent();
+    if (!chatRead('memberCatalog').length) {
+      S.inboxOpen = false;
+      return dialog({
+        title: tc('inboxRefresh.openDuty'),
+        text: tc('importSession.noMembers'),
+        ok: tc('inboxRefresh.manageMembers'),
+        on: function () {
+          return go('members');
+        },
+      });
+    }
+    const user = read.identity.ownerUserId;
+    const result = await api.post('/api/concierge/thread', {}, {});
+    const current = await api.get('/api/concierge/thread', undefined, { afterCurrentGet: true });
+    requireCurrent();
+    if (user !== read.identity.ownerUserId || !result.threadId || current.threadId !== result.threadId) {
+      throw new Error(tc('inboxRefresh.unconfirmed'));
+    }
+    S.inboxOpen = false;
+    if ((await A.thread({ id: result.threadId })) === false) throw new Error(tc('inboxRefresh.unconfirmed'));
+  };
+  function isPendingPlan(c) {
+    return (
+      confirmed &&
+      confirmationsCurrent &&
+      c.userId === read.identity.ownerUserId &&
+      c.status === 'rendered' &&
+      c.action.kind === 'concierge_triage_confirm' &&
+      !!c.action.planId &&
+      !!c.messageId &&
+      !!c.triageTarget
+    );
+  }
+  async function readPlan(id) {
+    await load();
+    const plan = confirmations.find(function (c) {
+      return c.id === id && isPendingPlan(c);
+    });
+    if (!plan) throw new Error(tc('inboxRefresh.retained'));
+    return plan;
+  }
+  A.cafeIbTriage = async function (d) {
+    const plan = chatDataCopy(await readPlan(d.id));
+    const { intent, summary, planId } = plan.action;
+    const target = plan.triageTarget;
+    const title = tc('inboxRefresh.' + intent);
+    const recipients = target.targetCats || [];
+    const candidates = target.candidateCats || [];
+    const needsSelection = intent === 'relay' && candidates.length > 0;
+    const ready =
+      intent === 'relay'
+        ? target.threadId && (needsSelection ? !recipients.length : recipients.length)
+        : intent === 'go'
+          ? target.threadId
+          : ['investigate', 'propose_thread'].includes(intent) && target.query;
+    const fields = [{ pre: summary }];
+    const destination = [
+      target.threadTitle,
+      target.threadId,
+      target.query,
+      recipients
+        .map(function (cat) {
+          return '@' + cat;
+        })
+        .join(' '),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (destination) fields.push({ pre: destination });
+    const choice = {
+      id: 'ib-recipient',
+      value: '',
+      radios: candidates.map(function (cat) {
+        return { v: cat, title: '@' + cat };
+      }),
+    };
+    if (needsSelection) fields.push(choice);
+    const acts = [
+      ['cancel', 'dialog'],
+      [tc('common.reject'), { act: 'cafeIbVerdict', data: ' data-res="reject"' }],
+    ];
+    if (ready) acts.push([title, { act: 'cafeIbVerdict', primary: true, data: ' data-res="accept"' }]);
+    S.inboxOpen = false;
+    dialog({
+      title,
+      fields,
+      acts,
+      reviewDecision: async function (res) {
+        const accept = res === 'accept';
+        if (accept && !ready) throw new Error(tc('inboxRefresh.retained'));
+        if (accept && needsSelection && !candidates.includes(choice.value))
+          return { error: tc('inboxRefresh.chooseRecipient') };
+        if (!chatDataEqual(plan, await readPlan(d.id))) throw new Error(tc('inboxRefresh.retained'));
+        const path = '/api/concierge/triage/' + encodeURIComponent(planId) + (accept ? '/confirm' : '/cancel');
+        const result = await api.post(path, {}, accept && needsSelection ? { targetCats: [choice.value] } : {});
+        await load();
+        const settled =
+          confirmed &&
+          confirmationsCurrent &&
+          confirmations.some(function (c) {
+            return (
+              c.userId === plan.userId &&
+              c.action.planId === planId &&
+              c.messageId === plan.messageId &&
+              c.status === (accept ? 'confirmed' : 'cancelled')
+            );
+          });
+        const receipt = !accept
+          ? result.status === 'cancelled'
+          : intent === 'investigate'
+            ? result.status === 'dispatched' && result.investigationJobId
+            : result.status === 'completed' &&
+              (intent === 'relay'
+                ? result.relayReceiptId
+                : intent === 'go'
+                  ? result.threadId === target.threadId
+                  : result.threadId);
+        if (!settled || result.planId !== planId || !receipt) throw new Error(tc('inboxRefresh.unconfirmed'));
+        if (accept && (intent === 'go' || intent === 'propose_thread')) {
+          if ((await A.thread({ id: result.threadId })) === false) throw new Error(tc('inboxRefresh.unconfirmed'));
+        }
         return true;
       },
     });
@@ -459,27 +676,31 @@ function bindInbox() {
         {},
         { expectedMessageId: current.messageId, expectedRevision: current.expectedRevision },
       );
-    } else if (row && row.approval) {
-      const ok = await chatAction('inboxDecide', {
-        id: row.approval.proposalId,
-        owner: read.identity.ownerUserId,
-        res: d.res,
-      });
-      if (ok === false) return false;
     } else {
-      if (!row) return false;
+      if (!row || (d.res !== 'accept' && d.res !== 'reject')) return false;
       const mid = inboxDecisionCardRef(row)?.messageId || row.decisionRef;
-      await chatPort.action('cardDecide', { mid, v: d.res === 'accept' ? 'ok' : 'no' });
+      const actions = decisionActions(row, mid);
+      if (d.batch ? !actions.canBatch : !actions.canDecide) return false;
+      const ok = row.approval
+        ? await chatAction('inboxDecide', {
+            id: row.approval.proposalId,
+            owner: read.identity.ownerUserId,
+            res: d.res,
+          })
+        : await chatPort.action('cardDecide', { mid, v: d.res === 'accept' ? 'ok' : 'no' });
+      if (ok === false) return false;
     }
     await load();
   };
+  function pickedForBatch(row) {
+    return row.ctx?.canBatch && CS.ib.apPick[row.id];
+  }
   A.cafeIbBatch = async function (d) {
     requireCurrent();
-    const ids = Object.keys(CS.ib.apPick).filter(function (id) {
-      return CS.ib.apPick[id];
-    });
-    for (const id of ids) {
-      if ((await A.cafeIbDone({ id: id, res: d.res })) === false) return false;
+    const inbox = VM.cafeInbox();
+    const pending = inbox.ap?.pendingItems || inbox.main?.decide || [];
+    for (const { id } of pending.filter(pickedForBatch)) {
+      if ((await A.cafeIbDone({ id: id, res: d.res, batch: true })) === false) return false;
       delete CS.ib.apPick[id];
     }
     render(true);
@@ -527,22 +748,17 @@ function bindInbox() {
             .map(function (r) {
               const ref = inboxDecisionCardRef(r),
                 mid = ref ? ref.messageId : r.decisionRef,
-                review = r.approval?.sourceFeatureId === 'F231',
-                recovery = r.approval && recoveryFor(r.approval.proposalId),
-                writable = !recovery || (!recovery.reading && (!recovery.phase || recovery.phase === 'retryable')),
-                card = chatRead('chatStream').items.find(function (m) {
-                  return m.mid === mid;
-                });
+                actions = decisionActions(r, mid);
               return {
                 id: r.decisionRef,
                 kind: r.runtimeInteraction ? 'ask' : 'proposal',
-                type: r.approval ? r.approval.sourceFeatureId : '',
+                type: r.approval ? inboxApprovalType(r.approval.sourceFeatureId) : r.runtimeInteraction ? 'ask' : '',
                 title: r.summary,
                 from: r.runtimeInteraction
                   ? { kind: 'agent', catId: r.runtimeInteraction.requesterCatId }
                   : r.approval
                     ? { kind: 'agent', catId: r.approval.requesterCatId }
-                    : card && card.from,
+                    : actions.from,
                 time: r.runtimeInteraction
                   ? r.runtimeInteraction.createdAt
                   : r.approval
@@ -558,41 +774,53 @@ function bindInbox() {
                   noLoc: !ref,
                   proposalId: r.approval && r.approval.proposalId,
                   decisionRef: r.decisionRef,
-                  canReview: review && confirmed && writable && r.approval.resolution === 'open',
-                  canReadback: !!recovery && !!recovery.phase && recovery.phase !== 'writing' && !recovery.reading,
-                  canDecide:
-                    confirmed &&
-                    writable &&
-                    (r.approval
-                      ? r.approval.resolution === 'open' &&
-                        r.approval.inlineApprovable &&
-                        r.approval.decisionMode !== 'claim-select' &&
-                        !(r.approval.sourceFeatureId === 'F260' && r.approval.detail.conflict)
-                      : !!(card && card.card && (card.card.canApprove || card.card.canApproveSchedule))),
+                  canReview: actions.canReview,
+                  canReadback: actions.canReadback,
+                  canBatch: actions.canBatch,
+                  canDecide: actions.canDecide,
                   rejectRes: 'reject',
                   acceptRes: 'accept',
                   kView: 'view',
                   vAp: 'approvals',
                 },
-                act: review ? 'cafeIbReview' : ref ? 'msgJump' : '',
-                args: review
-                  ? { id: r.decisionRef, t: ref?.threadId, mid: ref?.messageId, block: r.originalApprovalCard?.block?.id }
-                  : ref ? { t: ref.threadId, mid: ref.messageId } : {},
+                act: actions.review ? 'cafeIbReview' : ref ? 'msgJump' : '',
+                args: actions.review
+                  ? {
+                      id: r.decisionRef,
+                      t: ref?.threadId,
+                      mid: ref?.messageId,
+                      block: r.originalApprovalCard?.block?.id,
+                    }
+                  : ref
+                    ? { t: ref.threadId, mid: ref.messageId }
+                    : {},
               };
             })
         : [],
       confirmation = function (c) {
+        const triage = isPendingPlan(c);
+        const thread =
+          c.action.intent === 'propose_thread' ||
+          ['propose_thread', 'concierge_propose_thread'].includes(c.action.kind);
         return {
           id: c.id,
           title: confirmationTitle(c),
           from: c.from,
-          timestamp: c.createdAt,
-          time: c.createdAt,
-          type: c.action.kind,
+          timestamp: true,
+          time: c.status === 'rendered' ? c.createdAt : c.updatedAt,
+          type: thread ? 'thread' : ['write', 'command'].includes(c.action.kind) ? c.action.kind : 'proposal',
           result: c.status === 'confirmed' ? 'accept' : 'reject',
-          ctx: { thread: conciergeThread, id: c.messageId, noLoc: !conciergeThread || !c.messageId },
-          act: conciergeThread && c.messageId ? 'msgJump' : '',
-          args: { t: conciergeThread, mid: c.messageId },
+          ctx: {
+            triage: triage,
+            decisionRef: c.id,
+            id: c.messageId,
+            thread: conciergeThread,
+            noLoc: !conciergeThread || !c.messageId,
+            kView: 'view',
+            vAp: 'approvals',
+          },
+          act: triage ? 'cafeIbTriage' : conciergeThread && c.messageId ? 'msgJump' : '',
+          args: triage ? { id: c.id } : { t: conciergeThread, mid: c.messageId },
         };
       },
       confirmRows = confirmations
@@ -600,9 +828,7 @@ function bindInbox() {
           return c.status === 'rendered';
         })
         .map(confirmation),
-      picked = Object.keys(CS.ib.apPick).filter(function (id) {
-        return CS.ib.apPick[id];
-      });
+      picked = pending.filter(pickedForBatch);
     if (CS.ib.view === 'ignored') {
       const now = handled ? handled.observedAt : api.now(),
         today = new Date(now).setHours(0, 0, 0, 0);
@@ -640,31 +866,61 @@ function bindInbox() {
             }),
         },
       };
-    if (CS.ib.view === 'approvals')
+    if (CS.ib.view === 'approvals') {
+      const history = CS.ib.apTab === 'history';
+      const rows = history
+        ? settled.map(function (item) {
+            const ref = item.navigation.state === 'anchored' && item.navigation.approvalCardRef;
+            return {
+              id: item.sourceFeatureId + ':' + item.proposalId,
+              title: item.summary,
+              from: { kind: 'agent', catId: item.requesterCatId },
+              timestamp: true,
+              time: item.decidedAt,
+              type: inboxApprovalType(item.sourceFeatureId),
+              result:
+                item.resolution === 'accepted'
+                  ? 'accept'
+                  : item.resolution === 'rejected'
+                    ? 'reject'
+                    : tc('wsCommunity.closed'),
+              act: ref ? 'msgJump' : '',
+              args: ref ? { t: ref.threadId, mid: ref.messageId } : {},
+            };
+          })
+        : [];
+      if (history)
+        confirmations.forEach(function (c) {
+          if (c.status === 'rendered') return;
+          rows.push(confirmation(c));
+        });
       return {
         sub: true,
-        displayOnly: !confirmed,
+        displayOnly: !confirmed || (history && historyUnavailable),
         ap: {
           tab: CS.ib.apTab,
           pendingCount: pending.length + confirmRows.length,
           pickedCount: picked.length,
           pending: CS.ib.apTab === 'pending',
-          history: CS.ib.apTab === 'history',
+          history: history,
+          moreHistory: history && confirmed && !historyUnavailable && !!historyCursor,
           type: CS.ib.apType,
           res: CS.ib.apRes,
           pendingItems: CS.ib.apTab === 'pending' ? pending.concat(confirmRows) : [],
           nonePicked: !confirmed || !picked.length,
-          histItems: confirmations
-            .filter(function (c) {
+          histItems: rows
+            .filter(function (row) {
               return (
-                c.status !== 'rendered' &&
-                (CS.ib.apType === 'all' || (CS.ib.apType === 'thread' && c.action.kind === 'propose_thread')) &&
-                (CS.ib.apRes === 'all' || (CS.ib.apRes === 'accept' && c.status === 'confirmed'))
+                (CS.ib.apType === 'all' || CS.ib.apType === row.type) &&
+                (CS.ib.apRes === 'all' || CS.ib.apRes === row.result)
               );
             })
-            .map(confirmation),
+            .sort(function (a, b) {
+              return b.time - a.time;
+            }),
         },
       };
+    }
     return {
       displayOnly: !confirmed,
       ignoredCount: ignored.length,

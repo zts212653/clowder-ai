@@ -5,7 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
@@ -387,6 +387,28 @@ describe('Thread API', () => {
     assert.equal(sidebarThread.title, 'Sidebar summary');
     assert.equal(sidebarThread.projectPath, '/projects/cat-cafe');
     assert.equal(sidebarThread.pinned, true);
+  });
+
+  it('marks a disconnected historical project only in this sidebar read and detects its return', async () => {
+    const path = join(await createTempWorkspace(), 'disconnected');
+    const stored = threadStore.create('alice', 'Imported conversation', path);
+    const sidebar = async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/threads?view=sidebar&scope=startup&details=deferred',
+        headers: { 'x-cat-cafe-user': 'alice' },
+      });
+      assert.equal(response.statusCode, 200);
+      return response.json().threads.find(({ id }) => id === stored.id);
+    };
+    const missing = await sidebar();
+    assert.equal(missing.projectPath, path);
+    assert.equal(missing.projectUnavailable, true);
+    assert.equal((await threadStore.get(stored.id)).projectUnavailable, undefined);
+    await mkdir(path);
+    const restored = await sidebar();
+    assert.equal(restored.projectPath, path);
+    assert.equal(restored.projectUnavailable, undefined);
   });
 
   it('GET /api/threads migrates legacy runtime paths before exposing project selectors', async () => {

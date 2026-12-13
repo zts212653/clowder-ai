@@ -154,6 +154,52 @@ describe('GET /api/concierge/confirmations', () => {
     assert.strictEqual(body.confirmations.length, 0);
   });
 
+  it('projects only the owner’s linked proposed plan, then shows its one canonical outcome after reload', async () => {
+    const { app, conciergeTriagePlanStore } = await buildApp();
+    const plan = {
+      id: 'linked',
+      userId: 'test-user',
+      sourceMessageId: 'source',
+      confirmationMessageId: 'assistant',
+      originalText: 'Which member should receive this?',
+      intent: 'relay',
+      target: { threadId: 'destination', threadTitle: 'Review', candidateCats: ['codex', 'opus'] },
+      status: 'proposed',
+      createdAt: 10,
+      updatedAt: 10,
+    };
+    await conciergeTriagePlanStore.create(plan);
+    await conciergeTriagePlanStore.create({ ...plan, id: 'unlinked', confirmationMessageId: undefined });
+    await conciergeTriagePlanStore.create({ ...plan, id: 'private', userId: 'someone-else' });
+    const list = async () => {
+      const response = await app.inject({ method: 'GET', url: '/api/concierge/confirmations', headers: USER_HEADER });
+      assert.equal(response.statusCode, 200);
+      return response.json().confirmations;
+    };
+    const pending = await list();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].status, 'rendered');
+    assert.equal(pending[0].messageId, plan.confirmationMessageId);
+    assert.equal(pending[0].action.planId, plan.id);
+    assert.equal(pending[0].action.summary, plan.originalText);
+    assert.deepEqual(pending[0].triageTarget, plan.target);
+    assert.equal((await conciergeTriagePlanStore.get(plan.id)).status, 'proposed');
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage/linked/cancel',
+      headers: USER_HEADER,
+      payload: {},
+    });
+    assert.equal(cancelled.statusCode, 200);
+    const history = await list();
+    assert.equal(history.length, 1);
+    assert.equal(history[0].status, 'cancelled');
+    assert.equal(history[0].action.summary, plan.originalText);
+    assert.equal(history[0].action.planId, plan.id);
+    assert.equal(history[0].messageId, plan.confirmationMessageId);
+    assert.equal(history[0].triageTarget, undefined);
+  });
+
   it('P1: includes terminal TriagePlan states on the assistant confirmation message', async () => {
     const { app, conciergeTriagePlanStore } = await buildApp();
     const now = Date.now();

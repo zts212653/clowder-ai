@@ -1264,6 +1264,25 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
     expect(mockRequestStreamCatchUp).toHaveBeenCalledWith('thread-B');
   });
 
+  it('recovers the first failed turn when only the pre-admission retirement reaches the page', async () => {
+    mockStoreCurrentThreadId = 'thread-B';
+    mockThreadQueues.set('thread-B', [
+      { id: 'q-failed', messageId: 'm-failed', from: { kind: 'user', userId: 'test-user' }, status: 'queued' },
+    ]);
+    const callbacks: SocketCallbacks = { onMessage: vi.fn() };
+    act(() => {
+      root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-B' }));
+    });
+    mockApiFetch.mockResolvedValueOnce(Response.json({ queue: [], activeInvocations: [] }));
+    await act(async () => {
+      simulateServerEvent('queue_updated', { threadId: 'thread-B', queue: [], action: 'pre_admission_failed' });
+    });
+    expect(mockThreadQueues.get('thread-B')).toEqual([]);
+    expect(mockSetThreadHasActiveInvocation).not.toHaveBeenCalledWith('thread-B', true);
+    expect(mockRequestStreamCatchUp).toHaveBeenCalledOnce();
+    expect(mockRequestStreamCatchUp).toHaveBeenCalledWith('thread-B');
+  });
+
   it('does not refetch History when Queue processing already has a timeline projection', () => {
     mockStoreCurrentThreadId = 'thread-B';
     mockFlatMessages = [{ id: 'm-existing' }];

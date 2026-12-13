@@ -459,6 +459,35 @@ it('keeps explicit refresh and different account, member and runtime contexts as
   expect(bodies.filter((body) => JSON.parse(body).refresh === true)).toHaveLength(1);
 });
 
+it('keeps a model switch on the same member and account as a separate read', async () => {
+  const pending: PromiseWithResolvers<Response>[] = [];
+  const bodies: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path !== '/api/agent-providers/models') throw new Error('Unexpected request ' + String(path));
+    bodies.push(String(init?.body));
+    const waiter = Promise.withResolvers<Response>();
+    pending.push(waiter);
+    return waiter.promise;
+  });
+  const base = {
+    ref: 'plugin:fixture.runner/model',
+    catId: 'codex',
+    accountRef: 'acct-a',
+    model: 'model-a',
+    customStartup: false,
+    refresh: false,
+  };
+  const first = readMemberRuntimeModels(JSON.stringify(base));
+  const second = readMemberRuntimeModels(JSON.stringify({ ...base, model: 'model-b' }));
+  expect(bodies).toHaveLength(2);
+  expect(JSON.parse(bodies[0]!).model).toBe('model-a');
+  expect(JSON.parse(bodies[1]!).model).toBe('model-b');
+  pending[1]!.resolve(Response.json({ status: 'live', defaultModel: 'model-b', models: [{ value: 'model-b' }] }));
+  await expect(second).resolves.toMatchObject({ defaultModel: 'model-b' });
+  pending[0]!.resolve(Response.json({ status: 'live', defaultModel: 'model-a', models: [{ value: 'model-a' }] }));
+  await expect(first).resolves.toMatchObject({ defaultModel: 'model-a' });
+});
+
 it('keeps DSH inspect and test explicit and quotes the prepared launch using the original argument serializer', async () => {
   const inspection = { revision: 'owner-revision', profiles: ['acp'], active: {}, source: { providers: [] } };
   vi.mocked(apiFetch).mockResolvedValueOnce(Response.json(inspection));
@@ -615,6 +644,101 @@ it.each([
   const item = settings.clients.find(({ id }) => id === candidate.clientId);
   expect(item?.carriers.map(([carrier]) => carrier) ?? []).toEqual(installed ? ['cli'] : []);
   expect(settings.runtimes.some((runtime) => runtime.id === service)).toBe(false);
+});
+
+it.each([
+  'starting',
+  'failed',
+  'skipped',
+])('keeps the client directory read-only while discovery is %s', async (state) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const client = {
+    ref: 'plugin:example.local/server',
+    name: 'Local',
+    available: true,
+    clientId: 'openai',
+    carriers: ['app_server'],
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect') return Response.json({ readiness: { state }, candidates: [] });
+    if (path === '/api/agent-providers')
+      return Response.json({ windowsPluginOnlyRouting: true, libraries: [{ clients: [client] }] });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings({ includeRuntimeDetection: state !== 'skipped' });
+  expect(settings.clients.find(({ id }) => id === client.clientId)).toMatchObject({
+    carriers: [],
+    historicalOnly: true,
+  });
+  expect(settings.libraries[0]?.clients).toEqual([client]);
+});
+
+it('intersects transports of a single library ref with the live probe without dropping its usable transport', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:example.local/combined';
+  const client = { ref, name: 'Local', available: true, clientId: 'openai', carriers: ['app_server', 'cli'] };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [
+          {
+            id: ref,
+            clientId: client.clientId,
+            label: client.name,
+            installed: true,
+            models: [],
+            memberCarriers: client.carriers,
+            supportedCarriers: ['cli'],
+            carrierRefs: { cli: ref, app_server: ref },
+          },
+        ],
+      });
+    if (path === '/api/agent-providers')
+      return Response.json({ windowsPluginOnlyRouting: true, libraries: [{ clients: [client] }] });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  expect(settings.clients.find(({ id }) => id === client.clientId)?.carriers).toEqual([['cli', 'CLI']]);
+  expect(settings.runtimes.find(({ id }) => id === ref)?.memberCarriers).toEqual(['cli']);
+});
+
+it.each([
+  'missing',
+  'single',
+  'empty',
+])('keeps saved bindings but does not promote unverified Windows carriers (%s)', async (scan) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:local.client/run';
+  const client = { ref, name: 'Local', protocolVersion: 2, clientId: 'openai', available: true };
+  const sibling = { ...client, ref: 'plugin:local.client/service', carriers: ['app_server'] };
+  const manual = { ref: 'plugin:independent/profile', name: 'Manual', protocolVersion: 1, available: true };
+  const loaded = { ...client, carriers: scan === 'single' ? ['cli'] : ['cli', 'app_server'] };
+  const candidate = {
+    id: ref,
+    label: client.name,
+    clientId: client.clientId,
+    installed: scan !== 'missing',
+    models: [],
+    memberCarriers: loaded.carriers,
+    readiness: { status: scan === 'missing' ? 'not_installed' : 'configured', checkedAt: 100 },
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: scan === 'empty' ? [] : [candidate] });
+    if (path === '/api/agent-access/v1/clients') return Response.json({ windowsPluginOnlyRouting: true, clients: [] });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [{ clients: scan === 'single' ? [loaded, sibling] : [loaded] }, { clients: [manual] }],
+      });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  const saved = settings.clients.find((row) => row.id === client.clientId);
+  expect(saved?.historicalOnly).toBe(scan !== 'single');
+  expect(saved?.carriers.map(([mode]) => mode)).toEqual(scan === 'single' ? ['cli'] : []);
+  expect(settings.libraries[0]?.clients[0]?.ref).toBe(ref);
+  expect(settings.runtimes.some((runtime) => runtime.id === manual.ref)).toBe(true);
 });
 
 it('does not promote a timed out sibling of a discovered client from the static library', async () => {
@@ -1720,6 +1844,47 @@ it('recovers an unconfirmed legacy draft without replaying its lost plugin refer
   expect(recovered.form.acpAgentProvider).toBe(ref);
   expect(recovered.pendingWrite).toBeUndefined();
   expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it.each([
+  { fields: { roleDescription: '' }, message: '角色描述不能为空' },
+  { fields: { roleDescription: ' \n ' }, message: '角色描述不能为空' },
+  { fields: { name: ' ', displayName: '' }, message: '成员名称不能为空' },
+  { fields: { mentionPatterns: ' , \n, ' }, message: '至少添加 1 个 @ 名字。' },
+  { fields: { colorPrimary: ' ' }, message: '代表色不能为空' },
+  { fields: { colorSecondary: '' }, message: '代表色不能为空' },
+])('blocks empty required member fields $fields before PATCH or POST', async ({ fields, message }) => {
+  const cat = cats[0];
+  const form = { ...initialState(cat), ...fields };
+  const updates: MemberSaveUpdate[] = [];
+  await expect(
+    saveMember(form, cat, cat.configurationRevision, undefined, (update) => updates.push(update)),
+  ).rejects.toThrow(message);
+  expect(updates.at(-1)).toMatchObject({ state: 'idle', error: message });
+  expect(updates.at(-1)?.draft.pendingWrite).toBeUndefined();
+  await expect(saveMember({ ...form, catId: 'new-member' }, null, undefined)).rejects.toThrow(message);
+  expect(writes).toEqual([]);
+  expect(refreshCatsNow).not.toHaveBeenCalled();
+});
+
+it('allows the default avatar on create but blocks an explicit empty avatar on edit', async () => {
+  const cat = { ...cats[0], avatar: '/avatars/original.png' };
+  const form = { ...initialState(cat), avatar: ' ', displayName: '' };
+  await expect(saveMember(form, cat, cat.configurationRevision)).rejects.toThrow('头像路径不能为空');
+  expect(writes).toEqual([]);
+  await saveMember({ ...form, catId: 'new-member' }, null, undefined);
+  expect(writes).toMatchObject([{ path: '/api/cats', body: { displayName: cat.name, avatar: '' } }]);
+});
+
+it('can clear optional profile text without resubmitting missing legacy role or handles', async () => {
+  const cat = { ...cats[0], roleDescription: '', mentionPatterns: [], personality: 'quiet', nickname: 'C' };
+  await saveMember({ ...initialState(cat), nickname: '', personality: '' }, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: `/api/cats/${cat.id}`,
+      body: { nickname: '', personality: '', expectedRevision: cat.configurationRevision },
+    },
+  ]);
 });
 
 it('keeps failed owner writes failed without publishing success, and creates via the real endpoint', async () => {

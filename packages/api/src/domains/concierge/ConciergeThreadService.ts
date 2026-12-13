@@ -139,7 +139,7 @@ export class ConciergeThreadService {
     // Called on every getOrCreate so config changes stay in sync.
     if (this.companionSettings) {
       const { dutyCatProfileId } = await this.companionSettings();
-      await this.threadStore.updatePreferredCats(threadId, [dutyCatProfileId as CatId]);
+      await this.threadStore.updatePreferredCats(threadId, dutyCatProfileId ? [dutyCatProfileId as CatId] : []);
     }
 
     return threadId;

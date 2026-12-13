@@ -90,6 +90,7 @@ function copyMessageProjection(item, changes) {
         : (summary || tr('有一项待你确认的提议', 'A proposal is waiting for your decision'));
       return {
         review: item.review,
+        triage: item.triage,
         decisionRef: item.decisionRef,
         mid: item.ref?.messageId,
         block: item.ref?.blockId,
@@ -161,6 +162,7 @@ function copyMessageProjection(item, changes) {
         cursorByThread[tid] = ((cur + stepDelta) % list.length + list.length) % list.length;
       }
       const state = currentDecision(tid);
+      if (state.item?.triage && typeof A.cafeIbTriage === 'function') return A.cafeIbTriage({ id: state.item.decisionRef });
       if (state.item?.review && typeof A.cafeIbReview === 'function') return A.cafeIbReview({ id: state.item.decisionRef });
       if (state.item && state.item.mid && typeof A.msgJump === 'function') {
         jumpedByThread[tid] = true;
@@ -224,6 +226,7 @@ function copyMessageProjection(item, changes) {
           count: count || state.list.length,
           index: state.index,
           mid: (state.item && state.item.mid) || '',
+          triage: !!state.item?.triage,
           title: (state.item && state.item.title) || '',
           jumped: Boolean(tid && jumpedByThread[tid]),
         },
@@ -320,7 +323,7 @@ function copyMessageProjection(item, changes) {
             ' aria-label="' + h(tr('下一项待决定', 'Next pending decision')) + '">›</button>' +
             '</span>'
           : '';
-      const goLabel = item?.review ? tr('查看并决定', 'Review') : item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
+      const goLabel = item?.review || item?.triage ? tr('查看并决定', 'Review') : item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
       const backHtml = jumpedByThread[tid]
         ? '<button type="button" class="yn-back-latest"' +
           actAttrs('ynBackLatest', { t: tid }) +

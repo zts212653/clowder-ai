@@ -426,6 +426,44 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     );
   });
 
+  it('holds the first new message sent during restart without blocking another conversation', async () => {
+    const h = createHarness();
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    h.processor.holdRestoredTargets([], (id) => (id === 'codex' ? pending.promise : undefined), signal);
+    const { entry } = await admitMessage(h, { targetCats: ['codex'] });
+    await h.processor.requestDrain('thread-1');
+    assert.equal(h.routeCalls.length, 0);
+    assert.equal(h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id).status, 'queued');
+    assert.equal(h.processor.queueRetryAt(entry.id), undefined);
+    await admitMessage(h, { threadId: 'thread-2', targetCats: ['opus'] });
+    await h.processor.requestDrain('thread-2');
+    await waitFor(() => h.routeCalls.length === 1);
+    assert.deepEqual(h.routeCalls[0][4], ['opus']);
+    await h.processor.requestDrain('thread-1');
+    pending.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.deepEqual(
+      h.routeCalls.map((args) => args[4]),
+      [['opus'], ['codex']],
+    );
+  });
+
+  it('rechecks a targetless conversation when its resolved recipient finishes restarting', async () => {
+    const h = createHarness();
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    h.processor.holdRestoredTargets([], (id) => (id === 'opus' ? pending.promise : undefined), signal);
+    const { entry } = await admitMessage(h, { targetCats: [] });
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id).targets, []);
+    assert.equal(h.routeCalls.length, 0);
+    pending.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.equal(h.routeCalls.length, 1);
+    assert.deepEqual(h.routeCalls[0][4], ['opus']);
+  });
+
   it('rechecks routing when a restart wait expires without a registration', async () => {
     const h = createHarness();
     const { entry, message } = await admitMessage(h);

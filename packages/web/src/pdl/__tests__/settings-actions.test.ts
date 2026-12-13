@@ -230,6 +230,18 @@ function browserPush() {
   vi.stubGlobal('navigator', { serviceWorker, userAgent: 'Synthetic test browser' });
   return { subscription, registration, serviceWorker, permission };
 }
+it('reports push as unsupported when an opaque frame denies the serviceWorker getter', async () => {
+  const { permission } = browserPush();
+  vi.stubGlobal('navigator', {
+    get serviceWorker() {
+      throw new DOMException('Sandboxed frame', 'SecurityError');
+    },
+  });
+  expect(await readPushClient()).toMatchObject({ isSupported: false, worker: 'unsupported', isSubscribed: false });
+  expect(permission).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
 it('reuses the existing worker subscription for registration and cancellation with the actual endpoint', async () => {
   const { subscription, registration, serviceWorker, permission } = browserPush();
   vi.mocked(apiFetch).mockImplementation(async (path) =>

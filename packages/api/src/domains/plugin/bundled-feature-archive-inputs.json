@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/feedback",
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.2",
-      "filename": "clowder-ai-feedback-0.1.1-alpha.2.tgz",
-      "sha256": "7957f738196efa60f3d2d7abdee0dbf592f9e1bf98c0c51ff4f517bc84d345a7",
-      "sri": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
-      "contentSri": "sha512-v36M8rOLID5CpEe+5VKo9zHrUdqoZpXh8lODuXjIRbA/dXejEellxF+rdLfU1eVtlEnLx6KMsWGgcilzfXspfQ==",
-      "size": 92040,
+      "version": "0.1.1-alpha.10",
+      "filename": "clowder-ai-feedback-0.1.1-alpha.10.tgz",
+      "sha256": "ee3e3ac268c404730151c3474d4767a9bdba1682029836541cad0042bd3a3399",
+      "sri": "sha512-XlNPj8+e6Ei+1zL/hNctC/ImXKFojyXsSMiMRWMNbn5uNPPogDsQDHoloMauu0FPfv5bbQQjoh8orTaB64lxRA==",
+      "contentSri": "sha512-7W/8egrUuUaj/Rupe2be4yd8tVn9h9+thR04wD4oQoYt0emNK8fWa0uo9FtBkSJtcvV0ZoZvFCP3Y6zpGK54Uw==",
+      "size": 106845,
       "manifest": {
         "pluginId": "official.feedback",
-        "version": "0.1.1-alpha.2",
+        "version": "0.1.1-alpha.10",
         "contractVersion": "0.4.0-candidate.0",
         "name": "问题反馈",
         "description": {
@@ -63,6 +63,11 @@
           }
         ],
         "contributions": [
+          {
+            "type": "skill",
+            "id": "clowder-diagnostics",
+            "path": "skills/clowder-diagnostics"
+          },
           {
             "type": "identity",
             "id": "feedback.identity",
@@ -130,6 +135,10 @@
             "name": "问题反馈",
             "resources": [],
             "contributions": [
+              {
+                "type": "skill",
+                "id": "clowder-diagnostics"
+              },
               {
                 "type": "identity",
                 "id": "feedback.identity"
@@ -2301,15 +2310,15 @@
     {
       "packageName": "@clowder-ai/quick-phrases",
       "pluginId": "official.quick-phrases",
-      "version": "0.1.1-alpha.3",
-      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.3.tgz",
-      "sha256": "ce11c1bae7733ccd13faeb533e9948e11ab508baf57eaaf05d43c1aa066995c6",
-      "sri": "sha512-y+eKYUy0Hxfbq7nd2L2UfHuDIhhtei4R1TefA+JPVw5RkhYnmW2YPyErs8RkbGkq2Gvh6bGnGHDGiT9diUkygg==",
-      "contentSri": "sha512-efrIXa8j0wDxf/xNUvHzqMrPSj2AGbDwe1JMUbedqzPOhOf0ctzAdG5ZBD59FHj8da5Xe9g2u2pfpZV8R2rLYg==",
-      "size": 6504,
+      "version": "0.1.1-alpha.4",
+      "filename": "clowder-ai-quick-phrases-0.1.1-alpha.4.tgz",
+      "sha256": "2dde60abb88170fda7a443b2eb59353fcb3d9b89338f8a1aff9443a4910173cd",
+      "sri": "sha512-4ns/C4zXqIMinkUadeilLHVi8bhkIBk4GtFOxeF0t5a8EZxvZnmMb/grruRdA4zr6IFccsiaMut+kE0QU5QGvg==",
+      "contentSri": "sha512-S18MWim7WmWphgSPZcndVkpp1jEmSof2feuhhx8QmZZqEB75rRbQW+I2d0iRULA0t3tdHlz1OcWFjQPjoxnx8A==",
+      "size": 6783,
       "manifest": {
         "pluginId": "official.quick-phrases",
-        "version": "0.1.1-alpha.3",
+        "version": "0.1.1-alpha.4",
         "contractVersion": "0.4.0-candidate.0",
         "name": "快捷用语",
         "description": {
@@ -2324,7 +2333,7 @@
         },
         "steps": [
           {
-            "text": "启用后，在聊天输入框点击「快捷用语」。输入框有文字时可保存，无文字时可搜索、选用和删除。"
+            "text": "启用后，在聊天输入框点击「快捷用语」。输入框有文字时可保存，也可搜索、选用、编辑和删除用语。"
           }
         ],
         "contributions": [
@@ -2335,6 +2344,7 @@
             "methods": [
               "GET",
               "POST",
+              "PATCH",
               "DELETE"
             ],
             "action": {
@@ -2525,15 +2535,15 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.5",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.5.tgz",
-      "sha256": "e6654ce360beba1f2abc6ccb699623b5248ac948653b974b3d0753c245162bc4",
-      "sri": "sha512-Og5Gp1kkFvXnxiDYgqNVLI1v4W7yHmjWAYZAZrgGfVxZOpl+aw89uLOdMx1DWjUULXp0+USIQUeUdKp8d51+Jw==",
-      "contentSri": "sha512-IRy0sUAQsT5L6RTCgTsoub4GLTSvi67Ha7LSOxQyah+eRJfT961DzmaTHHNn4D3+l8wuVRXqmBRmOZLpMCc3NA==",
-      "size": 279686,
+      "version": "0.1.0-alpha.6",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.6.tgz",
+      "sha256": "efebdedafc8e4084af3d43358c028cc5f466ace40b89eff96fdb72427aac3026",
+      "sri": "sha512-Dg0P4K8GmcBmAGwp5FkLjbTtjYPjSvN6V9rBcz17LoKKTDxQaJmzrgAU1XGF/6b1VAASqd1MP7ZlGM8oeEBoWQ==",
+      "contentSri": "sha512-qKIfW5y+R1riUP12C3Ex+tZsh2IJy00jWwNI5yEisILiJ4nQmUoNV7qy7La58Qrxh1h+YpBqqgzGILBLKjoYAA==",
+      "size": 280319,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.5",
+        "version": "0.1.0-alpha.6",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {
@@ -2779,15 +2789,15 @@
   "feedbackIntern": {
     "packageName": "@clowder-ai/feedback-intern",
     "pluginId": "official.feedback-intern",
-    "version": "0.1.0-alpha.1",
-    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.1.tgz",
-    "sha256": "c7112216ecdfba0ded5bfbb566016ccd9f5efb543fa44bf03073bf071a7b7861",
-    "sri": "sha512-286LXU1U5FeZfUFV+xAjyI2r7ILx/LSvjAyQ1VKF0xkvNv624cLUowPshe6OuVPwIqxghjqDI+KyDwH9WezPxA==",
-    "contentSri": "sha512-faWtb4f2iDcpSnele9cIUxDR3zD/u1j4MFezE9ZtIcCGx8OvNXBeM5F+6ImTFvV9LhXwFjCMGC5u6aLxVOsGAw==",
-    "size": 52687,
+    "version": "0.1.0-alpha.2",
+    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.2.tgz",
+    "sha256": "c9d9fd10c2af0c40b4d81c83b9151d2c26bf846dd82f6c91ac5a2ba057a8606b",
+    "sri": "sha512-D3VjXSCXM2hT8QfuC+kQXHyHy3WBK3cZRkBMroTAlDhJFbU99VTlLP7Ufp42CB9C3BRJ+/fTXKdZAYdoL09zpA==",
+    "contentSri": "sha512-Ge2mgcWwsu7Jf/PXScvDp/D/e+6ZmCR5jakGtHhfVZFY361BNYiNKMM/kEad3Lu/lxU8cLq7BpvHXsw7DJGWTg==",
+    "size": 64924,
     "manifest": {
       "pluginId": "official.feedback-intern",
-      "version": "0.1.0-alpha.1",
+      "version": "0.1.0-alpha.2",
       "contractVersion": "0.4.0-candidate.0",
       "name": "CodeHub 问题反馈",
       "description": {

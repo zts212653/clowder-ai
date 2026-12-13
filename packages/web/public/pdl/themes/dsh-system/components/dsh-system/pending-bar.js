@@ -5,7 +5,7 @@
 
 (function () {
   const tr = (zh, en) => S.lang === 'en' ? en : zh;
-  const cardKey = card => JSON.stringify([card.mid, card.block]);
+  const cardKey = card => card.triage ? card.id : JSON.stringify([card.mid, card.block]);
   let mounted, threadId, selected;
   let cards = [];
 
@@ -51,7 +51,11 @@
       if (current && proposal) add(mid, blockId, proposal.status);
     });
     // The inbox can point to cards outside the held message history.
-    inboxPendingItems(chat.threadId).forEach(({ ref, review, decisionRef }) => {
+    inboxPendingItems(chat.threadId).forEach(({ ref, review, decisionRef, triage }) => {
+      if (triage) {
+        pending.set(decisionRef, { id: decisionRef, triage });
+        return;
+      }
       if (!ref?.messageId) return;
       const card = { t: chat.threadId, mid: ref.messageId, block: ref.blockId };
       const key = cardKey(card);
@@ -80,7 +84,7 @@
   }
 
   function showIndex(index) {
-    const label = (cards[index]?.review ? tr('查看并决定', 'Review') : tr('等你决定', 'Needs decision')) + ' ' + (index + 1) + '/' + cards.length;
+    const label = (cards[index]?.review || cards[index]?.triage ? tr('查看并决定', 'Review') : tr('等你决定', 'Needs decision')) + ' ' + (index + 1) + '/' + cards.length;
     const text = mounted.jump.firstElementChild;
     if (text.textContent !== label) text.textContent = label;
   }
@@ -119,6 +123,7 @@
     const card = cards[index];
     selected = cardKey(card);
     showIndex(index);
+    if (card.triage) return A.cafeIbTriage({ id: card.id });
     return card.review ? A.cafeIbReview(card) : A.msgJump(card);
   };
 

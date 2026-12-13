@@ -195,11 +195,12 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   ]);
   // The library authorizes adapter references. A live probe can narrow each
   // declaration, including a single adapter that implements multiple modes.
+  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
   const discovered = discovery?.candidates ?? [];
   const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
   const probedCarriers = new Map<string, readonly CatCarrier[]>();
   for (const candidate of discovered) {
-    if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
+    if (!candidate.installed) excluded.add(candidate.id);
     const live = detectedCarriers(candidate);
     const refs = candidate.carrierRefs;
     if (refs) {
@@ -211,9 +212,14 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
   const usableLibraries = libraries.libraries.map((library) => ({
     ...library,
     clients: library.clients.flatMap((client) => {
-      if (excluded.has(client.ref)) return [];
+      if (!discovery || excluded.has(client.ref)) return [];
       const live = probedCarriers.get(client.ref);
-      if (!live) return [client];
+      // Only v2 adapters participate in discovery. Manual profiles retain their own configuration.
+      if (!live) {
+        if (windowsPluginOnlyRouting && client.protocolVersion === 2 && !discovered.some((row) => row.id === client.ref))
+          return [];
+        return [client];
+      }
       const carriers = client.carriers?.filter((mode) => live.includes(mode)) ?? live;
       return carriers.length ? [{ ...client, carriers }] : [];
     }),
@@ -235,7 +241,6 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       label,
     ]),
   );
-  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
   const declared = runtimes.filter((runtime) => runtime.id.startsWith('plugin:'));
   const saved = cats.map((cat) => initialState(cat));
   const clients = new Set([
@@ -314,6 +319,9 @@ export async function runMemberProviderSetup(op: string, body: string) {
  * read or its observed owner session.
  */
 const pendingRuntimeModelReads = new Map<string, Promise<unknown>>();
+// A probe can hang on a slow adapter. The join table is bounded: evicting an entry only stops later
+// callers from joining that read, it never cancels or rejects the caller that started it.
+const PENDING_RUNTIME_MODEL_READS_LIMIT = 32;
 
 function runtimeModelContext(target: Record<string, unknown>): string {
   const context = Object.entries(target).filter(([field]) => field !== 'refresh');
@@ -337,6 +345,10 @@ function readRuntimeModelCatalog<T = MemberCatalog>(body: string): Promise<T> {
   const pending = pendingRuntimeModelReads.get(key) as Promise<T> | undefined;
   if (pending) return pending;
   const read = request<T>(path, init);
+  if (pendingRuntimeModelReads.size >= PENDING_RUNTIME_MODEL_READS_LIMIT) {
+    const oldest = pendingRuntimeModelReads.keys().next().value;
+    if (oldest !== undefined) pendingRuntimeModelReads.delete(oldest);
+  }
   pendingRuntimeModelReads.set(key, read);
   const settle = () => {
     if (pendingRuntimeModelReads.get(key) === read) pendingRuntimeModelReads.delete(key);

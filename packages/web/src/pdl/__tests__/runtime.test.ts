@@ -1077,8 +1077,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       await w.eval("A.personDeferredProposal({id:'person-proposal',section:'history'})");
       expect(reads).toEqual([
-        { producer: 'F276', limit: 100, cursor: undefined },
-        { producer: 'F276', limit: 100, cursor: 'older-person-proposals' },
+        { producer: 'F276', limit: 60 },
+        { producer: 'F276', limit: 60, cursor: 'older-person-proposals' },
       ]);
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       expect(errors).not.toHaveBeenCalled();
@@ -1206,13 +1206,22 @@ describe('unmodified runtime and project chat bindings', () => {
       });
       health();
 
-      publish({ ...reads, maintenance, healthReport: reads.healthReport });
+      const metrics = { docs_count: 2, passages_count: 3, edges_count: 0 };
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: null }) });
       w.eval("CS.m.view='library';render(true)");
       await w.__settled();
       expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
       expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
         w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
       );
+      const updated = () =>
+        Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')).find(
+          (label) => label.textContent === w.eval("tc('memory.updatedAt')"),
+        )?.previousElementSibling?.textContent;
+      expect(updated()).toBe('—');
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: generatedAt }) });
+      await w.__settled();
+      expect(updated()).toBe(w.eval(`ENGINE_PARTS.format('ago', '${generatedAt}')`));
 
       publish(reads);
       w.eval("CS.m.view='status';render(true)");
@@ -2260,6 +2269,32 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('preserves multiline dialog text without changing required checks or single-line trimming', async () => {
+    const { dom, w } = await boot();
+    const saved = vi.fn();
+    try {
+      w.saveFields = saved;
+      w.eval(`
+        PDL_VIEWS['dlg.textFields'] = {
+          title: 'Edit', ok: 'Save', okArgs: {},
+          fields: [
+            { id: 'edit-name', arg: 'name', label: 'Name', value: '  Title  ' },
+            { id: 'edit-text', arg: 'text', label: 'Text', req: true, area: true },
+          ],
+        };
+        dialog({ kind: 'textFields', on: window.saveFields });
+      `);
+      w.document.getElementById('edit-text').value = '  \n';
+      await w.eval('dialogSubmit()');
+      expect(saved).not.toHaveBeenCalled();
+      const text = '  first line\n    second line\n';
+      w.document.getElementById('edit-text').value = text;
+      await w.eval('dialogSubmit()');
+      expect(saved).toHaveBeenCalledWith({ name: 'Title', text });
+    } finally {
+      dom.window.close();
+    }
+  });
   it('r3b36 vote validates the declared form and waits for the real vote owner without a fake message', async () => {
     const { dom, w, port, errors } = await boot();
     try {
@@ -2879,6 +2914,19 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('binds a relative chat file tab to the lazily discovered worktree', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval("S.ws.wt = ''");
+      action.mockResolvedValueOnce({ w: 'project' });
+      await w.eval("A.fileOpen({v:'./reports/note.md:12-16'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { p: 'reports/note.md', w: '' }, undefined);
+      expect(w.eval('projectFiles[S.panel]')).toEqual({ p: 'reports/note.md', w: 'project' });
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('shows the permitted reason for rejected file links without echoing the path or raw error', async () => {
     const { dom, w, action } = await boot();
     try {
@@ -2902,24 +2950,59 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  // A browser runs execCommand('copy') by firing a copy event whose clipboardData the page fills.
+  const realCopyCommand = (
+    w: Window & typeof globalThis,
+    expected: string,
+    handedOver: Record<string, string>,
+    onField?: (field: HTMLTextAreaElement, connected: boolean) => void,
+  ) =>
+    vi.fn(() => {
+      const focused = w.document.activeElement as HTMLTextAreaElement | null;
+      const active =
+        focused?.value === expected
+          ? focused
+          : Array.from(w.document.querySelectorAll('textarea')).find((el) => el.value === expected);
+      if (!active) return false;
+      onField?.(active, active.isConnected);
+      const event = new w.Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          setData: (type: string, value: string) => {
+            handedOver[type] = value;
+          },
+        },
+      });
+      active.dispatchEvent(event);
+      return true;
+    });
   it('does not confirm a failed clipboard write and can copy via the document fallback', async () => {
     const { dom, w } = await boot();
     try {
       Object.defineProperty(w.navigator, 'clipboard', {
         value: { writeText: () => Promise.reject(new Error('not allowed')) },
       });
-      const copy = vi.fn(() => true);
+      const handedOver: Record<string, string> = {};
+      const copy = realCopyCommand(w, 'sample text', handedOver);
       w.document.execCommand = copy;
       const copied = vi.fn();
       w.eval('ENGINE_PARTS').copied = copied;
       await w.eval("copyText('sample text', document.body)");
       expect(copy).toHaveBeenCalledWith('copy');
+      expect(handedOver['text/plain']).toBe('sample text');
       expect(copied).toHaveBeenCalledTimes(1);
       copy.mockReturnValue(false);
       await w.eval("copyText('sample text', document.body)");
       expect(copied).toHaveBeenCalledTimes(1);
       expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
       await expect(w.eval("PLATFORM.clipboard('sample text')")).rejects.toThrow('复制失败');
+      // Returning true without firing a copy event hands over no data and must not confirm.
+      const silentTrue = vi.fn(() => true);
+      w.document.execCommand = silentTrue;
+      await w.eval("copyText('sample text', document.body)");
+      expect(silentTrue).toHaveBeenCalledWith('copy');
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
     } finally {
       dom.window.close();
     }
@@ -2934,31 +3017,109 @@ describe('unmodified runtime and project chat bindings', () => {
       const query = vi.fn(async () => ({ state: 'granted' }));
       Object.defineProperty(w.navigator, 'permissions', { value: { query } });
       Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
         value: { writeText: async () => {}, readText },
       });
       const button = w.document.createElement('button');
       button.dataset.act = 'copy';
       button.dataset.v = 'docs/交付 样本.md';
       w.document.body.appendChild(button);
-      w.document.execCommand = vi.fn(() => true);
+      const firstHandedOver: Record<string, string> = {};
+      const copy = realCopyCommand(w, 'docs/交付 样本.md', firstHandedOver);
+      w.document.execCommand = copy;
       button.click();
       expect(w.eval('SETTLE.hold')).toBeGreaterThan(0);
       await w.__settled();
+      expect(copy).toHaveBeenCalledWith('copy');
+      expect(firstHandedOver['text/plain']).toBe('docs/交付 样本.md');
       expect(copied).not.toHaveBeenCalled();
       expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
       expect(query).toHaveBeenCalledWith({ name: 'clipboard-read' });
 
-      w.document.execCommand = () => {
-        clipboard = (w.document.activeElement as HTMLTextAreaElement).value;
-        return true;
-      };
+      const handedOver: Record<string, string> = {};
+      w.document.execCommand = realCopyCommand(w, 'feedback/initial-thread', handedOver, (field) => {
+        clipboard = field.value;
+      });
       await w.eval("PLATFORM.clipboard('feedback/initial-thread')");
+      expect(handedOver['text/plain']).toBe('feedback/initial-thread');
       expect(clipboard).toBe('feedback/initial-thread');
 
       query.mockResolvedValue({ state: 'prompt' });
       readText.mockClear();
       await w.eval("PLATFORM.clipboard('ordinary text')");
       expect(readText).not.toHaveBeenCalled();
+
+      // Without a secure-context clipboard API the selected-field copy runs synchronously in the gesture stack.
+      Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+      const offlineHandedOver: Record<string, string> = {};
+      w.document.execCommand = realCopyCommand(w, 'offline sync', offlineHandedOver);
+      const pending = w.eval("PLATFORM.clipboard('offline sync')");
+      expect(offlineHandedOver['text/plain']).toBe('offline sync');
+      await pending;
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('copies through a real copy event on the temporary field when the clipboard write is denied', async () => {
+    const { dom, w } = await boot();
+    try {
+      const writeText = vi.fn().mockRejectedValue(new Error('not allowed'));
+      const readText = vi.fn(async () => '');
+      const query = vi.fn(async () => ({ state: 'prompt' }));
+      Object.defineProperty(w.navigator, 'permissions', { value: { query } });
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText, readText } });
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      // A browser fires the copy event while running execCommand('copy'); the page must fill text/plain itself.
+      const handedOver: Record<string, string> = {};
+      const fields: HTMLTextAreaElement[] = [];
+      let connectedDuringCopy = false;
+      const text = 'feedback/初始 thread';
+      w.document.execCommand = realCopyCommand(w, text, handedOver, (field, connected) => {
+        fields.push(field);
+        connectedDuringCopy = connected;
+      });
+      const interfered = vi.fn();
+      w.document.addEventListener('copy', (event) => {
+        interfered();
+        event.clipboardData?.setData('text/plain', 'interfered');
+      });
+
+      const button = w.document.createElement('button');
+      button.dataset.act = 'copy';
+      button.dataset.v = text;
+      w.document.body.appendChild(button);
+      button.focus();
+      button.click();
+      expect(w.eval('SETTLE.hold')).toBeGreaterThan(0);
+      await w.__settled();
+
+      expect(writeText).toHaveBeenCalledWith(text);
+      expect(fields).toHaveLength(1);
+      const field = fields[0]!;
+      expect(field.tagName).toBe('TEXTAREA');
+      expect(field.value).toBe(text);
+      expect(connectedDuringCopy).toBe(true);
+      expect(handedOver['text/plain']).toBe(text);
+      expect(interfered).not.toHaveBeenCalled();
+      expect(field.isConnected).toBe(false);
+      expect(w.document.activeElement).not.toBe(field);
+      // The read permission was never granted: the fallback must not ask the clipboard for its content.
+      expect(readText).not.toHaveBeenCalled();
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).not.toContain('复制失败');
+
+      // Granted but the readback is still empty: the silent no-op still fails instead of confirming.
+      query.mockResolvedValue({ state: 'granted' });
+      readText.mockResolvedValue('');
+      button.click();
+      await w.__settled();
+      expect(fields).toHaveLength(2);
+      expect(fields[1]!.isConnected).toBe(false);
+      expect(readText).toHaveBeenCalledTimes(1);
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
     } finally {
       dom.window.close();
     }
@@ -4358,7 +4519,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(model().rootLabel).toBe('current-project');
       w.eval("A.wsTool({k:'files'})");
       const trigger = w.document.querySelector('#workspace-roots button.target[data-menu]');
-      expect(trigger?.textContent).toBe('current-project');
+      expect(trigger?.textContent).toBe(w.eval("tc('wsFiles.folderRoot', 'current-project')"));
       expect(trigger?.getAttribute('data-tip')).toBe('C:/projects/current-project');
       trigger.click();
       const choose = w.document.querySelector('[data-act="wsRootChoose"][data-id="suggestion"]');
@@ -4379,7 +4540,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('submits the selected inbox decisions through their existing native writer without local history mutations', async () => {
+  it('requires current native card permissions before submitting selected inbox decisions', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path, params) =>
@@ -4403,6 +4564,18 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       action.mockClear();
       w.eval('CS.ib.apPick={one:true,two:true};');
+      await w.eval("A.cafeIbBatch({res:'accept'})");
+      expect(action).not.toHaveBeenCalled();
+      w.eval(`const originalInboxRead = chatRead;
+        chatRead = function (name, ...args) {
+          return name === 'chatStream'
+            ? {items:[{mid:'one',card:{canApprove:true}},{mid:'two',card:{canApproveSchedule:true}}]}
+            : originalInboxRead(name, ...args);
+        };
+        CS.ib.view='approvals';
+        A.inboxToggle({},document.getElementById('app'));`);
+      await w.__settled();
+      expect(w.document.querySelectorAll('[data-act="pick"][data-path="cs.ib.apPick"]')).toHaveLength(2);
       await w.eval("A.cafeIbBatch({res:'accept'})");
       expect(action.mock.calls).toEqual([
         ['cardDecide', { mid: 'one', v: 'ok' }],
@@ -4562,6 +4735,161 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.document.querySelector('[data-act="cafeIbVerdict"]')).toBeNull();
       expect(action).toHaveBeenCalledTimes(1);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  const pendingThemes = [
+    { theme: 'sys:1', button: '.yn-pending-bar [data-act="ynPendingGo"]' },
+    { theme: 'pkg:dsh-system', button: '#dsh-pending-jump' },
+  ];
+  it.each(pendingThemes)('reviews duty triage from the pending bar before any decision in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const plan = {
+      id: 'triage:proposal:confirm',
+      userId: 'owner',
+      messageId: 'reply-1',
+      status: 'rendered',
+      triageTarget: { query: 'Start a new investigation' },
+      action: {
+        kind: 'concierge_triage_confirm',
+        planId: 'proposal',
+        intent: 'propose_thread',
+        summary: 'Review this',
+      },
+      createdAt: 1,
+    };
+    const post = vi.fn<FixtureApi['post']>(async () => {
+      plan.status = 'cancelled';
+      return { planId: 'proposal', status: 'cancelled' };
+    });
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId: 'pdl-test' };
+        if (path === '/api/concierge/confirmations') return { confirmations: [structuredClone(plan)] };
+        return get(path, params);
+      };
+      port.post = post;
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump');
+      const review = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({ act: 'cafeIbTriage', args: { id: plan.id } });
+      w.eval("CS.ib.view='approvals'; CS.ib.apTab='history'; S.inboxOpen=false; render(true)");
+      await w.__settled();
+      const trigger = w.document.querySelector(button);
+      expect(trigger).not.toBeNull();
+      expect(trigger.closest('[hidden]') === null, 'The duty review trigger must be visible').toBe(true);
+      trigger.click();
+      await w.__settled();
+      expect(jump).not.toHaveBeenCalled();
+      expect(review).toHaveBeenCalledExactlyOnceWith({ id: plan.id });
+      expect(trigger.textContent).toContain('查看并决定');
+      expect(w.document.querySelector('.dialog')?.textContent).toContain(plan.triageTarget.query);
+      expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Changed after opening';
+      await w.eval("A.cafeIbVerdict({res:'accept'})");
+      expect(w.eval('S.dialog.error')).toBe(w.eval("tc('inboxRefresh.retained')"));
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Start a new investigation';
+      await w.eval("A.cafeIbVerdict({res:'reject'})");
+      await w.__settled();
+      expect(post).toHaveBeenCalledExactlyOnceWith('/api/concierge/triage/proposal/cancel', {}, {});
+      expect(w.eval("inboxPendingCount('pdl-test')")).toBe(0);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(pendingThemes)('keeps ordinary anchors and missing-card fallbacks separate from triage in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const threadId = 'pdl-test';
+    let source = 'F221';
+    const { dom, w, port, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId };
+        if (path === '/api/concierge/confirmations' && source === 'unverified') {
+          return {
+            confirmations: [
+              {
+                id: 'triage:missing:confirm',
+                userId: 'owner',
+                messageId: 'unverified-mid',
+                status: 'rendered',
+                action: {
+                  kind: 'concierge_triage_confirm',
+                  planId: 'missing',
+                  intent: 'propose_thread',
+                  summary: 'No target',
+                },
+              },
+            ],
+          };
+        }
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const page = await get(path, params);
+        if (params?.mentionPeriod === 'handled' || source === 'unverified') return page;
+        const navigation =
+          source === 'legacy'
+            ? { state: 'legacy_unanchored', legacyThreadId: threadId }
+            : { state: 'anchored', approvalCardRef: { threadId, messageId: source + '-mid' } };
+        return Object.assign({}, page, {
+          items: [
+            {
+              decisionRef: 'approval:' + source,
+              summary: source,
+              approval: {
+                proposalId: source,
+                sourceFeatureId: source === 'legacy' ? 'F128' : source,
+                resolution: 'open',
+                requesterCatId: 'codex',
+                createdAt: 1,
+                navigation,
+              },
+            },
+          ],
+        });
+      };
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump').mockResolvedValue(true);
+      const triage = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      for (const kind of ['F221', 'F128', 'unverified']) {
+        source = kind;
+        await w.eval("A.refresh({k:'ib-approvals'})");
+        await w.__settled();
+        const trigger = w.document.querySelector(button);
+        expect(trigger.closest('[hidden]') === null).toBe(true);
+        trigger.click();
+        await w.__settled();
+        expect(jump).toHaveBeenCalledExactlyOnceWith({ t: threadId, mid: kind + '-mid' });
+        jump.mockClear();
+      }
+      source = 'legacy';
+      await w.eval("A.refresh({k:'ib-approvals'})");
+      await w.__settled();
+      const trigger = w.document.querySelector(button);
+      if (theme === 'sys:1') {
+        expect(trigger.textContent).toContain('查看待决');
+        trigger.click();
+        await w.__settled();
+        expect(w.eval('S.inboxOpen')).toBe(true);
+      } else {
+        expect(trigger.closest('[hidden]') !== null).toBe(true);
+      }
+      expect(jump).not.toHaveBeenCalled();
+      expect(triage).not.toHaveBeenCalled();
+      expect(port.post).not.toHaveBeenCalled();
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -6014,6 +6342,44 @@ describe('unmodified runtime and project chat bindings', () => {
           "[pdlEntry('plugin:dev.pdl-tool/srcTool'), PDL_VIEWS['test.toolFrame'], PDL_PLUGINS.indexOf('dev.pdl-tool')]",
         ),
       ).toEqual([null, undefined, -1]);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('rebuilds the layout once for a batch of plugin removals and retains live anchors', async () => {
+    const entries = ['first', 'second', 'third'].map((id) => ({
+      pluginId: 'dev.' + id,
+      displayName: id,
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'local-archive' },
+    }));
+    let installed = entries;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins') return { plugins: installed };
+        const match = /^\/api\/plugin-manager\/pdl\/dev\.(\w+)\/index$/.exec(path);
+        if (!match) return original(path, params);
+        const node = { title: match[1], icon: 'code', open: { node: 'fixture.panel' } };
+        return { fragment: { id: match[1], inserts: [{ id: 'tool', anchor: 'panel.tools', at: 'inside', node }] } };
+      };
+    });
+    const present = () => entries.map(({ pluginId }) => w.eval(`!!pdlEntry("plugin:${pluginId}/tool")`));
+    try {
+      expect(present()).toEqual([true, true, true]);
+      const syncs = vi.spyOn(w.eval('globalThis'), 'pdlTreeChanged');
+      installed = entries.slice(1, 2);
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([false, true, false]);
+      expect(syncs).toHaveBeenCalledTimes(1);
+      installed = entries;
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([true, true, true]);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -9211,6 +9577,42 @@ it.each([
       expect(option('agy-personal')).toBeNull();
       expect(option('ordinary')?.disabled).toBe(false);
     }
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('keeps an empty member name in the editor until a real name is supplied', async () => {
+  const meta = advancedMemberMetadata();
+  const { dom, w, action } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const previous = port.action;
+    port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+  });
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const editName = (value: string) => {
+      const name = w.document.querySelector('input[data-k="breed"]');
+      name.value = value;
+      name.dispatchEvent(new w.Event('input', { bubbles: true }));
+      expect(w.eval('VM.member().form.d.breed')).toBe(value);
+    };
+    for (const value of ['', '   ']) {
+      editName(value);
+      await w.eval('FORMS.member()');
+      expect(action).not.toHaveBeenCalledWith('memberSave', expect.anything(), undefined);
+      expect(w.document.getElementById('savebar')?.textContent).toContain(
+        w.eval("tc('settings.notifications.nameRequired')"),
+      );
+    }
+    editName('New name');
+    expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+    await w.eval('FORMS.member()');
+    expect(action).toHaveBeenCalledWith(
+      'memberSave',
+      expect.objectContaining({ value: expect.stringContaining('"name":"New name"') }),
+      undefined,
+    );
   } finally {
     dom.window.close();
   }

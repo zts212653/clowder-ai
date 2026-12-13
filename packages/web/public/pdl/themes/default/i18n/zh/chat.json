@@ -1460,6 +1460,7 @@
     }
   },
   "runtime": {
+    "savedCarrierUnavailable": "上次保存的载体未通过本次探测",
     "sourceUnavailable": "原消息不可读取",
     "downloadProgress": "下载进度",
     "chooseConversation": "选择云端会话",
@@ -1592,7 +1593,15 @@
     "blocked": "请先读取当前状态"
   },
   "inboxRefresh": {
+    "openDuty": "打开值班会话",
+    "manageMembers": "管理成员",
     "reviewMemory": "查看并决定记忆变更",
+    "relay": "传话给指定成员",
+    "go": "打开目标会话",
+    "propose_thread": "新建调查会话",
+    "investigate": "发起调查",
+    "chooseRecipient": "请先选择一位接收成员。",
+    "unconfirmed": "暂时无法核对执行结果，请刷新待办并查看原会话。",
     "approveMemory": "批准并写入",
     "cardUnavailable": "暂时无法核对这条记忆的原始变更，请刷新待办后再试。",
     "retained": "刷新尚未确认，保留内容仅供查看"

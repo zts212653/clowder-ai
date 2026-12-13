@@ -114,6 +114,7 @@
     "quotaLeft": "{0}% left",
     "quotaOut": "Exhausted",
     "notifications": {
+      "nameRequired": "Name is required.",
       "pushSaved": "Push configuration saved; key input cleared."
     }
   },
@@ -770,6 +771,8 @@
       "config": "Incomplete configuration",
       "update": "Update available"
     },
+    "installNamed": "Install {0}",
+    "updateNamed": "Update {0}",
     "needAct": {
       "update": "Update"
     },
@@ -848,6 +851,7 @@
     "modelRequired": "Choose or enter a model for this connection.", "fastUnavailable": "This model does not support Fast. Speed was reset to its default.",
     "singleClient": "One client is available. Team members can share it and choose their own model and reasoning effort.",
     "noClients": "No clients are ready. Follow the guidance for each client and detect again.","missingCommand":"Local command {0} was not found. Install the client or add its directory to the service PATH, then detect again.","probeFailed":"The {0} probe did not complete. Check the service PATH, client version and execution permissions, then detect again.",
+    "signInHint": "Sign in using the local client ({0}), then run detection again.",
     "inlineSetupHint": "Pick a model below or copy the sign-in command, then detect again. This client has no separate web settings form.",
     "openSettings": "Open plugin settings",
     "openAccounts": "Open accounts",

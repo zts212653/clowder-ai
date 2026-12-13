@@ -438,10 +438,34 @@ test('Windows launchers keep the actual script after a local root variable or a 
     'set "BIN=%~dp0"\r\n"%~dp0runtime.exe" "%bin%app\\start.cjs" %*',
     'set "BASE=%~dp0app"\r\nset "MAIN=%BASE%\\start.cjs"\r\n"%~dp0runtime.exe" "%MAIN%" %*',
     'cd /d "%~dp0"\r\n"%~dp0runtime.exe" ".\\app\\start.cjs" %*',
+    '@pushd "%~dp0" && node app\\start.cjs %*',
+    '@cd /d "%~dp0app" && node ".\\start.cjs" %*',
     'set "APP=app\\start.cjs"\r\n"%~dp0runtime.exe" "%~dp0%APP%" %*',
   ]) {
     writeFileSync(file, invocation);
     assert.equal(parseShimFile(file), script);
+  }
+});
+
+test('Windows shims keep fixed arguments before the caller arguments for scripts and executables', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli launch flags-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const entry = join(bin, 'client.mjs');
+  writeFileSync(entry, '');
+  const native = join(bin, 'client.exe');
+  writeFileSync(native, '');
+  const flags = '--launcher-mode "two words" --profile=local %*';
+  const args = ['--launcher-mode', 'two words', '--profile=local', 'models', '-v'];
+  for (const [name, command] of [
+    ['direct.cmd', '@node "%~dp0client.mjs"'],
+    ['relative.bat', '@pushd "%~dp0" && node client.mjs'],
+    ['native.bat', '@set "PROGRAM=%~dp0client.exe"\r\n"%PROGRAM%"'],
+  ]) {
+    const shim = join(bin, name);
+    writeFileSync(shim, `${command} ${flags}`);
+    const expected = name === 'native.bat' ? args : [entry, ...args];
+    assert.deepEqual(resolveWindowsShimSpawn(shim, ['models', '-v'])?.args, expected, name);
+    assert.deepEqual(resolveWindowsShimSpawn(shim, ['--version'])?.args, [...expected.slice(0, -2), '--version'], name);
   }
 });
 

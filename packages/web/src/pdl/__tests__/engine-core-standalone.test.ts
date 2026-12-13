@@ -51,3 +51,30 @@ it('evaluates core.js without frame.js and never reads the frame-local POP_SEL',
     dom.window.close();
   }
 });
+
+it('confirms a copy only after the clipboard write and keeps its value out of the receipt', async () => {
+  const { dom, w } = bootCoreOnly();
+  try {
+    w.eval(`
+      window.receipts = [];
+      window.tc = key => key;
+      toast = (text, action, tone) => window.receipts.push([text, tone]);
+      ENGINE_PARTS.copied = () => window.receipts.push(['icon']);
+      PLATFORM = { clipboard: () => new Promise((resolve, reject) => { window.settle = { resolve, reject }; }) };
+    `);
+    const copy = () =>
+      w.eval("A.copy({ v: 'private-folder/report.md', msg: 'private-folder/report.md' }, document.body)");
+    const first = copy();
+    expect(w.receipts).toEqual([]);
+    w.settle.resolve();
+    await first;
+    expect(w.receipts).toEqual([['icon'], ['platform.clipboardCopied', 'ok']]);
+    w.receipts = [];
+    const second = copy();
+    w.settle.reject(new Error('permission denied'));
+    await second;
+    expect(w.receipts).toEqual([['platform.clipboardFailed', 'danger']]);
+  } finally {
+    dom.window.close();
+  }
+});

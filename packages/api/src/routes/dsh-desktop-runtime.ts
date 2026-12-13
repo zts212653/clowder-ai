@@ -59,6 +59,16 @@ function plain(value) {
   return value === null || typeof value !== 'object' ||
     (!Object.hasOwn(value, '__jsExpr') && Object.values(value).every(plain));
 }
+function officialOptions(api, config, snapshot) {
+  if (config.apiKeyEnv === null || config.modelsTimeoutMs === null || config.modelsMaxAgeMs === null)
+    throw Error('dsh_config_manual');
+  if (api.official.resolveAdapterOptions) return api.official.resolveAdapterOptions(config, snapshot);
+  // Desktop 0.3 separates the mount's credential and listing policy from protocol options.
+  const { apiKeyEnv, modelsTimeoutMs, modelsMaxAgeMs, ...options } = api.protocol.plainOptions(api.official.Config(config));
+  api.protocol.resolveListingTiming({ modelsTimeoutMs, modelsMaxAgeMs }, 'llm-deepseek-api-key');
+  const { models } = api.protocol.resolveAdapterOptions(options, snapshot);
+  return { models, apiKeyEnv: api.credentials.credentialRef(apiKeyEnv) };
+}
 export async function inspect(source) {
   const api = await modules(source.nativeScope);
   const snapshot = environment(source, api);
@@ -98,6 +108,7 @@ export async function inspect(source) {
     if (!matches.length || matches[0].disabled === true) return undefined;
     const expected = { credentials: 'dsh-credentials-local', 'llm-deepseek': 'dsh-llm-deepseek-api-key', 'llm-pi-ai': 'dsh-llm-pi-ai' }[id];
     if (expected && matches[0].name !== '@deepseek-ai/' + expected) throw Error('dsh_config_manual');
+    if (id === 'llm-deepseek' && matches[0].config === null) throw Error('dsh_config_manual');
     const value = matches[0].config ?? {};
     if (!plain(value)) throw Error('dsh_config_expression');
     return value;
@@ -117,7 +128,7 @@ export async function inspect(source) {
   };
   const providers = [];
   if (officialConfig !== undefined) {
-    const connection = api.official.resolveAdapterOptions(officialConfig, snapshot);
+    const connection = officialOptions(api, officialConfig, snapshot);
     providers.push({
       id: 'deepseek-official', credential: configured(connection.apiKeyEnv) ? 'configured' : 'missing',
       models: connection.models.map(model => ({ id: model.id, label: model.name ?? model.id })),
@@ -125,6 +136,11 @@ export async function inspect(source) {
   }
   for (const [id, value] of Object.entries(llm.providers ?? {})) {
     if (id === 'deepseek-official') throw Error('dsh_config_ambiguous');
+    // Desktop may report both fields. The pi-ai configuration accepts only input.
+    for (const model of value.models ?? []) {
+      if (Array.isArray(model.input) && Array.isArray(model.inputModalities) &&
+          model.inputModalities.every(kind => kind === 'text' || kind === 'image')) delete model.inputModalities;
+    }
     providers.push({ id,
       credential: value.apiKeyEnv === undefined
         ? store.records.has('llm-pi-ai/' + id) ? 'configured' : 'native_auth'
@@ -149,7 +165,9 @@ export async function inspect(source) {
 export async function apply(ctx, config) {
   const api = await modules(config.nativeScope);
   const snapshot = environment(config, api);
-  ctx.root.set('launchEnvironment', snapshot);
+  // Cordis 0.3 uses a symbol. Reading the old string key on a plugin context throws.
+  const { Context } = await import(pathToFileURL(join(config.nativeScope, 'cordis/lib/index.js')).href);
+  ctx[Context.root ?? 'root'].set('launchEnvironment', snapshot);
   class ReadOnlyCredentials extends api.credentials.CredentialProvider {
     async resolve(ref) { return resolveReference(ref, document(config.credentialPath, api), snapshot); }
     async describe(ref) {

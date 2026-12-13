@@ -61,13 +61,44 @@ function webTerminal(el, o) {
       onData: function (fn) { term.onData(fn); }, onResize: function (fn) { term.onResize(fn); }, dispose: function () { term.dispose(); } };
   });
 }
-/* 只在浏览器已授予读取权限时比对本次写入。不要弹出读权限请求或保留剪贴板内容。 */
+/* 只在浏览器已授予读取权限时比对本次写入。不要弹出读权限请求或保留剪贴板内容。
+   返回 true / false 是回验结果；null = 不能回验（没有读权限、非安全上下文、浏览器不支持）。 */
 async function webClipboardMatches(text) {
-  if (!navigator.clipboard?.readText || !navigator.permissions?.query) return true;
+  if (!navigator.clipboard?.readText || !navigator.permissions?.query) return null;
   const access = await navigator.permissions.query({ name: 'clipboard-read' }).catch(() => null);
-  if (access?.state !== 'granted') return true;
-  const result = await navigator.clipboard.readText();
-  return result.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n');
+  if (access?.state !== 'granted') return null;
+  try {
+    const result = await navigator.clipboard.readText();
+    return result.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n');
+  } catch { return false; }
+}
+/* 选区复制（同步，必须在用户手势的调用栈里）：临时 copy 监听直接写 text/plain，不靠隐藏 textarea 的选区内容——
+   焦点在切换 / 重绘时被带走，选区会是空的，execCommand 仍可能返回 true。复制完恢复焦点和原来的选区。 */
+function webLegacyCopy(text) {
+  const previous = document.activeElement, selection = document.getSelection ? document.getSelection() : null, ranges = [];
+  if (selection) for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i));
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;margin:0;opacity:0;pointer-events:none;user-select:text;-webkit-user-select:text';
+  let payload = false;
+  const onCopy = function (e) { if (!e.clipboardData) return; e.clipboardData.setData('text/plain', text); e.preventDefault(); e.stopImmediatePropagation(); payload = true; };
+  window.addEventListener('copy', onCopy, true);
+  try {
+    document.body.appendChild(field);
+    field.focus({ preventScroll: true });
+    field.select();
+    field.setSelectionRange(0, text.length);
+    return document.execCommand?.('copy') === true && payload;   /* 监听写到了才算数，不把空复制报成成功 */
+  } catch { return false; }
+  finally {
+    window.removeEventListener('copy', onCopy, true);
+    field.remove();
+    try {
+      if (previous?.focus) previous.focus({ preventScroll: true });
+      if (selection && ranges.length) { selection.removeAllRanges(); ranges.forEach(function (r) { selection.addRange(r); }); }
+    } catch { /* 恢复不了焦点 / 选区也不影响已经写完的剪贴板 */ }
+  }
 }
 platformProvide({
   richRender: webRichRender,
@@ -76,24 +107,12 @@ platformProvide({
   clipboard: async function (text) {
     if (typeof text !== 'string' || !text) throw new Error(tc('platform.clipboardFailed'));
     if (navigator.clipboard?.writeText) {
-      try { await navigator.clipboard.writeText(text); if (await webClipboardMatches(text)) return; }
-      catch { /* Some WebViews only support selection-based copying. */ }
+      try {
+        await navigator.clipboard.writeText(text);
+        if (await webClipboardMatches(text) !== false) return;
+      } catch { /* 失败时仍尝试浏览器的同步复制命令。 */ }
     }
-    const previous = document.activeElement;
-    const field = document.createElement('textarea');
-    field.value = text;
-    field.readOnly = true;
-    field.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
-    document.body.appendChild(field);
-    try {
-      field.focus({ preventScroll: true });
-      field.select();
-      if (document.execCommand?.('copy') && await webClipboardMatches(text)) return;
-    } catch { /* Report the same error if the selection API is unavailable. */ }
-    finally {
-      field.remove();
-      previous?.focus?.({ preventScroll: true });
-    }
+    if (webLegacyCopy(text) && await webClipboardMatches(text) !== false) return;
     throw new Error(tc('platform.clipboardFailed'));
   },
   /* PNG 图片（base64）写进剪贴板：内容来自插件面板，这里校验一次（PNG、不超过 8 MB） */

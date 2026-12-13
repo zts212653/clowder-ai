@@ -4894,6 +4894,7 @@ async function initializeApi(
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
     registry: sessionImplementations,
+    waitForPlugin: initialPluginSetup.waitForPlugin,
     configuration: pluginRuntime.configuration,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
     probe: readAcpModelCatalog,

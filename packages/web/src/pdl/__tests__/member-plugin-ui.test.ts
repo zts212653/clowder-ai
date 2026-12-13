@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { createMembersHarness } from './member-plugin-ui-harness';
 
 describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
+  it('keeps the old binding for display without offering it when only CLI is detected', async () => {
+    const { VM, S } = await createMembersHarness({
+      clients: [{ id: 'openai', label: 'Local', carriers: [['cli', 'CLI']], accounts: [] }],
+      runtimes: [],
+      implicitBindings: [],
+    });
+    S.param = 'codex-legacy';
+    const { form } = VM.member() as { form: { d: { via: string }; via: { value: string; name: string; why: string }[] } };
+    expect(form.d.via).toBe('app_server');
+    expect(form.via.filter((option) => !option.why).map((option) => option.value)).toEqual(['cli']);
+    expect(form.via.map((option) => option.name)).not.toContain('app_server');
+  });
+
   it('shows a retired client and its saved carrier only while editing that member', async () => {
     const { VM, S } = await createMembersHarness({
       clients: [

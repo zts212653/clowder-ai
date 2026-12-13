@@ -527,8 +527,8 @@ pdl:
                       text:
                         t: nativeSetup.modelDefaultHint
                         args:
-                          - $.capabilities.defaultModelLabel
-                      when: $.capabilities.defaultModelLabel
+                          - $.modelDefaultLabel
+                      when: $.modelDefaultLabel
                     - type: text
                       variant: meta
                       text:
@@ -2950,7 +2950,11 @@ pdl:
         of: "@ctx.canReview"
         map:
           "true": cafeIbReview
-          _: fold
+          _:
+            of: "@ctx.triage"
+            map:
+              "true": cafeIbTriage
+              _: fold
       args:
         id: "@ctx.decisionRef"
         path: cs.ib.open
@@ -9402,6 +9406,10 @@ pdl:
                 - type: slot
                   slot: home.actions
                 - type: button
+                  label: t:quickStart.showcase.welcome
+                  act: nativeWelcome
+                  when: $.showWelcome
+                - type: button
                   icon: link
                   label: t:home.importSession
                   act: modal
@@ -10881,7 +10889,13 @@ pdl:
                             of: $.library.evidence.edges_count
                             fmt: num
                         - l: t:memory.updatedAt
-                          v: $.library.evidence.x_demo.rebuildClock
+                          when: $.library.evidence.last_document_updated_at
+                          v:
+                            of: $.library.evidence.last_document_updated_at
+                            fmt: ago
+                        - l: t:memory.updatedAt
+                          when: "!$.library.evidence.last_document_updated_at"
+                          v: "—"
                     - type: list
                       id: cafeMemHealth
                       from:
@@ -11571,6 +11585,8 @@ pdl:
                   args:
                     path: cs.ib.view
                     v: approvals
+                - label: t:inboxRefresh.openDuty
+                  act: cafeIbDuty
                 - label: t:inbox.historyMenu.ignoreTimeSpan
                   act: modal
                   args:
@@ -11766,7 +11782,7 @@ pdl:
           when: $.ap.pending
           from: $.ap.pendingItems
           item:
-            pickable: true
+            pickable: "@ctx.canBatch"
             titleKind: decision
             name:
               of: "@from"
@@ -11801,6 +11817,8 @@ pdl:
               options:
                 - - all
                   - t:inbox.allTypes
+                - - memory
+                  - t:common.memory
                 - - write
                   - t:inbox.writePerm
                 - - thread
@@ -11823,6 +11841,11 @@ pdl:
           id: ib-hist
           when: $.ap.history
           from: $.ap.histItems
+          next:
+            key: ib-hist
+            act: cafeIbMoreHistory
+            when: $.ap.moreHistory
+            auto: false
           item:
             history: true
             name:
@@ -15573,6 +15596,16 @@ pdl:
                         _: projView
                     up: "1"
                   disabled: $.locked
+                - type: button
+                  key: bar.projectRetry
+                  when: $.preflight.unavailable
+                  icon: refresh
+                  label: t:work.sourceNotFound
+                  tip: t:common.retry
+                  act: cafeProjectPrepare
+                  args:
+                    path: $.preflight.path
+                    op: refresh
                 - type: button
                   key: bar.git
                   when: $.preflight.git
@@ -27393,7 +27426,10 @@ pdl:
           items:
             - type: picker
               icon: folder
-              label: $.rootLabel
+              label:
+                t: wsFiles.folderRoot
+                args:
+                  - $.rootLabel
               tip: $.rootTip
               items:
                 - scope: t:wsGit.worktrees
@@ -35692,6 +35728,40 @@ pdl:
           each:
             chip: "@"
           when: "@taxonomyBadges"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            act: install
+            args:
+              k: "@key"
+            busy: "@installing"
+          when:
+            - "@plugin"
+            - "@canInstall"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            disabled: true
+          when: "@platformBlocked"
+        - control:
+            type: button
+            label:
+              t: ext.updateNamed
+              args:
+                - "@name"
+            act: capUpdate
+            args:
+              k: "@key"
+            busy: "@updating"
+          when:
+            - "@plugin"
+            - "@update"
       tone:
         - when: "@selected"
           value: selected
@@ -35713,32 +35783,7 @@ pdl:
       args:
         page: "@to"
       aside:
-        - - control:
-              type: button
-              label: t:common.install
-              act: install
-              args:
-                k: "@key"
-              busy: "@installing"
-            when:
-              - "@plugin"
-              - "@canInstall"
-          - control:
-              type: button
-              label: t:common.install
-              disabled: true
-            when: "@platformBlocked"
-          - control:
-              type: button
-              label: t:ext.needAct.update
-              act: capUpdate
-              args:
-                k: "@key"
-              busy: "@updating"
-            when:
-              - "@plugin"
-              - "@update"
-          - control: "@ctl"
+        - - control: "@ctl"
             when: "@ctl"
           - control:
               type: switch

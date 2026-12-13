@@ -169,21 +169,73 @@ function bindQuickStartShowcase() {
   let enterKey;
   const prefix = 'quickStart.showcase.';
   const welcome = VM.chatWelcome;
+  const receiptKey = 'clowder:pending-showcase';
+  let receipt;
+  try {
+    receipt = JSON.parse(sessionStorage.getItem(receiptKey));
+  } catch {
+    // Tab storage is optional. A fresh team still works without it.
+  }
+  const remember = function (q) {
+    receipt = null;
+    try {
+      if (!q) return sessionStorage.removeItem(receiptKey);
+      const owner = chatPort.themeReadScope?.snapshot().ownerUserId;
+      if (!owner) return;
+      const cats = q.cats.map(({ id, model, effort, speed }) => ({ id, model, effort, speed }));
+      sessionStorage.setItem(receiptKey, JSON.stringify({ owner, threadId: q.threadId, output: q.output, cats }));
+    } catch {
+      // A denied write must not interrupt entry or delivery.
+    }
+  };
+  const resume = function (chat) {
+    if (
+      !receipt?.owner ||
+      receipt.owner !== chatPort.themeReadScope?.snapshot().ownerUserId ||
+      receipt.threadId !== S.thread ||
+      !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(receipt.output) ||
+      !Array.isArray(receipt.cats) ||
+      !receipt.cats.length
+    )
+      return;
+    const thread = projectChatData().threads.find((row) => row.id === S.thread && !row.deletedAt);
+    if (thread?.preferredCats?.length !== receipt.cats.length) return;
+    const cats = receipt.cats.map((slot) => {
+      const cat = chat.cats.find((item) => item.id === slot?.id);
+      if (!cat?.mentionPatterns?.[0] || !thread.preferredCats.includes(cat.id)) return;
+      return { ...slot, name: cat.nickname || cat.displayName || cat.name, handle: cat.mentionPatterns[0] };
+    });
+    if (cats.some((cat) => !cat)) return;
+    const project = thread.projectPath && thread.projectPath !== 'default' ? thread.projectPath : '';
+    const q = showcase(S.thread, cats, { project, recommended: project }, receipt.output);
+    receipt = null;
+    return q;
+  };
   const current = function () {
-    const q = S.quickStartShowcase;
     const chat = chatDataSnapshot.chat;
-    return q?.threadId === S.thread &&
-      q.threadId === chat.threadId &&
-      !q.launched &&
-      !q.dismissed &&
-      !chat.loading &&
-      !chat.messages.length
-      ? q
-      : null;
+    if (chat.threadId !== S.thread || chat.loading || chat.messages.length) return null;
+    if (receipt && !S.quickStartShowcase) S.quickStartShowcase = resume(chat);
+    const q = S.quickStartShowcase;
+    return q && q.threadId === S.thread && !q.launched && !q.dismissed ? q : null;
   };
   const setPreset = function (q, id) {
     q.selectedPresetId = id;
     q.promptText = tc(prefix + 'preset.' + id + '.prompt');
+  };
+  const showcase = function (threadId, cats, workspace, output) {
+    const q = {
+      threadId,
+      cats,
+      relay: cats.slice(0, 2),
+      workspace,
+      boundProject: workspace?.project || '',
+      output,
+      launched: false,
+      busy: false,
+      error: '',
+    };
+    setPreset(q, quickStartPresets[0]);
+    return q;
   };
   const createThread = async function (cats, projectPath, idempotencyKey) {
     const thread = await chatAction('qsCreateThread', {
@@ -206,6 +258,7 @@ function bindQuickStartShowcase() {
     q.threadId = threadId;
     q.boundProject = path;
     q.submission = '';
+    remember(q);
     return true;
   };
 
@@ -244,19 +297,13 @@ function bindQuickStartShowcase() {
       toast(tc(prefix + 'error.thread'));
       return false;
     }
-    const q = {
+    S.quickStartShowcase = showcase(
       threadId,
-      cats: d.cats,
-      relay: d.cats.slice(0, 2),
+      d.cats,
       workspace,
-      boundProject,
-      output: 'clowder-first-show-' + enterKey.slice(0, 8) + '.html',
-      launched: false,
-      busy: false,
-      error: '',
-    };
-    setPreset(q, quickStartPresets[0]);
-    S.quickStartShowcase = q;
+      'clowder-first-show-' + enterKey.slice(0, 8) + '.html',
+    );
+    remember(S.quickStartShowcase);
     enterKey = undefined;
     render(true);
     return true;
@@ -279,6 +326,7 @@ function bindQuickStartShowcase() {
     const q = current();
     if (!q || q.busy) return;
     q.dismissed = true;
+    remember(null);
     render(true);
     focusField('chat-input');
   };
@@ -351,6 +399,7 @@ function bindQuickStartShowcase() {
       }
       q.project = workspace.project;
       q.launched = true;
+      remember(null);
       q.previewUntil = Date.now() + 4 * 60_000;
       void syncQuickStartPreview();
       return true;

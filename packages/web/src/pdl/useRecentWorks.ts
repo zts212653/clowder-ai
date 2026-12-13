@@ -41,10 +41,12 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
   useWorksSourceRefresh(undefined, Boolean(needed), sourceChanged);
   const [result, setResult] = useState<{ session: ApiSessionIdentity; read: RecentWorksRead }>();
   const cached = projectId === undefined ? undefined : recentWorksCache.get(session)?.get(projectId);
+  const loading = useMemo<RecentWorksRead>(
+    () => ({ projectId: projectId ?? null, load: 'loading', artifacts: [] }),
+    [projectId],
+  );
   const read =
-    result?.session === session && result.read.projectId === projectId
-      ? result.read
-      : (cached?.read ?? { projectId: projectId ?? null, load: 'loading', artifacts: [] });
+    result?.session === session && result.read.projectId === projectId ? result.read : (cached?.read ?? loading);
   useEffect(() => {
     const scope = needed ? projectId : undefined;
     if (autoReads.current.projectId !== scope) autoReads.current = { projectId: scope, count: 0 };

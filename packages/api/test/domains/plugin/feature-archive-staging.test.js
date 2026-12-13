@@ -97,6 +97,10 @@ test('eight Agents and seven staged features verify both digests before building
       [join(fixture.root, 'scripts/stage-bundled-agent-archives.mjs'), incoming, '--features'],
       { windowsHide: true, encoding: 'utf8' },
     );
+  await writeFile(receiptPath, JSON.stringify({ packages: [...receipts, featureFixture(7).receipt] }));
+  const excess = stage();
+  assert.notEqual(excess.status, 0);
+  assert.match(excess.stderr, /invalid feature archive count/);
   for (const [key, digest, message] of [
     ['sha256', '0'.repeat(64), /producer SHA-256/],
     ['sri', `sha512-${Buffer.alloc(64).toString('base64')}`, /producer SRI/],

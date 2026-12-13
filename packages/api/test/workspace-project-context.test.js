@@ -125,6 +125,31 @@ describe('project-aware workspace worktrees', () => {
     assert.ok(readme, 'should find README.md in foreign repo tree');
   });
 
+  it('omits denied paths from nested and lazy listings and distinguishes denied from missing', async () => {
+    const folder = join(TEMP_REPO, 'deliveries');
+    await mkdir(join(folder, 'secrets'), { recursive: true });
+    await writeFile(join(folder, 'secrets', 'note.md'), 'test');
+    await writeFile(join(folder, 'restricted.key'), 'test');
+    await writeFile(join(folder, 'viewer.html'), '<h1>Visible</h1>');
+    const list = await app.inject('/api/workspace/worktrees?' + new URLSearchParams({ repoRoot: TEMP_REPO }));
+    const worktreeId = list.json().worktrees.find((w) => !w.id.startsWith('linked_')).id;
+    const tree = async (path) =>
+      (await app.inject('/api/workspace/tree?' + new URLSearchParams({ worktreeId, path }))).json().tree;
+    const file = (path) => app.inject('/api/workspace/file?' + new URLSearchParams({ worktreeId, path }));
+    const nested = (await tree('')).find((node) => node.name === 'deliveries').children;
+    for (const entries of [nested, await tree('deliveries')]) {
+      assert.deepEqual(
+        entries.map((node) => node.path),
+        ['deliveries/viewer.html'],
+      );
+      assert.equal((await file(entries[0].path)).statusCode, 200);
+    }
+    assert.equal((await file('deliveries/restricted.key')).statusCode, 403);
+    assert.equal((await file('deliveries/secrets/note.md')).statusCode, 403);
+    assert.equal((await file('deliveries/absent.md')).statusCode, 404);
+    assert.equal((await file('deliveries/viewer.html/absent.md')).statusCode, 404);
+  });
+
   it('answers 404 for a tree path that does not exist, so a caller can say it is missing', async () => {
     // F309 Phase U: the Hub file tree turns this answer into "工作区里没有 …" instead of an unknown failure.
     const listRes = await app.inject({

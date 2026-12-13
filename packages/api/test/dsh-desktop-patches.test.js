@@ -10,7 +10,7 @@ import { DSH_DESKTOP_RUNTIME } from '../dist/routes/dsh-desktop-runtime.js';
 import { resolveDshDesktopLaunch } from '../dist/utils/dsh-desktop-launch.js';
 
 // Exercise the shipped inspector; only its native module boundary is a fixture.
-async function fixture(t, warnings = []) {
+async function fixture(t, warnings = [], splitOptions = false) {
   const root = mkdtempSync(join(tmpdir(), 'desktop-patch-boundary-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const nativeScope = join(root, 'modules');
@@ -55,13 +55,30 @@ import {join} from 'node:path';
 export const resolveSpec = config => ({filename: join(config.dshHome, '.credentials.yaml')});
 export const renderFlatLayoutMigration = () => null;
 export const parseCredentialsDocument = () => ({refs: new Map([['FIXTURE_REF','fixture-value']]), records: new Map()});`,
-    'dsh-credentials': 'export const credentialRef = value => value;',
+    'dsh-credentials': 'export const credentialRef = value => value; export class CredentialProvider {}',
+    cordis: splitOptions
+      ? 'export class Context { static root = Symbol.for("fixture.root"); }'
+      : 'export class Context {}',
     'dsh-llm-deepseek-api-key': `
 export const inject = [];
 export const resolveAdapterOptions = config => ({...config, apiKeyEnv: 'FIXTURE_REF'});`,
     'dsh-llm-deepseek': 'export const deepSeekConfigFields = {}, modelListingConfigFields = {};',
     'dsh-llm-pi-ai': 'export const inject = [];',
   };
+  if (splitOptions) {
+    modules['dsh-llm-deepseek-api-key'] = `
+export const inject = ['deepseekAuth'];
+export const Config = config => ({ ...config, apiKeyEnv: { get: () => config.apiKeyEnv ?? 'FIXTURE_REF' } });`;
+    modules['dsh-llm-deepseek'] += `
+export const plainOptions = config => ({ ...config, apiKeyEnv: config.apiKeyEnv.get() });
+export const resolveListingTiming = ({modelsTimeoutMs}) => {
+  if (modelsTimeoutMs <= 0) throw Error('invalid timing');
+};
+export const resolveAdapterOptions = config => {
+  if ('apiKeyEnv' in config || 'modelsTimeoutMs' in config || 'modelsMaxAgeMs' in config) throw Error('unexpected option');
+  return { models: config.models };
+};`;
+  }
   Object.entries(modules).forEach(([name, code]) => {
     const directory = join(nativeScope, name, 'lib');
     mkdirSync(directory, { recursive: true });
@@ -69,9 +86,56 @@ export const resolveAdapterOptions = config => ({...config, apiKeyEnv: 'FIXTURE_
   });
   const bridge = join(root, 'bridge.mjs');
   writeFileSync(bridge, DSH_DESKTOP_RUNTIME);
-  const { inspect } = await import(pathToFileURL(bridge).href);
-  return { inspect: () => inspect({ nativeScope, nativeHome, nativeCwd }), state, statePath };
+  const { inspect, apply } = await import(pathToFileURL(bridge).href);
+  const source = { nativeScope, nativeHome, nativeCwd };
+  return { inspect: () => inspect(source), apply: (ctx) => apply(ctx, source), state, statePath };
 }
+
+test('Desktop publishes the launch environment using the root key of its own Cordis version', async (t) => {
+  for (const split of [false, true]) {
+    const { apply } = await fixture(t, [], split);
+    const services = new Map();
+    const key = split ? Symbol.for('fixture.root') : 'root';
+    const ctx = new Proxy(
+      { [key]: services },
+      {
+        get(target, name) {
+          assert.equal(name, key);
+          return target[name];
+        },
+      },
+    );
+    await apply(ctx);
+    assert.equal(typeof services.get('launchEnvironment').getFrom, 'function');
+  }
+});
+
+test('Desktop does not substitute defaults for explicitly null official settings', async (t) => {
+  const { inspect, state, statePath } = await fixture(t, [], true);
+  const row = state.rows.find((item) => item.id === 'llm-deepseek');
+  for (const config of [null, { apiKeyEnv: null }, { modelsTimeoutMs: null }, { modelsMaxAgeMs: null }]) {
+    row.config = config === null ? null : { models: [{ id: 'fixture-model' }], ...config };
+    writeFileSync(statePath, JSON.stringify(state));
+    await assert.rejects(inspect, { message: 'dsh_config_manual' });
+  }
+});
+
+test('Desktop split adapter options preserve the schema default, explicit reference and model timing checks', async (t) => {
+  const { inspect, state, statePath } = await fixture(t, [], true);
+  const selected = await inspect();
+  assert.equal(selected.provider, 'deepseek-official');
+  assert.equal(selected.model, 'fixture-model');
+  assert.deepEqual(selected.officialInject, ['deepseekAuth', 'credentials']);
+  const config = state.rows.find((row) => row.id === 'llm-deepseek').config;
+  Object.assign(config, { apiKeyEnv: 'OTHER_REF', modelsTimeoutMs: 500, modelsMaxAgeMs: 20 });
+  writeFileSync(statePath, JSON.stringify(state));
+  const changed = await inspect();
+  assert.equal(changed.providers[0].credential, 'missing');
+  assert.equal(changed.provider, undefined);
+  config.modelsTimeoutMs = 0;
+  writeFileSync(statePath, JSON.stringify(state));
+  await assert.rejects(inspect, { message: 'invalid timing' });
+});
 
 [
   'patch: entry "retired-plugin" not found',
