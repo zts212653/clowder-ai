@@ -25,7 +25,7 @@ type MountOptions = {
 let focused: Element | null = null;
 
 function createHarness() {
-  const action = vi.fn(async (..._args: unknown[]): Promise<unknown> => true);
+  const action = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue(true);
   const api = {
     get: vi.fn(async (): Promise<unknown> => ({})),
     post: vi.fn(async (): Promise<unknown> => ({})),
