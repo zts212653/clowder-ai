@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
-import type { CapabilityEntry, MountRules } from '@cat-cafe/shared';
+import { isDeepStrictEqual } from 'node:util';
+import type { CapabilitiesConfig, CapabilityEntry, MountRules } from '@cat-cafe/shared';
 import type { McpConfigIO } from '../../../config/capabilities/capability-mcp-service.js';
 import {
   readCapabilitiesConfig,
@@ -8,7 +9,7 @@ import {
   writeCapabilitiesConfig,
 } from '../../../config/capabilities/capability-orchestrator.js';
 import { isSameCapabilityRoot } from '../../../config/capabilities/invoke-capability-root.js';
-import { readMountRules } from '../../../config/mount/mount-rules-store.js';
+import { resolveMountRulesFromConfigs } from '../../../config/mount/mount-rules-store.js';
 import { addSkill, mountSkillSymlinks, removeSkill, unmountSkillSymlinks } from '../../../skills/skill-manage.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
@@ -51,6 +52,17 @@ interface MaterializedSkills {
 }
 
 const MARKER = '.clowder-resource.json';
+const SHARED_MOUNT = { alias: 'agents', path: '.agents/skills' };
+
+function declaredSkillMountRules(config: CapabilitiesConfig | null, cleanup = false) {
+  const rules = resolveMountRulesFromConfigs(config, config);
+  // Clients without a vendor-specific mount discover workspace skills at this shared path.
+  // Explicit project or owner rules replace the defaults, including a disabled shared mount.
+  if (cleanup || (!config?.mountRules?.length && !config?.defaultMountRules?.length)) {
+    rules.customPaths.push(SHARED_MOUNT);
+  }
+  return rules;
+}
 
 export async function captureDeclaredSkillPolicy(
   pluginId: string,
@@ -145,12 +157,32 @@ export async function activateDeclaredSkills(
   if (host.persistCapabilities === false && !workspace) return;
   const pluginId = admission.packageRecord.pluginId;
   try {
-    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
     await withCapabilityLock(host.projectRoot, async () => {
+      const config = await readCapabilitiesConfig(host.projectRoot);
+      const mountRules = declaredSkillMountRules(config);
       if (host.persistCapabilities !== false) {
         for (const skillName of materialized.names) {
+          const policy = config?.capabilities.find(
+            (cap) => cap.type === 'skill' && cap.pluginId === pluginId && cap.id === skillName,
+          );
+          // Disabled custom targets are absent from the resolved rules. Revoke links to
+          // the previously published source before applying a more restrictive policy.
+          if (
+            policy?.skillsSource &&
+            (!(policy.globalEnabled ?? policy.enabled) ||
+              (policy.mountPaths?.includes(SHARED_MOUNT.alias) &&
+                !mountRules.customPaths.some(({ path }) => path === SHARED_MOUNT.path)))
+          ) {
+            await unmountSkillSymlinks(
+              host.projectRoot,
+              skillName,
+              resolve(host.projectRoot, policy.skillsSource),
+              declaredSkillMountRules(config, true),
+            );
+          }
           const result = await addSkill(host.projectRoot, skillName, materialized.source, {
             mountRules,
+            ...(policy && { enabled: policy.globalEnabled ?? policy.enabled, mountPaths: policy.mountPaths }),
             pluginId,
             capabilityId: skillName,
             skillsSource: relative(host.projectRoot, materialized.source),
@@ -166,14 +198,13 @@ export async function activateDeclaredSkills(
       }
       if (!workspace) return;
       const old = workspace.mounted.get(pluginId);
-      if (old && old.source !== materialized.source) {
+      if (old && (old.source !== materialized.source || !isDeepStrictEqual(old.mountRules, mountRules))) {
         for (const name of old.names) await unmountSkillSymlinks(workspace.root, name, old.source, old.mountRules);
       }
       workspace.mounted.set(pluginId, { ...materialized, mountRules });
-      const config = await readCapabilitiesConfig(host.projectRoot);
       for (const name of materialized.names) {
         const policy = config?.capabilities.find((cap) => cap.type === 'skill' && cap.id === name);
-        if (policy && (policy.pluginId !== pluginId || !policy.enabled)) {
+        if (policy && (policy.pluginId !== pluginId || !(policy.globalEnabled ?? policy.enabled))) {
           await unmountSkillSymlinks(workspace.root, name, materialized.source, mountRules);
           continue;
         }
@@ -217,8 +248,8 @@ export async function removeDeclaredSkills(pluginId: string, host: DeclaredStati
       workspace.mounted.delete(pluginId);
     }
     if (host.persistCapabilities === false) return;
-    const mountRules = await readMountRules(host.projectRoot, host.projectRoot);
     const config = await readCapabilitiesConfig(host.projectRoot);
+    const mountRules = declaredSkillMountRules(config, true);
     const owned =
       config?.capabilities.filter((capability) => capability.type === 'skill' && capability.pluginId === pluginId) ??
       [];
