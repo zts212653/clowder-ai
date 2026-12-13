@@ -135,6 +135,7 @@ function prepareProviderDirectory(options) {
 /** Prepare physical Windows resources and optional links; preserve owner data. */
 function prepareProjectMirrors({
   installRoot,
+  runtimeRoot = installRoot,
   projectDir,
   log = () => {},
   rebuildMirrors = [],
@@ -145,7 +146,7 @@ function prepareProjectMirrors({
   fs.mkdirSync(projectDir, { recursive: true });
   for (const mirror of PROJECT_MIRRORS) {
     if (rebuild.size && !rebuild.has(mirror)) continue;
-    const source = path.join(installRoot, mirror);
+    const source = path.join(mirror === 'packages' ? runtimeRoot : installRoot, mirror);
     const destination = path.join(projectDir, mirror);
     try {
       if (!fs.statSync(source).isDirectory()) throw new Error('Bundled mirror source is not a directory');

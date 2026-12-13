@@ -195,6 +195,39 @@ describe('desktop preload update bridge', () => {
   });
 });
 
+test('only the app frame receives update state, resume and fixed actions without executable arguments', async () => {
+  const origin = 'https://app.invalid';
+  const rendererWindow = { location: { origin }, localStorage: { getItem: () => 'v2' } };
+  rendererWindow.top = rendererWindow;
+  const options = { argv: ['app.exe', `--cat-cafe-app-origin=${origin}`], rendererWindow };
+  const { bridge, ipcRenderer } = loadBridge(options);
+  const calls = [];
+  ipcRenderer.invoke = async (...args) => calls.push(args);
+  const views = [];
+  const off = bridge.onClientUpdateStatus((view) => views.push(view));
+  ipcRenderer.emit('client-update:status', {}, { text: '正在更新', progress: 0.48 });
+  off();
+  ipcRenderer.emit('client-update:status', {}, null);
+  assert.deepEqual(views, [{ text: '正在更新', progress: 0.48 }]);
+  const snapshot = { threadId: 'one' };
+  await bridge.clientUpdateAction('download', { url: 'https://other.invalid/' });
+  await bridge.clientUpdateAction('restart', snapshot);
+  await bridge.consumeRestartResume();
+  await bridge.getLastUpgradeResult();
+  assert.throws(() => bridge.clientUpdateAction('execute'), /Invalid/);
+  assert.deepEqual(calls, [
+    ['client-update:action', 'download', undefined],
+    ['client-update:action', 'restart', snapshot],
+    ['client-update:resume'],
+    ['client-update:result'],
+  ]);
+  rendererWindow.top = {};
+  assert.equal(loadBridge(options).bridge.clientUpdateAction, undefined);
+  rendererWindow.top = rendererWindow;
+  rendererWindow.location.origin = 'https://other.invalid';
+  assert.equal(loadBridge(options).bridge.consumeRestartResume, undefined);
+});
+
 test('answers a native reload probe only through a port in the top-level app window', async () => {
   const origin = 'http://localhost:5342';
   const rendererWindow = { location: { origin }, localStorage: { getItem: () => 'v2' } };

@@ -121,6 +121,7 @@ class UpdateManager {
 
   async _runUpdateCheck(opts) {
     const manual = opts?.manual === true;
+    if (this._d.checkProvider && (await this._d.checkProvider({ manual }))) return;
     const { dbg, platform, arch } = this._d;
     const currentVersion = this._d.app.getVersion();
     const settings = checker.loadSettings(this._settingsPath);

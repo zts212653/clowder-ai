@@ -185,6 +185,39 @@ function bindProject() {
     else return false;
     return (await A.open(args)) !== false;
   });
+  api.on('workspace:restart-state', function () {
+    const panel = navTabs('panel');
+    const tabs = panel.list.map((tab) => tab.k);
+    const selected = navTabCur('panel');
+    return { open: panel.open, tabs, active: tabs.includes(selected) ? selected : null };
+  });
+  api.on('workspace:resume', function ({ workbench, hash }) {
+    // The desktop launch has already mounted the engine. Use the same address
+    // resolver as boot and the same tab registry as a normal workbench switch.
+    const address = hash?.slice(1);
+    if (address && !/^(chat|home|export)(-|$)/.test(address)) go(address, { address: true });
+    if (!workbench) return;
+    const known = workbench.tabs.filter(function (key) {
+      if (key.startsWith('file:[')) {
+        let pair;
+        try {
+          pair = JSON.parse(key.slice(5));
+        } catch {
+          return false;
+        }
+        if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((part) => typeof part === 'string')) return false;
+        const [w, p] = pair;
+        if (!p || /^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(p)) return false;
+        if (projectFileKey({ w, p }) !== key) return false;
+      }
+      return Object.hasOwn(PANEL_VIEWS, key) && panelShown(key);
+    });
+    known.forEach((key) => rtEnsure('panel', key, false));
+    const current = known.includes(workbench.active) ? workbench.active : known[0];
+    if (current) rtShow('panel', current);
+    navTabs('panel').open = workbench.open && !!current;
+    render(true);
+  });
   api.on('workspace:navigate', async function (event) {
     if (event.action !== 'knowledge-feed') return (await A.wsFile({ p: event.path, w: event.worktreeId })) !== false;
     pathSet('cs.m.view', 'library');

@@ -13,6 +13,14 @@ const {
   safeHost,
 } = require('./update-network-diagnostics');
 
+function safeOrigin(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
 const GITHUB_OWNER = 'zts212653';
 const GITHUB_REPO = 'clowder-ai';
 const RELEASES_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=10`;
@@ -106,6 +114,20 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
   const options = typeof timeoutOrOptions === 'number' ? { timeoutMs: timeoutOrOptions } : timeoutOrOptions || {};
   const url =
     asset.browser_download_url || `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${asset.name}`;
+  const authorizeRedirect = typeof options.authorizeRedirect === 'function' ? options.authorizeRedirect : null;
+  const customHeaders =
+    options.headers && typeof options.headers === 'object' && !Array.isArray(options.headers)
+      ? Object.entries(options.headers)
+      : [];
+  const initialOrigin = safeOrigin(url);
+  // Validate the initial URL before any network I/O. Redirect hops are checked
+  // below; every hop must pass the same policy.
+  if (authorizeRedirect) authorizeRedirect(url);
+  // Without an authorization callback a cross-origin hop would carry custom
+  // headers past the trusted origin. Refuse the combination instead.
+  if (customHeaders.length > 0 && !authorizeRedirect) {
+    throw new Error('Custom request headers require redirect authorization');
+  }
   await diagnoseProxy(options.session, url, dbg);
 
   return new Promise((resolve, reject) => {
@@ -164,17 +186,51 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
     };
 
     try {
-      request = net.request(url);
+      // Electron's only controllable redirect mode: the 'redirect' event is
+      // emitted and followRedirect() must run synchronously inside the handler.
+      request = net.request(authorizeRedirect ? { url, redirect: 'manual' } : url);
     } catch (error) {
       settle(reject, error);
       return;
     }
     request.setHeader('User-Agent', `ClowderAI/${appVersion}`);
+    for (const [name, value] of customHeaders) request.setHeader(name, value);
     if (existingSize > 0 && savedEtag) {
       request.setHeader('Range', `bytes=${existingSize}-`);
       request.setHeader('If-Range', savedEtag);
     }
-    attachRedirectDiagnostics(request, dbg);
+    if (authorizeRedirect) {
+      // A guarded download owns the redirect decision: every hop is authorized
+      // before it is followed and custom headers never cross origins.
+      request.on('redirect', (statusCode, method, redirectUrl) => {
+        const safeMethod = String(method || 'GET')
+          .replace(/[^A-Z]/gi, '')
+          .slice(0, 12);
+        dbg(`Redirect ${Number(statusCode) || 0} ${safeMethod || 'GET'} -> ${safeHost(redirectUrl)}`);
+        try {
+          authorizeRedirect(redirectUrl);
+        } catch (error) {
+          dbg(`Redirect blocked -> ${safeHost(redirectUrl)}: ${safeErrorMessage(error)}`);
+          settle(reject, error);
+          return;
+        }
+        if (customHeaders.length > 0 && safeOrigin(redirectUrl) !== initialOrigin) {
+          // removeHeader() is unusable once a request has been sent, so a
+          // cross-origin hop would leak the custom headers. Never follow it.
+          settle(reject, new Error('Cross-origin redirect would expose custom request headers'));
+          return;
+        }
+        // Electron cancels a redirect when a listener exists unless it is
+        // followed synchronously from inside this event.
+        try {
+          request.followRedirect();
+        } catch (error) {
+          settle(reject, error);
+        }
+      });
+    } else {
+      attachRedirectDiagnostics(request, dbg);
+    }
 
     request.on('response', (response) => {
       // Guard: discard late response arriving after timeout/error settled the Promise.
@@ -186,10 +242,23 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
       }
       activeResponse = response;
       phase = 'response';
+      if (response.url && authorizeRedirect) {
+        try {
+          authorizeRedirect(response.url);
+        } catch (error) {
+          settle(reject, error);
+          return;
+        }
+      }
       dbg(`Download response: status=${response.statusCode} host=${safeHost(response.url || url)}`);
       const isResume = response.statusCode === 206;
       if (response.statusCode !== 200 && !isResume) {
         settle(reject, new Error(`HTTP ${response.statusCode}`));
+        return;
+      }
+      const declaredLength = Number(response.headers['content-length']);
+      if (Number.isFinite(declaredLength) && declaredLength > asset.size) {
+        settle(reject, new Error('Response exceeds the expected update size'));
         return;
       }
       if (!isResume && existingSize > 0) {
@@ -197,8 +266,8 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
         existingSize = 0;
       }
       if (isResume) {
-        const cr = response.headers['content-range'];
-        const m = cr?.match(/bytes (\d+)-/);
+        const cr = String(response.headers['content-range'] ?? '');
+        const m = cr.match(/bytes (\d+)-/);
         if (!m || Number(m[1]) !== existingSize) {
           dbg(`Content-Range mismatch (expected start=${existingSize}, got "${cr}") — discarding partial`);
           try {
@@ -212,9 +281,9 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
           return;
         }
       }
-      const serverEtag = response.headers.etag || null;
+      const serverEtag = response.headers.etag?.toString() || null;
       if (isResume && savedEtag && serverEtag && serverEtag !== savedEtag) {
-        dbg(`ETag mismatch on 206 (saved="${savedEtag}", got="${serverEtag}") — discarding partial`);
+        dbg('ETag mismatch on 206 — discarding partial');
         try {
           fs.unlinkSync(destPath);
         } catch {}
@@ -222,7 +291,7 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
           fs.unlinkSync(metaPath);
         } catch {}
         response.destroy();
-        settle(reject, new Error(`ETag mismatch on resume: saved="${savedEtag}", got="${serverEtag}"`));
+        settle(reject, new Error('ETag mismatch on resume'));
         return;
       }
       if (serverEtag) {
@@ -242,6 +311,10 @@ async function downloadAsset(net, asset, destPath, appVersion, setProgressBar, d
         if (settled) return;
         receivedBytes += chunk.length;
         downloaded += chunk.length;
+        if (asset.size > 0 && downloaded > asset.size) {
+          settle(reject, new Error('Response exceeds the expected update size'));
+          return;
+        }
         setProgressBar(asset.size > 0 ? downloaded / asset.size : -1);
         if (!ws.write(chunk)) {
           response.pause();

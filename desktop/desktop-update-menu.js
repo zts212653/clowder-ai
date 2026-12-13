@@ -1,5 +1,7 @@
 // Desktop tray and application-menu wiring for updater entry points.
 const path = require('node:path');
+const { logTrayCreated } = require('./app-lifecycle');
+const { safeErrorMessage } = require('./update-network-diagnostics');
 const { DESKTOP_LOG_RETENTION_DAYS } = require('./desktop-log-writer');
 
 function presentWindow(window) {
@@ -49,6 +51,29 @@ function serializeTrayError(error) {
     message: error?.message || String(error),
     stack: error?.stack,
   };
+}
+
+function installDesktopTray({ lifecycle, electron, ...options }) {
+  const { app, dialog } = electron;
+  lifecycle('tray-create-requested');
+  const trayResult = createNativeDesktopTrayResult({ electron, ...options });
+  if (trayResult.status === 'created') {
+    const tray = trayResult.tray;
+    logTrayCreated({ lifecycle, tray, app, iconPath: trayResult.iconPath });
+    return tray;
+  } else {
+    lifecycle('tray-create-failed', trayResult.error);
+    void dialog
+      .showMessageBox({
+        type: 'warning',
+        buttons: ['OK'],
+        title: 'Clowder AI',
+        message: '系统托盘不可用',
+        detail: '关闭窗口时将保持窗口打开。请查看桌面日志以诊断托盘创建失败原因。',
+      })
+      .catch((error) => lifecycle('tray-failure-notice-failed', { message: safeErrorMessage(error) }));
+  }
+  return null;
 }
 
 function createNativeDesktopTrayResult({ electron, platform = process.platform, ...options }) {
@@ -165,6 +190,7 @@ function installMacApplicationMenu({ app, Menu, onManualUpdate, showAbout }) {
 }
 
 module.exports = {
+  installDesktopTray,
   createDesktopTray,
   createDesktopTrayResult,
   createNativeDesktopTrayResult,

@@ -1183,6 +1183,13 @@ const CAT_CAFE_SUPPLEMENTAL_SPLIT_SERVERS = [
  */
 export function resolveBinaryRoot(explicit?: string): string {
   const runtimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT?.trim();
+  // A desktop trial can move all MCP entrypoints without relocating the shell's
+  // assets or changing the workspace used for persistent configuration.
+  const desktopMcp = process.env.CAT_CAFE_MCP_SERVER_PATH;
+  if (process.env.CAT_CAFE_DESKTOP_STARTUP_ID && runtimeRoot && desktopMcp) {
+    const root = resolve(dirname(desktopMcp), '../../..');
+    if (resolve(root, 'packages/mcp-server/dist/index.js') === desktopMcp) return root;
+  }
   if (runtimeRoot) return runtimeRoot;
   if (explicit) return explicit;
   return process.cwd();

@@ -26,13 +26,14 @@ const { createStartupSplashStatus } = require('./startup-splash-status');
 const { createShutdownController } = require('./shutdown-controller');
 const { DESKTOP_APP_ID } = require('./app-identity');
 const { createDesktopUpdateRuntime } = require('./desktop-update-runtime');
+const { createRuntimeTrial } = require('./runtime-trial');
 const { ensureValidMacInstallLocation } = require('./mac-install-location');
 const { createInterfaceReloadHandler } = require('./interface-reload');
 const { createWindowRecoveryController, installMainWindowLifecycle } = require('./window-recovery');
 const { createLifecycleLogger } = require('./lifecycle-diagnostics');
 const appLifecycle = require('./app-lifecycle');
 const {
-  createNativeDesktopTrayResult,
+  installDesktopTray,
   createManualUpdateHandler,
   installMacApplicationMenu,
   showAboutDialog,
@@ -142,7 +143,7 @@ async function createMainWindow() {
   return startupTimeline.runPhase('renderer-visible', () =>
     showVisibleRenderer({
       window: mainWindow,
-      url: createVersionedRendererUrl(APP_URL, app.getVersion()),
+      url: createVersionedRendererUrl(APP_URL, activeServices.runtimeVersion ?? app.getVersion()),
       startupId: activeServices.webStartupId,
       signal: startupController.signal,
       onVisible: () => {
@@ -270,8 +271,8 @@ app.on('ready', async () => {
   initializeDesktopInstance(session, desktopRuntime, PROJECT_ROOT);
   lifecycle('desktop-instance-initialized', { isolated: Boolean(desktopRuntime.instanceRoot) });
   const showAbout = () => showAboutDialog({ app, dialog, onManualUpdate: checkForUpdatesManually });
-  lifecycle('tray-create-requested');
-  const trayResult = createNativeDesktopTrayResult({
+  tray = installDesktopTray({
+    lifecycle,
     electron,
     getMainWindow: getPresentableMainWindow,
     onManualUpdate: checkForUpdatesManually,
@@ -281,25 +282,20 @@ app.on('ready', async () => {
     onQuit: () => requestQuit('tray'),
     showAbout,
   });
-  if (trayResult.status === 'created') {
-    tray = trayResult.tray;
-    appLifecycle.logTrayCreated({ lifecycle, tray, app, iconPath: trayResult.iconPath });
-  } else {
-    lifecycle('tray-create-failed', trayResult.error);
-    void dialog
-      .showMessageBox({
-        type: 'warning',
-        buttons: ['OK'],
-        title: 'Clowder AI',
-        message: '系统托盘不可用',
-        detail: '关闭窗口时将保持窗口打开。请查看桌面日志以诊断托盘创建失败原因。',
-      })
-      .catch((error) => lifecycle('tray-failure-notice-failed', { message: safeErrorMessage(error) }));
-  }
   installMacApplicationMenu({ app, Menu, onManualUpdate: checkForUpdatesManually, showAbout });
+  const trial = createRuntimeTrial({
+    app,
+    installRoot: PROJECT_ROOT,
+    userDataRoot,
+    getServices: () => services,
+    onUnexpectedExit: serviceOptions.onUnexpectedExit,
+    dbg,
+  });
+  Object.assign(serviceOptions, trial.serviceOptions);
   services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, ...splashStatus.serviceCallbacks });
   ({ updater, updatePrompt } = createDesktopUpdateRuntime({
     app,
+    ...trial.bindings,
     net,
     netSession: session.defaultSession,
     ipcMain,
@@ -312,12 +308,12 @@ app.on('ready', async () => {
     trustedOrigin: APP_ORIGIN,
     quitApp: () => requestQuit('update'),
     stopServices: async () => {
-      const activeServices = services;
+      await trial.stop();
       services = null;
       rendererLinkOrigins = createBaseRendererLinkOrigins();
-      if (activeServices) await activeServices.stopAll();
     },
     startServices: async () => {
+      if (services) return;
       services = new ServiceManager(PROJECT_ROOT, serviceOptions);
       await services.startAll();
       await refreshRendererLinkOrigins();
@@ -334,13 +330,16 @@ app.on('ready', async () => {
     if (isQuitting || startupPhase === 'failed') return;
     dbg('startAll() called');
     reportStartup('starting');
-    await services.startAll();
-    startupTimeline.mark('services-ready');
-    splashStatus.serviceCallbacks.onStartupStage('interface');
-    await startupTimeline.runPhase('preview-origin', () => refreshRendererLinkOrigins());
-    startupController.signal.throwIfAborted();
-    dbg('startAll() done — creating main window');
-    await createMainWindow();
+    const ready = await trial.launch(async () => {
+      await services.startAll();
+      startupTimeline.mark('services-ready');
+      splashStatus.serviceCallbacks.onStartupStage('interface');
+      await startupTimeline.runPhase('preview-origin', () => refreshRendererLinkOrigins());
+      startupController.signal.throwIfAborted();
+      dbg('startAll() done — creating main window');
+      await createMainWindow();
+    });
+    if (!ready) return isQuitting ? undefined : requestQuit('same-instance-restart');
     startupController.signal.throwIfAborted();
     startupPhase = 'ready';
     reportStartup('ready');

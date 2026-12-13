@@ -1331,8 +1331,8 @@ describe('main process update-schedule lifecycle', () => {
     assert.match(navigationSource, /isAllowedRendererLink/);
     assert.match(
       source,
-      /showVisibleRenderer\(\{\s*window: mainWindow,\s*url: createVersionedRendererUrl\(APP_URL,\s*app\.getVersion\(\)\),/,
-      "desktop startup must bypass another package version's service-worker document cache",
+      /showVisibleRenderer\(\{\s*window: mainWindow,\s*url: createVersionedRendererUrl\(APP_URL,\s*activeServices\.runtimeVersion \?\? app\.getVersion\(\)\),/,
+      "desktop startup must bypass a previous runtime's service-worker document cache",
     );
     assert.match(
       mainSource,

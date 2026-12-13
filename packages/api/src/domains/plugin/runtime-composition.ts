@@ -108,6 +108,7 @@ import {
   type MemoryPluginHost,
 } from './host-surface/memory/memory-plugin-host.js';
 import { createMemorySourceHost } from './host-surface/memory/memory-source-host.js';
+import { listenForClientUpdates } from './host-surface/neutral/client-updates.js';
 import type { PluginIsolatedTextServices } from './host-surface/neutral/isolated-text.js';
 import {
   createPluginDocumentEncoder,
@@ -993,6 +994,7 @@ export function createDormantPluginRuntimeComposition(
     ...(options.onPluginStartFailure === undefined ? {} : { onStartFailure: options.onPluginStartFailure }),
   });
 
+  const detachUpdates = listenForClientUpdates(inventoryStore, configuration, moduleRuntime);
   return {
     projectRoot: resolve(options.projectRoot),
     paths,
@@ -1052,6 +1054,7 @@ export function createDormantPluginRuntimeComposition(
       };
     },
     async shutdown(reason = 'host_shutdown') {
+      detachUpdates?.();
       lifecycle.cancelRestartRecovery();
       try {
         await supervisor.stopAll(reason);

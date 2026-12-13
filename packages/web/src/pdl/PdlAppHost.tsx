@@ -119,6 +119,7 @@ import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall
 import { getUserId } from '@/utils/userId';
 import { type ChatData, composerTrigger, isQueueRetryWaiting } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
+import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
 import { prepareInterfaceReload } from './interface-reload-guard';
@@ -199,6 +200,8 @@ import {
 import { renameThreadTitleOptimistic } from './thread-rename';
 import type { ChatPort, ChatUiState, SidebarSnapshot } from './types';
 import { useConsoleCommandBindings } from './useConsoleCommandBindings';
+import { useDesktopRestartResume } from './useDesktopRestartResume';
+import { useDesktopRestartStatus } from './useDesktopRestartStatus';
 import { useBrakeBindings } from './useOpsBindings';
 import { useReplyBindings } from './useReplyBindings';
 import { type ComposerDraft, type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
@@ -369,6 +372,9 @@ export function PdlAppHost() {
   }, []);
   const [needed, setNeeded] = useState<ReadonlySet<string>>(new Set());
   const [startup, setStartup] = useState<'loading' | 'ready' | 'failed'>('loading');
+  // A trial must render before Desktop will release the one-shot snapshot.
+  const restart = useDesktopRestartResume({ engineReady: startup === 'ready', threadId });
+  const restartStatus = useDesktopRestartStatus(inBrowser && startup === 'ready');
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
       <div id="app" hidden={startup === 'failed'} />
@@ -384,6 +390,7 @@ export function PdlAppHost() {
           exportMids={exportAddress?.mids}
         />
       )}
+      <DesktopUpdateStatus status={restartStatus.status} notice={restart.notice} onAction={restartStatus.action} />
     </ThreadChatRuntimeProvider>
   );
 }

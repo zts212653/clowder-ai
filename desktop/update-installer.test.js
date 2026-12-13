@@ -94,6 +94,19 @@ describe('downloadAsset', () => {
     assert.equal(readFileSync(dest, 'utf-8'), partial + rest);
   });
 
+  test('resumes when Electron supplies response headers as arrays', async () => {
+    const dest = path.join(tempDir, 'Setup.exe');
+    writeFileSync(dest, 'part');
+    writeFileSync(dest + '.meta', JSON.stringify({ etag: '"tag"' }));
+    const net = mockNet({
+      statusCode: 206,
+      headers: { 'content-range': ['bytes 4-7/8'], etag: ['"tag"'] },
+      body: 'rest',
+    });
+    await downloadAsset(net, { name: 'Setup.exe', size: 8 }, dest, '1.0.0', noop, noop);
+    assert.equal(readFileSync(dest, 'utf8'), 'partrest');
+  });
+
   test('206 with mismatched Content-Range rejects and cleans up', async () => {
     const dest = path.join(tempDir, 'app.dmg');
     const partial = 'PARTIAL_16_BYTES';

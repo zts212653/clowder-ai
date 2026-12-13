@@ -54,6 +54,19 @@ contextBridge.exposeInMainWorld('desktopBridge', {
   ...(hasStartupThemeBridge ? { rememberStartupTheme } : {}),
   ...(isAppWindow
     ? {
+        consumeRestartResume: () => ipcRenderer.invoke('client-update:resume'),
+        getLastUpgradeResult: () => ipcRenderer.invoke('client-update:result'),
+        onClientUpdateStatus: (callback) => {
+          const listener = (_event, status) => callback(status);
+          ipcRenderer.on('client-update:status', listener);
+          return () => ipcRenderer.removeListener('client-update:status', listener);
+        },
+        clientUpdateAction: (action, snapshot) => {
+          if (!['ready', 'download', 'restart', 'retry', 'open-folder'].includes(action)) {
+            throw new TypeError('Invalid client update action');
+          }
+          return ipcRenderer.invoke('client-update:action', action, action === 'restart' ? snapshot : undefined);
+        },
         onPrepareInterfaceReload: (prepare) => {
           const listener = async (event) => {
             const [port] = event.ports;

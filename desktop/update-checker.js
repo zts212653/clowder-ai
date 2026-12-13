@@ -20,7 +20,8 @@ const path = require('node:path');
 
 // ── Semver parsing & comparison ────────────────────────────────────────
 
-const VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*))?$/;
+const VERSION_RE =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 
 /**
  * Parse a version string (with or without 'v' prefix) into components.
@@ -30,14 +31,16 @@ const VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*))
  * @returns {{ major: number, minor: number, patch: number, prerelease: string[] | null } | null}
  */
 function parseVersion(tag) {
-  if (typeof tag !== 'string') return null;
+  if (typeof tag !== 'string' || tag.length > 257) return null;
   const m = tag.match(VERSION_RE);
-  if (!m) return null;
+  if (!m || !m.slice(1, 4).every((part) => Number.isSafeInteger(Number(part)))) return null;
+  const prerelease = m[4]?.split('.') ?? null;
+  if (prerelease?.some((part) => /^0\d+$/.test(part))) return null;
   return {
     major: Number(m[1]),
     minor: Number(m[2]),
     patch: Number(m[3]),
-    prerelease: m[4] ? m[4].split('.') : null,
+    prerelease,
   };
 }
 
@@ -67,7 +70,7 @@ function comparePrerelease(a, b) {
     const aNum = /^\d+$/.test(ai);
     const bNum = /^\d+$/.test(bi);
     // Both numeric → integer comparison
-    if (aNum && bNum) return Number(ai) - Number(bi);
+    if (aNum && bNum) return ai.length - bi.length || (ai < bi ? -1 : 1);
     // Numeric < string
     if (aNum) return -1;
     if (bNum) return 1;

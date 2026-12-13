@@ -65,6 +65,9 @@ describe('parseVersion', () => {
   });
 
   test('returns null for invalid input', () => {
+    assert.equal(parseVersion('01.2.3'), null);
+    assert.equal(parseVersion('1.2.3-rc.01'), null);
+    assert.equal(parseVersion('9007199254740992.2.3'), null);
     assert.equal(parseVersion('invalid'), null);
     assert.equal(parseVersion(''), null);
     assert.equal(parseVersion('v1.2'), null);
@@ -98,6 +101,11 @@ describe('compareSemver', () => {
     assert.ok(compareSemver('v0.12.0', '0.11.1') > 0);
     assert.ok(compareSemver('0.12.0', 'v0.11.1') > 0);
     assert.equal(compareSemver('v0.11.1', 'v0.11.1'), 0);
+  });
+
+  test('orders hyphenated pre-releases, ignores build metadata and compares long numeric identifiers exactly', () => {
+    assert.equal(compareSemver('v1.2.3-rc-test.2+build.4', '1.2.3-rc-test.2+build.5'), 0);
+    assert.ok(compareSemver('1.2.3-9007199254740993', '1.2.3-9007199254740992') > 0);
   });
 
   test('throws on invalid version', () => {

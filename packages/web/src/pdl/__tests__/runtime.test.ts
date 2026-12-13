@@ -1215,7 +1215,7 @@ describe('unmodified runtime and project chat bindings', () => {
         w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
       );
       const updated = () =>
-        Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')).find(
+        Array.from<Element>(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')).find(
           (label) => label.textContent === w.eval("tc('memory.updatedAt')"),
         )?.previousElementSibling?.textContent;
       expect(updated()).toBe('—');
@@ -3081,7 +3081,7 @@ describe('unmodified runtime and project chat bindings', () => {
         connectedDuringCopy = connected;
       });
       const interfered = vi.fn();
-      w.document.addEventListener('copy', (event) => {
+      w.document.addEventListener('copy', (event: ClipboardEvent) => {
         interfered();
         event.clipboardData?.setData('text/plain', 'interfered');
       });
@@ -12170,6 +12170,30 @@ describe('Agent Access detection readiness', () => {
 });
 
 describe('W2 handler coverage', () => {
+  it(
+    'round-trips open and collapsed workbench tabs through the actual restart events',
+    { timeout: 60_000 },
+    async () => {
+      const { dom, w } = await boot();
+      try {
+        w.eval("navTabs('panel').list=[{k:'files'},{k:'team'}];rtShow('panel','team');render(true)");
+        const workbench = w.clowderChat.emit('workspace:restart-state');
+        expect(workbench).toEqual({ open: true, tabs: ['files', 'team'], active: 'team' });
+        w.eval("navTabs('panel').list=[];navTabs('panel').open=false;render(true)");
+        w.clowderChat.emit('workspace:resume', { workbench });
+        await w.__settled();
+        expect(w.clowderChat.emit('workspace:restart-state')).toEqual(workbench);
+        expect(w.document.querySelector('.ws-chip[aria-selected="true"]')?.dataset.okey).toBe('team');
+        const tabs = [...workbench.tabs, 'missing', 'file:["workspace","../outside.txt"]'];
+        w.clowderChat.emit('workspace:resume', { workbench: { ...workbench, open: false, tabs } });
+        await w.__settled();
+        expect(w.clowderChat.emit('workspace:restart-state')).toEqual({ ...workbench, open: false });
+      } finally {
+        dom.window.close();
+      }
+    },
+  );
+
   it('registers wsMore with the prototype tab conditions and runs the existing focus, split and close actions', async () => {
     const { dom, w, buildModels, errors } = await boot();
     try {

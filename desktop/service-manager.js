@@ -16,6 +16,7 @@ const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
 const { waitForProjectMirrors } = require('./project-mirror-readiness');
 const { createPluginNetworkBridge } = require('./plugin-network-bridge');
+const { requestClientUpdate } = require('./client-update-channel');
 const { createStartupTimeline } = require('./startup-timing');
 const {
   assertStartupProcess,
@@ -166,9 +167,13 @@ class ServiceManager {
       recoveredPorts = false,
       allowMemoryFallback = false,
       pluginNetworkFetch,
+      runtimeRoot = projectRoot,
+      runtimeVersion,
     },
   ) {
     this.root = projectRoot;
+    this.runtimeRoot = runtimeRoot;
+    this.runtimeVersion = runtimeVersion;
     this.frontendPort = frontendPort;
     this.apiPort = apiPort;
     this.redisPort = redisPort;
@@ -283,7 +288,7 @@ class ServiceManager {
     }
     log(`Node.js found: ${nodeExe}`);
 
-    const apiEntry = path.join(this.root, 'packages', 'api', 'dist', 'index.js');
+    const apiEntry = path.join(this.runtimeRoot, 'packages', 'api', 'dist', 'index.js');
     if (!fs.existsSync(apiEntry)) {
       throw new Error(`API entry missing: ${apiEntry}. The installer may be corrupted.`);
     }
@@ -291,7 +296,7 @@ class ServiceManager {
 
     // pnpm deploy --node-linker=hoisted puts deps under packages/{api,web}/node_modules.
     // There is intentionally no root-level node_modules in the installed layout.
-    const apiNmDir = path.join(this.root, 'packages', 'api', 'node_modules');
+    const apiNmDir = path.join(this.runtimeRoot, 'packages', 'api', 'node_modules');
     if (!fs.existsSync(apiNmDir)) {
       throw new Error(`API node_modules missing at ${apiNmDir}. The installer may be corrupted.`);
     }
@@ -362,6 +367,19 @@ class ServiceManager {
     );
     this.assertStartupProcessesRunning();
     this.onStatus('Ready!');
+  }
+
+  requestClientUpdate(op, input, lease) {
+    const child = this.procs.api;
+    return requestClientUpdate(child, startupIds.get(child), op, input, lease);
+  }
+
+  async probeRuntimeHealth() {
+    const child = this.procs.api;
+    const id = startupIds.get(child);
+    if (!id || !this.running) return false;
+    const status = await probeStartupResponse('127.0.0.1', this.apiPort, '/health', id, true);
+    return status === 'ready' && this.running && child === this.procs.api;
   }
 
   assertStartupProcessesRunning() {
@@ -471,6 +489,7 @@ class ServiceManager {
     const preflightStarted = performance.now();
     prepareProjectMirrors({
       installRoot: this.root,
+      runtimeRoot: this.runtimeRoot,
       projectDir,
       log,
       onDocsPreflight: (details) => this.timeline.mark('docs-resource-preflight', details),
@@ -535,10 +554,10 @@ class ServiceManager {
   }
 
   async _startApi(nodeExe, userDataDir, signal = this.startupAbort?.signal) {
-    const desktopEntry = path.join(this.root, 'packages', 'api', 'dist', 'index.desktop.js');
+    const desktopEntry = path.join(this.runtimeRoot, 'packages', 'api', 'dist', 'index.desktop.js');
     const apiEntry = fs.existsSync(desktopEntry)
       ? desktopEntry
-      : path.join(this.root, 'packages', 'api', 'dist', 'index.js');
+      : path.join(this.runtimeRoot, 'packages', 'api', 'dist', 'index.js');
     // Copy cat-template.json from install root to the writable project dir,
     // and point the API at that copy via CAT_TEMPLATE_PATH. Otherwise the
     // API's cat-config-loader derives projectRoot=dirname(templatePath) from
@@ -587,6 +606,11 @@ class ServiceManager {
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
+      // The shell owns desktop-dist, scripts and templates. Only executable
+      // packages move when a runtime slot becomes active.
+      ...(this.runtimeRoot !== this.root
+        ? { CAT_CAFE_MCP_SERVER_PATH: path.join(this.runtimeRoot, 'packages', 'mcp-server', 'dist', 'index.js') }
+        : {}),
       CAT_CAFE_WORKSPACE_ROOT:
         (!dataRoot && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim()) || path.join(userDataDir, 'project'),
       ...(instanceRoot
@@ -825,7 +849,7 @@ class ServiceManager {
   }
 
   _startNextJs() {
-    const webDir = path.join(this.root, 'packages', 'web');
+    const webDir = path.join(this.runtimeRoot, 'packages', 'web');
     const nodeExe = resolveNode(this.root) || 'node';
     this._startProcess(
       'web',
@@ -937,7 +961,7 @@ class ServiceManager {
     // packages like @cat-cafe/shared are only available in the pnpm-deployed
     // packages/api/node_modules. Set NODE_PATH so subprocess scripts
     // (e.g. compile-system-prompt-l0.mjs) can resolve workspace imports.
-    const apiNodeModules = path.join(this.root, 'packages', 'api', 'node_modules');
+    const apiNodeModules = path.join(this.runtimeRoot, 'packages', 'api', 'node_modules');
     if (fs.existsSync(apiNodeModules)) {
       const existing = env.NODE_PATH || '';
       if (!existing.includes(apiNodeModules)) {

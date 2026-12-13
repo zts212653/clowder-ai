@@ -1,6 +1,7 @@
 // Owns the Electron dependency wiring between UpdateManager and its renderer controller.
 
 const UpdateManager = require('./update-manager');
+const { createClientUpdateController } = require('./client-update-controller');
 const { UpdatePromptController } = require('./update-prompt-controller');
 const { safeErrorMessage } = require('./update-network-diagnostics');
 
@@ -23,8 +24,37 @@ function createDesktopUpdateRuntime({
   quitApp,
   stopServices,
   startServices,
+  slots,
+  request,
+  startupReady,
+  onClientReady,
 }) {
   let updater;
+  const client =
+    request &&
+    createClientUpdateController({
+      app,
+      net,
+      netSession,
+      ipcMain,
+      shell,
+      getMainWindow,
+      dbg,
+      trustedOrigin,
+      userDataRoot,
+      platform,
+      arch,
+      quitApp,
+      stopServices,
+      startServices,
+      slots,
+      request,
+      startupReady,
+      onReady: () => {
+        onClientReady();
+        updater?.startSchedule();
+      },
+    });
   const updatePrompt = new UpdatePromptController({
     ipcMain,
     getMainWindow,
@@ -40,6 +70,7 @@ function createDesktopUpdateRuntime({
 
   updater = new UpdateManager({
     app,
+    checkProvider: client?.check,
     net,
     netSession,
     showUpdatePrompt: (prompt, options) => updatePrompt.show(prompt, options),
@@ -89,6 +120,7 @@ function createDesktopUpdateRuntime({
     arch,
   });
 
+  if (client) app.once('will-quit', client.dispose);
   return { updater, updatePrompt };
 }
 
