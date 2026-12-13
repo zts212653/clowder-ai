@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/feedback",
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.4",
-      "filename": "clowder-ai-feedback-0.1.1-alpha.4.tgz",
-      "sha256": "a8d048d9576adf303f05eea19b66eb59303acfcde65a9772c6028ee273c3f0af",
-      "sri": "sha512-X/QGQPlwwT9txAJRSHLmQByQSEcM4IB6R3Ibw/pvu7RCGwsB1HMlWfeIYY4aGYwBIExuSDkvZsgbtNOChjPBRw==",
-      "contentSri": "sha512-8Jd7yvUtU07OGYF3gkEFiw9uMSyfWSygKsZ+fJUN2IAyq+eQIyJlz1SzIrAn1BRyEhBJzchSJM0XaDRuuPOf5Q==",
-      "size": 105174,
+      "version": "0.1.1-alpha.5",
+      "filename": "clowder-ai-feedback-0.1.1-alpha.5.tgz",
+      "sha256": "e87f562eca403928be399f967d516ff2eda0e54a8bd16e1ce14c6fd27c88bb44",
+      "sri": "sha512-cZ3+4unnTyPoZk/8YFvW9aOomkyuHJ4bvNTqNPRnvYuusIjZgRuW3HwbzRg5EDM7FAjW1tG+432qODgtNgXmuw==",
+      "contentSri": "sha512-w6o3Oms0pQxnhMZfGRXFwTIDcuy+kyCmafmCgXkv4Xa003d5Z4ve8yA81bc/GiKNdL1Q1TC8D3m3ARFhgtRUaA==",
+      "size": 105735,
       "manifest": {
         "pluginId": "official.feedback",
-        "version": "0.1.1-alpha.4",
+        "version": "0.1.1-alpha.5",
         "contractVersion": "0.4.0-candidate.0",
         "name": "问题反馈",
         "description": {
