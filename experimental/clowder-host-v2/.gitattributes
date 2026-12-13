@@ -1,0 +1,4 @@
+* text=auto eol=lf
+src/web/pdl/** -text
+*.woff2 binary
+*.jpg binary

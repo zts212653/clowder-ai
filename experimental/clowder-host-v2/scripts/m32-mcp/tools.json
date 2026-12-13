@@ -1,0 +1,18 @@
+[
+  {
+    "file": "fingerprint-1.mjs",
+    "readOnly": true,
+    "name": "text_fingerprint",
+    "version": "1.0.0",
+    "description": "计算文本内容的 SHA-256 指纹",
+    "sha256": "b58b40af918c29502a0a6ccc1e1d19bf62122995ce7b4704526f7f3dbe936010"
+  },
+  {
+    "file": "fingerprint-2.mjs",
+    "readOnly": true,
+    "name": "text_fingerprint",
+    "version": "1.1.0",
+    "description": "计算带算法标记的 SHA-256 文本指纹",
+    "sha256": "9fc0df9dd257c373e60c74cabd5fff420720b11de2b5ed017f308f44a7270002"
+  }
+]

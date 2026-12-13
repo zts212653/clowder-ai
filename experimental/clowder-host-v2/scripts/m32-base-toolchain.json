@@ -1,0 +1,1 @@
+{"private":true,"dependencies":{"@modelcontextprotocol/sdk":"1.30.0","@types/node":"20.19.43","esbuild":"0.27.2","smol-toml":"1.6.0","typescript":"5.9.3","yaml":"2.9.0","zod":"3.25.76"}}

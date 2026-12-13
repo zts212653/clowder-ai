@@ -1,0 +1,16 @@
+/.tmp/
+/.vendor-plugins-src/
+/node_modules/
+/dist/
+/dist-*/
+/local-data/
+/packages-local/
+/reports/
+/coverage/
+*.tgz
+*.local.*
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.key

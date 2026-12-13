@@ -1,0 +1,48 @@
+#workbench:not([hidden]), dialog.v2-reader[open] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  background: var(--bg-group);
+  color: var(--fg);
+}
+#workbench:not([hidden]) {
+  flex: 0 0 clamp(354px, calc(43.888889vw - 128.77778px), 433px);
+  min-width: 0;
+  border: none;
+  box-shadow: -1px 0 var(--line);
+}
+dialog.v2-reader[open] {
+  margin: auto;
+  width: min(740px, 94vw);
+  height: min(765px, 91vh);
+  max-width: 94vw;
+  max-height: 91vh;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 14px 64px #1113;
+}
+dialog.v2-reader::backdrop { background: rgb(10 15 20 / .36) }
+.reader-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 4px 10px 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.reader-header strong { font-size: 15px; overflow-wrap: anywhere }
+.reader-header button { font-size: 22px; line-height: 1; min-width: 36px; min-height: 36px; padding: 2px; color: inherit }
+#workbench iframe, dialog.v2-reader iframe {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-group);
+  border: none;
+}
+@media (max-width: 870px) {
+  #workbench:not([hidden]) { position: fixed; inset: 0; z-index: 100; }
+}
