@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 const {
@@ -60,7 +60,11 @@ describe('denylist mode (default)', () => {
   });
 
   it('rejects paths under denied system directories', () => {
-    if (process.platform === 'darwin') {
+    if (process.platform === 'win32') {
+      const systemRoot = process.env.SYSTEMROOT ?? 'C:\\Windows';
+      assert.strictEqual(isUnderAllowedRoot(systemRoot), false);
+      assert.strictEqual(isUnderAllowedRoot(join(systemRoot, 'System32', 'drivers')), false);
+    } else if (process.platform === 'darwin') {
       assert.strictEqual(isUnderAllowedRoot('/dev/null'), false);
       assert.strictEqual(isUnderAllowedRoot('/sbin/mount'), false);
       assert.strictEqual(isUnderAllowedRoot('/System/Library'), false);
@@ -420,7 +424,7 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
 
   it('switches to allowlist mode when env var is set', () => {
     delete process.env.PROJECT_ALLOWED_ROOTS_APPEND;
-    process.env.PROJECT_ALLOWED_ROOTS = '/opt/projects:/srv/data';
+    process.env.PROJECT_ALLOWED_ROOTS = [resolve('/opt/projects'), resolve('/srv/data')].join(delimiter);
     assert.strictEqual(isDenylistMode(), false);
     assert.strictEqual(isUnderAllowedRoot('/opt/projects/my-app'), true);
     assert.strictEqual(isUnderAllowedRoot('/srv/data/files'), true);
@@ -428,9 +432,9 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
     assert.strictEqual(isUnderAllowedRoot('/tmp/foo'), false);
   });
 
-  it('handles multiple colon-separated paths', () => {
+  it('handles multiple paths separated by the platform delimiter', () => {
     delete process.env.PROJECT_ALLOWED_ROOTS_APPEND;
-    process.env.PROJECT_ALLOWED_ROOTS = `/opt/a:/opt/b:${homedir()}`;
+    process.env.PROJECT_ALLOWED_ROOTS = [resolve('/opt/a'), resolve('/opt/b'), homedir()].join(delimiter);
     assert.strictEqual(isUnderAllowedRoot('/opt/a/x'), true);
     assert.strictEqual(isUnderAllowedRoot('/opt/b/y'), true);
     assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'z')), true);
