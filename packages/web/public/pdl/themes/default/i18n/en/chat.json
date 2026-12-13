@@ -1107,7 +1107,26 @@
     "source": "View source",
     "change": "Suggest changes",
     "changePrompt": "Please revise and resubmit this memory proposal:",
-    "changeBlocked": "The original conversation draft is not ready. Please try again."
+    "changeBlocked": "The original conversation draft is not ready. Please try again.",
+    "legacyReceipt": "This legacy receipt does not record the write diff; showing the current page instead.",
+    "revision": "v{0}",
+    "noNew": "Already recorded; nothing new added",
+    "beforeCorrection": "Before correction",
+    "op": {
+      "create": "Created matter",
+      "append": "Appended",
+      "appendOne": "Appended 1 update",
+      "appendMany": "Appended {0} updates",
+      "appendJoined": "Linked existing source",
+      "edit": "Updated matter",
+      "editTitle": "Updated title",
+      "editDescription": "Updated overview",
+      "editBoth": "Updated title & overview",
+      "correct": "Corrected entry",
+      "retire_entry": "Retired entry",
+      "retire": "Retired matter",
+      "forget": "Forgot matter"
+    }
   },
   "proposalRecovery": {
     "uncertain": "Approval outcome is unconfirmed",

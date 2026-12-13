@@ -1555,7 +1555,13 @@
     "op": {
       "create": "新建事情页",
       "append": "追加",
+      "appendOne": "追加 1 条进展",
+      "appendMany": "追加 {0} 条进展",
+      "appendJoined": "关联已有来源",
       "edit": "修改说明或标题",
+      "editTitle": "修改标题",
+      "editDescription": "修改说明",
+      "editBoth": "修改标题与说明",
       "correct": "更正条目",
       "retire_entry": "停用条目",
       "retire": "停用事情页",
