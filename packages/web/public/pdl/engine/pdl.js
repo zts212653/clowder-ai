@@ -211,7 +211,7 @@ function pdlReplaceConflict(pk) {
   for (const t of Object.keys(own)) { const by = (PDL_REPLACES[t] || []).find(function (x) { return x.pk !== pk && plugOn(x.pk); }); if (by) return { type: t, by: by.pk }; }
   return null;
 }
-function pdlRegister(frag, pk, plug) {
+function pdlRegister(frag, pk, plug, treeChanged) {
   if (pk) delete PDL_SLOT_REJECTS[pk];
   if (pk) { const rejects = pdlPluginRejects(frag); if (rejects.length) { PDL_SLOT_REJECTS[pk] = rejects; return; } }
   const big = pk && pdlLimitWhy(frag); if (big) { PDL_SLOT_REJECTS[pk] = [{ key: pk, slot: '', reason: big }]; return; }
@@ -264,12 +264,12 @@ function pdlRegister(frag, pk, plug) {
   if (pk) {
     PDL_PLUGIN_FRAGS[pk] = Object.assign({}, frag, { inserts: inserts });
     PDL_PLUGINS.push(pk);
-    if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 定义变了：上一次画的都作废 */
+    if (frag.inserts) (treeChanged || pdlTreeChanged)(); else renderForget();   /* 定义变了：上一次画的都作废 */
   }
 }
 /* 插件装上、更新、卸下时应用重读片段：先撤掉它登记过的（按它登记的片段逐项撤），再按新片段登记。
    图标和文案在插件自己的命名空间里，留着不会被引用，重新登记时覆盖 */
-function pdlUnregister(pk) {
+function pdlUnregister(pk, treeChanged) {
   const frag = PDL_PLUGIN_FRAGS[pk]; if (!frag) return;
   Object.keys(frag.views || {}).forEach(function (id) { if (PDL_VIEWS[id] && PDL_VIEWS[id].plugin === pk) delete PDL_VIEWS[id]; });
   Object.keys(frag.rows || {}).forEach(function (id) { delete PDL_ROWS[id]; });
@@ -280,7 +280,7 @@ function pdlUnregister(pk) {
   [PDL_PLUGIN_REQ, PDL_PLUGIN_FRAGS, PDL_SLOT_REJECTS].forEach(function (m) { delete m[pk]; });
   delete WHEN['plugin.' + pk]; delete PDL_PLUGIN_LOADED[pk];
   PDL_PLUGINS.splice(PDL_PLUGINS.indexOf(pk), 1);
-  if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 从主题文档重算一遍（用户放过的插件节点还是引用，插件回来时回到原处） */
+  if (frag.inserts) (treeChanged || pdlTreeChanged)(); else renderForget();   /* 从主题文档重算一遍（用户放过的插件节点还是引用，插件回来时回到原处） */
 }
 /* ═════════════ 插入点═════════════
    插件把自己的节点插进这棵树（容器树、内容容器、视图、消息模板、行模板；按树算，和屏幕上画没画出来无关）。
@@ -296,11 +296,14 @@ const PDL_INS_LISTS = ['kids', 'blocks', 'items', 'rows', 'ctls', 'body', 'side'
 function pdlTreeIndex(branch) {
   const all = [], roots = new Set();
   const walk = function (x, up, path) {
-    Object.keys(x).forEach(function (k) {
-      const v = x[k], one = function (y, list) { if (path.has(y)) return; const e = { node: y, list: list, up: up }; all.push(e); path.add(y); walk(y, e, path); path.delete(y); };
-      if (Array.isArray(v)) v.forEach(function (y) { if (y && typeof y === 'object' && !Array.isArray(y)) one(y, v); });
+    const one = function (y, list) { if (path.has(y)) return; const e = { node: y, list: list, up: up }; all.push(e); path.add(y); walk(y, e, path); path.delete(y); };
+    for (const k of Object.keys(x)) {
+      const v = x[k];
+      if (Array.isArray(v)) {
+        for (const y of v) if (y && typeof y === 'object' && !Array.isArray(y)) one(y, v);
+      }
       else if (v && typeof v === 'object' && !path.has(v)) { if (v.type) one(v, null); else { path.add(v); walk(v, up, path); path.delete(v); } }
-    });
+    }
   };
   const root = function (n, rid) { if (!n || typeof n !== 'object' || roots.has(n)) return; roots.add(n); const e = { node: n, list: null, up: null, rid: rid }; all.push(e); walk(n, e, new Set([n])); };
   if (branch) { root(branch, null); return all; }
@@ -345,7 +348,11 @@ function pdlInsertOne(all, ins, node) {
   return done.size;
 }
 function pdlInsertsApply() {
-  pdlTreeIndex().forEach(function (e) { const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1; if (i >= 0) e.list.splice(i, 1); });
+  let tree = pdlTreeIndex();
+  tree.forEach(function (e) {
+    const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1;
+    if (i >= 0) { e.list.splice(i, 1); tree = null; }
+  });
   Object.keys(PDL_INSERT_SKIPS).forEach(function (pk) { delete PDL_INSERT_SKIPS[pk]; });
   const all = PDL_PLUGINS.slice().sort().reduce(function (a, pk) {
     return a.concat((PDL_PLUGIN_FRAGS[pk].inserts || []).map(function (x) { return { pk: pk, ins: x }; }));
@@ -358,7 +365,6 @@ function pdlInsertsApply() {
       (spec.with || []).forEach(function (c) { [].concat(c.anchors || []).forEach(function (name) { anchors.add(name); }); });
     });
   });
-  let tree;
   all.forEach(function (x) {
     const pk = x.pk, ins = x.ins, ref = 'plugin:' + pk + '/' + ins.id;
     const node = Object.assign({}, ins.node, { ins: ref, key: ref, id: ref, plugin: pk });

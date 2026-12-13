@@ -475,10 +475,13 @@ function bindPluginSpaces() {
   }
   function register() {
     let changed = false;
+    // Resolve anchors against the complete set of changes in this inventory pass.
+    let layoutChanged = false;
+    const invalidateLayout = () => { layoutChanged = true; };
     Object.keys(registered).forEach(function (id) {
       if (plugOn(id) && registered[id].fragment === JSON.stringify(fragments[id])) return;
       registered[id].releaseFrames();
-      pdlUnregister(id);
+      pdlUnregister(id, invalidateLayout);
       delete registered[id];
       changed = true;
     });
@@ -488,11 +491,12 @@ function bindPluginSpaces() {
       });
       if (registered[id] || !plugin || !plugOn(id)) return;
       const fragment = JSON.stringify(fragments[id]);
-      pdlRegister(JSON.parse(fragment), id, plugin); // registration tags what it reads: keep the read fragment as read
+      pdlRegister(JSON.parse(fragment), id, plugin, invalidateLayout); // registration tags what it reads: keep the read fragment as read
       registered[id] = { fragment, releaseFrames: frames(id) };
       changed = true;
     });
     if (changed) {
+      if (layoutChanged) pdlTreeChanged();
       navStale();
       const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
       const rank = (id) => order.get(id) ?? -1;

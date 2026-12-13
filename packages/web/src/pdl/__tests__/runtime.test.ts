@@ -6157,6 +6157,44 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('rebuilds the layout once for a batch of plugin removals and retains live anchors', async () => {
+    const entries = ['first', 'second', 'third'].map((id) => ({
+      pluginId: 'dev.' + id,
+      displayName: id,
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'local-archive' },
+    }));
+    let installed = entries;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins') return { plugins: installed };
+        const match = /^\/api\/plugin-manager\/pdl\/dev\.(\w+)\/index$/.exec(path);
+        if (!match) return original(path, params);
+        const node = { title: match[1], icon: 'code', open: { node: 'fixture.panel' } };
+        return { fragment: { id: match[1], inserts: [{ id: 'tool', anchor: 'panel.tools', at: 'inside', node }] } };
+      };
+    });
+    const present = () => entries.map(({ pluginId }) => w.eval(`!!pdlEntry("plugin:${pluginId}/tool")`));
+    try {
+      expect(present()).toEqual([true, true, true]);
+      const syncs = vi.spyOn(w.eval('globalThis'), 'pdlTreeChanged');
+      installed = entries.slice(1, 2);
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([false, true, false]);
+      expect(syncs).toHaveBeenCalledTimes(1);
+      installed = entries;
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([true, true, true]);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('inserts a plugin node next to a public leaf of the theme and lists an insert that found no anchor', async () => {
     const plugin = {
       pluginId: 'dev.pdl-insert',
