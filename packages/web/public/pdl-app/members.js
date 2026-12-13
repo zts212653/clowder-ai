@@ -2282,14 +2282,22 @@ function bindMembers() {
     return 'needsConfig';
   }
 
-  // Same client + carrier + account returns the same catalog; a short conversation-level cache keeps
-  // switching back and forth instant. A manual re-detect clears it so an explicit refresh still re-reads.
+  // The model catalog includes selectable carriers. A new probe can narrow them under the same client id.
   const nativeModelCache = new Map();
   const NATIVE_MODEL_CACHE_TTL = 60_000;
   function nativeModelCacheKey(runtime, form, changes) {
     const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
     const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
-    return [runtime?.id || '', carrier || '', account || '', form.defaultModel || ''].join('\u0001');
+    const carriers = runtime.capabilities?.carriers ?? runtime.supportedCarriers ?? runtime.memberCarriers;
+    return JSON.stringify([
+      runtime.id,
+      carrier,
+      account,
+      form.defaultModel,
+      carriers,
+      runtime.carrierRefs,
+      runtime.selectable,
+    ]);
   }
   async function nativeRuntimePreferences(row, runtime, changes = {}, force = false) {
     // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
@@ -2363,7 +2371,9 @@ function bindMembers() {
           setup.detectedRuntimes =
             starting && previous?.detectedRuntimes?.length
               ? answered.concat(
-                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                  previous.detectedRuntimes
+                    .filter((runtime) => !answered.some((next) => next.id === runtime.id))
+                    .map((runtime) => ({ ...runtime, selectable: false })),
                 )
               : answered;
           setup.readiness = result.readiness;
@@ -2382,7 +2392,7 @@ function bindMembers() {
             // A failed re-detect must not throw away cats that were already created (their receipts
             // are what "continue creating" resumes from); only an empty workspace truly resets.
             const hasSaved = (previous?.rows || []).some((row) => row.created);
-            if (!hasSelectableRuntime && !hasSaved) setup.rows = [];
+            if (!hasSelectableRuntime && !hasSaved && !starting) setup.rows = [];
             return chatDataRender();
           }
           const refreshed = result.roleSlots.map(function (slot) {
@@ -2476,7 +2486,10 @@ function bindMembers() {
           if (!firstReady) setup.rows = rows;
         })
         .catch(function (error) {
-          if (S.nativeSetup === setup) setup.submitError = error.message;
+          if (S.nativeSetup !== setup) return;
+          setup.detectedRuntimes = [];
+          setup.readiness = { state: 'failed', action: 'retry' };
+          setup.submitError = error.message;
         })
         .finally(function () {
           if (S.nativeSetup !== setup) return;
@@ -2611,14 +2624,15 @@ function bindMembers() {
       const p = row.slot;
       const form = p.form;
       const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
-      const caps = switching ? undefined : row.capabilities;
+      // Keep pending edits and created receipts during a retry, without offering a stale catalog.
+      const unconfirmed = !row.created && !readyRuntimes.length;
+      const caps = switching || unconfirmed ? undefined : row.capabilities;
       const modelInput = switching ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
-      const selectable = p.selectable && !existingId && !p.identityConflict;
-      // A row is locked only while its own POST is in flight, or after that POST returned 200.
-      // A failed request (any 4xx/5xx) leaves no snapshot lock: the row is editable and retryable.
+      const selectable = !unconfirmed && p.selectable && !existingId && !p.identityConflict;
+      // A failed creation request leaves no snapshot lock. A failed probe needs a live catalog before retry.
       const creating = !!row.creating;
-      const locked = !!(g.detecting || row.loading || creating || existingId);
+      const locked = !!(g.detecting || row.loading || creating || existingId || unconfirmed);
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [

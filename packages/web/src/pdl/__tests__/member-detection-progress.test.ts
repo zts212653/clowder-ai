@@ -50,6 +50,7 @@ function firstRun() {
     api: { on() {} },
     memberFields: {},
     setTimeout: vi.fn(() => 1),
+    clearTimeout: vi.fn(),
   });
   runInContext(`${readFileSync('public/pdl-app/members.js', 'utf8')}\nbindMembers();`, ctx);
   return { A: ctx.A, S: ctx.S, view: ctx.VM.nativeSetup, detection, action, models, paint };
@@ -150,6 +151,64 @@ it('ignores a discarded scan that resolves after the replacement, including its 
   await A.nativeDetect({ refresh: false });
   expect(models).toHaveBeenCalledTimes(4);
   expect(view().items[0].modelInput).toBe('current');
+});
+
+const dualCatalog = {
+  defaultModel: 'current',
+  defaultModelLabel: 'current',
+  carrierOptions: ['cli', 'app_server'].map((value) => ({ value, label: value })),
+};
+
+it.each([
+  'capabilities',
+  'supportedCarriers',
+  'memberCarriers',
+])('refreshes only the changed catalog when %s narrows on reopen', async (field) => {
+  const { A, S, detection, view, models } = firstRun();
+  const setCarriers = (carriers: string[]) =>
+    Object.assign(detection.detectedRuntimes[0], { [field]: field === 'capabilities' ? { carriers } : carriers });
+  setCarriers(['cli', 'app_server']);
+  models.mockResolvedValueOnce(dualCatalog);
+  await A.nativeDetect({ refresh: false });
+  expect(view().items[0].carrierOptions).toHaveLength(2);
+  A.nativeSetupSkip();
+  S.popOn.nativeSetup = true;
+  setCarriers(['cli']);
+  await A.nativeDetect({ refresh: false });
+  expect(view().items[0]).toMatchObject({ carrierOptions: null, currentCarrier: 'cli' });
+  expect(models).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  'failed',
+  'starting',
+  'disconnected',
+])('retains saved receipts and locks pending carriers until recovery after a %s scan', async (state) => {
+  const { A, S, view, action, models } = firstRun();
+  models.mockResolvedValueOnce(dualCatalog);
+  await A.nativeDetect({ refresh: false });
+  S.nativeSetup.rows[1].created = { id: 'saved', mentionPatterns: ['@saved'] };
+  if (state === 'disconnected') action.mockRejectedValueOnce(new Error(state));
+  else action.mockResolvedValueOnce({ readiness: { state }, detectedRuntimes: [], roleSlots: [] });
+  await A.nativeDetect({ refresh: true });
+  expect(view()).toMatchObject({
+    createDisabled: true,
+    readiness: { state: state === 'disconnected' ? 'failed' : state },
+    noClients: false,
+    items: [
+      { selected: true, selectable: false, carrierOptions: null, carrierDisabled: true },
+      { existingId: 'saved' },
+    ],
+  });
+  action.mockClear();
+  await A.nativeCreate();
+  expect(action).not.toHaveBeenCalled();
+  await A.nativeDetect({ refresh: true });
+  expect(view()).toMatchObject({
+    createDisabled: false,
+    items: [{ selected: true, currentCarrier: 'cli', carrierDisabled: false }, { existingId: 'saved' }],
+  });
+  expect(action.mock.calls.map(([name]) => name)).toEqual(['nativeDetect', 'qsRuntimeModels']);
 });
 
 it.each([
