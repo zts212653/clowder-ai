@@ -309,7 +309,11 @@ function bindInbox() {
     S.inboxOpen = false;
   });
   A.inboxToggle = function (d, el) {
-    S.inboxOpen = !S.inboxOpen;
+    // A pending decision belongs to the main list even when the last Inbox visit ended on history.
+    if (d?.view === 'main') {
+      CS.ib.view = 'main';
+      S.inboxOpen = true;
+    } else S.inboxOpen = !S.inboxOpen;
     if (S.inboxOpen) {
       popAnchor('inbox', el);
       if (started && heldNeeded.has('inbox')) settleHold(load());

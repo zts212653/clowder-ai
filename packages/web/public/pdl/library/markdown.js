@@ -78,8 +78,8 @@ function mdLinkDestination(s, start) {
 function mdHrefTarget(url) {
   const target = mdLinkTarget(mdUnesc(url));
   if (target?.k !== 'file') return target;
-  // Only Markdown hrefs are URL-encoded. Other locators are already native paths.
-  try { target.v = decodeURIComponent(target.v); } catch { /* Keep a literal percent sign. */ }
+  // Decode the path once. Query values belong to the URL parser (notably +, %2B and %26).
+  try { target.v = target.v.replace(/^[^?]+/, decodeURIComponent); } catch { /* Keep a literal percent sign. */ }
   if (/^\/?[a-z]:[/\\]/i.test(target.v)) target.v = '/' + target.v.replace(/^\//, '').replace(/\\/g, '/');
   return target;
 }

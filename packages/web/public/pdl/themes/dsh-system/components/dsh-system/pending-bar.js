@@ -21,7 +21,7 @@
       '<button type="button" id="dsh-pending-jump" data-act="dshDecisionJump" aria-controls="stream">' +
       '<span aria-live="polite" aria-atomic="true"></span></button>' +
       step('next', '1', tr('下一个待决策', 'Next decision')) +
-      '<button type="button" data-act="inboxToggle">' + h(tr('待办', 'Inbox')) + '</button></div>' +
+      '<button type="button" data-act="inboxToggle" data-view="main">' + h(tr('待办', 'Inbox')) + '</button></div>' +
       '<button type="button" id="dsh-pending-latest" data-act="dshStreamLatest" aria-controls="stream" hidden>' +
       icon('latest', 14) + '<span>' + h(tr('回到最新', 'Latest')) + '</span></button></div>';
     return html.replace('<div class="composer-wrap"', composer => bar + composer);
@@ -51,20 +51,18 @@
       if (current && proposal) add(mid, blockId, proposal.status);
     });
     // The inbox can point to cards outside the held message history.
-    if (inboxPendingCount(chat.threadId) > 0) {
-      const inbox = VM.cafeInbox();
-      (inbox.main?.decide ?? inbox.ap?.pendingItems ?? []).forEach(({ act, args, ctx }) => {
-        if (act === 'cafeIbTriage') {
-          if (ctx.thread === chat.threadId) pending.set(args.id, { id: args.id, triage: true });
-          return;
-        }
-        if ((act !== 'msgJump' && act !== 'cafeIbReview') || args.t !== chat.threadId || !args.mid) return;
-        const key = cardKey(args);
-        if (!known.has(args.mid) || (act === 'cafeIbReview' && pending.has(key))) {
-          pending.set(key, act === 'cafeIbReview' ? { ...args, review: true } : args);
-        }
-      });
-    }
+    inboxPendingItems(chat.threadId).forEach(({ ref, review, decisionRef, triage }) => {
+      if (triage) {
+        pending.set(decisionRef, { id: decisionRef, triage });
+        return;
+      }
+      if (!ref?.messageId) return;
+      const card = { t: chat.threadId, mid: ref.messageId, block: ref.blockId };
+      const key = cardKey(card);
+      if (!known.has(card.mid) || (review && pending.has(key))) {
+        pending.set(key, review ? { ...card, id: decisionRef, review } : card);
+      }
+    });
     return [...pending.values()];
   }
 

@@ -868,8 +868,7 @@
       "copyLink": "Copy link",
       "meta": "{0} · By {1} · Version {2} · {3}{4}",
       "rendered": "Rendered",
-      "source": "Source",
-      "previewExample": "Page preview (demo)"
+      "source": "Source"
     },
     "widgetGone": "This widget is no longer available",
     "widgetFailed": "Could not load widget",

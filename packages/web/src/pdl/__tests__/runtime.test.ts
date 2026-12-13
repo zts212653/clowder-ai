@@ -4434,6 +4434,41 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each(['sys:1', 'pkg:dsh-system'])('opens pending decisions from %s after history', async (active) => {
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active, customs: [] } };
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const cardRef = { threadId: 'pdl-test', messageId: 'pending-mid', blockId: 'card' };
+        const item = { decisionRef: 'pending', summary: 'Pending decision', originalApprovalCard: { cardRef } };
+        return {
+          status: 'available',
+          identity: { ownerUserId: 'owner' },
+          page: { hasMore: false },
+          items: params?.mentionPeriod === 'handled' ? [] : [item],
+        };
+      };
+    });
+    try {
+      const selector = active === 'sys:1' ? '.yn-pending-bar' : '.dsh-pending-steps:not([hidden])';
+      await vi.waitFor(() => expect(w.eval("inboxPendingCount('pdl-test')")).toBe(1));
+      await vi.waitFor(() => expect(w.document.querySelector(selector)).not.toBeNull());
+      for (const view of ['handled', 'ignored', 'approvals']) {
+        w.eval(`CS.ib.view='${view}'; CS.ib.apTab='history'; S.inboxOpen=false; render(true)`);
+        await w.__settled();
+        const button = w.document.querySelector(selector + ' [data-act="inboxToggle"]');
+        expect(button, view).not.toBeNull();
+        button.click();
+        await w.__settled();
+        expect(w.eval('CS.ib.view')).toBe('main');
+        expect(w.document.querySelector('.cafe-inbox')?.textContent).toContain('Pending decision');
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('reviews a pending profile card outside chat before an explicit decision and fails closed without proof', async () => {
     const cardRef = { threadId: 'pdl-test', messageId: 'old-card', blockId: 'profile-update-corpus' };
     const block = {
@@ -4555,6 +4590,8 @@ describe('unmodified runtime and project chat bindings', () => {
       const jump = vi.spyOn(w.eval('A'), 'msgJump');
       const review = vi.spyOn(w.eval('A'), 'cafeIbTriage');
       expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({ act: 'cafeIbTriage', args: { id: plan.id } });
+      w.eval("CS.ib.view='approvals'; CS.ib.apTab='history'; S.inboxOpen=false; render(true)");
+      await w.__settled();
       const trigger = w.document.querySelector(button);
       expect(trigger).not.toBeNull();
       expect(trigger.closest('[hidden]') === null, 'The duty review trigger must be visible').toBe(true);

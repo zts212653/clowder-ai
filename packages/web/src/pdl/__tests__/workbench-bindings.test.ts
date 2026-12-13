@@ -570,6 +570,23 @@ it('keeps the requested workspace alias or durable ID in the returned file model
   }
 });
 
+it.each(['raw', 'download'])('opens a workspace %s link using the original worktree and filename', async (kind) => {
+  const hook = await ready();
+  const worktreeId = 'document-owner';
+  file = { ...file, path: 'docs/A B+%20&C.md' };
+  const params = new URLSearchParams({ worktreeId, path: file.path });
+  const url = '/api/workspace/file/' + kind + '?' + params;
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpenPath', { p: url })).toEqual({ w: worktreeId, p: file.path });
+  });
+  await waitFor(() => expect(hook.result.current.data.opened).toMatchObject({ worktreeId, file }));
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpenPath', { p: url + '&path=other' })).toEqual({ code: 'not_found' });
+  });
+  expect(hook.result.current.project().filePage).toMatchObject({ worktreeId, filePath: file.path });
+  expect(writes).toEqual([]);
+});
+
 it('reports the exact directory from an unconnected link and keeps the authorized preview open', async () => {
   const hook = await ready();
   await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));
