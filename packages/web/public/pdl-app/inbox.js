@@ -46,6 +46,7 @@ function bindInbox() {
     historyCursor = null,
     historyUnavailable = false,
     confirmations = [],
+    confirmationsCurrent = false,
     conciergeThread = null,
     lastHandling = null,
     confirmed = false,
@@ -130,6 +131,7 @@ function bindInbox() {
     waitingForSidebar = false;
     const ticket = ++sequence;
     confirmed = false;
+    confirmationsCurrent = false;
     chatDataRender();
     const opt = { afterCurrentGet: true },
       // The two decision pages are checked together (same owner); the rest are read on their own and a failure there
@@ -175,8 +177,13 @@ function bindInbox() {
         confirmed = true;
       }
     }
-    if (extra.status === 'fulfilled')
-      confirmations = receiveProjectValue(confirmations, extra.value.confirmations, 'inbox.confirmations', diff);
+    if (extra.status === 'fulfilled' && confirmed) {
+      const rows = extra.value.confirmations.filter(function (c) {
+        return !c.userId || c.userId === read.identity.ownerUserId;
+      });
+      confirmations = receiveProjectValue(confirmations, rows, 'inbox.confirmations', diff);
+      confirmationsCurrent = true;
+    }
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
     if (rebuildPendingCounts()) navStale();
@@ -288,7 +295,13 @@ function bindInbox() {
   };
   BADGES.inbox = function () {
     if (projectionNeeded) projectionNeeded.add('inbox');
-    return read && typeof read.attentionCount === 'number' ? read.attentionCount : '';
+    if (!read || typeof read.attentionCount !== 'number') return '';
+    return (
+      read.attentionCount +
+      confirmations.filter(function (c) {
+        return c.status === 'rendered';
+      }).length
+    );
   };
   ['time', 'page'].forEach(function (k) {
     SET_AFTER['cs.ib.' + k] = load;
@@ -465,6 +478,134 @@ function bindInbox() {
       },
     });
   };
+  A.cafeIbDuty = async function () {
+    if (!confirmed) await load();
+    requireCurrent();
+    if (!chatRead('memberCatalog').length) {
+      S.inboxOpen = false;
+      return dialog({
+        title: tc('inboxRefresh.openDuty'),
+        text: tc('importSession.noMembers'),
+        ok: tc('inboxRefresh.manageMembers'),
+        on: function () {
+          return go('members');
+        },
+      });
+    }
+    const user = read.identity.ownerUserId;
+    const result = await api.post('/api/concierge/thread', {}, {});
+    const current = await api.get('/api/concierge/thread', undefined, { afterCurrentGet: true });
+    requireCurrent();
+    if (user !== read.identity.ownerUserId || !result.threadId || current.threadId !== result.threadId) {
+      throw new Error(tc('inboxRefresh.unconfirmed'));
+    }
+    S.inboxOpen = false;
+    if ((await A.thread({ id: result.threadId })) === false) throw new Error(tc('inboxRefresh.unconfirmed'));
+  };
+  function isPendingPlan(c) {
+    return (
+      confirmed &&
+      confirmationsCurrent &&
+      c.userId === read.identity.ownerUserId &&
+      c.status === 'rendered' &&
+      c.action.kind === 'concierge_triage_confirm' &&
+      !!c.action.planId &&
+      !!c.messageId &&
+      !!c.triageTarget
+    );
+  }
+  async function readPlan(id) {
+    await load();
+    const plan = confirmations.find(function (c) {
+      return c.id === id && isPendingPlan(c);
+    });
+    if (!plan) throw new Error(tc('inboxRefresh.retained'));
+    return plan;
+  }
+  A.cafeIbTriage = async function (d) {
+    const plan = chatDataCopy(await readPlan(d.id));
+    const { intent, summary, planId } = plan.action;
+    const target = plan.triageTarget;
+    const title = tc('inboxRefresh.' + intent);
+    const recipients = target.targetCats || [];
+    const candidates = target.candidateCats || [];
+    const needsSelection = intent === 'relay' && candidates.length > 0;
+    const ready =
+      intent === 'relay'
+        ? target.threadId && (needsSelection ? !recipients.length : recipients.length)
+        : intent === 'go'
+          ? target.threadId
+          : ['investigate', 'propose_thread'].includes(intent) && target.query;
+    const fields = [{ pre: summary }];
+    const destination = [
+      target.threadTitle,
+      target.threadId,
+      target.query,
+      recipients
+        .map(function (cat) {
+          return '@' + cat;
+        })
+        .join(' '),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (destination) fields.push({ pre: destination });
+    const choice = {
+      id: 'ib-recipient',
+      value: '',
+      radios: candidates.map(function (cat) {
+        return { v: cat, title: '@' + cat };
+      }),
+    };
+    if (needsSelection) fields.push(choice);
+    const acts = [
+      ['cancel', 'dialog'],
+      [tc('common.reject'), { act: 'cafeIbVerdict', data: ' data-res="reject"' }],
+    ];
+    if (ready) acts.push([title, { act: 'cafeIbVerdict', primary: true, data: ' data-res="accept"' }]);
+    S.inboxOpen = false;
+    dialog({
+      title,
+      fields,
+      acts,
+      reviewDecision: async function (res) {
+        const accept = res === 'accept';
+        if (accept && !ready) throw new Error(tc('inboxRefresh.retained'));
+        if (accept && needsSelection && !candidates.includes(choice.value))
+          return { error: tc('inboxRefresh.chooseRecipient') };
+        if (!chatDataEqual(plan, await readPlan(d.id))) throw new Error(tc('inboxRefresh.retained'));
+        const path = '/api/concierge/triage/' + encodeURIComponent(planId) + (accept ? '/confirm' : '/cancel');
+        const result = await api.post(path, {}, accept && needsSelection ? { targetCats: [choice.value] } : {});
+        await load();
+        const settled =
+          confirmed &&
+          confirmationsCurrent &&
+          confirmations.some(function (c) {
+            return (
+              c.userId === plan.userId &&
+              c.action.planId === planId &&
+              c.messageId === plan.messageId &&
+              c.status === (accept ? 'confirmed' : 'cancelled')
+            );
+          });
+        const receipt = !accept
+          ? result.status === 'cancelled'
+          : intent === 'investigate'
+            ? result.status === 'dispatched' && result.investigationJobId
+            : result.status === 'completed' &&
+              (intent === 'relay'
+                ? result.relayReceiptId
+                : intent === 'go'
+                  ? result.threadId === target.threadId
+                  : result.threadId);
+        if (!settled || result.planId !== planId || !receipt) throw new Error(tc('inboxRefresh.unconfirmed'));
+        if (accept && (intent === 'go' || intent === 'propose_thread')) {
+          if ((await A.thread({ id: result.threadId })) === false) throw new Error(tc('inboxRefresh.unconfirmed'));
+        }
+        return true;
+      },
+    });
+  };
   A.cafeIbVerdict = function (d) {
     const current = S.dialog;
     if (!current?.reviewDecision || (d.res !== 'accept' && d.res !== 'reject')) return;
@@ -620,6 +761,7 @@ function bindInbox() {
             })
         : [],
       confirmation = function (c) {
+        const triage = isPendingPlan(c);
         const thread =
           c.action.intent === 'propose_thread' ||
           ['propose_thread', 'concierge_propose_thread'].includes(c.action.kind);
@@ -631,8 +773,17 @@ function bindInbox() {
           time: c.status === 'rendered' ? c.createdAt : c.updatedAt,
           type: thread ? 'thread' : ['write', 'command'].includes(c.action.kind) ? c.action.kind : 'proposal',
           result: c.status === 'confirmed' ? 'accept' : 'reject',
-          act: conciergeThread ? 'msgJump' : '',
-          args: { t: conciergeThread, mid: c.messageId },
+          ctx: {
+            triage: triage,
+            decisionRef: c.id,
+            id: c.messageId,
+            thread: conciergeThread,
+            noLoc: !conciergeThread,
+            kView: 'view',
+            vAp: 'approvals',
+          },
+          act: triage ? 'cafeIbTriage' : conciergeThread ? 'msgJump' : '',
+          args: triage ? { id: c.id } : { t: conciergeThread, mid: c.messageId },
         };
       },
       confirmRows = confirmations

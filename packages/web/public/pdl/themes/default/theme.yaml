@@ -2950,7 +2950,11 @@ pdl:
         of: "@ctx.canReview"
         map:
           "true": cafeIbReview
-          _: fold
+          _:
+            of: "@ctx.triage"
+            map:
+              "true": cafeIbTriage
+              _: fold
       args:
         id: "@ctx.decisionRef"
         path: cs.ib.open
@@ -11569,6 +11573,8 @@ pdl:
                   args:
                     path: cs.ib.view
                     v: approvals
+                - label: t:inboxRefresh.openDuty
+                  act: cafeIbDuty
                 - label: t:inbox.historyMenu.ignoreTimeSpan
                   act: modal
                   args:

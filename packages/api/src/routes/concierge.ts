@@ -168,35 +168,32 @@ function validateSelectedTargetCats(plan: TriagePlan, selectedTargetCats: string
   return null;
 }
 
-function mapTriagePlanToConfirmation(plan: TriagePlan): PendingConfirmation | null {
+function mapTriagePlanToConfirmation(
+  plan: TriagePlan,
+): (PendingConfirmation & { triageTarget?: TriagePlan['target'] }) | null {
   if (!plan.confirmationMessageId) return null;
-
-  if (plan.status === 'cancelled') {
-    return {
-      id: `triage:${plan.id}:cancel`,
-      userId: plan.userId,
-      messageId: plan.confirmationMessageId,
-      action: { kind: 'concierge_triage_cancel', planId: plan.id },
-      status: 'cancelled',
-      createdAt: plan.createdAt,
-      updatedAt: plan.updatedAt,
-    };
-  }
-  if (plan.status !== 'confirmed' && plan.status !== 'dispatched' && plan.status !== 'completed') return null;
-
+  if (plan.status === 'failed') return null;
+  const pending = plan.status === 'proposed';
+  const cancelled = plan.status === 'cancelled';
+  const details = {
+    planId: plan.id,
+    intent: plan.intent,
+    summary: plan.originalText || plan.target.threadTitle || plan.target.query || plan.intent,
+  };
   return {
-    id: `triage:${plan.id}:confirm`,
+    id: `triage:${plan.id}:${cancelled ? 'cancel' : 'confirm'}`,
     userId: plan.userId,
     messageId: plan.confirmationMessageId,
-    action: {
-      kind: 'concierge_triage_confirm',
-      planId: plan.id,
-      intent: plan.intent,
-      summary: plan.originalText || plan.target.threadTitle || plan.target.query || plan.intent,
-      // P1-1 fix: include investigationJobId so frontend can restore report on refresh
-      ...(plan.result?.investigationJobId ? { investigationJobId: plan.result.investigationJobId } : {}),
-    },
-    status: 'confirmed',
+    // Only an anchored pending plan needs its authoritative destination for review and recipient selection.
+    ...(pending ? { triageTarget: plan.target } : {}),
+    action: cancelled
+      ? { kind: 'concierge_triage_cancel', ...details }
+      : {
+          kind: 'concierge_triage_confirm',
+          ...details,
+          ...(plan.result?.investigationJobId ? { investigationJobId: plan.result.investigationJobId } : {}),
+        },
+    status: pending ? 'rendered' : cancelled ? 'cancelled' : 'confirmed',
     createdAt: plan.createdAt,
     updatedAt: plan.updatedAt,
   };

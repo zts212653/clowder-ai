@@ -1140,7 +1140,15 @@
     "blocked": "Read current status first"
   },
   "inboxRefresh": {
+    "openDuty": "Open duty conversation",
+    "manageMembers": "Manage members",
     "reviewMemory": "Review memory change",
+    "relay": "Relay to the selected recipient",
+    "go": "Open the destination conversation",
+    "propose_thread": "Create an investigation conversation",
+    "investigate": "Start an investigation",
+    "chooseRecipient": "Choose a recipient first.",
+    "unconfirmed": "The outcome is unverified. Refresh the inbox and check the original conversation.",
     "cardUnavailable": "The original memory change could not be verified. Refresh the inbox and try again.",
     "retained": "Refresh unconfirmed; retained content is display-only"
   },
