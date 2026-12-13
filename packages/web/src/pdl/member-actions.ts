@@ -194,22 +194,30 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       refreshCatsNow().catch(() => ({ cats: [] })),
     ],
   );
-  // A loaded plugin can declare more transports than the local client supports.
-  // Keep the library from recreating those siblings as separate available tools.
+  // The library authorizes adapter references. A live probe can narrow each
+  // declaration, including a single adapter that implements multiple modes.
   const discovered = discovery?.candidates ?? [];
   const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
+  const probedCarriers = new Map<string, readonly CatCarrier[]>();
   for (const candidate of discovered) {
     if (!candidate.installed && candidate.readiness?.status === 'unknown') excluded.add(candidate.id);
-    if (!candidate.carrierRefs) continue;
     const live = candidate.capabilities?.carriers ?? candidate.supportedCarriers ?? candidate.memberCarriers;
-    const allowed = new Set<string>(candidate.installed ? live : []);
-    for (const [carrier, ref] of Object.entries(candidate.carrierRefs)) {
-      if (ref && !allowed.has(carrier)) excluded.add(ref);
-    }
+    const refs = candidate.carrierRefs;
+    if (refs) {
+      for (const ref of new Set(Object.values(refs))) {
+        if (ref) probedCarriers.set(ref, candidate.installed && live ? live.filter((mode) => refs[mode] === ref) : []);
+      }
+    } else if (candidate.installed && live) probedCarriers.set(candidate.id, live);
   }
   const usableLibraries = libraries.libraries.map((library) => ({
     ...library,
-    clients: library.clients.filter((client) => !excluded.has(client.ref)),
+    clients: library.clients.flatMap((client) => {
+      if (excluded.has(client.ref)) return [];
+      const live = probedCarriers.get(client.ref);
+      if (!live) return [client];
+      const carriers = client.carriers?.filter((mode) => live.includes(mode)) ?? live;
+      return carriers.length ? [{ ...client, carriers }] : [];
+    }),
   }));
   const runtimes = memberRuntimeTools(discovered, usableLibraries).map((runtime) => ({
     ...runtime,

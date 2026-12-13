@@ -424,6 +424,35 @@ it('isolates queued Desktop writes and shared inspections when the active sessio
   }
 });
 
+it.each(['capabilities', 'supportedCarriers'])('uses %s for a multi-mode adapter', async (source) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const ref = 'plugin:local.multi/adapter';
+  const client = { ref, name: 'Local', clientId: 'openai', available: true, carriers: ['app_server', 'cli'] };
+  const candidate = {
+    id: ref,
+    label: client.name,
+    clientId: client.clientId,
+    installed: true,
+    models: [],
+    memberCarriers: client.carriers,
+    defaultCarrier: 'cli',
+    supportedCarriers: source === 'supportedCarriers' ? ['cli'] : client.carriers,
+    ...(source === 'capabilities' && { capabilities: { carriers: ['cli'] } }),
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (path === '/api/agent-providers') return Response.json({ libraries: [{ clients: [client] }] });
+    return base(path, init);
+  });
+  const settings = await readMemberSettings();
+  expect(settings.clients.find((row) => row.id === client.clientId)?.carriers.map(([mode]) => mode)).toEqual(['cli']);
+  expect(settings.runtimes.find((row) => row.id === ref)).toMatchObject({
+    memberCarriers: ['cli'],
+    form: { carrier: 'cli', acpAgentProvider: ref },
+  });
+});
+
 it.each([true, false])('does not re-add an unavailable transport from the plugin library (installed=%s)', async (installed) => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   const cli = 'plugin:local.multiple/cli';
