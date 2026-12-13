@@ -201,10 +201,125 @@ it('projects and handles unified decisions beyond the mentions page without dupl
   expect(app.action).toHaveBeenCalledExactlyOnceWith('inboxDecide', { id: 'proposal', owner: 'owner', res: 'accept' });
   app.read("CS.ib.view='approvals'");
   expect(app.vm().ap.pendingItems).toHaveLength(2);
+  app.read("CS.ib.apPick={'memory-mid':true,'gone':true}");
+  expect(app.vm().ap).toMatchObject({ pickedCount: 0, nonePicked: true });
+  await app.read("A.cafeIbBatch({res:'reject'})");
+  expect(app.action).toHaveBeenCalledTimes(1);
   secondOwner = 'another-owner';
   await app.load();
   expect(app.vm().displayOnly).toBe(true);
   await expect(app.read("A.cafeIbDone({id:'proposal-mid',res:'accept'})")).rejects.toThrow('inboxRefresh.retained');
+});
+it('reads the owner history only on demand, pages canonical approvals and filters both sources by outcome', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  const read = vi.fn((cursor?: string) => ({
+    identity: { ownerUserId: 'owner' },
+    coverage: { state: 'complete' },
+    page: { nextCursor: cursor ? null : 'older' },
+    items: [
+      {
+        ownerUserId: 'owner',
+        proposalId: 'same-id',
+        sourceFeatureId: cursor ? 'F128' : 'F231',
+        resolution: cursor ? 'accepted' : 'rejected',
+        materialization: { state: cursor ? 'in_progress' : 'not_started' },
+        requesterCatId: 'whale',
+        summary: cursor ? 'New thread' : 'Profile update',
+        decidedAt: cursor ? 1 : 3,
+        navigation: { state: 'anchored', approvalCardRef: { threadId: 'thread', messageId: 'card' } },
+      },
+    ],
+  }));
+  const confirmation = {
+    id: 'confirmation',
+    messageId: 'confirm-card',
+    status: 'cancelled',
+    createdAt: 1,
+    updatedAt: 2,
+    action: { kind: 'concierge_propose_thread', title: 'Investigation' },
+  };
+  app.get.mockImplementation(async (path, params) => {
+    if (path === '/api/approval-hub/settled/page') return read(params?.cursor);
+    if (path.endsWith('/confirmations')) return { confirmations: [confirmation] };
+    return original(path, params);
+  });
+  await app.load();
+  expect(read).not.toHaveBeenCalled();
+  await app.read("CS.ib.view='approvals'; CS.ib.apTab='history'; SET_AFTER['cs.ib.apTab']('history')");
+  expect(app.vm().ap).toMatchObject({
+    moreHistory: true,
+    histItems: [
+      { title: 'Profile update', result: 'reject', act: 'msgJump', args: { t: 'thread', mid: 'card' } },
+      { title: 'Investigation', result: 'reject' },
+    ],
+  });
+  await app.read('A.cafeIbMoreHistory()');
+  expect(read).toHaveBeenLastCalledWith('older');
+  expect(app.vm().ap.moreHistory).toBe(false);
+  app.read("CS.ib.apRes='accept'");
+  expect(app.vm().ap.histItems).toMatchObject([{ title: 'New thread', result: 'accept' }]);
+  app.read("CS.ib.apRes='reject'");
+  expect(app.vm().ap.histItems).toMatchObject([{ title: 'Profile update' }, { title: 'Investigation' }]);
+  app.read("CS.ib.apType='thread'");
+  expect(app.vm().ap.histItems).toMatchObject([{ title: 'Investigation' }]);
+  app.read("CS.ib.apType='memory'");
+  expect(app.vm().ap.histItems).toMatchObject([{ title: 'Profile update' }]);
+  app.read("CS.ib.view='main'");
+  await app.read("CS.ib.view='approvals'; SET_AFTER['cs.ib.view']('approvals')");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(app.vm().ap.histItems).toMatchObject([{ title: 'Profile update' }]);
+  expect(app.action).not.toHaveBeenCalled();
+  expect(app.post).not.toHaveBeenCalled();
+});
+
+it('rechecks native permissions between selected cards even when both have verified anchors', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  const items = ['one', 'two'].map((id) => ({
+    decisionRef: id,
+    summary: id,
+    originalApprovalCard: { cardRef: { threadId: 'source', messageId: id } },
+  }));
+  app.get.mockImplementation(async (path, params) =>
+    path.endsWith('/decisions') ? { ...app.page(), items } : original(path, params),
+  );
+  const cards = [
+    { mid: 'one', card: { canApprove: true } },
+    { mid: 'two', card: { canApprove: true } },
+  ];
+  app.context.chatRead = () => ({ items: cards });
+  app.action.mockImplementation(async () => {
+    cards[1].card.canApprove = false;
+    return true;
+  });
+  await app.load();
+  app.read("CS.ib.view='approvals'; CS.ib.apPick={one:true,two:true}");
+  expect(app.vm().ap.pickedCount).toBe(2);
+  await app.read("A.cafeIbBatch({res:'reject'})");
+  expect(app.action).toHaveBeenCalledExactlyOnceWith('cardDecide', { mid: 'one', v: 'no' });
+  expect(app.vm().ap.pickedCount).toBe(0);
+  expect(app.vm().ap.pendingItems[1].ctx).toMatchObject({ canDecide: false, canBatch: false });
+  await app.read("A.cafeIbDone({id:'two',res:'accept'})");
+  expect(app.action).toHaveBeenCalledTimes(1);
+});
+
+it('does not expose settled history from a different owner or treat it as an empty success', async () => {
+  const app = inbox();
+  const original = app.get.getMockImplementation()!;
+  app.get.mockImplementation(async (path, params) => {
+    if (path === '/api/approval-hub/settled/page')
+      return {
+        identity: { ownerUserId: 'other' },
+        coverage: { state: 'complete' },
+        page: { nextCursor: null },
+        items: [{ ownerUserId: 'other', summary: 'Another owner' }],
+      };
+    return original(path, params);
+  });
+  app.read("CS.ib.view='approvals'; CS.ib.apTab='history'");
+  await app.load();
+  expect(app.vm()).toMatchObject({ displayOnly: true, ap: { histItems: [], moreHistory: false } });
 });
 
 it('retains rows, badges, expansion and choices through refresh/failure but withdraws every write authority', async () => {

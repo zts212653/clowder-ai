@@ -11765,7 +11765,7 @@ pdl:
           when: $.ap.pending
           from: $.ap.pendingItems
           item:
-            pickable: true
+            pickable: "@ctx.canBatch"
             titleKind: decision
             name:
               of: "@from"
@@ -11800,6 +11800,8 @@ pdl:
               options:
                 - - all
                   - t:inbox.allTypes
+                - - memory
+                  - t:common.memory
                 - - write
                   - t:inbox.writePerm
                 - - thread
@@ -11822,6 +11824,11 @@ pdl:
           id: ib-hist
           when: $.ap.history
           from: $.ap.histItems
+          next:
+            key: ib-hist
+            act: cafeIbMoreHistory
+            when: $.ap.moreHistory
+            auto: false
           item:
             history: true
             name:

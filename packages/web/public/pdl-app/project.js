@@ -1882,7 +1882,11 @@ function bindProject() {
     do {
       const page =
         d.section === 'history'
-          ? await api.get('/api/approval-hub/settled/page', { producer: 'F276', limit: 100, cursor: cursor })
+          ? await api.get('/api/approval-hub/settled/page', {
+              producer: 'F276',
+              limit: 60,
+              ...(cursor ? { cursor } : {}),
+            })
           : await api.get('/api/approval-hub/pending');
       item = page.items.find(function (row) {
         return row.sourceFeatureId === 'F276' && row.proposalId === d.id;

@@ -1077,8 +1077,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       await w.eval("A.personDeferredProposal({id:'person-proposal',section:'history'})");
       expect(reads).toEqual([
-        { producer: 'F276', limit: 100, cursor: undefined },
-        { producer: 'F276', limit: 100, cursor: 'older-person-proposals' },
+        { producer: 'F276', limit: 60 },
+        { producer: 'F276', limit: 60, cursor: 'older-person-proposals' },
       ]);
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       expect(errors).not.toHaveBeenCalled();
@@ -4337,7 +4337,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('submits the selected inbox decisions through their existing native writer without local history mutations', async () => {
+  it('requires current native card permissions before submitting selected inbox decisions', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path, params) =>
@@ -4361,6 +4361,18 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       action.mockClear();
       w.eval('CS.ib.apPick={one:true,two:true};');
+      await w.eval("A.cafeIbBatch({res:'accept'})");
+      expect(action).not.toHaveBeenCalled();
+      w.eval(`const originalInboxRead = chatRead;
+        chatRead = function (name, ...args) {
+          return name === 'chatStream'
+            ? {items:[{mid:'one',card:{canApprove:true}},{mid:'two',card:{canApproveSchedule:true}}]}
+            : originalInboxRead(name, ...args);
+        };
+        CS.ib.view='approvals';
+        A.inboxToggle({},document.getElementById('app'));`);
+      await w.__settled();
+      expect(w.document.querySelectorAll('[data-act="pick"][data-path="cs.ib.apPick"]')).toHaveLength(2);
       await w.eval("A.cafeIbBatch({res:'accept'})");
       expect(action.mock.calls).toEqual([
         ['cardDecide', { mid: 'one', v: 'ok' }],
