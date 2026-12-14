@@ -129,6 +129,7 @@ function pdlRegisterNodes(frag, pk, inserts) {
    子树（视图的内容、弹窗、请求）在它第一次投影时取回：画到它插进来的节点、它的模板，或者打开它的节点。取回后登记、再画。
    没有加载口时登记的就是整个片段。插件撤掉时一起忘掉 */
 const PDL_PLUGIN_LOADED = {};
+const PDL_PLUGIN_LOAD_RETRY = {};
 function pdlPluginNeed(pk) {
   if (!ENGINE_PARTS.pluginLoad || !PDL_PLUGIN_FRAGS[pk] || PDL_PLUGIN_LOADED[pk]) return;
   const at = PDL_PLUGIN_LOADED[pk] = ENGINE_PARTS.pluginLoad(pk).then(function (sub) {
@@ -140,6 +141,18 @@ function pdlPluginNeed(pk) {
     if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 插入可能锚在刚取回的子树里：从头再插一遍 */
     if (ENGINE_PARTS.pluginRender) return ENGINE_PARTS.pluginRender();   /* 声明立即可用，同一帧到达的索引和子树由宿主合画 */
     render(true);
+  }).catch(function () {
+    // A transient subtree read failure must not blank the plugin's template for the whole
+    // session: drop the rejected promise and retry once the host renders again.
+    if (PDL_PLUGIN_LOADED[pk] !== at) return;
+    delete PDL_PLUGIN_LOADED[pk];
+    if (PDL_PLUGIN_LOAD_RETRY[pk] !== undefined) return;
+    PDL_PLUGIN_LOAD_RETRY[pk] = setTimeout(function () {
+      delete PDL_PLUGIN_LOAD_RETRY[pk];
+      if (!PDL_PLUGIN_FRAGS[pk] || PDL_PLUGIN_LOADED[pk]) return;
+      pdlPluginNeed(pk);
+      render(true);
+    }, 5000);
   });
 }
 treeMatch('[data-entry^="plugin:"]', function (el) { const id = el.dataset.entry; pdlPluginNeed(id.slice(7, id.indexOf('/'))); });   /* 插件插进来的节点进了文档（进树通知） */

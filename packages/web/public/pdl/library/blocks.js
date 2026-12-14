@@ -903,6 +903,10 @@ Object.assign(PDL_BLOCKS, {
     const it = pv(b.data, sc, root), node = pdlTyped(b.slot, pv(b.of, sc, root));
     if (!node) return pvBlocks(b.blocks, sc, root);
     const r = node.sources ? pdlSourceOf(node, it) : node.vm ? vmRead(node.vm, it) : it;
+    // A plugin template that reads its own request data is not ready on the first frame (or
+    // its subtree read failed). Draw the host fallback instead of an empty card, then let the
+    // next render replace it with the plugin template once its data arrives.
+    if (node.sources && (!r || r.load === 'loading' || r.load === 'error')) return pvBlocks(b.blocks, sc, root);
     return r ? pvBlocks(node.blocks, r, r) : node.vm && vmFailed(node.vm) ? viewState('error', { text: tc('common.viewError') }) : '';
   },
   component: function (b, sc, root) { const f = PDL_COMPONENTS[b.use]; return f ? f(pv(b.props, sc, root), sc, root) : ''; },
