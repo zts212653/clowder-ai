@@ -1500,6 +1500,7 @@ export type {
   SessionPolicySnapshot,
   SessionPolicySource,
   SessionRecord,
+  SessionResumeBinding,
   SessionStatus,
   SessionStrategy,
   SessionStrategyConfig,

@@ -2497,10 +2497,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
 
     let sessionId: string | undefined;
+    let initialResumeBinding: Awaited<ReturnType<SessionManager['getBinding']>> | undefined;
+    let resumeBindingReadFailed = false;
     try {
-      sessionId = await preflightRace(sessionManager.get(userId, catId, threadId), 'sessionManager.get', signal);
+      if (typeof sessionManager.getBinding === 'function') {
+        initialResumeBinding = await preflightRace(
+          sessionManager.getBinding(userId, catId, threadId),
+          'sessionManager.getBinding',
+          signal,
+        );
+        sessionId = initialResumeBinding?.sessionId;
+      } else {
+        sessionId = await preflightRace(sessionManager.get(userId, catId, threadId), 'sessionManager.get', signal);
+      }
     } catch (err) {
-      // Redis read failure or preflight timeout — continue without session
+      if (signal?.aborted) throw err;
+      // A temporary session must not replace an unread binding.
+      resumeBindingReadFailed = true;
       log.warn({ catId, threadId, invocationId, err }, 'Session get failed (timeout or Redis), proceeding without');
     }
 
@@ -2847,17 +2860,28 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     }
     const workingProjectRoot = frozenExecutionBinding.workspace.workingProjectRoot;
+    // Preserve the Host's existing OpenCode workspace fence for registered and imported sessions.
+    const requiresWorkspaceMatchForResume =
+      provider === 'opencode' || usesRegisteredOpenCode || service.requiresWorkspaceMatchForResume === true;
     const sessionWorkspaceBinding =
-      provider === 'opencode' && workingDirectory
+      requiresWorkspaceMatchForResume && workingDirectory
         ? {
             workingDirectory: normalizeSessionWorkspacePath(workingDirectory),
             workspaceFingerprint: buildSessionWorkspaceFingerprint(workingDirectory),
           }
         : {};
     const hasSessionWorkspaceBinding = 'workspaceFingerprint' in sessionWorkspaceBinding;
-    if (provider === 'opencode' && sessionId && (workingDirectory || usesRegisteredOpenCode)) {
+    if (requiresWorkspaceMatchForResume && sessionId && (workingDirectory || usesRegisteredOpenCode)) {
       const requestedSessionId = sessionId;
-      const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume);
+      const recordFingerprint = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume);
+      const matchingBinding = initialResumeBinding?.sessionId === requestedSessionId ? initialResumeBinding : undefined;
+      const resumeWorkspaceSource = recordFingerprint ? activeSessionRecordForResume : matchingBinding;
+      const storedWorkspaceFingerprint =
+        recordFingerprint ??
+        matchingBinding?.workspaceFingerprint ??
+        (matchingBinding?.workingDirectory
+          ? buildSessionWorkspaceFingerprint(matchingBinding.workingDirectory)
+          : undefined);
       const currentWorkspaceFingerprint = workingDirectory
         ? buildSessionWorkspaceFingerprint(workingDirectory)
         : undefined;
@@ -2883,8 +2907,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             threadProjectPath: threadProjectPath ?? null,
             workingDirectory,
             requestedSessionId,
-            storedWorkingDirectory: activeSessionRecordForResume?.workingDirectory ?? null,
-            storedWorkspaceFingerprint: activeSessionRecordForResume?.workspaceFingerprint ?? null,
+            storedWorkingDirectory: resumeWorkspaceSource?.workingDirectory ?? null,
+            storedWorkspaceFingerprint: resumeWorkspaceSource?.workspaceFingerprint ?? null,
             currentWorkspaceFingerprint,
           },
           'OpenCode resume workspace guard dropped stale session',
@@ -2902,8 +2926,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             threadProjectPath: threadProjectPath ?? null,
             workingDirectory,
             requestedSessionId,
-            storedWorkingDirectory: activeSessionRecordForResume?.workingDirectory ?? null,
-            storedWorkspaceFingerprint: activeSessionRecordForResume?.workspaceFingerprint ?? null,
+            storedWorkingDirectory: resumeWorkspaceSource?.workingDirectory ?? null,
+            storedWorkspaceFingerprint: resumeWorkspaceSource?.workspaceFingerprint ?? null,
             currentWorkspaceFingerprint,
           }),
           timestamp: Date.now(),
@@ -4466,7 +4490,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           { cliSessionId: msg.sessionId, threadId, catId, userId, invocationId },
           'Session init: binding session',
         );
-        let sessionRuntimeBindingAccepted = !deps.sessionChainStore;
+        // With a chain, its own commit below remains authoritative even if the cache read failed.
+        let sessionRuntimeBindingAccepted = !deps.sessionChainStore && !resumeBindingReadFailed;
         let acceptedBindingRecordId: string | undefined;
 
         // F198 Phase C P1-1: register bg carrier daemon session for Hub observability.
@@ -4971,7 +4996,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
           try {
-            await sessionManager.store(userId, catId, threadId, msg.sessionId);
+            await sessionManager.store(
+              userId,
+              catId,
+              threadId,
+              msg.sessionId,
+              undefined,
+              hasSessionWorkspaceBinding ? sessionWorkspaceBinding : undefined,
+            );
           } catch {
             // Redis write failure — session won't persist, but chain continues
           }
