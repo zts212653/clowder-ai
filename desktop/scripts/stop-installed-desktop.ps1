@@ -2,6 +2,7 @@ param(
   [Parameter(Mandatory)] [string]$AppDir,
   [string]$InstanceRoot,
   [switch]$InspectOnly,
+  [switch]$SkipGraceful,
   [ValidateRange(0,15)] [int]$WaitSeconds = 8
 )
 $ErrorActionPreference = 'Stop'
@@ -94,20 +95,27 @@ $supported = Join-Path $installRoot 'desktop-dist\resources\app\installation-lif
 if (-not (Test-Path -LiteralPath $supported)) {
   $supported = Join-Path $installRoot 'desktop-dist\resources\app.asar.unpacked\installation-lifecycle.js'
 }
-# An isolated upgrade without a persistent marker cannot use the default lock.
-$canRequestGraceful = (Test-Path -LiteralPath $exe) -and
-  ((Test-Path -LiteralPath $supported) -or (Test-ArchivedLifecycle)) -and
-  (-not $InstanceRoot -or (Test-Path -LiteralPath $marker))
-if ($canRequestGraceful) {
-  Write-Output ('STOP|stage|requesting-graceful-quit|owned={0}' -f $owned.Count)
-  Start-Process -FilePath $exe -ArgumentList '--quit-owned-installation' -WindowStyle Hidden
+if ($SkipGraceful) {
+  Write-Output ('STOP|stage|skip-graceful|owned={0}' -f $owned.Count)
 } else {
-  Write-Output ('STOP|stage|graceful-quit-unavailable|owned={0}' -f $owned.Count)
-}
-$deadline = (Get-Date).AddSeconds($WaitSeconds)
-while ((Get-Date) -lt $deadline) {
-  if (@(Get-OwnedInstallProcesses).Count -eq 0) { exit 0 }
-  Start-Sleep -Milliseconds 200
+  # An isolated upgrade without a persistent marker cannot use the default lock.
+  $canRequestGraceful = (Test-Path -LiteralPath $exe) -and
+    ((Test-Path -LiteralPath $supported) -or (Test-ArchivedLifecycle)) -and
+    (-not $InstanceRoot -or (Test-Path -LiteralPath $marker))
+  if ($canRequestGraceful) {
+    Write-Output ('STOP|stage|requesting-graceful-quit|owned={0}' -f $owned.Count)
+    Start-Process -FilePath $exe -ArgumentList '--quit-owned-installation' -WindowStyle Hidden
+  } else {
+    Write-Output ('STOP|stage|graceful-quit-unavailable|owned={0}' -f $owned.Count)
+  }
+  $deadline = (Get-Date).AddSeconds($WaitSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (@(Get-OwnedInstallProcesses).Count -eq 0) {
+      Start-Sleep -Milliseconds 250
+      exit 0
+    }
+    Start-Sleep -Milliseconds 200
+  }
 }
 # Bounded cleanup is restricted to executables within this exact installation.
 $remaining = @(Get-OwnedInstallProcesses)
@@ -116,9 +124,13 @@ if ($remaining.Count -gt 0) {
   $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
   $forceDeadline = (Get-Date).AddSeconds(2)
   while ((Get-Date) -lt $forceDeadline) {
-    if (@(Get-OwnedInstallProcesses).Count -eq 0) { exit 0 }
+    if (@(Get-OwnedInstallProcesses).Count -eq 0) {
+      Start-Sleep -Milliseconds 250
+      exit 0
+    }
     Start-Sleep -Milliseconds 100
   }
 }
 if (@(Get-OwnedInstallProcesses).Count -ne 0) { exit 1 }
+Start-Sleep -Milliseconds 250
 exit 0

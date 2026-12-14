@@ -35,7 +35,7 @@ desktop/
 
 ## 前置要求
 
-1. **Node.js** ≥ 20（与主项目一致）
+1. **Node.js** ≥ 24（与仓库 `engines.node` 及 Windows 便携 Node 锁定一致）
 2. **pnpm** ≥ 8（主项目依赖管理）
 3. **desktop 子包依赖已安装**：
    ```bash
@@ -92,10 +92,10 @@ pnpm desktop:pack
 pnpm desktop:build:mac
 
 # 构建完整的 Windows 安装包（需要 Inno Setup 6）
-pnpm desktop:installer
-# 或带参数跳过某些步骤
-powershell .\desktop\scripts\build-desktop.ps1 -SkipWebBuild -SkipBundleDeps
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1
 ```
+
+> 正式 Windows 发布必须走完整流水线；不要用 `-SkipWebBuild`、`-SkipBundleDeps` 等诊断开关生成发布包。完整入口、中间件锁定、离线缓存和产物核对见 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md)。
 
 ## 打包分发
 
@@ -175,17 +175,16 @@ dist/ClowderAI-{version}-x64.dmg     # Intel Mac
 
 ```bash
 # 一键构建完整安装包（需要 Inno Setup 6）
-pnpm desktop:installer
-
-# 或直接使用 PowerShell 并跳过某些步骤
-.\desktop\scripts\build-desktop.ps1 -SkipWebBuild -SkipBundleDeps
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1
 ```
+
+正式发布请从干净工作区直接运行完整流水线，并严格按 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md) 核对 Redis/Node/Electron 锁定与版本一致性。诊断开关不得用于正式包。
 
 构建流程（`desktop/scripts/build-desktop.ps1`）：
 1. 构建 Web 应用（`pnpm build`）
 2. 冻结生产依赖导出 导出 api / web / mcp-server 运行时包（扁平化 node_modules，无 Windows junction）
-3. 下载 Node.js 便携版（ABI 版本与构建机一致，确保 native 模块兼容）
-4. 下载/复制 Windows 便携版 Redis
+3. 打包 Node.js 24 便携版（主版本与构建机一致，确保 native 模块 ABI 兼容）
+4. 校验并打包锁定的 Windows 便携版 Redis 8.12.2（版本、SHA256、重复 `--save` 启动冒烟）
 5. 构建 Electron 壳（`electron-builder --win --dir`）
 6. 编译 Inno Setup 安装包（`dist/ClowderAI-Setup-x.x.x.exe`）
 
