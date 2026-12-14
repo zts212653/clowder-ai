@@ -9154,7 +9154,7 @@ pdl:
           # rendered its label as an icon-only "+" and silently opened an input.
           - type: button
             primary: true
-            label: t:placement.frustrationConfirm
+            label: "@card.confirmLabel"
             act: proposalOwnerDecide
             args:
               mid: "@mid"

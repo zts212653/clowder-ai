@@ -913,6 +913,7 @@
     "edit": "Modified",
     "skip": "Skip",
     "frustrationSkip": "Ignore",
+    "frustrationFeedback": "Go to feedback",
     "frustrationContext": "View context ({0})",
     "frustrationDetails": "View diagnostics",
     "proposal": {

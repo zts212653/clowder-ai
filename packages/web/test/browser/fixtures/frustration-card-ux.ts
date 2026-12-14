@@ -6,6 +6,10 @@ import { buildFrustrationIssueCard } from '../../../../api/src/domains/cats/serv
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from '../../../src/pdl/__tests__/chat-fixture';
 import { chatModels } from '../../../src/pdl/chat-models';
 
+// Classic PDL scripts share the page's global lexical scope.
+declare const S: Record<string, Record<string, unknown>>;
+declare function pdlRegister(fragment: unknown, pluginId: string, plugin: unknown, changed: () => void): void;
+
 type FixturePort = {
   threadId: string;
   data: unknown;
@@ -27,6 +31,11 @@ type FixturePort = {
 
 (async () => {
   const w = window as unknown as Record<string, unknown>;
+  // Optional real plugin panel used by the external evidence run; the committed
+  // fixture falls back to a tiny placeholder frame.
+  const intentVariant = new URLSearchParams(location.search).get('intentVariant');
+  const injectedPanels = w.__intentPluginPanelPanels as Record<string, string> | undefined;
+  const injectedPanel = injectedPanels?.[intentVariant ?? ''] ?? w.__intentPluginPanelHtml;
   const data = fixtureData();
   const issue: FrustrationIssue = {
     issueId: 'fi_card_ux',
@@ -115,6 +124,8 @@ type FixturePort = {
     richRender: async () => '',
     navResize: { width: () => 240, min: 160, max: () => 400 },
     async get(path: string, params?: Record<string, string>) {
+      if (/^\/api\/plugins\/[^/]+\/panel$/u.test(path))
+        return { html: typeof injectedPanel === 'string' ? injectedPanel : '<p>反馈面板</p>' };
       if (path.startsWith('/api/console-themes/packages')) {
         const url = new URL(path, location.origin);
         if (params && Object.keys(params).length) url.search = new URLSearchParams(params).toString();
@@ -134,10 +145,23 @@ type FixturePort = {
       if (path === '/api/concierge/work/mentions/last-handling') return { receipt: null };
       return {};
     },
-    async post() {
+    async post(path: string, _params: Record<string, unknown>, _body: unknown) {
+      if (/^\/api\/plugins\/[^/]+\/.+$/u.test(path))
+        return {
+          result: {
+            targets: [{ id: 'github', label: 'GitHub', configured: true }],
+            clients: [],
+            items: [],
+            journal: null,
+            // The intern variant's bootstrap shape; both variants are satisfied by one stub.
+            settings: { project: 'fixture/project', issueCreateUrl: 'https://example.test/issues/new' },
+            draft: null,
+          },
+        };
       return {};
     },
-    async action() {
+    async action(name: string) {
+      if (name === 'proposalOwnerDecide') return { ok: true };
       return true;
     },
   };
@@ -145,6 +169,35 @@ type FixturePort = {
     start: (port: FixturePort, models: unknown) => Promise<void>;
   };
   await chat.start(port, chatModels);
+  // Host intent dispatch fixtures: one installed declarer per mutually-exclusive
+  // variant, so the card's neutral issueReport handoff can be exercised without
+  // any Host source naming a plugin id.
+  const variant = new URLSearchParams(location.search).get('intentVariant');
+  if (variant === 'public' || variant === 'intern') {
+    const pk = variant === 'public' ? 'official.feedback' : 'official.feedback-intern';
+    const node = variant === 'public' ? 'feedback.panel' : 'feedbackIntern.panel';
+    const popup = variant === 'public' ? 'feedback' : 'feedbackIntern';
+    S.plugins = { ...S.plugins, [pk]: { installed: true, on: true } };
+    pdlRegister(
+      {
+        ns: variant === 'public' ? 'feedback' : 'feedbackIntern',
+        intents: { issueReport: { open: { node, as: 'float' } } },
+        popups: { [popup]: { at: 'center' } },
+        views: {
+          [node]: {
+            type: 'frame',
+            popup,
+            ...(typeof injectedPanel === 'string' ? { html: { request: 'panel' } } : { html: '<p>反馈面板</p>' }),
+            title: '反馈',
+          },
+        },
+        ...(typeof injectedPanel === 'string' ? { requests: { panel: { path: 'panel' } } } : {}),
+      },
+      pk,
+      { pluginId: pk },
+      () => {},
+    );
+  }
   w.themeReady = true;
 })().catch((error) => {
   (window as unknown as Record<string, unknown>).themeError = String(

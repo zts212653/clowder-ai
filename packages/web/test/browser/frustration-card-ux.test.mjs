@@ -236,6 +236,46 @@ test(
       await page.waitForTimeout(1200);
       report.measurements.push({ viewport: 390, state: 'normal', ...(await measure()) });
       await shot('frustration-card-mobile-normal.png');
+
+      // Neutral issueReport handoff: the same card confirm must open whichever
+      // mutually-exclusive feedback variant is installed, and stay local when none is.
+      for (const [variant, pk, popup] of [
+        ['public', 'official.feedback', 'feedback'],
+        ['intern', 'official.feedback-intern', 'feedbackIntern'],
+        ['none', '', ''],
+      ]) {
+        await page.goto(`https://frustration-card.test/?intentVariant=${variant}`);
+        await page.waitForFunction('window.themeReady || window.themeError');
+        assert.equal(await page.evaluate('window.themeError'), undefined, `${variant}: the fixture boots`);
+        const intentCard = page.locator('.cafe-m[data-mid="frustration-1"]');
+        await intentCard.waitFor({ state: 'visible' });
+        await intentCard.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(1200);
+        const confirm = intentCard.getByRole('button', { name: /记录问题|去反馈/ });
+        assert.equal(await confirm.count(), 1, `${variant}: the primary action is available`);
+        await confirm.click();
+        await page.waitForTimeout(600);
+        const intentState = await page.evaluate(() => ({
+          popOn: { ...S.popOn },
+          intents: Object.fromEntries(
+            Object.entries(S.plug || {}).map(([plugin, value]) => [plugin, value['intent.issueReport']]),
+          ),
+        }));
+        if (variant === 'none') {
+          assert.equal(intentState.popOn[popup], undefined, 'no plugin: no panel is opened');
+          assert.deepEqual(Object.values(intentState.intents).filter(Boolean), [], 'no plugin: no prefill stashed');
+        } else {
+          assert.equal(intentState.popOn[popup], true, `${variant}: the declared panel opens`);
+          const prefill = intentState.intents[pk];
+          assert.ok(prefill, `${variant}: the prefill lands in the plugin state`);
+          assert.equal(prefill.source, 'auto-diagnostic');
+          assert.equal(prefill.issueId, 'fi_card_ux');
+          assert.match(String(prefill.detailsMarkdown), /quota_exceeded/);
+        }
+        report.checks.push(`issueReport ${variant}`);
+        await shot(`intent-${variant}.png`);
+      }
       assert.deepEqual(report.errors, []);
     } finally {
       await browser.close();

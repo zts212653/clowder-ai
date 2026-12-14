@@ -3,6 +3,29 @@
 function chatOwnerData() {
   return chatDataSnapshot.project && chatDataSnapshot.project.chatOwners;
 }
+function frustrationIssueBlock(mid) {
+  const message = chatMessageIndex.get(mid);
+  const blocks = message && message.extra && message.extra.rich && message.extra.rich.blocks;
+  return (
+    (blocks || []).find(function (block) {
+      return block && block.meta && block.meta.kind === 'frustration_auto_issue';
+    }) || null
+  );
+}
+function frustrationIssuePayload(mid) {
+  const block = frustrationIssueBlock(mid);
+  if (!block) return null;
+  const meta = block.meta || {};
+  return {
+    source: 'auto-diagnostic',
+    issueId: meta.issueId == null ? '' : String(meta.issueId),
+    threadId: String((chatDataSnapshot.chat && chatDataSnapshot.chat.threadId) || ''),
+    title: String(block.title || ''),
+    summary: String(block.bodyMarkdown || ''),
+    hint: String(block.bodyMarkdown || ''),
+    detailsMarkdown: typeof meta.detailsMarkdown === 'string' ? meta.detailsMarkdown : '',
+  };
+}
 function chatOwnerMessageVM(x) {
   const message = chatMessageIndex.get(x.mid);
   if (!message || !message.extra) return x;
@@ -72,6 +95,12 @@ function chatOwnerMessageVM(x) {
           })
         : [],
       canConfirm: !!frustration && pending,
+      // Neutral label: any enabled plugin that declared the issueReport intent can take it.
+      confirmLabel: !frustration
+        ? ''
+        : typeof pdlIntentAvailable === 'function' && pdlIntentAvailable('issueReport')
+          ? tc('chatCards.frustrationFeedback')
+          : tc('placement.frustrationConfirm'),
       noticeText: (pending && data.proposalErrors[x.mid]) || (read && read.error) || '',
       // A confirmed failure continues as a public report in the same card: the GitHub plugin's issue draft card
       // (review, edit, create, publish, backlink) starts from the report the host cleaned.
@@ -517,7 +546,20 @@ function bindChatOwners() {
   };
   A.proposalOwnerDecide = async function (d) {
     const r = await chatAction('proposalOwnerDecide', d);
-    return r !== false && r.ok;
+    const ok = r !== false && r.ok;
+    // The record is already confirmed; handing the context to a plugin is a neutral,
+    // best-effort follow-up. No plugin means the local record alone, without an error.
+    if (ok && d && d.op === 'confirm') {
+      const payload = frustrationIssuePayload(d.mid);
+      if (payload) {
+        try {
+          A.openPluginIntent({ name: 'issueReport', payload: payload });
+        } catch {
+          // Keep the confirmed record; a plugin handoff failure must not undo it.
+        }
+      }
+    }
+    return ok;
   };
   A.proposalOwnerRefresh = function (d) {
     return chatAction('proposalOwnerRefresh', d);

@@ -46,6 +46,7 @@ const PDL_PAGES = {};
    被打开的东西是 views 里的一个节点：PDL 视图，或 type: 'frame' 的独立页面（src、route、bridge、focus）；panel 是它在标签式容器里那一项的标题和图标 */
 const PDL_PLUGINS = [];        /* 已注册（已安装）的插件，按安装顺序 */
 const PDL_PLUGIN_REQ = {};   /* 插件 → 它登记的请求（名字 → { path 插件内相对路径, method, query }）；读写都走宿主的通用转发 /api/plugins/<id>/<path> */
+const PDL_PLUGIN_INTENTS = {};   /* 插件 → 它声明的前端意图（名字 → { open: { node, as } }）；宿主只按名字找，不认识具体意图或插件 id */
 const PDL_INSERT_SKIPS = {};   /* 插件 → 没插进去的插入（[{ id, reason }]，插件详情里可见） */
 const PDL_PLUGIN_FRAGS = {};   /* 插件 → 它登记的 PDL 片段（生效的描述里列出它提供了什么） */     /* 插件 → 它对宿主的操作（和用户层同一种格式） */
 /* ═════════════ 插槽基数：keyed / chain / single ═════════════
@@ -117,6 +118,7 @@ function pdlRegisterNodes(frag, pk, inserts) {
   const owner = pk ? { plugin: pk } : {};
   Object.keys(frag.views || {}).forEach(function (id) { const v = frag.views[id]; if (pk) { v.plugin = pk; pdlTagActs(v, pk); } if (v.panel) v.panel = v.panel.map(pdlText); PDL_VIEWS[id] = v; });
   if (pk && frag.requests) PDL_PLUGIN_REQ[pk] = frag.requests;
+  if (pk && frag.intents) PDL_PLUGIN_INTENTS[pk] = frag.intents;
   Object.keys(frag.popups || {}).forEach(function (k) {
     const d = frag.popups[k], f = Object.keys(PDL_VIEWS).find(function (id) { return PDL_VIEWS[id].popup === k; });
     const ins = (inserts || []).find(function (x) { return ((x.node || {}).open || {}).node === f; }), entry = ins ? (pk ? 'plugin:' + pk + '/' : '') + ins.id : null;
@@ -290,11 +292,79 @@ function pdlUnregister(pk, treeChanged) {
   Object.keys(PDL_REPLACES).forEach(function (t) { PDL_REPLACES[t] = PDL_REPLACES[t].filter(function (x) { return x.pk !== pk; }); });
   Object.keys(frag.popups || {}).forEach(function (k) { delete PDL_POPUPS[k]; delete POPUPS[k]; delete S.popOn[k]; });
   Object.keys(PDL_SLOT_ITEMS).forEach(function (slot) { PDL_SLOT_ITEMS[slot] = PDL_SLOT_ITEMS[slot].filter(function (x) { return x.plugin !== pk; }); });
-  [PDL_PLUGIN_REQ, PDL_PLUGIN_FRAGS, PDL_SLOT_REJECTS].forEach(function (m) { delete m[pk]; });
+  [PDL_PLUGIN_REQ, PDL_PLUGIN_INTENTS, PDL_PLUGIN_FRAGS, PDL_SLOT_REJECTS].forEach(function (m) { delete m[pk]; });
   delete WHEN['plugin.' + pk]; delete PDL_PLUGIN_LOADED[pk];
   PDL_PLUGINS.splice(PDL_PLUGINS.indexOf(pk), 1);
   if (frag.inserts) (treeChanged || pdlTreeChanged)(); else renderForget();   /* 从主题文档重算一遍（用户放过的插件节点还是引用，插件回来时回到原处） */
 }
+/* ───────── 中立的前端意图（插件声明，宿主只按名字分发）─────────
+   插件在 console/pdl.yaml 里写 intents: { <名字>: { open: { node, as } } }。宿主不认识意图名和插件 id：分发只按名字
+   在已启用、已登记的插件里找；预填对象按扁平安全上限裁剪后放进该插件的 plug state，面板通过 frame bridge 领取一次即删。 */
+function pdlIntentDecl(name) {
+  const key = String(name || '');
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key)) return null;
+  for (const pk of PDL_PLUGINS) {
+    const decl = (PDL_PLUGIN_INTENTS[pk] || {})[key];
+    if (!decl || !decl.open || !decl.open.node || !plugOn(pk)) continue;
+    const view = PDL_VIEWS[decl.open.node];
+    if (!view || view.plugin !== pk) continue;
+    return { plugin: pk, name: key, decl: decl };
+  }
+  return null;
+}
+function pdlIntentAvailable(name) { return !!pdlIntentDecl(name); }
+const PDL_INTENT_LIMITS = { keys: 24, string: 4000, total: 16000 };
+const PDL_INTENT_TTL_MS = 5 * 60 * 1000;
+/* 预填只带扁平值：字符串 / 有限数字 / 布尔；超长截断，未知类型丢弃。插件拿到的是数据，不是 HTML。 */
+function pdlIntentPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {}; let total = 0, count = 0;
+  for (const k of Object.keys(value)) {
+    if (count >= PDL_INTENT_LIMITS.keys) break;
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)) continue;
+    const v = value[k];
+    if (typeof v === 'string') {
+      const s = v.length > PDL_INTENT_LIMITS.string ? v.slice(0, PDL_INTENT_LIMITS.string) : v;
+      if (total + s.length > PDL_INTENT_LIMITS.total) continue;
+      total += s.length; out[k] = s; count += 1;
+    } else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+      out[k] = v; count += 1;
+    }
+  }
+  return out;
+}
+/* 领取一次：面板通过 bridge 声明自己处理这个 intent，拿到预填后就删，下次手动打开不重复带旧数据。 */
+function pdlIntentClaim(plugin, name) {
+  const key = String(name || '');
+  if (!PDL_PLUGIN_INTENTS[plugin] || !PDL_PLUGIN_INTENTS[plugin][key]) return null;
+  const held = S.plug && S.plug[plugin], slot = 'intent.' + key;
+  if (!held || !Object.prototype.hasOwnProperty.call(held, slot)) return null;
+  const value = held[slot];
+  const at = held[slot + '.at'];
+  delete held[slot + '.at'];
+  delete held[slot];
+  // A prefill that was never claimed before the panel closed is stale, not a
+  // surprise for a much later manual open.
+  if (typeof at === 'number' && Date.now() - at > PDL_INTENT_TTL_MS) return null;
+  return value;
+}
+/* 分发：找声明了这个 intent 的已启用插件，把预填放进它的 state，再从它自己的声明打开（默认浮窗）。 */
+function pdlIntentOpen(name, payload) {
+  const hit = pdlIntentDecl(name);
+  if (!hit) return false;
+  S.plug = S.plug || {};
+  S.plug[hit.plugin] = S.plug[hit.plugin] || {};
+  S.plug[hit.plugin]['intent.' + hit.name] = pdlIntentPayload(payload);
+  S.plug[hit.plugin]['intent.' + hit.name + '.at'] = Date.now();
+  pdlPluginNeed(hit.plugin);
+  const view = PDL_VIEWS[hit.decl.open.node], as = hit.decl.open.as || 'float';
+  if (as === 'float' && view.popup) {
+    S.popOn[view.popup] = true;
+    render(true);
+  } else pdlOpenNode({ node: hit.decl.open.node, as: as }, null);
+  return true;
+}
+A.openPluginIntent = function (d) { return d && typeof d === 'object' ? pdlIntentOpen(d.name, d.payload) : false; };
 /* ═════════════ 插入点═════════════
    插件把自己的节点插进这棵树（容器树、内容容器、视图、消息模板、行模板；按树算，和屏幕上画没画出来无关）。
    定位：anchor 是一个公开的节点 id——容器 id、入口 id、块的字面 key、动作名 act；with 是一组条件（都要成立），每条

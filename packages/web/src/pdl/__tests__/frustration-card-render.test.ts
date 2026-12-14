@@ -92,6 +92,7 @@ const frustrationCard = {
     { mid: 'm1', v: 'confirm', id: 'frustration-m1', offerId: '', sourceMessageRevision: '' },
   ],
   canConfirm: true,
+  confirmLabel: '记录问题',
   noticeText: '',
   result: null,
 };

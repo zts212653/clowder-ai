@@ -1313,6 +1313,7 @@
     "edit": "修改",
     "skip": "跳过",
     "frustrationSkip": "忽略",
+    "frustrationFeedback": "去反馈",
     "frustrationContext": "查看上下文（{0} 条）",
     "frustrationDetails": "查看诊断详情",
     "proposal": {

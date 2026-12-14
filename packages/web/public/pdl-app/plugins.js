@@ -2141,6 +2141,17 @@ function bindPluginRequests() {
           if (opened !== true) throw new Error('Open thread is unavailable');
           return true;
         }
+        if (m.type === 'intent') {
+          // A plugin view may claim only an intent its own package declared. The prefill is
+          // deleted by the claim, so a later manual open never receives stale context.
+          if (!el.hasAttribute('srcdoc')) throw new Error('Intent is only available to a plugin HTML view');
+          const name = m.value;
+          if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name))
+            throw new Error('Invalid intent name');
+          if (!plugOn(pk) || !(PDL_PLUGIN_INTENTS[pk] || {})[name])
+            throw new Error('Intent is not granted to this view');
+          return pdlIntentClaim(pk, name);
+        }
         if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
           return PLATFORM.clipboard(m.value).then(() => true);
