@@ -28,6 +28,7 @@ test('real preview retains public connector identity and blocks without exposing
   });
   const [dto] = await enrichQueueEntries([admitted.entry], messages);
   assert.deepEqual(dto.messagePreview, {
+    timestamp: message.timestamp,
     connector: 'weixin',
     replyTo: 'owned-reply',
     contentBlocks: message.contentBlocks,

@@ -103,7 +103,7 @@ for (const boundary of ['recalled', 'root-revoked', 'file-drift', 'unmapped-quot
         ? f.messages.append({
             userId: 'operator',
             threadId: f.thread.id,
-            catId: null,
+            from: { kind: 'user', userId: 'operator' },
             mentions: ['codex-astra'],
             timestamp: Date.now() + 1,
             content: 'Please change this.',
@@ -181,7 +181,10 @@ for (const boundary of [
     const f = await firstFileFixture(t);
     if (boundary === 'wrong-owner') f.message.userId = 'someone-else';
     if (boundary === 'wrong-thread') f.message.threadId = 'another-thread';
-    if (boundary === 'cat-source') f.message.catId = f.cat.actor.actorId;
+    if (boundary === 'cat-source') {
+      f.message.from = { kind: 'agent', catId: f.cat.actor.actorId };
+      f.message.catId = f.cat.actor.actorId;
+    }
     if (boundary === 'no-mention') f.message.mentions = [];
     if (boundary === 'whisper') {
       f.message.visibility = 'whisper';

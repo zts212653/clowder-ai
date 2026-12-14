@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,9 +29,14 @@ test('registered directory reveal uses the same local-human action fence and rea
     childProcess.execFile = original;
     syncBuiltinESMExports();
   });
+  const { windowsFileActions } = await import('../src/domains/workspace/windows-file-actions.js');
+  t.mock.method(windowsFileActions, 'run', async (action: string, path: string) => {
+    calls.push({ command: action, args: [path] });
+    return undefined;
+  });
   const { registerWorkspaceFileActions } = await import('../src/routes/workspace-file-actions.js');
   const { registerWorktrees } = await import('../src/domains/workspace/workspace-security.js');
-  const root = await mkdtemp(join(tmpdir(), 'workspace-directory-action-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'workspace-directory-action-')));
   await writeFile(join(root, 'file.md'), 'File');
   registerWorktrees([{ id: 'directory-action-fixture', root, head: '', branch: '' }]);
   const app = Fastify();
@@ -53,17 +58,17 @@ test('registered directory reveal uses the same local-human action fence and rea
   }
   assert.equal(calls.length, 0);
   const reveal = await app.inject({ method: 'POST', url, headers: human });
-  assert.equal(reveal.statusCode, process.platform === 'darwin' ? 200 : 422, reveal.body);
-  if (process.platform === 'darwin') {
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.command, 'open');
-    assert.equal(calls[0]?.args[0], '-R');
-  }
+  const desktop = process.platform === 'darwin' || process.platform === 'win32';
+  assert.equal(reveal.statusCode, desktop ? 200 : 422, reveal.body);
+  if (process.platform === 'win32') assert.deepEqual(calls, [{ command: 'reveal', args: [root] }]);
+  if (process.platform === 'darwin') assert.deepEqual(calls, [{ command: 'open', args: ['-R', root] }]);
+  if (!desktop) assert.deepEqual(calls, []);
   const count = calls.length;
   const forged = await app.inject({ method: 'POST', url, headers: human, payload: { path: '/etc' } });
   assert.equal(forged.statusCode, 400);
   const directoryOpen = await app.inject({ method: 'POST', url: url.replace('/reveal?', '/open?'), headers: human });
-  assert.equal(directoryOpen.statusCode, 404, 'Directories have no default-app open action');
+  assert.equal(directoryOpen.statusCode, 403, directoryOpen.body);
+  assert.deepEqual(directoryOpen.json(), { error: 'file_action_not_permitted' });
   await rm(root, { recursive: true, force: true });
   const gone = await app.inject({ method: 'POST', url, headers: human });
   assert.equal(gone.statusCode, 404, 'The path is resolved again after the menu read');

@@ -52,7 +52,8 @@ test('projects only the typed pending request as a qualified personal decision a
     coverage:
       | 'all_registered_F246_producers'
       | 'current_linked_F310_five_producers'
-      | 'pending_f306_structured_choices',
+      | 'pending_f306_structured_choices'
+      | 'owner_personal_ignored_items',
   ) => ({
     status: 'available' as const,
     startedAt: 1,
@@ -74,7 +75,11 @@ test('projects only the typed pending request as a qualified personal decision a
       },
       undefined,
       [],
-      undefined,
+      {
+        mode: 'visible',
+        snapshot: { ownerUserId, revision: 1, entries: [] },
+        state: source('owner_personal_ignored_items'),
+      },
       undefined,
       undefined,
       {

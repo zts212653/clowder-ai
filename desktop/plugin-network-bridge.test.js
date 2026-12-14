@@ -2,9 +2,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { after, test } = require('node:test');
 const { createPluginNetworkBridge } = require('./plugin-network-bridge');
+
+// Isolate desktop profile and instance root before loading service-manager.js
+// so direct `node --test desktop/plugin-network-bridge.test.js` runs never
+// write to or prune real Windows/macOS application log directories.
+const moduleRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-bridge-test-')));
+const envKeys = ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'CAT_CAFE_DESKTOP_INSTANCE_ROOT'];
+const priorEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+for (const key of envKeys.slice(0, 4)) process.env[key] = moduleRoot;
+delete process.env.CAT_CAFE_DESKTOP_INSTANCE_ROOT;
 const ServiceManager = require('./service-manager');
+for (const [key, value] of Object.entries(priorEnv)) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
+after(() => fs.rmSync(moduleRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 async function request(endpoint, token, target) {
   return fetch(`${endpoint}/fetch`, {

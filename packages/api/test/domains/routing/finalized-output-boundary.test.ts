@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { realpath, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { readMessageOutputLayout } from '@cat-cafe/shared';
+import { catRegistry, readMessageOutputLayout } from '@cat-cafe/shared';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { RoutingMessageOutputProjection } from '../../../src/domains/cats/services/agents/routing/message-output-projection.js';
 import {
   createRoutingMessageTransform,
@@ -31,19 +34,49 @@ test('recorded native output through the bundled AGY Worker keeps its boundary a
   const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
   const nativeSessionId = rows.at(-1).result.conversation_id;
   const expected = rows.at(-1).result.response;
-  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-    grantAgentAdapterNativeRuntime({ action }) {
-      if (action === 'openSession') return { prepare: async () => ({ agentFile: 'fixture-agent/agent.md' }) };
-      if (action !== 'startTurn') return;
-      return {
-        async *run() {
-          yield { kind: 'record', value: { event: 'init', conversation_id: nativeSessionId } };
-          for (const value of rows) yield { kind: 'record', value };
-          yield { kind: 'exit', code: 0 };
-        },
-      };
-    },
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+  const previous = catRegistry.getAllConfigs();
+  const model = 'gemini-3-pro';
+  catRegistry.register(catId, {
+    ...previous.opus,
+    id: catId,
+    clientId: 'google',
+    carrier: 'cli',
+    configurationSource: 'native_tool',
+    agentProvider: 'plugin:official.agent-agy/agy',
+    agyProfile: { enabled: true, carrier: 'native', model, autoApprove: true },
   });
+  const path = process.env.PATH;
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(previous)) catRegistry.register(id, config);
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+    invalidateCliCommand('agy');
+  });
+  const windows = process.platform === 'win32';
+  const exe = join(projectRoot, windows ? 'agy.cmd' : 'agy');
+  const script = join(projectRoot, 'agy-fixture.cjs');
+  const trace = [{ event: 'init', conversation_id: nativeSessionId }, ...rows];
+  await writeFile(
+    script,
+    [
+      'const rows = ' + JSON.stringify(trace),
+      'const arg = key => process.argv.includes(key) ? process.argv[process.argv.indexOf(key)+1] : undefined;',
+      'const init = { agent:arg("--agent"), cwd:require("node:fs").realpathSync("."),model:arg("--model"),permission_mode:process.argv.includes("--sandbox")?"request-review":"always-proceed" };',
+      'console.log(JSON.stringify({...rows.shift(),init}));',
+      'process.stdin.once("data", () => { for(const row of rows) console.log(JSON.stringify(row)); });',
+      'process.stdin.resume();',
+    ].join('\n'),
+  );
+  await writeFile(
+    exe,
+    windows ? '@node "%~dp0agy-fixture.cjs" %*\r\n' : '#!/bin/sh\nexec node "$(dirname "$0")/agy-fixture.cjs" "$@"\n',
+    { mode: 0o755 },
+  );
+  process.env.PATH = projectRoot + delimiter + (path ?? '');
+  invalidateCliCommand('agy');
+  assert.equal(await realpath(resolveCliCommand('agy')), await realpath(exe));
   const service = new RegisteredSessionAgentService({
     catId,
     ref,
@@ -65,8 +98,14 @@ test('recorded native output through the bundled AGY Worker keeps its boundary a
     hostSessionId: 'fixture-session',
     invocationId: owner.turnInvocationId,
     workingDirectory: projectRoot,
+    executionAccountProjectRoot: projectRoot,
+    async beforeProviderLaunch(request) {
+      assert.ok(request.message);
+    },
+    executionPreferences: { clientId: 'google', carrier: 'cli', model, nativeAuthentication: true },
     signal: t.signal,
   })) {
+    assert.notEqual(message.type, 'error', message.error);
     if (message.textMode === 'replace') replacements += 1;
     accept(message);
   }

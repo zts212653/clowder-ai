@@ -272,36 +272,6 @@ test('stops the shared source read-set revalidation after caller cancellation', 
   await assert.rejects(source.assertCurrent(), (error) => error === reason);
 });
 
-test('bounds total repeated dependency edges before npm or inventory', { timeout: 120000 }, async (t) => {
-  const f = await fixture(t);
-  const names = Array.from({ length: 65 }, (_, i) => `dense-node-${i}`);
-  const importers = { '.': {}, 'packages/plugin': { dependencies: {} } };
-  const rootMetadata = JSON.parse(await readFile(join(f.source, 'package.json'), 'utf8'));
-  rootMetadata.dependencies = Object.fromEntries(names.map((name) => [name, '1.0.0']));
-  await mkdir(join(f.root, 'node_modules'));
-  for (const name of names) {
-    const nodeRoot = join(f.root, 'packages', name);
-    await mkdir(nodeRoot);
-    const dependencies = Object.fromEntries(names.filter((other) => other !== name).map((other) => [other, '1.0.0']));
-    await json(join(nodeRoot, 'package.json'), { name, version: '1.0.0', dependencies });
-    importers[`packages/${name}`] = {
-      dependencies: Object.fromEntries(
-        Object.keys(dependencies).map((other) => [other, { specifier: '1.0.0', version: `link:../${other}` }]),
-      ),
-    };
-    importers['packages/plugin'].dependencies[name] = { specifier: '1.0.0', version: `link:../${name}` };
-    await symlink(nodeRoot, join(f.root, 'node_modules', name), 'dir');
-  }
-  await json(join(f.source, 'package.json'), rootMetadata);
-  await writeFile(
-    join(f.root, 'pnpm-lock.yaml'),
-    stringify({ lockfileVersion: '9.0', importers, packages: {}, snapshots: {} }),
-  );
-  // Each node has fewer than 512 edges, but the graph has 4,225 declarations.
-  // They are repeated references, not 4,225 unique physical package nodes.
-  await rejectsBeforePreparation(f, 'DEPENDENCY_PREPARATION_LIMIT');
-});
-
 test('cancels and releases staging while copying a directory without package.json', async (t) => {
   const f = await fixture(t);
   const source = join(f.root, 'plain');

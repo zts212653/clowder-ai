@@ -48,7 +48,7 @@ async function importHidden(f: Awaited<ReturnType<typeof fixture>>, body: string
   f.messages.append({
     userId: f.principal.userId,
     threadId: f.message.threadId,
-    catId: null,
+    from: { kind: 'user', userId: f.principal.userId },
     mentions: ['codex61-sol'],
     content: body,
     visibility: 'whisper',
@@ -67,7 +67,8 @@ test('F326 takeover returns the original Cat audience version while the journal 
   const f = await fixture();
   t.after(f.cleanup);
   await importHidden(f, 'Private before takeover');
-  const result = await f.requests.takeOver({ sourceMessageId: f.message.id, operationId: randomUUID() }, f.principal);
+  const input = { sourceMessageId: f.message.id, operationId: randomUUID() };
+  const result = await f.requests.takeOver(input, f.principal);
   const raw = f.store.requests.get(result.record.requestId, f.principal.userId);
   assert.ok(raw);
   assert.equal(result.stage, 'accepted');
@@ -84,7 +85,7 @@ test('F326 takeover returns the original Cat audience version while the journal 
   assert.deepEqual(result.record.payload.intent, raw.payload.intent);
   const immutableJournal = structuredClone(raw);
   await importHidden(f, 'Private after takeover');
-  const replay = await f.requests.takeOver({ sourceMessageId: f.message.id, operationId: randomUUID() }, f.principal);
+  const replay = await f.requests.takeOver(input, f.principal);
   assert.equal(replay.record.payload.source.kind, 'video-project');
   if (replay.record.payload.source.kind !== 'video-project') throw new Error('Expected project source');
   assert.equal(replay.record.payload.source.expectedReviewRevision, view.review.revision);
@@ -126,7 +127,8 @@ for (const revoked of ['source', 'task'] as const)
 test('F326 a real visible follow-up updates the Cat outbound version without rewriting the accepted journal', async (t) => {
   const f = await fixture();
   t.after(f.cleanup);
-  const result = await f.requests.takeOver({ sourceMessageId: f.message.id, operationId: randomUUID() }, f.principal);
+  const input = { sourceMessageId: f.message.id, operationId: randomUUID() };
+  const result = await f.requests.takeOver(input, f.principal);
   const raw = structuredClone(f.store.requests.get(result.record.requestId, f.principal.userId));
   assert.ok(raw);
   if (raw.payload.source.kind !== 'video-project') throw new Error('Expected project source');
@@ -149,7 +151,7 @@ test('F326 a real visible follow-up updates the Cat outbound version without rew
     },
   });
   const visible = await f.importer.reviews.read({ principal: f.principal, reviewId: raw.payload.source.reviewId });
-  const replay = await f.requests.takeOver({ sourceMessageId: f.message.id, operationId: randomUUID() }, f.principal);
+  const replay = await f.requests.takeOver(input, f.principal);
   assert.equal(replay.record.payload.source.kind, 'video-project');
   if (replay.record.payload.source.kind !== 'video-project' || result.record.payload.source.kind !== 'video-project')
     throw new Error('Expected project source');
@@ -248,7 +250,7 @@ test('F326 an unrelated whisper withdrawn during a real owner read never enters 
   const privateSource = f.messages.append({
     userId: f.principal.userId,
     threadId: f.message.threadId,
-    catId: null,
+    from: { kind: 'user', userId: f.principal.userId },
     mentions: [f.principal.actor.actorId],
     visibility: 'whisper',
     whisperTo: [f.principal.actor.actorId],

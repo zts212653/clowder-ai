@@ -28,6 +28,13 @@ test('lost snapshot response resumes the exact F138 object after file drift and 
     },
   });
   const f = await createLiveReviewFixture(root, 'image/png', undefined, source);
+  const publishedMediaIds = () =>
+    f.messages
+      .getByThread(f.thread.id)
+      .filter((message) => message.extra?.rich?.blocks.some((block) => block.kind === 'media_gallery'))
+      .map((message) => message.id);
+  const originalPublications = publishedMediaIds();
+  assert.equal(originalPublications.length, 1);
   const fileStore = new WorkspaceContentReviewStore(join(root, 'files.sqlite'));
   t.after(async () => {
     await f.dispatch.close();
@@ -152,9 +159,9 @@ test('lost snapshot response resumes the exact F138 object after file drift and 
     (await files.read({ principal: f.human, reviewId: first.reviewId })).review.annotations[0]?.replies?.length,
     1,
   );
-  assert.equal(
-    f.messages.getByThread(f.thread.id).filter((message) => message.catId !== null).length,
-    1,
+  assert.deepEqual(
+    publishedMediaIds(),
+    originalPublications,
     'snapshot admission does not manufacture a published media chat message',
   );
   const task = f.tasks.get(resumed.record.progress.task?.taskId ?? '');

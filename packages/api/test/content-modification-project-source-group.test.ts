@@ -20,7 +20,7 @@ for (const changed of ['project', 'screening', 'input', 'media'] as const)
     const message = f.messages.append({
       userId: f.principal.userId,
       threadId: f.principal.threadId,
-      catId: null,
+      from: { kind: 'user', userId: f.principal.userId },
       mentions: [f.principal.actor.actorId],
       content: 'Mixed source admission probe',
       timestamp: Date.now(),
@@ -47,7 +47,7 @@ test('F326 two actual marks on one frozen source remain actionable through one r
   const message = f.messages.append({
     userId: f.principal.userId,
     threadId: f.principal.threadId,
-    catId: null,
+    from: { kind: 'user', userId: f.principal.userId },
     mentions: [f.principal.actor.actorId],
     content: 'Two same-source marks',
     timestamp: Date.now(),
@@ -86,7 +86,7 @@ for (const kind of ['thread', 'workspace_file'] as const)
     const message = f.messages.append({
       userId: f.principal.userId,
       threadId: f.principal.threadId,
-      catId: null,
+      from: { kind: 'user', userId: f.principal.userId },
       mentions: [f.principal.actor.actorId],
       content: 'Keep the original context and these words with the frozen movie position',
       timestamp: Date.now(),

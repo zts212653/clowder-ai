@@ -8,10 +8,12 @@ import { parse, stringify } from 'smol-toml';
 import {
   migrateAndPersistCapabilities,
   resolveServersForCat,
+  withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../src/config/capabilities/capability-orchestrator.js';
 import { readInvocationMcpConfig } from '../src/config/capabilities/invoke-mcp-config.js';
 import { readCodexMcpConfig } from '../src/config/capabilities/mcp-config-adapters.js';
+import { migrateOwnedRetiredProbes } from '../src/config/capabilities/retired-probe-migration.js';
 import {
   migrateStartupCodexMcpConfig,
   regenerateStartupCliConfigs,
@@ -25,7 +27,7 @@ for (const [preview, canonical, codexEnabled] of [
   [false, true, true],
   [true, true, true],
 ])
-  test(`startup retires only fingerprinted F193 probes with byte-exact backups; preview=${preview}; canonical=${canonical}; codexEnabled=${codexEnabled}`, async (t) => {
+  test(`migration retires only fingerprinted F193 probes with byte-exact backups; preview=${preview}; canonical=${canonical}; codexEnabled=${codexEnabled}`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'f333-retired-probes-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     for (const directory of ['.git', '.cat-cafe', '.codex']) await mkdir(join(root, directory));
@@ -97,20 +99,19 @@ for (const [preview, canonical, codexEnabled] of [
         ['probe-connected', 'probe-env', 'probe-off'].every((name) => descriptors.some((entry) => entry.name === name)),
       );
     }
-    const env = {
-      CAT_CAFE_DEPLOYMENT_ID: preview ? 'alpha-fixture' : 'runtime',
-      CAT_CAFE_RUNTIME_ROOT: root,
-      CAT_CAFE_CONFIG_ROOT: root,
-      CAT_CAFE_WORKSPACE_ROOT: root,
-    };
-    const removed = await migrateStartupCodexMcpConfig(root, env);
     if (preview) {
+      const removed = await migrateStartupCodexMcpConfig(root, {
+        CAT_CAFE_DEPLOYMENT_ID: 'alpha-fixture',
+        CAT_CAFE_RUNTIME_ROOT: root,
+        CAT_CAFE_CONFIG_ROOT: root,
+        CAT_CAFE_WORKSPACE_ROOT: root,
+      });
       assert.deepEqual(removed, []);
       for (const [file, bytes] of Object.entries(original))
         assert.equal(await readFile(join(root, file), 'utf8'), bytes);
       return;
     }
-    assert.deepEqual(new Set(removed), new Set(['probe-connected', 'probe-env', 'probe-off']));
+    assert.deepEqual(new Set(await migrateFixture(root)), new Set(['probe-connected', 'probe-env', 'probe-off']));
     const caps = JSON.parse(await readFile(join(root, '.cat-cafe/capabilities.json'), 'utf8'));
     assert.equal(caps.customField, 'preserve');
     assert.deepEqual(
@@ -147,12 +148,12 @@ for (const [preview, canonical, codexEnabled] of [
       assert.equal(await readFile(join(directory, backup), 'utf8'), bytes);
       assert.equal((await stat(join(directory, backup))).mode & 0o777, 0o600);
       const after = await readFile(path, 'utf8');
-      await migrateStartupCodexMcpConfig(root, env);
+      await migrateFixture(root);
       assert.equal(await readFile(path, 'utf8'), after, 'repeat migration preserves canonical bytes');
     }
   });
 
-test('startup preserves customized capabilities even when their F193 command and payload match', async (t) => {
+test('probe migration preserves customized capabilities even when their F193 command and payload match', async (t) => {
   const code = await readFile(new URL('./fixtures/f193-retired-probe-source.txt', import.meta.url), 'utf8');
   const probes = {
     'probe-connected': { command: 'node', args: ['--input-type=module', '--eval', code] },
@@ -189,7 +190,7 @@ test('startup preserves customized capabilities even when their F193 command and
   }
 });
 
-test('startup preserves customized F193 launches in capability, Claude JSON and Codex TOML', async (t) => {
+test('probe migration preserves customized F193 launches in capability, Claude JSON and Codex TOML', async (t) => {
   const code = await readFile(new URL('./fixtures/f193-retired-probe-source.txt', import.meta.url), 'utf8');
   for (const change of [
     { cwd: '/user-owned' },
@@ -307,7 +308,15 @@ test('canonical capability normalization retires legacy launches before regenera
     );
     assert.deepEqual(
       discovery.config.capabilities.find((entry) => entry.id === 'unrelated'),
-      canonical.capabilities.find((entry: { id: string }) => entry.id === 'unrelated'),
+      {
+        ...canonical.capabilities.find((entry: { id: string }) => entry.id === 'unrelated'),
+        discoveredFromAliases: ['claude', 'codex'],
+        sourceVariants: ['claude', 'codex'].map((discoveredFrom) => ({
+          discoveredFrom,
+          enabled: true,
+          mcpServer: launches.unrelated,
+        })),
+      },
     );
     assert.deepEqual(JSON.parse(await readFile(join(root, '.mcp.json'), 'utf8')).mcpServers, {
       unrelated: launches.unrelated,
@@ -318,13 +327,7 @@ test('canonical capability normalization retires legacy launches before regenera
   }
 });
 
-async function migrateFixture(root: string): Promise<string[]> {
-  await mkdir(join(root, '.git'));
-  await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
-  return migrateStartupCodexMcpConfig(root, {
-    CAT_CAFE_DEPLOYMENT_ID: 'runtime',
-    CAT_CAFE_RUNTIME_ROOT: root,
-    CAT_CAFE_CONFIG_ROOT: root,
-    CAT_CAFE_WORKSPACE_ROOT: root,
-  });
+// Startup also imports external MCP servers. Check byte preservation before that separate write.
+function migrateFixture(root: string): Promise<string[]> {
+  return withCapabilityLock(root, () => migrateOwnedRetiredProbes(root));
 }

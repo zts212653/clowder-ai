@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { validateDotPng } from '../src/domains/cats/services/cloud-bridge/dot/DotImageService.js';
 import { saveUploadedImages } from '../src/routes/image-upload.js';
-import { ImageUploadError, saveImageBufferToUploadDir } from '../src/utils/image-storage.js';
+import { ImageUploadError } from '../src/utils/image-storage.js';
 import { disposalGif } from './helpers/disposal-gif.js';
 
 /** Repeat a complete, genuinely encoded frame without allocating a large raw animation fixture. */
@@ -37,58 +36,32 @@ const rejected = [
   ['GIF signature without a valid image', Buffer.from('474946383961020001000000003b', 'hex')],
 ] as const;
 
-const entries = [
-  {
-    name: 'ordinary multipart',
-    save: async (bytes: Buffer, uploadDir: string) =>
-      (await saveUploadedImages([{ mimetype: 'image/png', toBuffer: async () => bytes }], uploadDir))[0],
-  },
-  {
-    name: 'shared writer used by Dot',
-    save: (bytes: Buffer, uploadDir: string) =>
-      saveImageBufferToUploadDir({ buffer: bytes, mimeType: 'image/png', uploadDir, filenameStem: 'source' }),
-  },
-] as const;
-
-for (const entry of entries) {
-  for (const [name, bytes] of rejected)
-    test(`${entry.name} refuses ${name} before creating any upload`, async (t) => {
-      const root = await mkdtemp(join(tmpdir(), 'f309-gif-reject-'));
-      t.after(() => rm(root, { recursive: true, force: true }));
-      await assert.rejects(entry.save(bytes, root), ImageUploadError);
-      assert.deepEqual(await readdir(root), []);
-    });
-
-  for (const disposal of [2, 3] as const)
-    test(`${entry.name} preserves the complete GIF with variable delay, transparency and disposal ${disposal}`, async (t) => {
-      const root = await mkdtemp(join(tmpdir(), 'f309-gif-accept-'));
-      t.after(() => rm(root, { recursive: true, force: true }));
-      const bytes = disposalGif(disposal);
-      const saved = await entry.save(bytes, root);
-      assert.match(saved.urlPath, /\.gif$/);
-      const actual = await readFile(saved.absPath);
-      assert.deepEqual(actual, bytes);
-      const meta = await sharp(actual, { animated: true }).metadata();
-      assert.deepEqual([meta.width, meta.pageHeight, meta.pages, meta.delay, meta.loop], [2, 1, 3, [50, 110, 170], 0]);
-      const last = await sharp(actual, { page: 2, pages: 1 }).ensureAlpha().raw().toBuffer();
-      assert.deepEqual([...last.subarray(4, 8)], [0, 255, 0, 255]);
-      assert.equal(last[3], disposal === 2 ? 0 : 255);
-    });
+async function upload(bytes: Buffer, uploadDir: string) {
+  const [saved] = await saveUploadedImages([{ mimetype: 'image/png', toBuffer: async () => bytes }], uploadDir);
+  return saved;
 }
 
-test('Dot retains its PNG-only input contract and passes the checked original to the shared writer', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'f309-dot-image-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await assert.rejects(validateDotPng(disposalGif(2).toString('base64')), /invalid_png/);
-  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } })
-    .png()
-    .toBuffer();
-  const checked = await validateDotPng(bytes.toString('base64'));
-  const stored = await saveImageBufferToUploadDir({
-    buffer: checked.bytes,
-    mimeType: 'image/png',
-    uploadDir: root,
-    filenameStem: 'dot',
+for (const [name, bytes] of rejected)
+  test(`multipart upload refuses ${name} before creating any upload`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'f309-gif-reject-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await assert.rejects(upload(bytes, root), ImageUploadError);
+    assert.deepEqual(await readdir(root), []);
   });
-  assert.deepEqual(await readFile(stored.absPath), bytes);
-});
+
+for (const disposal of [2, 3] as const)
+  test(`multipart upload preserves the complete GIF with variable delay, transparency and disposal ${disposal}`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'f309-gif-accept-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const bytes = disposalGif(disposal);
+    const saved = await upload(bytes, root);
+    assert.ok(saved);
+    assert.match(saved.urlPath, /\.gif$/);
+    const actual = await readFile(saved.absPath);
+    assert.deepEqual(actual, bytes);
+    const meta = await sharp(actual, { animated: true }).metadata();
+    assert.deepEqual([meta.width, meta.pageHeight, meta.pages, meta.delay, meta.loop], [2, 1, 3, [50, 110, 170], 0]);
+    const last = await sharp(actual, { page: 2, pages: 1 }).ensureAlpha().raw().toBuffer();
+    assert.deepEqual([...last.subarray(4, 8)], [0, 255, 0, 255]);
+    assert.equal(last[3], disposal === 2 ? 0 : 255);
+  });

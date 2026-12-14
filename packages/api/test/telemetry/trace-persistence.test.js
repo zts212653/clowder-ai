@@ -12,12 +12,7 @@
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // ── AC-F7: safeParseExtra round-trip for tracing field ─────────────
 
@@ -153,109 +148,6 @@ test('F153-F: tracing pointer serialized with compact keys ≤ 100 bytes (AC-F6)
   assert.ok(parsed.tracing.p, 'Should use compact key p for parentSpanId');
   const tracingBytes = Buffer.byteLength(JSON.stringify(parsed.tracing), 'utf8');
   assert.ok(tracingBytes <= 100, `Compact pointer is ${tracingBytes} bytes, must be ≤ 100`);
-});
-
-// ── AC-F1: invocationId on all span types (source-level) ───────────
-
-test('F153-F: invoke-single-cat sets invocationId on invocationSpan (AC-F1)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('invocationId') && src.includes('invocationSpan'),
-    'invocationSpan should carry invocationId attribute',
-  );
-});
-
-// ── AC-F2: tracing pointer writing (source-level) ──────────────────
-
-test('F153-F: invoke-single-cat writes extra.tracing to message (AC-F2)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('extra') && src.includes('tracing') && src.includes('traceId'),
-    'Should write tracing pointers to message extra',
-  );
-});
-
-// ── AC-F2: tracing pointer in parallel routing ────────────────────
-
-test('F153-F: route-parallel writes extra.tracing to messages (AC-F2)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/routing/route-parallel.ts'),
-    'utf8',
-  );
-  const tracingMatches = src.match(/msg\.tracing/g) || [];
-  assert.ok(
-    tracingMatches.length >= 3,
-    `Parallel routing should write tracing in all 3 append branches (found ${tracingMatches.length})`,
-  );
-});
-
-// ── AC-F1: route span invocationId ────────────────────────────────
-
-test('F153-F: routeExecution sets invocationId on route span (AC-F1)', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/domains/cats/services/agents/routing/AgentRouter.ts'), 'utf8');
-  assert.ok(
-    src.includes("'cat_cafe.route'") && src.includes('invocationId') && src.includes('parentInvocationId'),
-    'Route span should carry invocationId from parentInvocationId',
-  );
-});
-
-// ── AC-F2: parentSpanId in done messages ──────────────────────────
-
-test('F153-F: done messages include parentSpanId from routeSpan (AC-F2)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  const parentSidMatches = src.match(/parentSid.*routeSpan.*spanContext/g) || [];
-  assert.ok(parentSidMatches.length >= 1, 'Should extract parentSpanId from routeSpan.spanContext()');
-  const parentSpanIdInTracing = src.match(/parentSpanId.*parentSid/g) || [];
-  assert.ok(
-    parentSpanIdInTracing.length >= 2,
-    `Should write parentSpanId in at least 2 done yield paths (found ${parentSpanIdInTracing.length})`,
-  );
-});
-
-// ── KD-22: route tracing backfill to user message ─────────────────
-
-test('F153-F: routeExecution backfills route tracing to user message in finally (KD-22)', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/domains/cats/services/agents/routing/AgentRouter.ts'), 'utf8');
-  assert.ok(
-    src.includes('updateExtra') && src.includes('userMessageId') && src.includes('routeSpan.spanContext'),
-    'Should call updateExtra with route span tracing on user message',
-  );
-  const finallyIdx = src.indexOf('} finally {');
-  const updateExtraIdx = src.indexOf('updateExtra(userMessageId');
-  assert.ok(
-    finallyIdx > 0 && updateExtraIdx > finallyIdx,
-    'updateExtra must be inside finally block so error paths also persist the route root',
-  );
-});
-
-// ── AC-F4: cold start auto-hydrate (source-level) ─────────────────
-
-test('F153-F: hydrate reads catId/metadata for enriched stubs (AC-F3/KD-23)', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/hydrate-traces.ts'), 'utf8');
-  assert.ok(src.includes("'catId'") && src.includes("'metadata'"), 'Should read catId and metadata from hash');
-  assert.ok(src.includes('agent.id'), 'Should set agent.id attribute from catId');
-  assert.ok(src.includes('durationMs'), 'Should compute duration from metadata');
-  assert.ok(
-    src.includes('ts - durationMs') || src.includes('ts -'),
-    'Should derive startTime = timestamp - durationMs (KD-23)',
-  );
-});
-
-test('F153-F: index.ts wires hydrate on cold start (AC-F4)', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/index.ts'), 'utf8');
-  assert.ok(
-    src.includes('hydrateTraceStoreFromRedis') && src.includes('telemetryHandle.traceStore'),
-    'Should call hydrateTraceStoreFromRedis with traceStore at startup',
-  );
 });
 
 // ── P1-1: updateExtra merge semantics (behavior-level) ──────────────

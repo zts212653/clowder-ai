@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { createWorkspaceContentReviewComposition } from '../src/domains/collaborative-content/workspace-review/composition.js';
-import { MAX_WORKSPACE_COLLABORATION_BYTES } from '../src/domains/workspace/workspace-content-source.js';
+import { MAX_WORKSPACE_VIDEO_BYTES } from '../src/domains/workspace/workspace-content-source-contract.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
 import { registerWorkspaceContentReviewRoutes } from '../src/routes/workspace-content-review-routes.js';
 
@@ -19,7 +19,8 @@ test('large media navigation preserves the registered file and range reader with
   const content = createWorkspaceContentReviewComposition({ dataDir: join(root, 'state'), ownerUserId: 'operator' });
   const headers = { 'x-cat-cafe-user': 'operator' };
   const path = 'master.mp4';
-  const size = MAX_WORKSPACE_COLLABORATION_BYTES + 123;
+  // Use a sparse file one byte beyond the streamed MP4 limit.
+  const size = MAX_WORKSPACE_VIDEO_BYTES + 1;
   try {
     const handle = await open(join(root, path), 'w');
     await handle.write(Buffer.from('bounded-video-reader'));

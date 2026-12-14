@@ -92,7 +92,7 @@ test('a confirmed execution conversation grants the named Task owner the exact s
   );
   const published = f.messages.append({
     userId: 'operator',
-    catId: f.cat.actor.actorId,
+    from: { kind: 'agent', catId: f.cat.actor.actorId },
     threadId: execution.id,
     mentions: [],
     timestamp: Date.now(),

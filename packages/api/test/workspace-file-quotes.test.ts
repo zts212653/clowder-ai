@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createCatId } from '@cat-cafe/shared';
+import { createCatId, type MessageFrom } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
@@ -31,11 +31,19 @@ test('file quotes are a read-only projection of authorized original messages, wi
     locator: { worktreeId: 'work', path: 'guide.md' },
   });
   const revision = description.revision;
-  const append = (id: string, version: string | undefined, threadId = own.id, userId = 'operator') =>
+  const append = (
+    id: string,
+    version: string | undefined,
+    {
+      threadId = own.id,
+      userId = 'operator',
+      from = { kind: 'agent', catId: createCatId('codex-astra') },
+    }: { threadId?: string; userId?: string; from?: MessageFrom } = {},
+  ) =>
     messages.append({
       userId,
       threadId,
-      catId: createCatId('codex-astra'),
+      from,
       content: '猫自己的正文不进入文件投影',
       mentions: [],
       timestamp: Date.now(),
@@ -60,9 +68,9 @@ test('file quotes are a read-only projection of authorized original messages, wi
   const current = append('current', revision);
   append('legacy', undefined);
   append('changed', `sha256:${'b'.repeat(64)}`);
-  append('foreign-owner', revision, foreign.id, 'other');
-  append('foreign-thread', revision, foreign.id);
-  append('missing-default-thread', revision, 'default');
+  append('foreign-owner', revision, { threadId: foreign.id, userId: 'other' });
+  append('foreign-thread', revision, { threadId: foreign.id });
+  append('missing-default-thread', revision, { threadId: 'default' });
   const recalled = append('recalled', revision);
   recalled.recall = { version: 1, exposure: 'none', recalledAt: Date.now() };
   const deleted = append('deleted', revision);
@@ -75,7 +83,6 @@ test('file quotes are a read-only projection of authorized original messages, wi
     request.sessionUserId =
       request.headers['x-test-user'] === 'anonymous' ? null : (request.headers['x-test-user'] as string) || 'operator';
   });
-  // The pre-existing registrar ignores this dependency until the new read route is implemented: the RED is a route 404.
   const deps = { reviews, fileQuotes: { source, messages, threads } };
   registerWorkspaceContentReviewRoutes(app, deps);
   t.after(async () => {
@@ -202,11 +209,9 @@ test('file quotes are a read-only projection of authorized original messages, wi
   await t.test('projects published queued cat references without publishing queued human or Host work', async () => {
     const queued = append('queued-cat', revision);
     queued.deliveryStatus = 'queued';
-    const privateHuman = append('queued-human', revision);
-    privateHuman.catId = null;
+    const privateHuman = append('queued-human', revision, { from: { kind: 'user', userId: 'operator' } });
     privateHuman.deliveryStatus = 'queued';
-    const privateHost = append('queued-host', revision);
-    privateHost.catId = createCatId('system');
+    const privateHost = append('queued-host', revision, { from: { kind: 'system', service: 'system' } });
     privateHost.deliveryStatus = 'queued';
     const canceled = append('canceled-cat', revision);
     canceled.deliveryStatus = 'queued';
@@ -248,7 +253,7 @@ test('one large-page projection resolves 1200 quotes from one authorized text sn
     messages.append({
       userId: 'operator',
       threadId: thread.id,
-      catId: createCatId('codex61-sol'),
+      from: { kind: 'agent', catId: createCatId('codex61-sol') },
       content: 'quoted',
       mentions: [],
       timestamp: message,

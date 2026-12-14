@@ -5,40 +5,40 @@ import { pendingProviderStops } from '../src/domains/cats/services/agents/invoca
 import type { WindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
 import { fixture } from './helpers/plugin-member-router-fixture.js';
 
-let createWindowsScope: typeof import('../src/utils/windows-provider-host.js').createWindowsProviderHostScope;
-Object.assign(globalThis, {
-  controlledMemberWindowsScope: (options: Parameters<typeof createWindowsScope>[0]) => createWindowsScope(options),
-});
-const windowsHostUrl = new URL('../src/utils/windows-provider-host.ts', import.meta.url).href;
-const fixtureUrl = `data:text/javascript,${encodeURIComponent(
-  `export * from ${JSON.stringify(windowsHostUrl)}; export const createWindowsProviderHostScope = globalThis.controlledMemberWindowsScope;`,
-)}`;
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (
-      context.parentURL?.endsWith('/invocation/invoke-single-cat.ts') &&
-      specifier.endsWith('/windows-provider-host.js')
-    ) {
-      return { url: fixtureUrl, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (!url.endsWith('/invocation/invoke-single-cat.ts')) return loaded;
-    const source = loaded.source!.toString();
-    const guard = /process\.platform\s*===\s*['"]win32['"]\s*&&\s*service\.windowsProviderHosts/;
-    assert.match(source, guard);
-    return { ...loaded, source: source.replace(guard, 'service.windowsProviderHosts') };
-  },
-});
-await import('../src/domains/plugin/member-sessions/router.js');
-hooks.deregister();
-
-test('a controlled member forwards its original Windows Job proof and completes its own receipt', async (t) => {
+test('a controlled member forwards the original provider stop proof and completes its own receipt', async (t) => {
   let checks = 0;
-  createWindowsScope = async ({ execution }) =>
-    ({ execution, close: async () => ++checks > 1, clearEvidence: () => {} }) as WindowsProviderHostScope;
+  // Keep platform selection intact. Control only the host factory used by this invocation.
+  function scope({ execution }: { execution: WindowsProviderHostScope['execution'] }): WindowsProviderHostScope {
+    return {
+      execution,
+      async take() {
+        throw new Error('The fixture never starts a native process');
+      },
+      close: async () => ++checks > 1,
+      clearEvidence() {},
+    };
+  }
+  Object.assign(globalThis, { controlledMemberScope: scope });
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const resolved = nextResolve(specifier, context);
+      if (!context.parentURL?.endsWith('/invocation/invoke-single-cat.ts')) return resolved;
+      const factory = specifier.endsWith('/windows-provider-host.js')
+        ? 'createWindowsProviderHostScope'
+        : specifier.endsWith('/agent-adapter-platform-process.js')
+          ? 'createUnixProviderHostScope'
+          : undefined;
+      if (!factory) return resolved;
+      const source = `export * from ${JSON.stringify(resolved.url)}; export const ${factory} = globalThis.controlledMemberScope;`;
+      return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
+    },
+  });
+  try {
+    await import('../src/domains/plugin/member-sessions/router.js');
+  } finally {
+    hooks.deregister();
+    Reflect.deleteProperty(globalThis, 'controlledMemberScope');
+  }
   const f = await fixture(t, true);
   const events = await f.collect();
   const pending = events.find((event) => event.providerTeardown === 'unconfirmed');
@@ -51,25 +51,30 @@ test('a controlled member forwards its original Windows Job proof and completes 
   const confirmedAt = await stop.confirmation();
   assert.ok(confirmedAt);
   const turn = await stop.settle(confirmedAt);
-  assert.equal(turn?.status, 'succeeded');
+  assert.ok(turn);
+  assert.equal(turn.status, 'succeeded');
   assert.equal(checks, 2);
-  const running = (await f.store.get(f.row.sessionId))!.value.executions['event-1']!;
+  const running = (await f.store.get(f.row.sessionId))?.value.executions['event-1'];
+  assert.ok(running?.responseMessageId);
+  assert.ok(turn.endedAt);
   assert.equal(running.phase, 'running');
-  await f.messages.commitLifecycleResponseTerminal(running.responseMessageId!, {
+  await f.messages.commitLifecycleResponseTerminal(running.responseMessageId, {
     invocationId: stop.invocationId,
     status: 'completed',
-    completedAt: turn.endedAt!,
+    completedAt: turn.endedAt,
     content: 'the original response',
     mentions: [],
   });
   const readReceipt = () => f.store.journal.execution(f.row, 'event-1');
-  await stop.settleMemberReceipt?.('unrelated-response');
+  assert.ok(stop.settleMemberReceipt);
+  await stop.settleMemberReceipt('unrelated-response');
   assert.notEqual((await readReceipt())?.phase, 'succeeded');
-  await stop.settleMemberReceipt?.(running.responseMessageId!);
+  await stop.settleMemberReceipt(running.responseMessageId);
   const receipt = await readReceipt();
-  assert.equal(receipt?.phase, 'succeeded');
+  assert.ok(receipt);
+  assert.equal(receipt.phase, 'succeeded');
   assert.equal(receipt.invocationId, stop.invocationId);
-  await stop.settleMemberReceipt?.(running.responseMessageId!);
+  await stop.settleMemberReceipt(running.responseMessageId);
   assert.deepEqual(await readReceipt(), receipt);
   const settled = await f.port.execute({
     sessionId: f.row.sessionId,

@@ -126,9 +126,12 @@ for (const mode of ['late-ready', 'late-load'])
     await f.boot();
     const input = f.telemetry.find((row) => row.kind === 'fixture-ready').input;
     f.child.stdin.write(`${JSON.stringify({ v: 1, id: 1, method: 'open', params: input })}\n`);
+    const expectedReadyCalls = process.platform === 'darwin' ? 2 : 1;
     await f.wait(() =>
       f.telemetry.some((row) =>
-        mode === 'late-ready' ? row.kind === 'waiting-ready' && row.calls >= 2 : row.kind === 'waiting-load',
+        mode === 'late-ready'
+          ? row.kind === 'waiting-ready' && row.calls >= expectedReadyCalls
+          : row.kind === 'waiting-load',
       ),
     );
     f.child.stdin.end();

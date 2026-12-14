@@ -14,7 +14,8 @@ for (const mode of ['append', 'augment'] as const) {
       1,
       `publication must create one durable platform continuation without Human resend: ${f.errors.map(String).join('; ')}`,
     );
-    const carrier = f.carriers()[0]!;
+    const [carrier] = f.carriers();
+    assert.ok(carrier);
     assert.equal(carrier.source?.meta?.sourceMessageId, f.humanMessage.id);
     assert.equal(carrier.source?.meta?.requestId, f.request.record.requestId);
     assert.equal(carrier.source?.meta?.taskId, f.request.record.progress.task?.taskId);
@@ -29,7 +30,8 @@ for (const mode of ['append', 'augment'] as const) {
     assert.equal(execution?.state, 'running');
     assert.equal(execution?.invocationId, childId);
     assert.notEqual(execution?.invocationId, f.child.invocationId, 'old finished child must not cover new execution');
-    const reviewId = f.request.record.progress.review!.reviewId;
+    const reviewId = f.request.record.progress.review?.reviewId;
+    assert.ok(reviewId);
     const read = await f.app.inject({
       method: 'POST',
       url: '/api/callbacks/artifact-review/read',
@@ -38,7 +40,8 @@ for (const mode of ['append', 'augment'] as const) {
     });
     assert.equal(read.statusCode, 200, read.body);
     const view = await f.reviews.readCurrent(reviewId, f.cat);
-    const round = view.review.rounds.at(-1)!;
+    const round = view.review.rounds.at(-1);
+    assert.ok(round);
     const response = await f.app.inject({
       method: 'POST',
       url: '/api/callbacks/artifact-review/respond',
@@ -66,7 +69,7 @@ for (const mode of ['append', 'augment'] as const) {
     assert.equal(
       f.messages
         .getByThread(f.thread.id, 100, 'operator')
-        .filter((message) => message.userId === 'operator' && message.catId === null && !message.source).length,
+        .filter((message) => message.from?.kind === 'user' && message.from.userId === 'operator').length,
       1,
     );
   });
@@ -91,7 +94,11 @@ test('publication return stays durable across an outbox-to-Queue failure and rep
     if (input.source.meta?.kind === 'resume_media_publication') throw new Error('fixture_queue_unavailable');
     return deliver(input);
   };
-  await f.recover();
+  await assert.rejects(
+    f.recover(),
+    (error) =>
+      error instanceof AggregateError && error.errors.some((cause) => cause.message === 'fixture_queue_unavailable'),
+  );
   assert.equal(
     f.store.returns.pending().filter((intent) => String(intent.kind) === 'resume_media_publication').length,
     1,

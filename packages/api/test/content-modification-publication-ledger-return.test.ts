@@ -96,19 +96,19 @@ test('a native publication with a linked ledger returns a candidate and replays 
   assert.equal(f.carriers().length, 1);
 });
 
-test('a ledger-backed accepted native selector survives durable reservation and recovery through a reopened store', async (t) => {
+test('a reopened store recovers a committed ledger publication after review persistence fails', async (t) => {
   const { f, childId } = await ledgerContinuation(t);
   const input = inputFor(f, childId);
-  const publish = f.media.publishVersion.bind(f.media);
-  f.media.publishVersion = async () => {
-    throw new Error('fixture_owner_unavailable');
-  };
+  // Recovery can project an existing owner receipt, but cannot authorize a fresh publication.
+  const finish = t.mock.method(f.store, 'finishVersion', () => {
+    throw new Error('fixture_review_store_unavailable');
+  });
   const failed = await f.app.inject(input);
   assert.equal(failed.statusCode, 500, failed.body);
   const pending = f.store.pendingVersion(input.payload.reviewId);
   assert.ok(pending);
   assert.ok(pending.payload && typeof pending.payload === 'object' && 'publicationSource' in pending.payload);
-  f.media.publishVersion = publish;
+  finish.mock.restore();
   const reopened = new ArtifactReviewStore(f.store.database.name);
   try {
     assert.deepEqual(reopened.pendingVersion(input.payload.reviewId), pending);

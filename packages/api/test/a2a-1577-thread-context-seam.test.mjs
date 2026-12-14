@@ -428,7 +428,7 @@ for (const committed of [false, true]) {
 }
 
 for (const unknown of [false, true]) {
-  test(`Append lost admission reply ${unknown ? 'with unavailable' : 'with readable'} History never requeues committed target or calls provider`, async (t) => {
+  test(`Append lost admission reply with ${unknown ? 'unavailable' : 'readable'} History protects the sibling without calling the provider`, async (t) => {
     const f = await fixture(t);
     const a = await f.enqueue();
     let calls = 0;
@@ -471,12 +471,23 @@ for (const unknown of [false, true]) {
       assert.deepEqual(row.claimedTargetIds, ['opus']);
       assert.deepEqual(row.targets, ['opus', 'codex']);
     } else {
-      assert.deepEqual(row.targets, ['codex']);
-      assert.equal(get(a.message.id).lifecycle.dispatchRefs.find((ref) => ref.targetId === 'opus').phase, 'settled');
+      // The provider never received this input. Roll back only the exact Append, leaving its sibling queued.
+      assert.equal(row.status, 'queued');
+      assert.deepEqual(row.targets, ['codex', 'opus']);
+      const { dispatchRefs, appendFailures } = get(a.message.id).lifecycle;
+      assert.deepEqual(dispatchRefs, []);
+      assert.deepEqual(
+        appendFailures.map(({ targetId, acceptance }) => [targetId, acceptance]),
+        [['opus', 'not_accepted']],
+      );
+      assert.deepEqual(get(f.response.id).lifecycle.inputMessageIds, []);
     }
     f.messages.getById = get;
     await f.queue.hydrateFromLedger(f.messages);
-    assert.deepEqual((await f.queue.getDurableEntry(f.threadId, a.entry.id)).targets, ['codex']);
+    assert.deepEqual(
+      (await f.queue.getDurableEntry(f.threadId, a.entry.id)).targets,
+      unknown ? ['codex'] : ['codex', 'opus'],
+    );
     assert.equal(calls, 0);
   });
 }

@@ -19,16 +19,16 @@ test('source policy matches the exact locked contract and rejects the next candi
   };
   assert.equal(
     packageJson.dependencies['@clowder-ai/plugin-contract'],
-    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.8.tgz',
+    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz',
   );
   const archive = await readFile(
-    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.8.tgz', import.meta.url),
+    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz', import.meta.url),
   );
   assert.equal(
     createHash('sha256').update(archive).digest('hex'),
-    'a3e371f85581015fa298e122de47e8e834c7505b38c572ab089956f5ac9b4914',
+    '0b723af7aecf5c46c6525eb6232d0e3ffa64fa67f74c9e676f0ad657a2f6c0fa',
   );
-  assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.8');
+  assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.13');
   assert.equal(PLUGIN_MANIFEST_CONTRACT_MAX_VERSION, currentContract);
   assert.equal(isManifestContractSupported(currentContract, PLUGIN_MANIFEST_CONTRACT_RANGE), true);
   assert.equal(isManifestContractSupported('0.1.0-beta.13', PLUGIN_MANIFEST_CONTRACT_RANGE), true);

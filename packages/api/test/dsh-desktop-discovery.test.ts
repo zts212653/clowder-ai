@@ -9,6 +9,18 @@ import { discoverDshRuntimes } from '../src/routes/native-dsh-discovery.js';
 import { discoverNativeRuntimes } from '../src/routes/native-runtimes.js';
 import { resolveDshDesktopHome } from '../src/utils/dsh-desktop-launch.js';
 
+function registryFixture(args: string[], roots: string[]): string {
+  const keys = roots.map((_, index) => 'HKEY_CURRENT_USER\\Software\\Harness' + index);
+  if (args[0] === 'query') {
+    return keys.map((key) => key + '\r\n    DisplayName    REG_SZ    DeepSeek Harness\r\n').join('\r\n');
+  }
+  assert.equal(args[0], 'export');
+  const location = roots[keys.indexOf(args[1]!)];
+  assert.ok(location);
+  writeFileSync(args[2]!, '"InstallLocation"=' + JSON.stringify(location), 'utf16le');
+  return '';
+}
+
 function useWin32Platform(t: test.TestContext) {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -63,7 +75,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
       throw Error('discovery must not block the API event loop');
     });
     t.mock.method(childProcess, 'execFile', (_file, _args, _options, callback) => {
-      setImmediate(() => callback(null, JSON.stringify([desktop]), ''));
+      setImmediate(() => callback(null, registryFixture(_args, [desktop]), ''));
     });
     syncBuiltinESMExports();
     t.after(() => {
@@ -121,8 +133,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     useWin32Platform(t);
     let running = true;
     t.mock.method(childProcess, 'execFile', (_file, args, _options, callback) => {
-      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-      if (script.includes('Get-ItemProperty')) return callback(null, JSON.stringify([desktop, other]), '');
+      if (_file.endsWith('reg.exe')) return callback(null, registryFixture(args, [desktop, other]), '');
       callback(
         null,
         JSON.stringify({
@@ -158,8 +169,7 @@ test('automatic DSH onboarding uses Desktop alone and ignores the old native ACP
     await t.test(`optional Desktop disambiguation failure preserves discovery: ${String(failure)}`, async (t) => {
       useWin32Platform(t);
       t.mock.method(childProcess, 'execFile', (_file, args, _options, callback) => {
-        const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-        if (script.includes('Get-ItemProperty')) return callback(null, JSON.stringify([desktop, other]), '');
+        if (_file.endsWith('reg.exe')) return callback(null, registryFixture(args, [desktop, other]), '');
         if (failure instanceof Error) return callback(failure, '', '');
         callback(null, failure, '');
       });

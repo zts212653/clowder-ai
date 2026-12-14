@@ -6,6 +6,12 @@ import { pluginWebhookForwardingRoutes } from '../src/routes/plugin/plugin-webho
 import { threadsRoutes } from '../src/routes/threads.js';
 
 async function fixture(t) {
+  const previousOwner = process.env.DEFAULT_OWNER_USER_ID;
+  process.env.DEFAULT_OWNER_USER_ID = 'alice';
+  t.after(() => {
+    if (previousOwner === undefined) delete process.env.DEFAULT_OWNER_USER_ID;
+    else process.env.DEFAULT_OWNER_USER_ID = previousOwner;
+  });
   const calls = [];
   const webhooks = new DeclaredRuntimeContributions({
     packages: {

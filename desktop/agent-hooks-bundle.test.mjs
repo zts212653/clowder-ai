@@ -133,6 +133,7 @@ test('the real compiled hooks bundle preserves owner admission, complete health 
   const shared = fs.realpathSync(path.join(sourceApi, 'node_modules/@cat-cafe/shared'));
   const names = [
     '@cat-cafe/shared',
+    '@cat-cafe/mcp-server',
     'pino',
     'smol-toml',
     'yaml',
@@ -143,8 +144,9 @@ test('the real compiled hooks bundle preserves owner admission, complete health 
     'unified',
   ];
   for (const name of names) {
-    let source =
-      name === '@cat-cafe/shared' ? shared : path.dirname(require.resolve(name, { paths: [sourceApi, shared] }));
+    let source = name.startsWith('@cat-cafe/')
+      ? fs.realpathSync(path.join(sourceApi, 'node_modules', name))
+      : path.dirname(require.resolve(name, { paths: [sourceApi, shared] }));
     while (
       !fs.existsSync(path.join(source, 'package.json')) ||
       JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8')).name !== name

@@ -44,13 +44,6 @@ test('ordinary MP4 review serves revision-bound byte ranges to the authorized ow
       return { root, canonicalWorktreeId: id };
     },
   });
-  const openedStreams: import('node:stream').Readable[] = [];
-  const openMedia = source.openMedia.bind(source);
-  source.openMedia = async (input) => {
-    const media = await openMedia(input);
-    openedStreams.push(media.stream);
-    return media;
-  };
   const store = new WorkspaceContentReviewStore(join(root, 'reviews.sqlite'));
   const app = Fastify();
   registerWorkspaceContentReviewRoutes(app, { reviews: new WorkspaceContentReviewService({ store, source }) });
@@ -64,6 +57,14 @@ test('ordinary MP4 review serves revision-bound byte ranges to the authorized ow
     });
     assert.equal(prepared.statusCode, 200, prepared.body);
     const { review } = prepared.json();
+    // Count stream opens by media requests after the owner has prepared the snapshot.
+    const openedStreams: import('node:stream').Readable[] = [];
+    const openMedia = source.openMedia.bind(source);
+    source.openMedia = async (input) => {
+      const media = await openMedia(input);
+      openedStreams.push(media.stream);
+      return media;
+    };
     const url = `/api/workspace/content-reviews/${review.reviewId}/media?expectedSourceRevision=${review.source.revision}`;
     const requestRange = (range: string, headers = owner) =>
       app.inject({ method: 'GET', url, headers: { ...headers, range } });
