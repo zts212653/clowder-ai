@@ -832,9 +832,22 @@ if (-not $SkipPortableZip) {
     $zipPath = Join-Path $distDir "$stagingName.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Write-Host "  Compressing to $stagingName.zip ..."
-    Compress-Archive -Path "$staging\*" -DestinationPath $zipPath -CompressionLevel Optimal
+    # Compress-Archive buffers the whole archive in memory and fails on large trees
+    # (~30k files/250MB) in the middle of packaging. Windows' bundled bsdtar streams
+    # the same staging directory into a zip; Compress-Archive stays as a fallback.
+    $tarExe = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if ($tarExe) {
+        & $tarExe.Source -a -c -f $zipPath -C $staging .
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "tar.exe portable zip failed (exit $LASTEXITCODE); falling back to Compress-Archive"
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+        }
+    }
     if (-not (Test-Path $zipPath)) {
-        Write-Err "Compress-Archive did not produce output"
+        Compress-Archive -Path "$staging\*" -DestinationPath $zipPath -CompressionLevel Optimal
+    }
+    if (-not (Test-Path $zipPath)) {
+        Write-Err "Portable zip did not produce output"
         exit 1
     }
 
