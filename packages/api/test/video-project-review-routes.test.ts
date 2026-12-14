@@ -206,7 +206,7 @@ test('HTTP synchronization enforces 100-row durable pages and does not skip a fa
   assert.equal(injectedLimit.statusCode, 400, 'client cannot replace the server paging bound');
 });
 
-test('direct Human review HTTP rejects header spoofing, agent/callback identity and nonlocal/proxied peers', async (t) => {
+test('direct Human review HTTP rejects header spoofing, agent/callback identity and remote/proxied peers', async (t) => {
   const f = await projectReviewHttpFixture();
   t.after(f.cleanup);
   f.setSession(null);
@@ -226,11 +226,18 @@ test('direct Human review HTTP rejects header spoofing, agent/callback identity 
     { 'x-invocation-id': 'spoof' },
     { 'x-callback-token': 'spoof' },
     { 'x-agent-key-secret': 'spoof' },
-    { 'x-forwarded-for': '127.0.0.1' },
   ])
     for (const request of requests) assert.equal((await f.app.inject({ ...request, headers })).statusCode, 401);
-  assert.equal((await f.app.inject({ url: f.url, remoteAddress: '192.168.10.2' })).statusCode, 401);
+  // Every refused request above stayed free of side effects.
   assert.equal(f.store.ledgers.getByContent(f.principal.userId, f.request.contentRef), null);
+  // The supported desktop topology proxies /api from the local page server. That
+  // loopback forwarding header still means "this machine" and must be served, while
+  // a forwarded remote client must stay rejected.
+  for (const request of requests)
+    assert.notEqual((await f.app.inject({ ...request, headers: { 'x-forwarded-for': '127.0.0.1' } })).statusCode, 401);
+  for (const request of requests)
+    assert.equal((await f.app.inject({ ...request, headers: { 'x-forwarded-for': '192.168.1.50' } })).statusCode, 401);
+  assert.equal((await f.app.inject({ url: f.url, remoteAddress: '192.168.10.2' })).statusCode, 401);
 });
 
 test('a project-authorized whisper outsider cannot see opinion, location, source IDs or operation receipt', async (t) => {

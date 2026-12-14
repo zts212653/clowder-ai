@@ -9,7 +9,7 @@ import {
   MODEL_ENV_VARS,
   PORT_ENV_VARS,
 } from '../domains/services/service-manifest.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 
 export const DEFAULT_LIFECYCLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -32,7 +32,9 @@ export function requireLifecycleOwner(request: FastifyRequest, reply: FastifyRep
     setLifecycleOwnerError(reply, 'Authentication required');
     return null;
   }
-  if (!isDirectLoopbackRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
+  // Settings drives service lifecycle through the local page-server proxy on a
+  // packaged desktop; only a forwarded remote client falls outside this machine.
+  if (!isTrustedLocalConsoleRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
     reply.status(403);
     setLifecycleOwnerError(
       reply,
