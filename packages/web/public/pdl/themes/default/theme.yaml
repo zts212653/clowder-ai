@@ -28233,22 +28233,7 @@ pdl:
                   value:
                     of: $.page
                     map:
-                      "true":
-                        of:
-                          - 0
-                          - 1
-                          - 2
-                        item:
-                          of: "@"
-                          map:
-                            "0": "localhost:"
-                            "1": $.port
-                            "2":
-                              of: $.path
-                              map:
-                                /: ""
-                                _: $.path
-                        sep: ""
+                      "true": $.address
                       _: ""
                   placeholder: localhost:5173
                   label: t:wsPreview.address
@@ -28350,21 +28335,10 @@ pdl:
                   key: preview
                   src: $.src
                   title:
-                    of:
-                      - 0
-                      - 1
-                      - 2
-                    item:
-                      of: "@"
-                      map:
-                        "0": "localhost:"
-                        "1": $.port
-                        "2":
-                          of: $.path
-                          map:
-                            /: ""
-                            _: $.path
-                    sep: ""
+                    of: $.page
+                    map:
+                      "true": $.address
+                      _: ""
                   on:
                     message: pvFrameMessage
                   when: $.src

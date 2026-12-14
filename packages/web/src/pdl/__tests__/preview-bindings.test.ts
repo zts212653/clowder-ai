@@ -244,6 +244,36 @@ it('opens an authorized workspace HTML file through the opaque preview grant', a
   });
 });
 
+it('opens a same-origin plugin page as a document preview and refreshes it on every click', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (raw) => {
+    const url = new URL(String(raw), 'https://api.test');
+    if (url.pathname === '/api/preview/status') return response({ available: true, gatewayPort: 4111 });
+    if (url.pathname === '/api/preview/discovered') return response([]);
+    throw new Error(String(raw));
+  });
+  const data = fixtureData();
+  const { result } = renderHook(() => useOwnerProjection('preview', usePreviewBindings(data, 'wt', true), { data }));
+  const path = '/api/plugins/official.paas-easter-egg/credential/paas-abc?threadId=t1';
+
+  await act(() => result.current.action('pvDocument', { v: path }));
+  const first = result.current.project().preview;
+  expect(first.page).toBe(true);
+  expect(first.address).toBe(path);
+  expect(first.port).toBe(0);
+  expect(first.noShot).toBe(true);
+  expect(first.src).toBe(path + '&_pv=1');
+  expect(useChatStore.getState().workspacePreview).toEqual({ port: undefined, path, document: path });
+
+  // Clicking the chat link again keeps one tab but reloads the latest signed page.
+  await act(() => result.current.action('pvDocument', { v: path }));
+  const second = result.current.project().preview;
+  expect(second.src).toBe(path + '&_pv=2');
+  expect(second.address).toBe(path);
+  expect(second.tabs.filter((tab) => tab.path === path)).toHaveLength(1);
+
+  await expect(result.current.action('pvDocument', { v: 'https://example.com/x' })).rejects.toThrow('页面预览地址无效');
+});
+
 it('rejects an HTML path outside the authorized workspace with the localized message', async () => {
   vi.mocked(apiFetch).mockImplementation(async (raw) => {
     const url = new URL(String(raw), 'https://api.test');

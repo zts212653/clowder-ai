@@ -55,16 +55,26 @@ describe('chat Markdown defects (DEF-021)', () => {
     expect(text).toContain('单个 ~ 不动');
   });
 
-  it('keeps same-origin API links as navigation instead of workspace file buttons', () => {
+  it('opens same-origin plugin pages in the workbench page preview instead of a new window', () => {
     const host = document.createElement('div');
     host.innerHTML = vm.runInContext(
       `mdLite('可打开右侧工作台预览，或直接打开 [HTML 凭证](/api/plugins/official.paas-easter-egg/credential/v1?threadId=t1)。')`,
       ctx,
     ) as string;
-    const anchor = host.querySelector<HTMLAnchorElement>('a.md-ext');
-    expect(anchor?.getAttribute('href')).toBe('/api/plugins/official.paas-easter-egg/credential/v1?threadId=t1');
-    expect(anchor?.getAttribute('target')).toBe('_blank');
+    const button = host.querySelector<HTMLButtonElement>('button[data-act="previewUrl"]');
+    expect(button?.dataset.v).toBe('/api/plugins/official.paas-easter-egg/credential/v1?threadId=t1');
+    expect(host.querySelector('a.md-ext')).toBeNull();
     expect(host.querySelector('button[data-act="fileOpen"]')).toBeNull();
+    // External pages keep opening outside the app, and other same-origin API routes
+    // (which may be JSON) stay ordinary navigation links.
+    const externalHost = document.createElement('div');
+    externalHost.innerHTML = vm.runInContext(`mdLite('[docs](https://example.com/docs)')`, ctx) as string;
+    const external = externalHost.querySelector<HTMLAnchorElement>('a.md-ext');
+    expect(external?.getAttribute('href')).toBe('https://example.com/docs');
+    expect(external?.getAttribute('target')).toBe('_blank');
+    const apiHost = document.createElement('div');
+    apiHost.innerHTML = vm.runInContext(`mdLite('[status](/api/health)')`, ctx) as string;
+    expect(apiHost.querySelector<HTMLAnchorElement>('a.md-ext')?.getAttribute('href')).toBe('/api/health');
     // Actual workspace paths still use the file-open action.
     const fileHost = document.createElement('div');
     fileHost.innerHTML = vm.runInContext(`mdLite('[sample](/workspace/docs/sample.md)')`, ctx) as string;

@@ -23,6 +23,8 @@ interface PreviewTab {
   /** Authorized workspace HTML document URL. Takes precedence over the gateway frame. */
   document?: string;
   grantId?: string;
+  /** Bumped when the same document is opened again, so a cached page reloads. */
+  revision?: number;
 }
 type PreviewConsoleEntry = ConsoleEntry & { id: string };
 interface DiscoveredService {
@@ -31,6 +33,15 @@ interface DiscoveredService {
   reachable: boolean;
   worktreeId: string;
   discoveredAt: number;
+}
+/** A same-origin plugin page (for example a PaaS credential) rendered as a document tab. */
+const PLUGIN_PAGE = /^\/api\/plugins\/[^/?#]+\/[^?#]*/;
+function isPluginPage(address: string) {
+  return PLUGIN_PAGE.test(address);
+}
+/** Plugin pages are cacheable only by URL; a revision keeps the same tab refreshing on demand. */
+function refreshableDocument(document: string, revision: number) {
+  return isPluginPage(document) ? document + (document.includes('?') ? '&' : '?') + '_pv=' + revision : document;
 }
 export function usePreviewBindings(data: ChatData, worktreeId: string | null = null, needed: boolean | number = false) {
   const { threadId } = data;
@@ -76,7 +87,7 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
   const pending = useSyncExternalStore(admission.subscribe, admission.getSnapshot, () => null);
   const tab = ui.tabs.find((t) => t.id === ui.active);
   const src =
-    tab?.document ||
+    (tab?.document ? refreshableDocument(tab.document, tab.revision ?? 0) : '') ||
     (tab?.port && gateway.port && health.key === `${threadId}:${tab.port}` && health.reachable
       ? buildPreviewGatewayUrl(gateway.port, tab.port, tab.path)
       : '');
@@ -195,7 +206,7 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       ui.warn = error.message;
       changed((n) => n + 1);
     });
-  }, [threadId, target?.port, target?.path]);
+  }, [threadId, target?.port, target?.path, target?.document]);
   useEffect(() => {
     requestAdmission();
   }, [pending, visible, src]);
@@ -224,7 +235,33 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
     }).catch(() => undefined);
   };
   const previewError = (message: string) => new Error(message);
+  // A chat link to a same-origin plugin page opens in the workbench page preview.
+  // Re-opening bumps the revision so the frame reloads the latest signed voucher.
+  const openDocument = (relative: string) => {
+    capture.current?.reject(previewError('预览地址已变化'));
+    capture.current = null;
+    ready.current = false;
+    let item = ui.tabs.find((t) => t.document === relative) ?? ui.tabs.find((t) => t.document && t.path === relative);
+    if (item) {
+      item.port = 0;
+      item.path = relative;
+      item.document = relative;
+      item.revision = (item.revision ?? 0) + 1;
+    } else {
+      item = { id: crypto.randomUUID(), port: 0, path: relative, document: relative, revision: 1 };
+      ui.tabs.push(item);
+    }
+    ui.active = item.id;
+    ui.warn = '';
+    receipt.current = null;
+    useChatStore.getState().setWorkspacePreview({ port: undefined, path: relative, document: relative });
+    changed((n) => n + 1);
+  };
   const navigate = async (address: string) => {
+    if (isPluginPage(address)) {
+      openDocument(address);
+      return;
+    }
     const workspaceRoots = data.defaultWorkspace?.path ? [data.defaultWorkspace.path] : [];
     const parsed = parsePreviewUrl(address, { workspaceRoots });
     if (!parsed.valid) throw previewError(parsed.error ?? previewUrlMessage(parsed.errorCode ?? 'invalid_url'));
@@ -403,6 +440,12 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
     }
     if (name === 'pvGo') {
       await navigate(args.v);
+      return true;
+    }
+    if (name === 'pvDocument') {
+      const address = args.v;
+      if (!isPluginPage(address)) throw previewError('页面预览地址无效');
+      openDocument(address);
       return true;
     }
     if (name === 'pvRetry' || (name === 'refresh' && args.k === 'preview')) {
