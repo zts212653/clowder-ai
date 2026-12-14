@@ -182,7 +182,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": true
     },
     {
       "packageName": "@clowder-ai/genoffice-docx",
@@ -296,7 +297,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": true
     },
     {
       "packageName": "@clowder-ai/github-operations",
@@ -1997,7 +1999,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": true
     },
     {
       "packageName": "@clowder-ai/memory-plugin",
@@ -2305,7 +2308,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/quick-phrases",
@@ -2381,7 +2385,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": true
     },
     {
       "packageName": "@clowder-ai/storage-governance",
@@ -2530,7 +2535,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/paas-easter-egg",
@@ -2792,7 +2798,8 @@
       "target": {
         "platform": "win32",
         "arch": "x64"
-      }
+      },
+      "defaultEnabled": true
     }
   ],
   "feedbackIntern": {
@@ -2962,6 +2969,7 @@
     "target": {
       "platform": "win32",
       "arch": "x64"
-    }
+    },
+    "defaultEnabled": true
   }
 }

@@ -51,10 +51,11 @@ const apiRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const sourceDefinitionsUrl = new URL('../../../src/domains/plugin/bundled-plugin-definitions.ts', import.meta.url).href;
 const sourceDefinitionsProbe = `
 const { BUNDLED_PLUGIN_DEFINITIONS } = await import(${JSON.stringify(sourceDefinitionsUrl)});
-process.stdout.write(JSON.stringify(BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, prebuilt }) => ({
+process.stdout.write(JSON.stringify(BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, prebuilt, defaultEnabled }) => ({
   catalogId,
   pluginId: manifest.pluginId,
   version: manifest.version,
+  defaultEnabled,
   sha256: prebuilt?.sha256,
   sri: prebuilt?.sri,
 }))));
@@ -91,6 +92,40 @@ test('source feedback variant selects exactly one public or intern 15-package se
     assert.equal(ids.includes(excludedFeedback), false);
     assert.equal(ids.filter((id) => id === includedFeedback).length, 1);
     assert.equal(ids.includes('official.rsi-lab-portal'), false);
+    for (const { pluginId, defaultEnabled } of definitions) {
+      assert.equal(typeof defaultEnabled, 'boolean', `${pluginId} must declare defaultEnabled in source metadata`);
+    }
+    assert.deepEqual(
+      definitions
+        .filter(({ defaultEnabled }) => defaultEnabled)
+        .map(({ pluginId }) => pluginId)
+        .sort(),
+      [
+        'dev.clowder.genoffice-docx',
+        'official.agent-codeagent',
+        'official.github-operations',
+        includedFeedback,
+        'official.paas-easter-egg',
+        'official.quick-phrases',
+      ].sort(),
+    );
+    assert.deepEqual(
+      definitions
+        .filter(({ defaultEnabled }) => !defaultEnabled)
+        .map(({ pluginId }) => pluginId)
+        .sort(),
+      [
+        'official.agent-a2a',
+        'official.agent-agy',
+        'official.agent-claude-code',
+        'official.agent-codex',
+        'official.agent-dsh',
+        'official.agent-kimi',
+        'official.agent-opencode',
+        'official.memory',
+        'official.storage-governance',
+      ].sort(),
+    );
     for (const { sha256, sri } of definitions) {
       assert.match(sha256, /^[a-f0-9]{64}$/);
       assert.match(sri, /^sha512-[A-Za-z0-9+/]{86}==$/);

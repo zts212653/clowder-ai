@@ -77,7 +77,7 @@ class FakeInventoryStore implements PluginInventoryStore {
 
 function catalogEntry(
   index: number,
-  metadata: Partial<Pick<OfficialPluginCatalogEntry, 'sizeBytes' | 'hasConsole'>> = {},
+  metadata: Partial<Pick<OfficialPluginCatalogEntry, 'sizeBytes' | 'hasConsole' | 'defaultEnabled'>> = {},
 ): OfficialPluginCatalogEntry {
   const pluginId = `test.priority-${index}`;
   return {
@@ -230,7 +230,7 @@ async function withTempDir(run: (directory: string) => Promise<void>): Promise<v
 
 async function readJournal(statePath: string) {
   return JSON.parse(await readFile(statePath, 'utf8')) as {
-    plugins: { pluginId: string; done: boolean; prepared?: boolean }[];
+    plugins: { pluginId: string; enabled: boolean; done: boolean; prepared?: boolean }[];
   };
 }
 
@@ -314,6 +314,36 @@ test('a ready priority adapter can activate while a peer installs without settli
     }
     assert.equal(harness.settled, 'ready');
     assert.deepEqual([...harness.activations].sort(), [fast, slow, deferred].map(({ pluginId }) => pluginId).sort());
+  });
+});
+
+test('a default-disabled priority adapter installs without activation and does not fail the barrier', async () => {
+  await withTempDir(async (directory) => {
+    const disabled = catalogEntry(0, { defaultEnabled: false });
+    const enabled = catalogEntry(1);
+    const statePath = join(directory, 'plugins', 'initial-plugin-installation.json');
+    const harness = createHarness({
+      statePath,
+      entries: [disabled, enabled],
+      installDelayMs: 0,
+      activateDelayMs: 0,
+    });
+
+    const prepared = await harness.installation;
+    await prepared.activate();
+    await initialPluginJournalWritesSettled(statePath);
+
+    assert.equal(harness.settled, 'ready');
+    assert.equal(harness.installs.has(disabled.pluginId), true, 'the default-disabled adapter is still installed');
+    assert.deepEqual(harness.activations, [enabled.pluginId]);
+    const journal = await readJournal(statePath);
+    assert.deepEqual(
+      journal.plugins.map(({ pluginId, enabled: intent, done }) => ({ pluginId, intent, done })),
+      [
+        { pluginId: disabled.pluginId, intent: false, done: true },
+        { pluginId: enabled.pluginId, intent: true, done: true },
+      ],
+    );
   });
 });
 

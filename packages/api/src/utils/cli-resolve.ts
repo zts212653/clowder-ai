@@ -44,6 +44,34 @@ function collectNvmBinDirs(): string[] {
 
 const resolvedCache = new Map<string, string>();
 
+export interface CliResolutionDiagnostics {
+  command: string;
+  attempted: string[];
+  found: string | null;
+}
+
+const resolutionDiagnostics = new Map<string, CliResolutionDiagnostics>();
+const warnedResolutionFailures = new Set<string>();
+
+/** Last probe evidence for one command (for "why was it not found" support logs/tests). */
+export function getCliResolutionDiagnostics(command: string): CliResolutionDiagnostics {
+  return resolutionDiagnostics.get(command) ?? { command, attempted: [], found: null };
+}
+
+function finishResolution(command: string, found: string | null, attempted: string[]): string | null {
+  resolutionDiagnostics.set(command, { command, attempted: [...attempted], found });
+  if (!found && !warnedResolutionFailures.has(command)) {
+    warnedResolutionFailures.add(command);
+    // One structured warn per command per process: enough to diagnose a user's
+    // machine without spamming every retry/launch. Attempted paths are local-only
+    // diagnostics; callers must not copy this raw log into chat content.
+    console.warn(
+      `[cli-resolve] ${JSON.stringify({ event: 'cli_resolution_failed', command, attempted: [...attempted] })}`,
+    );
+  }
+  return found;
+}
+
 function normalizeWindowsDir(path: string): string {
   return win32
     .dirname(path)
@@ -106,6 +134,7 @@ export function invalidateCliCommand(commandOrPath: string): void {
  * spawn ENOENT in a loop until process restart.
  */
 export function resolveCliCommand(command: string, opts?: { skipPathProbe?: boolean }): string | null {
+  const attempted: string[] = [];
   const cached = resolvedCache.get(command);
   if (cached !== undefined) {
     if (existsSync(cached)) return cached;
@@ -122,9 +151,10 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
     const home = process.env.HOME ?? '';
     if (home) {
       const kimiCodeCandidate = resolve(home, KIMI_CODE_UNIX_DIR, command);
+      attempted.push(kimiCodeCandidate);
       if (existsSync(kimiCodeCandidate)) {
         resolvedCache.set(command, kimiCodeCandidate);
-        return kimiCodeCandidate;
+        return finishResolution(command, kimiCodeCandidate, attempted);
       }
     }
   }
@@ -133,10 +163,11 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
   // #894: caller can skip this when PATH was already probed (e.g. client-detection
   // does its own `command -v`; repeating `which` is redundant + slower).
   if (!opts?.skipPathProbe) {
+    attempted.push(`PATH:${command}`);
     const pathHit = resolveCliPathEntry(command);
     if (pathHit) {
       resolvedCache.set(command, pathHit);
-      return pathHit;
+      return finishResolution(command, pathHit, attempted);
     }
   }
 
@@ -168,9 +199,10 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
       // Prefer .cmd shim (more reliable for resolveWindowsShimSpawn)
       for (const ext of ['.cmd', '.exe', '.bat']) {
         const candidate = resolve(dir, `${command}${ext}`);
+        attempted.push(candidate);
         if (existsSync(candidate)) {
           resolvedCache.set(command, candidate);
-          return candidate;
+          return finishResolution(command, candidate, attempted);
         }
       }
     }
@@ -180,23 +212,25 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
       // Static well-known directories (relative to $HOME)
       for (const dir of UNIX_SEARCH_DIRS) {
         const candidate = resolve(home, dir, command);
+        attempted.push(candidate);
         if (existsSync(candidate)) {
           resolvedCache.set(command, candidate);
-          return candidate;
+          return finishResolution(command, candidate, attempted);
         }
       }
       // nvm-managed Node.js versions (absolute paths)
       for (const binDir of collectNvmBinDirs()) {
         const candidate = resolve(binDir, command);
+        attempted.push(candidate);
         if (existsSync(candidate)) {
           resolvedCache.set(command, candidate);
-          return candidate;
+          return finishResolution(command, candidate, attempted);
         }
       }
     }
   }
 
-  return null;
+  return finishResolution(command, null, attempted);
 }
 
 function isExecutableFile(path: string): boolean {
@@ -257,6 +291,7 @@ const CLI_INSTALL_HINTS: Readonly<Record<string, CliInstallHint>> = {
       ? 'irm https://code.kimi.com/kimi-code/install.ps1 | iex'
       : 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash',
   opencode: 'npm install -g opencode-ai',
+  codeagent: '安装 CodeAgentCLI，或把 codeagent.bat 所在目录加入 PATH 后重启应用',
 };
 
 /** Whether the command is one of the CLIs the shared install-hint table admits. */
@@ -280,8 +315,21 @@ export function cliInstallHint(command: string, platform: NodeJS.Platform = proc
  * Guide current-context resolution first; installation is optional when the CLI is absent.
  */
 export function formatCliNotFoundError(command: string, platform: NodeJS.Platform = process.platform): string {
+  if (command === 'codeagent') {
+    return (
+      'codeagent CLI 未找到：未在 PATH 或 CodeAgentCLI 安装目录（C:\\Program Files\\CodeAgentCLI、' +
+      '%LOCALAPPDATA%\\Programs\\CodeAgentCLI）找到可执行文件。可能是尚未安装，或已安装但不在 PATH / ' +
+      '版本元数据不兼容；请在该成员配置中手动指定 codeagent.bat 完整路径，或安装后完全退出并重启应用。' +
+      '实际尝试的路径已写入诊断日志（event=cli_resolution_failed）。'
+    );
+  }
   const hint = cliInstallHint(command, platform);
   return `${command} CLI 未找到。请检查当前执行环境的 PATH 或该成员的 CLI 命令配置；若尚未安装，可运行 \`${hint}\` 安装后重试。`;
+}
+
+/** Distinguish a present-but-incompatible CLI from a missing one in user-facing copy. */
+export function formatCliVersionIncompatibleError(command: string, detail?: string): string {
+  return `${command} CLI 已安装，但版本或元数据不兼容${detail ? `（${detail}）` : ''}。请升级该 CLI 或更新成员配置后重试。`;
 }
 
 /**

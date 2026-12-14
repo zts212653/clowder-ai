@@ -30,7 +30,11 @@ export async function openBundledAgentRuntime({
   resolveAgentAdapterV2Transport,
   protectedNativeReadRoots,
 }) {
-  const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginIds.includes(pluginId));
+  // This probe explicitly opens the requested Agents, so ask for them to be
+  // enabled regardless of the distribution default policy.
+  const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginIds.includes(pluginId)).map(
+    (entry) => ({ ...entry, defaultEnabled: true }),
+  );
   assert.equal(bundledDefaults.length, pluginIds.length, 'each requested Agent must be bundled');
   const registry = new SessionImplementationRegistry();
   const catalog = createHostOfficialPluginCatalog(async () => {

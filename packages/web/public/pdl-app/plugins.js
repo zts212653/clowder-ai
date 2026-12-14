@@ -994,8 +994,11 @@ function bindPluginSpaces() {
         : names.length === 1
           ? tc('pluginTaxonomy.onlyPlatform', names[0])
           : names.join(' · ');
+    const defaultDisabled = installed && plugin.bundled === true && plugin.intent !== 'enabled';
     const taxonomyBadges = [
-      installed && !plugin.bundled && tc('pluginTaxonomy.notBundled'),
+      defaultDisabled
+        ? tc('pluginTaxonomy.bundledDisabled')
+        : installed && !plugin.bundled && tc('pluginTaxonomy.notBundled'),
       plugin.category && tcOf('pluginTaxonomy.category', plugin.category),
       plugin.setupLevel && tcOf('pluginTaxonomy.setup', plugin.setupLevel),
       ...(plugin.capabilityTags || []).map((tag) => tcOr('pluginTaxonomy.capability.' + tag, tag)),

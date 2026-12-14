@@ -72,6 +72,8 @@ test('new distributions ship the independent Agent plugins without Agent Access'
     OFFICIAL_BUNDLED_DEFAULTS.map(({ pluginId }) => pluginId)
       .filter((pluginId) => pluginId.startsWith('official.agent-'))
       .sort(),
-    ['a2a', 'agy', 'claude-code', 'codex', 'dsh', 'kimi', 'opencode'].map((client) => 'official.agent-' + client),
+    ['a2a', 'agy', 'claude-code', 'codeagent', 'codex', 'dsh', 'kimi', 'opencode'].map(
+      (client) => 'official.agent-' + client,
+    ),
   );
 });

@@ -589,7 +589,9 @@ async function prepareWithBundledDefaults(
       catalogId: entry.catalogId,
       version: entry.version,
       packageDigest: entry.packageDigest,
-      enabled: true,
+      // Bundled metadata decides the first-install intent; disabled defaults are
+      // installed for one-click enablement but never activated automatically.
+      enabled: entry.defaultEnabled !== false,
       done: false,
     });
   }

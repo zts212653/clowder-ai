@@ -25,6 +25,8 @@ export interface OfficialPluginCatalogEntry {
   readonly sizeBytes?: number;
   /** The package ships Host console files, so the client may read its PDL index. */
   readonly hasConsole?: boolean;
+  /** Bundled distribution policy; absent means enabled on a fresh install. */
+  readonly defaultEnabled?: boolean;
 
   readonly taxonomy?: OfficialPluginTaxonomy;
   readonly keywords?: readonly string[];
@@ -68,6 +70,7 @@ export interface OfficialPluginCatalogPolicy {
   /** Generic startup-ordering metadata carried from the bundled archive receipt. */
   readonly archiveSize?: number;
   readonly hasConsole?: boolean;
+  readonly defaultEnabled?: boolean;
 }
 
 export function officialPluginCatalogEntry(
@@ -85,6 +88,7 @@ export function officialPluginCatalogEntry(
     packageDigest: release.packageDigest,
     ...(policy.archiveSize === undefined ? {} : { sizeBytes: policy.archiveSize }),
     ...(policy.hasConsole === undefined ? {} : { hasConsole: policy.hasConsole }),
+    ...(policy.defaultEnabled === undefined ? {} : { defaultEnabled: policy.defaultEnabled }),
   };
 }
 
@@ -112,6 +116,7 @@ export const OFFICIAL_PLUGIN_POLICIES = [
       },
       archiveSize: producer.size,
       hasConsole: archive.hasConsole,
+      ...(producer.defaultEnabled === undefined ? {} : { defaultEnabled: producer.defaultEnabled }),
     } as const;
   }),
   {

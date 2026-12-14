@@ -144,6 +144,54 @@ test('uninstall history and completed first start prevent automatic reinstallati
   );
 });
 
+test('bundled defaults marked defaultEnabled:false install once but stay disabled until the owner enables them', async () => {
+  const f = await fixture();
+  const [disabledEntry, enabledEntry] = (await f.options.catalog.snapshot()).entries;
+  f.options.bundledDefaults = [
+    { ...disabledEntry, distribution: 'bundled', defaultEnabled: false },
+    { ...enabledEntry, distribution: 'bundled', defaultEnabled: true },
+  ];
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.installed.sort(), ['first', 'second']);
+  assert.deepEqual(f.activated.map(([id]) => id), ['test.second']);
+  const journal = JSON.parse(await readFile(f.options.statePath, 'utf8'));
+  assert.deepEqual(
+    journal.plugins.map(({ pluginId, enabled, done }) => ({ pluginId, enabled, done })),
+    [
+      { pluginId: 'test.first', enabled: false, done: true },
+      { pluginId: 'test.second', enabled: true, done: true },
+    ],
+  );
+
+  // A restart keeps the distribution intent: no second install and no automatic activation.
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.installed.sort(), ['first', 'second']);
+  assert.deepEqual(f.activated.map(([id]) => id), ['test.second']);
+});
+
+test('a default-disabled policy does not change an existing enabled installation', async () => {
+  const f = await fixture();
+  const online = await f.options.catalog.snapshot();
+  const entry = { ...online.entries[0], distribution: 'bundled' };
+  f.options.bundledDefaults = [entry];
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.deepEqual(f.activated.map(([id]) => id), ['test.first']);
+  const before = await readFile(f.options.statePath, 'utf8');
+
+  // An upgrade that introduces the default-disabled policy leaves the owner's installation alone.
+  f.options.bundledDefaults = [{ ...entry, defaultEnabled: false }];
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+
+  assert.deepEqual(f.installed.sort(), ['first']);
+  assert.deepEqual(f.activated.map(([id]) => id), ['test.first']);
+  assert.equal(await readFile(f.options.statePath, 'utf8'), before);
+});
+
 for (const legacyJournal of [false, true]) {
   test(`a newly selected default reaches existing inventory once (journal=${legacyJournal})`, async () => {
     const f = await fixture();

@@ -35,14 +35,14 @@ assert.ok(Array.isArray(packages) && packages.length === (features ? 7 : 8), `in
 const sourceRoot = fileURLToPath(new URL('../src/domains/plugin/', import.meta.url));
 const receiptPath = join(sourceRoot, `bundled-${group}-archive-inputs.json`);
 let existing = { packages: [] };
+try {
+  existing = JSON.parse(await readFile(receiptPath, 'utf8'));
+} catch (error) {
+  if (error?.code !== 'ENOENT') throw error;
+}
+assert.ok(existing && typeof existing === 'object' && !Array.isArray(existing), `invalid ${group} archive receipt`);
+assert.ok(existing.packages === undefined || Array.isArray(existing.packages), `invalid ${group} archive packages`);
 if (features) {
-  try {
-    existing = JSON.parse(await readFile(receiptPath, 'utf8'));
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
-  }
-  assert.ok(existing && typeof existing === 'object' && !Array.isArray(existing), 'invalid feature archive receipt');
-  assert.ok(existing.packages === undefined || Array.isArray(existing.packages), 'invalid feature archive packages');
   for (const row of packages)
     assert.ok(!isRsi(row), `RSI is not part of the bundled feature selection: ${row.pluginId}`);
   const publicFeedback = packages.filter(isPublicFeedback);
@@ -132,6 +132,24 @@ if (features) {
   const identities = output.packages.map(({ pluginId }) => pluginId);
   assert.equal(new Set(identities).size, identities.length, 'duplicate bundled package identity');
 }
+// Distribution defaults are Host-owned policy in the tracked receipt, not a
+// producer archive field. Preserve existing flags when a re-stage omits them.
+const existingDefaults = new Map(
+  [...(existing.packages ?? []), ...(existing.feedbackIntern ? [existing.feedbackIntern] : [])].flatMap((row) =>
+    row && typeof row.pluginId === 'string' && typeof row.defaultEnabled === 'boolean'
+      ? [[row.pluginId, row.defaultEnabled]]
+      : [],
+  ),
+);
+function applyDefaultPolicy(row) {
+  const previous = existingDefaults.get(row.pluginId);
+  if (previous !== undefined) row.defaultEnabled = previous;
+  else if (row.defaultEnabled !== undefined)
+    assert.equal(typeof row.defaultEnabled, 'boolean', `invalid defaultEnabled flag: ${row.pluginId}`);
+  return row;
+}
+for (const row of output.packages) applyDefaultPolicy(row);
+if (output.feedbackIntern) applyDefaultPolicy(output.feedbackIntern);
 
 for (const { target, bytes } of staged) {
   await mkdir(dirname(target), { recursive: true });

@@ -1,6 +1,7 @@
 {
   "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing.","retry":"Retry setup","bundled":"The remote catalog is unavailable. Using the bundled catalog. Essential plugins are ready.","unsupported":"This service has no plugin setup endpoint. Check that Web and the service are on matching versions.","denied":"You do not have permission to read or retry plugin setup. Check your sign-in and admin access.","timeout":"The plugin setup request timed out. Reopen Plugins to check progress.","disconnected":"Plugin setup status is unavailable. Check the service and reopen Plugins.","reasons":{"install-failed":"Installation failed","activation-failed":"Startup failed","release-unavailable":"Release unavailable","catalog-unavailable":"Catalog unavailable"}},
   "pluginTaxonomy": {
+    "bundledDisabled": "Built-in · Not enabled",
     "notBundled": "Not bundled with this version",
     "searchPlaceholder": "Search plugins by name, purpose, or tag",
     "noMatches": "No plugins match this category.",

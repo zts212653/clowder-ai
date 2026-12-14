@@ -262,6 +262,23 @@ describe('F202 terminal Plugin Manager projection', () => {
     }
   });
 
+  it('projects an installed built-in plugin disabled by default with one-click enable', () => {
+    const snapshot = installedSnapshot({ activationState: 'disabled', runtimeState: 'stopped' });
+    const projected = projectPluginManagerCatalogCandidate({ ...candidate, bundled: true }, snapshot, {
+      authState: 'not-required',
+    });
+
+    assert.equal(projected.artifact, 'installed');
+    assert.equal(projected.bundled, true);
+    assert.equal(projected.config, 'ready');
+    assert.equal(projected.intent, 'disabled');
+    assert.equal(projected.live, 'stopped');
+    assert.equal(projected.actions.install, false);
+    assert.equal(projected.actions.setEnabled, true);
+    assert.equal(projected.actions.uninstall, true);
+    assert.deepEqual(projected.actions.blockingReasons, []);
+  });
+
   it('allows explicit repair alongside disable and uninstall after a crash', () => {
     const projected = projectPluginManagerCatalogCandidate(candidate, installedSnapshot({ runtimeState: 'crashed' }), {
       activeCapabilityIds: [],

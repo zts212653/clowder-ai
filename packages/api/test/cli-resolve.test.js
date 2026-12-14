@@ -7,7 +7,9 @@ import test from 'node:test';
 const {
   resolveCliCommand,
   resolveCliCommandOrBare,
+  formatCliVersionIncompatibleError,
   formatCliNotFoundError,
+  getCliResolutionDiagnostics,
   invalidateCliCommand,
   selectWindowsPathEntry,
 } = await import('../dist/utils/cli-resolve.js');
@@ -260,6 +262,60 @@ test(
       const result = resolveCliCommand('codeagent', { skipPathProbe: true });
       assert.equal(result, fakeBat, 'should find codeagent.bat in LOCALAPPDATA/Programs/CodeAgentCLI');
     } finally {
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand records attempted fallback paths and warns once when codeagent is missing',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI diagnostics)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-diag-'));
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      assert.equal(resolveCliCommand('codeagent', { skipPathProbe: true }), null);
+      const diagnostics = getCliResolutionDiagnostics('codeagent');
+      assert.equal(diagnostics.found, null);
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'Program Files', 'CodeAgentCLI', 'codeagent.cmd')),
+        'attempted list should contain ProgramFiles CodeAgentCLI .cmd candidate',
+      );
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'local', 'Programs', 'CodeAgentCLI', 'codeagent.bat')),
+        'attempted list should contain per-user CodeAgentCLI .bat candidate',
+      );
+      assert.equal(warnings.length, 1, 'missing command logs one structured warning');
+      assert.match(warnings[0], /cli_resolution_failed/);
+      assert.match(warnings[0], /codeagent\.bat/);
+      // Missing == not-found copy mentions installed-but-not-on-PATH / metadata cases.
+      assert.match(formatCliNotFoundError('codeagent'), /未在 PATH 或 CodeAgentCLI 安装目录/);
+      assert.match(formatCliNotFoundError('codeagent'), /已安装但不在 PATH/);
+      assert.match(formatCliVersionIncompatibleError('codeagent', 'schema v1'), /已安装，但版本或元数据不兼容/);
+      // A second failure in the same process is not spammed.
+      invalidateCliCommand('codeagent');
+      assert.equal(resolveCliCommand('codeagent', { skipPathProbe: true }), null);
+      assert.equal(warnings.length, 1);
+    } finally {
+      console.warn = originalWarn;
       invalidateCliCommand('codeagent');
       for (const [key, value] of [
         ['ProgramFiles', originalProgramFiles],

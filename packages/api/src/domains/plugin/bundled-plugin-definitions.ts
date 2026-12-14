@@ -8,12 +8,15 @@ export interface BundledPluginDefinition {
   readonly agentProvider?: unknown;
   readonly files?: readonly string[];
   readonly prebuilt?: { readonly sha256: string; readonly size?: number; readonly sri?: string };
+  /** Distribution policy; absent means enabled and `false` installs without activating. */
+  readonly defaultEnabled?: boolean;
 }
 
 interface BundledAgentArchiveInput {
   readonly pluginId: string;
   readonly packageName: string;
   readonly version: string;
+  readonly defaultEnabled?: boolean;
   readonly sha256: string;
   readonly size: number;
   readonly sri: string;
@@ -48,6 +51,8 @@ const agentInputs: readonly BundledAgentArchiveInput[] = bundledAgentInputs.pack
 export const BUNDLED_AGENT_DEFINITIONS = agentInputs.map((input) => {
   if (input.adapterDeclaration.protocolVersion !== 2)
     throw new TypeError(`Bundled Agent archive ${input.pluginId} has an invalid adapter protocol`);
+  if (input.defaultEnabled !== undefined && typeof input.defaultEnabled !== 'boolean')
+    throw new TypeError(`Bundled Agent archive ${input.pluginId} has an invalid defaultEnabled flag`);
   const result = validateManifest(input.manifest);
   if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
     throw new TypeError(`Bundled Agent archive ${input.pluginId} has an invalid manifest identity`);
@@ -55,6 +60,7 @@ export const BUNDLED_AGENT_DEFINITIONS = agentInputs.map((input) => {
     catalogId: input.pluginId,
     manifest: result.manifest,
     prebuilt: { sha256: input.sha256, size: input.size, sri: input.sri },
+    ...(input.defaultEnabled === undefined ? {} : { defaultEnabled: input.defaultEnabled }),
     producer: input,
   };
 });
@@ -63,6 +69,7 @@ export interface BundledFeatureArchiveInput {
   readonly pluginId: string;
   readonly packageName: string;
   readonly version: string;
+  readonly defaultEnabled?: boolean;
   readonly sha256: string;
   readonly size: number;
   readonly sri: string;
@@ -138,6 +145,8 @@ export function createBundledFeatureDefinitions(
   return inputs.map((input) => {
     if (/^official\.rsi(?:-|$)/u.test(input.pluginId) || /^@clowder-ai\/rsi(?:-|$)/u.test(input.packageName))
       throw new TypeError(`RSI is not part of the bundled feature selection: ${input.pluginId}`);
+    if (input.defaultEnabled !== undefined && typeof input.defaultEnabled !== 'boolean')
+      throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid defaultEnabled flag`);
     const result = validateManifest(input.manifest);
     if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
       throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid manifest identity`);
@@ -152,6 +161,7 @@ export function createBundledFeatureDefinitions(
       catalogId: input.pluginId,
       manifest: result.manifest,
       prebuilt: { sha256: input.sha256, size: input.size, sri: input.sri },
+      ...(input.defaultEnabled === undefined ? {} : { defaultEnabled: input.defaultEnabled }),
       producer: input,
     };
   });

@@ -568,7 +568,8 @@
             }
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-claude-code",
@@ -1211,7 +1212,8 @@
             ]
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-codeagent",
@@ -1700,7 +1702,8 @@
             ]
           }
         ]
-      }
+      },
+      "defaultEnabled": true
     },
     {
       "packageName": "@clowder-ai/agent-codex",
@@ -2117,7 +2120,8 @@
             }
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-dsh",
@@ -2409,7 +2413,8 @@
             ]
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-kimi",
@@ -3085,7 +3090,8 @@
             }
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-opencode",
@@ -3544,7 +3550,8 @@
             ]
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     },
     {
       "packageName": "@clowder-ai/agent-a2a",
@@ -3601,7 +3608,8 @@
             }
           }
         ]
-      }
+      },
+      "defaultEnabled": false
     }
   ]
 }

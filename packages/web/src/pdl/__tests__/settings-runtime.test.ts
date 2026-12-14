@@ -3710,6 +3710,12 @@ it('distinguishes an earlier installation from the current bundle without hiding
     const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
     const filter = page().querySelector<HTMLButtonElement>('[data-path="s.extCategory"][data-v="bundled"]')!;
     expect(filter.textContent).toMatch(/^已内置\s*1$/);
+    expect(page().querySelector('[data-page="extItem-fixture.current"]')?.closest('.lr')?.textContent).toContain(
+      '已内置 · 未启用',
+    );
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')?.closest('.lr')?.textContent).not.toContain(
+      '已内置 · 未启用',
+    );
     expect(page().querySelector('[data-page="extItem-fixture.previous"]')?.closest('.lr')?.textContent).toContain(
       '本版未预装',
     );
