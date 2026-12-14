@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePreviewUrl } from '../workspace/preview-url-utils';
+import { parsePreviewUrl, previewUrlMessage } from '../workspace/preview-url-utils';
 
 describe('parsePreviewUrl', () => {
   it('parses simple localhost:PORT', () => {
@@ -69,5 +69,47 @@ describe('parsePreviewUrl', () => {
     const result = parsePreviewUrl('localhost:3000');
     expect(result.valid).toBe(true);
     expect(result.warning).toBeUndefined();
+  });
+
+  // Page Preview also opens .html files inside the authorized workspace (Host re-validates every path).
+  it('accepts a Windows absolute HTML path inside the workspace as a relative locator', () => {
+    const roots = ['G:\\work\\demo'];
+    for (const input of [
+      'G:\\work\\demo\\docs\\foo.html',
+      'G:/work/demo/docs/foo.html',
+      'file:///G:/work/demo/docs/foo.html',
+    ]) {
+      const result = parsePreviewUrl(input, { workspaceRoots: roots });
+      expect(result.valid).toBe(true);
+      expect(result.filePath).toBe('docs/foo.html');
+      expect(result.port).toBeUndefined();
+    }
+  });
+
+  it('accepts a workspace-relative HTML path', () => {
+    expect(parsePreviewUrl('docs/demo.htm').filePath).toBe('docs/demo.htm');
+    expect(parsePreviewUrl('./index.html').filePath).toBe('index.html');
+  });
+
+  it('rejects an HTML path outside the authorized workspace with the Chinese message', () => {
+    const result = parsePreviewUrl('G:\\outside\\demo.html', { workspaceRoots: ['G:\\work'] });
+    expect(result.valid).toBe(false);
+    expect(result.errorCode).toBe('workspace_file_outside');
+    expect(result.error).toBe('仅支持预览当前已授权工作区内的 HTML 文件');
+  });
+
+  it('rejects non-HTML files and explains the HTML requirement', () => {
+    const result = parsePreviewUrl('G:\\work\\demo.txt', { workspaceRoots: ['G:\\work'] });
+    expect(result.valid).toBe(false);
+    expect(result.errorCode).toBe('unsupported_file');
+    expect(result.error).toBe('仅支持预览 `.html` 或 `.htm` 文件');
+  });
+
+  it('uses the Chinese invalid-address copy and offers an English variant for other locales', () => {
+    expect(parsePreviewUrl('example.com:3000').error).toBe(
+      '请输入有效的本地服务地址（如 `localhost:5173`）或当前工作区内的 `.html` 文件路径',
+    );
+    expect(previewUrlMessage('invalid_url', 'en')).toMatch(/localhost:5173/);
+    expect(previewUrlMessage('workspace_file_outside', 'en')).toMatch(/authorized workspace/);
   });
 });

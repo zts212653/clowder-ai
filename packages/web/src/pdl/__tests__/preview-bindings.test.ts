@@ -215,3 +215,48 @@ it('accepts an owner auto-open without another open write and keeps a blank tab 
   expect(result.current.project().preview.consoleOpen).toBe(false);
   expect(useChatStore.getState().workspacePreview).toEqual({ port: undefined, path: '/' });
 });
+
+it('opens an authorized workspace HTML file through the opaque preview grant', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
+    const url = new URL(String(raw), 'https://api.test');
+    if (url.pathname === '/api/preview/status') return response({ available: true, gatewayPort: 4111 });
+    if (url.pathname === '/api/preview/target-health') return response({ reachable: true });
+    if (url.pathname === '/api/preview/discovered') return response([]);
+    if (url.pathname === '/api/workspace/html-preview' && init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({
+        worktreeId: 'wt',
+        path: 'docs/demo.html',
+        document: true,
+      });
+      return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/document.html' });
+    }
+    throw new Error(String(raw) + String(init?.method));
+  });
+  const data = { ...fixtureData(), defaultWorkspace: { name: 'demo', path: 'G:\\work\\demo' } };
+  const { result } = renderHook(() => usePreviewBindings(data, 'wt', true));
+  await act(async () => {
+    await result.current.action('pvGo', { v: 'G:\\work\\demo\\docs\\demo.html' });
+  });
+  expect(useChatStore.getState().workspacePreview).toEqual({
+    port: undefined,
+    path: 'docs/demo.html',
+    document: '/api/workspace/html-preview/grant/document.html',
+  });
+});
+
+it('rejects an HTML path outside the authorized workspace with the localized message', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (raw) => {
+    const url = new URL(String(raw), 'https://api.test');
+    if (url.pathname === '/api/preview/status') return response({ available: true, gatewayPort: 4111 });
+    if (url.pathname === '/api/preview/target-health') return response({ reachable: true });
+    if (url.pathname === '/api/preview/discovered') return response([]);
+    throw new Error(String(raw));
+  });
+  const data = { ...fixtureData(), defaultWorkspace: { name: 'demo', path: 'G:\\work\\demo' } };
+  const { result } = renderHook(() => usePreviewBindings(data, 'wt', true));
+  await act(async () => {
+    await expect(result.current.action('pvGo', { v: 'G:\\outside\\demo.html' })).rejects.toThrow(
+      '仅支持预览当前已授权工作区内的 HTML 文件',
+    );
+  });
+});
