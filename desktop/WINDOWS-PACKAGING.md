@@ -1,36 +1,30 @@
 # Windows 一键打包
 
-在干净的 Host 仓库根目录运行。每次构建同时生成安装 EXE、便携 ZIP 和一份清单。两种变体使用相同文件名，切换前请将上一版的三个文件一起留存到独立目录。切勿在需要保留旧安装包的输出目录中单独运行 ISCC，即使使用 `/O-`，同名文件也可能被删除。
+在干净的 Host 仓库根目录运行。每次构建同时生成安装 EXE、便携 ZIP 和一份清单。重复构建使用相同文件名，重建前请将上一版的三个文件一起留存到独立目录。切勿在需要保留旧安装包的输出目录中单独运行 ISCC，即使使用 `/O-`，同名文件也可能被删除。
 
 ## 准备构建机
 
 - Windows x64，Git、PowerShell 7、系统 `tar.exe`、Node.js 24 与 npm、仓库指定的 pnpm 9.15.4。使用 Windows PowerShell 5.1 时可将下面的 `pwsh` 换成 `powershell.exe`。
 - 安装 Inno Setup（已用 7 编译），确认语言目录包含 `ChineseSimplified.isl`。需要本机编译原生依赖时，请预先准备 Python 和 Visual Studio C++ 构建工具。
 - 首次构建要能通过受信任的网络或缓存取得锁定的依赖、Electron、Windows 构建工具、便携 Node.js 与 Redis。脚本通过 `pnpm install --frozen-lockfile` 和桌面目录下的 `npm ci` 安装依赖，检查便携 Node.js 与构建机的主版本一致。
-- Host 已跟踪插件归档。直接构建此版本无需先全量构建插件仓库。保持发布输入干净，切换变体请完整重建，不带 `-SkipWebBuild` 或 `-SkipBundleDeps`。复用产物时脚本也会校验变体和源码版本。
+- Host 已跟踪插件归档。直接构建此版本无需先全量构建插件仓库。保持发布输入干净；源码变化后请完整重建，不带 `-SkipWebBuild` 或 `-SkipBundleDeps`。复用产物时脚本也会校验清单与源码版本。
 
-## 选择一个命令
+## 构建
 
-公开版默认只带 `official.feedback`。
-
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1 -FeedbackVariant public
-```
-
-内网版以 `official.feedback-intern` 替换公开版反馈，提供 CodeHub 建议单入口。
+默认构建只带官方反馈插件 `official.feedback`。
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1 -FeedbackVariant intern
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1
 ```
 
-不传参数时使用 `public`。打包脚本把所选值传给子进程的 `CLOWDER_FEEDBACK_VARIANT`，完成 Web/API 构建与冻结导出后恢复原值。只构建 Web/API 时，在同一 PowerShell 会话中先设置 `$env:CLOWDER_FEEDBACK_VARIANT='intern'` 或 `'public'` 再运行原构建命令。
+打包脚本完成 Web/API 构建与冻结导出。只构建 Web/API 时直接运行原有的 Web/API 构建命令。
 
 ## 核对产物
 
 版本号来自 `desktop/package.json` 或构建时的 `CATCAFE_VERSION`。核对 `dist/ClowderAI-Setup-<版本>.exe`、`dist/ClowderAI-<版本>.zip` 和 `dist/build-manifest.json`。按实际目标设置第一行。
 
 ```powershell
-$variant = 'intern'
+$variant = 'public'
 $m = Get-Content .\dist\build-manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($m.feedbackVariant -ne $variant -or $m.diagnosticOnly -or $m.sourceSha -ne (git rev-parse HEAD)) { throw 'Unexpected build' }
 foreach ($file in @($m.installer, $m.portableZip)) {
