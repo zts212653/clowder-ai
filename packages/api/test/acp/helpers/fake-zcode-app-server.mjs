@@ -92,12 +92,84 @@ function historyText(rec) {
   return rec.history.map((h) => h.text).join('\n');
 }
 
+/**
+ * Tool frames captured from the real 1.5.30 app-server:
+ * - `model.streaming/tool_call` carries the parsed input;
+ * - the following `tool.updated/scheduled` strips it and marks `inputOmitted`;
+ * - execution failures arrive as `tool.updated/error`, not `result.success:false`.
+ * A non-zero command exit still reports `result.success: true`.
+ */
+function emitToolFrames(sessionId, spec) {
+  const inputJson = JSON.stringify(spec.input);
+  emit(sessionId, 'model.streaming', {
+    kind: 'tool_input_start',
+    toolCallId: spec.toolCallId,
+    toolName: spec.toolName,
+    delta: '',
+    done: false,
+  });
+  emit(sessionId, 'model.streaming', {
+    kind: 'tool_input_delta',
+    toolCallId: spec.toolCallId,
+    delta: inputJson,
+    done: false,
+  });
+  emit(sessionId, 'model.streaming', {
+    kind: 'tool_input_end',
+    toolCallId: spec.toolCallId,
+    delta: '',
+    done: false,
+  });
+  emit(sessionId, 'model.streaming', {
+    kind: 'tool_call',
+    toolCallId: spec.toolCallId,
+    toolName: spec.toolName,
+    input: spec.input,
+    delta: '',
+    done: false,
+  });
+  emit(sessionId, 'tool.updated', {
+    kind: 'scheduled',
+    toolCallId: spec.toolCallId,
+    toolName: spec.toolName,
+    dependencies: [],
+    parallelGroupIndex: 0,
+    canRunParallel: true,
+    inputByteLength: Buffer.byteLength(inputJson),
+    inputOmitted: true,
+    inputRef: 'model_stream',
+  });
+  emit(sessionId, 'tool.updated', {
+    kind: 'started',
+    toolCallId: spec.toolCallId,
+    toolName: spec.toolName,
+    startedAt: Date.now(),
+  });
+  if (spec.error) {
+    emit(sessionId, 'tool.updated', { kind: 'error', toolCallId: spec.toolCallId, error: spec.error });
+  } else {
+    emit(sessionId, 'tool.updated', {
+      kind: 'result',
+      toolCallId: spec.toolCallId,
+      duration: 12,
+      result: spec.result,
+    });
+  }
+  emit(sessionId, 'tool.updated', {
+    kind: 'batch',
+    toolCallIds: [spec.toolCallId],
+    successCount: spec.error ? 0 : 1,
+    errorCount: spec.error ? 1 : 0,
+  });
+}
+
 function readModel(params) {
   return params?.model ?? params?.runtimeModel?.model;
 }
 
 const inflight = new Map();
 const permissionWaiters = new Map();
+let toolCallSeq = 0;
 
 async function handle(msg) {
   logRpc(msg);
@@ -367,6 +439,41 @@ async function handle(msg) {
         }
         throw err;
       }
+    }
+    const toolScenario = ['TOOL_SUCCESS', 'TOOL_FAILURE', 'TOOL_NO_OUTPUT', 'TOOL_ORDER'].find((name) =>
+      content.includes(name),
+    );
+    if (toolScenario) {
+      const toolCallId = `toolu_fake_${++toolCallSeq}`;
+      if (toolScenario === 'TOOL_ORDER') {
+        rec.history.push({ role: 'assistant', text: 'before ' });
+        emit(params.sessionId, 'model.streaming', { kind: 'text_delta', delta: 'before ' });
+      }
+      emitToolFrames(params.sessionId, {
+        toolCallId,
+        toolName: 'Read',
+        input: { file_path: '/tmp/zcode-tool-fixture.txt' },
+        ...(toolScenario === 'TOOL_FAILURE'
+          ? {
+              error: {
+                type: 'tool_execution_failed',
+                code: 'TOOL_EXECUTION_FAILED',
+                message: 'File does not exist.',
+                detail: 'code=read_file_not_found',
+              },
+            }
+          : toolScenario === 'TOOL_NO_OUTPUT'
+            ? { result: { success: true } }
+            : { result: { success: true, content: '1\tfixture', truncated: false } }),
+      });
+      const reply =
+        toolScenario === 'TOOL_ORDER' ? ' after' : toolScenario === 'TOOL_FAILURE' ? 'TOOL_FAILED_DONE' : 'TOOL_DONE';
+      rec.history.push({ role: 'assistant', text: reply });
+      persist();
+      emit(params.sessionId, 'model.streaming', { kind: 'text_delta', delta: reply });
+      emit(params.sessionId, 'turn.completed', { resultType: 'success' });
+      inflight.delete(params.sessionId);
+      return;
     }
     let reply = 'PONG';
     if (content.includes('LONG_TOOL_CHAIN')) {

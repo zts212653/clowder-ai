@@ -350,20 +350,42 @@ async function handleSessionPrompt(
     acpResult(msg.id, { stopReason: 'cancelled' });
     return;
   }
-  const buffered: string[] = [];
-  const emitText = (delta: string) => {
-    acpWrite({
-      jsonrpc: '2.0',
-      method: 'session/update',
-      params: {
-        sessionId,
-        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: delta } },
-      },
-    });
+  const buffered: TurnEvent[] = [];
+  const emitUpdate = (event: TurnEvent) => {
+    if (event.delta) {
+      acpWrite({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: event.delta } },
+        },
+      });
+      return;
+    }
+    if (event.toolUpdate) {
+      acpWrite({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId, update: event.toolUpdate },
+      });
+    }
   };
-  const waiter = waitForTurn(native, sessionId, (delta) => {
-    if (input.attachments.length > 0) buffered.push(delta);
-    else emitText(delta);
+  // Image prompts hold every update until the native transcript proves the
+  // attachments materialized. Only adjacent text chunks merge; a tool event
+  // keeps its arrival position so pre/post-tool text stays a separate run.
+  const bufferUpdate = (event: TurnEvent) => {
+    const last = buffered.at(-1);
+    if (event.delta && last?.delta) buffered[buffered.length - 1] = { delta: last.delta + event.delta };
+    else buffered.push(event);
+  };
+  const flushBuffered = () => {
+    for (const event of buffered) emitUpdate(event);
+    buffered.length = 0;
+  };
+  const waiter = waitForTurn(native, sessionId, (event) => {
+    if (input.attachments.length > 0) bufferUpdate(event);
+    else emitUpdate(event);
   });
   try {
     const sendParams = {
@@ -407,7 +429,7 @@ async function handleSessionPrompt(
         return;
       }
       assertZcodeImagesMaterialized(snapshot.result, input.attachments);
-      if (buffered.length) emitText(buffered.join(''));
+      flushBuffered();
     }
     acpResult(msg.id, { stopReason: outcome.terminal === 'cancelled' ? 'cancelled' : 'end_turn' });
   } catch (err) {
@@ -424,7 +446,7 @@ async function handleSessionPrompt(
 function waitForTurn(
   native: NativeAppServer,
   sessionId: string,
-  onDelta: (text: string) => void,
+  onUpdate: (event: TurnEvent) => void,
 ): { promise: Promise<TurnEvent>; dispose: () => void } {
   let disposed = false;
   let stopEvent = (): void => {};
@@ -440,7 +462,7 @@ function waitForTurn(
     stopEvent = native.onEvent((msg) => {
       const event = parseTurnEvent(msg, sessionId);
       if (!event) return;
-      if (event.delta) onDelta(event.delta);
+      if (event.delta || event.toolUpdate) onUpdate(event);
       if (event.terminal) finish(event);
     });
     stopClose = native.onClose((reason) => {

@@ -24,8 +24,22 @@ export type JsonRpc = {
 
 export type TurnFailure = { code?: string; message?: string };
 
+/**
+ * ACP tool update derived from a native ZCode frame. The caller forwards it
+ * verbatim as `session/update`, so names, IDs and raw payloads stay native.
+ */
+export type TurnToolUpdate = {
+  sessionUpdate: 'tool_call' | 'tool_call_update';
+  toolCallId: string;
+  name?: string;
+  status: 'in_progress' | 'completed' | 'failed';
+  rawInput?: unknown;
+  rawOutput?: unknown;
+};
+
 export type TurnEvent = {
   delta?: string;
+  toolUpdate?: TurnToolUpdate;
   terminal?: 'completed' | 'failed' | 'cancelled';
   failure?: TurnFailure;
 };
@@ -62,7 +76,80 @@ type TurnPayload = {
   resultType?: string;
   error?: { type?: string; code?: string; message?: string };
   turnPhase?: string;
+  toolCallId?: unknown;
+  toolName?: unknown;
+  input?: unknown;
+  result?: { success?: unknown; content?: unknown; error?: unknown } | null;
 };
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+/**
+ * Native tool events have two independent carriers:
+ * - `model.streaming/tool_call` carries the tool input;
+ * - `tool.updated/scheduled` strips it (`inputOmitted`, `inputRef: model_stream`)
+ *   when the same toolCallId already streamed input.
+ * Reading only one of them loses either the call or its arguments. Terminal
+ * statuses come from ACP `completed`/`failed`; a native `error` frame is a
+ * failure, while a non-zero command exit still reports `result.success: true`.
+ */
+function parseToolUpdate(payload: TurnPayload, type: string | undefined): TurnToolUpdate | undefined {
+  const toolCallId = nonEmptyString(payload.toolCallId);
+  if (!toolCallId) return undefined;
+  const name = nonEmptyString(payload.toolName);
+  const base = { toolCallId, ...(name ? { name } : {}) };
+  if (type === 'model.streaming') {
+    if (payload.kind !== 'tool_call') return undefined;
+    return {
+      sessionUpdate: 'tool_call',
+      ...base,
+      status: 'in_progress',
+      ...(payload.input != null ? { rawInput: payload.input } : {}),
+    };
+  }
+  switch (payload.kind) {
+    case 'scheduled':
+      // Real frames omit `input` here when model.streaming already sent it.
+      return {
+        sessionUpdate: 'tool_call',
+        ...base,
+        status: 'in_progress',
+        ...(payload.input != null ? { rawInput: payload.input } : {}),
+      };
+    case 'started':
+      return { sessionUpdate: 'tool_call_update', ...base, status: 'in_progress' };
+    case 'result': {
+      const failed = payload.result?.success === false;
+      const content = payload.result?.content;
+      const error = payload.result?.error;
+      // An empty content next to a real error is not a useful rendering.
+      const rawOutput =
+        content != null && !(failed && content === '' && error != null)
+          ? content
+          : error != null
+            ? formatZcodeTurnFailure(extractZcodeFailure(error))
+            : undefined;
+      return {
+        sessionUpdate: 'tool_call_update',
+        ...base,
+        status: failed ? 'failed' : 'completed',
+        ...(rawOutput != null ? { rawOutput } : {}),
+      };
+    }
+    case 'error':
+      return {
+        sessionUpdate: 'tool_call_update',
+        ...base,
+        status: 'failed',
+        rawOutput: formatZcodeTurnFailure(extractZcodeFailure(payload.error)),
+      };
+    default:
+      // progress / batch / raw carry no tool identity the ACP consumer renders.
+      return undefined;
+  }
+}
 
 export function parseTurnEvent(msg: JsonRpc, sessionId: string): TurnEvent | undefined {
   if (msg.method !== 'session/event') return undefined;
@@ -71,6 +158,10 @@ export function parseTurnEvent(msg: JsonRpc, sessionId: string): TurnEvent | und
   const payload = params.payload ?? {};
   if (params.type === 'model.streaming' && payload.kind === 'text_delta' && payload.delta) {
     return { delta: payload.delta };
+  }
+  if (params.type === 'model.streaming' || params.type === 'tool.updated') {
+    const toolUpdate = parseToolUpdate(payload, params.type);
+    return toolUpdate ? { toolUpdate } : undefined;
   }
   if (params.type === 'turn.completed' || params.type === 'turn.terminal') {
     if (payload.resultType === 'cancelled') return { terminal: 'cancelled' };

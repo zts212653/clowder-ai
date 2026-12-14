@@ -102,6 +102,43 @@ it('image proof stays bound to the new turn across history and a long tool excha
   });
 });
 
+it('buffered image turns keep tool events between text runs in native order', async () => {
+  await withAdapter(async (acp, sessionId) => {
+    const out = await acp.request('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'TOOL_ORDER' }, IMAGE],
+    });
+    assert.equal(out.error, undefined, JSON.stringify(out.error));
+    const updates = acp.updates.filter((row) => row.params?.sessionId === sessionId).map((row) => row.params.update);
+    const kinds = updates.map((update) =>
+      update.sessionUpdate === 'agent_message_chunk' ? `text:${update.content?.text}` : update.sessionUpdate,
+    );
+    assert.deepEqual(kinds[0], 'text:before ');
+    assert.ok(kinds.includes('tool_call'));
+    assert.ok(kinds.includes('tool_call_update'));
+    assert.deepEqual(kinds.at(-1), 'text: after');
+    assert.equal(assistantText(acp.updates, sessionId), 'before  after');
+  });
+});
+
+it('an image-proof failure after tool updates leaks neither text nor tool frames', async () => {
+  await withAdapter(async (acp, sessionId) => {
+    const out = await acp.request('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'TOOL_SUCCESS DROP_IMAGE' }, IMAGE],
+    });
+    assert.ok(out.error, 'accepted:true must not hide an omitted attachment');
+    const leaked = acp.updates.filter(
+      (row) =>
+        row.params?.sessionId === sessionId &&
+        (row.params.update.sessionUpdate === 'agent_message_chunk' ||
+          row.params.update.sessionUpdate === 'tool_call' ||
+          row.params.update.sessionUpdate === 'tool_call_update'),
+    );
+    assert.deepEqual(leaked, []);
+  });
+});
+
 for (const [name, images] of [
   ['invalid base64', [{ ...IMAGE, data: 'not base64' }]],
   [

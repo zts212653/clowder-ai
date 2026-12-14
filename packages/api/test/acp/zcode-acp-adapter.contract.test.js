@@ -541,3 +541,334 @@ describe('ZCode ACP adapter contract (fake app-server)', () => {
     }
   });
 });
+
+// ── Native tool events (true frames captured from ZCode 1.5.30) ────────────
+// Real frames: model.streaming/tool_call carries input; the following
+// tool.updated/scheduled strips it (inputOmitted/inputRef=model_stream);
+// genuine failures arrive as tool.updated/error, while a non-zero command exit
+// still reports result.success: true.
+
+const nativeEvent = (type, payload, sessionId = 'sess_native') => ({
+  method: 'session/event',
+  params: { type, payload, sessionId },
+});
+
+describe('parseTurnEvent native tool frames', () => {
+  it('maps model.streaming/tool_call with input to an in-progress tool call', () => {
+    const event = parseTurnEvent(
+      nativeEvent('model.streaming', {
+        kind: 'tool_call',
+        toolCallId: 'toolu_a',
+        toolName: 'Read',
+        input: { file_path: '/tmp/a.txt' },
+        delta: '',
+      }),
+      'sess_native',
+    );
+    assert.deepEqual(event, {
+      toolUpdate: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'toolu_a',
+        name: 'Read',
+        status: 'in_progress',
+        rawInput: { file_path: '/tmp/a.txt' },
+      },
+    });
+  });
+
+  it('maps scheduled without input after inputOmitted so the consumer keeps the streamed arguments', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'scheduled',
+        toolCallId: 'toolu_a',
+        toolName: 'Read',
+        inputByteLength: 36,
+        inputOmitted: true,
+        inputRef: 'model_stream',
+      }),
+      'sess_native',
+    );
+    assert.deepEqual(event, {
+      toolUpdate: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'toolu_a',
+        name: 'Read',
+        status: 'in_progress',
+      },
+    });
+    assert.equal('rawInput' in event.toolUpdate, false);
+  });
+
+  it('maps scheduled with a native input when it was not streamed first', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'scheduled',
+        toolCallId: 'toolu_b',
+        toolName: 'Bash',
+        input: { command: 'ls' },
+      }),
+      'sess_native',
+    );
+    assert.deepEqual(event.toolUpdate.rawInput, { command: 'ls' });
+  });
+
+  it('maps started to an in-progress update', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', { kind: 'started', toolCallId: 'toolu_a', toolName: 'Read', startedAt: 1 }),
+      'sess_native',
+    );
+    assert.deepEqual(event, {
+      toolUpdate: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'toolu_a',
+        name: 'Read',
+        status: 'in_progress',
+      },
+    });
+  });
+
+  it('maps a result string to completed rawOutput', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'result',
+        toolCallId: 'toolu_a',
+        result: { success: true, content: '1\tfixture' },
+      }),
+      'sess_native',
+    );
+    assert.deepEqual(event, {
+      toolUpdate: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'toolu_a',
+        status: 'completed',
+        rawOutput: '1\tfixture',
+      },
+    });
+  });
+
+  it('maps success:false to failed and keeps the returned content', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'result',
+        toolCallId: 'toolu_a',
+        result: { success: false, content: 'partial output' },
+      }),
+      'sess_native',
+    );
+    assert.equal(event.toolUpdate.status, 'failed');
+    assert.equal(event.toolUpdate.rawOutput, 'partial output');
+  });
+
+  it('falls back to a redacted result.error instead of empty failed content', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'result',
+        toolCallId: 'toolu_a',
+        result: { success: false, content: '', error: { code: 'E_TOOL', message: 'denied sk-secret-LIVEKEY99' } },
+      }),
+      'sess_native',
+    );
+    assert.equal(event.toolUpdate.status, 'failed');
+    assert.match(event.toolUpdate.rawOutput, /^zcode E_TOOL:/);
+    assert.doesNotMatch(event.toolUpdate.rawOutput, /sk-secret-LIVEKEY99/);
+  });
+
+  it('maps the native error frame to failed with a sanitized rawOutput', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'error',
+        toolCallId: 'toolu_missing',
+        error: {
+          type: 'tool_execution_failed',
+          code: 'TOOL_EXECUTION_FAILED',
+          message: 'File does not exist. Bearer abcdef123456',
+        },
+      }),
+      'sess_native',
+    );
+    assert.equal(event.toolUpdate.status, 'failed');
+    assert.equal(event.toolUpdate.sessionUpdate, 'tool_call_update');
+    assert.match(event.toolUpdate.rawOutput, /^zcode TOOL_EXECUTION_FAILED: File does not exist\./);
+    assert.doesNotMatch(event.toolUpdate.rawOutput, /abcdef123456/);
+  });
+
+  it('does not render result content when a failed result carries none', () => {
+    const event = parseTurnEvent(
+      nativeEvent('tool.updated', {
+        kind: 'result',
+        toolCallId: 'toolu_a',
+        result: { success: false },
+      }),
+      'sess_native',
+    );
+    assert.equal('rawOutput' in event.toolUpdate, false);
+  });
+
+  it('ignores progress, batch and raw payloads and updates without a native ID', () => {
+    for (const kind of ['progress', 'batch', 'raw']) {
+      assert.equal(
+        parseTurnEvent(nativeEvent('tool.updated', { kind, toolCallId: 'toolu_a' }), 'sess_native'),
+        undefined,
+      );
+    }
+    assert.equal(
+      parseTurnEvent(nativeEvent('tool.updated', { kind: 'scheduled', toolCallId: '' }), 'sess_native'),
+      undefined,
+    );
+    assert.equal(
+      parseTurnEvent(nativeEvent('model.streaming', { kind: 'tool_call', toolName: 'Read' }), 'sess_native'),
+      undefined,
+    );
+  });
+
+  it('drops tool frames from another session', () => {
+    assert.equal(
+      parseTurnEvent(
+        nativeEvent('tool.updated', { kind: 'result', toolCallId: 'toolu_a' }, 'sess_other'),
+        'sess_native',
+      ),
+      undefined,
+    );
+  });
+});
+
+describe('ZCode ACP adapter native tool updates', () => {
+  it('forwards call input and result output as ACP tool updates in native order', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcode-acp-tools-'));
+    const acp = startAdapter(dir);
+    try {
+      await acp.request('initialize', { protocolVersion: 1 });
+      const created = await acp.request('session/new', { cwd: dir, mcpServers: [] });
+      const sessionId = created.result.sessionId;
+      const prompted = await acp.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: 'TOOL_SUCCESS' }],
+      });
+      assert.equal(prompted.error, undefined, JSON.stringify(prompted.error));
+      const updates = acp.updates.filter((row) => row.params?.sessionId === sessionId).map((row) => row.params.update);
+      const call = updates.find((update) => update.sessionUpdate === 'tool_call');
+      assert.ok(call, 'native model.streaming/tool_call must reach ACP');
+      assert.equal(call.toolCallId, 'toolu_fake_1');
+      assert.equal(call.name, 'Read');
+      assert.equal(call.status, 'in_progress');
+      assert.deepEqual(call.rawInput, { file_path: '/tmp/zcode-tool-fixture.txt' });
+      const completed = updates.filter((update) => update.sessionUpdate === 'tool_call_update');
+      assert.ok(completed.length >= 1);
+      const final = completed.at(-1);
+      assert.equal(final.status, 'completed');
+      assert.equal(final.rawOutput, '1\tfixture');
+      assert.equal(assistantText(acp.updates, sessionId), 'TOOL_DONE');
+      // Native order: the call frame precedes every terminal update.
+      assert.equal(updates[0].sessionUpdate, 'tool_call');
+    } finally {
+      acp.child.kill('SIGTERM');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards a native tool execution error as a failed update without leaking credentials', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcode-acp-tools-fail-'));
+    const acp = startAdapter(dir);
+    try {
+      await acp.request('initialize', { protocolVersion: 1 });
+      const created = await acp.request('session/new', { cwd: dir, mcpServers: [] });
+      const sessionId = created.result.sessionId;
+      const prompted = await acp.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: 'TOOL_FAILURE' }],
+      });
+      assert.equal(prompted.error, undefined, JSON.stringify(prompted.error));
+      const failed = acp.updates
+        .filter((row) => row.params?.sessionId === sessionId)
+        .map((row) => row.params.update)
+        .filter((update) => update.sessionUpdate === 'tool_call_update' && update.status === 'failed');
+      assert.equal(failed.length, 1);
+      assert.match(failed[0].rawOutput, /^zcode TOOL_EXECUTION_FAILED: File does not exist\./);
+      assert.equal(assistantText(acp.updates, sessionId), 'TOOL_FAILED_DONE');
+    } finally {
+      acp.child.kill('SIGTERM');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ZCode native tool events through the routing/storage pipeline', () => {
+  it('keeps paired tool_use/tool_result with full input and a restorable output layout', async () => {
+    const { createAcpSessionState, transformAcpEvent } = await import(
+      '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+    );
+    const { createRoutingMessageTransform, toStoredToolEvent } = await import(
+      '../../dist/domains/cats/services/agents/routing/route-helpers.js'
+    );
+    const { RoutingMessageOutputProjection } = await import(
+      '../../dist/domains/cats/services/agents/routing/message-output-projection.js'
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), 'zcode-acp-pipeline-'));
+    const acp = startAdapter(dir);
+    try {
+      await acp.request('initialize', { protocolVersion: 1 });
+      const created = await acp.request('session/new', { cwd: dir, mcpServers: [] });
+      const sessionId = created.result.sessionId;
+      const prompted = await acp.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: 'TOOL_SUCCESS' }],
+      });
+      assert.equal(prompted.error, undefined, JSON.stringify(prompted.error));
+
+      const catId = 'zcode';
+      const metadata = { threadId: 'thread_pipeline', catId };
+      const invocationId = 'inv-zcode-tool-pipeline';
+      const state = createAcpSessionState();
+      const transform = createRoutingMessageTransform(catId);
+      const projection = new RoutingMessageOutputProjection({
+        threadId: 'thread_pipeline',
+        catId,
+        turnInvocationId: invocationId,
+      });
+      const agentMessages = [];
+      const stored = [];
+      for (const row of acp.updates) {
+        if (row.params?.sessionId !== sessionId) continue;
+        const projected = transformAcpEvent(row.params, catId, metadata, state);
+        if (!projected) continue;
+        for (const message of Array.isArray(projected) ? projected : [projected]) {
+          agentMessages.push(message);
+        }
+      }
+      for (const message of agentMessages) {
+        for (const effective of transform.transform(message)) {
+          const toolEvent = toStoredToolEvent(effective, invocationId);
+          if (toolEvent) {
+            stored.push(toolEvent);
+            projection.tool(toolEvent);
+            continue;
+          }
+          if (effective.type === 'text') projection.text(effective);
+        }
+      }
+      projection.settle({ succeeded: true });
+
+      const uses = stored.filter((event) => event.type === 'tool_use');
+      const results = stored.filter((event) => event.type === 'tool_result');
+      assert.equal(uses.length, 1, 'exactly one tool_use span');
+      assert.equal(results.length, 1, 'exactly one tool_result span');
+      assert.equal(uses[0].toolUseId, results[0].toolUseId);
+      assert.equal(uses[0].toolUseId, 'toolu_fake_1');
+      assert.equal(uses[0].toolName, 'Read');
+      assert.equal(uses[0].detail, JSON.stringify({ file_path: '/tmp/zcode-tool-fixture.txt' }));
+      assert.equal(results[0].status, 'ok');
+      assert.equal(results[0].inputDetail, uses[0].detail);
+
+      const snapshot = projection.snapshot();
+      assert.equal(snapshot.layout.status, 'available', JSON.stringify(snapshot.layout));
+      assert.equal(snapshot.layout.basis, 'successful_turn_last_tool');
+      assert.equal(snapshot.content, 'TOOL_DONE');
+      const orderKinds = snapshot.layout.order.map((entry) => entry.kind);
+      assert.deepEqual(orderKinds, ['tool', 'tool', 'run']);
+    } finally {
+      acp.child.kill('SIGTERM');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
