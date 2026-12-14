@@ -337,8 +337,15 @@ function pdlInsertOne(all, ins, node) {
   });
   return done.size;
 }
+const PDL_INSERT_REFS = new WeakMap();
 function pdlInsertsApply() {
-  pdlTreeIndex().forEach(function (e) { const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1; if (i >= 0) e.list.splice(i, 1); });
+  pdlTreeIndex().forEach(function (e) {
+    const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1;
+    if (i < 0) return;
+    const origin = PDL_INSERT_REFS.get(e.node);
+    if (origin) e.list.splice(i, 1, origin);
+    else e.list.splice(i, 1);
+  });
   Object.keys(PDL_INSERT_SKIPS).forEach(function (pk) { delete PDL_INSERT_SKIPS[pk]; });
   const all = PDL_PLUGINS.slice().sort().reduce(function (a, pk) {
     return a.concat((PDL_PLUGIN_FRAGS[pk].inserts || []).map(function (x) { return { pk: pk, ins: x }; }));
@@ -347,7 +354,7 @@ function pdlInsertsApply() {
     const pk = x.pk, ins = x.ins, ref = 'plugin:' + pk + '/' + ins.id;
     const node = Object.assign({}, ins.node, { ins: ref, key: ref, id: ref, plugin: pk });
     const tree = pdlTreeIndex(), mine = tree.filter(function (e) { return e.node.ref === ref && e.list; });
-    if (mine.length) { mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; e.list.splice(e.list.indexOf(e.node), 1, Object.assign(pdlClone(node), own)); }); return; }   /* 用户放过它：放在用户放的地方，用户改的属性（隐藏、格子、名字、开到哪）照旧 */
+    if (mine.length) { mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; const placed = Object.assign(pdlClone(node), own); PDL_INSERT_REFS.set(placed, pdlClone(e.node)); e.list.splice(e.list.indexOf(e.node), 1, placed); }); return; }   /* 主题或用户放过它：放在声明的位置，声明的属性（隐藏、格子、名字、图标、开到哪）照旧 */
     if (pdlInsertOne(tree, ins, node)) return;
     if (ins.fallback && pdlInsertOne(tree, Object.assign({ id: ins.id }, ins.fallback), node)) return;
     if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return;   /* 锚点可能在它还没取回的子树里：取回后重算，在那之前不算找不到 */

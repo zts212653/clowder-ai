@@ -3392,6 +3392,12 @@ it('projects E/F appearance preferences and environment paths from their held ow
     expect(w.eval('VM.theme()')).toMatchObject({ language: 'zh', processTalk: { mode: 'whole', load: '' } });
     expect(w.eval('VM.themeThemes().activeId')).toBe(w.eval('pdlThemes().active'));
     expect(w.eval('VM.themeThemes().mode')).toBe(w.eval('S.tweaks.theme'));
+    w.eval(
+      "PACK_LIST.push({ id: 'bundled-overlay', name: 'Bundled overlay', version: '2.0.0', contractVersion: '0.4.0', builtin: true })",
+    );
+    const source = (id: string) => w.eval(`VM.themeThemes().items.find((x)=>x.id==='${id}').source`);
+    expect(source('pkg:bundled-overlay')).toBe(w.eval("tc('pdlDoc.sysSub')"));
+    expect(source('pkg:test-overlay')).toBe('1');
     w.eval("go('env')");
     await w.__settled();
     expect(w.eval('VM.env().paths.projectRoot')).toBe('/fixture/project');
@@ -3568,6 +3574,68 @@ it('filters the plugin marketplace by metadata and blocks unsupported installs',
     expect(row(connector.pluginId)?.textContent).toContain('Only macOS · Unsupported on this system');
     expect(row(connector.pluginId)?.textContent).toContain('Read desktop messages');
     expect(category('connector').textContent).toContain('Messaging');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('preserves theme-declared plugin ref entries across repeated insert passes without a user layout doc (#2427)', async () => {
+  const { dom, w, errors } = await boot();
+  try {
+    expect(w.eval('S.pdlDoc')).toBeFalsy();
+    expect(w.eval("PDL_SLOTS['nav.settings'] === PDL_BASE.slots['nav.settings']")).toBe(false);
+
+    w.eval(`
+      PDL_BASE.slots['nav.settings'].kids.push({ ref: 'plugin:fixture.ref-test/entry', icon: 'archive' });
+      pdlRegister({
+        inserts: [
+          {
+            id: 'entry',
+            anchor: 'rail.bottom',
+            at: 'inside',
+            node: { title: 'Ref test plugin', icon: 'box', open: { page: 'system' } },
+          },
+        ],
+      }, 'fixture.ref-test');
+    `);
+
+    const where = () =>
+      w.eval(
+        `Object.keys(PDL_SLOTS).filter((k) => JSON.stringify(PDL_SLOTS[k]).includes('"ins":"plugin:fixture.ref-test/entry"'))`,
+      );
+    expect(where()).toEqual(['nav.settings']);
+    expect(
+      w.eval("PDL_SLOTS['nav.settings'].kids.find((x) => x && x.ins === 'plugin:fixture.ref-test/entry')?.icon"),
+    ).toBe('archive');
+    expect(
+      w.eval("PDL_BASE.slots['nav.settings'].kids.some((x) => x && x.ref === 'plugin:fixture.ref-test/entry')"),
+    ).toBe(true);
+
+    // Subsequent insert recalculations (late plugin registrations / subtree loads) keep the ref placement.
+    w.eval('pdlTreeChanged(); pdlInsertsApply(); pdlTreeChanged();');
+    expect(where()).toEqual(['nav.settings']);
+    expect(
+      w.eval("pdlRootNow('slots', 'nav.settings').kids.some((x) => x && x.ref === 'plugin:fixture.ref-test/entry')"),
+    ).toBe(true);
+
+    // Unregistering removes the live entry while retaining the theme ref for re-registration.
+    w.eval("pdlUnregister('fixture.ref-test')");
+    expect(where()).toEqual([]);
+    w.eval(`
+      pdlRegister({
+        inserts: [
+          {
+            id: 'entry',
+            anchor: 'rail.bottom',
+            at: 'inside',
+            node: { title: 'Ref test plugin', icon: 'box', open: { page: 'system' } },
+          },
+        ],
+      }, 'fixture.ref-test');
+    `);
+    expect(where()).toEqual(['nav.settings']);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
