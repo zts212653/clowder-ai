@@ -50,6 +50,7 @@ const PERMANENT_FAILURE_PATTERNS: readonly RegExp[] = [
   /\b(?:adapter|plugin)\b[^.]*\b(?:not installed|not configured|invalid configuration)\b/i,
   /\b(?:member|cat)\b(?:\s+id)?\s+(?:is\s+)?(?:not available|unavailable|unknown|not found)\b/i,
   /\bUnknown cat ID\b/i,
+  /\bdefault workspace\b.*(?:unavailable|disposable runtime|outside the disposable runtime)/i,
 ];
 
 export function isPermanentQueueFailure(error: unknown): boolean {

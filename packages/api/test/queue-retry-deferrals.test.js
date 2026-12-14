@@ -23,8 +23,20 @@ describe('QueueRetryDeferrals', () => {
       queueRetryReason(new Error('Persistent capabilities source is missing or unreadable')),
       'permanent_failure',
     );
-    assert.equal(queueRetryReason(new Error("EACCES: permission denied, open 'capabilities.json'")), 'permanent_failure');
+    assert.equal(
+      queueRetryReason(new Error("EACCES: permission denied, open 'capabilities.json'")),
+      'permanent_failure',
+    );
     assert.equal(queueRetryReason(new Error('Unknown cat ID: retired-member')), 'permanent_failure');
+    assert.equal(
+      queueRetryReason(
+        new Error(
+          'Default workspace must be outside the disposable runtime directory. Set CAT_CAFE_WORKSPACE_ROOT to an existing folder outside CAT_CAFE_RUNTIME_ROOT.',
+        ),
+      ),
+      'permanent_failure',
+      'a configured workspace under the runtime root is deterministic and must not be retried as delivery',
+    );
     assert.equal(queueRetryReason(new Error('preflight_timeout: provider admission')), 'preflight_timeout');
     assert.equal(queueRetryReason(new Error('ECONNRESET while streaming')), 'backend_failure');
   });

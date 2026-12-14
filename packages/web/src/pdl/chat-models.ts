@@ -122,20 +122,36 @@ function replySlot(
   now: number,
 ) {
   const events = message.toolEvents ?? [];
+  // Elapsed time is data for the running line: a 70s turn with no body otherwise looks frozen.
+  const elapsedSeconds = Math.max(0, Math.floor((now - message.timestamp) / 1000));
   if (status === 'alive_but_silent' || status === 'suspected_stall')
     return {
       quiet: true,
+      elapsedSeconds,
       minutes: Math.floor((now - Math.max(message.timestamp, ...events.map((e) => e.timestamp))) / 60_000),
     };
   const act = events.findLast((e) => e.type === 'tool_use');
-  if (act) return { roll: { a: act.label || act.toolName, tools: toolCount, subs: subagents, at: act.timestamp } };
-  if (!bodyless) return {};
+  if (act)
+    return {
+      elapsedSeconds,
+      roll: {
+        a: act.label || act.toolName,
+        tools: toolCount,
+        subs: subagents,
+        at: act.timestamp,
+        startedAt: message.timestamp,
+        s: `${elapsedSeconds}s`,
+      },
+    };
+  if (!bodyless) return { elapsedSeconds };
   const tip = selectCapabilityTip(replyTips, {
     contexts: ['thinking', 'long_running'],
     audience: 'cvo',
     rotationKey: Math.floor((now - message.timestamp) / 30_000),
   });
-  return tip ? { tip: { tipId: tip.id, context: 'thinking', surface: 'pending_bubble' }, tipText: tip.body } : {};
+  return tip
+    ? { tip: { tipId: tip.id, context: 'thinking', surface: 'pending_bubble' }, tipText: tip.body, elapsedSeconds }
+    : { elapsedSeconds };
 }
 
 const executionViews = new WeakMap<
@@ -767,7 +783,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             toolCount,
             execution?.groups[1].items.length ?? 0,
             !body,
-            ui.clock,
+            Date.now(),
           )
         : null;
       // A reply is the author row plus either the tip or the message card: with nothing yet but a tip, only the tip.
@@ -1538,7 +1554,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         const refs = lifecycle?.dispatchRefs ?? [],
           failures = lifecycle?.appendFailures ?? [];
         return [
-          ...new Set([...q.targetCats, ...refs.map((ref) => ref.targetId), ...failures.map((failure) => failure.targetId)]),
+          ...new Set([
+            ...q.targetCats,
+            ...refs.map((ref) => ref.targetId),
+            ...failures.map((failure) => failure.targetId),
+          ]),
         ].map((id) => {
           const ref = refs.find((entry) => entry.targetId === id),
             response = ref && data.messages.find((message) => message.id === ref.statusMessageId);
@@ -1577,8 +1597,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             ? {
                 ...q.taskHandoffWait,
                 ownerName:
-                  members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ??
-                  q.taskHandoffWait.ownerCatId,
+                  members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ?? q.taskHandoffWait.ownerCatId,
               }
             : undefined,
           delivery: queueDelivery(q),
@@ -1641,7 +1660,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         proj: {
           home,
           isDefault: !bound && !!data.defaultWorkspace,
-          name: bound ? (data.projectNames?.get(bound) ?? projectDisplayName(bound)) : (data.defaultWorkspace?.name ?? ''),
+          name: bound
+            ? (data.projectNames?.get(bound) ?? projectDisplayName(bound))
+            : (data.defaultWorkspace?.name ?? ''),
           path: bound || data.defaultWorkspace?.path || '',
         },
         target: {

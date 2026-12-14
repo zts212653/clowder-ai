@@ -598,6 +598,18 @@ RUN_TICK.push(function () {
   CS.clock = at;
   chatDataRender();
 });
+/* While a run is active the running line counts seconds. Only a live run pays for the 1s redraw. */
+RUN_TICK.push(function () {
+  const runs = chatDataSnapshot.chat.activeRuns;
+  if (!runs || !runs.length) {
+    CS.liveSecond = undefined;
+    return;
+  }
+  const second = Math.floor(Date.now() / 1000);
+  if (CS.liveSecond === second) return;
+  CS.liveSecond = second;
+  chatDataRender();
+});
 function chatLive(id, turn, threadId) {
   const source = chatDataSnapshot.chat.live && chatDataSnapshot.chat.live[threadId];
   if (!source || (turn != null && !chatReplying(turn))) return '';

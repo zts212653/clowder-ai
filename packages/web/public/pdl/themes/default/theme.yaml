@@ -8154,6 +8154,9 @@ pdl:
                     map:
                       typing: "@meta.roll"
                       _: true
+              - text: "@meta.roll.s"
+                class: roll-lived
+                when: "@meta.roll.s"
               - text: t:chatMessage.runtimeSlot.now
                 when: "@meta.stopping"
               - text:

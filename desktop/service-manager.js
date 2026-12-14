@@ -582,17 +582,17 @@ class ServiceManager {
   _buildApiEnv(userDataDir) {
     const salt = this._getOrCreateTelemetrySalt(userDataDir);
     const { instanceRoot, dataRoot } = resolveDesktopRuntime();
+    const workspaceRoot = this._resolveWorkspaceRoot(userDataDir, instanceRoot, dataRoot);
     return {
       // Binary lookup and runtime-path redirection are one API contract.
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
-      CAT_CAFE_WORKSPACE_ROOT:
-        (!dataRoot && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim()) || path.join(userDataDir, 'project'),
+      CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
       ...(instanceRoot
         ? {
             CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),
-            CAT_CAFE_WORKSPACE_ROOT: path.join(userDataDir, 'project'),
+            CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
             CAT_CAFE_GLOBAL_CONFIG_ROOT: path.join(userDataDir, 'global'),
             CAT_CAFE_DATA_DIR: path.join(userDataDir, 'data'),
             PREVIEW_GATEWAY_PORT: '0',
@@ -616,6 +616,35 @@ class ServiceManager {
           }
         : {}),
     };
+  }
+
+  /**
+   * API's default-thread workspace guard refuses any workspace under CAT_CAFE_RUNTIME_ROOT.
+   * A packaged install keeps its per-user data root under the install tree, so the legacy
+   * `<userData>/project` choice would be inside the runtime and every task would be refused.
+   * Prefer an explicit ordinary-deployment choice, then the profile folder, and fall back to a
+   * user-owned folder whose identity is derived from the isolated instance root.
+   */
+  _resolveWorkspaceRoot(userDataDir, instanceRoot, dataRoot) {
+    const runtimeRoot = path.resolve(this.root);
+    const insideRuntime = (candidate) => {
+      const relativePath = path.relative(runtimeRoot, path.resolve(candidate));
+      return !!relativePath && !relativePath.startsWith('..') && !path.isAbsolute(relativePath);
+    };
+    // A packaged per-user data root or isolated instance owns its workspace choice; inherited
+    // host-shell values belong to a different installation/profile and are not trusted.
+    const explicitWorkspace = instanceRoot || dataRoot ? undefined : process.env.CAT_CAFE_WORKSPACE_ROOT?.trim();
+    if (explicitWorkspace && !insideRuntime(explicitWorkspace)) return path.resolve(explicitWorkspace);
+    const legacyWorkspace = path.join(userDataDir, 'project');
+    if (!insideRuntime(legacyWorkspace)) return legacyWorkspace;
+    return instanceRoot
+      ? path.join(
+          os.homedir(),
+          '.clowder-instances',
+          crypto.createHash('sha256').update(path.resolve(instanceRoot)).digest('hex').slice(0, 12),
+          'project',
+        )
+      : path.join(os.homedir(), 'clowder-workspace');
   }
 
   async _startPluginNetworkBridge() {
@@ -876,8 +905,8 @@ class ServiceManager {
             CODEX_HOME: path.join(instanceRoot, 'home', '.codex'),
             CLAUDE_CONFIG_DIR: path.join(instanceRoot, 'home', '.claude'),
             DSH_HOME: path.join(instanceRoot, 'home', '.dsh'),
-            CAT_CAFE_WORKSPACE_ROOT: path.join(instanceRoot, 'project'),
-            ALLOWED_WORKSPACE_DIRS: path.join(instanceRoot, 'project'),
+            CAT_CAFE_WORKSPACE_ROOT: this._resolveWorkspaceRoot(instanceRoot, instanceRoot, undefined),
+            ALLOWED_WORKSPACE_DIRS: this._resolveWorkspaceRoot(instanceRoot, instanceRoot, undefined),
             REDIS_PORT: String(this.redisPort),
             API_SERVER_HOST: '127.0.0.1',
             NODE_ENV: 'production',

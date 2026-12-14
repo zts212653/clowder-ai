@@ -27,6 +27,7 @@ import {
 import multipart from '@fastify/multipart';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { resolveDefaultThreadWorkspace } from '../domains/cats/services/agents/invocation/default-thread-workspace.js';
 import {
   type InvocationQueue,
   queueEntryTargetCats,
@@ -436,6 +437,8 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     resetStreak(resolvedThreadId);
 
     let userTitleRevisionAtRequest: number | undefined;
+    // 'default' and default-project threads execute in the platform default workspace.
+    let usesDefaultProject = resolvedThreadId === 'default';
     // Ensure thread exists and auto-title on first message
     if (resolvedThreadId !== 'default' && opts.threadStore) {
       const thread = await opts.threadStore.get(resolvedThreadId);
@@ -458,6 +461,23 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             threadId: resolvedThreadId,
             title: autoTitle,
           });
+      }
+      if (!thread.deletedAt && (thread.projectPath === 'default' || !thread.projectPath)) usesDefaultProject = true;
+    }
+
+    // A deterministic workspace configuration failure must reach the sender before the message is
+    // enqueued. Otherwise it becomes a generic delivery retry ("消息未送达") and the real cause
+    // (for example a packaged layout with the workspace inside the runtime root) stays invisible.
+    if (usesDefaultProject) {
+      const workspace = await resolveDefaultThreadWorkspace();
+      if (!workspace.ok) {
+        reply.status(409);
+        return {
+          error: '默认工作区不可用，消息未发送',
+          detail: workspace.error,
+          code: 'DEFAULT_WORKSPACE_UNAVAILABLE',
+          reason: workspace.code,
+        };
       }
     }
 

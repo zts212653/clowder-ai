@@ -121,15 +121,13 @@ describe('chat contract projections', () => {
     expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false }, notices: [] });
     // An admission that is genuinely creating or sending still locks the composer.
     for (const state of ['creating', 'sending'])
-      expect(
-        chatModels(data, ui, { admission: admission({ busy: true, state }) }).chatComposer.locked,
-      ).toBe(true);
+      expect(chatModels(data, ui, { admission: admission({ busy: true, state }) }).chatComposer.locked).toBe(true);
     // Older hosts that only send optionsLocked keep the established contract.
     expect(chatModels(data, ui, { admission: { ready: true, optionsLocked: true } }).chatComposer.locked).toBe(true);
     // Other lock reasons are untouched.
     expect(
-      chatModels({ ...data, readonly: true }, ui, { admission: admission({ busy: false, state: 'idle' }) })
-        .chatComposer.locked,
+      chatModels({ ...data, readonly: true }, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer
+        .locked,
     ).toBe(true);
     expect(chatModels({ ...data, sending: true }, ui).chatComposer.locked).toBe(true);
   });
@@ -585,10 +583,35 @@ describe('chat contract projections', () => {
       toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Read', label: 'Read file', timestamp: 5 }],
     };
     expect(chatModels(data, fixtureUi()).chatStream.items[1].meta).toMatchObject({
-      roll: { a: 'Read file', tools: 1, subs: 0, at: 5 },
+      roll: { a: 'Read file', tools: 1, subs: 0, at: 5, s: expect.stringMatching(/^\d+s$/) },
+      elapsedSeconds: expect.any(Number),
     });
     data.live = { [data.threadId]: { codex: 'alive_but_silent' } };
     expect(chatModels(data, fixtureUi()).chatStream.items[1].meta).toMatchObject({ quiet: true, minutes: 0 });
+  });
+
+  it('counts the running line in seconds so a long silent turn cannot look frozen', () => {
+    const data = fixtureData();
+    data.messages[1] = {
+      ...data.messages[1],
+      content: '',
+      timestamp: Date.now() - 42_000,
+      lifecycle: {
+        kind: 'response',
+        invocationId: 'inv-1',
+        targetId: 'codex',
+        inputEntryIds: [],
+        inputMessageIds: [],
+        status: 'processing',
+        startedAt: 1,
+      } as never,
+      toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Bash', label: 'Bash', timestamp: 5 }],
+    };
+    data.activeRuns = [{ responseMessageId: 'reply-1', invocationId: 'inv-1' } as never];
+    const item = chatModels(data, fixtureUi()).chatStream.items[1];
+    expect(item.meta).toMatchObject({ roll: { a: 'Bash', s: expect.stringMatching(/^\d+s$/) } });
+    expect(item.meta?.roll?.startedAt).toBeGreaterThan(0);
+    expect(item.meta?.elapsedSeconds).toBeGreaterThanOrEqual(41);
   });
 
   it('keeps CLI stdout/thinking in the execution log instead of duplicating it into the body', () => {

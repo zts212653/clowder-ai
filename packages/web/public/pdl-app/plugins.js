@@ -1573,6 +1573,12 @@ function bindPluginRequests() {
         function (v) {
           const before = projectData(key) || {};
           pushProjectData({ [key]: { load: '', value: merge(before.value, v) } });
+          // A read may hand back public host actions once (a freshly issued card opens its panel).
+          // The plugin owns the once-only receipt; this layer only executes the declared actions.
+          if (v && !v.error)
+            (v.act ? [{ act: v.act, args: v.args }] : []).concat(v.acts || []).forEach(function (a) {
+              if (PLUGIN_PUBLIC.acts.indexOf(a.act) >= 0) actFn(a.act)(a.args || {});
+            });
         },
         function () {
           pushProjectData({ [key]: { load: 'error' } });

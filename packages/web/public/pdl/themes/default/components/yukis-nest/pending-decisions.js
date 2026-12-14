@@ -397,9 +397,8 @@ function copyMessageProjection(item, changes) {
     executions.forEach(function (e) {
       if (!e || e.threadId !== tid || !e.catId) return;
       const prev = runningByCat[e.catId] || { who: e.catId, secs: 0, status: '', activity: '' };
-      if (e.startedAt && !prev.secs) {
-        prev.secs = Math.max(0, Math.floor((Date.now() - e.startedAt) / 1000));
-      }
+      // Always re-derive from the live start time: the running line ticks each second.
+      if (e.startedAt) prev.secs = Math.max(0, Math.floor((Date.now() - e.startedAt) / 1000));
       if (e.activity) prev.activity = e.activity;
       prev.finalizing = e.phase ? e.phase === 'finalizing' : !!prev.finalizing;
       runningByCat[e.catId] = prev;
@@ -520,7 +519,9 @@ function copyMessageProjection(item, changes) {
           return it;
         }
 
-        const liveAct = (run && run.activity) || tr('正在回复…', 'Replying…');
+        const liveSecs = run && run.secs > 0 ? run.secs : 0;
+        const liveAct =
+          ((run && run.activity) || tr('正在回复…', 'Replying…')) + (liveSecs > 0 ? ' · ' + liveSecs + 's' : '');
         if (!it.meta) {
           touched = true;
           return copyMessageProjection(it, {
