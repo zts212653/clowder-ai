@@ -26,10 +26,20 @@ const nextBin = join(webRoot, 'node_modules', 'next', 'dist', 'bin', 'next');
 
 function build() {
   return new Promise((resolve) => {
+    // A production build with type-checking can exhaust the default old-space on
+    // small UAT machines (0xC0000409); a larger bounded heap keeps it deterministic
+    // while the caller's own NODE_OPTIONS still wins.
+    const nodeOptions = process.env.NODE_OPTIONS ?? '';
     const child = spawn(process.execPath, [nextBin, 'build'], {
       cwd: webRoot,
       // next.config.js maps this to distDir; nothing is written to `.next` yet.
-      env: { ...process.env, CAT_CAFE_WEB_ATOMIC_DIST_DIR: STAGING_DIR },
+      env: {
+        ...process.env,
+        NODE_OPTIONS: nodeOptions.includes('--max-old-space-size')
+          ? nodeOptions
+          : `${nodeOptions} --max-old-space-size=8192`.trim(),
+        CAT_CAFE_WEB_ATOMIC_DIST_DIR: STAGING_DIR,
+      },
       stdio: 'inherit',
     });
     child.on('error', (error) => {

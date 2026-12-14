@@ -11,7 +11,7 @@ import {
 } from '../config/capabilities/invocation-plugin-mcp-view.js';
 import { RedisDshMemberConnectionCheckStore } from '../domains/cats/services/stores/redis/RedisDshMemberConnectionCheckStore.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { isTrustedLocalApiRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
 
@@ -192,7 +192,7 @@ export function registerDshMemberConnectionChecks(
     method: ['GET', 'POST'],
     url: '/api/cats/:id/connection-check',
     handler: async (request, reply) => {
-      if (!isTrustedLocalApiRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
+      if (!isTrustedLocalConsoleRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
       const identity = requirePrivilegedRouteOwner(request, reply, { surface: 'DSH connection check' });
       if (!identity.ok) return identity.response;
       const input = request.method === 'POST' ? body.safeParse(request.body) : undefined;
