@@ -6961,7 +6961,22 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ) {
           result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         }
-        if (scope && canConfirmWindowsExit) {
+        // A user Stop must still terminate the provider host even when the provider
+        // iterator could not be closed within its 1s grace: otherwise the host/job stays
+        // alive, the execution never releases, and the owner reaper keeps deferring with
+        // windows_job_stop_unconfirmed. The host close is bounded by waitForWindows... .
+        const stopForcedWindowsClose = Boolean(scope && callerSignal?.aborted);
+        if (scope && !canConfirmWindowsExit && stopForcedWindowsClose) {
+          log.warn(
+            {
+              invocationId,
+              unclosedServiceIterators: unclosedServiceIterators.size,
+              providerTeardownUnconfirmed,
+            },
+            'Closing Windows provider host after Stop despite an unclosed provider iterator',
+          );
+        }
+        if (scope && (canConfirmWindowsExit || stopForcedWindowsClose)) {
           let loggedPendingExit = false;
           let pendingVerification: (() => Promise<number | undefined>) | undefined;
           const confirmed = await waitForWindowsProviderFinalization(

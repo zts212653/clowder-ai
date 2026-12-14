@@ -168,7 +168,12 @@ export class InvocationOwnerReaper {
     );
     if (pendingJobs.some((state) => state !== 'none')) {
       result.deferredUnknown += 1;
-      await this.warnUnknown({ executionId: candidate.executionId, reason: 'windows_job_stop_unconfirmed' });
+      await this.warnUnknown({
+        executionId: candidate.executionId,
+        reason: 'windows_job_stop_unconfirmed',
+        pendingJobs,
+        childInvocationIds: probe.children.map((child) => child.invocationId),
+      });
       return;
     }
     if (probe.verdict === 'active') {
