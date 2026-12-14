@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cpSync } from 'node:fs';
 import fs, { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -7,8 +8,10 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { crc32 } from 'node:zlib';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { parse, stringify } from 'yaml';
+import { listPackages, themeRoots } from '../../src/domains/console-themes/packages.js';
 import { readZip, writeZip } from '../../src/domains/console-themes/zip.js';
 import { configRoutes } from '../../src/routes/config.js';
+import { findMonorepoRoot } from '../../src/utils/monorepo-root.js';
 
 const url = '/api/console-themes/packages';
 const owner = 'theme-package-owner';
@@ -476,5 +479,33 @@ describe('owner console theme packages', () => {
       200,
     );
     assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401);
+  });
+
+  it('resolves the packaged install layout to the built-in dsh-system default theme', async () => {
+    // The installer's extraResources put deploy/web under resources/packages/web and the
+    // workspace marker at resources/pnpm-workspace.yaml; index.ts derives builtinRoot from
+    // the API entrypoint with findMonorepoRoot(entryDir) + packages/web/public/pdl/themes.
+    const resources = await mkdtemp(join(tmpdir(), 'packaged-themes-'));
+    try {
+      const apiEntryDir = join(resources, 'packages/api/dist');
+      await mkdir(apiEntryDir, { recursive: true });
+      await writeFile(join(resources, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+      const builtinThemes = join(resources, 'packages/web/public/pdl/themes');
+      cpSync(new URL('../../../web/public/pdl/themes/dsh-system', import.meta.url), join(builtinThemes, 'dsh-system'), {
+        recursive: true,
+      });
+
+      const entrypointRoot = findMonorepoRoot(apiEntryDir);
+      assert.equal(entrypointRoot, resources, 'the workspace marker at resources/ anchors the install root');
+      const packages = await listPackages(
+        themeRoots(resources, join(entrypointRoot, 'packages/web/public/pdl/themes')),
+      );
+      const dsh = packages.find((item) => item.id === 'dsh-system');
+      assert.ok(dsh, 'the packaged install finds the dsh-system built-in package');
+      assert.equal(dsh.builtin, true);
+      assert.equal(dsh.defaultSelected, true);
+    } finally {
+      await rm(resources, { recursive: true, force: true });
+    }
   });
 });
