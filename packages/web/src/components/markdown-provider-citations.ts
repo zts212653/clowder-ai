@@ -1,3 +1,4 @@
+import { MARKDOWN_GFM_OPTIONS } from '@cat-cafe/shared';
 import { createContext } from 'react';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
@@ -5,7 +6,7 @@ import { unified } from 'unified';
 
 const OPEN = '\uE200genui\uE202';
 const CLOSE = '\uE201';
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm, MARKDOWN_GFM_OPTIONS);
 export const ProviderCitationContext = createContext(false);
 interface RangeNode {
   type: string;
