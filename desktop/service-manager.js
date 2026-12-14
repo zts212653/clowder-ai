@@ -589,6 +589,10 @@ class ServiceManager {
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
       CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
+      // The API state root is independent of the (possibly external) default
+      // workspace. Passing it explicitly keeps route registration alive when a
+      // clean install cannot map the runtime path to an external target.
+      CAT_CAFE_STATE_ROOT: path.join(userDataDir, 'project'),
       ...(instanceRoot
         ? {
             CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),

@@ -12,6 +12,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { ProjectBootstrapStarter } from '../domains/plugin/host-surface/memory/project-index-provider.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { redirectRuntimeProjectPath, validateExternalProjectPathDetailed } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const VALID_MODES = ['clone', 'init', 'skip'] as const;
@@ -135,9 +136,7 @@ async function isEmptyDir(dirPath: string): Promise<boolean> {
 }
 
 export const projectSetupRoute: FastifyPluginAsync<ProjectSetupRouteOptions> = async (app, opts) => {
-  const catCafeRoot = await redirectRuntimeProjectPath(opts.catCafeRoot ?? findMonorepoRoot(process.cwd()));
-  if (!catCafeRoot)
-    throw new Error(`Unable to resolve persistent ${deploymentDefaults.brand.name} root for project setup`);
+  const catCafeRoot = await resolvePersistentStateRoot(opts.catCafeRoot);
 
   app.post('/api/projects/setup', async (request, reply) => {
     const userId = resolveDirectLocalAuthorizationUserId(request, { requireOwnerSession: true });

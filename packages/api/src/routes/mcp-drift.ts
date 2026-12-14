@@ -20,6 +20,7 @@ import { syncMcpDrift, VALID_MCP_DRIFT_DECISIONS } from '../mcp/mcp-drift-resolv
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveSessionUserId, resolveUserId } from '../utils/request-identity.js';
 import { resolveStartupProjectRoot } from '../utils/startup-root.js';
 import { probeMcpCapability } from './mcp-probe.js';
@@ -73,9 +74,7 @@ async function resolveProbeTarget(
 const STARTUP_REPO_ROOT = resolveStartupProjectRoot();
 
 async function resolveGlobalProjectRoot(): Promise<string> {
-  const root = await redirectRuntimeProjectPath(STARTUP_REPO_ROOT);
-  if (!root) throw new Error('Unable to resolve persistent global MCP root');
-  return root;
+  return resolvePersistentStateRoot();
 }
 
 function requireMcpWriteAccess(request: FastifyRequest, reply: FastifyReply): { userId?: string; error?: string } {

@@ -51,6 +51,7 @@ import { syncMcpAll } from '../mcp/mcp-sync-all.js';
 import { syncAll } from '../skills/skill-sync-all.js';
 import { type MountConflict, syncProject } from '../skills/skill-sync-engine.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolvePersistentProjectPath, validateExternalProjectPathDetailed } from '../utils/persistent-project-path.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
@@ -225,8 +226,12 @@ export interface CapabilitiesRoutesOptions {
 }
 
 export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> = async (app, options) => {
-  const persistentProjectRoot = await resolveInvokeCapabilityRoot(PROJECT_ROOT);
-  if (!persistentProjectRoot) throw new Error('Unable to resolve persistent global capabilities root');
+  let persistentProjectRoot: string;
+  try {
+    persistentProjectRoot = await resolveInvokeCapabilityRoot(PROJECT_ROOT);
+  } catch {
+    persistentProjectRoot = await resolvePersistentStateRoot();
+  }
   const getProjectRoot = (): string => persistentProjectRoot;
 
   // ── GET /api/capabilities ──

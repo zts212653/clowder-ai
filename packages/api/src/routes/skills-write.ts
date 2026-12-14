@@ -21,6 +21,7 @@ import { classifyMountPath, syncProject } from '../skills/skill-sync-engine.js';
 import { resolveMountBoundaryEscape } from '../utils/mount-path-boundary.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolvePluginSkillSourcesForProject } from '../utils/plugin-skill-source.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { buildSkillMountTargets, createSkillSymlink, removeManagedSkillMount } from '../utils/skill-mount.js';
@@ -54,8 +55,7 @@ interface SkillsWriteRouteOptions {
 export const skillsWriteRoutes: FastifyPluginAsync<SkillsWriteRouteOptions> = async (app, opts) => {
   const CAT_CAFE_SKILLS_SRC = opts.skillsSourceDir ?? resolveSkillsSourceDir();
   const skillsRepoRoot = dirname(CAT_CAFE_SKILLS_SRC);
-  const globalProjectRoot = await redirectRuntimeProjectPath(opts.mainProjectRoot ?? skillsRepoRoot);
-  if (!globalProjectRoot) throw new Error('Unable to resolve persistent global project root for skill writes');
+  const globalProjectRoot = await resolvePersistentStateRoot(opts.mainProjectRoot);
 
   app.post('/api/skills/sync', async (request, reply) => {
     const access = requireSkillsWriteAccess(request, reply);

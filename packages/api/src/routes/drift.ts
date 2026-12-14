@@ -19,6 +19,7 @@ import { syncMcpDrift, VALID_MCP_DRIFT_DECISIONS } from '../mcp/mcp-drift-resolv
 import { syncDrift } from '../skills/drift-resolver.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveSessionUserId, resolveUserId } from '../utils/request-identity.js';
 import { resolveStartupProjectRoot } from '../utils/startup-root.js';
 import { computeSkillDrift } from './skills-drift.js';
@@ -26,9 +27,7 @@ import { computeSkillDrift } from './skills-drift.js';
 const STARTUP_REPO_ROOT = resolveStartupProjectRoot();
 
 async function resolveGlobalProjectRoot(): Promise<string> {
-  const root = await redirectRuntimeProjectPath(STARTUP_REPO_ROOT);
-  if (!root) throw new Error('Unable to resolve persistent global drift root');
-  return root;
+  return resolvePersistentStateRoot();
 }
 const VALID_TYPES = ['skill', 'mcp'] as const;
 type DriftType = (typeof VALID_TYPES)[number];
