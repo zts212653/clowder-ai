@@ -436,6 +436,7 @@ test('packaged clean install: three separated roots register the real API and ke
 
   for (const url of [
     '/api/console-themes/packages',
+    '/api/accounts',
     '/api/capabilities/snapshot',
     '/api/memory/entities',
     '/api/home-state/self',
@@ -454,7 +455,7 @@ test('packaged clean install: three separated roots register the real API and ke
 
   // Identity-only endpoints have no owner gate in this codebase: they answer the
   // authenticated non-owner, and expose no owner-only data nor accept a write.
-  for (const url of ['/api/accounts', '/api/cats', '/api/skills', '/api/mount-rules']) {
+  for (const url of ['/api/cats', '/api/skills', '/api/mount-rules']) {
     const res = await app.inject({
       method: 'GET',
       url,

@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { isDirectLoopbackRequest, isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { isHostSecret } from './host-secrets-allowlist.js';
 
@@ -38,9 +38,9 @@ export function requireOwnerWrite(userId: string): OwnerWriteRouteError | null {
  * the owner gate provides identity-based access control.
  */
 export function requireOwnerWriteNetworkGuard(request: FastifyRequest): OwnerWriteRouteError | null {
-  // Direct loopback callers may omit Host; the local page server's proxy carries loopback
-  // forwarding headers and is trusted by the same boundary as P62/P89.
-  if (isDirectLoopbackRequest(request) || isTrustedLocalConsoleRequest(request)) return null;
+  // The local page server's proxy carries loopback forwarding headers and is trusted by
+  // the same boundary as P62/P89; real HTTP callers always carry a Host header.
+  if (isTrustedLocalConsoleRequest(request)) return null;
   if (process.env.DEFAULT_OWNER_USER_ID?.trim()) return null;
   return {
     status: 403,

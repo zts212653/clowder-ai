@@ -376,13 +376,13 @@ describe('Issue #794 — owner gate single-user fallthrough', () => {
   describe('requireOwnerWriteNetworkGuard', () => {
     it('allows direct loopback requests when owner is not configured', () => {
       delete process.env.DEFAULT_OWNER_USER_ID;
-      const result = requireOwnerWriteNetworkGuard({ ip: '127.0.0.1', headers: {} });
+      const result = requireOwnerWriteNetworkGuard({ ip: '127.0.0.1', headers: { host: 'localhost' } });
       assert.equal(result, null);
     });
 
     it('allows direct loopback IPv6 requests when owner is not configured', () => {
       delete process.env.DEFAULT_OWNER_USER_ID;
-      const result = requireOwnerWriteNetworkGuard({ ip: '::1', headers: {} });
+      const result = requireOwnerWriteNetworkGuard({ ip: '::1', headers: { host: '[::1]' } });
       assert.equal(result, null);
     });
 
