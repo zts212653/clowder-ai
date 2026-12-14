@@ -68,6 +68,20 @@ function bindPluginSpaces() {
   let viewingCatalog = false,
     catalogLoaded = false,
     catalogRepaintPending = false;
+  // One request per URL in flight: the theme start, the PDL phase and a catalog entry can all
+  // ask for the same inventory in the same tick. A coalesced caller shares the first read.
+  const singleFlightReads = new Map();
+  function readOnce(key, read) {
+    const pending = singleFlightReads.get(key);
+    if (pending) return pending;
+    const promise = Promise.resolve()
+      .then(read)
+      .finally(function () {
+        singleFlightReads.delete(key);
+      });
+    singleFlightReads.set(key, promise);
+    return promise;
+  }
   onRender(function () {
     const needsCatalog = ['ext', 'extItem', 'market', 'marketItem'].includes(S.route);
     if (needsCatalog && !viewingCatalog) {
@@ -422,7 +436,9 @@ function bindPluginSpaces() {
     try {
       // Installed entries and the last known catalog are authoritative locally. Online discovery runs beside this
       // read (discoverCatalog), never through it, so the catalog page paints without waiting for the network.
-      current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'true' });
+        current = await readOnce('settingsPluginsRead:local', function () {
+          return chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'true' });
+        });
       if (current === false) return;
     } catch (error) {
       if (loaded) return;
@@ -500,11 +516,13 @@ function bindPluginSpaces() {
       }
       let current;
       try {
-        current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'false' });
+        current = await readOnce('settingsPluginsRead:online', function () {
+          return chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'false' });
+        });
       } catch {
-        // Offline or slow: keep the local rows, mark the catalog stale so the page explains what is missing, and
-        // retry on demand (or on the next catalog entry).
-        if (loaded) catalogStale = true;
+        // Offline or slow: the local/built-in rows stay complete and usable. Only a failure with
+        // nothing to show is announced as a failed read.
+        catalogStale = pluginRows().length === 0;
         if (started) void chatDataRender();
         return;
       }
@@ -513,7 +531,9 @@ function bindPluginSpaces() {
       // is over budget, and it reports that as loading/degraded, so the next catalog entry retries discovery.
       catalogLoaded = placementData()?.plugins?.catalog?.status === 'fresh';
       const stale = catalogStale;
-      catalogStale = !catalogLoaded;
+      // Degraded/loading means online discovery is still running while the local directory is
+      // served; the page must not claim the last read failed when rows are on screen.
+      catalogStale = !catalogLoaded && pluginRows().length === 0;
       applyInventory(normalizePluginRows(current) ?? pluginRows(), undefined);
       if (catalogStale !== stale) repaintCatalogState();
     })()

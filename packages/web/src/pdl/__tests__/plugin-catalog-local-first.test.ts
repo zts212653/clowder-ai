@@ -43,7 +43,10 @@ const available: Row = {
   actions: { install: true, setEnabled: false, uninstall: false, blockingReasons: [] },
 };
 
-function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budget' | 'empty'> = async () => 'rows') {
+function fixture(
+  discovery: (call: number) => Promise<'rows' | 'offline' | 'budget' | 'empty'> = async () => 'rows',
+  options: { localEmpty?: boolean } = {},
+) {
   const owner = {
     plugins: {
       plugins: [] as Row[],
@@ -82,7 +85,8 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
     projectionNeeded: new Set<string>(),
     pdlReads: () => ({}),
     placementData: () => owner,
-    plugOn: (id: string) => owner.plugins.plugins.some((plugin) => plugin.pluginId === id && plugin.intent === 'enabled'),
+    plugOn: (id: string) =>
+      owner.plugins.plugins.some((plugin) => plugin.pluginId === id && plugin.intent === 'enabled'),
     navArg: () => null,
     tc: (key: string) => key,
     tcOf: (key: string) => key,
@@ -94,7 +98,10 @@ function fixture(discovery: (call: number) => Promise<'rows' | 'offline' | 'budg
         reads.push(local ? 'local' : 'full');
         if (local) {
           // listLocal may still carry a previously fresh snapshot; only the full read may claim freshness.
-          owner.plugins = { plugins: [{ ...installed }], catalog: { status: 'fresh', refreshedAt: 1 } };
+          owner.plugins = {
+            plugins: options.localEmpty ? [] : [{ ...installed }],
+            catalog: { status: 'fresh', refreshedAt: 1 },
+          };
           return { plugins: owner.plugins.plugins };
         }
         const outcome = await discovery(reads.filter((read) => read === 'full').length);
@@ -241,28 +248,38 @@ it('keeps the local catalog on a failed discovery and retries it on the next cat
   expect(f.ext().counts.available).toBe(1);
 });
 
-it('marks the catalog stale after a failed discovery, keeps local rows, and clears it on recovery', async () => {
+it('keeps a usable local catalog on a failed discovery without claiming the last read failed', async () => {
   let online = false;
   const f = fixture(async () => (online ? 'rows' : 'offline'));
   f.start();
   await f.visit('ext');
   await f.flush();
-  // The local rows stay usable; the page knows only the online directory is missing.
+  // Offline discovery degrades to the built-in/local directory: the rows stay usable and the page
+  // must not show the "latest read failed" notice for a directory it actually has.
   expect(f.ext().load).toBe('');
   expect(f.ext().counts.installed).toBe(1);
-  expect(f.ext().catalogStale).toBe(true);
+  expect(f.ext().catalogStale).toBe(false);
 
   const failures = f.reads.filter((read) => read === 'full').length;
   await f.actions.pluginsCatalogRetry();
   await f.flush();
   expect(f.reads.filter((read) => read === 'full').length).toBe(failures + 1);
-  expect(f.ext().catalogStale).toBe(true);
+  expect(f.ext().catalogStale).toBe(false);
 
   online = true;
   await f.actions.pluginsCatalogRetry();
   await f.flush();
   expect(f.ext().catalogStale).toBe(false);
   expect(f.ext().counts.available).toBe(1);
+});
+
+it('still announces a failed read when no usable local directory exists', async () => {
+  const f = fixture(async () => 'offline', { localEmpty: true });
+  f.start();
+  await f.visit('ext');
+  await f.flush();
+  expect(f.ext().counts.installed).toBe(0);
+  expect(f.ext().catalogStale).toBe(true);
 });
 
 it('does not treat an over-budget local projection as fresh and rediscovers on the next entry', async () => {
@@ -275,6 +292,7 @@ it('does not treat an over-budget local projection as fresh and rediscovers on t
   expect(f.owner.plugins.catalog.status).toBe('loading');
   expect(f.ext().counts.installed).toBe(1);
   expect(f.ext().counts.available).toBe(0);
+  expect(f.ext().catalogStale).toBe(false);
 
   await f.visit('chat');
   online = true;
@@ -325,37 +343,37 @@ it('keeps an explicit marketplace refresh waiting for one fresh discovery pass',
   expect(f.reads.filter((read) => read === 'full')).toHaveLength(2);
 });
 
-it('repaints the open catalog when discovery degrades to a local only projection', async () => {
+it('does not announce a stale catalog when discovery degrades to the local directory', async () => {
   const f = fixture(async () => 'budget');
   f.start();
   await f.flush();
   f.activate();
-  const before = f.repaints();
   await f.visit('ext');
   await f.flush();
-  // Every local row is identical to the projection; only the degraded online state is new.
+  // Every local row is identical to the projection; a degraded online state with usable rows is
+  // not a failed read and must not raise the stale notice.
   expect(f.ext().counts.installed).toBe(1);
-  expect(f.ext().catalogStale).toBe(true);
-  expect(f.repaints()).toBeGreaterThan(before);
+  expect(f.ext().catalogStale).toBe(false);
 });
 
-it('repaints when a retry clears the stale catalog without changing a row', async () => {
+it('a retry repaints when the online directory recovers and adds rows', async () => {
   let online = false;
-  const f = fixture(async () => (online ? 'empty' : 'offline'));
+  const f = fixture(async () => (online ? 'rows' : 'offline'));
   f.start();
   await f.flush();
   f.activate();
   await f.visit('ext');
   await f.flush();
-  expect(f.ext().catalogStale).toBe(true);
-  const stale = f.repaints();
+  expect(f.ext().catalogStale).toBe(false);
+  const local = f.repaints();
 
   online = true;
   await f.actions.pluginsCatalogRetry();
   await f.flush();
   expect(f.ext().catalogStale).toBe(false);
   expect(f.ext().counts.installed).toBe(1);
-  expect(f.repaints()).toBeGreaterThan(stale);
+  expect(f.ext().counts.available).toBe(1);
+  expect(f.repaints()).toBeGreaterThan(local);
 });
 
 it('does not repaint for a fresh discovery whose rows are already on screen', async () => {
@@ -390,6 +408,6 @@ it('does not repaint the catalog it no longer shows when discovery settles', asy
 
   gate.resolve();
   await f.flush();
-  expect(f.ext().catalogStale).toBe(true);
+  expect(f.ext().catalogStale).toBe(false);
   expect(f.repaints()).toBe(closed);
 });

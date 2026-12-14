@@ -40,6 +40,7 @@ function openBuilder() {
     partialFailures: ['slow'],
   };
   const action = vi.fn(async (name: string, args: { value: string }) => {
+    if (name === 'guideEntryDismiss') return true;
     if (name === 'nativeDetect') return action.detection;
     if (name !== 'qsRuntimeModels') throw Error(name);
     const { slot } = JSON.parse(args.value);
@@ -71,6 +72,7 @@ function openBuilder() {
     // One saved cat makes this a cold re-open, not a first-run team.
     chatRead: () => ({ cats: [{ id: 'saved-cat' }] }),
     chatPort: { action },
+    chatAction: action,
     api: { on() {} },
     memberFields: {},
     setTimeout: vi.fn(() => 1),
@@ -104,6 +106,24 @@ it('never presents a partial cold scan as the final team', async () => {
   };
   await A.nativeDetect({ refresh: true });
   expect(view()).toMatchObject({ items: [{}, {}, {}], totalCount: 6, createDisabled: false });
+});
+
+it('an automatic first-run popup never dismisses the guide, while an explicit skip does', async () => {
+  const { A, S, action } = openBuilder();
+  // Automatic detection opens the popup with an "auto" origin; closing it must not write the
+  // first-run guide receipt (the 0-member empty state used to be dismissed 20s after startup).
+  S.nativeSetup = { rows: [] };
+  S.nativeSetupFrom = 'auto';
+  A.nativeSetupSkip();
+  expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(false);
+  expect(S.guideDismissedThisSession).toBeUndefined();
+
+  // A skip the user actually chose from the guide is a dismissal and suppresses re-arming here.
+  S.nativeSetup = { rows: [] };
+  S.nativeSetupFrom = 'guide';
+  A.nativeSetupSkip();
+  expect(action.mock.calls.some(([name]) => name === 'guideEntryDismiss')).toBe(true);
+  expect(S.guideDismissedThisSession).toBe(true);
 });
 
 it('locks a previous ready team while a later scan is still starting', async () => {

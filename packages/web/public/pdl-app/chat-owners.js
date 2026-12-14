@@ -116,13 +116,20 @@ function syncChatOwners() {
   if (!onboarding || chatDataEqual(onboarding, chatOnboardingSnapshot)) return;
   chatOnboardingSnapshot = onboarding;
   S.popOn.guide ??= false;
+  const entry = onboarding.entry;
+  // A dismissed first-run entry stays dismissed for this page session after the user closes it.
+  // On the next launch an empty team offers the same detection entry again, so a zero-member
+  // state can never be locked out of "一键检测 / 组建团队".
   if (
     !S.nativeSetup &&
     !S.popOn.guide &&
-    onboarding.entry?.autoEligible &&
-    ['not_started', 'pending'].includes(onboarding.entry?.status)
-  )
+    !S.guideDismissedThisSession &&
+    entry?.autoEligible &&
+    ['not_started', 'pending', 'dismissed'].includes(entry?.status)
+  ) {
+    if (!S.nativeSetupFrom) S.nativeSetupFrom = 'auto';
     S.popOn.nativeSetup = true;
+  }
 }
 const quickStartPresets = ['cafe', 'focus', 'ideas'];
 
@@ -696,6 +703,7 @@ function bindChatOwners() {
   };
   ['guideDismiss', 'guideEntryDismiss'].forEach(function (name) {
     A[name] = function () {
+      S.guideDismissedThisSession = true;
       return chatAction(name);
     };
   });
@@ -703,6 +711,8 @@ function bindChatOwners() {
     const entry = await chatAction('guideNext');
     if (entry === false) return false;
     S.popOn.guide = false;
+    // The user entered the setup from the guide; a skip from this popup closes the guide.
+    S.nativeSetupFrom = 'guide';
     S.popOn.nativeSetup = entry.status === 'pending';
     render(true);
     return true;

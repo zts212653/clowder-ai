@@ -105,34 +105,48 @@ function iconEntry(
   }
 }
 
+// Two list reads in the same tick (theme start + PDL phase) ask for the same batch. Join the
+// in-flight request instead of issuing a duplicate one.
+const batchReads = new Map<string, Promise<void>>();
+
 function startIconRead(targets: PluginIconTarget[]): Promise<void> {
   const ids = targets.map((target) => encodeURIComponent(target.pluginId)).join(',');
+  // The digest is part of a row's key: an upgrade asks for the same ids under a new digest and must
+  // not join the previous artwork read.
+  const batchKey = ids + '|' + targets.map((target) => target.key).join(',');
+  const pendingBatch = batchReads.get(batchKey);
+  if (pendingBatch) return pendingBatch;
   const read = request<{ icons?: unknown }>('/api/plugin-manager/plugins/_local/icons?ids=' + ids, undefined, {
     notifyFailure: false,
-  }).then(
-    (body) => {
-      // An unreadable batch is a transport failure, not a final "icon absent": an explicit list read
-      // may ask again, and the row keeps its placeholder in the meantime.
-      if (!Array.isArray(body?.icons)) return;
-      for (const target of targets) {
-        const entry = iconEntry(body.icons, target.pluginId);
-        if (!entry) {
-          absentIcons.add(target.key);
-          continue;
+  })
+    .then(
+      (body) => {
+        // An unreadable batch is a transport failure, not a final "icon absent": an explicit list read
+        // may ask again, and the row keeps its placeholder in the meantime.
+        if (!Array.isArray(body?.icons)) return;
+        for (const target of targets) {
+          const entry = iconEntry(body.icons, target.pluginId);
+          if (!entry) {
+            absentIcons.add(target.key);
+            continue;
+          }
+          // A list row read before an upgrade can still carry the older digest; leave it pending so
+          // the next list read asks again instead of pinning the wrong artwork to this row.
+          if (target.packageDigest && entry.packageDigest !== target.packageDigest) continue;
+          if (!isInlineIcon(entry.src)) {
+            absentIcons.add(target.key);
+            continue;
+          }
+          resolvedIcons.set(target.key, entry.src);
+          if (entry.packageDigest) resolvedIcons.set(iconKey(target.pluginId, entry.packageDigest), entry.src);
         }
-        // A list row read before an upgrade can still carry the older digest; leave it pending so
-        // the next list read asks again instead of pinning the wrong artwork to this row.
-        if (target.packageDigest && entry.packageDigest !== target.packageDigest) continue;
-        if (!isInlineIcon(entry.src)) {
-          absentIcons.add(target.key);
-          continue;
-        }
-        resolvedIcons.set(target.key, entry.src);
-        if (entry.packageDigest) resolvedIcons.set(iconKey(target.pluginId, entry.packageDigest), entry.src);
-      }
-    },
-    () => undefined,
-  );
+      },
+      () => undefined,
+    )
+    .finally(() => {
+      if (batchReads.get(batchKey) === read) batchReads.delete(batchKey);
+    });
+  batchReads.set(batchKey, read);
   for (const target of targets) pendingIcons.set(target.key, read);
   void read.finally(() => {
     for (const target of targets) if (pendingIcons.get(target.key) === read) pendingIcons.delete(target.key);

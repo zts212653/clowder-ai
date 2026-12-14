@@ -162,7 +162,11 @@ import {
 import type { PluginRuntimeConfigurationPort } from './manifest-configuration-projection.js';
 import { HostMediaSourceImporter } from './media-source-importer.js';
 import { createDetachedMemberRuns, type DetachedMemberRunProfile } from './member-sessions/detached/detached-runs.js';
-import { type OfficialPluginCatalogEntry, officialPluginPresentationMatches } from './official-catalog.js';
+import {
+  OFFICIAL_PLUGIN_CATALOG,
+  type OfficialPluginCatalogEntry,
+  officialPluginPresentationMatches,
+} from './official-catalog.js';
 import { OfficialPluginPackageInstaller } from './official-package-installer.js';
 import { PluginProjectOutputs } from './outputs/project-output-actions.js';
 import { readPluginConfig } from './plugin-config-store.js';
@@ -1397,10 +1401,19 @@ export function createPluginManagerRuntimeComposition(
       ...Object.entries(catRegistry.getAllConfigs()).flatMap(([id, config]) => [id, ...config.mentionPatterns]),
     ],
   });
+  // Bundled packages declare console files in their build-time index; registry
+  // packages keep the receipt-driven unknown until a real console read lands.
+  const consoleDeclarations = new Map(
+    OFFICIAL_PLUGIN_CATALOG.filter((entry) => entry.hasConsole !== undefined).map((entry) => [
+      entry.pluginId,
+      entry.hasConsole === true,
+    ]),
+  );
   const manager = new PluginManagerService({
     addressedTargets,
     consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
-    consolePdl: (digest) => assets.readConsolePdl(digest),
+    consolePdl: (digest, declared) => assets.readConsolePdl(digest, declared),
+    consolePdlDeclared: (pluginId) => consoleDeclarations.get(pluginId),
     delivery: options.runtime.supervisor,
     ...(options.pluginOperationChanged ? { operationChanged: options.pluginOperationChanged } : {}),
     catalog,

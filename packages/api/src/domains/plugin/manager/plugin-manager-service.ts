@@ -107,7 +107,12 @@ export interface PluginManagerServiceOptions {
     pluginId: string,
     stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
-  readonly consolePdl?: (digest: string) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
+  readonly consolePdl?: (
+    digest: string,
+    declared?: boolean,
+  ) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
+  /** Build-time declaration that the installed package ships Host console files. */
+  readonly consolePdlDeclared?: (pluginId: string) => boolean | undefined;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
   readonly inventory: Pick<PluginInventoryStore, 'snapshot'>;
@@ -331,7 +336,10 @@ export class PluginManagerService {
     const plugins = await Promise.all(
       response.plugins.map(async (plugin) => {
         if (plugin.artifact !== 'installed' || !plugin.packageDigest) return plugin;
-        return { ...plugin, consolePdl: await read(plugin.packageDigest) };
+        return {
+          ...plugin,
+          consolePdl: await read(plugin.packageDigest, this.options.consolePdlDeclared?.(plugin.pluginId)),
+        };
       }),
     );
     return { ...response, plugins };

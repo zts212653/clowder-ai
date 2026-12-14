@@ -4802,7 +4802,9 @@ async function initializeApi(
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
     browser: sharedBrowser,
   });
-  const { BUNDLED_AGENT_BINDINGS } = await import('./domains/plugin/bundled-plugin-definitions.js');
+  const { BUNDLED_AGENT_BINDINGS, BUNDLED_FEEDBACK_PLUGIN_ID, isSupersededBundledFeedbackPlugin } = await import(
+    './domains/plugin/bundled-plugin-definitions.js'
+  );
   const { createInitialPluginWaiter, isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
     './domains/plugin/manager/initial-plugin-installation.js'
   );
@@ -4838,6 +4840,9 @@ async function initializeApi(
           bundledDefaults: OFFICIAL_BUNDLED_DEFAULTS,
           priorityBundledIds: priorityAgentBundledIds,
           onPriorityBundledSettled: settleBundledAgents,
+          // The intern/public feedback variant supersedes the other remote default.
+          isSupersededBundledPlugin: (pluginId) =>
+            isSupersededBundledFeedbackPlugin(pluginId, BUNDLED_FEEDBACK_PLUGIN_ID),
           bundledLocalArchiveMigrations: OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
           progress,
           onFailure: (pluginId, error) => {

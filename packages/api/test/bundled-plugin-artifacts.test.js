@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { generateBundledPluginArtifacts } from '../scripts/bundled-plugin-artifacts.mjs';
+import {
+  archiveHasHostConsole,
+  generateBundledPluginArtifacts,
+  tarArchive,
+} from '../scripts/bundled-plugin-artifacts.mjs';
 import { canonicalGzip } from '../scripts/canonical-gzip.mjs';
 
 async function fixture(t) {
@@ -35,6 +39,24 @@ async function fixture(t) {
 }
 
 const digest = (bytes) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+
+test('the built archive declares whether it ships Host console files', () => {
+  const manifest = { name: 'package/manifest.json', bytes: Buffer.from('{}') };
+  const withConsole = canonicalGzip(
+    tarArchive([manifest, { name: 'package/console/pdl.yaml', bytes: Buffer.from('views: []\n') }]),
+  );
+  const withoutConsole = canonicalGzip(
+    tarArchive([manifest, { name: 'package/dist/index.js', bytes: Buffer.from('export {};\n') }]),
+  );
+  assert.equal(archiveHasHostConsole(withConsole), true);
+  assert.equal(archiveHasHostConsole(withoutConsole), false);
+});
+
+test('the bundled index records the console declaration next to the release identity', async (t) => {
+  const f = await fixture(t);
+  const index = JSON.parse(await readFile(f.indexPath, 'utf8'));
+  assert.equal(index.fixture.hasConsole, false, 'the fixture package ships no console files');
+});
 
 async function replaceArchive(f, bytes, updateDigest = true) {
   const previous = await readFile(f.archivePath);

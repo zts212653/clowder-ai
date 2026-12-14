@@ -305,9 +305,17 @@ export class PluginManagerPackageAssetService
     }
   }
 
-  async readConsolePdl(packageDigest: string): Promise<NonNullable<PluginManagerListItem['consolePdl']>> {
+  async readConsolePdl(
+    packageDigest: string,
+    declared?: boolean,
+  ): Promise<NonNullable<PluginManagerListItem['consolePdl']>> {
     const receipt = (await this.consoleDiskCache.read(packageDigest, true))?.receipt;
-    return receipt ? (receipt.hasConsole ? 'present' : 'none') : 'unknown';
+    if (receipt) return receipt.hasConsole ? 'present' : 'none';
+    // Bundled packages record console files in the build-time index. Answer from
+    // that declaration instead of unzipping every installed package during the
+    // first list; registry packages without a receipt stay `unknown`.
+    if (declared !== undefined) return declared ? 'present' : 'none';
+    return 'unknown';
   }
 
   /** The installed package's console files (app.js, i18n), read beside its manifest's pdl section. */

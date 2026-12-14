@@ -2349,7 +2349,9 @@ function bindMembers() {
       S.popOn.nativeSetup = true;
     }
     if (S.popOn.nativeSetup && !S.nativeSetup) {
-      if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'guide';
+      // Only an explicit click enters from the guide. Automatic first-run detection must never
+      // look like a user dismissing the guide when its popup closes.
+      if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'auto';
       nativeDetectDuringRender = true;
       try {
         A.nativeDetect({ refresh: false });
@@ -3152,7 +3154,10 @@ function bindMembers() {
     S.nativeSetup = null;
     S.nativeSetupFrom = null;
     S.popOn.nativeSetup = false;
-    if (from === 'guide') settleHold(chatAction('guideEntryDismiss'));
+    if (from === 'guide') {
+      S.guideDismissedThisSession = true;
+      settleHold(chatAction('guideEntryDismiss'));
+    }
     render(true);
   };
 

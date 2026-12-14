@@ -21,6 +21,10 @@ export interface OfficialPluginCatalogEntry {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly archiveUrl: string;
   readonly packageDigest: string;
+  /** Declared package bytes; used only to start small UI bundles before large archives. */
+  readonly sizeBytes?: number;
+  /** The package ships Host console files, so the client may read its PDL index. */
+  readonly hasConsole?: boolean;
 
   readonly taxonomy?: OfficialPluginTaxonomy;
   readonly keywords?: readonly string[];
@@ -61,6 +65,9 @@ export interface OfficialPluginCatalogPolicy {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly releaseTag: 'next';
   readonly bootstrapRelease: OfficialPluginRelease;
+  /** Generic startup-ordering metadata carried from the bundled archive receipt. */
+  readonly archiveSize?: number;
+  readonly hasConsole?: boolean;
 }
 
 export function officialPluginCatalogEntry(
@@ -76,6 +83,8 @@ export function officialPluginCatalogEntry(
     version: release.version,
     archiveUrl: release.archiveUrl,
     packageDigest: release.packageDigest,
+    ...(policy.archiveSize === undefined ? {} : { sizeBytes: policy.archiveSize }),
+    ...(policy.hasConsole === undefined ? {} : { hasConsole: policy.hasConsole }),
   };
 }
 
@@ -101,6 +110,8 @@ export const OFFICIAL_PLUGIN_POLICIES = [
         archiveUrl: archive.archiveUrl,
         packageDigest: archive.packageDigest,
       },
+      archiveSize: producer.size,
+      hasConsole: archive.hasConsole,
     } as const;
   }),
   {
