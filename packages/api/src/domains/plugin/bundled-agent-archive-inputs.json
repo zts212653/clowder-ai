@@ -1216,15 +1216,15 @@
     {
       "packageName": "@clowder-ai/agent-codeagent",
       "pluginId": "official.agent-codeagent",
-      "version": "0.2.0-alpha.8",
-      "filename": "clowder-ai-agent-codeagent-0.2.0-alpha.8.tgz",
-      "sha256": "5cf9887f560d793bb747dc02bcf5b35689bc2827d7664e59e86250259e4db0fb",
-      "sri": "sha512-Gxhaq3Z0WFKHIdx7abNCGUjOgylMhkU4LVFjbqoE3Fq5c0tHIoJsniLhOyO5y1oMmLrcJVBz4WsXoaG3tGVg4Q==",
-      "contentSri": "sha512-gl9R23zcsDHU3u11rjk2PUBixG93llXxWoA14j81mbysOS/VY/pAo54QLaKc1CdFEEkUksZodeL9l6J4qePqKg==",
-      "size": 52292,
+      "version": "0.2.0-alpha.9",
+      "filename": "clowder-ai-agent-codeagent-0.2.0-alpha.9.tgz",
+      "sha256": "acc878c6b85c3b06d1d6eba77beb3baf3d775b909806cba8dcd835d1ed9f99e6",
+      "sri": "sha512-de3gAls038pTLJeXUQzrwvqP1Z+CLyt4SpOGcuCWicU59Vy2LcRQVAdECWHB3DlqGfjFZVOMsOdjxgVbNEfvCg==",
+      "contentSri": "sha512-oQ44UNlfKY5zNpYNChslNH3HBw2IIu3RAncZAVSY4d9lBGHc+BA72DYgxW3d03Y1BAIvlFHrbqrPV0wn5S14wg==",
+      "size": 52664,
       "manifest": {
         "pluginId": "official.agent-codeagent",
-        "version": "0.2.0-alpha.8",
+        "version": "0.2.0-alpha.9",
         "contractVersion": "0.4.0-candidate.2",
         "name": "CodeAgent",
         "icon": {

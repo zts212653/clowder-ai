@@ -206,6 +206,74 @@ test(
   },
 );
 
+test(
+  'resolveCliCommand finds codeagent in ProgramFiles/CodeAgentCLI when it is not on PATH',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI ProgramFiles fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-pf-'));
+    const installDir = join(tempRoot, 'Program Files', 'CodeAgentCLI');
+    mkdirSync(installDir, { recursive: true });
+    const fakeBat = join(installDir, 'codeagent.bat');
+    writeFileSync(fakeBat, '@echo off\r\n', 'utf8');
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      const result = resolveCliCommand('codeagent', { skipPathProbe: true });
+      assert.equal(result, fakeBat, 'should find codeagent.bat in ProgramFiles/CodeAgentCLI');
+    } finally {
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand finds per-user codeagent in LOCALAPPDATA/Programs/CodeAgentCLI',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI per-user fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-local-'));
+    const installDir = join(tempRoot, 'local', 'Programs', 'CodeAgentCLI');
+    mkdirSync(installDir, { recursive: true });
+    const fakeBat = join(installDir, 'codeagent.bat');
+    writeFileSync(fakeBat, '@echo off\r\n', 'utf8');
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      const result = resolveCliCommand('codeagent', { skipPathProbe: true });
+      assert.equal(result, fakeBat, 'should find codeagent.bat in LOCALAPPDATA/Programs/CodeAgentCLI');
+    } finally {
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
 // --- Unix HOME fallback ---
 
 test(

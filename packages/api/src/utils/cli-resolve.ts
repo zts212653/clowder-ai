@@ -152,17 +152,26 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
     if (appData) winDirs.push(resolve(appData, 'npm'));
     if (localAppData) winDirs.push(resolve(localAppData, 'npm'));
     if (command === 'agy' && localAppData) winDirs.push(resolve(localAppData, 'agy', 'bin'));
+    // CodeAgentCLI installs outside PATH on Windows: the all-users installer uses
+    // %ProgramFiles%\CodeAgentCLI and the per-user installer uses
+    // %LOCALAPPDATA%\Programs\CodeAgentCLI. An Electron/service process keeps the
+    // PATH from launch time, so a freshly installed or per-user shim is missed by
+    // `where`; probe these documented roots before reporting the CLI missing.
+    if (command === 'codeagent') {
+      const programFiles = process.env.ProgramFiles ?? process.env.PROGRAMFILES;
+      const programFilesX86 = process.env['ProgramFiles(x86)'];
+      if (programFiles) winDirs.push(resolve(programFiles, 'CodeAgentCLI'));
+      if (programFilesX86) winDirs.push(resolve(programFilesX86, 'CodeAgentCLI'));
+      if (localAppData) winDirs.push(resolve(localAppData, 'Programs', 'CodeAgentCLI'));
+    }
     for (const dir of winDirs) {
       // Prefer .cmd shim (more reliable for resolveWindowsShimSpawn)
-      const cmdCandidate = resolve(dir, `${command}.cmd`);
-      if (existsSync(cmdCandidate)) {
-        resolvedCache.set(command, cmdCandidate);
-        return cmdCandidate;
-      }
-      const exeCandidate = resolve(dir, `${command}.exe`);
-      if (existsSync(exeCandidate)) {
-        resolvedCache.set(command, exeCandidate);
-        return exeCandidate;
+      for (const ext of ['.cmd', '.exe', '.bat']) {
+        const candidate = resolve(dir, `${command}${ext}`);
+        if (existsSync(candidate)) {
+          resolvedCache.set(command, candidate);
+          return candidate;
+        }
       }
     }
   } else {
