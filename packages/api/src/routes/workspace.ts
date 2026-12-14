@@ -24,6 +24,7 @@ import { promisify } from 'node:util';
 import type { CallbackPrincipal } from '@cat-cafe/shared';
 import { isAbsoluteFilesystemPath, normalizeWorkspaceRelativePath } from '@cat-cafe/shared/utils';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { resolveDefaultThreadWorkspace } from '../domains/cats/services/agents/invocation/default-thread-workspace.js';
 import { type EventAuditLog, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import {
@@ -317,11 +318,16 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
       }
     }
     const owner = workspaceDirectHuman(request, resolveLocalOwnerUserId);
-    const [entries, linked, threads] = await Promise.all([
+    const [entries, linked, threads, defaultWorkspace] = await Promise.all([
       listWorktrees(repoRoot || undefined),
       getLinkedRootsAsync(),
       owner ? opts.threadStore?.list(owner) : undefined,
+      // The default project marker resolves through the same workspace truth as thread execution and
+      // Global Works. An explicit repoRoot keeps its own exact selection.
+      repoRoot ? undefined : resolveDefaultThreadWorkspace().catch(() => null),
     ]);
+    const defaultRoot =
+      defaultWorkspace?.ok === true ? await realpath(defaultWorkspace.path).catch(() => null) : null;
     const projectPaths = [
       ...new Set(
         (threads ?? [])
@@ -360,7 +366,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
       }
     }
     const rootState = readLinkedRootState();
-    const all = await Promise.all(
+    const discovered = await Promise.all(
       [...entries, ...linked].map(async (entry) => {
         const resolvedRoot = await canonicalWorkspaceIdentityRoot(entry);
         return {
@@ -374,6 +380,34 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         };
       }),
     );
+    const defaultMatch = defaultRoot ? discovered.find((entry) => entry.resolvedRoot === defaultRoot) : undefined;
+    // The default project has no directory spelling of its own. Its owner labels the one exact root so a
+    // caller can select it without treating the first listed worktree as that root.
+    const all = defaultMatch
+      ? discovered.map((entry) =>
+          entry === defaultMatch
+            ? { ...entry, legacyAliases: [...new Set([...(entry.legacyAliases ?? []), 'default'])] }
+            : entry,
+        )
+      : discovered;
+    if (defaultRoot && !defaultMatch) {
+      const identity = durableIdForCanonicalRoot(defaultRoot);
+      const defaultEntry = {
+        // The durable identity is the rootIdentity below. The listing id stays resolvable through the
+        // same registered inventory as every other discovered worktree.
+        id: `default_${createHash('sha256').update(defaultRoot).digest('hex')}`,
+        root: defaultRoot,
+        branch: 'exported',
+        head: 'nogit',
+        sourceKind: 'worktree' as const,
+        rootIdentity: identity,
+        resolvedRoot: defaultRoot,
+        rootEpoch: rootState.rootEpochs[canonicalLinkedRootId(defaultRoot)] ?? 0,
+        legacyAliases: ['default'],
+      };
+      all.push(defaultEntry);
+      registerWorktrees([defaultEntry]);
+    }
     const existingRoots = new Set(all.map((entry) => entry.resolvedRoot).filter(Boolean));
     const projects = validatedProjects.flatMap((project) => {
       if (!project.ok || existingRoots.has(project.path)) return [];

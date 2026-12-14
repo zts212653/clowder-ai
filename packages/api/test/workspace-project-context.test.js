@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
@@ -64,6 +64,41 @@ describe('project-aware workspace worktrees', () => {
     const data = JSON.parse(res.body);
     assert.ok(Array.isArray(data.worktrees), 'worktrees should be an array');
     assert.ok(data.worktrees.length > 0, 'should have at least one worktree');
+    const { resolveDefaultThreadWorkspace } = await import(
+      '../dist/domains/cats/services/agents/invocation/default-thread-workspace.js'
+    );
+    const workspace = await resolveDefaultThreadWorkspace();
+    assert.equal(workspace.ok, true);
+    const root = await realpath(workspace.path);
+    const defaultEntry = data.worktrees.find((item) => item.resolvedRoot === root);
+    assert.ok(defaultEntry, 'the default workspace root is labeled in the default listing');
+    assert.ok(defaultEntry.legacyAliases?.includes('default'));
+  });
+
+  it('includes the exact authorized default workspace root with a readable durable identity', async () => {
+    const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    process.env.CAT_CAFE_WORKSPACE_ROOT = TEMP_REPO;
+    try {
+      const { durableIdForCanonicalRoot } = await import('../dist/domains/workspace/workspace-worktree-identity.js');
+      const root = await realpath(TEMP_REPO);
+      const rootIdentity = durableIdForCanonicalRoot(root);
+      const res = await app.inject({ method: 'GET', url: '/api/workspace/worktrees' });
+      assert.equal(res.statusCode, 200);
+      const entry = res.json().worktrees.find((item) => item.resolvedRoot === root);
+      assert.ok(entry, 'the default request includes its authorized default root');
+      assert.equal(entry.rootIdentity, rootIdentity);
+      assert.deepEqual(entry.legacyAliases, ['default']);
+
+      const file = await app.inject({
+        method: 'GET',
+        url: `/api/workspace/file?${new URLSearchParams({ worktreeId: entry.id, path: 'README.md' })}`,
+      });
+      assert.equal(file.statusCode, 200, file.body);
+      assert.match(file.json().content, /# temp/);
+    } finally {
+      if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+    }
   });
 
   it('returns worktrees for a different repo when repoRoot is given', async () => {

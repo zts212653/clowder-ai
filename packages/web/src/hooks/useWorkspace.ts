@@ -87,11 +87,20 @@ function reconcileDiscoveredWorktree(
 
   const normalizedProjectPath = projectPath.replace(/[\\/]+$/, '');
   const projectWorktree = entries.find((entry) => entry.root.replace(/[\\/]+$/, '') === normalizedProjectPath);
-  // "default" names the host's default project, not a directory. No listed root can match it, and picking
-  // entries[0] would silently hand the conversation another project's worktree. Fail closed until a
-  // precise identity (an already listed id or an explicit selection) names the workspace.
+  const defaultProject = projectPath === '' || projectPath === 'default';
+  const labeledDefaultRoots = defaultProject
+    ? entries.filter((entry) => entry.legacyAliases?.includes('default'))
+    : [];
+  // "default" names the host's default project, not a directory. The owner labels the one exact default
+  // root; no label or more than one label is ambiguous, and picking entries[0] would silently hand the
+  // conversation another project's worktree.
   const discoveredId =
-    projectWorktree?.id ?? (projectPath === '' || projectPath === 'default' ? null : (entries[0]?.id ?? null));
+    projectWorktree?.id ??
+    (defaultProject
+      ? labeledDefaultRoots.length === 1
+        ? (labeledDefaultRoots[0]?.id ?? null)
+        : null
+      : (entries[0]?.id ?? null));
   if (discoveredId !== currentId) {
     // Initial discovery supplies the root for a just-clicked link; it is not a user root switch.
     if (currentId === null && hasPendingWorkspaceFileLink(state)) normalizeWorktreeId(discoveredId);
