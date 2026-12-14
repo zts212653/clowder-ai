@@ -163,6 +163,94 @@ export async function pendingWindowsJobLink(
     : 'unknown';
 }
 
+export interface OrphanWindowsJobTermination {
+  attempted: boolean;
+  stopped: boolean;
+  jobNames: string[];
+  terminatedPids: number[];
+  remaining: Array<{ jobName: string; verdict: WindowsJobStopVerdict; reason: string; activeProcesses: number }>;
+}
+
+/**
+ * Bounded hard fallback for an orphaned provider-host job: when an execution no
+ * longer has a live tracker or queue producer, a still-present job whose owning host
+ * outlived the orphan grace is terminated by killing the host pid recorded in the
+ * job owner record (the helper exits and closes the job, reaping the tree). The
+ * caller must record provider teardown and re-read the execution afterwards; this
+ * function never settles a turn or removes evidence by itself.
+ */
+export async function terminateOrphanWindowsJobHosts(options: {
+  executionId: string;
+  /** Links are keyed by the child invocation id, not the parent execution id. */
+  invocationIds: readonly string[];
+  dataDir?: string;
+  execute?: WindowsJobQueryExecute;
+}): Promise<OrphanWindowsJobTermination> {
+  const jobNameSet = new Set<string>();
+  for (const invocationId of options.invocationIds) {
+    const names = await readWindowsJobNamesLinkedTo(invocationId, options.dataDir);
+    if (names === null)
+      return {
+        attempted: true,
+        stopped: false,
+        jobNames: [],
+        terminatedPids: [],
+        remaining: [{ jobName: '', verdict: 'unknown', reason: 'links_unreadable', activeProcesses: 0 }],
+      };
+    for (const name of names) jobNameSet.add(name);
+  }
+  const jobNames = [...jobNameSet];
+  if (jobNames.length === 0) {
+    return { attempted: false, stopped: false, jobNames: [], terminatedPids: [], remaining: [] };
+  }
+  const { records } = await readWindowsJobOwnerRecords(options.dataDir);
+  const targets = records.filter((record) => jobNames.includes(record.jobName));
+  const readVerdicts = async () => {
+    const resolution = await resolveWindowsJobStopEvidence({ dataDir: options.dataDir, execute: options.execute });
+    const states = new Map<string, { verdict: WindowsJobStopVerdict; reason: string; activeProcesses: number }>();
+    for (const { job } of resolution.verifiedStopped)
+      states.set(job.jobName, { verdict: 'absent', reason: 'job_absent', activeProcesses: 0 });
+    for (const job of resolution.unresolved)
+      states.set(job.jobName, { verdict: job.verdict, reason: job.reason, activeProcesses: 0 });
+    for (const name of jobNames)
+      if (!states.has(name)) states.set(name, { verdict: 'unknown', reason: 'job_not_in_resolution', activeProcesses: 0 });
+    return states;
+  };
+  let states = await readVerdicts();
+  const terminatedPids: number[] = [];
+  for (const record of targets) {
+    if (states.get(record.jobName)?.verdict !== 'present') continue;
+    // The owner record's apiPid is the provider-host process inside the job. Killing
+    // it closes the job (the helper then exits); the controller API is a different pid.
+    for (const pid of [record.apiPid, record.helperPid]) {
+      if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || terminatedPids.includes(pid)) continue;
+      try {
+        process.kill(pid, 'SIGKILL');
+        terminatedPids.push(pid);
+        if (pid === record.apiPid) break;
+      } catch {
+        // Try the helper (which holds the job handle) before giving up on this job.
+      }
+    }
+  }
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    states = await readVerdicts();
+    if (jobNames.every((name) => states.get(name)?.verdict === 'absent')) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const remaining = jobNames.map((jobName) => ({
+    jobName,
+    ...(states.get(jobName) ?? { verdict: 'unknown' as const, reason: 'job_not_in_resolution', activeProcesses: 0 }),
+  }));
+  return {
+    attempted: true,
+    stopped: remaining.every((job) => job.verdict === 'absent'),
+    jobNames,
+    terminatedPids,
+    remaining,
+  };
+}
+
 export async function recordVerifiedWindowsJobTeardowns(options: {
   store: Pick<ITurnExecutionStore, 'get' | 'recordProviderTeardown'>;
   dataDir?: string;
