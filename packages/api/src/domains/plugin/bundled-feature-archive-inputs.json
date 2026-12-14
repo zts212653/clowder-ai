@@ -2798,15 +2798,15 @@
   "feedbackIntern": {
     "packageName": "@clowder-ai/feedback-intern",
     "pluginId": "official.feedback-intern",
-    "version": "0.1.0-alpha.4",
-    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.4.tgz",
-    "sha256": "740e11ed680145e5ff04648a573bf01b6709f4a859270a67e136dd2654f089db",
-    "sri": "sha512-QjYPe+CHTuOHg+jENl9LoOAZHRuDZh6Qr1woYZMN8jbliSFzHGRc70Kzls60jTYJz8Z1Agq3Y1BoNUfSLFDoHA==",
-    "contentSri": "sha512-VZsYD6s6hJEXzfNLqOs/tWQr1okM/v6vPs2+PSp2FlRt7c4pzeY2SmqyLUxJFNMIfeZR025/MPkl1J0cPPq+DA==",
-    "size": 67967,
+    "version": "0.1.0-alpha.5",
+    "filename": "clowder-ai-feedback-intern-0.1.0-alpha.5.tgz",
+    "sha256": "fe41bafb013751e897c2be3ba4b5491547a9a5ed150a54a2767cdf6a857d47a7",
+    "sri": "sha512-9P5JEIuB5d/G+VTP3zJ/OH1n+bTWAkBX4Yu8JJyhvbMrA06gLiY0KK3mQxWhPI2/xNMc91y8nG1AcLPIwkwh9A==",
+    "contentSri": "sha512-A90PvIk2KR9WkaEqME+Q6IZ8A79FqA35CT6VT2i525WuHhKPb34qFtWwItx7iM/lEIX2oRbsJExXZY511qt8VQ==",
+    "size": 72553,
     "manifest": {
       "pluginId": "official.feedback-intern",
-      "version": "0.1.0-alpha.4",
+      "version": "0.1.0-alpha.5",
       "contractVersion": "0.4.0-candidate.0",
       "name": "CodeHub 问题反馈",
       "description": {
