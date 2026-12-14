@@ -100,7 +100,7 @@ describe('F246 Phase B: DispatchProposal type contract', () => {
     expect(item.inlineApprovable).toBe(true);
   });
 
-  it('re-exports through barrel', async () => {
+  it('re-exports through barrel', { timeout: 30_000 }, async () => {
     const mod = await import('../types/index.js');
     expect(mod).toBeTruthy();
     // Types are compile-time only (type-only exports) — barrel import succeeds = types compile

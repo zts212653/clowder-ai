@@ -25,7 +25,14 @@ describe('worktree notice presentation facts', () => {
       const text = formatWorktreeNotice(note);
       expect(text).not.toContain(`：${kind}`);
       expect(text).toContain(note.path);
-      expect(text).toContain(note.restore);
+      if (kind === 'merged-quarantined') {
+        // Quarantine recovery goes through the storage-governance plugin list under the
+        // original account; a raw shell command in the notice would be misleading.
+        expect(text).not.toContain(note.restore);
+        expect(text).toContain('工位隔离清单');
+      } else {
+        expect(text).toContain(note.restore);
+      }
       expect(readWorktreeNotice(note, text)).toEqual(note);
     }
   });

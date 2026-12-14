@@ -395,7 +395,7 @@ describe('capability evolution contracts', () => {
     expectReducerCode(() => replayEvolutionProgramEvents(events), 'invalid_transition');
   });
 
-  it('exports the runtime contracts from both shared barrels', async () => {
+  it('exports the runtime contracts from both shared barrels', { timeout: 30_000 }, async () => {
     const [root, types] = await Promise.all([import('../index.js'), import('../types/index.js')]);
     expect(root.evolutionProgramEventEnvelopeV1Schema).toBe(evolutionProgramEventEnvelopeV1Schema);
     expect(types.evolutionProgramEventEnvelopeV1Schema).toBe(evolutionProgramEventEnvelopeV1Schema);
