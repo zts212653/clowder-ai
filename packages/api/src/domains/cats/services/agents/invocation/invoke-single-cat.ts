@@ -134,6 +134,7 @@ import {
   waitForWindowsProviderFinalization,
 } from '../../../../../utils/windows-provider-host.js';
 import { resolveEntrustedWorkTaskRefFromSource } from '../../../../growing/EntrustedWorkRuntimeInteractionBinding.js';
+import { parseProviderUpstreamError } from './provider-upstream-error.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import {
   classifyRoutingDispatchFailure,
@@ -1672,9 +1673,37 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     clearDispatchFailure();
     return cut;
   };
+  let providerUpstreamErrorLogged = false;
+  let firstProviderMessageAt: number | undefined;
+  const logProviderUpstreamError = (out: AgentMessage): void => {
+    if (providerUpstreamErrorLogged) return;
+    providerUpstreamErrorLogged = true;
+    const raw =
+      typeof (out as { error?: unknown }).error === 'string'
+        ? String((out as { error?: unknown }).error)
+        : typeof (out as { content?: unknown }).content === 'string'
+          ? String((out as { content?: unknown }).content)
+          : '';
+    const parsed = parseProviderUpstreamError(raw, out.errorCode);
+    log.warn(
+      {
+        event: 'provider_upstream_error',
+        invocationId,
+        threadId,
+        catId,
+        userId,
+        ...parsed,
+        elapsedMs: Date.now() - startTime,
+        ...(firstProviderMessageAt !== undefined ? { firstResponseMs: firstProviderMessageAt - startTime } : {}),
+        error: raw.slice(0, 500),
+      },
+      '[F118] provider upstream error reported',
+    );
+  };
   const noteProviderFailure = async (out: AgentMessage): Promise<void> => {
     const resolved = await resolveHostCut();
     if (!resolved) {
+      logProviderUpstreamError(out);
       turnExecutionFailureReason ??= 'provider_execution_failed';
       return;
     }
@@ -5945,6 +5974,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           await onRecallInputUpdate?.(iterResult.value);
           continue;
         }
+        firstProviderMessageAt ??= Date.now();
         let msg = await protectNativeProviderResult(iterResult.value, options);
         if (
           msg.providerTeardown === 'unconfirmed' &&
