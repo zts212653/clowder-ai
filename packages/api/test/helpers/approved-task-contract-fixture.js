@@ -47,7 +47,7 @@ export async function approvedTaskFixture(t, { legacy = true, governed = false, 
     delegates,
   );
   const admission = new ActionSuccessorAdmissionService(leases, resolver);
-  const handoffs = new OrdinaryTaskHandoffService({ tasks, messages, threads, turns, delegates });
+  const handoffs = new OrdinaryTaskHandoffService({ tasks, messages, threads, proposals, turns, delegates });
   const sockets = { emitToUser() {}, broadcastToRoom() {}, broadcastAgentMessage() {} };
   const app = Fastify();
   t.after(async () => {

@@ -24,18 +24,19 @@ async function setup(t, { live = false, stopPrevious = false, enqueue = true } =
     taskId: f.task.id,
     expectedOwnerRevision: 0,
     actor: { ...old, invocationId: 'issuer' },
-    targetThreadId: threadId,
   };
-  async function handoff(targetCatId, requestStop = false) {
+  async function handoff(targetCatId, requestStop = false, targetThreadId = threadId) {
     const message = f.messages.append({
       from: { kind: 'agent', catId: 'codex' },
       userId,
-      threadId,
+      threadId: targetThreadId,
       content: 'continue Task',
       mentions: [targetCatId],
       origin: 'callback',
       timestamp: Date.now(),
-      extra: { taskHandoff: await f.handoffs.prepare({ ...input, targetCatId, stopPrevious: requestStop }) },
+      extra: {
+        taskHandoff: await f.handoffs.prepare({ ...input, targetThreadId, targetCatId, stopPrevious: requestStop }),
+      },
     });
     return message;
   }
@@ -44,12 +45,12 @@ async function setup(t, { live = false, stopPrevious = false, enqueue = true } =
   await f.handoffs.start(original.id, old, old.parentInvocationId);
   assert.equal(f.turns.markProviderStarted(old.invocationId, 2), true);
   if (!live) f.turns.interruptRunningBefore(10, { endedAt: 10, terminalReason: 'process_restart' });
-  async function enqueueTask(target) {
-    const message = await handoff(target, stopPrevious);
+  async function enqueueTask(target, targetThreadId = threadId) {
+    const message = await handoff(target, stopPrevious, targetThreadId);
     const q = await f.queue.enqueueExistingMessageDurable(f.messages, message.id, {
       from: message.from,
       userId,
-      threadId,
+      threadId: message.threadId,
       kind: 'message_wake',
       ownerAuthProvenance: 'strict',
       content: message.content,
@@ -114,7 +115,7 @@ async function setup(t, { live = false, stopPrevious = false, enqueue = true } =
         return [...targets];
       },
       async ackCollectedCursors() {},
-      async *routeExecution(_userId, _prompt, _threadId, sourceId, targets, _intent, options) {
+      async *routeExecution(_userId, _prompt, targetThreadId, sourceId, targets, _intent, options) {
         const [catId] = targets;
         const invocationId = 'test-child-' + sourceId;
         const startedAt = Date.now();
@@ -122,7 +123,7 @@ async function setup(t, { live = false, stopPrevious = false, enqueue = true } =
         if ((await f.messages.getById(sourceId))?.extra?.taskHandoff) {
           f.turns.createRunning({
             userId,
-            threadId,
+            threadId: targetThreadId,
             catId,
             invocationId,
             parentInvocationId: options.parentInvocationId,
@@ -130,11 +131,15 @@ async function setup(t, { live = false, stopPrevious = false, enqueue = true } =
             executionKind: 'ordinary',
             providerLifecycleTracked: true,
           });
-          await f.handoffs.start(sourceId, { userId, threadId, catId, invocationId }, options.parentInvocationId);
+          await f.handoffs.start(
+            sourceId,
+            { userId, threadId: targetThreadId, catId, invocationId },
+            options.parentInvocationId,
+          );
         }
         await options.onLifecycleInvocationStarted({
           userId,
-          threadId,
+          threadId: targetThreadId,
           catId,
           invocationId,
           parentInvocationId: options.parentInvocationId,
@@ -191,6 +196,91 @@ async function until(test, description) {
     await delay(10);
   }
 }
+
+test('a release targets only live same-user threads of this Task, once per thread', async (t) => {
+  const f = await setup(t, { live: true, enqueue: false });
+  const foreign = f.threads.create('foreign', 'Other user', process.cwd());
+  const wakes = [];
+  f.handoffs.deps.onExecutionReleased = (id) => {
+    wakes.push(id);
+  };
+  f.handoffs.deps.delegates.getForTask = async (id, home, owner, user) => {
+    assert.deepEqual([id, home, owner, user], [f.task.id, f.home.id, 'codex', userId]);
+    return [
+      { catId: 'sonnet', threadId: f.child.id, evidenceRef: 'first' },
+      { catId: 'opus', threadId: f.child.id, evidenceRef: 'second' },
+      { catId: 'sonnet', threadId: foreign.id, evidenceRef: 'foreign' },
+      { catId: 'opus', threadId: 'missing', evidenceRef: 'gone' },
+    ];
+  };
+  f.turns.transitionTerminal(f.old.invocationId, { status: 'succeeded', endedAt: 3, providerTeardownAt: 3 });
+  await f.handoffs.finishInvocation(f.old);
+  assert.deepEqual(wakes.sort(), [f.home.id, f.child.id].sort());
+});
+
+for (const failure of ['delegate lookup', 'child read']) {
+  test(`a failed ${failure} cannot strand another Task of the same writer`, async (t) => {
+    const f = await setup(t, { live: true, enqueue: false });
+    const ref = f.tasks.get(f.task.id).executionRef;
+    const other = f.tasks.create({
+      threadId: f.home.id,
+      title: 'Also created by this writer',
+      createdBy: ref.catId,
+      ownerCatId: ref.catId,
+      userId,
+      sourceMessageId: ref.sourceMessageId,
+      initialExecutionRef: ref,
+    });
+    const wakes = [];
+    f.handoffs.deps.onExecutionReleased = (id) => {
+      wakes.push(id);
+    };
+    f.handoffs.deps.delegates.getForTask = async (id) => {
+      if (id === other.id) return [{ catId: 'sonnet', threadId: f.child.id, evidenceRef: 'other' }];
+      if (failure === 'delegate lookup') throw new Error('delegate lookup failed');
+      return [{ catId: 'sonnet', threadId: 'unreadable', evidenceRef: 'first' }];
+    };
+    f.handoffs.deps.threads = {
+      get(id) {
+        if (id === 'unreadable') throw new Error('child read failed');
+        return f.threads.get(id);
+      },
+    };
+    f.turns.transitionTerminal(f.old.invocationId, { status: 'succeeded', endedAt: 3, providerTeardownAt: 3 });
+    await f.handoffs.finishInvocation(f.old);
+    assert.equal(f.tasks.get(f.task.id).executionRef, null);
+    assert.equal(f.tasks.get(other.id).executionRef, null);
+    assert.deepEqual(wakes.sort(), [f.home.id, f.home.id, f.child.id].sort());
+  });
+}
+
+test('releasing the home writer starts the waiting approved child without another queue event', async (t) => {
+  const f = await setup(t, { live: true, enqueue: false });
+  const entry = await f.enqueueTask('sonnet', f.child.id);
+  const wakes = [];
+  f.handoffs.deps.onExecutionReleased = (threadId) => {
+    wakes.push(threadId);
+    return f.processor.requestDrain(threadId);
+  };
+
+  assert.equal(await f.processor.progressOwnedCarrier(entry, 'sonnet'), 'owned_deferred_busy');
+  await f.handoffs.finish(f.task.id, f.old.invocationId);
+  assert.deepEqual(wakes, []);
+  assert.deepEqual(f.starts, []);
+  assert.equal(f.queue.getEntrySnapshot(f.child.id, userId, entry.id).status, 'queued');
+
+  f.turns.transitionTerminal(f.old.invocationId, { status: 'succeeded', endedAt: 3, providerTeardownAt: 3 });
+  await f.handoffs.finish(f.task.id, f.old.invocationId);
+  assert.deepEqual(wakes.sort(), [f.home.id, f.child.id].sort());
+  await until(() => f.tasks.get(f.task.id).executionRef?.threadId === f.child.id, 'child writer did not start');
+  const writer = f.tasks.get(f.task.id).executionRef;
+  assert.equal(writer.sourceMessageId, entry.payload.messageId);
+  assert.equal(f.turns.get(writer.invocationId).status, 'running');
+  await f.handoffs.finish(f.task.id, f.old.invocationId);
+  assert.equal(wakes.length, 2);
+  assert.deepEqual(f.starts, [{ sourceId: entry.payload.messageId, catId: 'sonnet' }]);
+  assert.deepEqual(f.errors, []);
+});
 
 for (const [name, authorIntent] of [
   ['ordinary next work', undefined],

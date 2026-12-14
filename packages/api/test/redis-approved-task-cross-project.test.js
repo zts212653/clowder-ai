@@ -92,6 +92,80 @@ describe(
       });
     }
 
+    async function stoppedChild(t) {
+      const f = await crossProjectFixture(t);
+      assert.equal((await f.continueTask()).statusCode, 200);
+      const sent = await f.implement();
+      assert.equal(sent.statusCode, 200, sent.body);
+      const actor = { userId: USER, catId: TARGET, threadId: f.childId, invocationId: 'delegated-writer' };
+      await f.turns.createRunning({ ...actor, parentInvocationId: 'parent', executionKind: 'ordinary', startedAt: 1 });
+      await f.handoffs.start(sent.json().messageId, actor, 'parent');
+      await f.turns.transitionTerminal(actor.invocationId, { status: 'succeeded', endedAt: 2, providerTeardownAt: 2 });
+      const wakes = [];
+      f.handoffs.deps.onExecutionReleased = (id) => {
+        wakes.push(id);
+      };
+      return { f, actor, wakes };
+    }
+
+    test('finishInvocation ignores mismatched child writer coordinates', async (t) => {
+      const { f, actor, wakes } = await stoppedChild(t);
+      for (const mismatch of [
+        { userId: 'foreign' },
+        { catId: OWNER },
+        { invocationId: 'other' },
+        { threadId: f.source.id },
+      ]) {
+        await f.handoffs.finishInvocation({ ...actor, ...mismatch });
+        assert.equal(
+          (await f.tasks.get(f.task.id)).executionRef?.invocationId,
+          actor.invocationId,
+          JSON.stringify(mismatch),
+        );
+      }
+      assert.deepEqual(wakes, []);
+    });
+
+    test('finishInvocation finds the home Task of the exact child writer', async (t) => {
+      const { f, actor, wakes } = await stoppedChild(t);
+      await f.handoffs.finishInvocation(actor);
+      assert.equal((await f.tasks.get(f.task.id)).executionRef, undefined);
+      assert.deepEqual(wakes.sort(), [f.source.id, f.childId].sort());
+    });
+
+    test('another Task at the same home has no claim on the approved child', async (t) => {
+      const f = await crossProjectFixture(t);
+      assert.equal((await f.continueTask()).statusCode, 200);
+      const actor = { userId: USER, catId: OWNER, threadId: f.source.id, invocationId: 'other-home-writer' };
+      const task = await f.tasks.create({
+        threadId: f.source.id,
+        title: f.task.title,
+        userId: USER,
+        ownerCatId: OWNER,
+        createdBy: OWNER,
+        initialExecutionRef: {
+          invocationId: actor.invocationId,
+          threadId: f.source.id,
+          catId: OWNER,
+          parentInvocationId: 'other-parent',
+          sourceMessageId: null,
+        },
+      });
+      await f.turns.createRunning({
+        ...actor,
+        parentInvocationId: 'other-parent',
+        executionKind: 'ordinary',
+        startedAt: 1,
+      });
+      await f.turns.transitionTerminal(actor.invocationId, { status: 'succeeded', endedAt: 2, providerTeardownAt: 2 });
+      const wakes = [];
+      f.handoffs.deps.onExecutionReleased = (id) => {
+        wakes.push(id);
+      };
+      await f.handoffs.finish(task.id, actor.invocationId);
+      assert.deepEqual(wakes, [f.source.id]);
+    });
+
     test('same-child successor and return home retain approval and exact writer teardown', async (t) => {
       const f = await crossProjectFixture(t);
       assert.equal((await f.continueTask()).statusCode, 200);
