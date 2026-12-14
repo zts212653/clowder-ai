@@ -90,7 +90,25 @@ export async function resolveInvokeCapabilityRoot(binaryRoot: string): Promise<s
 /** A declared persistent source is authority, including absence; do not enable default tools on read failure. */
 export function assertMappedCapabilitySource(resolved: boolean, binaryRoot: string, configRoot: string): void {
   if (!resolved && (resolveDeclaredCapabilityRoot() !== undefined || !isSameCapabilityRoot(binaryRoot, configRoot))) {
-    throw new Error('Persistent capabilities source is missing or unreadable');
+    throw Object.assign(new Error('Persistent capabilities source is missing or unreadable'), {
+      code: 'CAPABILITIES_SOURCE_INVALID',
+    });
+  }
+}
+
+/**
+ * A corrupt persistent registry must reach the sender as a recognizable configuration
+ * error while the API stays online; it must never fall through to a member invocation
+ * whose failure can escape the background queue.
+ */
+export async function readInvokeCapabilitySourceState(
+  binaryRoot: string,
+): Promise<'present' | 'absent' | 'unreadable'> {
+  try {
+    const root = await resolveInvokeCapabilityRoot(binaryRoot);
+    return (await readCapabilitiesConfigState(root)).kind;
+  } catch {
+    return 'unreadable';
   }
 }
 

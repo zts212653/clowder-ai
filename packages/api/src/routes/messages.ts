@@ -481,6 +481,19 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
       }
     }
 
+    // A corrupt capabilities registry is a deterministic configuration failure. Return it
+    // before enqueue and keep the API online instead of letting the background invocation fail.
+    const { readInvokeCapabilitySourceState } = await import('../config/capabilities/invoke-capability-root.js');
+    const { resolveRuntimeAssetRoot } = await import('../utils/monorepo-root.js');
+    if ((await readInvokeCapabilitySourceState(resolveRuntimeAssetRoot())) === 'unreadable') {
+      reply.status(409);
+      return {
+        error: '持久能力配置不可读，消息未发送',
+        detail: 'capabilities.json 不是有效 JSON 或不可读取。请修复配置后重试，不要删除其他会话数据。',
+        code: 'CAPABILITIES_SOURCE_INVALID',
+      };
+    }
+
     // Delete guard check (read-only, no side effects — safe before idempotency check)
     if (opts.invocationTracker?.isDeleting(resolvedThreadId)) {
       reply.status(409);

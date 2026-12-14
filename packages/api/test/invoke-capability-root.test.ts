@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const { assertMappedCapabilitySource, ensureCapabilitySourceSeeded, resolveInvokeCapabilityRoot } = await import(
-  '../dist/config/capabilities/invoke-capability-root.js'
-);
+const {
+  assertMappedCapabilitySource,
+  ensureCapabilitySourceSeeded,
+  readInvokeCapabilitySourceState,
+  resolveInvokeCapabilityRoot,
+} = await import('../dist/config/capabilities/invoke-capability-root.js');
 const { readCapabilitiesConfigState } = await import('../dist/config/capabilities/capability-orchestrator.js');
 
 function envSandbox() {
@@ -68,6 +71,7 @@ test('a corrupt redirected capabilities file stays fail-closed and is never over
     assert.equal(readFileSync(file, 'utf8'), '{not valid json', 'an unreadable source must never be replaced');
     await resolveInvokeCapabilityRoot(sandbox.binaryRoot);
     assert.equal(readFileSync(file, 'utf8'), '{not valid json');
+    assert.equal(await readInvokeCapabilitySourceState(sandbox.binaryRoot), 'unreadable');
     assert.throws(
       () => assertMappedCapabilitySource(false, sandbox.binaryRoot, root),
       /Persistent capabilities source is missing or unreadable/,
