@@ -43,7 +43,7 @@ import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadS
 // `PATCH /api/config/env` LOG_DIR edit — env-summary would lie about effective path.
 import { LOG_DIR_PATH } from '../infrastructure/logger.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { saveSpan } from '../utils/member-save-diagnostics.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
@@ -420,10 +420,11 @@ export async function configRoutes(app: FastifyInstance, opts: ConfigRoutesOptio
         reply.status(401);
         return { error: 'Sensitive env writes require session authentication' };
       }
-      // Network guard: when DEFAULT_OWNER_USER_ID is unset, only direct
-      // loopback requests (no proxy) are trusted. Proxied or remote requests
-      // must have a configured owner. Same pattern as connector guards.
-      if (!isDirectLoopbackRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
+      // Network guard: when DEFAULT_OWNER_USER_ID is unset, only a same-machine
+      // console request is trusted. The supported desktop topology proxies /api
+      // from the local page server, so its loopback forwarding headers are local;
+      // a forwarded remote client is not. Same pattern as connector guards.
+      if (!isTrustedLocalConsoleRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
         reply.status(403);
         return {
           error: 'Sensitive env writes from non-localhost require DEFAULT_OWNER_USER_ID to be configured',
@@ -521,10 +522,10 @@ export async function configRoutes(app: FastifyInstance, opts: ConfigRoutesOptio
     }
 
     // Network guard: default-cat writes persist to .env — when
-    // DEFAULT_OWNER_USER_ID is unset, restrict to direct loopback to
-    // prevent LAN/proxied clients from changing the default cat via
-    // forgeable X-Cat-Cafe-User header (#794 P2).
-    if (!isDirectLoopbackRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
+    // DEFAULT_OWNER_USER_ID is unset, restrict to this machine's console to
+    // prevent LAN/proxied clients from changing the default cat via a forgeable
+    // X-Cat-Cafe-User header (#794 P2). The local page-server proxy is local.
+    if (!isTrustedLocalConsoleRequest(request) && !process.env.DEFAULT_OWNER_USER_ID?.trim()) {
       reply.status(403);
       return { error: 'Default cat changes from non-localhost require DEFAULT_OWNER_USER_ID to be configured' };
     }

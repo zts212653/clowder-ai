@@ -18,7 +18,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { resolveRuntimeDeploymentRevision } from '../config/runtime-deployment-revision.js';
 import { buildSelfFacet } from '../domains/home-state/self-facet.js';
 import { selfFacetSourcesFromRuntime } from '../domains/home-state/self-facet-sources.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import {
   type AgentKeyAuthRegistry,
   type CallbackAuthRegistry,
@@ -86,7 +86,9 @@ function resolveCaller(
   // deployment being described -- it can read the same pids and ports from `ps`.
   // It may name the cat it wants to look at; a remote caller may not exist here
   // at all, with or without a claimed identity.
-  if (isDirectLoopbackRequest(request)) {
+  // The supported desktop topology serves this page through the local page
+  // server, whose loopback forwarding headers still mean "this machine".
+  if (isTrustedLocalConsoleRequest(request)) {
     const query = request.query as { catId?: string };
     return { catId: query.catId ?? 'console' };
   }

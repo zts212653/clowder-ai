@@ -60,7 +60,7 @@ import type {
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { LocalSessionMetadata } from '../domains/cats/services/types.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
@@ -572,7 +572,12 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     const visible = await attachRuntimeSessionSummary(session, runtimeSessionStore);
     const contextMessageId = request.query.codexMigrationContextMessageId;
     if (contextMessageId === undefined) return reply.send(visible);
-    if (!isDirectLoopbackRequest(request) || resolveOwnerGate(userId) || callerCatId || thread.createdBy !== userId)
+    if (
+      !isTrustedLocalConsoleRequest(request) ||
+      resolveOwnerGate(userId) ||
+      callerCatId ||
+      thread.createdBy !== userId
+    )
       return reply.status(403).send({ code: 'CODEX_MIGRATION_OWNER_REQUIRED' });
     if (typeof contextMessageId !== 'string' || !contextMessageId || contextMessageId.length > 200)
       return reply.status(400).send({ code: 'CODEX_MIGRATION_CONTEXT_REQUIRED' });
@@ -585,7 +590,7 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     Params: { threadId: string; failureId: string };
   }>('/api/threads/:threadId/codex-history-recovery/:failureId', async (request, reply) => {
     const userId = resolveStrictUserId(request);
-    if (!userId || !isDirectLoopbackRequest(request) || resolveOwnerGate(userId) || request.headers['x-cat-id']) {
+    if (!userId || !isTrustedLocalConsoleRequest(request) || resolveOwnerGate(userId) || request.headers['x-cat-id']) {
       return reply.status(403).send({ code: 'CODEX_MIGRATION_OWNER_REQUIRED' });
     }
     const unavailable = () =>
@@ -767,7 +772,10 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     const migrationSelection = request.body?.codexMigration;
     const migration = migrationSelection === undefined ? undefined : codexMigrationSchema.safeParse(migrationSelection);
     if (migration && !migration.success) return reply.status(400).send({ code: 'CODEX_MIGRATION_SELECTION_INVALID' });
-    if (migration && (!isDirectLoopbackRequest(request) || resolveOwnerGate(userId) || request.headers['x-cat-id']))
+    if (
+      migration &&
+      (!isTrustedLocalConsoleRequest(request) || resolveOwnerGate(userId) || request.headers['x-cat-id'])
+    )
       return reply.status(403).send({ code: 'CODEX_MIGRATION_OWNER_REQUIRED' });
 
     const candidate = await resolveManualSealCandidate({

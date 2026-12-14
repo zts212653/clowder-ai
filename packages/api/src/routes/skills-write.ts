@@ -20,12 +20,12 @@ import { readMountRules } from '../config/mount/mount-rules-store.js';
 import { classifyMountPath, syncProject } from '../skills/skill-sync-engine.js';
 import { resolveMountBoundaryEscape } from '../utils/mount-path-boundary.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
-import { resolvePersistentStateRoot } from '../utils/state-root.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolvePluginSkillSourcesForProject } from '../utils/plugin-skill-source.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { buildSkillMountTargets, createSkillSymlink, removeManagedSkillMount } from '../utils/skill-mount.js';
 import { listSourceSkillNames } from '../utils/skill-source.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveSkillsSourceDir } from './skills.js';
 
 function requireSkillsWriteAccess(request: FastifyRequest, reply: FastifyReply): { error?: string } {

@@ -7,7 +7,7 @@ import { canLaunchLocalFile } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { LocalMediaFileUnavailable } from '../domains/content-owner/published-media/published-media-file-exports.js';
 import { windowsFileActions } from '../domains/workspace/windows-file-actions.js';
-import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 
 const exec = promisify(execFile);
 export type AuthorizedMediaFile = {
@@ -52,8 +52,7 @@ async function defaultApp(mime: string): Promise<{ path?: string; name?: string;
 }
 export function isLocalHumanFileActionRequest(request: FastifyRequest) {
   return (
-    isDirectLoopbackRequest(request) &&
-    isTrustedLocalApiRequest(request) &&
+    isTrustedLocalConsoleRequest(request) &&
     !request.callbackPrincipal &&
     !request.headers['x-invocation-id'] &&
     !request.headers['x-callback-token'] &&

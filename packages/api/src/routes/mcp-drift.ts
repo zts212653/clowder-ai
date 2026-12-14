@@ -19,10 +19,10 @@ import type { McpDriftResolution } from '../mcp/mcp-drift-resolver.js';
 import { syncMcpDrift, VALID_MCP_DRIFT_DECISIONS } from '../mcp/mcp-drift-resolver.js';
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
-import { resolvePersistentStateRoot } from '../utils/state-root.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveSessionUserId, resolveUserId } from '../utils/request-identity.js';
 import { resolveStartupProjectRoot } from '../utils/startup-root.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { probeMcpCapability } from './mcp-probe.js';
 
 /** Build a temporary CapabilityEntry from ad-hoc probe request body. */

@@ -18,6 +18,10 @@ const readinessSchema = z
 
 export const runtimeDeploymentRoutes: FastifyPluginAsync<RuntimeDeploymentRoutesOptions> = async (app, options) => {
   app.post('/api/runtime-deployment/readiness', async (request, reply) => {
+    // Deliberately stricter than isTrustedLocalConsoleRequest(): this readiness fact
+    // is posted by the desktop's own Web service over a direct loopback connection,
+    // never by a browser through the local page proxy. Any forwarding header means
+    // the request is not that service, so it must stay rejected.
     if (!isDirectLoopbackRequest(request)) {
       reply.status(403);
       return { error: 'Runtime readiness facts require a direct loopback caller' };
