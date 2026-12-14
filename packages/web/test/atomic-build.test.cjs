@@ -83,6 +83,34 @@ describe('atomic Web build', () => {
     assert.equal(fs.existsSync(path.join(root, PREVIOUS_DIR)), false);
   });
 
+  it('promote rewrites staging paths in required-server-files.json before the swap', () => {
+    const root = makeWebRoot();
+    writeStaging(root, 'new-build');
+    const required = {
+      config: { distDir: STAGING_DIR, other: 'keep' },
+      files: [
+        `${STAGING_DIR}\\server\\app.js`,
+        `${STAGING_DIR}/server/app.js.map`,
+        STAGING_DIR,
+        'package.json',
+      ],
+    };
+    fs.writeFileSync(path.join(root, STAGING_DIR, 'required-server-files.json'), JSON.stringify(required));
+    promoteStaging({ webRoot: root });
+    const written = JSON.parse(
+      fs.readFileSync(path.join(root, DIST_DIR, 'required-server-files.json'), 'utf8'),
+    );
+    assert.equal(written.config.distDir, DIST_DIR);
+    assert.equal(written.config.other, 'keep');
+    assert.deepEqual(written.files, [
+      `${DIST_DIR}\\server\\app.js`,
+      `${DIST_DIR}/server/app.js.map`,
+      DIST_DIR,
+      'package.json',
+    ]);
+    assert.doesNotMatch(JSON.stringify(written), /\.next-build-staging/);
+  });
+
   it('a successful build promotes the staged BUILD_ID into .next', async () => {
     const root = makeWebRoot();
     const result = await runAtomicBuild({

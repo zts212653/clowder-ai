@@ -31,6 +31,60 @@ function removeDirectory(target) {
 }
 
 /**
+ * Next writes required-server-files.json while the build runs in the staging
+ * directory, so `config.distDir` and every `files[]` entry can still name
+ * `.next-build-staging`. Rename the directory without rewriting this file and
+ * `next start` looks for the staging path that no longer exists. Rewrite the
+ * staging copy first: a failure here leaves the live `.next` untouched.
+ */
+function rewriteRequiredServerFiles(staging) {
+  const file = path.join(staging, 'required-server-files.json');
+  if (!exists(file)) return 0;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error('暂存构建的 required-server-files.json 无法解析，拒绝替换现有 .next；线上构建保持不变。', {
+      cause: error,
+    });
+  }
+  const rewritePath = (value) => {
+    if (typeof value !== 'string') return value;
+    if (value === STAGING_DIR) return DIST_DIR;
+    if (value.startsWith(`${STAGING_DIR}\\`)) return DIST_DIR + value.slice(STAGING_DIR.length);
+    if (value.startsWith(`${STAGING_DIR}/`)) return DIST_DIR + value.slice(STAGING_DIR.length);
+    return value;
+  };
+  let rewritten = 0;
+  if (parsed && typeof parsed === 'object' && parsed.config && typeof parsed.config === 'object') {
+    const nextDistDir = rewritePath(parsed.config.distDir);
+    if (nextDistDir !== parsed.config.distDir) {
+      parsed.config.distDir = nextDistDir;
+      rewritten += 1;
+    }
+  }
+  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.files)) {
+    parsed.files = parsed.files.map((entry) => {
+      const next = rewritePath(entry);
+      if (next !== entry) rewritten += 1;
+      return next;
+    });
+  }
+  if (!rewritten) return 0;
+  const temporary = `${file}.tmp`;
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(parsed)}\n`);
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw new Error('暂存构建的 required-server-files.json 无法写回，拒绝替换现有 .next；线上构建保持不变。', {
+      cause: error,
+    });
+  }
+  return rewritten;
+}
+
+/**
  * Windows keeps directory handles open while a dev/start process is serving.
  * Report the retry action instead of leaking a bare EPERM.
  */
@@ -61,6 +115,7 @@ function promoteStaging({ webRoot }) {
   const previous = path.join(webRoot, PREVIOUS_DIR);
   const buildId = readBuildId(staging);
   if (!buildId) throw new Error('暂存构建缺少 BUILD_ID，拒绝替换现有 .next；线上构建保持不变。');
+  rewriteRequiredServerFiles(staging);
   if (exists(previous)) removeDirectory(previous);
   const hadDist = exists(dist);
   if (hadDist) renameWithDiagnostics(dist, previous, '备份旧构建');
