@@ -49,9 +49,19 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
     assert.deepEqual(probes, [6367, 6367]);
     assert.equal(starts[0][2][1], '6367');
     const redisArgs = starts[0][2];
-    assert.equal(
-      redisArgs[redisArgs.indexOf('--save') + 1],
-      process.platform === 'win32' ? '3600 1 300 100 60 10000' : '60 1',
+    const savePairs = [];
+    for (let i = 0; i < redisArgs.length; i += 1) {
+      if (redisArgs[i] === '--save') savePairs.push([redisArgs[i + 1], redisArgs[i + 2]]);
+    }
+    assert.deepEqual(
+      savePairs,
+      process.platform === 'win32'
+        ? [
+            ['3600', '1'],
+            ['300', '100'],
+            ['60', '10000'],
+          ]
+        : [['60', '1']],
     );
     assert.equal(redisArgs[redisArgs.indexOf('--appendonly') + 1], 'yes');
     // Observe the env received by a real, test-owned Node child; no API/Redis starts.

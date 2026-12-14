@@ -261,4 +261,69 @@ async function waitForRedisReady(port, options = {}) {
   return { ready: false, reason: 'timeout', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
 }
 
-module.exports = { probeRedisListener, waitForRedisReady, windowsRedisListenerPid };
+/**
+ * P98: Redis 7+ uses appendonlydir/ and silently ignores a legacy root appendonly.aof.
+ * If both exist, archive the stale root AOF only when the multipart directory is clearly
+ * newer; otherwise fail closed so no history can be rolled back silently. Nothing is deleted.
+ */
+function prepareRedisAofLayout(dataDir, options = {}) {
+  const { log = () => {}, now = Date.now() } = options || {};
+  const rootAof = path.join(dataDir, 'appendonly.aof');
+  const multipartDir = path.join(dataDir, 'appendonlydir');
+  const hasRoot = fs.existsSync(rootAof);
+  const hasDir = fs.existsSync(multipartDir);
+  if (!hasRoot && !hasDir) {
+    log('[redis-aof] layout=none (no existing AOF)');
+    return { layout: 'none' };
+  }
+  if (hasRoot && !hasDir) {
+    log(`[redis-aof] layout=legacy-root (${rootAof})`);
+    return { layout: 'legacy-root', rootAof };
+  }
+  if (!hasRoot && hasDir) {
+    log(`[redis-aof] layout=multipart (${multipartDir})`);
+    return { layout: 'multipart', multipartDir };
+  }
+  const dirEntries = fs.readdirSync(multipartDir);
+  if (dirEntries.length === 0) {
+    log(`[redis-aof] layout=conflict reason=empty-multipart-dir root=${rootAof}`);
+    throw Object.assign(new Error('Redis appendonlydir 为空，无法确认 AOF 历史归属。'), {
+      code: 'AOF_LAYOUT_CONFLICT',
+    });
+  }
+  const rootMtime = fs.statSync(rootAof).mtimeMs;
+  const dirMtime = Math.max(
+    fs.statSync(multipartDir).mtimeMs,
+    ...dirEntries.map((name) => {
+      try {
+        return fs.statSync(path.join(multipartDir, name)).mtimeMs;
+      } catch {
+        return 0;
+      }
+    }),
+  );
+  if (dirMtime <= rootMtime + 1_000) {
+    log(
+      `[redis-aof] layout=conflict reason=root-not-older rootMtime=${Math.round(rootMtime)} dirMtime=${Math.round(dirMtime)} root=${rootAof} dir=${multipartDir}`,
+    );
+    throw Object.assign(
+      new Error(
+        'Redis 同时存在根 appendonly.aof 与 appendonlydir，且根 AOF 不早于分片目录；继续启动可能静默忽略较新的历史数据。已拒绝启动，未修改任何 AOF 文件。',
+      ),
+      { code: 'AOF_LAYOUT_CONFLICT' },
+    );
+  }
+  const backup = path.join(dataDir, `appendonly.aof.legacy-${now}.bak`);
+  fs.renameSync(rootAof, backup);
+  log(
+    `[redis-aof] layout=multipart archived-stale-root=${backup} rootMtime=${Math.round(rootMtime)} dirMtime=${Math.round(dirMtime)}`,
+  );
+  return { layout: 'multipart', multipartDir, archivedRoot: backup };
+}
+
+module.exports = {
+  prepareRedisAofLayout,
+  probeRedisListener,
+  waitForRedisReady,
+  windowsRedisListenerPid,
+};

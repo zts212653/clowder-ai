@@ -10,7 +10,11 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
 const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
-const { probeRedisListener, waitForRedisReady } = require('./redis-listener-ownership');
+const {
+  prepareRedisAofLayout,
+  probeRedisListener,
+  waitForRedisReady,
+} = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
@@ -47,6 +51,8 @@ const REDIS_UNAVAILABLE_MESSAGES = Object.freeze({
   binary_missing: '未找到可用的 Redis（应用自带与系统 redis-server 均不可用）。请重新安装应用或恢复 Redis 后重试。',
   binary_unusable: '应用自带的 Redis 无法运行。请重新安装应用或修复 Redis 后重试。',
   start_failed: 'Redis 启动失败或未在预期时间内就绪。请查看日志后重试。',
+  aof_layout_conflict:
+    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 无法安全合并），已拒绝启动且未修改任何数据文件。请查看桌面日志中的 redis-aof 记录。',
 });
 class RedisUnavailableError extends Error {
   constructor(reason, port, { allowMemoryOnce = true } = {}) {
@@ -707,6 +713,12 @@ class ServiceManager {
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
     const redisDataDir = path.join(userDataDir, 'data', 'redis');
+    try {
+      prepareRedisAofLayout(redisDataDir, { log });
+    } catch (error) {
+      log(`Redis AOF layout check failed: ${error.message}`);
+      throw fail('aof_layout_conflict');
+    }
     const lastEndpoint = path.join(userDataDir, 'data', 'desktop-redis-port');
     const previousPorts = new Set(this.previousRedisPort ? [this.previousRedisPort] : []);
     if (fs.existsSync(lastEndpoint)) {
@@ -748,8 +760,11 @@ class ServiceManager {
       String(this.redisPort),
       '--dir',
       redisDataDir,
-      '--save',
-      IS_WIN ? '3600 1 300 100 60 10000' : '60 1',
+      // P97: repeat --save so Redis 5/7/8 parse identical multi-point policies; a single
+      // multi-pair argv value is rejected or misparsed by some bundled builds.
+      ...(IS_WIN
+        ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000']
+        : ['--save', '60', '1']),
       '--appendonly',
       'yes',
       '--maxclients',

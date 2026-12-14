@@ -6,6 +6,7 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { test, after } = require('node:test');
 const {
+  prepareRedisAofLayout,
   probeRedisListener,
   waitForRedisReady,
   windowsRedisListenerPid,
@@ -276,4 +277,76 @@ test('probeRedisListener retries -LOADING briefly and reports loading when it pe
     loadingRetryDelayMs: 20,
   });
   assert.equal(kind, 'loading');
+});
+
+test('P98 AOF layout: legacy root and multipart-only are detected and logged', () => {
+  const legacy = path.join(root, 'aof-legacy');
+  const multipart = path.join(root, 'aof-multipart');
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.mkdirSync(path.join(multipart, 'appendonlydir'), { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'appendonly.aof'), 'legacy');
+  fs.writeFileSync(path.join(multipart, 'appendonlydir', 'appendonly.aof.1.incr.aof'), 'incr');
+  const logs = [];
+  assert.equal(prepareRedisAofLayout(legacy, { log: (line) => logs.push(line) }).layout, 'legacy-root');
+  assert.equal(prepareRedisAofLayout(multipart, { log: (line) => logs.push(line) }).layout, 'multipart');
+  assert.ok(logs.some((line) => /layout=legacy-root/.test(line)));
+  assert.ok(logs.some((line) => /layout=multipart/.test(line)));
+});
+
+test('P98 AOF layout: a root AOF newer than appendonlydir fails closed without touching files', () => {
+  const dataDir = path.join(root, 'aof-conflict');
+  const dir = path.join(dataDir, 'appendonlydir');
+  fs.mkdirSync(dir, { recursive: true });
+  const rootFile = path.join(dataDir, 'appendonly.aof');
+  const incr = path.join(dir, 'appendonly.aof.1.incr.aof');
+  fs.writeFileSync(rootFile, 'newer-root');
+  fs.writeFileSync(incr, 'older-dir');
+  fs.utimesSync(incr, new Date(1_000_000), new Date(1_000_000));
+  fs.utimesSync(dir, new Date(1_000_000), new Date(1_000_000));
+  fs.utimesSync(rootFile, new Date(2_000_000), new Date(2_000_000));
+  assert.throws(
+    () => prepareRedisAofLayout(dataDir),
+    (error) => error.code === 'AOF_LAYOUT_CONFLICT',
+  );
+  assert.equal(fs.readFileSync(rootFile, 'utf8'), 'newer-root');
+  assert.equal(fs.readFileSync(incr, 'utf8'), 'older-dir');
+});
+
+test('P98 AOF layout: an older root AOF is archived, not deleted, before multipart starts', () => {
+  const dataDir = path.join(root, 'aof-archive');
+  const dir = path.join(dataDir, 'appendonlydir');
+  fs.mkdirSync(dir, { recursive: true });
+  const rootFile = path.join(dataDir, 'appendonly.aof');
+  const incr = path.join(dir, 'appendonly.aof.1.incr.aof');
+  fs.writeFileSync(rootFile, 'stale-root');
+  fs.writeFileSync(incr, 'current-dir');
+  fs.utimesSync(rootFile, new Date(1_000_000), new Date(1_000_000));
+  fs.utimesSync(incr, new Date(3_000_000), new Date(3_000_000));
+  fs.utimesSync(dir, new Date(3_000_000), new Date(3_000_000));
+  const logs = [];
+  const result = prepareRedisAofLayout(dataDir, { log: (line) => logs.push(line), now: 42 });
+  assert.equal(result.layout, 'multipart');
+  assert.equal(fs.existsSync(rootFile), false);
+  assert.equal(fs.readFileSync(result.archivedRoot, 'utf8'), 'stale-root');
+  assert.ok(logs.some((line) => /archived-stale-root/.test(line)));
+  // Idempotent: the next start sees only the multipart directory.
+  assert.equal(prepareRedisAofLayout(dataDir).layout, 'multipart');
+});
+
+test('P98 AOF layout: equal timestamps fail closed rather than guessing which history is newer', () => {
+  const dataDir = path.join(root, 'aof-equal');
+  const dir = path.join(dataDir, 'appendonlydir');
+  fs.mkdirSync(dir, { recursive: true });
+  const rootFile = path.join(dataDir, 'appendonly.aof');
+  const incr = path.join(dir, 'appendonly.aof.1.incr.aof');
+  fs.writeFileSync(rootFile, 'root');
+  fs.writeFileSync(incr, 'dir');
+  fs.utimesSync(rootFile, new Date(2_000_000), new Date(2_000_000));
+  fs.utimesSync(incr, new Date(2_000_000), new Date(2_000_000));
+  fs.utimesSync(dir, new Date(2_000_000), new Date(2_000_000));
+  assert.throws(
+    () => prepareRedisAofLayout(dataDir),
+    (error) => error.code === 'AOF_LAYOUT_CONFLICT',
+  );
+  assert.equal(fs.existsSync(rootFile), true);
 });
